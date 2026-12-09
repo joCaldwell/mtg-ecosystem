@@ -20,12 +20,9 @@ fn white_or_two() -> [Candidate<Rules>; 2] {
 
 fn procession() -> Game {
     let prepared = board(&[(SPECTRAL_PROCESSION, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Spectral Procession", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
+        .hand(0, "Spectral Procession")
+        .battlefield(0, "Plains")
+        .battlefield_n(0, "Island", 4)
         .libraries("Island", 4)
         .prepare();
     Game::with_trace(prepared, TraceMode::Detailed)
@@ -46,7 +43,7 @@ fn battlefield(g: &Game) -> usize {
 fn procession_announces_white_or_two_per_symbol() {
     let mut g = procession();
     Driver::cast(&mut g, CardId(0));
-    let d = expect(&mut g, 0, Reason::ManaCostChoices);
+    let d = g.expect_decision(0, Reason::ManaCostChoices);
     assert_eq!(d.candidates, white_or_two());
     let picks = [
         HybridPayment::Mana(Color::W),
@@ -61,10 +58,10 @@ fn procession_announces_white_or_two_per_symbol() {
         ]
     })
     .collect();
-    g.respond(d.player, d.id, Answer::Pick { picks }).unwrap();
-    let d = Driver::request(&mut g, u64::MAX);
+    g.reply(&d, Answer::Pick { picks });
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Mana { .. }), "{d:?}");
-    checked(&g);
+    assert_restorable(&g);
     let entry = g.state.rules.stack.last().unwrap();
     assert_eq!(
         entry.total_cost,
@@ -76,7 +73,7 @@ fn procession_announces_white_or_two_per_symbol() {
     assert_eq!(g.stack_mana_value(entry).unwrap(), 6.into());
     let before = battlefield(&g);
     Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(battlefield(&g), before + 3);
 }
 
@@ -90,16 +87,16 @@ fn simulator_plans_monocolored_hybrid_payments() {
     let mut strategy = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
     let mut announced = vec![];
     for _ in 0..24 {
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         if d.reason == Reason::Priority && !g.state.rules.stack.is_empty() {
             break;
         }
-        let answer = strategy.choose_with_game(&observation(&g, 0), &g).unwrap();
+        let answer = strategy.choose_with_game(&g.observe_seat(0), &g).unwrap();
         if let (Reason::ManaCostChoices, Answer::Pick { picks }) = (&d.reason, &answer) {
             announced.extend(picks.iter().map(|p| d.candidates[p[0] as usize].clone()));
         }
-        g.respond(d.player, d.id, answer).unwrap();
-        checked(&g);
+        g.reply(&d, answer);
+        assert_restorable(&g);
     }
     assert_eq!(
         announced,
@@ -126,37 +123,35 @@ fn simulator_convokes_a_quoted_hybrid_total() {
     use mtg_sim::policy::{Policy, Strategy};
     const PEARL_MEDALLION: &str = record!("19015380-1332-4960-8cc6-0732009525a2");
     const MERROW_SKYSWIMMER: &str = record!("d709f396-021f-49eb-adb5-374aa790eaae");
-    let mut board = board(&[
+    let board = board(&[
         (MERROW_SKYSWIMMER, Some(Tiers::EXECUTES)),
         (PEARL_MEDALLION, None),
     ])
-    .permanent_or_hand("Merrow Skyswimmer", 0, 0, true)
-    .permanent_or_hand("Pearl Medallion", 0, 0, false);
-    for _ in 0..4 {
-        board = board.permanent_or_hand("Soul's Attendant", 0, 0, false);
-    }
-    let mut g = Game::with_trace(board.libraries("Island", 4).prepare(), TraceMode::Detailed);
+    .hand(0, "Merrow Skyswimmer")
+    .battlefield(0, "Pearl Medallion")
+    .battlefield_n(0, "Soul's Attendant", 4);
+    let mut g = board.libraries("Island", 4).game(TraceMode::Detailed);
     let prepared = g.prepared.clone();
     let mut strategy = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
     let mut announced = vec![];
     for _ in 0..24 {
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         if d.reason == Reason::Priority && !g.state.rules.stack.is_empty() {
             break;
         }
-        let answer = strategy.choose_with_game(&observation(&g, 0), &g).unwrap();
+        let answer = strategy.choose_with_game(&g.observe_seat(0), &g).unwrap();
         if let (Reason::ManaCostChoices, Answer::Pick { picks }) = (&d.reason, &answer) {
             announced.extend(picks.iter().map(|p| d.candidates[p[0] as usize].clone()));
         }
-        g.respond(d.player, d.id, answer).unwrap();
-        checked(&g);
+        g.reply(&d, answer);
+        assert_restorable(&g);
     }
     let white = Candidate::HybridPayment {
         payment: HybridPayment::Mana(Color::W),
     };
     assert_eq!(announced, [white.clone(), white]);
     let entry = g.state.rules.stack.last().unwrap();
-    assert_eq!(zone(&g, 0), Some(Zone::Stack));
+    assert_eq!(g.card_zone(0), Some(Zone::Stack));
     assert_eq!(
         entry.total_cost,
         ManaCost {
@@ -164,5 +159,5 @@ fn simulator_convokes_a_quoted_hybrid_total() {
             colored: vec![Color::W, Color::W],
         }
     );
-    assert!((2..=5).all(|card| g.current(Driver::object(&g, card)).unwrap().tapped));
+    assert!((2..=5).all(|card| g.current(g.obj(card)).unwrap().tapped));
 }

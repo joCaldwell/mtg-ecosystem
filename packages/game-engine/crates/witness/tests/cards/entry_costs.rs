@@ -41,18 +41,10 @@ fn game(catalog: Catalog, cards: impl FnOnce(Board) -> Board, library: usize) ->
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let board = Board::new(catalog, "entry-cost-witness").step(TurnStep::PrecombatMain);
-    Game::with_trace(
-        cards(board).libraries("Island", library).prepare(),
-        TraceMode::Detailed,
-    )
-}
-
-fn lands(mut board: Board, name: &str, count: usize) -> Board {
-    for _ in 0..count {
-        board = board.permanent_or_hand(name, 0, 0, false);
-    }
-    board
+    let board = Board::from_catalog(catalog, "entry-cost-witness");
+    cards(board)
+        .libraries("Island", library)
+        .game(TraceMode::Detailed)
 }
 
 fn cast_with_cost(game: &mut Game, card: u32, identity: Option<&str>, lands: &[u32]) -> StackId {
@@ -65,8 +57,7 @@ fn cast_with_cost(game: &mut Game, card: u32, identity: Option<&str>, lands: &[u
         }).unwrap();
         vec![u32::try_from(index).unwrap()]
     });
-    game.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
-        .unwrap();
+    game.reply(&d, Answer::Pick { picks: vec![picks] });
     Driver::request(game, 1);
     let id = game.state.rules.stack.last().unwrap().id;
     Driver::pay(game, lands);
@@ -76,12 +67,7 @@ fn cast_with_cost(game: &mut Game, card: u32, identity: Option<&str>, lands: &[u
 fn cast_targeting_spell(game: &mut Game, card: u32, stack: StackId, lands: &[u32]) {
     Driver::cast(game, CardId(card));
     let d = Driver::request(game, 1);
-    game.respond(
-        d.player,
-        d.id,
-        d.pick_one(&Candidate::Stack { stack }).unwrap(),
-    )
-    .unwrap();
+    game.reply(&d, d.pick_one(&Candidate::Stack { stack }).unwrap());
     Driver::pay(game, lands);
 }
 
@@ -93,8 +79,7 @@ fn pass_until(game: &mut Game, done: impl Fn(&Game) -> bool) {
             Reason::Priority => Driver::pass(game),
             Reason::OrderTriggers => {
                 let order = (0..u32::try_from(d.candidates.len()).unwrap()).collect();
-                game.respond(d.player, d.id, Answer::Order { order })
-                    .unwrap();
+                game.reply(&d, Answer::Order { order });
             }
             _ => panic!("unexpected decision: {d:?}"),
         }
@@ -157,13 +142,10 @@ fn jin_copies_skyclave_relic_with_its_announced_kicker() {
         let mut game = game(
             catalog(&[RELIC, JIN, WOODREADERS]),
             |board| {
-                lands(
-                    board
-                        .permanent_or_hand("Skyclave Relic", 0, 0, true)
-                        .permanent_or_hand("Jin-Gitaxias, Progress Tyrant", 0, 0, false),
-                    "Island",
-                    6,
-                )
+                board
+                    .hand(0, "Skyclave Relic")
+                    .battlefield(0, "Jin-Gitaxias, Progress Tyrant")
+                    .battlefield_n(0, "Island", 6)
             },
             20,
         );
@@ -285,23 +267,18 @@ fn reanimated_woodreaders_has_no_paid_cost() {
         catalog(&[WOODREADERS, REANIMATE]),
         |board| {
             board
-                .card(
-                    "Citanul Woodreaders",
-                    0,
-                    0,
-                    Zone::Graveyard { owner: PlayerId(0) },
-                )
-                .permanent_or_hand("Reanimate", 0, 0, true)
-                .permanent_or_hand("Swamp", 0, 0, false)
+                .graveyard(0, "Citanul Woodreaders")
+                .hand(0, "Reanimate")
+                .battlefield(0, "Swamp")
         },
         20,
     );
     Driver::cast(&mut game, CardId(1));
-    let woodreaders = Driver::object(&game, 0);
+    let woodreaders = game.obj(0);
     Driver::pick_object(&mut game, woodreaders);
     Driver::pay(&mut game, &[2]);
     pass_until(&mut game, stack_empty);
-    assert_eq!(game.zone(Driver::object(&game, 0)), Some(Zone::Battlefield));
+    assert_eq!(game.card_zone(0), Some(Zone::Battlefield));
     assert_eq!(draws(&game, 0), 0);
     assert!(completions(&game).next().is_none());
     assert_recoverable((&game).into());
@@ -316,13 +293,10 @@ fn a_spell_copy_of_evoked_mulldrifter_is_sacrificed() {
     let mut game = game(
         catalog,
         |board| {
-            lands(
-                board
-                    .permanent_or_hand("Mulldrifter", 0, 0, true)
-                    .permanent_or_hand("Synthetic Permanent Spell Copier", 0, 0, true),
-                "Island",
-                5,
-            )
+            board
+                .hand(0, "Mulldrifter")
+                .hand(0, "Synthetic Permanent Spell Copier")
+                .battlefield_n(0, "Island", 5)
         },
         20,
     );
@@ -335,7 +309,7 @@ fn a_spell_copy_of_evoked_mulldrifter_is_sacrificed() {
     pass_until(&mut game, stack_empty);
     assert_eq!(draws(&game, 0), 4);
     assert_eq!(
-        game.zone(Driver::object(&game, 0)),
+        game.card_zone(0),
         Some(Zone::Graveyard { owner: PlayerId(0) })
     );
     assert!(

@@ -57,7 +57,7 @@ fn mana(generic: i64, colored: &[Color]) -> ManaCost {
 }
 
 fn hand_handle(g: &Game) -> ObjectHandle {
-    observation(g, 0)
+    g.observe_seat(0)
         .view
         .objects
         .into_iter()
@@ -69,22 +69,17 @@ fn hand_handle(g: &Game) -> ObjectHandle {
 /// Answer the pending target choice with board objects `slots`, one list
 /// per target word.
 fn targets(g: &mut Game, slots: &[&[u32]]) {
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
     let picks = slots
         .iter()
         .map(|ids| {
             ids.iter()
-                .map(|id| {
-                    d.index(&Candidate::Object {
-                        object: Driver::object(g, *id),
-                    })
-                    .unwrap()
-                })
+                .map(|id| d.index(&Candidate::Object { object: g.obj(*id) }).unwrap())
                 .collect()
         })
         .collect();
-    g.respond(d.player, d.id, Answer::Pick { picks }).unwrap();
+    g.reply(&d, Answer::Pick { picks });
 }
 
 /// Kiora's Dismissal ({U}, "Return any number of target enchantments to
@@ -110,19 +105,16 @@ fn kioras_dismissal_costs_u_more_for_each_target_beyond_the_first() {
         (&[5, 6, 7][..], true, mana(1, &[U, U, U])),
     ] {
         let mut b = board_of(vec![definition.clone(), lowered(SPHERE_OF_RESISTANCE)])
-            .permanent_or_hand("Kiora's Dismissal", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Glorious Anthem", 1, 1, false)
-            .permanent_or_hand("Dega Sanctuary", 2, 2, false)
-            .permanent_or_hand("Glorious Anthem", 3, 3, false);
+            .hand(0, "Kiora's Dismissal")
+            .battlefield_n(0, "Island", 4)
+            .battlefield(1, "Glorious Anthem")
+            .battlefield(2, "Dega Sanctuary")
+            .battlefield(3, "Glorious Anthem");
         if taxed {
-            b = b.permanent_or_hand("Sphere of Resistance", 1, 1, false);
+            b = b.battlefield(1, "Sphere of Resistance");
         }
-        let mut g = Game::with_trace(b.libraries("Island", 2).prepare(), TraceMode::Detailed);
-        expect(&mut g, 0, Reason::Priority);
+        let mut g = b.libraries("Island", 2).game(TraceMode::Detailed);
+        g.expect_decision(0, Reason::Priority);
         let handle = hand_handle(&g);
         let quote = g.quote_cast_cost(PlayerId(0), &handle, None).unwrap();
         assert_eq!(quote, mana(i64::from(taxed), &[U]));
@@ -131,7 +123,7 @@ fn kioras_dismissal_costs_u_more_for_each_target_beyond_the_first() {
                 .unwrap()
         );
         Driver::cast(&mut g, CardId(0));
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
         // Before targets are chosen, only the open target choice prices them.
         for n in 0..4u32 {
@@ -143,18 +135,18 @@ fn kioras_dismissal_costs_u_more_for_each_target_beyond_the_first() {
         }
         assert!(g.quote_announced_targets_cost(PlayerId(1), 1).is_err());
         targets(&mut g, &[chosen]);
-        Driver::request(&mut g, u64::MAX);
+        g.req();
         assert!(g.quote_announced_targets_cost(PlayerId(0), 0).is_err());
         assert_eq!(g.state.rules.stack.last().unwrap().total_cost, total);
-        checked(&g);
+        assert_restorable(&g);
         assert_recoverable((&g).into());
         let lands = 1 + total.generic.to_u32().unwrap() + total.colored.len() as u32;
         Driver::pay(&mut g, &(1..lands).collect::<Vec<_>>());
-        settle(&mut g);
+        g.settle_and_recover();
         for (id, owner) in [(5, 1), (6, 2), (7, 3)] {
             let returned = chosen.contains(&id);
             assert_eq!(
-                zone(&g, id)
+                g.card_zone(id)
                     == Some(Zone::Hand {
                         owner: PlayerId(owner)
                     }),
@@ -162,7 +154,7 @@ fn kioras_dismissal_costs_u_more_for_each_target_beyond_the_first() {
                 "{id}"
             );
         }
-        assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+        assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
     }
 }
 
@@ -173,45 +165,36 @@ fn kioras_dismissal_costs_u_more_for_each_target_beyond_the_first() {
 #[test]
 fn consign_to_dust_locks_its_total_when_targets_are_announced() {
     use Color::G;
-    let mut g = Game::with_trace(
-        board_of(vec![lowered(CONSIGN_TO_DUST)])
-            .permanent_or_hand("Consign to Dust", 0, 0, true)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Sol Ring", 1, 1, false)
-            .permanent_or_hand("Glorious Anthem", 2, 2, false)
-            .permanent_or_hand("Shatter", 1, 1, true)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .libraries("Island", 2)
-            .prepare(),
-        TraceMode::Detailed,
-    );
+    let mut g = board_of(vec![lowered(CONSIGN_TO_DUST)])
+        .hand(0, "Consign to Dust")
+        .battlefield_n(0, "Forest", 6)
+        .battlefield(1, "Sol Ring")
+        .battlefield(2, "Glorious Anthem")
+        .hand(1, "Shatter")
+        .battlefield_n(1, "Mountain", 2)
+        .libraries("Island", 2)
+        .game(TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     targets(&mut g, &[&[7, 8]]);
-    Driver::request(&mut g, u64::MAX);
+    g.req();
     let locked = mana(4, &[G, G]);
     assert_eq!(g.state.rules.stack.last().unwrap().total_cost, locked);
     Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);
-    expect(&mut g, 0, Reason::Priority);
+    g.expect_decision(0, Reason::Priority);
     Driver::pass(&mut g);
-    expect(&mut g, 1, Reason::Priority);
+    g.expect_decision(1, Reason::Priority);
     Driver::cast(&mut g, CardId(9));
-    let sol_ring = Driver::object(&g, 7);
+    let sol_ring = g.obj(7);
     Driver::pick_object(&mut g, sol_ring);
     Driver::pay(&mut g, &[10, 11]);
-    expect(&mut g, 1, Reason::Priority);
+    g.expect_decision(1, Reason::Priority);
     let consign = &g.state.rules.stack[0];
     assert_eq!(consign.total_cost, locked);
     assert_eq!(consign.paid, Some(locked.clone()));
-    settle(&mut g);
-    assert_eq!(zone(&g, 7), Some(Zone::Graveyard { owner: PlayerId(1) }));
-    assert_eq!(zone(&g, 8), Some(Zone::Graveyard { owner: PlayerId(2) }));
-    assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(7), Some(Zone::Graveyard { owner: PlayerId(1) }));
+    assert_eq!(g.card_zone(8), Some(Zone::Graveyard { owner: PlayerId(2) }));
+    assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
 }
 
 /// Hinata, Dawn-Crowned (P0): "Spells you cast cost {1} less to cast for
@@ -235,30 +218,28 @@ fn hinata_changes_each_spells_cost_by_its_target_count() {
     ];
     let hinata = lowered(HINATA_DAWN_CROWNED);
     for (caster, spell, chosen, total) in rows {
-        let mut g = Game::with_trace(
-            board_of(vec![
-                hinata.clone(),
-                lowered(CONSIGN_TO_DUST),
-                lowered(KIORAS_DISMISSAL),
-                lowered(AGONY_WARP),
-            ])
-            .permanent_or_hand(spell, caster, caster, true)
-            .permanent_or_hand("Hinata, Dawn-Crowned", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 2, 2, false)
-            .permanent_or_hand("Sol Ring", 2, 2, false)
-            .permanent_or_hand("Glorious Anthem", 2, 2, false)
-            .permanent_or_hand("Dega Sanctuary", 3, 3, false)
-            .libraries("Island", 2)
-            .prepare(),
-            TraceMode::Detailed,
-        );
-        expect(&mut g, 0, Reason::Priority);
+        let mut g = board_of(vec![
+            hinata.clone(),
+            lowered(CONSIGN_TO_DUST),
+            lowered(KIORAS_DISMISSAL),
+            lowered(AGONY_WARP),
+        ])
+        .hand(caster, spell)
+        .battlefield(0, "Hinata, Dawn-Crowned")
+        .battlefield(0, "Island")
+        .battlefield(2, "Grizzly Bears")
+        .battlefield(2, "Sol Ring")
+        .battlefield(2, "Glorious Anthem")
+        .battlefield(3, "Dega Sanctuary")
+        .libraries("Island", 2)
+        .game(TraceMode::Detailed);
+        g.expect_decision(0, Reason::Priority);
         if caster == 1 {
             Driver::pass(&mut g);
-            expect(&mut g, 1, Reason::Priority);
+            g.expect_decision(1, Reason::Priority);
         }
-        let handle = observation(&g, caster)
+        let handle = g
+            .observe_seat(caster)
             .view
             .objects
             .into_iter()
@@ -275,14 +256,14 @@ fn hinata_changes_each_spells_cost_by_its_target_count() {
         if !chosen.is_empty() {
             targets(&mut g, chosen);
         }
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         assert!(matches!(d.shape, Shape::Pay { .. }), "{spell}: {d:?}");
         assert_eq!(
             g.state.rules.stack.last().unwrap().total_cost,
             total,
             "{spell}"
         );
-        checked(&g);
+        assert_restorable(&g);
         assert_recoverable((&g).into());
     }
 }
@@ -305,18 +286,14 @@ fn simulator_chooses_a_target_count_the_locked_total_can_fund() {
     };
     *multiplier = Some(Amount::SpellTargets { beyond: 0 });
     assert!(definition_tiers(&definition).is_ok());
-    let mut g = Game::with_trace(
-        board_of(vec![definition])
-            .permanent_or_hand("Kiora's Dismissal", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Glorious Anthem", 1, 1, false)
-            .permanent_or_hand("Dega Sanctuary", 2, 2, false)
-            .libraries("Island", 2)
-            .prepare(),
-        TraceMode::Detailed,
-    );
-    expect(&mut g, 0, Reason::Priority);
+    let mut g = board_of(vec![definition])
+        .hand(0, "Kiora's Dismissal")
+        .battlefield_n(0, "Island", 2)
+        .battlefield(1, "Glorious Anthem")
+        .battlefield(2, "Dega Sanctuary")
+        .libraries("Island", 2)
+        .game(TraceMode::Detailed);
+    g.expect_decision(0, Reason::Priority);
     let handle = hand_handle(&g);
     assert_eq!(
         g.quote_cast_cost(PlayerId(0), &handle, None).unwrap(),
@@ -329,20 +306,20 @@ fn simulator_chooses_a_target_count_the_locked_total_can_fund() {
     let prepared = g.prepared.clone();
     let mut strategy = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
     for _ in 0..24 {
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         if d.reason == Reason::Priority && !g.state.rules.stack.is_empty() {
             break;
         }
-        let answer = strategy.choose_with_game(&observation(&g, 0), &g).unwrap();
-        g.respond(d.player, d.id, answer).unwrap();
-        checked(&g);
+        let answer = strategy.choose_with_game(&g.observe_seat(0), &g).unwrap();
+        g.reply(&d, answer);
+        assert_restorable(&g);
     }
     let entry = g.state.rules.stack.last().expect("the spell was cast");
     assert_eq!(entry.total_cost, mana(1, &[U]));
     assert_eq!(entry.paid, Some(mana(1, &[U])));
-    settle(&mut g);
-    assert_eq!(zone(&g, 3), Some(Zone::Hand { owner: PlayerId(1) }));
-    assert_eq!(zone(&g, 4), Some(Zone::Hand { owner: PlayerId(2) }));
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(3), Some(Zone::Hand { owner: PlayerId(1) }));
+    assert_eq!(g.card_zone(4), Some(Zone::Hand { owner: PlayerId(2) }));
 }
 
 /// Under Hinata, the in-hand quote of hybrid Shattering Blow ({1}{R/W},
@@ -352,17 +329,14 @@ fn simulator_chooses_a_target_count_the_locked_total_can_fund() {
 #[test]
 fn simulator_casts_a_hybrid_spell_whose_bound_it_cannot_pay() {
     use mtg_sim::policy::{Policy, Strategy};
-    let mut g = Game::with_trace(
-        board_of(vec![lowered(HINATA_DAWN_CROWNED), lowered(SHATTERING_BLOW)])
-            .permanent_or_hand("Shattering Blow", 0, 0, true)
-            .permanent_or_hand("Hinata, Dawn-Crowned", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Sol Ring", 1, 1, false)
-            .libraries("Island", 2)
-            .prepare(),
-        TraceMode::Detailed,
-    );
-    expect(&mut g, 0, Reason::Priority);
+    let mut g = board_of(vec![lowered(HINATA_DAWN_CROWNED), lowered(SHATTERING_BLOW)])
+        .hand(0, "Shattering Blow")
+        .battlefield(0, "Hinata, Dawn-Crowned")
+        .battlefield(0, "Mountain")
+        .battlefield(1, "Sol Ring")
+        .libraries("Island", 2)
+        .game(TraceMode::Detailed);
+    g.expect_decision(0, Reason::Priority);
     let handle = hand_handle(&g);
     assert!(
         g.cast_cost_reduced_by_targets(PlayerId(0), &handle, CardFace::Front)
@@ -371,19 +345,19 @@ fn simulator_casts_a_hybrid_spell_whose_bound_it_cannot_pay() {
     let prepared = g.prepared.clone();
     let mut strategy = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
     for _ in 0..24 {
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         if d.reason == Reason::Priority && !g.state.rules.stack.is_empty() {
             break;
         }
-        let answer = strategy.choose_with_game(&observation(&g, 0), &g).unwrap();
-        g.respond(d.player, d.id, answer).unwrap();
-        checked(&g);
+        let answer = strategy.choose_with_game(&g.observe_seat(0), &g).unwrap();
+        g.reply(&d, answer);
+        assert_restorable(&g);
     }
     let entry = g.state.rules.stack.last().expect("the spell was cast");
     assert_eq!(entry.total_cost, mana(0, &[Color::R]));
     assert_eq!(entry.paid, Some(mana(0, &[Color::R])));
-    settle(&mut g);
-    assert_eq!(zone(&g, 3), Some(Zone::Exile));
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(3), Some(Zone::Exile));
 }
 
 /// One lasting change over a variable target set (CR 608.2b, 611.2c): Sway
@@ -416,35 +390,33 @@ fn a_variable_target_set_changes_every_legal_member() {
         ("Phalanx Formation", "Plains", &[6, 8], None, &[6, 8], false),
     ];
     for (spell, land, chosen, unsummoned, changed, drew) in rows {
-        let mut b = board_of(vec![lowered(SWAY_OF_ILLUSION), lowered(PHALANX_FORMATION)])
-            .permanent_or_hand(spell, 0, 0, true);
+        let mut b =
+            board_of(vec![lowered(SWAY_OF_ILLUSION), lowered(PHALANX_FORMATION)]).hand(0, spell);
         for _ in 1..=5 {
-            b = b.permanent_or_hand(land, 0, 0, false);
+            b = b.battlefield(0, land);
         }
-        let mut g = Game::with_trace(
-            b.permanent_or_hand("Grizzly Bears", 0, 0, false)
-                .permanent_or_hand("Llanowar Elves", 1, 1, false)
-                .permanent_or_hand("Storm Crow", 2, 2, false)
-                .permanent_or_hand("Grizzly Bears", 3, 3, false)
-                .permanent_or_hand("Unsummon", 1, 1, true)
-                .permanent_or_hand("Island", 1, 1, false)
-                .libraries("Island", 2)
-                .prepare(),
-            TraceMode::Detailed,
-        );
-        expect(&mut g, 0, Reason::Priority);
+        let mut g = b
+            .battlefield(0, "Grizzly Bears")
+            .battlefield(1, "Llanowar Elves")
+            .battlefield(2, "Storm Crow")
+            .battlefield(3, "Grizzly Bears")
+            .hand(1, "Unsummon")
+            .battlefield(1, "Island")
+            .libraries("Island", 2)
+            .game(TraceMode::Detailed);
+        g.expect_decision(0, Reason::Priority);
         Driver::cast(&mut g, CardId(0));
         targets(&mut g, &[chosen]);
-        Driver::request(&mut g, u64::MAX);
+        g.req();
         let cost = g.state.rules.stack.last().unwrap().total_cost.clone();
         let lands = cost.generic.to_u32().unwrap() + cost.colored.len() as u32;
         Driver::pay(&mut g, &(1..=lands).collect::<Vec<_>>());
         if let Some(id) = unsummoned {
-            expect(&mut g, 0, Reason::Priority);
+            g.expect_decision(0, Reason::Priority);
             Driver::pass(&mut g);
-            expect(&mut g, 1, Reason::Priority);
+            g.expect_decision(1, Reason::Priority);
             Driver::cast(&mut g, CardId(10));
-            let object = Driver::object(&g, id);
+            let object = g.obj(id);
             Driver::pick_object(&mut g, object);
             Driver::pay(&mut g, &[11]);
         }
@@ -456,29 +428,30 @@ fn a_variable_target_set_changes_every_legal_member() {
                 Reason::Priority => Driver::pass(&mut g),
                 Reason::ChooseValue { .. } => {
                     let answer = d.pick_one(&Candidate::Color { color: named }).unwrap();
-                    g.respond(d.player, d.id, answer).unwrap();
+                    g.reply(&d, answer);
                 }
                 ref reason => panic!("{spell}: unexpected {reason:?}"),
             }
         }
         assert!(g.state.rules.stack.is_empty(), "{spell}");
-        checked(&g);
+        assert_restorable(&g);
         assert_recoverable((&g).into());
-        observation(&g, 1);
-        let hand = observation(&g, 0)
+        g.observe_seat(1);
+        let hand = g
+            .observe_seat(0)
             .view
             .objects
             .into_iter()
             .filter(|o| o.zone == (Zone::Hand { owner: p(0) }))
             .count();
         assert_eq!(hand == 1, drew, "{spell} {chosen:?}");
-        assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: p(0) }));
+        assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: p(0) }));
         for id in [6, 7, 8, 9] {
             if Some(id) == unsummoned {
-                assert_eq!(zone(&g, id), Some(Zone::Hand { owner: p(1) }));
+                assert_eq!(g.card_zone(id), Some(Zone::Hand { owner: p(1) }));
                 continue;
             }
-            let object = Driver::object(&g, id);
+            let object = g.obj(id);
             let affected = if spell == "Sway of Illusion" {
                 g.characteristics(object).unwrap().colors == [named]
             } else {
@@ -511,39 +484,32 @@ fn a_target_minimum_bounds_the_announcement() {
     ];
     for (spell, creatures, refused, accepted, bounds) in rows {
         let mut b = board_of(vec![lowered(DWARVEN_SONG), lowered(HEARTS_ON_FIRE)])
-            .permanent_or_hand(spell, 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false);
+            .hand(0, spell)
+            .battlefield_n(0, "Mountain", 2);
         if creatures {
             b = b
-                .permanent_or_hand("Grizzly Bears", 0, 0, false)
-                .permanent_or_hand("Llanowar Elves", 1, 1, false)
-                .permanent_or_hand("Storm Crow", 2, 2, false);
+                .battlefield(0, "Grizzly Bears")
+                .battlefield(1, "Llanowar Elves")
+                .battlefield(2, "Storm Crow");
         }
-        let mut g = Game::with_trace(b.libraries("Island", 2).prepare(), TraceMode::Detailed);
-        expect(&mut g, 0, Reason::Priority);
+        let mut g = b.libraries("Island", 2).game(TraceMode::Detailed);
+        g.expect_decision(0, Reason::Priority);
         let cast = Candidate::Action {
-            action: Action::Cast {
-                card: Driver::object(&g, 0),
-            },
+            action: Action::Cast { card: g.obj(0) },
         };
-        let offered = Driver::request(&mut g, u64::MAX).candidates.contains(&cast);
+        let offered = g.req().candidates.contains(&cast);
         assert_eq!(offered, creatures, "{spell}");
         if !creatures {
             continue;
         }
         Driver::cast(&mut g, CardId(0));
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         let Shape::Pick { slots, .. } = &d.shape else {
             panic!("{d:?}");
         };
         assert_eq!((slots[0].min, slots[0].max), bounds, "{spell}");
         let index: Vec<_> = (0..6)
-            .map(|id| {
-                d.index(&Candidate::Object {
-                    object: Driver::object(&g, id),
-                })
-            })
+            .map(|id| d.index(&Candidate::Object { object: g.obj(id) }))
             .collect();
         let pick = |ids: &[u32]| Answer::Pick {
             picks: vec![ids.iter().map(|id| index[*id as usize].unwrap()).collect()],
@@ -553,8 +519,8 @@ fn a_target_minimum_bounds_the_announcement() {
             assert!(g.respond(d.player, d.id, pick(ids)).is_err(), "{spell}");
             assert_eq!(g.snapshot().unwrap(), before);
         }
-        g.respond(d.player, d.id, pick(accepted)).unwrap();
-        Driver::request(&mut g, u64::MAX);
+        g.reply(&d, pick(accepted));
+        g.req();
         let cost = g.state.rules.stack.last().unwrap().total_cost.clone();
         let lands = cost.generic.to_u32().unwrap() + cost.colored.len() as u32;
         Driver::pay(&mut g, &(1..=lands).collect::<Vec<_>>());
@@ -562,9 +528,9 @@ fn a_target_minimum_bounds_the_announcement() {
             Driver::pass(&mut g);
         }
         assert!(g.state.rules.stack.is_empty(), "{spell}");
-        checked(&g);
+        assert_restorable(&g);
         for id in [3, 4, 5] {
-            let c = g.characteristics(Driver::object(&g, id)).unwrap();
+            let c = g.characteristics(g.obj(id)).unwrap();
             let changed = if spell == "Dwarven Song" {
                 c.colors == [Color::R]
             } else {
@@ -604,19 +570,17 @@ fn a_combat_restriction_restricts_each_member_of_a_variable_set() {
         let mut b =
             board_of(definitions.to_vec()).permanent_or_hand(source, 0, 0, source != "Runed Arch");
         for _ in 1..=4 {
-            b = b.permanent_or_hand("Mountain", 0, 0, false);
+            b = b.battlefield(0, "Mountain");
         }
-        let mut g = Game::with_trace(
-            b.permanent_or_hand("Grizzly Bears", 0, 0, false)
-                .permanent_or_hand("Llanowar Elves", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .permanent_or_hand("Storm Crow", 1, 1, false)
-                .libraries("Island", 2)
-                .prepare(),
-            TraceMode::Detailed,
-        );
-        expect(&mut g, 0, Reason::Priority);
-        let object = Driver::object(&g, 0);
+        let mut g = b
+            .battlefield(0, "Grizzly Bears")
+            .battlefield(0, "Llanowar Elves")
+            .battlefield(1, "Grizzly Bears")
+            .battlefield(1, "Storm Crow")
+            .libraries("Island", 2)
+            .game(TraceMode::Detailed);
+        g.expect_decision(0, Reason::Priority);
+        let object = g.obj(0);
         Driver::action(
             &mut g,
             match source {
@@ -628,7 +592,7 @@ fn a_combat_restriction_restricts_each_member_of_a_variable_set() {
             },
         );
         loop {
-            let d = Driver::request(&mut g, u64::MAX);
+            let d = g.req();
             let answer = match d.reason {
                 Reason::AnnounceX => Answer::Number {
                     value: x.unwrap().into(),
@@ -637,18 +601,13 @@ fn a_combat_restriction_restricts_each_member_of_a_variable_set() {
                     picks: vec![
                         chosen
                             .iter()
-                            .map(|id| {
-                                d.index(&Candidate::Object {
-                                    object: Driver::object(&g, *id),
-                                })
-                                .unwrap()
-                            })
+                            .map(|id| d.index(&Candidate::Object { object: g.obj(*id) }).unwrap())
                             .collect(),
                     ],
                 },
                 _ => break,
             };
-            g.respond(d.player, d.id, answer).unwrap();
+            g.reply(&d, answer);
         }
         let cost = g.state.rules.stack.last().unwrap().total_cost.clone();
         let lands = cost.generic.to_u32().unwrap() + cost.colored.len() as u32;
@@ -656,7 +615,7 @@ fn a_combat_restriction_restricts_each_member_of_a_variable_set() {
         while !g.state.rules.stack.is_empty() {
             Driver::pass(&mut g);
         }
-        checked(&g);
+        assert_restorable(&g);
         let d = crate::evasion::attack(&mut g, &[5, 6]);
         let offered: Vec<_> = crate::evasion::offered(&g, &d)
             .into_iter()

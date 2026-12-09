@@ -61,53 +61,8 @@ const CLOUD: &str = record!("8512bd08-ecba-4e0e-b65c-8209764a65e5");
 /// to activate."
 const FERVENT_CHAMPION: &str = record!("8de50bda-1ef6-4ccf-9efc-fab10b7eb2e5");
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen activation-cost witness must lower: {result:?}");
-    };
-    definition.validate().unwrap();
-    *definition
-}
-
 fn board(records: &[&str]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog
-        .definitions
-        .extend(records.iter().map(|raw| lowered(raw)));
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    Board::new(catalog, "r5-activation-cost-witness").step(TurnStep::PrecombatMain)
-}
-
-fn game(b: Board) -> Game {
-    Game::with_trace(
-        b.libraries("Island", 8).seed([23; 32]).prepare(),
-        TraceMode::Detailed,
-    )
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-}
-
-/// Pass priority until the stack is empty, then check and recover.
-fn resolve(g: &mut Game) {
-    for _ in 0..32 {
-        let d = Driver::request(g, u64::MAX);
-        if g.state.rules.stack.is_empty() && d.reason == Reason::Priority {
-            break;
-        }
-        match d.reason {
-            Reason::Priority => Driver::pass(g),
-            ref other => panic!("unexpected decision {other:?}"),
-        }
-    }
-    assert!(g.state.rules.stack.is_empty());
-    checked(g);
-    assert_recoverable((&*g).into());
+    Board::from_catalog(mtg_witness::catalog(records), "r5-activation-cost-witness")
 }
 
 fn mana(generic: i64, colored: &[Color]) -> ManaCost {
@@ -123,10 +78,10 @@ fn mana(generic: i64, colored: &[Color]) -> ManaCost {
 /// activation has no lock and recovers.
 fn activate(g: &mut Game, id: u32, ability: u32, target: Option<u32>) -> ManaCost {
     let action = Action::ActivateAbility {
-        object: Driver::object(g, id),
+        object: g.obj(id),
         ability: ActivatedAbilityIdentity::Printed { index: ability },
     };
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     assert!(
         d.candidates.contains(&Candidate::Action {
             action: action.clone()
@@ -135,30 +90,16 @@ fn activate(g: &mut Game, id: u32, ability: u32, target: Option<u32>) -> ManaCos
     );
     Driver::action(g, action);
     if let Some(target) = target {
-        Driver::request(g, u64::MAX);
+        g.req();
         assert!(g.state.rules.stack.last().unwrap().cost_lock.is_none());
-        checked(g);
+        assert_restorable(g);
         assert_recoverable((&*g).into());
-        Driver::pick_object(g, Driver::object(g, target));
+        Driver::pick_object(g, g.obj(target));
     }
     // Advance to the mana window the announcement opens.
-    Driver::request(g, u64::MAX);
-    checked(g);
+    g.req();
+    assert_restorable(g);
     g.state.rules.stack.last().unwrap().total_cost.clone()
-}
-
-fn hand(g: &Game, player: u8) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| {
-            o.zone
-                == Zone::Hand {
-                    owner: PlayerId(player),
-                }
-        })
-        .count()
 }
 
 /// Ghalta, Primal Hunger ({10}{G}{G}) with Colossal Dreadmaw (6/6) and
@@ -180,21 +121,22 @@ fn spell_cost_bindings_read_current_power_as_the_cost_locks() {
         ),
     ] {
         let lands: u32 = 4 + u32::from(name == "Ghalta, Primal Hunger");
-        let mut b = board(&[raw])
-            .permanent_or_hand(name, 0, 0, true)
-            .permanent_or_hand("Colossal Dreadmaw", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false);
-        for _ in 0..lands {
-            b = b.permanent_or_hand("Forest", 0, 0, false);
-        }
-        let mut g = game(b);
+        let b = board(&[raw])
+            .hand(0, name)
+            .battlefield(0, "Colossal Dreadmaw")
+            .battlefield(0, "Grizzly Bears")
+            .battlefield_n(0, "Forest", lands as usize);
+        let mut g = b
+            .libraries("Island", 8)
+            .seed([23; 32])
+            .game(TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
-        Driver::request(&mut g, u64::MAX);
+        g.req();
         assert_eq!(g.state.rules.stack.last().unwrap().total_cost, total);
         let paid: Vec<u32> =
             (3..3 + total.colored.len() as u32 + total.generic.to_u32().unwrap()).collect();
         Driver::pay(&mut g, &paid);
-        resolve(&mut g);
+        g.settle_and_recover();
         assert_eq!(
             g.state.rules.objects[&CardId(0)].zone,
             Zone::Battlefield,
@@ -209,40 +151,39 @@ fn spell_cost_bindings_read_current_power_as_the_cost_locks() {
 /// {U} (CR 118.7d: a generic reduction never reduces colored mana).
 #[test]
 fn tamiyos_logbook_counts_other_artifacts_and_keeps_its_colored_mana() {
-    let mut g = game(
-        board(&[TAMIYOS_LOGBOOK])
-            .permanent_or_hand("Tamiyo's Logbook", 0, 0, false)
-            .permanent_or_hand("Darksteel Relic", 0, 0, false)
-            .permanent_or_hand("Wooden Sphere", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            // An opponent's artifact is not counted.
-            .permanent_or_hand("Sol Ring", 1, 1, false),
-    );
-    let before = hand(&g, 0);
+    let mut g = board(&[TAMIYOS_LOGBOOK])
+        .battlefield(0, "Tamiyo's Logbook")
+        .battlefield(0, "Darksteel Relic")
+        .battlefield(0, "Wooden Sphere")
+        .battlefield_n(0, "Island", 4)
+        // An opponent's artifact is not counted.
+        .battlefield(1, "Sol Ring")
+        .libraries("Island", 8)
+        .seed([23; 32])
+        .game(TraceMode::Detailed);
+    let before = g.hand_cards(0).len();
     assert_eq!(activate(&mut g, 0, 0, None), mana(3, &[Color::U]));
     Driver::pay(&mut g, &[3, 4, 5, 6]);
-    resolve(&mut g);
-    assert_eq!(hand(&g, 0), before + 1);
+    g.settle_and_recover();
+    assert_eq!(g.hand_cards(0).len(), before + 1);
 
-    let mut g = game(
-        board(&[TAMIYOS_LOGBOOK])
-            .permanent_or_hand("Tamiyo's Logbook", 0, 0, false)
-            .permanent_or_hand("Darksteel Relic", 0, 0, false)
-            .permanent_or_hand("Wooden Sphere", 0, 0, false)
-            .permanent_or_hand("Sol Ring", 0, 0, false)
-            .permanent_or_hand("Izzet Signet", 0, 0, false)
-            .permanent_or_hand("Pristine Talisman", 0, 0, false)
-            .permanent_or_hand("Standing Stones", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false),
-    );
-    let before = hand(&g, 0);
+    let mut g = board(&[TAMIYOS_LOGBOOK])
+        .battlefield(0, "Tamiyo's Logbook")
+        .battlefield(0, "Darksteel Relic")
+        .battlefield(0, "Wooden Sphere")
+        .battlefield(0, "Sol Ring")
+        .battlefield(0, "Izzet Signet")
+        .battlefield(0, "Pristine Talisman")
+        .battlefield(0, "Standing Stones")
+        .battlefield(0, "Island")
+        .libraries("Island", 8)
+        .seed([23; 32])
+        .game(TraceMode::Detailed);
+    let before = g.hand_cards(0).len();
     assert_eq!(activate(&mut g, 0, 0, None), mana(0, &[Color::U]));
     Driver::pay(&mut g, &[7]);
-    resolve(&mut g);
-    assert_eq!(hand(&g, 0), before + 1);
+    g.settle_and_recover();
+    assert_eq!(g.hand_cards(0).len(), before + 1);
 }
 
 /// Esquire of the King: "{4}{W}, {T}: Creatures you control get +1/+1 until
@@ -251,27 +192,25 @@ fn tamiyos_logbook_counts_other_artifacts_and_keeps_its_colored_mana() {
 /// without a legendary creature the printed {4}{W} remains.
 #[test]
 fn esquire_of_the_king_reduces_only_while_its_condition_holds() {
-    let mut g = game(
-        board(&[ESQUIRE_OF_THE_KING])
-            .permanent_or_hand("Esquire of the King", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false),
-    );
+    let mut g = board(&[ESQUIRE_OF_THE_KING])
+        .battlefield(0, "Esquire of the King")
+        .battlefield_n(0, "Plains", 3)
+        .libraries("Island", 8)
+        .seed([23; 32])
+        .game(TraceMode::Detailed);
     assert_eq!(activate(&mut g, 0, 0, None), mana(4, &[Color::W]));
 
-    let mut g = game(
-        board(&[ESQUIRE_OF_THE_KING])
-            .permanent_or_hand("Esquire of the King", 0, 0, false)
-            .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false),
-    );
+    let mut g = board(&[ESQUIRE_OF_THE_KING])
+        .battlefield(0, "Esquire of the King")
+        .battlefield(0, "Isamaru, Hound of Konda")
+        .battlefield_n(0, "Plains", 3)
+        .libraries("Island", 8)
+        .seed([23; 32])
+        .game(TraceMode::Detailed);
     assert_eq!(activate(&mut g, 0, 0, None), mana(2, &[Color::W]));
     Driver::pay(&mut g, &[2, 3, 4]);
-    resolve(&mut g);
-    let isamaru = g.characteristics(Driver::object(&g, 1)).unwrap();
+    g.settle_and_recover();
+    let isamaru = g.characteristics(g.obj(1)).unwrap();
     assert_eq!(isamaru.power, Some(Quantity::from(3)));
 }
 
@@ -281,7 +220,7 @@ fn esquire_of_the_king_reduces_only_while_its_condition_holds() {
 /// round trip and journal recovery, and five Swamps pay it.
 #[test]
 fn a_multiplied_activation_change_repeats_its_coloured_symbols() {
-    let mut stone = lowered(LORESEEKERS_STONE);
+    let mut stone = mtg_witness::lower(LORESEEKERS_STONE);
     stone.activated[0].cost_changes[0].change = SpellCostChange::Increase {
         mana: mana(0, &[Color::B]),
     };
@@ -291,23 +230,19 @@ fn a_multiplied_activation_change_repeats_its_coloured_symbols() {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog.validate().unwrap();
-    let mut g = game(
-        Board::new(catalog, "r5-activation-cost-witness")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Loreseeker's Stone", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
-            .permanent_or_hand("Unsummon", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false),
-    );
+    let mut g = Board::from_catalog(catalog, "r5-activation-cost-witness")
+        .battlefield(0, "Loreseeker's Stone")
+        .hand(0, "Grizzly Bears")
+        .hand(0, "Unsummon")
+        .battlefield_n(0, "Swamp", 5)
+        .libraries("Island", 8)
+        .seed([23; 32])
+        .game(TraceMode::Detailed);
     assert_eq!(activate(&mut g, 0, 0, None), mana(3, &[Color::B, Color::B]));
     assert_recoverable((&g).into());
     Driver::pay(&mut g, &[3, 4, 5, 6, 7]);
-    resolve(&mut g);
-    assert_eq!(hand(&g, 0), 5);
+    g.settle_and_recover();
+    assert_eq!(g.hand_cards(0).len(), 5);
 }
 
 /// CR 601.2f, 602.2b, 605.1a: a battlefield static lowers every activated
@@ -440,12 +375,15 @@ fn battlefield_statics_lower_activated_abilities() {
     for (records, cards, hand, activations) in rows {
         let mut b = board(records);
         for (name, controller) in cards {
-            b = b.permanent_or_hand(name, *controller, *controller, false);
+            b = b.battlefield(*controller, name);
         }
         for name in hand {
-            b = b.permanent_or_hand(name, 0, 0, true);
+            b = b.hand(0, name);
         }
-        let mut g = game(b);
+        let mut g = b
+            .libraries("Island", 8)
+            .seed([23; 32])
+            .game(TraceMode::Detailed);
         for (id, ability, target, total, paid) in activations {
             assert_eq!(
                 &activate(&mut g, *id, *ability, *target),
@@ -455,26 +393,26 @@ fn battlefield_statics_lower_activated_abilities() {
             assert_recoverable((&g).into());
             if !paid.is_empty() {
                 Driver::pay(&mut g, paid);
-                resolve(&mut g);
+                g.settle_and_recover();
             }
         }
     }
     // CR 605.1a: a mana ability locks as it is activated. Tortoise takes
     // Cabal Coffers' {2} to {1}; sacrificing the Tortoise to Ashnod's Altar
     // mid-payment keeps {1}, so one {C} remains beside {B}{B}.
-    let mut g = game(
-        board(&[BLOSSOMING_TORTOISE, CABAL_COFFERS, ASHNODS_ALTAR])
-            .permanent_or_hand("Blossoming Tortoise", 0, 0, false)
-            .permanent_or_hand("Cabal Coffers", 0, 0, false)
-            .permanent_or_hand("Ashnod's Altar", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false),
-    );
-    Driver::request(&mut g, u64::MAX);
-    let coffers = Driver::object(&g, 1);
+    let mut g = board(&[BLOSSOMING_TORTOISE, CABAL_COFFERS, ASHNODS_ALTAR])
+        .battlefield(0, "Blossoming Tortoise")
+        .battlefield(0, "Cabal Coffers")
+        .battlefield(0, "Ashnod's Altar")
+        .battlefield_n(0, "Swamp", 2)
+        .libraries("Island", 8)
+        .seed([23; 32])
+        .game(TraceMode::Detailed);
+    g.req();
+    let coffers = g.obj(1);
     Driver::action(&mut g, Action::ActivateMana { object: coffers });
-    let d = Driver::request(&mut g, u64::MAX);
-    let altar = Driver::object(&g, 2);
+    let d = g.req();
+    let altar = g.obj(2);
     let source = d
         .index(&Candidate::Action {
             action: Action::ActivateMana { object: altar },
@@ -487,14 +425,11 @@ fn battlefield_statics_lower_activated_abilities() {
             pay: PayAnswer::Activate { source },
         },
     );
-    assert_eq!(
-        Driver::request(&mut g, u64::MAX).reason,
-        Reason::SacrificeCost
-    );
-    let tortoise = Driver::object(&g, 0);
+    assert_eq!(g.req().reason, Reason::SacrificeCost);
+    let tortoise = g.obj(0);
     Driver::pick_object(&mut g, tortoise);
     Driver::pay(&mut g, &[]);
-    checked(&g);
+    assert_restorable(&g);
     assert_eq!(
         g.state.rules.players[0].mana,
         [(Color::B, Quantity::from(2)), (Color::C, Quantity::from(1))].into()

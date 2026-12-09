@@ -25,79 +25,19 @@ const GATEKEEPER_GARGOYLE: &str = record!("a175de44-3a7e-4165-8f9a-8173c0df13d6"
 
 const P0: PlayerId = PlayerId(0);
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen counted-amount witness must lower: {result:?}");
-    };
-    definition.validate().unwrap();
-    *definition
-}
-
 fn board(records: &[&str]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog
-        .definitions
-        .extend(records.iter().map(|raw| lowered(raw)));
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    Board::new(catalog, "r5-counted-amounts-witness").step(TurnStep::PrecombatMain)
-}
-
-fn game(b: Board) -> Game {
-    Game::with_trace(
-        b.libraries("Island", 8).seed([11; 32]).prepare(),
-        TraceMode::Detailed,
-    )
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
+    Board::from_catalog(mtg_witness::catalog(records), "r5-counted-amounts-witness")
 }
 
 /// Pass priority until the stack is empty, then check and replay.
 fn resolve(g: &mut Game) {
-    for _ in 0..32 {
-        let d = Driver::request(g, u64::MAX);
-        if g.state.rules.stack.is_empty() && d.reason == Reason::Priority {
-            break;
-        }
-        match d.reason {
-            Reason::Priority => Driver::pass(g),
-            Reason::OrderTriggers => {
-                let order = (0..u32::try_from(d.candidates.len()).unwrap()).collect();
-                g.respond(d.player, d.id, Answer::Order { order }).unwrap();
-            }
-            ref other => panic!("unexpected decision {other:?}"),
-        }
-    }
-    assert!(g.state.rules.stack.is_empty());
-    checked(g);
-    assert_recoverable((&*g).into());
-}
-
-fn q(value: i64) -> Quantity {
-    Quantity::from(value)
-}
-
-fn pt(g: &Game, id: u32) -> (Quantity, Quantity) {
-    g.pt(g.obj(id))
-}
-
-fn graveyard(owner: u8) -> Zone {
-    Zone::Graveyard {
-        owner: PlayerId(owner),
-    }
-}
-
-/// The battlefield tokens `player` controls named `name`.
-fn tokens(g: &Game, player: PlayerId, name: &str) -> Vec<Object> {
-    g.tokens(player.0, Some(name))
-        .into_iter()
-        .map(|id| g.current(id).unwrap().clone())
-        .collect()
+    g.resolve_with(|_, d| match d.reason {
+        Reason::OrderTriggers => Answer::Order {
+            order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
+        },
+        _ => panic!("unexpected decision {d:?}"),
+    });
+    g.checked_recoverable();
 }
 
 fn evaluated_tokens(d: &Definition) -> bool {
@@ -113,54 +53,56 @@ fn evaluated_tokens(d: &Definition) -> bool {
 /// creatures its controller controls.
 #[test]
 fn counted_static_modifications_recount_as_objects_move() {
-    let mut g = game(
-        board(&[WIGHT_OF_PRECINCT_SIX, BENALISH_HONOR_GUARD])
-            .permanent_or_hand("Wight of Precinct Six", 0, 0, false)
-            .permanent_or_hand("Benalish Honor Guard", 0, 0, false)
-            .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, false)
-            .permanent_or_hand("Isamaru, Hound of Konda", 1, 1, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .card("Grizzly Bears", 1, 1, graveyard(1))
-            .card("Lightning Bolt", 1, 1, graveyard(1))
-            .card("Grizzly Bears", 0, 0, graveyard(0)),
-    );
+    let mut g = board(&[WIGHT_OF_PRECINCT_SIX, BENALISH_HONOR_GUARD])
+        .battlefield(0, "Wight of Precinct Six")
+        .battlefield(0, "Benalish Honor Guard")
+        .battlefield(0, "Isamaru, Hound of Konda")
+        .battlefield(1, "Isamaru, Hound of Konda")
+        .battlefield(1, "Grizzly Bears")
+        .hand(0, "Lightning Bolt")
+        .battlefield(0, "Mountain")
+        .graveyard(1, "Grizzly Bears")
+        .graveyard(1, "Lightning Bolt")
+        .graveyard(0, "Grizzly Bears")
+        .libraries("Island", 8)
+        .seed([11; 32])
+        .game(TraceMode::Detailed);
     // One creature card in the opponent's graveyard; an instant and the
     // controller's own creature card do not count.
-    assert_eq!(pt(&g, 0), (q(2), q(2)));
+    assert_eq!(g.pt(g.obj(0)), (Quantity::from(2), Quantity::from(2)));
     // One legendary creature the guard's controller controls.
-    assert_eq!(pt(&g, 1), (q(3), q(2)));
-    let bears = Driver::object(&g, 4);
+    assert_eq!(g.pt(g.obj(1)), (Quantity::from(3), Quantity::from(2)));
+    let bears = g.obj(4);
     Driver::cast(&mut g, CardId(5));
     Driver::pick_object(&mut g, bears);
     Driver::pay(&mut g, &[6]);
     resolve(&mut g);
-    assert_eq!(g.zone(Driver::object(&g, 4)), Some(graveyard(1)));
-    assert_eq!(pt(&g, 0), (q(3), q(3)));
-    assert_eq!(pt(&g, 1), (q(3), q(2)));
+    assert_eq!(g.card_zone(4), Some(Zone::Graveyard { owner: PlayerId(1) }));
+    assert_eq!(g.pt(g.obj(0)), (Quantity::from(3), Quantity::from(3)));
+    assert_eq!(g.pt(g.obj(1)), (Quantity::from(3), Quantity::from(2)));
 }
 
 /// CR 111.1, 608.2h: Storm Herd ({8}{W}{W}) creates one Pegasus for each
 /// point of its caster's life total as it resolves.
 #[test]
 fn storm_herd_creates_tokens_equal_to_the_life_total() {
-    let herd = lowered(STORM_HERD);
+    let herd = mtg_witness::lower(STORM_HERD);
     assert!(evaluated_tokens(&herd));
-    let mut b = board(&[STORM_HERD])
-        .permanent_or_hand("Storm Herd", 0, 0, true)
-        .life(P0, q(6));
-    for _ in 0..10 {
-        b = b.permanent_or_hand("Plains", 0, 0, false);
-    }
-    let mut g = game(b);
+    let b = board(&[STORM_HERD])
+        .hand(0, "Storm Herd")
+        .life(P0, Quantity::from(6))
+        .battlefield_n(0, "Plains", 10);
+    let mut g = b
+        .libraries("Island", 8)
+        .seed([11; 32])
+        .game(TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     resolve(&mut g);
-    assert_eq!(g.zone(Driver::object(&g, 0)), Some(graveyard(0)));
-    let pegasi = tokens(&g, P0, "Pegasus Token");
+    assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+    let pegasi = g.tokens(0, Some("Pegasus Token"));
     assert_eq!(pegasi.len(), 6);
-    assert!(g.has_keyword(pegasi[0].id, KeywordAbility::Flying));
+    assert!(g.has_keyword(pegasi[0], KeywordAbility::Flying));
 }
 
 /// CR 601.2h, 602.2b, 608.2h: Ghoulcaller Gisa's X is the power of the
@@ -168,16 +110,15 @@ fn storm_herd_creates_tokens_equal_to_the_life_total() {
 /// information after it left.
 #[test]
 fn ghoulcaller_gisa_reads_the_sacrificed_creatures_power() {
-    let mut g = game(
-        board(&[GHOULCALLER_GISA])
-            .permanent_or_hand("Ghoulcaller Gisa", 0, 0, false)
-            .permanent_or_hand("Colossal Dreadmaw", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false),
-    );
-    assert!(evaluated_tokens(
-        g.copiable_definition(Driver::object(&g, 0)).unwrap()
-    ));
-    let gisa = Driver::object(&g, 0);
+    let mut g = board(&[GHOULCALLER_GISA])
+        .battlefield(0, "Ghoulcaller Gisa")
+        .battlefield(0, "Colossal Dreadmaw")
+        .battlefield(0, "Swamp")
+        .libraries("Island", 8)
+        .seed([11; 32])
+        .game(TraceMode::Detailed);
+    assert!(evaluated_tokens(g.copiable_definition(g.obj(0)).unwrap()));
+    let gisa = g.obj(0);
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -186,38 +127,37 @@ fn ghoulcaller_gisa_reads_the_sacrificed_creatures_power() {
         },
     );
     Driver::pay(&mut g, &[2]);
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert_eq!(d.reason, Reason::SacrificeCost, "{d:?}");
     // "Another creature": Gisa is not offered.
-    let dreadmaw = Driver::object(&g, 1);
+    let dreadmaw = g.obj(1);
     assert_eq!(d.candidates, vec![Candidate::Object { object: dreadmaw }]);
     Driver::pick_object(&mut g, dreadmaw);
     resolve(&mut g);
-    assert_eq!(g.zone(Driver::object(&g, 1)), Some(graveyard(0)));
-    assert_eq!(tokens(&g, P0, "Zombie Token").len(), 6);
+    assert_eq!(g.card_zone(1), Some(Zone::Graveyard { owner: PlayerId(0) }));
+    assert_eq!(g.tokens(0, Some("Zombie Token")).len(), 6);
 }
 
 /// CR 107.1a: Infernal Contract loses half the life total, rounded up;
 /// Endless Ranks of the Dead lowers half its Zombie count, rounded down.
 #[test]
 fn halves_round_as_printed() {
-    let ranks = lowered(ENDLESS_RANKS);
+    let ranks = mtg_witness::lower(ENDLESS_RANKS);
     let printed = format!("{:?}", ranks.triggered);
     assert!(printed.contains("Half"), "{printed}");
     assert!(!printed.contains("round_up: true"), "{printed}");
     assert!(evaluated_tokens(&ranks));
-    let mut g = game(
-        board(&[INFERNAL_CONTRACT])
-            .permanent_or_hand("Infernal Contract", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .life(P0, q(7)),
-    );
+    let mut g = board(&[INFERNAL_CONTRACT])
+        .hand(0, "Infernal Contract")
+        .battlefield_n(0, "Swamp", 3)
+        .life(P0, Quantity::from(7))
+        .libraries("Island", 8)
+        .seed([11; 32])
+        .game(TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3]);
     resolve(&mut g);
-    assert_eq!(g.state.rules.players[0].life, q(3));
+    assert_eq!(g.state.rules.players[0].life, Quantity::from(3));
 }
 
 /// CR 614.1c, 614.12, 122.6: Diregraf Colossus enters with a counter for
@@ -226,7 +166,7 @@ fn halves_round_as_printed() {
 /// battlefield the same way.
 #[test]
 fn entry_counters_count_as_the_permanent_enters() {
-    let gargoyle = lowered(GATEKEEPER_GARGOYLE);
+    let gargoyle = mtg_witness::lower(GATEKEEPER_GARGOYLE);
     assert!(gargoyle.static_abilities.iter().any(|a| matches!(
         &a.effect,
         StaticEffect::EntersWithCounters {
@@ -238,22 +178,24 @@ fn entry_counters_count_as_the_permanent_enters() {
             ..
         }
     )));
-    let mut g = game(
-        board(&[DIREGRAF_COLOSSUS, DEATH_BARON])
-            .permanent_or_hand("Diregraf Colossus", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .card("Death Baron", 0, 0, graveyard(0))
-            .card("Diregraf Colossus", 0, 0, graveyard(0))
-            .card("Grizzly Bears", 0, 0, graveyard(0))
-            .card("Death Baron", 1, 1, graveyard(1)),
-    );
+    let mut g = board(&[DIREGRAF_COLOSSUS, DEATH_BARON])
+        .hand(0, "Diregraf Colossus")
+        .battlefield_n(0, "Swamp", 3)
+        .graveyard(0, "Death Baron")
+        .graveyard(0, "Diregraf Colossus")
+        .graveyard(0, "Grizzly Bears")
+        .graveyard(1, "Death Baron")
+        .libraries("Island", 8)
+        .seed([11; 32])
+        .game(TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3]);
     resolve(&mut g);
-    let colossus = Driver::object(&g, 0);
+    let colossus = g.obj(0);
     assert_eq!(g.zone(colossus), Some(Zone::Battlefield));
-    assert_eq!(g.current(colossus).unwrap().plus_one_counters, q(2));
-    assert_eq!(pt(&g, 0), (q(4), q(4)));
+    assert_eq!(
+        g.current(colossus).unwrap().plus_one_counters,
+        Quantity::from(2)
+    );
+    assert_eq!(g.pt(g.obj(0)), (Quantity::from(4), Quantity::from(4)));
 }

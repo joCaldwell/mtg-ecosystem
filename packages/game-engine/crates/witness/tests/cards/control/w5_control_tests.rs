@@ -20,22 +20,6 @@ fn prepared(cards: &[(&str, u8, bool)]) -> Prepared {
     board.libraries("Forest", 4).prepare()
 }
 
-fn checked(g: &Game) {
-    assert_restorable(g);
-}
-
-fn hand(g: &Game, seat: u8) -> usize {
-    g.hand_cards(seat).len()
-}
-
-fn life(g: &Game, seat: u8) -> Quantity {
-    g.life(seat)
-}
-
-fn next_choice(g: &mut Game) -> Decision<Rules> {
-    g.next_choice()
-}
-
 /// The pending decision is `player`'s optional effect; answer it.
 fn choose(g: &mut Game, player: u8, accept: bool) {
     let d = g.next_choice();
@@ -53,10 +37,6 @@ fn cast_bears(g: &mut Game) {
     g.play_spell(0).pay(&[1, 2]).to_priority();
 }
 
-fn settle(g: &mut Game) {
-    g.settle_stack();
-}
-
 /// Rhystic Study: "Whenever an opponent casts a spell, you may draw a card
 /// unless that player pays {1}." The caster decides the payment first; only
 /// unpaid does the controller choose to draw (CR 118.12a, 608.2d).
@@ -71,8 +51,8 @@ fn rhystic_study_offers_the_caster_payment_then_the_controller_draw() {
             ("Forest", 0, false),
         ]));
         cast_bears(&mut g);
-        let before = hand(&g, 1);
-        let offer = next_choice(&mut g);
+        let before = g.hand_cards(1).len();
+        let offer = g.next_choice();
         assert_eq!(
             (offer.player, offer.reason),
             (PlayerId(0), Reason::OptionalEffect)
@@ -84,8 +64,8 @@ fn rhystic_study_offers_the_caster_payment_then_the_controller_draw() {
         } else {
             choose(&mut g, 1, draw);
         }
-        settle(&mut g);
-        assert_eq!(hand(&g, 1), before + usize::from(draw));
+        g.settle_stack();
+        assert_eq!(g.hand_cards(1).len(), before + usize::from(draw));
         assert_recoverable((&g).into());
     }
 }
@@ -102,8 +82,8 @@ fn souls_attendant_gains_life_only_when_accepted() {
         ]));
         cast_bears(&mut g);
         choose(&mut g, 1, accept);
-        settle(&mut g);
-        assert_eq!(life(&g, 1), Quantity::from(LIFE + i64::from(accept)));
+        g.settle_stack();
+        assert_eq!(g.life(1), Quantity::from(LIFE + i64::from(accept)));
     }
 }
 
@@ -121,9 +101,9 @@ fn wooden_sphere_gains_life_only_after_its_controller_pays() {
     ]));
     cast_bears(&mut g);
     choose(&mut g, 1, false);
-    settle(&mut g);
-    assert_eq!(life(&g, 1), Quantity::from(LIFE));
-    assert!(!g.current(Driver::object(&g, 4)).unwrap().tapped);
+    g.settle_stack();
+    assert_eq!(g.life(1), Quantity::from(LIFE));
+    assert!(!g.current(g.obj(4)).unwrap().tapped);
 }
 
 #[test]
@@ -138,26 +118,23 @@ fn thirst_for_knowledge_offers_artifact_or_two_unrestricted_discards() {
         ]));
         Driver::cast(&mut g, CardId(0));
         Driver::pay(&mut g, &[1, 2, 3]);
-        let offer = next_choice(&mut g);
+        let offer = g.next_choice();
         assert_eq!(
             (offer.player, &offer.reason),
             (PlayerId(0), &Reason::OptionalEffect)
         );
         assert_recoverable((&g).into());
         let choice = if pay {
-            Candidate::Object {
-                object: Driver::object(&g, 4),
-            }
+            Candidate::Object { object: g.obj(4) }
         } else {
             Candidate::Flag {
                 flag: Flag::Decline,
             }
         };
-        g.respond(offer.player, offer.id, offer.pick_one(&choice).unwrap())
-            .unwrap();
+        g.reply(&offer, offer.pick_one(&choice).unwrap());
         if !pay {
-            let discard = next_choice(&mut g);
-            checked(&g);
+            let discard = g.next_choice();
+            assert_restorable(&g);
             let picks = discard
                 .candidates
                 .iter()
@@ -171,15 +148,10 @@ fn thirst_for_knowledge_offers_artifact_or_two_unrestricted_discards() {
                 })
                 .take(2)
                 .collect();
-            g.respond(
-                discard.player,
-                discard.id,
-                Answer::Pick { picks: vec![picks] },
-            )
-            .unwrap();
+            g.reply(&discard, Answer::Pick { picks: vec![picks] });
         }
-        settle(&mut g);
-        assert_eq!(hand(&g, 0), if pay { 3 } else { 2 });
+        g.settle_stack();
+        assert_eq!(g.hand_cards(0).len(), if pay { 3 } else { 2 });
         assert_recoverable((&g).into());
     }
 }
@@ -195,17 +167,17 @@ fn dega_sanctuary_replaces_the_original_life_gain() {
         )
         .life(PlayerId(0), LIFE.into())
         .step(TurnStep::Untap)
-        .permanent_or_hand("Dega Sanctuary", 0, 0, false)
-        .permanent_or_hand("Kamahl, Pit Fighter", 1, 1, false);
+        .battlefield(0, "Dega Sanctuary")
+        .battlefield(1, "Kamahl, Pit Fighter");
         if black {
-            board = board.permanent_or_hand("Royal Assassin", 0, 0, false);
+            board = board.battlefield(0, "Royal Assassin");
         }
         if red {
-            board = board.permanent_or_hand("Kamahl, Pit Fighter", 0, 0, false);
+            board = board.battlefield(0, "Kamahl, Pit Fighter");
         }
         let mut g = Game::new(board.libraries("Forest", 4).prepare());
         for _ in 0..=g.live_players().len() {
-            let decision = Driver::request(&mut g, u64::MAX);
+            let decision = g.req();
             assert_eq!(decision.reason, Reason::Priority);
             if g.state.rules.turn.step == TurnStep::Upkeep {
                 break;
@@ -216,8 +188,8 @@ fn dega_sanctuary_replaces_the_original_life_gain() {
         assert_eq!(g.state.rules.turn.step, TurnStep::Upkeep);
         assert_eq!(g.state.rules.stack.len(), usize::from(black));
         assert_recoverable((&g).into());
-        settle(&mut g);
-        assert_eq!(life(&g, 0), (LIFE + gain).into());
+        g.settle_stack();
+        assert_eq!(g.life(0), (LIFE + gain).into());
         assert_recoverable((&g).into());
     }
 }

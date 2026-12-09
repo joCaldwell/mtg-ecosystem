@@ -47,32 +47,22 @@ fn resolve_all(g: &mut Game) {
 #[test]
 fn mulldrifter_evoke_replaces_its_cost_and_sacrifices_it_on_entry() {
     for (evoke, lands) in [(true, 3), (false, 5), (false, 3)] {
-        let mut fixture = board(&[(MULLDRIFTER, Some(Tiers::EXECUTES))]).permanent_or_hand(
-            "Mulldrifter",
-            0,
-            0,
-            true,
-        );
-        for _ in 0..lands {
-            fixture = fixture.permanent_or_hand("Island", 0, 0, false);
-        }
-        let mut g = Game::with_trace(
-            fixture.libraries("Island", 4).prepare(),
-            TraceMode::Detailed,
-        );
+        let fixture = board(&[(MULLDRIFTER, Some(Tiers::EXECUTES))])
+            .hand(0, "Mulldrifter")
+            .battlefield_n(0, "Island", lands as usize);
+        let mut g = fixture.libraries("Island", 4).game(TraceMode::Detailed);
         let definition = g.definition(CardId(0)).unwrap();
         assert_eq!(
             definition.characteristics.mana_cost.generic,
             Quantity::from(4)
         );
         Driver::cast(&mut g, CardId(0));
-        let d = expect(&mut g, 0, Reason::AdditionalCosts);
+        let d = g.expect_decision(0, Reason::AdditionalCosts);
         assert!(evoke_candidate(&d), "{d:?}");
         let picks = if evoke { vec![0] } else { vec![] };
-        g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
-            .unwrap();
-        Driver::request(&mut g, u64::MAX);
-        checked(&g);
+        g.reply(&d, Answer::Pick { picks: vec![picks] });
+        g.req();
+        assert_restorable(&g);
         let cost = g.state.rules.stack.last().unwrap().total_cost.clone();
         assert_eq!(
             cost.generic,
@@ -82,15 +72,15 @@ fn mulldrifter_evoke_replaces_its_cost_and_sacrifices_it_on_entry() {
         let paid: Vec<u32> = (1..=lands).collect();
         Driver::pay(&mut g, &paid);
         if !evoke && lands < 5 {
-            expect(&mut g, 0, Reason::Priority);
+            g.expect_decision(0, Reason::Priority);
             assert!(g.state.rules.stack.is_empty());
-            assert_eq!(zone(&g, 0), Some(Zone::Hand { owner: PlayerId(0) }));
+            assert_eq!(g.card_zone(0), Some(Zone::Hand { owner: PlayerId(0) }));
             continue;
         }
         let drifter = g.state.rules.stack.last().unwrap().source;
         resolve_all(&mut g);
         let owner = PlayerId(0);
-        assert_eq!(hand_size(&g, 0), 2, "the draw resolves either way");
+        assert_eq!(g.hand_cards(0).len(), 2, "the draw resolves either way");
         let card = g.state.rules.objects[&CardId(0)].clone();
         assert_eq!(
             card.zone,
@@ -137,7 +127,7 @@ fn advance(
     stop: impl Fn(&Game, &Decision<Rules>) -> bool,
 ) -> Decision<Rules> {
     let d = advance_unchecked(g, attackers, stop);
-    checked(g);
+    assert_restorable(g);
     d
 }
 
@@ -149,7 +139,7 @@ fn advance_unchecked(
     stop: impl Fn(&Game, &Decision<Rules>) -> bool,
 ) -> Decision<Rules> {
     for _ in 0..256 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if stop(g, &d) {
             return d;
         }
@@ -166,7 +156,7 @@ fn advance_unchecked(
             },
             other => panic!("unexpected decision {other:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("the board never reached its stop");
 }
@@ -181,44 +171,34 @@ fn advance_unchecked(
 fn dregscape_zombie_unearths_with_haste_and_is_exiled() {
     for bolted in [false, true] {
         let mut fixture = board(&[(DREGSCAPE_ZOMBIE, Some(Tiers::EXECUTES))])
-            .card(
-                "Dregscape Zombie",
-                0,
-                0,
-                Zone::Graveyard { owner: PlayerId(0) },
-            )
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Dregscape Zombie", 0, 0, true);
+            .graveyard(0, "Dregscape Zombie")
+            .battlefield(0, "Swamp")
+            .hand(0, "Dregscape Zombie");
         if bolted {
-            fixture = fixture
-                .permanent_or_hand("Lightning Bolt", 0, 0, true)
-                .permanent_or_hand("Mountain", 0, 0, false);
+            fixture = fixture.hand(0, "Lightning Bolt").battlefield(0, "Mountain");
         }
-        let mut g = Game::with_trace(
-            fixture.libraries("Island", 4).prepare(),
-            TraceMode::Detailed,
-        );
+        let mut g = fixture.libraries("Island", 4).game(TraceMode::Detailed);
         let unearth = |g: &Game, card| Action::ActivateAbility {
-            object: Driver::object(g, card),
+            object: g.obj(card),
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         };
         let (from_graveyard, from_hand) = (unearth(&g, 0), unearth(&g, 2));
-        let offered = actions(&mut g);
+        let offered = g.priority_actions();
         assert!(offered.contains(&from_graveyard));
         assert!(
             !offered.contains(&from_hand),
             "a hand card offers no unearth"
         );
         Driver::action(&mut g, from_graveyard);
-        checked(&g);
+        assert_restorable(&g);
         Driver::pay(&mut g, &[1]);
         assert_eq!(
-            zone(&g, 0),
+            g.card_zone(0),
             Some(Zone::Graveyard { owner: PlayerId(0) }),
             "the card stays until the ability resolves"
         );
         resolve_all(&mut g);
-        let zombie = Driver::object(&g, 0);
+        let zombie = g.obj(0);
         assert_eq!(g.zone(zombie), Some(Zone::Battlefield));
         let exile = Zone::Exile;
         if bolted {
@@ -227,7 +207,7 @@ fn dregscape_zombie_unearths_with_haste_and_is_exiled() {
             Driver::pick_object(&mut g, zombie);
             Driver::pay(&mut g, &[4]);
             resolve_all(&mut g);
-            assert_eq!(zone(&g, 0), Some(exile), "exiled instead of dying");
+            assert_eq!(g.card_zone(0), Some(exile), "exiled instead of dying");
             assert_redirect(
                 &mut g,
                 zombie,
@@ -243,8 +223,7 @@ fn dregscape_zombie_unearths_with_haste_and_is_exiled() {
                     .any(|c| matches!(c, Candidate::Object { object } if *object == zombie)),
                 "{d:?}"
             );
-            g.respond(d.player, d.id, d.attack(vec![(zombie, PlayerId(1))]))
-                .unwrap();
+            g.reply(&d, d.attack(vec![(zombie, PlayerId(1))]));
         }
         // The delayed trigger resolves at the next end step.
         advance(&mut g, &[], |g, d| {
@@ -252,13 +231,13 @@ fn dregscape_zombie_unearths_with_haste_and_is_exiled() {
                 && g.state.rules.turn.step == TurnStep::End
                 && g.state.rules.stack.is_empty()
                 && g.state.rules.turn.number == 1
-                && zone(g, 0) == Some(Zone::Exile)
+                && g.card_zone(0) == Some(Zone::Exile)
         });
-        checked(&g);
+        assert_restorable(&g);
         assert_recoverable((&g).into());
-        assert_eq!(zone(&g, 0), Some(exile));
+        assert_eq!(g.card_zone(0), Some(exile));
         if !bolted {
-            assert_eq!(life(&g, 1), plus(&Quantity::from(40), -2), "it attacked");
+            assert_eq!(g.life(1), plus(&Quantity::from(40), -2), "it attacked");
         }
     }
 }
@@ -278,21 +257,18 @@ fn a_graveyard_ability_returns_its_own_card_once() {
     ] {
         let mut fixture = board(&[(record, Some(Tiers::EXECUTES))])
             .graveyard(0, name)
-            .permanent_or_hand(name, 0, 0, false);
+            .battlefield(0, name);
         for _ in 0..2 * lands {
-            fixture = fixture.permanent_or_hand(land, 0, 0, false);
+            fixture = fixture.battlefield(0, land);
         }
-        let mut g = Game::with_trace(
-            fixture.libraries("Island", 4).prepare(),
-            TraceMode::Detailed,
-        );
+        let mut g = fixture.libraries("Island", 4).game(TraceMode::Detailed);
         let activate = |g: &Game, card| Action::ActivateAbility {
-            object: Driver::object(g, card),
+            object: g.obj(card),
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         };
         let (from_graveyard, on_battlefield) = (activate(&g, 0), activate(&g, 1));
-        let before = Driver::object(&g, 0);
-        let offered = actions(&mut g);
+        let before = g.obj(0);
+        let offered = g.priority_actions();
         assert!(offered.contains(&from_graveyard), "{name}");
         assert!(
             !offered.contains(&on_battlefield),
@@ -301,12 +277,12 @@ fn a_graveyard_ability_returns_its_own_card_once() {
         for paid in [2..2 + lands, 2 + lands..2 + 2 * lands] {
             Driver::action(&mut g, from_graveyard.clone());
             Driver::pay(&mut g, &paid.collect::<Vec<_>>());
-            checked(&g);
+            assert_restorable(&g);
         }
         assert_eq!(g.state.rules.stack.len(), 2, "{name}");
         resolve_all(&mut g);
-        assert_eq!(zone(&g, 0), Some(to), "{name}");
-        let card = Driver::object(&g, 0);
+        assert_eq!(g.card_zone(0), Some(to), "{name}");
+        let card = g.obj(0);
         assert_eq!(
             card.incarnation,
             before.incarnation + 1,
@@ -331,23 +307,20 @@ fn a_graveyard_trigger_returns_its_own_card() {
         (SQUEE, "Squee, Goblin Nabob", hand),
         (BLOODGHAST, "Bloodghast", Zone::Battlefield),
     ] {
-        let mut g = Game::with_trace(
-            board(&[(record, Some(Tiers::EXECUTES))])
-                .graveyard(0, name)
-                .permanent_or_hand(name, 0, 0, false)
-                .permanent_or_hand("Swamp", 0, 0, true)
-                .libraries("Island", 8)
-                .prepare(),
-            TraceMode::Detailed,
-        );
-        let before = Driver::object(&g, 0);
+        let mut g = board(&[(record, Some(Tiers::EXECUTES))])
+            .graveyard(0, name)
+            .battlefield(0, name)
+            .hand(0, "Swamp")
+            .libraries("Island", 8)
+            .game(TraceMode::Detailed);
+        let before = g.obj(0);
         if to == Zone::Battlefield {
-            let land = Driver::object(&g, 2);
+            let land = g.obj(2);
             Driver::action(&mut g, Action::PlayLand { object: land });
         }
         let mut stacked = 0;
         loop {
-            let d = Driver::request(&mut g, u64::MAX);
+            let d = g.req();
             match d.reason {
                 Reason::Priority => {
                     stacked = stacked.max(g.state.rules.stack.len());
@@ -360,7 +333,7 @@ fn a_graveyard_trigger_returns_its_own_card() {
                     } else {
                         d.block(vec![])
                     };
-                    g.respond(d.player, d.id, none).unwrap();
+                    g.reply(&d, none);
                 }
                 other => panic!("{name}: unexpected decision {other:?}"),
             }
@@ -373,9 +346,9 @@ fn a_graveyard_trigger_returns_its_own_card() {
             &[Candidate::Flag { flag: Flag::Accept }],
         );
         resolve_all(&mut g);
-        assert_eq!(zone(&g, 0), Some(to), "{name}");
+        assert_eq!(g.card_zone(0), Some(to), "{name}");
         assert_eq!(
-            Driver::object(&g, 0).incarnation,
+            g.obj(0).incarnation,
             before.incarnation + 1,
             "{name} moved once"
         );
@@ -388,51 +361,38 @@ fn a_graveyard_trigger_returns_its_own_card() {
 /// top of the library, and the state restores exactly.
 #[test]
 fn unearthed_creature_put_on_top_of_its_library_is_exiled_instead() {
-    let mut g = Game::with_trace(
-        board(&[(DREGSCAPE_ZOMBIE, Some(Tiers::EXECUTES)), (GRIPTIDE, None)])
-            .card(
-                "Dregscape Zombie",
-                0,
-                0,
-                Zone::Graveyard { owner: PlayerId(0) },
-            )
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Griptide", 1, 1, true)
-            .permanent_or_hand("Island", 1, 1, false)
-            .permanent_or_hand("Island", 1, 1, false)
-            .permanent_or_hand("Island", 1, 1, false)
-            .permanent_or_hand("Island", 1, 1, false)
-            .libraries("Island", 4)
-            .prepare(),
-        TraceMode::Detailed,
-    );
+    let mut g = board(&[(DREGSCAPE_ZOMBIE, Some(Tiers::EXECUTES)), (GRIPTIDE, None)])
+        .graveyard(0, "Dregscape Zombie")
+        .battlefield(0, "Swamp")
+        .hand(1, "Griptide")
+        .battlefield_n(1, "Island", 4)
+        .libraries("Island", 4)
+        .game(TraceMode::Detailed);
     let unearth = Action::ActivateAbility {
-        object: Driver::object(&g, 0),
+        object: g.obj(0),
         ability: ActivatedAbilityIdentity::Printed { index: 0 },
     };
     Driver::action(&mut g, unearth);
     Driver::pay(&mut g, &[1]);
     resolve_all(&mut g);
-    let zombie = Driver::object(&g, 0);
+    let zombie = g.obj(0);
     assert_eq!(g.zone(zombie), Some(Zone::Battlefield));
     let library_before = g.state.rules.libraries[&PlayerId(0)].clone();
     g.actual_journal = Some(Box::default());
     // Seat 0 passes; seat 1 casts Griptide at the unearthed Zombie.
-    let d = expect(&mut g, 0, Reason::Priority);
-    g.respond(
-        d.player,
-        d.id,
+    let d = g.expect_decision(0, Reason::Priority);
+    g.reply(
+        &d,
         d.pick_one(&Candidate::Action {
             action: Action::Pass,
         })
         .unwrap(),
-    )
-    .unwrap();
+    );
     Driver::cast(&mut g, CardId(2));
     Driver::pick_object(&mut g, zombie);
     Driver::pay(&mut g, &[3, 4, 5, 6]);
     resolve_all(&mut g);
-    assert_eq!(zone(&g, 0), Some(Zone::Exile));
+    assert_eq!(g.card_zone(0), Some(Zone::Exile));
     assert_redirect(
         &mut g,
         zombie,
@@ -444,7 +404,7 @@ fn unearthed_creature_put_on_top_of_its_library_is_exiled_instead() {
         library_before,
         "the exiled card is not also on top of the library"
     );
-    checked(&g);
+    assert_restorable(&g);
     assert_recoverable((&g).into());
 }
 
@@ -484,39 +444,33 @@ fn assert_redirect(
 #[test]
 fn flame_jab_retraces_from_the_graveyard_by_discarding_a_land() {
     let game = |land: bool| {
-        Game::with_trace(
-            board(&[(FLAME_JAB, Some(Tiers::EXECUTES))])
-                .graveyard(0, "Flame Jab")
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Lightning Bolt", 0, 0, true)
-                .permanent_or_hand(if land { "Forest" } else { "Lightning Bolt" }, 0, 0, true)
-                .libraries("Island", 4)
-                .prepare(),
-            TraceMode::Detailed,
-        )
+        board(&[(FLAME_JAB, Some(Tiers::EXECUTES))])
+            .graveyard(0, "Flame Jab")
+            .battlefield(0, "Mountain")
+            .hand(0, "Lightning Bolt")
+            .hand(0, if land { "Forest" } else { "Lightning Bolt" })
+            .libraries("Island", 4)
+            .game(TraceMode::Detailed)
     };
-    let retrace = |g: &Game| Action::Cast {
-        card: Driver::object(g, 0),
-    };
+    let retrace = |g: &Game| Action::Cast { card: g.obj(0) };
     let mut g = game(false);
-    let offered = actions(&mut g);
+    let offered = g.priority_actions();
     assert!(!offered.contains(&retrace(&g)), "no land card to discard");
     let mut g = game(true);
-    let offered = actions(&mut g);
+    let offered = g.priority_actions();
     assert!(offered.contains(&retrace(&g)));
-    let forest = Driver::object(&g, 3);
+    let forest = g.obj(3);
     let cast = retrace(&g);
     Driver::action(&mut g, cast);
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     let target = d
         .pick_one(&Candidate::Player {
             player: PlayerId(1),
         })
         .unwrap();
-    g.respond(d.player, d.id, target).unwrap();
+    g.reply(&d, target);
     Driver::pay(&mut g, &[1]);
-    let d = expect(
-        &mut g,
+    let d = g.expect_decision(
         0,
         Reason::ChosenObjectCost {
             action: CostChoiceAction::Discard,
@@ -527,18 +481,17 @@ fn flame_jab_retraces_from_the_graveyard_by_discarding_a_land() {
         vec![Candidate::Object { object: forest }],
         "only the land card can pay retrace"
     );
-    checked(&g);
-    g.respond(d.player, d.id, d.pick_one(&d.candidates[0]).unwrap())
-        .unwrap();
+    assert_restorable(&g);
+    g.reply(&d, d.pick_one(&d.candidates[0]).unwrap());
     resolve_all(&mut g);
-    assert_eq!(zone(&g, 3), Some(Zone::Graveyard { owner: PlayerId(0) }));
-    assert_eq!(life(&g, 1), plus(&Quantity::from(40), -1));
+    assert_eq!(g.card_zone(3), Some(Zone::Graveyard { owner: PlayerId(0) }));
+    assert_eq!(g.life(1), plus(&Quantity::from(40), -1));
     assert_eq!(
-        zone(&g, 0),
+        g.card_zone(0),
         Some(Zone::Graveyard { owner: PlayerId(0) }),
         "a retraced spell is not exiled"
     );
-    assert_eq!(zone(&g, 2), Some(Zone::Hand { owner: PlayerId(0) }));
+    assert_eq!(g.card_zone(2), Some(Zone::Hand { owner: PlayerId(0) }));
 }
 
 /// Mardu Scout: "Dash {1}{R}." Announcing dash replaces {R}{R} with {1}{R}
@@ -549,30 +502,26 @@ fn flame_jab_retraces_from_the_graveyard_by_discarding_a_land() {
 #[test]
 fn mardu_scout_dash_gives_haste_and_returns_it_at_end_step() {
     for dash in [true, false] {
-        let mut g = Game::with_trace(
-            board(&[(MARDU_SCOUT, Some(Tiers::EXECUTES))])
-                .permanent_or_hand("Mardu Scout", 0, 0, true)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand(if dash { "Forest" } else { "Mountain" }, 0, 0, false)
-                .libraries("Island", 4)
-                .prepare(),
-            TraceMode::Detailed,
-        );
+        let mut g = board(&[(MARDU_SCOUT, Some(Tiers::EXECUTES))])
+            .hand(0, "Mardu Scout")
+            .battlefield(0, "Mountain")
+            .battlefield(0, if dash { "Forest" } else { "Mountain" })
+            .libraries("Island", 4)
+            .game(TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
-        let d = expect(&mut g, 0, Reason::AdditionalCosts);
+        let d = g.expect_decision(0, Reason::AdditionalCosts);
         assert!(
             matches!(d.candidates.as_slice(), [Candidate::AdditionalCost { id, mana }]
                 if id == mtg_contracts::DASH_COST && mana.generic == Quantity::from(1)),
             "{d:?}"
         );
         let picks = if dash { vec![0] } else { vec![] };
-        g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
-            .unwrap();
-        Driver::request(&mut g, u64::MAX);
-        checked(&g);
+        g.reply(&d, Answer::Pick { picks: vec![picks] });
+        g.req();
+        assert_restorable(&g);
         Driver::pay(&mut g, &[1, 2]);
         resolve_all(&mut g);
-        let scout = Driver::object(&g, 0);
+        let scout = g.obj(0);
         assert_eq!(g.zone(scout), Some(Zone::Battlefield));
         let d = advance(&mut g, &[], |_, d| d.reason == Reason::Attackers);
         let offered = d
@@ -585,24 +534,20 @@ fn mardu_scout_dash_gives_haste_and_returns_it_at_end_step() {
         } else {
             vec![]
         };
-        g.respond(d.player, d.id, d.attack(attack)).unwrap();
+        g.reply(&d, d.attack(attack));
         advance(&mut g, &[], |g, d| {
             d.reason == Reason::Priority
                 && g.state.rules.turn.step == TurnStep::End
                 && g.state.rules.stack.is_empty()
-                && (!dash || zone(g, 0) == Some(Zone::Hand { owner: PlayerId(0) }))
+                && (!dash || g.card_zone(0) == Some(Zone::Hand { owner: PlayerId(0) }))
         });
-        checked(&g);
+        assert_restorable(&g);
         assert_recoverable((&g).into());
         if dash {
-            assert_eq!(
-                life(&g, 1),
-                plus(&Quantity::from(40), -3),
-                "the 3/1 attacked"
-            );
-            assert_eq!(zone(&g, 0), Some(Zone::Hand { owner: PlayerId(0) }));
+            assert_eq!(g.life(1), plus(&Quantity::from(40), -3), "the 3/1 attacked");
+            assert_eq!(g.card_zone(0), Some(Zone::Hand { owner: PlayerId(0) }));
         } else {
-            assert_eq!(life(&g, 1), Quantity::from(40));
+            assert_eq!(g.life(1), Quantity::from(40));
             assert_eq!(g.zone(scout), Some(Zone::Battlefield), "it stays");
         }
     }
@@ -613,30 +558,23 @@ fn mardu_scout_dash_gives_haste_and_returns_it_at_end_step() {
 #[test]
 fn dash_return_respects_the_commander_replacement_choice() {
     for choose_command_zone in [false, true] {
-        let mut g = Game::with_trace(
-            board(&[(KOLAGHAN_STORMS_FURY, Some(Tiers::EXECUTES))])
-                .permanent_or_hand("Kolaghan, the Storm's Fury", 0, 0, true)
-                .permanent_or_hand("Swamp", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .commander(CardId(0))
-                .libraries("Island", 4)
-                .prepare(),
-            TraceMode::Detailed,
-        );
+        let mut g = board(&[(KOLAGHAN_STORMS_FURY, Some(Tiers::EXECUTES))])
+            .hand(0, "Kolaghan, the Storm's Fury")
+            .battlefield(0, "Swamp")
+            .battlefield(0, "Mountain")
+            .battlefield_n(0, "Forest", 3)
+            .commander(CardId(0))
+            .libraries("Island", 4)
+            .game(TraceMode::Detailed);
         Driver::cast(&mut g, CardId(0));
-        let d = expect(&mut g, 0, Reason::AdditionalCosts);
-        g.respond(
-            d.player,
-            d.id,
+        let d = g.expect_decision(0, Reason::AdditionalCosts);
+        g.reply(
+            &d,
             Answer::Pick {
                 picks: vec![vec![0]],
             },
-        )
-        .unwrap();
-        Driver::request(&mut g, u64::MAX);
+        );
+        g.req();
         Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
         resolve_all(&mut g);
 
@@ -659,14 +597,14 @@ fn dash_return_respects_the_commander_replacement_choice() {
             Flag::Destination
         };
         let answer = d.pick_one(&Candidate::Flag { flag }).unwrap();
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
         resolve_all(&mut g);
         let expected = if choose_command_zone {
             Zone::Command { owner }
         } else {
             Zone::Hand { owner }
         };
-        assert_eq!(zone(&g, 0), Some(expected));
+        assert_eq!(g.card_zone(0), Some(expected));
     }
 }
 
@@ -699,16 +637,16 @@ fn simulator_plans_graveyard_casts_and_dash_only_from_the_engine_quote() {
             let mut fixture = board(&[(record, None), (GOD_PHARAOHS_STATUE, None)])
                 .card(name, 0, 0, zone)
                 // A land card to discard; the policy may play another first.
-                .permanent_or_hand("Plains", 0, 0, true)
-                .permanent_or_hand("Plains", 0, 0, true);
+                .hand(0, "Plains")
+                .hand(0, "Plains");
             for land in lands {
-                fixture = fixture.permanent_or_hand(land, 0, 0, false);
+                fixture = fixture.battlefield(0, land);
             }
             for _ in 0..5 {
                 fixture = fixture.graveyard(0, "Swamp");
             }
             if statue {
-                fixture = fixture.permanent_or_hand("God-Pharaoh's Statue", 1, 1, false);
+                fixture = fixture.battlefield(1, "God-Pharaoh's Statue");
             }
             let mut g = Game::new(fixture.libraries("Island", 4).prepare());
             let catalog = g.prepared.catalog.clone();
@@ -717,8 +655,8 @@ fn simulator_plans_graveyard_casts_and_dash_only_from_the_engine_quote() {
                 action: Action::Pass,
             };
             let (answer, d) = loop {
-                let request = Driver::request(&mut g, u64::MAX);
-                let o = observation(&g, 0);
+                let request = g.req();
+                let o = g.observe_seat(0);
                 let d = o.decision.clone().unwrap();
                 assert_eq!(d.reason, Reason::Priority);
                 let answer = strategy.choose_with_game(&o, &g).unwrap();
@@ -729,7 +667,7 @@ fn simulator_plans_graveyard_casts_and_dash_only_from_the_engine_quote() {
                     ))
                 };
                 if land(&answer) {
-                    g.respond(request.player, request.id, answer).unwrap();
+                    g.reply(&request, answer);
                     continue;
                 }
                 // An observation alone plans none of these casts.

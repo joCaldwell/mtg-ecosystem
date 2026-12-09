@@ -43,23 +43,12 @@ fn game(cards: &[(&str, u8, bool)], adjust: impl FnOnce(Board) -> Board) -> Game
     g
 }
 
-fn resolve(g: &mut Game, quantum: u64, id: u32, targets: Vec<TargetEntity>) {
-    g.play_spell(id)
-        .quantum(quantum)
-        .targets(targets)
-        .resolve_checked();
-}
-
 fn player(player: PlayerId) -> TargetEntity {
     TargetEntity::Player { player }
 }
 
 fn object(g: &Game, id: u32) -> TargetEntity {
     TargetEntity::Object { object: g.obj(id) }
-}
-
-fn life(g: &Game, seat: PlayerId) -> Quantity {
-    g.life(seat.0)
 }
 
 /// The installed rules seat 0's view shows, without handles and origins.
@@ -120,16 +109,22 @@ fn skullcrack_damage_lands_through_an_earlier_shield() {
                     |board| board,
                 );
                 let target = if walker { object(&g, 5) } else { player(P1) };
-                let before = life(&g, P1);
-                resolve(&mut g, quantum, 3, vec![target]);
-                resolve(&mut g, quantum, 4, vec![target]);
+                let before = g.life(P1.0);
+                g.play_spell(3)
+                    .quantum(quantum)
+                    .targets(vec![target])
+                    .resolve_checked();
+                g.play_spell(4)
+                    .quantum(quantum)
+                    .targets(vec![target])
+                    .resolve_checked();
                 let landed = if crack { -3 } else { 0 };
                 if walker {
                     let jace = g.state.rules.objects[&CardId(5)].zone;
                     assert_eq!(jace == Zone::Battlefield, !crack, "{spell}");
-                    assert_eq!(life(&g, P1), before);
+                    assert_eq!(g.life(P1.0), before);
                 } else {
-                    assert_eq!(life(&g, P1), plus(&before, landed), "{spell}");
+                    assert_eq!(g.life(P1.0), plus(&before, landed), "{spell}");
                 }
                 // CR 615.12: the shield prevented nothing and stays whole.
                 assert!(
@@ -172,10 +167,16 @@ fn wild_slash_installs_its_rule_only_when_ferocious() {
             cards.push(("Colossal Dreadmaw", 0, false));
         }
         let mut g = game(&cards, |board| board);
-        let before = life(&g, P1);
-        resolve(&mut g, u64::MAX, 2, vec![player(P1)]);
-        resolve(&mut g, u64::MAX, 3, vec![player(P1)]);
-        assert_eq!(life(&g, P1), plus(&before, if ferocious { -2 } else { 0 }));
+        let before = g.life(P1.0);
+        g.play_spell(2)
+            .quantum(u64::MAX)
+            .targets(vec![player(P1)])
+            .resolve_checked();
+        g.play_spell(3)
+            .quantum(u64::MAX)
+            .targets(vec![player(P1)])
+            .resolve_checked();
+        assert_eq!(g.life(P1.0), plus(&before, if ferocious { -2 } else { 0 }));
         // The conditional installs from a nested address (CR 608.2c).
         assert_eq!(
             g.state

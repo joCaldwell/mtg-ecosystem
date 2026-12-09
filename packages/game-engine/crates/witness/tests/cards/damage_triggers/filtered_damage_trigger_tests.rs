@@ -7,12 +7,8 @@ fn catalog() -> Catalog {
     let mut c = FixtureCatalog::Witness.get().clone();
     let manifest = mtg_witness::CURRENT_MANIFEST;
     for raw in [
-        include_str!(
-            "../../../../../tests/fixtures/cards/ba5055ce-6809-47a4-bee6-fb97a5b60f8a.json"
-        ),
-        include_str!(
-            "../../../../../tests/fixtures/cards/4caa8e68-e599-416f-b839-3d009569ff29.json"
-        ),
+        mtg_witness::record!("ba5055ce-6809-47a4-bee6-fb97a5b60f8a"),
+        mtg_witness::record!("4caa8e68-e599-416f-b839-3d009569ff29"),
     ] {
         let mtg_compiler::CompileResult::Lowered { definition } =
             mtg_witness::compile(manifest, raw)
@@ -32,7 +28,7 @@ fn catalog() -> Catalog {
 }
 fn prepared(sources: &[(&str, u8, u8, Zone)]) -> Prepared {
     let c = catalog();
-    let mut board = Board::new(c, "step-program-domain-witness").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(c, "step-program-domain-witness");
     for &(name, owner, controller, zone) in sources {
         board = board.card(name, owner, controller, zone);
     }
@@ -40,7 +36,7 @@ fn prepared(sources: &[(&str, u8, u8, Zone)]) -> Prepared {
     board.prepare()
 }
 fn passive(g: &mut Game) {
-    let r = Driver::request(g, u64::MAX);
+    let r = g.req();
     let (player, decision_id) = (r.player, r.id);
     let response = match r.clone() {
         Decision {
@@ -93,7 +89,7 @@ fn passive(g: &mut Game) {
 }
 fn to_step(g: &mut Game, number: u64, step: TurnStep) {
     for _ in 0..500 {
-        let _ = Driver::request(g, u64::MAX);
+        let _ = g.req();
         if g.state.rules.turn.number == number && g.state.rules.turn.step == step {
             return;
         }
@@ -103,7 +99,7 @@ fn to_step(g: &mut Game, number: u64, step: TurnStep) {
 }
 fn placed(g: &mut Game) {
     loop {
-        match Driver::request(g, u64::MAX) {
+        match g.req() {
             Decision {
                 reason: Reason::Priority,
                 ..
@@ -153,7 +149,7 @@ fn resolve(g: &mut Game) {
             },
         );
     }
-    let _ = Driver::request(g, u64::MAX);
+    let _ = g.req();
 }
 
 fn game() -> Game {
@@ -166,7 +162,7 @@ fn attack(g: &mut Game, turn: u64, attacks: &[(u32, u8)]) {
     to_step(g, turn, TurnStep::DeclareAttackers);
     let attacks = attacks
         .iter()
-        .map(|(id, p)| (Driver::object(g, *id), PlayerId(*p)))
+        .map(|(id, p)| (g.obj(*id), PlayerId(*p)))
         .collect();
     Driver::answer(g, u64::MAX, g.next_test_decision().attack(attacks));
 }
@@ -203,16 +199,13 @@ fn grouped_combat_damage_keeps_one_trigger_per_recipient_and_only_matching_membe
         by: mtg_contracts::kir::EventGroupBy::Recipient,
     });
     definition.capabilities = definition.requirements();
-    let mut board = Board::new(catalog, "grouped-combat-damage")
-        .step(TurnStep::PrecombatMain)
-        .card("Research Thief", 0, 0, Zone::Battlefield)
-        .card("Alpha Myr", 0, 0, Zone::Battlefield)
-        .card("Alpha Myr", 0, 0, Zone::Battlefield)
-        .card("Alpha Myr", 0, 0, Zone::Battlefield)
-        .card("Grizzly Bears", 0, 0, Zone::Battlefield);
+    let mut board = Board::from_catalog(catalog, "grouped-combat-damage")
+        .battlefield(0, "Research Thief")
+        .battlefield_n(0, "Alpha Myr", 3)
+        .battlefield(0, "Grizzly Bears");
     let mut attacks = vec![(1, 1), (2, 1), (3, 2), (4, 1)];
     for source in 5..21 {
-        board = board.card("Alpha Myr", 0, 0, Zone::Battlefield);
+        board = board.battlefield(0, "Alpha Myr");
         attacks.push((source, 1));
     }
     let prepared = limit_stack(board.libraries("Swamp", 8).prepare(), 2);
@@ -271,11 +264,11 @@ fn filtered_damage_exact_sources_separate_observer_damager_and_owner() {
     pending(&mut g);
     assert_eq!(g.state.rules.pending_triggers.len(), 1);
     let trigger = &g.state.rules.pending_triggers[0];
-    assert_eq!(trigger.source, Some(Driver::object(&g, 0)));
+    assert_eq!(trigger.source, Some(g.obj(0)));
     assert_eq!(trigger.controller, PlayerId(0));
     assert_eq!(trigger.source_facts.as_ref().unwrap().owner, PlayerId(2));
     assert!(
-        matches!(witness(trigger),TriggerEventWitness::DamageDealt {damage,..} if damage.source.object==Driver::object(&g,1) && damage.source.owner==PlayerId(3) && damage.source.controller==PlayerId(0))
+        matches!(witness(trigger),TriggerEventWitness::DamageDealt {damage,..} if damage.source.object==g.obj(1) && damage.source.owner==PlayerId(3) && damage.source.controller==PlayerId(0))
     );
 
     placed(&mut g);

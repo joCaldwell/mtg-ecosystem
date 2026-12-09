@@ -12,16 +12,14 @@ fn zenith_game(watcher: &str, card: &str, watcher_seat: u8) -> Game {
         (watcher, Some(Tiers::EXECUTES)),
         (DOUBLING_SEASON, Some(Tiers::EXECUTES)),
     ])
-    .permanent_or_hand("Black Sun's Zenith", 0, 0, true)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand("Swamp", 0, 0, false)
-    .permanent_or_hand(card, watcher_seat, watcher_seat, false)
-    .permanent_or_hand("Doubling Season", 0, 0, false)
-    .permanent_or_hand("Colossal Dreadmaw", 0, 0, false)
-    .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
-    .permanent_or_hand("Unsummon", 0, 0, true)
-    .permanent_or_hand("Island", 0, 0, false)
+    .hand(0, "Black Sun's Zenith")
+    .battlefield_n(0, "Swamp", 3)
+    .battlefield(watcher_seat, card)
+    .battlefield(0, "Doubling Season")
+    .battlefield(0, "Colossal Dreadmaw")
+    .battlefield(1, "Colossal Dreadmaw")
+    .hand(0, "Unsummon")
+    .battlefield(0, "Island")
     .libraries("Island", 2)
     .prepare();
     Game::with_trace(prepared, TraceMode::Detailed)
@@ -30,8 +28,7 @@ fn zenith_game(watcher: &str, card: &str, watcher_seat: u8) -> Game {
 fn cast_zenith(g: &mut Game, x: i64) {
     Driver::cast(g, CardId(0));
     let d = expect(g, 0, &Reason::AnnounceX);
-    g.respond(d.player, d.id, Answer::Number { value: x.into() })
-        .unwrap();
+    g.reply(&d, Answer::Number { value: x.into() });
     Driver::pay(g, if x == 0 { &[1, 2] } else { &[1, 2, 3] });
 }
 
@@ -79,7 +76,7 @@ fn nest_of_scarabs_binds_each_holders_settled_placement_amount() {
                 .any(|(i, row)| {
                     matches!(&row.witness, TriggerEventWitness::CounterChanged { change, .. }
                 if matches!(change.holder, CounterHolder::Permanent { object, .. }
-                    if object == Driver::object(&g, holder))
+                    if object == g.obj(holder))
                     && change.placed_by == [PlayerId(0)])
                         && json["state"]["pending_triggers"][i]["binding"]["amounts"]["occurrence"]
                             == serde_json::to_value(Quantity::from(amount)).unwrap()
@@ -134,18 +131,17 @@ fn nest_of_scarabs_binds_each_holders_settled_placement_amount() {
         assert!(branch.validate_state().is_err(), "accepted {lie}");
     }
     let d = expect(&mut g, 0, &Reason::OrderTriggers);
-    g.respond(d.player, d.id, Answer::Order { order: vec![1, 0] })
-        .unwrap();
+    g.reply(&d, Answer::Order { order: vec![1, 0] });
     let d = Driver::request(&mut g, 1);
     assert_eq!(d.reason, Reason::Priority);
     assert_eq!(g.state.rules.stack.len(), 2);
     assert_recoverable_pending(&g);
     Driver::cast(&mut g, CardId(8));
-    let removed = Driver::object(&g, 6);
+    let removed = g.obj(6);
     Driver::pick_object(&mut g, removed);
     Driver::pay(&mut g, &[9]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 6), Zone::Hand { owner: PlayerId(0) });
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(6).unwrap(), Zone::Hand { owner: PlayerId(0) });
     let mut counts = token_counts(&g);
     counts.sort();
     assert_eq!(counts, [1, 2]);
@@ -158,15 +154,13 @@ fn hapatra_creates_one_snake_per_holder_even_when_a_placement_is_doubled() {
     pending_placements(&mut g, 3);
     let d = expect(&mut g, 0, &Reason::OrderTriggers);
     assert_eq!(d.candidates.len(), 3);
-    g.respond(
-        d.player,
-        d.id,
+    g.reply(
+        &d,
         Answer::Order {
             order: vec![0, 1, 2],
         },
-    )
-    .unwrap();
-    settle(&mut g);
+    );
+    g.settle_and_recover();
     assert_eq!(token_counts(&g), [1, 1, 1]);
 }
 
@@ -208,7 +202,7 @@ fn general_watcher(counter: CounterKind, extras: &[&str], step: TurnStep) -> Boa
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     Board::new(catalog, "general-counter-placement")
         .step(step)
-        .permanent_or_hand("Sol Ring", 0, 0, false)
+        .battlefield(0, "Sol Ring")
 }
 
 fn saw_placement(
@@ -234,12 +228,12 @@ fn saw_placement(
 fn lore_from_the_turn_action_uses_the_active_player_and_keeps_chapter_crossings() {
     let history = record!("c15bb7eb-aaaa-4468-9641-8f706d6137e8");
     let prepared = general_watcher(CounterKind::Lore, &[history], TurnStep::PrecombatMain)
-        .permanent_or_hand("History of Benalia", 0, 0, false)
-        .permanent_or_hand("History of Benalia", 1, 1, false)
+        .battlefield(0, "History of Benalia")
+        .battlefield(1, "History of Benalia")
         .libraries("Island", 8)
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let [own, other] = [1, 2].map(|card| Driver::object(&g, card));
+    let [own, other] = [1, 2].map(|card| g.obj(card));
     let mut opponent_chapter = false;
     for _ in 0..160 {
         let d = Driver::request(&mut g, 1);
@@ -283,13 +277,13 @@ fn lore_from_the_turn_action_uses_the_active_player_and_keeps_chapter_crossings(
                             .rules
                             .stack
                             .iter()
-                            .any(|row| row.source == Some(Driver::object(&g, 0)))
+                            .any(|row| row.source == Some(g.obj(0)))
                     );
                     saw_placement(&g, own, PlayerId(0), CounterKind::Lore, "main_phase_lore");
                     assert!(!crate::placed_on_creature(&g, 0));
                     assert!(opponent_chapter);
                     assert_recoverable_pending(&g);
-                    settle(&mut g);
+                    g.settle_and_recover();
                     return;
                 }
                 default_answer(&d)
@@ -300,7 +294,7 @@ fn lore_from_the_turn_action_uses_the_active_player_and_keeps_chapter_crossings(
             Reason::Blockers => d.block(vec![]),
             _ => panic!("unexpected decision while passing: {d:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("did not reach seat 1's chapter crossing and return");
 }

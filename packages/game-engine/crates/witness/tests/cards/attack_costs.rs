@@ -21,33 +21,10 @@ const SPHERE_OF_SAFETY: &str = r7!("92f6c063-a740-4c3c-a60a-569fd298854d");
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
-fn lowered(card: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(card);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("attack-cost witness failed to lower: {result:?}");
-    };
-    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-    *definition
-}
-
-fn board(cards: &[&str]) -> Board {
-    board_with(cards.iter().map(|card| lowered(card)).collect())
-}
-
 fn board_with(definitions: Vec<Definition>) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.extend(definitions);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "attack-costs")
+    Board::from_catalog(mtg_witness::catalog_defs(definitions), "attack-costs")
         .step(TurnStep::BeginningCombat)
         .seed([31; 32])
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
 }
 
 fn attack_cost(definition: &Definition) -> &StaticRule {
@@ -73,7 +50,7 @@ fn generic(n: i64) -> ManaCost {
 /// Pass priority until the attack declaration.
 fn attackers(g: &mut Game) -> Decision<Rules> {
     for _ in 0..16 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if d.reason == Reason::Attackers {
             return d;
         }
@@ -84,7 +61,7 @@ fn attackers(g: &mut Game) -> Decision<Rules> {
 }
 
 fn declare(g: &mut Game, d: &Decision<Rules>, answer: Answer) {
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(d, answer);
 }
 
 /// Attack `defender`'s planeswalker `object` with `attacker`.
@@ -134,24 +111,22 @@ fn each_attacker_pays_the_tax_to_attack_its_controller() {
         (GHOSTLY_PRISON, "Ghostly Prison"),
         (WINDBORN_MUSE, "Windborn Muse"),
     ] {
-        let definition = lowered(card);
+        let definition = mtg_witness::lower_tiers(card, Tiers::EXECUTES);
         assert!(
             matches!(attack_cost(&definition), StaticRule::AttackCost { mana, multiplier: None, planeswalkers: false, .. } if *mana == generic(2)),
             "{name}"
         );
         let mut g = Game::new(
-            board(&[card])
-                .permanent_or_hand("Grizzly Bears", 0, 0, false)
-                .permanent_or_hand("Grizzly Bears", 0, 0, false)
-                .permanent_or_hand("Plains", 0, 0, false)
-                .permanent_or_hand("Plains", 0, 0, false)
-                .permanent_or_hand("Plains", 0, 0, false)
-                .permanent_or_hand("Plains", 0, 0, false)
-                .permanent_or_hand(name, 1, 1, false)
+            Board::from_catalog(mtg_witness::catalog_executes(&[card]), "attack-costs")
+                .step(TurnStep::BeginningCombat)
+                .seed([31; 32])
+                .battlefield_n(0, "Grizzly Bears", 2)
+                .battlefield_n(0, "Plains", 4)
+                .battlefield(1, name)
                 .libraries("Plains", 4)
                 .prepare(),
         );
-        let bears = [Driver::object(&g, 0), Driver::object(&g, 1)];
+        let bears = [g.obj(0), g.obj(1)];
         g.actual_journal = Some(Box::default());
         let d = attackers(&mut g);
         let both = d.attack(bears.iter().map(|b| (*b, P1)).collect());
@@ -175,13 +150,13 @@ fn each_attacker_pays_the_tax_to_attack_its_controller() {
         assert!(attacking(&g).is_empty());
         assert!(bears.iter().all(|b| g.current(*b).unwrap().tapped));
         assert_eq!(tap_occurrences(&g, bears[0]), 0);
-        checked(&g);
+        g.checked_recoverable();
         Driver::pay(&mut g, &[2, 3, 4, 5]);
         assert_eq!(attacking(&g), bears.to_vec(), "{name}");
         assert!(bears.iter().all(|b| g.current(*b).unwrap().tapped));
         assert!(bears.iter().all(|b| tap_occurrences(&g, *b) == 1));
-        assert!((2..6).all(|n| g.current(Driver::object(&g, n)).unwrap().tapped));
-        checked(&g);
+        assert!((2..6).all(|n| g.current(g.obj(n)).unwrap().tapped));
+        g.checked_recoverable();
     }
 }
 
@@ -191,14 +166,16 @@ fn each_attacker_pays_the_tax_to_attack_its_controller() {
 #[test]
 fn an_unpaid_declaration_returns_to_the_declaration() {
     let mut g = Game::new(
-        board(&[PROPAGANDA])
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Propaganda", 1, 1, false)
+        Board::from_catalog(mtg_witness::catalog_executes(&[PROPAGANDA]), "attack-costs")
+            .step(TurnStep::BeginningCombat)
+            .seed([31; 32])
+            .battlefield(0, "Grizzly Bears")
+            .battlefield(0, "Plains")
+            .battlefield(1, "Propaganda")
             .libraries("Plains", 4)
             .prepare(),
     );
-    let (bears, plains) = (Driver::object(&g, 0), Driver::object(&g, 1));
+    let (bears, plains) = (g.obj(0), g.obj(1));
     let d = attackers(&mut g);
     declare(&mut g, &d, d.attack(vec![(bears, P1)]));
     Driver::pay(&mut g, &[1]);
@@ -215,10 +192,10 @@ fn an_unpaid_declaration_returns_to_the_declaration() {
             .count(),
         0
     );
-    checked(&g);
+    g.checked_recoverable();
     declare(&mut g, &d, d.attack(vec![]));
     assert!(attacking(&g).is_empty());
-    checked(&g);
+    g.checked_recoverable();
 }
 
 /// Interaction (CR 508.1f with CR 106.4): a chosen attacker is tapped while
@@ -227,15 +204,20 @@ fn an_unpaid_declaration_returns_to_the_declaration() {
 #[test]
 fn a_chosen_attacker_cannot_tap_to_pay_its_own_tax() {
     let mut g = Game::new(
-        board(&[GHOSTLY_PRISON])
-            .permanent_or_hand("Llanowar Elves", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Ghostly Prison", 1, 1, false)
-            .libraries("Plains", 4)
-            .prepare(),
+        Board::from_catalog(
+            mtg_witness::catalog_executes(&[GHOSTLY_PRISON]),
+            "attack-costs",
+        )
+        .step(TurnStep::BeginningCombat)
+        .seed([31; 32])
+        .battlefield(0, "Llanowar Elves")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(0, "Plains")
+        .battlefield(1, "Ghostly Prison")
+        .libraries("Plains", 4)
+        .prepare(),
     );
-    let (elves, bears) = (Driver::object(&g, 0), Driver::object(&g, 1));
+    let (elves, bears) = (g.obj(0), g.obj(1));
     let d = attackers(&mut g);
     declare(&mut g, &d, d.attack(vec![(elves, P1)]));
     let d = Driver::request(&mut g, 1);
@@ -245,13 +227,11 @@ fn a_chosen_attacker_cannot_tap_to_pay_its_own_tax() {
     assert!(d.index(&elves_mana).is_none());
     assert!(
         d.index(&Candidate::Action {
-            action: Action::ActivateMana {
-                object: Driver::object(&g, 2)
-            }
+            action: Action::ActivateMana { object: g.obj(2) }
         })
         .is_some()
     );
-    checked(&g);
+    g.checked_recoverable();
     Driver::pay(&mut g, &[2]);
     let d = Driver::request(&mut g, 1);
     assert_eq!(d.reason, Reason::Attackers);
@@ -261,7 +241,7 @@ fn a_chosen_attacker_cannot_tap_to_pay_its_own_tax() {
     Driver::pay(&mut g, &[0, 2]);
     assert_eq!(attacking(&g), vec![bears]);
     assert!(g.current(elves).unwrap().tapped);
-    checked(&g);
+    g.checked_recoverable();
 }
 
 /// Baird, Steward of Argive also taxes attacks on planeswalkers its
@@ -270,7 +250,7 @@ fn a_chosen_attacker_cannot_tap_to_pay_its_own_tax() {
 #[test]
 fn planeswalker_attacks_pay_only_rules_that_name_planeswalkers() {
     assert!(matches!(
-        attack_cost(&lowered(BAIRD)),
+        attack_cost(&mtg_witness::lower_tiers(BAIRD, Tiers::EXECUTES)),
         StaticRule::AttackCost { planeswalkers: true, mana, .. } if *mana == generic(1)
     ));
     for (card, name, cost) in [
@@ -279,17 +259,17 @@ fn planeswalker_attacks_pay_only_rules_that_name_planeswalkers() {
     ] {
         let mut g = Game::new(
             board_with(vec![
-                lowered(card),
+                mtg_witness::lower_tiers(card, Tiers::EXECUTES),
                 super::evasion::lowered(super::planeswalker::JACE),
             ])
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand(name, 1, 1, false)
-            .permanent_or_hand("Jace Beleren", 1, 1, false)
+            .battlefield(0, "Grizzly Bears")
+            .battlefield(0, "Plains")
+            .battlefield(1, name)
+            .battlefield(1, "Jace Beleren")
             .libraries("Plains", 4)
             .prepare(),
         );
-        let (bears, jace) = (Driver::object(&g, 0), Driver::object(&g, 3));
+        let (bears, jace) = (g.obj(0), g.obj(3));
         let d = attackers(&mut g);
         let answer = at_planeswalker(&d, bears, jace);
         assert_eq!(
@@ -299,14 +279,14 @@ fn planeswalker_attacks_pay_only_rules_that_name_planeswalkers() {
         );
         declare(&mut g, &d, answer);
         if cost > 0 {
-            checked(&g);
+            g.checked_recoverable();
             Driver::pay(&mut g, &[1]);
         } else {
             Driver::settle(&mut g, u64::MAX);
         }
         assert_eq!(attacking(&g), vec![bears], "{name}");
         assert_eq!(g.state.rules.combat[0].planeswalker, Some(jace));
-        checked(&g);
+        g.checked_recoverable();
     }
 }
 
@@ -316,7 +296,7 @@ fn planeswalker_attacks_pay_only_rules_that_name_planeswalkers() {
 #[test]
 fn sphere_of_safety_counts_enchantments_and_adds_to_other_taxes() {
     assert!(matches!(
-        attack_cost(&lowered(SPHERE_OF_SAFETY)),
+        attack_cost(&mtg_witness::lower_tiers(SPHERE_OF_SAFETY, Tiers::EXECUTES)),
         StaticRule::AttackCost {
             planeswalkers: true,
             multiplier: Some(_),
@@ -324,19 +304,24 @@ fn sphere_of_safety_counts_enchantments_and_adds_to_other_taxes() {
         }
     ));
     for (with_propaganda, cost) in [(false, 1), (true, 4)] {
-        let mut b = board(&[SPHERE_OF_SAFETY, PROPAGANDA])
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Sphere of Safety", 1, 1, false);
+        let mut b = Board::from_catalog(
+            mtg_witness::catalog_executes(&[SPHERE_OF_SAFETY, PROPAGANDA]),
+            "attack-costs",
+        )
+        .step(TurnStep::BeginningCombat)
+        .seed([31; 32])
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(1, "Sphere of Safety");
         if with_propaganda {
-            b = b.permanent_or_hand("Propaganda", 1, 1, false);
+            b = b.battlefield(1, "Propaganda");
         }
         let mut g = Game::new(b.libraries("Plains", 4).prepare());
-        let bears = Driver::object(&g, 0);
+        let bears = g.obj(0);
         let d = attackers(&mut g);
         let answer = d.attack(vec![(bears, P1)]);
         assert_eq!(g.quote_attack_cost(P0, &answer).unwrap(), generic(cost));
         declare(&mut g, &d, answer);
-        checked(&g);
+        g.checked_recoverable();
     }
 }
 
@@ -345,7 +330,7 @@ fn sphere_of_safety_counts_enchantments_and_adds_to_other_taxes() {
 /// {W}{W}{W}{W} for two attackers, and four Plains pay it.
 #[test]
 fn a_multiplied_attack_cost_repeats_its_coloured_symbols() {
-    let mut definition = lowered(PROPAGANDA);
+    let mut definition = mtg_witness::lower_tiers(PROPAGANDA, Tiers::EXECUTES);
     for ability in &mut definition.static_abilities {
         if let StaticEffect::Rule {
             rule: StaticRule::AttackCost {
@@ -364,17 +349,13 @@ fn a_multiplied_attack_cost_repeats_its_coloured_symbols() {
     assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
     let mut g = Game::new(
         board_with(vec![definition])
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Propaganda", 1, 1, false)
+            .battlefield_n(0, "Grizzly Bears", 2)
+            .battlefield_n(0, "Plains", 4)
+            .battlefield(1, "Propaganda")
             .libraries("Plains", 4)
             .prepare(),
     );
-    let bears = [Driver::object(&g, 0), Driver::object(&g, 1)];
+    let bears = [g.obj(0), g.obj(1)];
     let d = attackers(&mut g);
     let both = d.attack(bears.iter().map(|b| (*b, P1)).collect());
     let four = ManaCost {
@@ -385,8 +366,8 @@ fn a_multiplied_attack_cost_repeats_its_coloured_symbols() {
     declare(&mut g, &d, both);
     let d = Driver::request(&mut g, 1);
     assert!(matches!(&d.shape, Shape::Pay { cost, .. } if *cost == four));
-    checked(&g);
+    g.checked_recoverable();
     Driver::pay(&mut g, &[2, 3, 4, 5]);
     assert_eq!(attacking(&g), bears.to_vec());
-    checked(&g);
+    g.checked_recoverable();
 }

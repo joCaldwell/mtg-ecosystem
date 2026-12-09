@@ -16,7 +16,7 @@ fn hybrid(payment: HybridPayment) -> Candidate<Rules> {
 
 /// Answers a hybrid announcement with one payment per printed symbol.
 fn announce(g: &mut Game, payments: &[HybridPayment]) {
-    let d = expect(g, 0, Reason::ManaCostChoices);
+    let d = g.expect_decision(0, Reason::ManaCostChoices);
     let Shape::Pick { slots, .. } = &d.shape else {
         panic!("hybrid pick expected");
     };
@@ -25,7 +25,7 @@ fn announce(g: &mut Game, payments: &[HybridPayment]) {
         .iter()
         .map(|p| vec![d.index(&hybrid(*p)).unwrap()])
         .collect();
-    g.respond(d.player, d.id, Answer::Pick { picks }).unwrap();
+    g.reply(&d, Answer::Pick { picks });
 }
 
 fn top_cost(g: &Game) -> ManaCost {
@@ -34,17 +34,15 @@ fn top_cost(g: &Game) -> ManaCost {
 
 fn locket(payments: &[HybridPayment]) -> Game {
     let prepared = board(&[(AZORIUS_LOCKET, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Azorius Locket", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
+        .battlefield(0, "Azorius Locket")
+        .battlefield_n(0, "Plains", 2)
+        .battlefield_n(0, "Island", 2)
         .libraries("Island", 4)
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let source = Driver::object(&g, 0);
+    let source = g.obj(0);
     Driver::action(&mut g, activate(source, 0));
-    let d = expect(&mut g, 0, Reason::ManaCostChoices);
+    let d = g.expect_decision(0, Reason::ManaCostChoices);
     let allowed = [
         hybrid(HybridPayment::Mana(Color::W)),
         hybrid(HybridPayment::Mana(Color::U)),
@@ -74,28 +72,27 @@ fn locket_announces_each_hybrid_symbol_before_its_mana_window() {
         Mana(Color::W),
         Mana(Color::U),
     ]);
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Mana { .. }), "{d:?}");
     assert_eq!(
         top_cost(&g).colored,
         [Color::W, Color::U, Color::W, Color::U]
     );
-    checked(&g);
-    let hand = hand_size(&g, 0);
+    assert_restorable(&g);
+    let hand = g.hand_cards(0).len();
     Driver::pay(&mut g, &[1, 2, 3, 4]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: PlayerId(0) }));
-    assert_eq!(hand_size(&g, 0), hand + 2);
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+    assert_eq!(g.hand_cards(0).len(), hand + 2);
 }
 
 fn wolf_run() -> Game {
     let prepared = board(&[(KESSIG_WOLF_RUN, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Kessig Wolf Run", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .battlefield(0, "Kessig Wolf Run")
+        .battlefield(0, "Mountain")
+        .battlefield(0, "Forest")
+        .battlefield_n(0, "Mountain", 2)
+        .battlefield(0, "Grizzly Bears")
         .libraries("Island", 4)
         .prepare();
     Game::with_trace(prepared, TraceMode::Detailed)
@@ -107,18 +104,17 @@ fn wolf_run() -> Game {
 #[test]
 fn wolf_run_announces_x_before_its_target_and_pumps_by_it() {
     let mut g = wolf_run();
-    let source = Driver::object(&g, 0);
+    let source = g.obj(0);
     Driver::action(&mut g, activate(source, 0));
-    let d = expect(&mut g, 0, Reason::AnnounceX);
+    let d = g.expect_decision(0, Reason::AnnounceX);
     assert!(matches!(&d.shape, Shape::Number { min, .. } if *min == Quantity::zero()));
-    g.respond(d.player, d.id, Answer::Number { value: 2.into() })
-        .unwrap();
-    let bears = Driver::object(&g, 5);
-    let d = Driver::request(&mut g, u64::MAX);
+    g.reply(&d, Answer::Number { value: 2.into() });
+    let bears = g.obj(5);
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    checked(&g);
+    assert_restorable(&g);
     let answer = d.pick_one(&Candidate::Object { object: bears }).unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
     assert_eq!(
         top_cost(&g),
         ManaCost {
@@ -128,7 +124,7 @@ fn wolf_run_announces_x_before_its_target_and_pumps_by_it() {
     );
     assert_eq!(g.state.rules.stack.last().unwrap().x, Some(2.into()));
     Driver::pay(&mut g, &[1, 2, 3, 4]);
-    settle(&mut g);
+    g.settle_and_recover();
     let c = g.characteristics(bears).unwrap();
     assert_eq!(c.power, Some(4.into()));
     assert!(g.has_keyword(bears, KeywordAbility::Trample));
@@ -145,15 +141,15 @@ fn phyrexian_activation_pays_green_or_two_life() {
         (1, HybridPayment::Mana(Color::G), true),
     ] {
         let prepared = board(&[(INSATIABLE_SOULEATER, Some(Tiers::EXECUTES))])
-            .permanent_or_hand("Insatiable Souleater", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
+            .battlefield(0, "Insatiable Souleater")
+            .battlefield(0, "Forest")
             .life(PlayerId(0), start.into())
             .libraries("Island", 4)
             .prepare();
         let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        let souleater = Driver::object(&g, 0);
+        let souleater = g.obj(0);
         Driver::action(&mut g, activate(souleater, 0));
-        let d = expect(&mut g, 0, Reason::ManaCostChoices);
+        let d = g.expect_decision(0, Reason::ManaCostChoices);
         assert_eq!(
             d.candidates,
             [
@@ -168,21 +164,21 @@ fn phyrexian_activation_pays_green_or_two_life() {
         if payment != HybridPayment::PayTwoLife {
             Driver::pay(&mut g, &[1]);
         }
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         assert_eq!(d.reason, Reason::Priority);
-        checked(&g);
+        assert_restorable(&g);
         if paid {
             let spent = if payment == HybridPayment::PayTwoLife {
                 2
             } else {
                 0
             };
-            assert_eq!(life(&g, 0), plus(&start.into(), -spent));
-            settle(&mut g);
+            assert_eq!(g.life(0), plus(&start.into(), -spent));
+            g.settle_and_recover();
             assert!(g.has_keyword(souleater, KeywordAbility::Trample));
         } else {
             assert!(g.state.rules.stack.is_empty());
-            assert_eq!(life(&g, 0), Quantity::from(1));
+            assert_eq!(g.life(0), Quantity::from(1));
             assert!(!g.has_keyword(souleater, KeywordAbility::Trample));
             assert_recoverable((&g).into());
         }
@@ -200,12 +196,12 @@ fn develop(g: &mut Game) -> (Vec<Candidate<Rules>>, Option<Quantity>) {
     let mut strategy = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
     let (mut hybrid, mut x) = (vec![], None);
     for _ in 0..24 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         assert_eq!(d.player, PlayerId(0), "{d:?}");
         if d.reason == Reason::Priority && !g.state.rules.stack.is_empty() {
             return (hybrid, x);
         }
-        let answer = strategy.choose_with_game(&observation(g, 0), g).unwrap();
+        let answer = strategy.choose_with_game(&g.observe_seat(0), g).unwrap();
         match (&d.reason, &answer) {
             (Reason::ManaCostChoices, Answer::Pick { picks }) => {
                 hybrid.extend(picks.iter().map(|p| d.candidates[p[0] as usize].clone()));
@@ -221,8 +217,8 @@ fn develop(g: &mut Game) -> (Vec<Candidate<Rules>>, Option<Quantity>) {
             ),
             _ => {}
         }
-        g.respond(d.player, d.id, answer).unwrap();
-        checked(g);
+        g.reply(&d, answer);
+        assert_restorable(g);
     }
     panic!("Develop never put the activation on the stack");
 }
@@ -233,13 +229,10 @@ fn develop(g: &mut Game) -> (Vec<Candidate<Rules>>, Option<Quantity>) {
 #[test]
 fn simulator_announces_and_funds_an_activation_x() {
     let prepared = board(&[(SILKLASH_SPIDER, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Silklash Spider", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Storm Crow", 1, 1, false)
-        .permanent_or_hand("Birds of Paradise", 1, 1, false)
+        .battlefield(0, "Silklash Spider")
+        .battlefield_n(0, "Forest", 4)
+        .battlefield(1, "Storm Crow")
+        .battlefield(1, "Birds of Paradise")
         .libraries("Island", 4)
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
@@ -253,9 +246,9 @@ fn simulator_announces_and_funds_an_activation_x() {
             colored: vec![Color::G, Color::G],
         })
     );
-    settle(&mut g);
-    assert_eq!(zone(&g, 5), Some(Zone::Graveyard { owner: PlayerId(1) }));
-    assert_eq!(zone(&g, 6), Some(Zone::Graveyard { owner: PlayerId(1) }));
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(5), Some(Zone::Graveyard { owner: PlayerId(1) }));
+    assert_eq!(g.card_zone(6), Some(Zone::Graveyard { owner: PlayerId(1) }));
 }
 
 /// Silklash Spider's ability rewritten as `{X}{G/P}` (a private IR variant
@@ -287,16 +280,14 @@ fn simulator_scores_each_x_across_hybrid_announcements() {
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let prepared = Board::new(catalog, "special-mana-x-hybrid-policy")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Silklash Spider", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Storm Crow", 1, 1, false)
+    let prepared = Board::from_catalog(catalog, "special-mana-x-hybrid-policy")
+        .battlefield(0, "Silklash Spider")
+        .battlefield_n(0, "Forest", 2)
+        .battlefield(1, "Storm Crow")
         .libraries("Island", 4)
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let start = life(&g, 0);
+    let start = g.life(0);
     let (hybrid, x) = develop(&mut g);
     assert_eq!(x, Some(2.into()));
     assert_eq!(
@@ -305,7 +296,7 @@ fn simulator_scores_each_x_across_hybrid_announcements() {
             payment: HybridPayment::PayTwoLife
         }]
     );
-    assert_eq!(life(&g, 0), plus(&start, -2));
-    settle(&mut g);
-    assert_eq!(zone(&g, 3), Some(Zone::Graveyard { owner: PlayerId(1) }));
+    assert_eq!(g.life(0), plus(&start, -2));
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(3), Some(Zone::Graveyard { owner: PlayerId(1) }));
 }

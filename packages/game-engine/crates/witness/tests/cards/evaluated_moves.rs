@@ -18,18 +18,10 @@ const HOARD_SMELTER: &str = record!("cf9db2be-3c95-45a2-ab85-694e3bd3bf1d");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
 const SILHANA_LEDGEWALKER: &str = record!("5b15dcac-38dc-4957-bc01-40153ea07559");
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen evaluated move witness failed: {result:?}");
-    };
-    *definition
-}
-
 /// Each frozen card compiles and every one of its moves occupies the
 /// evaluated cell or one of the two reviewed higher-tier labels.
 fn board(cards: &[&str]) -> Board {
-    let moves = cards.iter().map(|raw| lowered(raw)).collect();
+    let moves = cards.iter().map(|raw| mtg_witness::lower(raw)).collect();
     board_of(moves, &[])
 }
 
@@ -41,26 +33,11 @@ fn board_of(moves: Vec<Definition>, others: &[&str]) -> Board {
     }
     catalog
         .definitions
-        .extend(others.iter().map(|raw| lowered(raw)));
+        .extend(others.iter().map(|raw| mtg_witness::lower(raw)));
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r5-evaluated-moves")
-        .step(TurnStep::PrecombatMain)
-        .seed([41; 32])
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-}
-
-fn observation(g: &Game, seat: u8) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(o)) =
-        g.observe(PlayerId(seat), Budget::unlimited())
-    else {
-        panic!("missing observation for seat {seat}");
-    };
-    o
+    Board::from_catalog(catalog, "r5-evaluated-moves").seed([41; 32])
 }
 
 /// Pass priority until the stack is empty, recovering at the end.
@@ -73,7 +50,7 @@ fn settle_at(g: &mut Game, quantum: u64) {
         let d = Driver::request(g, quantum);
         assert_eq!(d.reason, Reason::Priority, "{d:?}");
         if g.state.rules.stack.is_empty() {
-            checked(g);
+            assert_restorable(g);
             assert_recoverable((&*g).into());
             return;
         }
@@ -91,18 +68,12 @@ fn next_choice_at(g: &mut Game, quantum: u64) -> Decision<Rules> {
     for _ in 0..32 {
         let d = Driver::request(g, quantum);
         if d.reason != Reason::Priority {
-            checked(g);
+            assert_restorable(g);
             return d;
         }
         Driver::pass(g);
     }
     panic!("no resolution choice");
-}
-
-fn cast_at(g: &mut Game, card: u32, target: u32, lands: &[u32]) {
-    Driver::cast(g, CardId(card));
-    Driver::pick_object(g, Driver::object(g, target));
-    Driver::pay(g, lands);
 }
 
 fn library(g: &Game, seat: u8) -> Vec<CardId> {
@@ -117,17 +88,22 @@ fn actual_movement_result_reenters_under_the_printed_controller() {
     ] {
         let mut game = Game::new(
             board(&[raw])
-                .permanent_or_hand(spell, 0, 0, true)
-                .permanent_or_hand("Grizzly Bears", 1, 0, false)
-                .permanent_or_hand("Plains", 0, 0, false)
-                .permanent_or_hand("Plains", 0, 0, false)
+                .hand(0, spell)
+                .card("Grizzly Bears", 1, 0, Zone::Battlefield)
+                .battlefield_n(0, "Plains", 2)
                 .empty_libraries()
                 .prepare(),
         );
-        let prior = Driver::object(&game, 1);
-        cast_at(&mut game, 0, 1, mana);
+        let prior = game.obj(1);
+        {
+            let target = game.obj(1);
+            game.play_spell(0)
+                .target_obj(target)
+                .pay(mana)
+                .to_priority();
+        };
         settle(&mut game);
-        let returned = Driver::object(&game, 1);
+        let returned = game.obj(1);
         assert_eq!(returned.incarnation, prior.incarnation + 2);
         assert_eq!(game.zone(returned), Some(Zone::Battlefield));
         assert_eq!(
@@ -142,40 +118,52 @@ fn actual_movement_result_reenters_under_the_printed_controller() {
 #[test]
 fn flickered_aura_chooses_a_new_host() {
     let mut game = Game::new(
-        board_of(vec![lowered(FLICKER)], &[PACIFISM, SILHANA_LEDGEWALKER])
-            .permanent_or_hand("Flicker", 0, 0, true)
-            .permanent_or_hand("Pacifism", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Silhana Ledgewalker", 1, 1, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .empty_libraries()
-            .prepare(),
+        board_of(
+            vec![mtg_witness::lower(FLICKER)],
+            &[PACIFISM, SILHANA_LEDGEWALKER],
+        )
+        .hand(0, "Flicker")
+        .hand(0, "Pacifism")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(1, "Silhana Ledgewalker")
+        .battlefield_n(0, "Plains", 4)
+        .empty_libraries()
+        .prepare(),
     );
-    let first_host = Driver::object(&game, 2);
-    let next_host = Driver::object(&game, 3);
+    let first_host = game.obj(2);
+    let next_host = game.obj(3);
     assert!(!game.targetable_by(next_host, PlayerId(0)));
-    cast_at(&mut game, 1, 2, &[4, 5]);
+    {
+        let target = game.obj(2);
+        game.play_spell(1)
+            .target_obj(target)
+            .pay(&[4, 5])
+            .to_priority();
+    };
     settle(&mut game);
-    let aura = Driver::object(&game, 1);
+    let aura = game.obj(1);
     assert_eq!(
         game.current(aura).unwrap().attached_to,
         Some(AttachmentHost::Object(first_host))
     );
 
-    cast_at(&mut game, 0, 1, &[6, 7]);
+    {
+        let target = game.obj(1);
+        game.play_spell(0)
+            .target_obj(target)
+            .pay(&[6, 7])
+            .to_priority();
+    };
     let choice = next_choice(&mut game);
     assert_eq!(
         (choice.player, choice.reason),
         (PlayerId(0), Reason::EntryAttachment)
     );
-    assert_eq!(game.zone(Driver::object(&game, 1)), Some(Zone::Exile));
+    assert_eq!(game.card_zone(1), Some(Zone::Exile));
     assert_recoverable((&game).into());
     Driver::pick_object(&mut game, next_host);
     settle(&mut game);
-    let returned = Driver::object(&game, 1);
+    let returned = game.obj(1);
     assert_eq!(returned.incarnation, aura.incarnation + 2);
     assert_eq!(game.zone(returned), Some(Zone::Battlefield));
     assert_eq!(
@@ -189,16 +177,13 @@ fn flickered_aura_chooses_a_new_host() {
 fn declining_restoration_angel_does_not_perform_either_move() {
     let mut game = Game::new(
         board(&[RESTORATION_ANGEL])
-            .permanent_or_hand("Restoration Angel", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
+            .hand(0, "Restoration Angel")
+            .battlefield(0, "Grizzly Bears")
+            .battlefield_n(0, "Plains", 4)
             .empty_libraries()
             .prepare(),
     );
-    let prior = Driver::object(&game, 1);
+    let prior = game.obj(1);
     Driver::cast(&mut game, CardId(0));
     Driver::pay(&mut game, &[2, 3, 4, 5]);
     assert!(matches!(
@@ -211,36 +196,26 @@ fn declining_restoration_angel_does_not_perform_either_move() {
     assert_recoverable((&game).into());
     let mut accepted = restore_snapshot(&game, &game.snapshot().unwrap());
     for (game, flag) in [(&mut game, Flag::Decline), (&mut accepted, Flag::Accept)] {
-        game.respond(
-            ask.player,
-            ask.id,
-            ask.pick_one(&Candidate::Flag { flag }).unwrap(),
-        )
-        .unwrap();
+        game.reply(&ask, ask.pick_one(&Candidate::Flag { flag }).unwrap());
         settle(game);
     }
-    assert_eq!(Driver::object(&game, 1), prior);
-    assert_eq!(
-        Driver::object(&accepted, 1).incarnation,
-        prior.incarnation + 2
-    );
+    assert_eq!(game.obj(1), prior);
+    assert_eq!(accepted.obj(1).incarnation, prior.incarnation + 2);
 }
 
 #[test]
 fn a_later_pump_measures_the_destroyed_targets_mana_value() {
     let mut game = Game::new(
         board_of(vec![], &[HOARD_SMELTER])
-            .permanent_or_hand("Hoard-Smelter Dragon", 0, 0, false)
-            .permanent_or_hand("Sol Ring", 1, 1, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
+            .battlefield(0, "Hoard-Smelter Dragon")
+            .battlefield(1, "Sol Ring")
+            .battlefield(0, "Mountain")
+            .battlefield_n(0, "Plains", 3)
             .empty_libraries()
             .prepare(),
     );
-    let source = Driver::object(&game, 0);
-    let target = Driver::object(&game, 1);
+    let source = game.obj(0);
+    let target = game.obj(1);
     let mut expected = game.characteristics(source).unwrap().power.unwrap();
     expected.add(&game.characteristics(target).unwrap().printed_mana_value());
     Driver::action(
@@ -253,7 +228,7 @@ fn a_later_pump_measures_the_destroyed_targets_mana_value() {
     Driver::pick_object(&mut game, target);
     Driver::pay(&mut game, &[2, 3, 4, 5]);
     settle(&mut game);
-    let destroyed = Driver::object(&game, 1);
+    let destroyed = game.obj(1);
     assert_eq!(
         game.zone(destroyed),
         Some(Zone::Graveyard { owner: PlayerId(1) })
@@ -268,17 +243,20 @@ fn a_later_pump_measures_the_destroyed_targets_mana_value() {
 fn swords_reads_the_exiled_creatures_last_known_controller_and_power() {
     let mut g = Game::new(
         board(&[SWORDS])
-            .permanent_or_hand("Swords to Plowshares", 0, 0, true)
-            .permanent_or_hand("Grizzly Bears", 1, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
+            .hand(0, "Swords to Plowshares")
+            .card("Grizzly Bears", 1, 0, Zone::Battlefield)
+            .battlefield(0, "Plains")
             .empty_libraries()
             .prepare(),
     );
     let life = |g: &Game, seat: usize| g.state.rules.players[seat].life.clone();
     let before = (life(&g, 0), life(&g, 1));
-    cast_at(&mut g, 0, 1, &[2]);
+    {
+        let target = g.obj(1);
+        g.play_spell(0).target_obj(target).pay(&[2]).to_priority();
+    };
     settle(&mut g);
-    assert_eq!(g.zone(Driver::object(&g, 1)), Some(Zone::Exile));
+    assert_eq!(g.card_zone(1), Some(Zone::Exile));
     let mut gained = before.0.clone();
     gained.add(&Quantity::from(2));
     assert_eq!((life(&g, 0), life(&g, 1)), (gained, before.1));
@@ -291,46 +269,41 @@ fn swords_reads_the_exiled_creatures_last_known_controller_and_power() {
 fn reanimated_creature_triggers_for_its_controller_and_returns_to_its_owner() {
     let mut g = Game::new(
         board(&[REANIMATE, EXCLUSION_MAGE])
-            .permanent_or_hand("Reanimate", 0, 0, true)
-            .card(
-                "Exclusion Mage",
-                1,
-                1,
-                Zone::Graveyard { owner: PlayerId(1) },
-            )
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Unsummon", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
+            .hand(0, "Reanimate")
+            .graveyard(1, "Exclusion Mage")
+            .battlefield(1, "Grizzly Bears")
+            .battlefield(0, "Swamp")
+            .hand(0, "Unsummon")
+            .battlefield(0, "Island")
             .empty_libraries()
             .prepare(),
     );
     let life = g.state.rules.players[0].life.clone();
-    cast_at(&mut g, 0, 1, &[3]);
+    {
+        let target = g.obj(1);
+        g.play_spell(0).target_obj(target).pay(&[3]).to_priority();
+    };
     let trigger = next_choice(&mut g);
     // The entry trigger's controller chooses its target: the opponent's
     // creature (CR 603.3d).
     assert_eq!(trigger.player, PlayerId(0));
-    let bears = Driver::object(&g, 2);
+    let bears = g.obj(2);
     Driver::pick_object(&mut g, bears);
     settle(&mut g);
-    let mage = Driver::object(&g, 1);
+    let mage = g.obj(1);
     assert_eq!(g.zone(mage), Some(Zone::Battlefield));
     assert_eq!(g.state.rules.objects[&mage.card].controller, PlayerId(0));
-    assert_eq!(
-        g.zone(Driver::object(&g, 2)),
-        Some(Zone::Hand { owner: PlayerId(1) })
-    );
+    assert_eq!(g.card_zone(2), Some(Zone::Hand { owner: PlayerId(1) }));
     let mut lost = life;
     lost.subtract(&Quantity::from(3));
     assert_eq!(g.state.rules.players[0].life, lost);
     // CR 400.3: the stolen permanent goes to its owner's hand.
-    cast_at(&mut g, 4, 1, &[5]);
+    {
+        let target = g.obj(1);
+        g.play_spell(4).target_obj(target).pay(&[5]).to_priority();
+    };
     settle(&mut g);
-    assert_eq!(
-        g.zone(Driver::object(&g, 1)),
-        Some(Zone::Hand { owner: PlayerId(1) })
-    );
+    assert_eq!(g.card_zone(1), Some(Zone::Hand { owner: PlayerId(1) }));
 }
 
 /// CR 400.2, 401.2, 402.3: in a four-player game a move from the battlefield
@@ -341,17 +314,20 @@ fn four_seat_moves_reveal_nothing_about_other_hidden_cards() {
     let world = |hidden: &str| {
         let mut g = Game::new(
             board(&[RUN_AGROUND])
-                .permanent_or_hand("Run Aground", 0, 0, true)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
+                .hand(0, "Run Aground")
+                .battlefield(1, "Grizzly Bears")
+                .battlefield_n(0, "Island", 4)
                 .libraries("Forest", 2)
-                .card(hidden, 2, 2, Zone::Hand { owner: PlayerId(2) })
+                .hand(2, hidden)
                 .prepare(),
         );
-        cast_at(&mut g, 0, 1, &[2, 3, 4, 5]);
+        {
+            let target = g.obj(1);
+            g.play_spell(0)
+                .target_obj(target)
+                .pay(&[2, 3, 4, 5])
+                .to_priority();
+        };
         settle(&mut g);
         assert_eq!(library(&g, 1).first(), Some(&CardId(1)));
         g
@@ -359,12 +335,12 @@ fn four_seat_moves_reveal_nothing_about_other_hidden_cards() {
     let (island, swamp) = (world("Island"), world("Swamp"));
     for viewer in [0, 1, 3] {
         assert_eq!(
-            observation(&island, viewer),
-            observation(&swamp, viewer),
+            island.observe_seat(viewer),
+            swamp.observe_seat(viewer),
             "viewer {viewer}"
         );
     }
-    assert_ne!(observation(&island, 2), observation(&swamp, 2));
+    assert_ne!(island.observe_seat(2), swamp.observe_seat(2));
 }
 
 /// CR 608.2c, 608.2h, 406.2: "for each creature card exiled this way" reads
@@ -375,13 +351,12 @@ fn malanthrope_counts_the_creature_cards_exiled_this_way() {
     let graveyard = Zone::Graveyard { owner: PlayerId(1) };
     let mut g = Game::new(
         board(&[MALANTHROPE])
-            .permanent_or_hand("Malanthrope", 0, 0, true)
+            .hand(0, "Malanthrope")
             .card("Grizzly Bears", 1, 1, graveyard)
             .card("Grizzly Bears", 1, 1, graveyard)
             .card("Forest", 1, 1, graveyard)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
+            .battlefield_n(0, "Forest", 2)
+            .battlefield(0, "Island")
             .empty_libraries()
             .prepare(),
     );
@@ -396,12 +371,12 @@ fn malanthrope_counts_the_creature_cards_exiled_this_way() {
         .cloned()
         .expect("opponent target");
     let answer = target.pick_one(&opponent).unwrap();
-    g.respond(target.player, target.id, answer).unwrap();
+    g.reply(&target, answer);
     settle(&mut g);
     for card in 1..4 {
-        assert_eq!(g.zone(Driver::object(&g, card)), Some(Zone::Exile));
+        assert_eq!(g.card_zone(card), Some(Zone::Exile));
     }
-    let malanthrope = Driver::object(&g, 0);
+    let malanthrope = g.obj(0);
     assert_eq!(
         g.state.rules.objects[&malanthrope.card].plus_one_counters,
         Quantity::from(2)

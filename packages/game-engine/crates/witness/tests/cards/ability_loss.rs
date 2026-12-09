@@ -86,18 +86,16 @@ const ALL: &[&str] = &[
     ROGUES_PASSAGE,
 ];
 
-fn lowered(raw: &str) -> Definition {
-    let def = mtg_witness::lower(raw);
-    definition_tiers(&def).unwrap();
-    def
-}
-
 fn unstarted(cards: &[(&str, u8, Zone)]) -> Game {
     unstarted_with(cards, |_| {})
 }
 
 fn unstarted_with(cards: &[(&str, u8, Zone)], edit: impl FnOnce(&mut Catalog)) -> Game {
-    let mut catalog = mtg_witness::catalog_defs(ALL.iter().map(|raw| lowered(raw)));
+    let mut catalog = mtg_witness::catalog_defs(ALL.iter().map(|raw| {
+        let definition = mtg_witness::lower(raw);
+        definition_tiers(&definition).unwrap();
+        definition
+    }));
     edit(&mut catalog);
     catalog.validate().unwrap();
     let mut board = Board::from_catalog(catalog, "ability-loss-witness");
@@ -126,42 +124,15 @@ const B: Zone = Zone::Battlefield;
 const H: Zone = Zone::Hand { owner: PlayerId(0) };
 const G: Zone = Zone::Graveyard { owner: PlayerId(0) };
 
-fn checked(g: &Game) {
-    g.checked_recoverable();
-}
-
-/// Answer targets with `targets`, pass priority and stop on an empty stack.
-fn settle(g: &mut Game, targets: &[ObjectId]) {
-    g.resolve_with(|_, r| match &r.reason {
-        Reason::Targets { .. } => r.entity_targets(
-            targets
-                .iter()
-                .map(|object| TargetEntity::Object { object: *object })
-                .collect(),
-        ),
+fn settle(g: &mut Game) {
+    g.resolve_with(|_, d| match d.reason {
+        Reason::Targets { .. } => d.targets(vec![]),
         Reason::OrderTriggers => Answer::Order {
-            order: (0..u32::try_from(r.candidates.len()).unwrap()).collect(),
+            order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
         },
-        x => panic!("settle {x:?}"),
+        _ => panic!("unexpected decision {d:?}"),
     });
     g.checked_recoverable();
-}
-
-/// Cast card `spell` on `targets`, paying with the lands `mana`, and
-/// resolve it.
-fn cast_on(g: &mut Game, spell: u32, targets: &[ObjectId], mana: &[u32]) {
-    let entities = targets
-        .iter()
-        .map(|&object| TargetEntity::Object { object })
-        .collect();
-    g.play_spell(spell)
-        .targets(entities)
-        .pay(mana)
-        .resolve_checked();
-}
-
-fn object(g: &Game, id: u32) -> ObjectId {
-    Driver::object(g, id)
 }
 
 fn keywords(g: &Game, id: ObjectId) -> Vec<KeywordAbility> {
@@ -171,16 +142,8 @@ fn keywords(g: &Game, id: ObjectId) -> Vec<KeywordAbility> {
         .keywords
 }
 
-fn pt(g: &Game, id: ObjectId) -> (Quantity, Quantity) {
-    g.pt(id)
-}
-
-fn q(value: i64) -> Quantity {
-    Quantity::from(value)
-}
-
 fn can(g: &mut Game, action: Action<Rules>) -> bool {
-    let r = Driver::request(g, u64::MAX);
+    let r = g.req();
     r.index(&Candidate::Action { action }).is_some()
 }
 
@@ -199,21 +162,27 @@ fn later_grant_beats_earlier_loss() {
         ("Plains", 0, B),
         ("Plains", 0, B),
     ]);
-    let keiga = object(&g, 0);
+    let keiga = g.obj(0);
     assert!(keywords(&g, keiga).contains(&KeywordAbility::Flying));
-    cast_on(&mut g, 1, &[keiga], &[3, 4]);
+    g.play_spell(1)
+        .target_obj(keiga)
+        .pay(&[3, 4])
+        .resolve_checked();
     let c = g.characteristics(keiga).unwrap();
     assert_eq!(c.kind, CardKind::Creature);
     assert!(c.additional_types.is_empty());
     assert_eq!(c.subtypes, vec!["Elk".to_string()]);
     assert_eq!(c.colors, vec![Color::G]);
     assert!(c.legendary, "CR 205.4b: supertypes stay");
-    assert_eq!(pt(&g, keiga), (q(3), q(3)));
+    assert_eq!(g.pt(keiga), (Quantity::from(3), Quantity::from(3)));
     assert!(keywords(&g, keiga).is_empty());
-    cast_on(&mut g, 2, &[keiga], &[5, 6]);
+    g.play_spell(2)
+        .target_obj(keiga)
+        .pay(&[5, 6])
+        .resolve_checked();
     let now = keywords(&g, keiga);
     assert!(now.contains(&KeywordAbility::Flying) && now.contains(&KeywordAbility::Indestructible));
-    assert_eq!(pt(&g, keiga), (q(4), q(4)));
+    assert_eq!(g.pt(keiga), (Quantity::from(4), Quantity::from(4)));
 
     // Lightfoot Technique, then Kenrith's Transformation.
     let mut g = game(&[
@@ -225,13 +194,19 @@ fn later_grant_beats_earlier_loss() {
         ("Plains", 0, B),
         ("Plains", 0, B),
     ]);
-    let bears = object(&g, 0);
-    cast_on(&mut g, 2, &[bears], &[5, 6]);
+    let bears = g.obj(0);
+    g.play_spell(2)
+        .target_obj(bears)
+        .pay(&[5, 6])
+        .resolve_checked();
     assert!(keywords(&g, bears).contains(&KeywordAbility::Flying));
-    cast_on(&mut g, 1, &[bears], &[3, 4]);
+    g.play_spell(1)
+        .target_obj(bears)
+        .pay(&[3, 4])
+        .resolve_checked();
     assert!(keywords(&g, bears).is_empty());
     // The counter still applies in layer 7c over the Elk's base 3/3.
-    assert_eq!(pt(&g, bears), (q(4), q(4)));
+    assert_eq!(g.pt(bears), (Quantity::from(4), Quantity::from(4)));
 }
 
 /// CR 613.1f, 613.8a: a lord that loses its abilities stops granting its
@@ -245,13 +220,16 @@ fn lord_loses_its_anthem_and_abilities_stop() {
         ("Island", 0, B),
         ("Island", 0, B),
     ]);
-    let (lord, follower) = (object(&g, 0), object(&g, 1));
-    assert_eq!(pt(&g, follower), (q(3), q(3)));
+    let (lord, follower) = (g.obj(0), g.obj(1));
+    assert_eq!(g.pt(follower), (Quantity::from(3), Quantity::from(3)));
     assert!(keywords(&g, follower).contains(&KeywordAbility::Islandwalk));
-    cast_on(&mut g, 2, &[lord], &[3, 4]);
-    assert_eq!(pt(&g, follower), (q(2), q(2)));
+    g.play_spell(2)
+        .target_obj(lord)
+        .pay(&[3, 4])
+        .resolve_checked();
+    assert_eq!(g.pt(follower), (Quantity::from(2), Quantity::from(2)));
     assert!(keywords(&g, follower).is_empty());
-    assert_eq!(pt(&g, lord), (q(0), q(2)));
+    assert_eq!(g.pt(lord), (Quantity::from(0), Quantity::from(2)));
     // The follower keeps its own activated ability.
     assert!(can(
         &mut g,
@@ -271,10 +249,16 @@ fn lord_loses_its_anthem_and_abilities_stop() {
         ("Forest", 0, B),
         ("Forest", 0, B),
     ]);
-    let (follower, elves) = (object(&g, 0), object(&g, 1));
+    let (follower, elves) = (g.obj(0), g.obj(1));
     assert_eq!(g.mana_abilities(elves).unwrap(), vec![Color::G]);
-    cast_on(&mut g, 2, &[follower], &[4, 5]);
-    cast_on(&mut g, 3, &[elves], &[6, 7]);
+    g.play_spell(2)
+        .target_obj(follower)
+        .pay(&[4, 5])
+        .resolve_checked();
+    g.play_spell(3)
+        .target_obj(elves)
+        .pay(&[6, 7])
+        .resolve_checked();
     assert!(!can(
         &mut g,
         Action::ActivateAbility {
@@ -300,24 +284,25 @@ fn lost_triggered_abilities_do_not_trigger() {
         ("Plains", 0, B),
         ("Plains", 0, B),
     ]);
-    let (niblis, bears) = (object(&g, 0), object(&g, 1));
+    let (niblis, bears) = (g.obj(0), g.obj(1));
     // Prowess (+1/+1) and Mystic Subdual (-2/-0) both apply this turn.
-    cast_on(&mut g, 2, &[niblis], &[4, 5]);
+    g.play_spell(2)
+        .target_obj(niblis)
+        .pay(&[4, 5])
+        .resolve_checked();
     assert!(keywords(&g, niblis).is_empty());
-    assert_eq!(pt(&g, niblis), (q(1), q(2)));
+    assert_eq!(g.pt(niblis), (Quantity::from(1), Quantity::from(2)));
     Driver::cast(&mut g, CardId(3));
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(
-        r.player,
-        r.id,
+    let r = g.req();
+    g.reply(
+        &r,
         r.entity_targets(vec![TargetEntity::Object { object: bears }]),
-    )
-    .unwrap();
+    );
     Driver::pay(&mut g, &[6, 7]);
     assert!(g.state.rules.pending_triggers.is_empty());
     assert_eq!(g.state.rules.stack.len(), 1);
-    settle(&mut g, &[]);
-    assert_eq!(pt(&g, niblis), (q(1), q(2)));
+    settle(&mut g);
+    assert_eq!(g.pt(niblis), (Quantity::from(1), Quantity::from(2)));
 }
 
 /// CR 604.3a, 613.4a, 208.2a: a removed characteristic-defining ability no
@@ -333,11 +318,14 @@ fn removed_cda_leaves_printed_stats() {
         ("Forest", 0, G),
         ("Lightfoot Technique", 0, G),
     ]);
-    let goyf = object(&g, 0);
-    assert_eq!(pt(&g, goyf), (q(3), q(4)));
-    cast_on(&mut g, 1, &[goyf], &[2, 3]);
+    let goyf = g.obj(0);
+    assert_eq!(g.pt(goyf), (Quantity::from(3), Quantity::from(4)));
+    g.play_spell(1)
+        .target_obj(goyf)
+        .pay(&[2, 3])
+        .resolve_checked();
     // Mystic Subdual itself adds nothing to the graveyard.
-    assert_eq!(pt(&g, goyf), (q(-2), q(1)));
+    assert_eq!(g.pt(goyf), (Quantity::from(-2), Quantity::from(1)));
 }
 
 /// CR 305.7: Blood Moon makes nonbasic lands Mountains: they lose their
@@ -354,24 +342,31 @@ fn blood_moon_replaces_land_types_and_mana() {
         ("Blood Moon", 0, H),
         ("Crumbling Necropolis", 0, H),
     ]);
-    let (tower, pool, forest) = (object(&g, 0), object(&g, 1), object(&g, 2));
+    let (tower, pool, forest) = (g.obj(0), g.obj(1), g.obj(2));
     assert_eq!(g.mana_abilities(pool).unwrap(), vec![Color::G, Color::U]);
-    cast_on(&mut g, 5, &[], &[2, 3, 4]);
+    g.play_spell(5)
+        .targets(
+            [].iter()
+                .map(|&object| TargetEntity::Object { object })
+                .collect(),
+        )
+        .pay(&[2, 3, 4])
+        .resolve_checked();
     for land in [tower, pool] {
         let c = g.characteristics(land).unwrap();
         assert_eq!(c.subtypes, vec!["Mountain".to_string()]);
         assert_eq!(g.mana_abilities(land).unwrap(), vec![Color::R]);
     }
     assert_eq!(g.mana_abilities(forest).unwrap(), vec![Color::G]);
-    let necropolis = object(&g, 6);
+    let necropolis = g.obj(6);
     Driver::action(&mut g, Action::PlayLand { object: necropolis });
-    let r = Driver::request(&mut g, u64::MAX);
+    let r = g.req();
     assert_eq!(r.reason, Reason::Priority, "no entry choice is offered");
     let necropolis = g.object_id(CardId(6)).unwrap();
     assert_eq!(g.current(necropolis).unwrap().zone, Zone::Battlefield);
     assert!(!g.current(necropolis).unwrap().tapped);
     assert_eq!(g.mana_abilities(necropolis).unwrap(), vec![Color::R]);
-    settle(&mut g, &[]);
+    settle(&mut g);
 }
 
 /// CR 613.8a: Song of the Dryads makes a creature a land, which changes
@@ -393,8 +388,11 @@ fn blood_moon_depends_on_song_of_the_dryads() {
         ("Forest", 0, B),
         ("Forest", 0, B),
     ]);
-    let (keiga, tower) = (object(&g, 0), object(&g, 1));
-    cast_on(&mut g, 3, &[keiga], &[5, 6, 7]);
+    let (keiga, tower) = (g.obj(0), g.obj(1));
+    g.play_spell(3)
+        .target_obj(keiga)
+        .pay(&[5, 6, 7])
+        .resolve_checked();
     let c = g.characteristics(keiga).unwrap();
     assert_eq!(
         (c.kind, c.additional_types.clone()),
@@ -404,7 +402,10 @@ fn blood_moon_depends_on_song_of_the_dryads() {
     assert!(c.colors.is_empty() && c.power.is_none());
     assert!(keywords(&g, keiga).is_empty());
     assert_eq!(g.mana_abilities(keiga).unwrap(), vec![Color::R]);
-    cast_on(&mut g, 4, &[tower], &[8, 9, 10]);
+    g.play_spell(4)
+        .target_obj(tower)
+        .pay(&[8, 9, 10])
+        .resolve_checked();
     assert_eq!(
         g.characteristics(tower).unwrap().subtypes,
         vec!["Forest".to_string()]
@@ -430,15 +431,25 @@ fn humility_and_later_grants() {
         ("Plains", 0, B),
         ("Plains", 0, B),
     ]);
-    let [lord, follower, keiga, goyf] = [0, 1, 2, 3].map(|i| object(&g, i));
-    cast_on(&mut g, 4, &[], &[6, 7, 8, 9]);
+    let [lord, follower, keiga, goyf] = [0, 1, 2, 3].map(|i| g.obj(i));
+    g.play_spell(4)
+        .targets(
+            [].iter()
+                .map(|&object| TargetEntity::Object { object })
+                .collect(),
+        )
+        .pay(&[6, 7, 8, 9])
+        .resolve_checked();
     for creature in [lord, follower, keiga, goyf] {
-        assert_eq!(pt(&g, creature), (q(1), q(1)));
+        assert_eq!(g.pt(creature), (Quantity::from(1), Quantity::from(1)));
         assert!(keywords(&g, creature).is_empty());
     }
-    cast_on(&mut g, 5, &[keiga], &[10, 11]);
+    g.play_spell(5)
+        .target_obj(keiga)
+        .pay(&[10, 11])
+        .resolve_checked();
     assert!(keywords(&g, keiga).contains(&KeywordAbility::Flying));
-    assert_eq!(pt(&g, keiga), (q(2), q(2)));
+    assert_eq!(g.pt(keiga), (Quantity::from(2), Quantity::from(2)));
 }
 
 /// CR 613.1f: "can't have or gain flying" applies whatever the timestamp,
@@ -453,10 +464,13 @@ fn archetype_forbids_later_grants() {
         ("Plains", 0, B),
         ("Plains", 0, B),
     ]);
-    let (bears, keiga) = (object(&g, 1), object(&g, 2));
+    let (bears, keiga) = (g.obj(1), g.obj(2));
     assert!(keywords(&g, bears).contains(&KeywordAbility::Flying));
     assert!(!keywords(&g, keiga).contains(&KeywordAbility::Flying));
-    cast_on(&mut g, 3, &[keiga], &[4, 5]);
+    g.play_spell(3)
+        .target_obj(keiga)
+        .pay(&[4, 5])
+        .resolve_checked();
     let now = keywords(&g, keiga);
     assert!(now.contains(&KeywordAbility::Indestructible));
     assert!(!now.contains(&KeywordAbility::Flying));
@@ -467,7 +481,7 @@ fn archetype_forbids_later_grants() {
 #[test]
 fn heliod_is_a_creature_only_with_devotion() {
     let g = game(&[("Heliod, God of the Sun", 0, B), ("Daru Warchief", 0, B)]);
-    let (heliod, angel) = (object(&g, 0), object(&g, 1));
+    let (heliod, angel) = (g.obj(0), g.obj(1));
     let c = g.characteristics(heliod).unwrap();
     assert_eq!(
         (c.kind, c.additional_types.clone()),
@@ -475,24 +489,34 @@ fn heliod_is_a_creature_only_with_devotion() {
     );
     assert!(c.legendary && c.subtypes.is_empty() && c.power.is_none());
     assert!(keywords(&g, angel).contains(&KeywordAbility::Vigilance));
-    checked(&g);
+    g.checked_recoverable();
     let g = game(&[
         ("Heliod, God of the Sun", 0, B),
         ("Daru Warchief", 0, B),
         ("Blazing Archon", 0, B),
     ]);
-    let heliod = object(&g, 0);
+    let heliod = g.obj(0);
     let c = g.characteristics(heliod).unwrap();
     assert!(c.has_type(CardKind::Creature) && c.has_subtype("God"));
-    assert_eq!(pt(&g, heliod), (q(5), q(6)));
-    checked(&g);
+    assert_eq!(g.pt(heliod), (Quantity::from(5), Quantity::from(6)));
+    g.checked_recoverable();
 }
 
 /// Toxicrene carrying `donor`'s static abilities in place of its own, so a
 /// creature that Turn to Frog can target is the static's source.
 fn grafted(donor: &str, cards: &[(&str, u8, Zone)]) -> Game {
-    let statics = lowered(donor).static_abilities;
-    let toxicrene = lowered(TOXICRENE).oracle_id;
+    let statics = {
+        let definition = mtg_witness::lower(donor);
+        definition_tiers(&definition).unwrap();
+        definition
+    }
+    .static_abilities;
+    let toxicrene = {
+        let definition = mtg_witness::lower(TOXICRENE);
+        definition_tiers(&definition).unwrap();
+        definition
+    }
+    .oracle_id;
     let mut g = unstarted_with(cards, |catalog| {
         let d = catalog
             .definitions
@@ -502,7 +526,7 @@ fn grafted(donor: &str, cards: &[(&str, u8, Zone)]) -> Game {
         d.static_abilities = statics;
         d.capabilities = d.requirements();
     });
-    Driver::request(&mut g, u64::MAX);
+    g.req();
     g
 }
 
@@ -521,15 +545,18 @@ fn a_layer_4_static_outlasts_a_resolved_removal_on_its_source() {
             ("Island", 0, B),
         ],
     );
-    let (source, forest) = (object(&g, 0), object(&g, 1));
+    let (source, forest) = (g.obj(0), g.obj(1));
     let animated = |g: &Game| {
         g.characteristics(forest)
             .unwrap()
             .has_type(CardKind::Creature)
-            && pt(g, forest) == (q(1), q(1))
+            && g.pt(forest) == (Quantity::from(1), Quantity::from(1))
     };
     assert!(animated(&g));
-    cast_on(&mut g, 2, &[source], &[3, 4]);
+    g.play_spell(2)
+        .target_obj(source)
+        .pay(&[3, 4])
+        .resolve_checked();
     assert!(animated(&g));
     assert!(animated(&restored(&g)));
 }
@@ -550,19 +577,19 @@ fn simultaneous_timestamps_follow_apnap_or_reject() {
         ("Grizzly Bears", 0, B),
         ("Humility", 1, B),
     ]);
-    assert!(keywords(&g, object(&g, 1)).is_empty());
-    checked(&g);
+    assert!(keywords(&g, g.obj(1)).is_empty());
+    g.checked_recoverable();
     // The active player's Humility is earlier; the later grant survives.
     let g = game(&[
         ("Humility", 0, B),
         ("True Conviction", 1, B),
         ("Grizzly Bears", 1, B),
     ]);
-    let bears = object(&g, 2);
+    let bears = g.obj(2);
     let now = keywords(&g, bears);
     assert!(now.contains(&KeywordAbility::DoubleStrike) && now.contains(&KeywordAbility::Lifelink));
-    assert_eq!(pt(&g, bears), (q(1), q(1)));
-    checked(&g);
+    assert_eq!(g.pt(bears), (Quantity::from(1), Quantity::from(1)));
+    g.checked_recoverable();
     // One controller's simultaneous objects need that player's order, which
     // no decision asks: the next stabilization rejects the state.
     let mut g = game(&[
@@ -573,15 +600,13 @@ fn simultaneous_timestamps_follow_apnap_or_reject() {
         ("Plains", 0, B),
         ("Plains", 0, B),
     ]);
-    let bears = object(&g, 2);
+    let bears = g.obj(2);
     Driver::cast(&mut g, CardId(3));
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(
-        r.player,
-        r.id,
+    let r = g.req();
+    g.reply(
+        &r,
         r.entity_targets(vec![TargetEntity::Object { object: bears }]),
-    )
-    .unwrap();
+    );
     Driver::pay(&mut g, &[4, 5]);
     let mut result = Driver::settle(&mut g, u64::MAX);
     for _ in 0..8 {
@@ -589,7 +614,7 @@ fn simultaneous_timestamps_follow_apnap_or_reject() {
             break;
         };
         let answer = default_answer(r);
-        g.respond(r.player, r.id, answer).unwrap();
+        g.reply(r, answer);
         result = Driver::settle(&mut g, u64::MAX);
     }
     assert!(
@@ -609,10 +634,10 @@ fn urborg_adds_swamp_to_each_land() {
         ("Forest", 1, B),
         ("Urborg, Tomb of Yawgmoth", 0, H),
     ]);
-    let (forest, pool, theirs) = (object(&g, 0), object(&g, 1), object(&g, 2));
-    let urborg = object(&g, 3);
+    let (forest, pool, theirs) = (g.obj(0), g.obj(1), g.obj(2));
+    let urborg = g.obj(3);
     Driver::action(&mut g, Action::PlayLand { object: urborg });
-    settle(&mut g, &[]);
+    settle(&mut g);
     let urborg = g.object_id(CardId(3)).unwrap();
     for (land, subtypes, mana) in [
         (forest, &["Forest", "Swamp"][..], &[Color::G, Color::B][..]),
@@ -646,14 +671,14 @@ fn living_lands_waits_for_yavimaya_whatever_the_timestamps() {
             (first, 0, B),
             (second, 0, B),
         ]);
-        let yavimaya = object(&g, if first == YAVIMAYA_NAME { 2 } else { 3 });
+        let yavimaya = g.obj(if first == YAVIMAYA_NAME { 2 } else { 3 });
         for (land, subtypes, mana) in [
             (
-                object(&g, 0),
+                g.obj(0),
                 &["Mountain", "Forest"][..],
                 &[Color::R, Color::G][..],
             ),
-            (object(&g, 1), &["Island", "Forest"], &[Color::U, Color::G]),
+            (g.obj(1), &["Island", "Forest"], &[Color::U, Color::G]),
             (yavimaya, &["Forest"], &[Color::G]),
         ] {
             let c = g.characteristics(land).unwrap();
@@ -662,7 +687,7 @@ fn living_lands_waits_for_yavimaya_whatever_the_timestamps() {
                 "{first} then {second}"
             );
             assert_eq!(c.subtypes, subtypes);
-            assert_eq!(pt(&g, land), (q(1), q(1)));
+            assert_eq!(g.pt(land), (Quantity::from(1), Quantity::from(1)));
             assert_eq!(g.mana_abilities(land).unwrap(), mana);
         }
     }
@@ -670,9 +695,9 @@ fn living_lands_waits_for_yavimaya_whatever_the_timestamps() {
 
 /// Tap land `id` for `color` at priority, answering its colour choice.
 fn float(g: &mut Game, id: u32, color: Color) {
-    let object = object(g, id);
+    let object = g.obj(id);
     Driver::action(g, Action::ActivateMana { object });
-    let d = Driver::request(g, u64::MAX);
+    let d = g.req();
     assert_eq!(
         d.reason,
         Reason::ManaColor {
@@ -680,7 +705,7 @@ fn float(g: &mut Game, id: u32, color: Color) {
         }
     );
     let answer = d.pick_one(&Candidate::Color { color }).unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
 }
 
 const BASIC_TYPES: [&str; 5] = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
@@ -706,10 +731,17 @@ fn prismatic_omen_makes_your_lands_every_basic_land_type() {
         ("Forest", 0, B),
         ("Forest", 0, B),
     ]);
-    let (passage, theirs) = (object(&g, 0), object(&g, 1));
+    let (passage, theirs) = (g.obj(0), g.obj(1));
     assert_eq!(g.mana_abilities(passage).unwrap(), vec![Color::C]);
-    cast_on(&mut g, 2, &[], &[5, 6]);
-    let omen = object(&g, 2);
+    g.play_spell(2)
+        .targets(
+            [].iter()
+                .map(|&object| TargetEntity::Object { object })
+                .collect(),
+        )
+        .pay(&[5, 6])
+        .resolve_checked();
+    let omen = g.obj(2);
     let with_own = [&FIVE[..], &[Color::C]].concat();
     let c = g.characteristics(passage).unwrap();
     assert_eq!(c.subtypes, BASIC_TYPES);
@@ -717,27 +749,21 @@ fn prismatic_omen_makes_your_lands_every_basic_land_type() {
     assert_eq!(g.mana_abilities(passage).unwrap(), with_own);
     assert_eq!(g.characteristics(theirs).unwrap().subtypes, ["Forest"]);
     assert_eq!(g.mana_abilities(theirs).unwrap(), vec![Color::G]);
-    let tower = object(&g, 3);
+    let tower = g.obj(3);
     Driver::action(&mut g, Action::PlayLand { object: tower });
-    settle(&mut g, &[]);
+    settle(&mut g);
     let tower = g.object_id(CardId(3)).unwrap();
     assert_eq!(g.characteristics(tower).unwrap().subtypes, BASIC_TYPES);
     // The Forests pay {U} only through the added Island type.
     for (land, color) in [(7, Color::U), (8, Color::G), (9, Color::G)] {
         float(&mut g, land, color);
     }
-    cast_on(&mut g, 4, &[omen], &[]);
-    assert_eq!(
-        g.zone(object(&g, 2)),
-        Some(Zone::Hand { owner: PlayerId(0) })
-    );
+    g.play_spell(4).target_obj(omen).pay(&[]).resolve_checked();
+    assert_eq!(g.card_zone(2), Some(Zone::Hand { owner: PlayerId(0) }));
     for land in [passage, tower] {
         assert!(g.characteristics(land).unwrap().subtypes.is_empty());
     }
     assert_eq!(g.mana_abilities(passage).unwrap(), vec![Color::C]);
-    assert_eq!(
-        g.characteristics(object(&g, 5)).unwrap().subtypes,
-        ["Forest"]
-    );
-    checked(&g);
+    assert_eq!(g.characteristics(g.obj(5)).unwrap().subtypes, ["Forest"]);
+    g.checked_recoverable();
 }

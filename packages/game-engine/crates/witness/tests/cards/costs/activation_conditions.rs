@@ -45,18 +45,18 @@ fn temple_of_the_false_god_pays_only_with_five_lands() {
             (TEMPLE, Some(Tiers::EXECUTES)),
             (TOME, Some(Tiers::EXECUTES)),
         ])
-        .permanent_or_hand("Temple of the False God", 0, 0, false)
-        .permanent_or_hand("Fool's Tome", 0, 0, false);
+        .battlefield(0, "Temple of the False God")
+        .battlefield(0, "Fool's Tome");
         for _ in 1..lands {
-            b = b.permanent_or_hand("Forest", 0, 0, false);
+            b = b.battlefield(0, "Forest");
         }
-        let mut g = Game::with_trace(b.libraries("Forest", 3).prepare(), TraceMode::Detailed);
-        let temple = Driver::object(&g, 0);
-        let tome = Driver::object(&g, 1);
-        assert_eq!(actions(&mut g).contains(&mana(temple)), lands == 5);
-        assert!(actions(&mut g).contains(&activate(tome, 0)));
+        let mut g = b.libraries("Forest", 3).game(TraceMode::Detailed);
+        let temple = g.obj(0);
+        let tome = g.obj(1);
+        assert_eq!(g.priority_actions().contains(&mana(temple)), lands == 5);
+        assert!(g.priority_actions().contains(&activate(tome, 0)));
         Driver::action(&mut g, activate(tome, 0));
-        let window = Driver::request(&mut g, u64::MAX);
+        let window = g.req();
         let offered = window
             .index(&Candidate::Action {
                 action: mana(temple),
@@ -71,11 +71,11 @@ fn temple_of_the_false_god_pays_only_with_five_lands() {
         }
         // CR 602.5: the Tome read an empty hand as its activation began.
         assert_eq!(evidence(&g), Some(vec![0]));
-        checked(&g);
-        settle(&mut g);
-        assert_eq!(hand_size(&g, 0), 1);
+        assert_restorable(&g);
+        g.settle_and_recover();
+        assert_eq!(g.hand_cards(0).len(), 1);
         // A card in hand: the Tome is no longer offered.
-        assert!(!actions(&mut g).contains(&activate(tome, 0)));
+        assert!(!g.priority_actions().contains(&activate(tome, 0)));
         assert!(
             g.validate_activation(
                 PlayerId(0),
@@ -92,14 +92,12 @@ fn temple_of_the_false_god_pays_only_with_five_lands() {
 #[test]
 fn mox_opal_counts_itself_among_three_artifacts() {
     for others in [1usize, 2] {
-        let mut b =
-            board(&[(MOX_OPAL, Some(Tiers::EXECUTES))]).permanent_or_hand("Mox Opal", 0, 0, false);
-        for _ in 0..others {
-            b = b.permanent_or_hand("Darksteel Relic", 0, 0, false);
-        }
-        let mut g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
-        let mox = Driver::object(&g, 0);
-        assert_eq!(actions(&mut g).contains(&mana(mox)), others == 2);
+        let b = board(&[(MOX_OPAL, Some(Tiers::EXECUTES))])
+            .battlefield(0, "Mox Opal")
+            .battlefield_n(0, "Darksteel Relic", others);
+        let mut g = b.empty_libraries().game(TraceMode::Detailed);
+        let mox = g.obj(0);
+        assert_eq!(g.priority_actions().contains(&mana(mox)), others == 2);
     }
 }
 
@@ -108,15 +106,15 @@ fn mox_opal_counts_itself_among_three_artifacts() {
 #[test]
 fn ghost_town_returns_only_on_another_players_turn() {
     let prepared = board(&[(GHOST_TOWN, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Ghost Town", 0, 0, false)
-        .permanent_or_hand("Ghost Town", 1, 1, false)
+        .battlefield(0, "Ghost Town")
+        .battlefield(1, "Ghost Town")
         .empty_libraries()
         .prepare();
     let g = Game::with_trace(prepared, TraceMode::Detailed);
     let ok = |card, seat| {
         g.validate_activation(
             PlayerId(seat),
-            Driver::object(&g, card),
+            g.obj(card),
             ActivatedAbilityIdentity::Printed { index: 0 },
         )
         .is_ok()

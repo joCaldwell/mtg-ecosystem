@@ -54,11 +54,6 @@ fn board(seed: u8, step: TurnStep) -> Board {
         .seed([seed; 32])
 }
 
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
-}
-
 fn outcomes(g: &Game, seat: PlayerId) -> Vec<RandomOutcome> {
     let QueryResult::Complete(QueryValue::Observation(observation)) =
         g.player_session(seat).observe(Budget::unlimited())
@@ -92,15 +87,6 @@ fn the_die(outcome: &RandomOutcome) -> RolledDie {
     *die
 }
 
-fn hand(g: &Game, seat: PlayerId) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == Zone::Hand { owner: seat })
-        .count()
-}
-
 /// Answer every decision until priority returns on an empty stack: scry
 /// keeps every card on top in order, combat attacks with `attacker`.
 /// Returns the size of each scry asked.
@@ -119,9 +105,9 @@ fn settle(g: &mut Game, quantum: u64, attacker: Option<ObjectId>) -> Vec<usize> 
             Reason::Priority => Driver::pass(g),
             Reason::Attackers => {
                 let attack = attacker.map(|a| vec![(a, P1)]).unwrap_or_default();
-                g.respond(d.player, d.id, d.attack(attack)).unwrap();
+                g.reply(&d, d.attack(attack));
             }
-            Reason::Blockers => g.respond(d.player, d.id, d.block(vec![])).unwrap(),
+            Reason::Blockers => g.reply(&d, d.block(vec![])),
             Reason::LibraryPartition {
                 destination: LibraryPartitionDestination::Bottom,
             } => {
@@ -129,11 +115,11 @@ fn settle(g: &mut Game, quantum: u64, attacker: Option<ObjectId>) -> Vec<usize> 
                 let keep = Answer::Pick {
                     picks: vec![vec![]],
                 };
-                g.respond(d.player, d.id, keep).unwrap();
+                g.reply(&d, keep);
             }
             Reason::OrderLibraryTop | Reason::OrderTriggers => {
                 let order = (0..u32::try_from(d.candidates.len()).unwrap()).collect();
-                g.respond(d.player, d.id, Answer::Order { order }).unwrap();
+                g.reply(&d, Answer::Order { order });
             }
             reason => panic!("unexpected decision {reason:?}"),
         }
@@ -144,11 +130,8 @@ fn settle(g: &mut Game, quantum: u64, attacker: Option<ObjectId>) -> Vec<usize> 
 /// Contact Other Plane (0) in seat 0's hand with four Islands (1-4).
 fn contact(seed: u8, mode: TraceMode) -> Game {
     let prepared = board(seed, TurnStep::PrecombatMain)
-        .permanent_or_hand("Contact Other Plane", 0, 0, true)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
+        .hand(0, "Contact Other Plane")
+        .battlefield_n(0, "Island", 4)
         .libraries("Island", 12)
         .prepare();
     let mut g = Game::with_trace(prepared, mode);
@@ -193,9 +176,14 @@ fn contact_other_plane_performs_the_row_its_roll_lands_in() {
             20 => (2, vec![3], 3),
             other => panic!("a d20 landed on {other}"),
         };
-        assert_eq!((scries, hand(&g, P0)), (scry, draws), "{}", die.natural);
+        assert_eq!(
+            (scries, g.hand_cards(P0.0).len()),
+            (scry, draws),
+            "{}",
+            die.natural
+        );
         if !seen[row] {
-            checked(&g);
+            g.checked_recoverable();
         }
         seen[row] = true;
         if seen == [true; 3] {
@@ -209,27 +197,13 @@ fn contact_other_plane_performs_the_row_its_roll_lands_in() {
 /// its combat damage.
 fn dragon(seed: u8) -> Game {
     let prepared = board(seed, TurnStep::BeginningCombat)
-        .permanent_or_hand("Ancient Copper Dragon", 0, 0, false)
+        .battlefield(0, "Ancient Copper Dragon")
         .libraries("Forest", 12)
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let dragon = Driver::object(&g, 0);
+    let dragon = g.obj(0);
     settle(&mut g, u64::MAX, Some(dragon));
     g
-}
-
-fn tokens(g: &Game, player: PlayerId, name: &str) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| {
-            o.zone == Zone::Battlefield
-                && o.controller == player
-                && g.state.rules.tokens.contains_key(&o.id.card)
-                && g.copiable_definition(o.id).is_ok_and(|d| d.name == name)
-        })
-        .count()
 }
 
 /// CR 706.2, 111.10a: Ancient Copper Dragon's combat damage trigger rolls
@@ -249,11 +223,14 @@ fn ancient_copper_dragon_creates_treasures_equal_to_its_roll() {
         assert!(source.object.is_some() && !source.gone);
         let die = the_die(&entry);
         assert_eq!(die.sides, 20);
-        assert_eq!(tokens(&g, P0, "Treasure Token"), die.natural as usize);
-        assert_eq!(tokens(&g, P1, "Treasure Token"), 0);
+        assert_eq!(
+            g.tokens(P0.0, Some("Treasure Token")).len(),
+            die.natural as usize
+        );
+        assert_eq!(g.tokens(P1.0, Some("Treasure Token")).len(), 0);
         results.insert(die.natural);
         if seed == 0 {
-            checked(&g);
+            g.checked_recoverable();
         }
     }
     assert!(results.len() > 1, "{results:?}");
@@ -263,14 +240,13 @@ fn ancient_copper_dragon_creates_treasures_equal_to_its_roll() {
 /// (1-3), Sol Ring (4), then `creatures` split across both seats from 5.
 fn last_one_standing(seed: u8, creatures: usize) -> Game {
     let mut board = board(seed, TurnStep::PrecombatMain)
-        .permanent_or_hand("Last One Standing", 0, 0, true)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Sol Ring", 1, 1, false);
+        .hand(0, "Last One Standing")
+        .battlefield(0, "Swamp")
+        .battlefield_n(0, "Mountain", 2)
+        .battlefield(1, "Sol Ring");
     for index in 0..creatures {
         let seat = u8::try_from(index % 2).unwrap();
-        board = board.permanent_or_hand("Grizzly Bears", seat, seat, false);
+        board = board.battlefield(seat, "Grizzly Bears");
     }
     let prepared = board.libraries("Forest", 6).prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
@@ -281,7 +257,7 @@ fn last_one_standing(seed: u8, creatures: usize) -> Game {
 }
 
 fn on_battlefield(g: &Game, card: u32) -> bool {
-    g.zone(Driver::object(g, card)) == Some(Zone::Battlefield)
+    g.card_zone(card) == Some(Zone::Battlefield)
 }
 
 /// CR 608.2d, 701.8a: Last One Standing picks one creature at random and
@@ -308,17 +284,14 @@ fn last_one_standing_keeps_one_creature_at_random() {
             .collect();
         assert_eq!(alive.len(), creatures.min(1), "{creatures}");
         assert!((1..=4).all(|card| on_battlefield(&g, card)));
-        assert_eq!(
-            g.zone(Driver::object(&g, 0)),
-            Some(Zone::Graveyard { owner: P0 })
-        );
+        assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: P0 }));
         assert!(outcomes(&g, P0).is_empty());
         assert_eq!(ordinal(&g), u64::from(creatures > 1), "{creatures}");
         if creatures == 4 {
             survivors.extend(alive);
         }
         if seed == 0 {
-            checked(&g);
+            g.checked_recoverable();
         }
     }
     assert!(survivors.len() > 1, "{survivors:?}");

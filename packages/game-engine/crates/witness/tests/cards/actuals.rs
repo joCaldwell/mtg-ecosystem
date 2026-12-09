@@ -28,7 +28,7 @@ const MODES: [TraceMode; 2] = [TraceMode::Off, TraceMode::Detailed];
 
 fn prepared(records: &[&str], cards: impl FnOnce(Board) -> Board) -> Prepared {
     let catalog = exact_catalog(records);
-    let board = Board::new(catalog, "e1-actuals-witness").step(TurnStep::PrecombatMain);
+    let board = Board::from_catalog(catalog, "e1-actuals-witness");
     cards(board).libraries("Island", 6).seed([11; 32]).prepare()
 }
 
@@ -58,7 +58,7 @@ fn take_journal(g: &mut Game) -> ActualJournal {
 /// Pass priority until the stack entry `id` has left the stack.
 fn resolve(g: &mut Game, id: StackId) {
     for _ in 0..24 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if !g.state.rules.stack.iter().any(|s| s.id == id) {
             return;
         }
@@ -66,23 +66,6 @@ fn resolve(g: &mut Game, id: StackId) {
         Driver::pass(g);
     }
     panic!("stack entry {id:?} did not resolve");
-}
-
-/// Pass priority until the stack is empty.
-fn settle(g: &mut Game) {
-    for _ in 0..48 {
-        let d = Driver::request(g, u64::MAX);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            return;
-        }
-        Driver::pass(g);
-    }
-    panic!("the stack did not empty");
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
 }
 
 /// Everything a family's parity gate compares at one boundary.
@@ -161,15 +144,14 @@ fn triggers_from(g: &Game, source: ObjectId) -> usize {
 /// Raise the Alarm resolving, with Impact Tremors under `observer`'s control.
 fn raise_the_alarm(mode: TraceMode, observer: u8) -> (Game, ActualJournal) {
     let p = prepared(&[RAISE_THE_ALARM, IMPACT_TREMORS], |b| {
-        b.permanent_or_hand("Impact Tremors", observer, observer, false)
-            .permanent_or_hand("Raise the Alarm", 0, 0, true)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
+        b.battlefield(observer, "Impact Tremors")
+            .hand(0, "Raise the Alarm")
+            .battlefield_n(0, "Plains", 2)
     });
     let mut g = Game::with_trace(p, mode);
     Driver::cast(&mut g, CardId(1));
     Driver::pay(&mut g, &[2, 3]);
-    Driver::request(&mut g, u64::MAX);
+    g.req();
     let alarm = g.state.rules.stack.last().unwrap().id;
     open_journal(&mut g);
     resolve(&mut g, alarm);
@@ -245,16 +227,16 @@ fn creation_and_entry_publish_one_actual_per_token_with_or_without_a_listener() 
             .count(),
         2
     );
-    let tremors = Driver::object(&g, 0);
+    let tremors = g.obj(0);
     assert_eq!(triggers_from(&g, tremors), 2);
-    checked(&g);
+    assert_restorable(&g);
     assert_recoverable((&g).into());
 
     // Zero-match parity: the same members and ledger change.
     let (quiet, silent) = parity(|mode| raise_the_alarm(mode, 1));
     assert_eq!(created(&silent), tokens);
     assert_eq!(silent.ledger, journal.ledger);
-    assert_eq!(triggers_from(&quiet, Driver::object(&quiet, 0)), 0);
+    assert_eq!(triggers_from(&quiet, quiet.obj(0)), 0);
     assert!(quiet.state.rules.pending_triggers.is_empty());
     assert_recoverable((&quiet).into());
 }
@@ -269,24 +251,24 @@ fn bolt_the_bears(mode: TraceMode, observer: u8, rest_in_peace: bool) -> (Game, 
     }
     let p = prepared(&records, |b| {
         let b = b
-            .permanent_or_hand("Overseer of the Damned", observer, observer, false)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false);
+            .battlefield(observer, "Overseer of the Damned")
+            .hand(0, "Lightning Bolt")
+            .battlefield(0, "Mountain")
+            .battlefield(1, "Grizzly Bears");
         if rest_in_peace {
-            b.permanent_or_hand("Rest in Peace", 0, 0, false)
+            b.battlefield(0, "Rest in Peace")
         } else {
             b
         }
     });
     let mut g = Game::with_trace(p, mode);
-    let bears = Driver::object(&g, 3);
+    let bears = g.obj(3);
     Driver::cast(&mut g, CardId(1));
     Driver::pick_object(&mut g, bears);
     Driver::pay(&mut g, &[2]);
-    Driver::request(&mut g, u64::MAX);
+    g.req();
     open_journal(&mut g);
-    settle(&mut g);
+    g.resolve_with(|_, d| panic!("expected Priority, got {d:?}"));
     let journal = take_journal(&mut g);
     (g, journal)
 }
@@ -301,7 +283,7 @@ fn bolt_the_bears(mode: TraceMode, observer: u8, rest_in_peace: bool) -> (Game, 
 #[test]
 fn movement_retains_the_prior_row_with_or_without_a_listener() {
     let (g, journal) = parity(|mode| bolt_the_bears(mode, 0, false));
-    let bears = Driver::object(&prepared_game(0), 3);
+    let bears = prepared_game(0).obj(3);
     let death = journal
         .actuals
         .iter()
@@ -367,7 +349,7 @@ fn movement_retains_the_prior_row_with_or_without_a_listener() {
     assert!(matches!(ledger_facts(&journal.ledger, P0).as_slice(),
         [HistoryFact::Moved { to: Some(Zone::Battlefield), appearance, .. }, HistoryFact::CreatedToken {}]
             if appearance.characteristics.has_type(CardKind::Creature)));
-    checked(&g);
+    assert_restorable(&g);
     assert_recoverable((&g).into());
 
     let (quiet, silent) = parity(|mode| bolt_the_bears(mode, 1, false));
@@ -383,7 +365,7 @@ fn movement_retains_the_prior_row_with_or_without_a_listener() {
     assert_recoverable((&quiet).into());
 
     let (exiled, redirected) = parity(|mode| bolt_the_bears(mode, 0, true));
-    assert_eq!(exiled.zone(Driver::object(&exiled, 3)), Some(Zone::Exile));
+    assert_eq!(exiled.card_zone(3), Some(Zone::Exile));
     assert_eq!(departures(&redirected.ledger), 0);
     assert!(created(&redirected).is_empty());
     assert_recoverable((&exiled).into());
@@ -391,10 +373,10 @@ fn movement_retains_the_prior_row_with_or_without_a_listener() {
 
 fn prepared_game(observer: u8) -> Game {
     Game::new(prepared(&[OVERSEER_OF_THE_DAMNED], |b| {
-        b.permanent_or_hand("Overseer of the Damned", observer, observer, false)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        b.battlefield(observer, "Overseer of the Damned")
+            .hand(0, "Lightning Bolt")
+            .battlefield(0, "Mountain")
+            .battlefield(1, "Grizzly Bears")
     }))
 }
 
@@ -419,23 +401,20 @@ fn proliferate_actuals(mode: TraceMode, include_saga: bool) -> (Game, ActualJour
         "counter-actuals-four-seats",
     )
     .step(TurnStep::PrecombatMain)
-    .permanent_or_hand("History of Benalia", 0, 0, true)
-    .permanent_or_hand("Jace Beleren", 1, 1, false)
-    .permanent_or_hand("Contentious Plan", 0, 0, true)
-    .permanent_or_hand("Plains", 0, 0, false)
-    .permanent_or_hand("Plains", 0, 0, false)
-    .permanent_or_hand("Plains", 0, 0, false)
-    .permanent_or_hand("Island", 0, 0, false)
-    .permanent_or_hand("Island", 0, 0, false)
+    .hand(0, "History of Benalia")
+    .battlefield(1, "Jace Beleren")
+    .hand(0, "Contentious Plan")
+    .battlefield_n(0, "Plains", 3)
+    .battlefield_n(0, "Island", 2)
     .library_card("Forest", 0)
     .libraries("Island", 6)
     .prepare();
     let mut g = Game::with_trace(p, mode);
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[3, 4, 5]);
-    settle(&mut g);
-    let saga = Driver::object(&g, 0);
-    let jace = Driver::object(&g, 1);
+    g.resolve_with(|_, d| panic!("expected Priority, got {d:?}"));
+    let saga = g.obj(0);
+    let jace = g.obj(1);
     Driver::cast(&mut g, CardId(2));
     Driver::pay(&mut g, &[6, 7]);
     // CR 701.34a: Jace is asked first, then the cast Saga (the newer
@@ -467,7 +446,7 @@ fn proliferate_actuals(mode: TraceMode, include_saga: bool) -> (Game, ActualJour
         Flag::Decline
     };
     let answer = choice.pick_one(&Candidate::Flag { flag }).unwrap();
-    g.respond(choice.player, choice.id, answer).unwrap();
+    g.reply(&choice, answer);
     assert!(matches!(
         g.advance(Budget::new(0)),
         Advance::Suspended { .. }
@@ -608,7 +587,7 @@ fn proliferate_actuals(mode: TraceMode, include_saga: bool) -> (Game, ActualJour
 fn counters_from_one_effect_share_membership_with_or_without_a_match() {
     for include_saga in [false, true] {
         let (g, _) = parity(|mode| proliferate_actuals(mode, include_saga));
-        checked(&g);
+        assert_restorable(&g);
         assert_recoverable((&g).into());
     }
 }

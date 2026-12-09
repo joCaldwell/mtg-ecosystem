@@ -26,16 +26,8 @@ const BACKLASH: &str = r7!("3db9bf7b-da4e-428f-aa5d-a0cd1afeb16c");
 /// its mana value to this creature."
 const GOBLIN_TINKERER: &str = r7!("0afc2d2f-4fdb-440f-9c35-45bf103c0437");
 
-fn lowered(raw: &str) -> mtg_contracts::Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("damage source witness failed to lower: {result:?}");
-    };
-    *definition
-}
-
 fn program(raw: &str, path: &[&str]) -> Value {
-    let mut value = serde_json::to_value(lowered(raw)).unwrap();
+    let mut value = serde_json::to_value(mtg_witness::lower(raw)).unwrap();
     for key in path {
         value = match key.parse::<usize>() {
             Ok(index) if value.is_array() => value[index].take(),
@@ -106,9 +98,7 @@ fn tinkerer_game(
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut board = Board::new(catalog, "damage-sources")
-        .step(TurnStep::PrecombatMain)
-        .seed([5; 32]);
+    let mut board = Board::from_catalog(catalog, "damage-sources").seed([5; 32]);
     for &(name, owner, controller, hand) in cards {
         board = board.permanent_or_hand(name, owner, controller, hand);
     }
@@ -120,7 +110,7 @@ fn activate_on(g: &mut Game, quantum: u64, target: ObjectId) {
     Driver::action(
         g,
         Action::ActivateAbility {
-            object: Driver::object(g, 0),
+            object: g.obj(0),
             ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
     );
@@ -142,15 +132,6 @@ fn resolve_stack(g: &mut Game, quantum: u64) {
     panic!("stack did not resolve");
 }
 
-fn life(g: &Game, player: u8) -> Quantity {
-    g.state.rules.players[player as usize].life.clone()
-}
-
-fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    assert_recoverable(g.into());
-}
-
 /// CR 608.2h (last sentence), 120.2b: Goblin Tinkerer's "Destroy target
 /// artifact. That artifact deals damage equal to its mana value to this
 /// creature" has the destroyed artifact deal the damage as it last existed.
@@ -169,14 +150,14 @@ fn a_destroyed_target_deals_damage_as_it_last_existed() {
     );
     for quantum in [1, u64::MAX] {
         let mut g = tinkerer_game(
-            vec![lowered(GOBLIN_TINKERER)],
+            vec![mtg_witness::lower(GOBLIN_TINKERER)],
             &[
                 ("Goblin Tinkerer", 0, 0, false),
                 ("Sol Ring", 1, 1, false),
                 ("Mountain", 0, 0, false),
             ],
         );
-        let (tinkerer, ring) = (Driver::object(&g, 0), Driver::object(&g, 1));
+        let (tinkerer, ring) = (g.obj(0), g.obj(1));
         activate_on(&mut g, quantum, ring);
         resolve_stack(&mut g, quantum);
         assert_eq!(g.zone(ring), None);
@@ -184,7 +165,8 @@ fn a_destroyed_target_deals_damage_as_it_last_existed() {
             g.current(tinkerer).unwrap().marked_damage,
             Quantity::from(1)
         );
-        checked(&g);
+        g.validate_state().unwrap();
+        assert_recoverable((&g).into());
     }
 }
 
@@ -194,7 +176,10 @@ fn a_destroyed_target_deals_damage_as_it_last_existed() {
 fn a_target_gone_before_resolution_deals_no_damage() {
     for quantum in [1, u64::MAX] {
         let mut g = tinkerer_game(
-            vec![lowered(GOBLIN_TINKERER), lowered(VAULT_SKIRGE)],
+            vec![
+                mtg_witness::lower(GOBLIN_TINKERER),
+                mtg_witness::lower(VAULT_SKIRGE),
+            ],
             &[
                 ("Goblin Tinkerer", 0, 0, false),
                 ("Vault Skirge", 1, 1, false),
@@ -203,8 +188,8 @@ fn a_target_gone_before_resolution_deals_no_damage() {
                 ("Island", 0, 0, false),
             ],
         );
-        let (tinkerer, skirge) = (Driver::object(&g, 0), Driver::object(&g, 1));
-        let before1 = life(&g, 1);
+        let (tinkerer, skirge) = (g.obj(0), g.obj(1));
+        let before1 = g.life(1);
         activate_on(&mut g, quantum, skirge);
         Driver::cast(&mut g, CardId(3));
         Driver::pick_object(&mut g, skirge);
@@ -212,7 +197,8 @@ fn a_target_gone_before_resolution_deals_no_damage() {
         resolve_stack(&mut g, quantum);
         assert_eq!(g.zone(skirge), None);
         assert_eq!(g.current(tinkerer).unwrap().marked_damage, Quantity::zero());
-        assert_eq!(life(&g, 1), before1);
-        checked(&g);
+        assert_eq!(g.life(1), before1);
+        g.validate_state().unwrap();
+        assert_recoverable((&g).into());
     }
 }

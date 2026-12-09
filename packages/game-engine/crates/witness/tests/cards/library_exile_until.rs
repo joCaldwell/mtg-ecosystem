@@ -61,10 +61,6 @@ fn next_choice(g: &mut Game) -> Decision<Rules> {
     panic!("no decision within 32 passes");
 }
 
-fn settle(g: &mut Game) {
-    g.settle_and_recover();
-}
-
 fn objects(d: &Decision<Rules>) -> Vec<ObjectId> {
     d.candidates
         .iter()
@@ -75,10 +71,6 @@ fn objects(d: &Decision<Rules>) -> Vec<ObjectId> {
             _ => None,
         })
         .collect()
-}
-
-fn zone(g: &Game, card: u32) -> Zone {
-    g.card_zone(card).unwrap()
 }
 
 fn life_after(g: &Game, player: PlayerId, damage: i64) -> Quantity {
@@ -105,22 +97,19 @@ fn offer(g: &mut Game, offered: &[u32]) -> Decision<Rules> {
     assert!(d.candidates.contains(&Candidate::Flag {
         flag: Flag::Decline
     }));
-    let expected: Vec<_> = offered
-        .iter()
-        .map(|&card| Driver::object(g, card))
-        .collect();
+    let expected: Vec<_> = offered.iter().map(|&card| g.obj(card)).collect();
     assert_eq!(objects(&d), expected);
     d
 }
 
 fn pick(g: &mut Game, d: &Decision<Rules>, card: u32) {
-    let object = Driver::object(g, card);
+    let object = g.obj(card);
     let answer = d
         .pick_one(&Candidate::Action {
             action: Action::Cast { card: object },
         })
         .unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(d, answer);
 }
 
 fn decline(g: &mut Game, d: &Decision<Rules>) {
@@ -129,14 +118,14 @@ fn decline(g: &mut Game, d: &Decision<Rules>) {
             flag: Flag::Decline,
         })
         .unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(d, answer);
 }
 
 fn target(g: &mut Game, entity: TargetEntity) {
     let d = next_choice(g);
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
     let answer = d.entity_targets(vec![entity]);
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
 }
 
 /// CR 601.2g-h: the payment step still opens, for a total cost of zero.
@@ -157,11 +146,9 @@ fn free(g: &mut Game) {
 /// from card 5 above two Islands in each library. The Elf is cast.
 fn elf(top: &[&str]) -> Game {
     let mut b = board()
-        .permanent_or_hand("Bloodbraid Elf", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false);
+        .hand(0, "Bloodbraid Elf")
+        .battlefield_n(0, "Mountain", 2)
+        .battlefield_n(0, "Forest", 2);
     for name in top {
         b = b.library_card(name, 0);
     }
@@ -187,14 +174,14 @@ fn bloodbraid_elf_cascades_past_lands_and_equal_or_greater_mana_values() {
     ]);
     let d = offer(&mut g, &[8]);
     for card in [5, 6, 7, 8] {
-        assert_eq!(zone(&g, card), Zone::Exile);
+        assert_eq!(g.card_zone(card).unwrap(), Zone::Exile);
     }
     assert_eq!(library(&g, P0), [9, 10, 11]);
     pick(&mut g, &d, 8);
     free(&mut g);
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Zone::Battlefield);
-    assert_eq!(zone(&g, 8), Zone::Battlefield);
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(0).unwrap(), Zone::Battlefield);
+    assert_eq!(g.card_zone(8).unwrap(), Zone::Battlefield);
     let library = library(&g, P0);
     assert_eq!(library[..3], [9, 10, 11]);
     assert_eq!(
@@ -209,8 +196,8 @@ fn bloodbraid_elf_cascades_past_lands_and_equal_or_greater_mana_values() {
 #[test]
 fn cascade_finding_nothing_returns_the_whole_library() {
     let mut g = elf(&["Colossal Dreadmaw"]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Zone::Battlefield);
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(0).unwrap(), Zone::Battlefield);
     assert_eq!(
         library(&g, P0).into_iter().collect::<BTreeSet<_>>(),
         BTreeSet::from([5, 6, 7])
@@ -226,12 +213,10 @@ fn cascade_finding_nothing_returns_the_whole_library() {
 fn cascade_offers_each_face_of_an_adventurer() {
     let mut g = Game::new(
         board()
-            .permanent_or_hand("Bloodbraid Elf", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+            .hand(0, "Bloodbraid Elf")
+            .battlefield_n(0, "Mountain", 2)
+            .battlefield_n(0, "Forest", 2)
+            .battlefield(1, "Grizzly Bears")
             .library_card("Brazen Borrower", 0)
             .libraries("Island", 2)
             .prepare(),
@@ -239,7 +224,7 @@ fn cascade_offers_each_face_of_an_adventurer() {
     Driver::cast(&mut g, CardId(0));
     Driver::pay(&mut g, &[1, 2, 3, 4]);
     let d = offer(&mut g, &[6]);
-    let card = Driver::object(&g, 6);
+    let card = g.obj(6);
     assert!(d.candidates.contains(&Candidate::Action {
         action: Action::CastBackFace { card }
     }));
@@ -248,33 +233,29 @@ fn cascade_offers_each_face_of_an_adventurer() {
             action: Action::CastBackFace { card },
         })
         .unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
-    let bears = Driver::object(&g, 5);
+    g.reply(&d, answer);
+    let bears = g.obj(5);
     target(&mut g, TargetEntity::Object { object: bears });
     free(&mut g);
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Zone::Battlefield);
-    assert_eq!(zone(&g, 5), Zone::Hand { owner: P1 });
-    assert_eq!(zone(&g, 6), Zone::Exile);
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(0).unwrap(), Zone::Battlefield);
+    assert_eq!(g.card_zone(5).unwrap(), Zone::Hand { owner: P1 });
+    assert_eq!(g.card_zone(6).unwrap(), Zone::Exile);
 }
 
 /// Card 0 Bituminous Blast in hand, 1 Swamp, 2-5 Mountain, 6 the
 /// opponent's Grizzly Bears, then `top` from card 7 above two Islands in
 /// each library. The Blast is cast targeting the Bears.
 fn blast(top: &[&str]) -> Game {
-    let mut b = board()
-        .permanent_or_hand("Bituminous Blast", 0, 0, true)
-        .permanent_or_hand("Swamp", 0, 0, false);
-    for _ in 0..4 {
-        b = b.permanent_or_hand("Mountain", 0, 0, false);
-    }
-    b = b.permanent_or_hand("Grizzly Bears", 1, 1, false);
+    let mut b = board().hand(0, "Bituminous Blast").battlefield(0, "Swamp");
+    b = b.battlefield_n(0, "Mountain", 4);
+    b = b.battlefield(1, "Grizzly Bears");
     for name in top {
         b = b.library_card(name, 0);
     }
     let mut g = Game::new(b.libraries("Island", 2).prepare());
     Driver::cast(&mut g, CardId(0));
-    let bears = Driver::object(&g, 6);
+    let bears = g.obj(6);
     target(&mut g, TargetEntity::Object { object: bears });
     Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
     g
@@ -293,18 +274,18 @@ fn a_cascaded_spell_cascades_again() {
     free(&mut g);
     assert_eq!(library(&g, P0), [8, 9, 10, 11]);
     let d = offer(&mut g, &[9]);
-    assert_eq!(zone(&g, 8), Zone::Exile);
+    assert_eq!(g.card_zone(8).unwrap(), Zone::Exile);
     pick(&mut g, &d, 9);
     let d = next_choice(&mut g);
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
     let answer = d.entity_targets(vec![TargetEntity::Player { player: P1 }]);
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
     free(&mut g);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(g.state.rules.players[1].life, expected);
-    assert_eq!(zone(&g, 6), Zone::Graveyard { owner: P1 });
-    assert_eq!(zone(&g, 7), Zone::Battlefield);
-    assert_eq!(zone(&g, 9), Zone::Graveyard { owner: P0 });
+    assert_eq!(g.card_zone(6).unwrap(), Zone::Graveyard { owner: P1 });
+    assert_eq!(g.card_zone(7).unwrap(), Zone::Battlefield);
+    assert_eq!(g.card_zone(9).unwrap(), Zone::Graveyard { owner: P0 });
     assert_eq!(library(&g, P0), [10, 11, 8]);
 }
 
@@ -313,18 +294,16 @@ fn a_cascaded_spell_cascades_again() {
 /// each library. The spell is cast targeting the Bears.
 fn daring(top: &[&str]) -> Game {
     let mut b = board()
-        .permanent_or_hand("Daring Discovery", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false);
-    for _ in 0..4 {
-        b = b.permanent_or_hand("Swamp", 0, 0, false);
-    }
-    b = b.permanent_or_hand("Grizzly Bears", 1, 1, false);
+        .hand(0, "Daring Discovery")
+        .battlefield(0, "Mountain");
+    b = b.battlefield_n(0, "Swamp", 4);
+    b = b.battlefield(1, "Grizzly Bears");
     for name in top {
         b = b.library_card(name, 0);
     }
     let mut g = Game::new(b.libraries("Island", 2).prepare());
     Driver::cast(&mut g, CardId(0));
-    let bears = Driver::object(&g, 6);
+    let bears = g.obj(6);
     target(&mut g, TargetEntity::Object { object: bears });
     Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
     g
@@ -343,9 +322,9 @@ fn daring_discovery_puts_an_uncast_discovered_card_into_your_hand() {
     ]);
     let d = offer(&mut g, &[9]);
     decline(&mut g, &d);
-    settle(&mut g);
-    assert_eq!(zone(&g, 9), Zone::Hand { owner: P0 });
-    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(9).unwrap(), Zone::Hand { owner: P0 });
+    assert_eq!(g.card_zone(0).unwrap(), Zone::Graveyard { owner: P0 });
     let library = library(&g, P0);
     assert_eq!(library[..3], [10, 11, 12]);
     assert_eq!(

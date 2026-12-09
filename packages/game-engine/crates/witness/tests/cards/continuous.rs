@@ -36,23 +36,11 @@ mod record;
 mod static_control;
 mod zoned_statics;
 
-fn lowered(raw: &str) -> Definition {
-    mtg_witness::lower_tiers(raw, Tiers::EXECUTES)
-}
-
-fn board(raws: &[&str]) -> Board {
-    mtg_witness::board_executes(raws)
-}
-
 fn with(mut board: Board, cards: &[(&str, u8, bool)]) -> Game {
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
     board.libraries("Forest", 6).start()
-}
-
-fn checked(g: &Game) {
-    g.checked_recoverable();
 }
 
 /// Answer targets with `targets`, pass priority and stop on an empty stack.
@@ -62,10 +50,6 @@ fn settle(g: &mut Game, targets: &[TargetEntity]) {
         x => panic!("settle {x:?}"),
     });
     g.checked_recoverable();
-}
-
-fn pay(g: &mut Game) {
-    g.finish_pay().to_priority();
 }
 
 /// Pass priority to the attack declaration, declare `attackers` at seat 1,
@@ -111,10 +95,6 @@ fn may_block(r: &Decision<Rules>, blocker: ObjectId, attacker: ObjectId) -> bool
         .any(|s| s.subject == Some(subject) && s.allowed.contains(&row))
 }
 
-fn object(g: &Game, id: u32) -> ObjectId {
-    g.obj(id)
-}
-
 fn keywords(g: &Game, id: ObjectId) -> Vec<KeywordAbility> {
     g.visible_object(PlayerId(0), g.current(id).unwrap())
         .unwrap()
@@ -126,39 +106,25 @@ fn target(object: ObjectId) -> TargetEntity {
     TargetEntity::Object { object }
 }
 
-fn cast_on(g: &mut Game, spell: u32, targets: &[TargetEntity], mana: &[u32]) {
-    g.play_spell(spell)
-        .targets(targets.to_vec())
-        .pay(mana)
-        .resolve_checked();
-}
-
 #[test]
 fn lane4_later_base_setter_keeps_the_locked_pump() {
-    let mut g = with(
-        board(&[GLORIOUS_CHARGE, MIRROR_ENTITY, LEAP]),
-        &[
-            ("Glorious Charge", 0, true),
-            ("Mirror Entity", 0, false),
-            ("Grizzly Bears", 0, false),
-            ("Grizzly Bears", 0, true),
-            ("Leap", 0, true),
-            ("Grizzly Bears", 1, false),
-            ("Plains", 0, false),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Island", 0, false),
-        ],
-    );
-    let bears = object(&g, 2);
-    cast_on(&mut g, 0, &[], &[6, 7]);
+    let mut g = mtg_witness::board_executes(&[GLORIOUS_CHARGE, MIRROR_ENTITY, LEAP])
+        .hand(0, "Glorious Charge")
+        .battlefield(0, "Mirror Entity")
+        .battlefield(0, "Grizzly Bears")
+        .hand(0, "Grizzly Bears")
+        .hand(0, "Leap")
+        .battlefield(1, "Grizzly Bears")
+        .battlefield(0, "Plains")
+        .battlefield_n(0, "Forest", 6)
+        .battlefield(0, "Island")
+        .libraries("Forest", 6)
+        .start();
+    let bears = g.obj(2);
+    g.play_spell(0).pay(&[6, 7]).resolve_checked();
     assert_eq!(g.characteristics(bears).unwrap().power, Some(3.into()));
-    cast_on(&mut g, 3, &[], &[8, 9]);
-    let entrant = object(&g, 3);
+    g.play_spell(3).pay(&[8, 9]).resolve_checked();
+    let entrant = g.obj(3);
     assert_eq!(g.characteristics(entrant).unwrap().power, Some(2.into()));
 
     g.play_ability(1, 0)
@@ -170,50 +136,48 @@ fn lane4_later_base_setter_keeps_the_locked_pump() {
     assert!(g.characteristics(bears).unwrap().all_creature_types);
     assert!(g.characteristics(entrant).unwrap().all_creature_types);
 
-    cast_on(&mut g, 4, &[target(bears)], &[13]);
+    g.play_spell(4)
+        .target_obj(bears)
+        .pay(&[13])
+        .resolve_checked();
     assert!(keywords(&g, bears).contains(&KeywordAbility::Flying));
     let block = blockers(&mut g, &[bears]);
-    assert!(!may_block(&block, object(&g, 5), bears));
-    g.respond(block.player, block.id, block.block(vec![]))
-        .unwrap();
-    next_turn(&mut g);
+    assert!(!may_block(&block, g.obj(5), bears));
+    g.reply(&block, block.block(vec![]));
+    g.next_turn();
     assert_eq!(g.characteristics(bears).unwrap().power, Some(2.into()));
     assert!(!g.characteristics(bears).unwrap().all_creature_types);
     assert!(!keywords(&g, bears).contains(&KeywordAbility::Flying));
-    checked(&g);
+    g.checked_recoverable();
 }
 
 #[test]
 fn lane4_characteristics_expire_at_the_creators_next_turn() {
-    let mut g = with(
-        board(&[SYLVAN_AWAKENING]),
-        &[
-            ("Sylvan Awakening", 0, true),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Forest", 0, true),
-        ],
-    );
-    cast_on(&mut g, 0, &[], &[1, 2, 3]);
-    let land = object(&g, 1);
+    let mut g = mtg_witness::board_executes(&[SYLVAN_AWAKENING])
+        .hand(0, "Sylvan Awakening")
+        .battlefield_n(0, "Forest", 3)
+        .hand(0, "Forest")
+        .libraries("Forest", 6)
+        .start();
+    g.play_spell(0).pay(&[1, 2, 3]).resolve_checked();
+    let land = g.obj(1);
     assert_eq!(g.characteristics(land).unwrap().power, Some(2.into()));
     assert!(keywords(&g, land).contains(&KeywordAbility::Reach));
-    let late = object(&g, 4);
+    let late = g.obj(4);
     Driver::action(&mut g, Action::PlayLand { object: late });
     settle(&mut g, &[]);
     assert!(
-        !g.characteristics(object(&g, 4))
+        !g.characteristics(g.obj(4))
             .unwrap()
             .has_type(CardKind::Creature)
     );
     for seat in 1..4 {
-        next_turn(&mut g);
+        g.next_turn();
         assert_eq!(g.state.rules.turn_owner, PlayerId(seat));
         assert_eq!(g.characteristics(land).unwrap().power, Some(2.into()));
-        checked(&g);
+        g.checked_recoverable();
     }
-    next_turn(&mut g);
+    g.next_turn();
     assert_eq!(g.state.rules.turn_owner, PlayerId(0));
     assert!(
         !g.characteristics(land)
@@ -221,92 +185,71 @@ fn lane4_characteristics_expire_at_the_creators_next_turn() {
             .has_type(CardKind::Creature)
     );
     assert!(!keywords(&g, land).contains(&KeywordAbility::Reach));
-    checked(&g);
+    g.checked_recoverable();
 }
 
 #[test]
 fn lane4_land_allowance_preserves_main_phase_limits_and_expires() {
-    let mut g = with(
-        board(&[EXPLORE]),
-        &[
-            ("Explore", 0, true),
-            ("Forest", 0, true),
-            ("Forest", 0, true),
-            ("Forest", 0, true),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-        ],
-    );
-    let first = object(&g, 1);
+    let mut g = mtg_witness::board_executes(&[EXPLORE])
+        .hand(0, "Explore")
+        .hand(0, "Forest")
+        .hand(0, "Forest")
+        .hand(0, "Forest")
+        .battlefield_n(0, "Forest", 2)
+        .libraries("Forest", 6)
+        .start();
+    let first = g.obj(1);
     Driver::action(&mut g, Action::PlayLand { object: first });
     settle(&mut g, &[]);
-    let extra = object(&g, 2);
+    let extra = g.obj(2);
     let extra_land = Candidate::Action {
         action: Action::PlayLand { object: extra },
     };
-    assert!(
-        !Driver::request(&mut g, u64::MAX)
-            .candidates
-            .contains(&extra_land)
-    );
-    cast_on(&mut g, 0, &[], &[4, 5]);
-    assert!(
-        Driver::request(&mut g, u64::MAX)
-            .candidates
-            .contains(&extra_land)
-    );
+    assert!(!g.req().candidates.contains(&extra_land));
+    g.play_spell(0).pay(&[4, 5]).resolve_checked();
+    assert!(g.req().candidates.contains(&extra_land));
     Driver::action(&mut g, Action::PlayLand { object: extra });
     settle(&mut g, &[]);
-    let third = object(&g, 3);
-    assert!(
-        !Driver::request(&mut g, u64::MAX)
-            .candidates
-            .contains(&Candidate::Action {
-                action: Action::PlayLand { object: third }
-            },)
-    );
-    next_turn(&mut g);
-    assert!(g.state.rules.effects.is_empty());
-    checked(&g);
-}
-
-fn next_turn(g: &mut Game) {
+    let third = g.obj(3);
+    assert!(!g.req().candidates.contains(&Candidate::Action {
+        action: Action::PlayLand { object: third }
+    },));
     g.next_turn();
+    assert!(g.state.rules.effects.is_empty());
+    g.checked_recoverable();
 }
 
 // CR 302.6, 514.2, 613.7b, 800.4a: cleanup exposes the older grant, and the
 // older effect ends when its recipient leaves.
 #[test]
 fn resolved_continuous_control_order_cleanup_and_departure() {
-    let mut g = with(
-        board(&[ACT_OF_TREASON, INVOKE_THE_WINDS]),
-        &[
-            ("Invoke the Winds", 0, true),
-            ("Act of Treason", 1, true),
-            ("Grizzly Bears", 2, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Mountain", 1, false),
-            ("Mountain", 1, false),
-            ("Mountain", 1, false),
-        ],
-    );
-    let bears = object(&g, 2);
-    cast_on(&mut g, 0, &[target(bears)], &[3, 4, 5, 6, 7]);
+    let mut g = mtg_witness::board_executes(&[ACT_OF_TREASON, INVOKE_THE_WINDS])
+        .hand(0, "Invoke the Winds")
+        .hand(1, "Act of Treason")
+        .battlefield(2, "Grizzly Bears")
+        .battlefield_n(0, "Island", 5)
+        .battlefield_n(1, "Mountain", 3)
+        .libraries("Forest", 6)
+        .start();
+    let bears = g.obj(2);
+    g.play_spell(0)
+        .target_obj(bears)
+        .pay(&[3, 4, 5, 6, 7])
+        .resolve_checked();
     assert_eq!(g.current(bears).unwrap().controller, PlayerId(0));
-    next_turn(&mut g);
+    g.next_turn();
     while g.state.rules.turn.step != TurnStep::PrecombatMain {
         Driver::pass(&mut g);
-        Driver::request(&mut g, u64::MAX);
+        g.req();
     }
-    cast_on(&mut g, 1, &[target(bears)], &[8, 9, 10]);
+    g.play_spell(1)
+        .target_obj(bears)
+        .pay(&[8, 9, 10])
+        .resolve_checked();
     assert_eq!(g.current(bears).unwrap().controller, PlayerId(1));
     assert!(!g.current(bears).unwrap().attack_ready);
     assert!(keywords(&g, bears).contains(&KeywordAbility::Haste));
-    next_turn(&mut g);
+    g.next_turn();
     assert_eq!(g.current(bears).unwrap().controller, PlayerId(0));
     assert!(!keywords(&g, bears).contains(&KeywordAbility::Haste));
     let mut forged = g.fork();
@@ -317,10 +260,10 @@ fn resolved_continuous_control_order_cleanup_and_departure() {
     targets.push(bears);
     assert!(forged.validate_state().is_err());
     g.concede(PlayerId(0)).unwrap();
-    Driver::request(&mut g, u64::MAX);
+    g.req();
     assert_eq!(g.current(bears).unwrap().controller, PlayerId(2));
     assert!(g.state.rules.effects.is_empty());
-    checked(&g);
+    g.checked_recoverable();
 }
 
 // CR 611.2c, 613.1d-f, 613.4b-c, 613.7b: a later set overwrites base P/T
@@ -328,34 +271,31 @@ fn resolved_continuous_control_order_cleanup_and_departure() {
 // land remains outside the mass animation.
 #[test]
 fn resolved_continuous_animation_captures_and_layers() {
-    let mut g = with(
-        board(&[NATURAL_AFFINITY, HYDROFORM]),
-        &[
-            ("Natural Affinity", 0, true),
-            ("Hydroform", 0, true),
-            ("Giant Growth", 0, true),
-            ("Forest", 1, false),
-            ("Forest", 0, true),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Island", 0, false),
-        ],
-    );
-    let land = object(&g, 3);
-    cast_on(&mut g, 0, &[], &[5, 6, 7]);
+    let mut g = mtg_witness::board_executes(&[NATURAL_AFFINITY, HYDROFORM])
+        .hand(0, "Natural Affinity")
+        .hand(0, "Hydroform")
+        .hand(0, "Giant Growth")
+        .battlefield(1, "Forest")
+        .hand(0, "Forest")
+        .battlefield_n(0, "Forest", 5)
+        .battlefield(0, "Island")
+        .libraries("Forest", 6)
+        .start();
+    let land = g.obj(3);
+    g.play_spell(0).pay(&[5, 6, 7]).resolve_checked();
     assert_eq!(g.characteristics(land).unwrap().power, Some(2.into()));
-    cast_on(&mut g, 2, &[target(land)], &[8]);
-    cast_on(&mut g, 1, &[target(land)], &[9, 10]);
+    g.play_spell(2).target_obj(land).pay(&[8]).resolve_checked();
+    g.play_spell(1)
+        .target_obj(land)
+        .pay(&[9, 10])
+        .resolve_checked();
     let facts = g.characteristics(land).unwrap();
     assert!(facts.has_type(CardKind::Creature) && facts.has_type(CardKind::Land));
     assert_eq!(facts.power, Some(6.into()));
     assert_eq!(facts.toughness, Some(6.into()));
     assert_eq!(facts.subtypes, ["Forest", "Elemental"]);
     assert!(keywords(&g, land).contains(&KeywordAbility::Flying));
-    let land_in_hand = object(&g, 4);
+    let land_in_hand = g.obj(4);
     Driver::action(
         &mut g,
         Action::PlayLand {
@@ -363,20 +303,20 @@ fn resolved_continuous_animation_captures_and_layers() {
         },
     );
     settle(&mut g, &[]);
-    let entrant = object(&g, 4);
+    let entrant = g.obj(4);
     assert!(
         !g.characteristics(entrant)
             .unwrap()
             .has_type(CardKind::Creature)
     );
-    next_turn(&mut g);
+    g.next_turn();
     assert!(
         !g.characteristics(land)
             .unwrap()
             .has_type(CardKind::Creature)
     );
     assert_eq!(g.characteristics(land).unwrap().power, None);
-    checked(&g);
+    g.checked_recoverable();
 }
 
 // CR 611.2b: Sower must still be present when its trigger resolves, and
@@ -384,25 +324,17 @@ fn resolved_continuous_animation_captures_and_layers() {
 // CR 107.3, 611.2d, 613.4c: the paid X is frozen with its sign.
 #[test]
 fn resolved_continuous_signed_announced_x_is_frozen() {
-    let mut g = with(
-        board(&[DEATH_WIND]),
-        &[
-            ("Death Wind", 0, true),
-            ("Grizzly Bears", 1, false),
-            ("Swamp", 0, false),
-            ("Swamp", 0, false),
-        ],
-    );
-    let bears = object(&g, 1);
+    let mut g = mtg_witness::board_executes(&[DEATH_WIND])
+        .hand(0, "Death Wind")
+        .battlefield(1, "Grizzly Bears")
+        .battlefield_n(0, "Swamp", 2)
+        .libraries("Forest", 6)
+        .start();
+    let bears = g.obj(1);
     Driver::cast(&mut g, CardId(0));
-    let announce = Driver::request(&mut g, u64::MAX);
+    let announce = g.req();
     assert_eq!(announce.reason, Reason::AnnounceX);
-    g.respond(
-        announce.player,
-        announce.id,
-        Answer::Number { value: 1.into() },
-    )
-    .unwrap();
+    g.reply(&announce, Answer::Number { value: 1.into() });
     Driver::pick_object(&mut g, bears);
     Driver::pay(&mut g, &[2, 3]);
     settle(&mut g, &[]);
@@ -415,9 +347,9 @@ fn resolved_continuous_signed_announced_x_is_frozen() {
     };
     *announced_x = Some(2.into());
     assert!(forged.validate_state().is_err());
-    next_turn(&mut g);
+    g.next_turn();
     assert_eq!(g.characteristics(bears).unwrap().power, Some(2.into()));
-    checked(&g);
+    g.checked_recoverable();
 }
 
 // CR 613.1e, 613.7: entry and resolution use one timestamp domain.
@@ -493,9 +425,9 @@ fn a_class_of_creatures_cant_block_this_turn() {
         ),
     ];
     for (raw, cast, cards, attacker, banned, free) in rows {
-        let mut g = with(board(&[raw]), cards);
-        let [attacker, banned] = [attacker, banned].map(|i| object(&g, i));
-        let free = free.map(|i| object(&g, i));
+        let mut g = with(mtg_witness::board_executes(&[raw]), cards);
+        let [attacker, banned] = [attacker, banned].map(|i| g.obj(i));
+        let free = free.map(|i| g.obj(i));
         if cast {
             assert!(may_block(
                 &blockers(&mut g.fork(), &[attacker]),
@@ -503,13 +435,13 @@ fn a_class_of_creatures_cant_block_this_turn() {
                 attacker
             ));
             Driver::cast(&mut g, CardId(0));
-            pay(&mut g);
+            g.finish_pay().to_priority();
             settle(&mut g, &[]);
         }
         blockers(&mut g, &[attacker]);
-        checked(&g);
+        g.checked_recoverable();
         let mut g = restore_snapshot(&g, &g.snapshot().unwrap());
-        let r = Driver::request(&mut g, u64::MAX);
+        let r = g.req();
         assert_eq!(r.reason, Reason::Blockers);
         assert!(!may_block(&r, banned, attacker));
         if let Some(free) = free {
@@ -522,13 +454,13 @@ fn a_class_of_creatures_cant_block_this_turn() {
             if g.state.rules.turn.number != turn {
                 break;
             }
-            let r = Driver::request(&mut g, u64::MAX);
+            let r = g.req();
             let answer = default_answer(&r);
-            g.respond(r.player, r.id, answer).unwrap();
+            g.reply(&r, answer);
         }
         assert_ne!(g.state.rules.turn.number, turn);
         assert!(g.state.rules.effects.is_empty());
-        checked(&g);
+        g.checked_recoverable();
     }
 }
 
@@ -538,7 +470,7 @@ fn a_class_of_creatures_cant_block_this_turn() {
 // cannot target Akroma. CR 702.16h: each color is five separate abilities.
 #[test]
 fn printed_fixed_color_protection_blocks_bolt_targeting() {
-    let akroma = lowered(AKROMA);
+    let akroma = mtg_witness::lower_tiers(AKROMA, Tiers::EXECUTES);
     assert!(
         akroma
             .keywords
@@ -550,7 +482,7 @@ fn printed_fixed_color_protection_blocks_bolt_targeting() {
             .keywords
             .contains(&KeywordAbility::ProtectionFromWhite)
     );
-    let angel = lowered(IRIDESCENT_ANGEL);
+    let angel = mtg_witness::lower_tiers(IRIDESCENT_ANGEL, Tiers::EXECUTES);
     for k in [
         KeywordAbility::ProtectionFromWhite,
         KeywordAbility::ProtectionFromBlue,
@@ -560,19 +492,17 @@ fn printed_fixed_color_protection_blocks_bolt_targeting() {
     ] {
         assert!(angel.keywords.contains(&k));
     }
-    let mut g = with(
-        board(&[AKROMA, IRIDESCENT_ANGEL]),
-        &[
-            ("Lightning Bolt", 0, true),
-            ("Akroma, Angel of Wrath", 1, false),
-            ("Iridescent Angel", 1, false),
-            ("Grizzly Bears", 1, false),
-            ("Mountain", 0, false),
-        ],
-    );
-    let [akroma, angel, bears] = [1, 2, 3].map(|i| object(&g, i));
+    let mut g = mtg_witness::board_executes(&[AKROMA, IRIDESCENT_ANGEL])
+        .hand(0, "Lightning Bolt")
+        .battlefield(1, "Akroma, Angel of Wrath")
+        .battlefield(1, "Iridescent Angel")
+        .battlefield(1, "Grizzly Bears")
+        .battlefield(0, "Mountain")
+        .libraries("Forest", 6)
+        .start();
+    let [akroma, angel, bears] = [1, 2, 3].map(|i| g.obj(i));
     Driver::cast(&mut g, CardId(0));
-    let r = Driver::request(&mut g, u64::MAX);
+    let r = g.req();
     assert!(matches!(r.reason, Reason::Targets { .. }));
     assert!(r.index(&Candidate::Object { object: akroma }).is_none());
     assert!(r.index(&Candidate::Object { object: angel }).is_none());
@@ -585,19 +515,15 @@ fn printed_fixed_color_protection_blocks_bolt_targeting() {
 // permanents its controller controls, including lands; Murder fails.
 #[test]
 fn avacyn_grants_indestructible_to_other_permanents() {
-    let mut g = with(
-        board(&[AVACYN]),
-        &[
-            ("Avacyn, Angel of Hope", 0, false),
-            ("Murder", 0, true),
-            ("Grizzly Bears", 0, false),
-            ("Grizzly Bears", 1, false),
-            ("Swamp", 0, false),
-            ("Swamp", 0, false),
-            ("Swamp", 0, false),
-        ],
-    );
-    let [avacyn, bears, theirs, swamp] = [0, 2, 3, 4].map(|i| object(&g, i));
+    let mut g = mtg_witness::board_executes(&[AVACYN])
+        .battlefield(0, "Avacyn, Angel of Hope")
+        .hand(0, "Murder")
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(1, "Grizzly Bears")
+        .battlefield_n(0, "Swamp", 3)
+        .libraries("Forest", 6)
+        .start();
+    let [avacyn, bears, theirs, swamp] = [0, 2, 3, 4].map(|i| g.obj(i));
     assert!(keywords(&g, bears).contains(&KeywordAbility::Indestructible));
     assert_eq!(keywords(&g, swamp), [KeywordAbility::Indestructible]);
     assert!(!keywords(&g, theirs).contains(&KeywordAbility::Indestructible));
@@ -609,10 +535,9 @@ fn avacyn_grants_indestructible_to_other_permanents() {
         1
     );
     Driver::cast(&mut g, CardId(1));
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.entity_targets(vec![target(bears)]))
-        .unwrap();
-    pay(&mut g);
+    let r = g.req();
+    g.reply(&r, r.entity_targets(vec![target(bears)]));
+    g.finish_pay().to_priority();
     settle(&mut g, &[]);
     assert_eq!(g.current(bears).unwrap().zone, Zone::Battlefield);
 }
@@ -638,7 +563,9 @@ const ANGELIC_FIELD_MARSHAL: &str = include_str!(concat!(
 /// P1 (cards 4-7).
 fn lieutenants(owner: u8, controller: u8, designated: bool) -> Game {
     let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.push(lowered(ACT_OF_TREASON));
+    catalog
+        .definitions
+        .push(mtg_witness::lower_tiers(ACT_OF_TREASON, Tiers::EXECUTES));
     for raw in [THUNDERFOOT_BALOTH, ANGELIC_FIELD_MARSHAL] {
         let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
@@ -652,21 +579,23 @@ fn lieutenants(owner: u8, controller: u8, designated: bool) -> Game {
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     catalog.validate().unwrap();
-    let mut board = Board::new(catalog, "lieutenants")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Thunderfoot Baloth", 0, 0, false)
-        .permanent_or_hand("Angelic Field Marshal", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Isamaru, Hound of Konda", owner, controller, false)
-        .permanent_or_hand("Act of Treason", 1, 1, true)
-        .permanent_or_hand("Mountain", 1, 1, false)
-        .permanent_or_hand("Mountain", 1, 1, false)
-        .permanent_or_hand("Mountain", 1, 1, false);
+    let mut board = Board::from_catalog(catalog, "lieutenants")
+        .battlefield(0, "Thunderfoot Baloth")
+        .battlefield(0, "Angelic Field Marshal")
+        .battlefield(0, "Grizzly Bears")
+        .card(
+            "Isamaru, Hound of Konda",
+            owner,
+            controller,
+            Zone::Battlefield,
+        )
+        .hand(1, "Act of Treason")
+        .battlefield_n(1, "Mountain", 3);
     if designated {
         board = board.commander(CardId(3));
     }
-    let mut game = Game::with_trace(board.libraries("Forest", 6).prepare(), TraceMode::Detailed);
-    Driver::request(&mut game, u64::MAX);
+    let mut game = board.libraries("Forest", 6).game(TraceMode::Detailed);
+    game.req();
     game
 }
 
@@ -674,7 +603,7 @@ fn lieutenants(owner: u8, controller: u8, designated: bool) -> Game {
 /// Bears' granted keywords agree with `applies`.
 fn assert_lieutenants(g: &Game, applies: bool, isamaru_pumped: bool) {
     let bonus = if applies { 2 } else { 0 };
-    let power = |id: u32| g.characteristics(object(g, id)).unwrap().power.clone();
+    let power = |id: u32| g.characteristics(g.obj(id)).unwrap().power.clone();
     assert_eq!(power(0), Some((5 + bonus).into()));
     assert_eq!(power(1), Some((3 + 2 * bonus).into()));
     assert_eq!(power(2), Some((2 + bonus).into()));
@@ -682,10 +611,10 @@ fn assert_lieutenants(g: &Game, applies: bool, isamaru_pumped: bool) {
         power(3),
         Some((2 + if isamaru_pumped { 2 } else { 0 }).into())
     );
-    let bears = keywords(g, object(g, 2));
+    let bears = keywords(g, g.obj(2));
     assert_eq!(bears.contains(&KeywordAbility::Trample), applies);
     assert_eq!(bears.contains(&KeywordAbility::Vigilance), applies);
-    checked(g);
+    g.checked_recoverable();
 }
 
 /// CR 611.3a, 613.2, 800.4a: the condition is checked continuously. An
@@ -695,16 +624,19 @@ fn assert_lieutenants(g: &Game, applies: bool, isamaru_pumped: bool) {
 fn lieutenants_follow_control_of_the_commander() {
     let mut g = lieutenants(0, 0, true);
     assert_lieutenants(&g, true, true);
-    next_turn(&mut g);
+    g.next_turn();
     while g.state.rules.turn.step != TurnStep::PrecombatMain {
         Driver::pass(&mut g);
-        Driver::request(&mut g, u64::MAX);
+        g.req();
     }
-    let isamaru = object(&g, 3);
-    cast_on(&mut g, 4, &[target(isamaru)], &[5, 6, 7]);
+    let isamaru = g.obj(3);
+    g.play_spell(4)
+        .target_obj(isamaru)
+        .pay(&[5, 6, 7])
+        .resolve_checked();
     assert_eq!(g.current(isamaru).unwrap().controller, PlayerId(1));
     assert_lieutenants(&g, false, false);
-    next_turn(&mut g);
+    g.next_turn();
     assert_eq!(g.current(isamaru).unwrap().controller, PlayerId(0));
     assert_lieutenants(&g, true, true);
 }

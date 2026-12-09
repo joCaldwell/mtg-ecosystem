@@ -17,50 +17,23 @@ const COUNTERSPELL: &str = record!("cc187110-1148-4090-bbb8-e205694a39f5");
 const PRESENCE: &str = record!("ab42398c-f0a1-4b94-ac5f-b8768e1b4e05");
 const MANTLE: &str = record!("0cc5aaa1-07bf-4872-ac72-303cef9fb143");
 
-fn lower(raw: &str) -> Definition {
-    match mtg_witness::compile_pinned(raw) {
-        mtg_compiler::CompileResult::Lowered { definition } => *definition,
-        outcome => panic!("morph witness did not lower: {outcome:?}"),
-    }
-}
-
 fn board() -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for record in [
-        HERMIT,
-        AINOK,
-        CAVERN,
-        AKROMA,
-        NAMELESS,
-        BATTLEGROWTH,
-        SPHERE,
-        SUBDUE,
-        COUNTERSPELL,
-        PRESENCE,
-        MANTLE,
-    ] {
-        catalog.definitions.push(lower(record));
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "face-down").step(TurnStep::PrecombatMain)
-}
-
-fn lands(mut board: Board, name: &str, count: usize) -> Board {
-    for _ in 0..count {
-        board = board.permanent_or_hand(name, 0, 0, false);
-    }
-    board
-}
-
-fn view(game: &Game, seat: u8) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(view)) =
-        game.observe(PlayerId(seat), Budget::unlimited())
-    else {
-        panic!("observation unavailable");
-    };
-    view
+    Board::from_catalog(
+        mtg_witness::catalog(&[
+            HERMIT,
+            AINOK,
+            CAVERN,
+            AKROMA,
+            NAMELESS,
+            BATTLEGROWTH,
+            SPHERE,
+            SUBDUE,
+            COUNTERSPELL,
+            PRESENCE,
+            MANTLE,
+        ]),
+        "face-down",
+    )
 }
 
 fn can(decision: &Decision<Rules>, action: Action<Rules>) -> bool {
@@ -70,7 +43,7 @@ fn can(decision: &Decision<Rules>, action: Action<Rules>) -> bool {
 fn settle_stack(game: &mut Game) {
     while !game.state.rules.stack.is_empty() {
         Driver::pass(game);
-        Driver::request(game, u64::MAX);
+        game.req();
     }
 }
 
@@ -114,9 +87,9 @@ fn assert_face_down_characteristics(c: &Characteristics) {
 /// Cast card 0 face down from hand with three Forests (cards 2-4) and let
 /// it resolve.
 fn cast_face_down(game: &mut Game) -> ObjectId {
-    let card = Driver::object(game, 0);
+    let card = game.obj(0);
     Driver::action(game, Action::CastFaceDown { card });
-    Driver::request(game, u64::MAX);
+    game.req();
     assert_eq!(
         game.state.rules.stack[0].total_cost,
         ManaCost {
@@ -126,36 +99,28 @@ fn cast_face_down(game: &mut Game) -> ObjectId {
     );
     Driver::pay(game, &[2, 3, 4]);
     settle_stack(game);
-    Driver::object(game, 0)
+    game.obj(0)
 }
 
 #[test]
 fn a_face_down_spell_is_a_nameless_colorless_2_2_for_three_and_stays_private() {
-    let printed = lower(HERMIT);
+    let printed = mtg_witness::lower(HERMIT);
     let mut game = Game::new(
-        lands(
-            board()
-                .permanent_or_hand("Thelonite Hermit", 0, 0, true)
-                .permanent_or_hand("Ainok Survivalist", 0, 0, true),
-            "Forest",
-            8,
-        )
-        .empty_libraries()
-        .prepare(),
+        board()
+            .hand(0, "Thelonite Hermit")
+            .hand(0, "Ainok Survivalist")
+            .battlefield_n(0, "Forest", 8)
+            .empty_libraries()
+            .prepare(),
     );
-    let hermit = Driver::object(&game, 0);
-    let ainok = Driver::object(&game, 1);
-    let decision = Driver::request(&mut game, u64::MAX);
+    let hermit = game.obj(0);
+    let ainok = game.obj(1);
+    let decision = game.req();
     assert!(can(&decision, Action::Cast { card: hermit }));
     assert!(can(&decision, Action::CastFaceDown { card: hermit }));
     assert!(can(&decision, Action::CastFaceDown { card: ainok }));
     // A Forest has no morph ability (CR 702.37d).
-    assert!(!can(
-        &decision,
-        Action::CastFaceDown {
-            card: Driver::object(&game, 2)
-        }
-    ));
+    assert!(!can(&decision, Action::CastFaceDown { card: game.obj(2) }));
 
     // CR 702.37c, 601.2f: the quote prices the face-down spell, not the card.
     let handle = game.handle_for(PlayerId(0), hermit).unwrap();
@@ -173,7 +138,7 @@ fn a_face_down_spell_is_a_nameless_colorless_2_2_for_three_and_stays_private() {
     let spell = game.state.rules.stack[0].source.unwrap();
     assert!(game.current(spell).unwrap().face_down);
     assert_face_down_characteristics(&game.characteristics(spell).unwrap());
-    let opponent = view(&game, 1);
+    let opponent = game.observe_seat(1);
     let row = seen(&opponent, Zone::Stack);
     assert!(row.face_down);
     assert!(row.oracle_id.is_empty());
@@ -181,7 +146,7 @@ fn a_face_down_spell_is_a_nameless_colorless_2_2_for_three_and_stays_private() {
     assert_face_down_characteristics(row.characteristics.as_ref().unwrap());
     assert_eq!(opponent.view.stack[0].mana_value, None);
     // CR 708.5: its controller may look at it.
-    let own = seen(&view(&game, 0), Zone::Stack);
+    let own = seen(&game.observe_seat(0), Zone::Stack);
     assert!(own.face_down);
     assert_eq!(own.oracle_id, printed.oracle_id);
     assert_eq!((row.names, own.names), (Some(vec![]), Some(vec![])));
@@ -189,7 +154,7 @@ fn a_face_down_spell_is_a_nameless_colorless_2_2_for_three_and_stays_private() {
     assert_eq!(restore(&game).state_digest(), game.state_digest());
 
     settle_stack(&mut game);
-    let permanent = Driver::object(&game, 0);
+    let permanent = game.obj(0);
     let object = game.current(permanent).unwrap();
     assert_eq!(object.zone, Zone::Battlefield);
     assert!(object.face_down);
@@ -197,12 +162,15 @@ fn a_face_down_spell_is_a_nameless_colorless_2_2_for_three_and_stays_private() {
     assert_face_down_characteristics(&game.characteristics(permanent).unwrap());
     assert!(game.current_keywords(permanent).is_empty());
     assert!(game.state.rules.stack.is_empty());
-    let row = seen(&view(&game, 1), Zone::Battlefield);
+    let row = seen(&game.observe_seat(1), Zone::Battlefield);
     assert!(row.face_down && row.oracle_id.is_empty());
     // CR 708.2a, 201.2: no name, for its controller as well; it shares no
     // name with anything and is "not named" every name.
     assert_eq!(row.names, Some(vec![]));
-    assert_eq!(seen(&view(&game, 0), Zone::Battlefield).names, Some(vec![]));
+    assert_eq!(
+        seen(&game.observe_seat(0), Zone::Battlefield).names,
+        Some(vec![])
+    );
     let facts = game.object_facts(object);
     for (name, tri) in [("Thelonite Hermit", query::Tri::No), ("", query::Tri::No)] {
         let atom = kir::Atom::Named { name: name.into() };
@@ -227,22 +195,19 @@ fn opponents_see_the_same_view_for_two_different_face_down_cards() {
     ]
     .map(|[first, second]| {
         let mut game = Game::new(
-            lands(
-                board()
-                    .permanent_or_hand(first, 0, 0, true)
-                    .permanent_or_hand(second, 0, 0, true),
-                "Forest",
-                8,
-            )
-            .empty_libraries()
-            .prepare(),
+            board()
+                .hand(0, first)
+                .hand(0, second)
+                .battlefield_n(0, "Forest", 8)
+                .empty_libraries()
+                .prepare(),
         );
-        let card = Driver::object(&game, 0);
+        let card = game.obj(0);
         Driver::action(&mut game, Action::CastFaceDown { card });
         Driver::pay(&mut game, &[2, 3, 4]);
-        let on_stack = [view(&game, 1), view(&game, 0)];
+        let on_stack = [game.observe_seat(1), game.observe_seat(0)];
         settle_stack(&mut game);
-        [on_stack, [view(&game, 1), view(&game, 0)]]
+        [on_stack, [game.observe_seat(1), game.observe_seat(0)]]
     });
     let [hermit, ainok] = &views;
     for step in 0..2 {
@@ -255,32 +220,29 @@ fn opponents_see_the_same_view_for_two_different_face_down_cards() {
 
 #[test]
 fn turning_face_up_is_a_special_action_that_triggers_and_keeps_the_object() {
-    let printed = lower(HERMIT);
+    let printed = mtg_witness::lower(HERMIT);
     let mut game = Game::new(
-        lands(
-            board()
-                .permanent_or_hand("Thelonite Hermit", 0, 0, true)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false),
-            "Forest",
-            8,
-        )
-        .empty_libraries()
-        .prepare(),
+        board()
+            .hand(0, "Thelonite Hermit")
+            .battlefield(1, "Grizzly Bears")
+            .battlefield_n(0, "Forest", 8)
+            .empty_libraries()
+            .prepare(),
     );
     let hermit = cast_face_down(&mut game);
-    let decision = Driver::request(&mut game, u64::MAX);
+    let decision = game.req();
     assert!(can(&decision, Action::TurnFaceUp { object: hermit }));
     // The opponent cannot turn it face up.
     assert!(!can(
         &decision,
         Action::TurnFaceUp {
-            object: Driver::object(&game, 1)
+            object: game.obj(1)
         }
     ));
     Driver::action(&mut game, Action::TurnFaceUp { object: hermit });
     // CR 116.2b: no stack object; the controller pays the morph cost.
     assert!(game.state.rules.stack.is_empty());
-    let pay = Driver::request(&mut game, u64::MAX);
+    let pay = game.req();
     let Shape::Pay { cost, .. } = &pay.shape else {
         panic!("expected the morph payment");
     };
@@ -288,25 +250,23 @@ fn turning_face_up_is_a_special_action_that_triggers_and_keeps_the_object() {
     let source = pay
         .index(&Candidate::Action {
             action: Action::ActivateMana {
-                object: Driver::object(&game, 5),
+                object: game.obj(5),
             },
         })
         .unwrap();
-    game.respond(
-        pay.player,
-        pay.id,
+    game.reply(
+        &pay,
         Answer::Pay {
             pay: PayAnswer::Activate { source },
         },
-    )
-    .unwrap();
+    );
     // Suspended mid-payment: the special action's frame recovers exactly.
     assert_recoverable((&game).into());
     assert_eq!(restore(&game).state_digest(), game.state_digest());
     Driver::pay(&mut game, &[6, 7, 8, 9]);
 
     // CR 708.8: the same object, with its normal characteristics.
-    assert_eq!(Driver::object(&game, 0), hermit);
+    assert_eq!(game.obj(0), hermit);
     let object = game.current(hermit).unwrap();
     assert!(!object.face_down);
     assert_eq!(object.zone, Zone::Battlefield);
@@ -319,7 +279,7 @@ fn turning_face_up_is_a_special_action_that_triggers_and_keeps_the_object() {
     assert_eq!(game.state.rules.priority, PlayerId(0));
     // Everyone sees it now.
     assert!(
-        !seen(&view(&game, 1), Zone::Battlefield)
+        !seen(&game.observe_seat(1), Zone::Battlefield)
             .oracle_id
             .is_empty()
     );
@@ -341,7 +301,7 @@ fn turning_face_up_is_a_special_action_that_triggers_and_keeps_the_object() {
         // All Saprolings get +1/+1 now that the Hermit is face up.
         assert_eq!(game.characteristics(token).unwrap().power, Some(2.into()));
     }
-    let decision = Driver::request(&mut game, u64::MAX);
+    let decision = game.req();
     assert!(!can(&decision, Action::TurnFaceUp { object: hermit }));
     game.validate_state().unwrap();
     assert_recoverable((&game).into());
@@ -350,18 +310,15 @@ fn turning_face_up_is_a_special_action_that_triggers_and_keeps_the_object() {
 #[test]
 fn megamorph_turns_face_up_with_a_counter_and_its_trigger_targets() {
     let mut game = Game::new(
-        lands(
-            board()
-                .permanent_or_hand("Ainok Survivalist", 0, 0, true)
-                .permanent_or_hand("Glorious Anthem", 1, 1, false),
-            "Forest",
-            6,
-        )
-        .empty_libraries()
-        .prepare(),
+        board()
+            .hand(0, "Ainok Survivalist")
+            .battlefield(1, "Glorious Anthem")
+            .battlefield_n(0, "Forest", 6)
+            .empty_libraries()
+            .prepare(),
     );
     let ainok = cast_face_down(&mut game);
-    let anthem = Driver::object(&game, 1);
+    let anthem = game.obj(1);
     Driver::action(&mut game, Action::TurnFaceUp { object: ainok });
     Driver::pay(&mut game, &[5, 6]);
     // CR 702.37b: the megamorph cost adds a +1/+1 counter.
@@ -381,7 +338,7 @@ fn megamorph_turns_face_up_with_a_counter_and_its_trigger_targets() {
     Driver::pick_object(&mut game, anthem);
     settle_stack(&mut game);
     assert_eq!(
-        game.current(Driver::object(&game, 1)).unwrap().zone,
+        game.current(game.obj(1)).unwrap().zone,
         Zone::Graveyard { owner: PlayerId(1) }
     );
     assert_recoverable((&game).into());
@@ -389,22 +346,19 @@ fn megamorph_turns_face_up_with_a_counter_and_its_trigger_targets() {
 
 #[test]
 fn a_face_down_permanent_is_revealed_as_it_leaves_the_battlefield() {
-    let hermit = lower(HERMIT);
-    let ainok = lower(AINOK);
+    let hermit = mtg_witness::lower(HERMIT);
+    let ainok = mtg_witness::lower(AINOK);
     let mut game = Game::new(
-        lands(
-            board()
-                .permanent_or_hand("Thelonite Hermit", 0, 0, true)
-                .permanent_or_hand("Ainok Survivalist", 0, 0, true),
-            "Forest",
-            6,
-        )
-        .permanent_or_hand("Unsummon", 0, 0, true)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Lightning Bolt", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .empty_libraries()
-        .prepare(),
+        board()
+            .hand(0, "Thelonite Hermit")
+            .hand(0, "Ainok Survivalist")
+            .battlefield_n(0, "Forest", 6)
+            .hand(0, "Unsummon")
+            .battlefield(0, "Island")
+            .hand(0, "Lightning Bolt")
+            .battlefield(0, "Mountain")
+            .empty_libraries()
+            .prepare(),
     );
     let face_down = cast_face_down(&mut game);
     // CR 708.9: bounced to its owner's hand, it is revealed to everyone.
@@ -412,11 +366,11 @@ fn a_face_down_permanent_is_revealed_as_it_leaves_the_battlefield() {
     Driver::pick_object(&mut game, face_down);
     Driver::pay(&mut game, &[9]);
     settle_stack(&mut game);
-    let returned = game.current(Driver::object(&game, 0)).unwrap();
+    let returned = game.current(game.obj(0)).unwrap();
     assert_eq!(returned.zone, Zone::Hand { owner: PlayerId(0) });
     assert!(!returned.face_down);
     assert!(
-        view(&game, 1)
+        game.observe_seat(1)
             .view
             .known_searched_hand
             .contains(&(PlayerId(0), hermit.oracle_id.clone()))
@@ -424,22 +378,23 @@ fn a_face_down_permanent_is_revealed_as_it_leaves_the_battlefield() {
     assert_recoverable((&game).into());
 
     // CR 708.9: dying, it is revealed in its owner's graveyard.
-    let card = Driver::object(&game, 1);
+    let card = game.obj(1);
     Driver::action(&mut game, Action::CastFaceDown { card });
     Driver::pay(&mut game, &[5, 6, 7]);
     settle_stack(&mut game);
-    let target = Driver::object(&game, 1);
+    let target = game.obj(1);
     assert!(game.current(target).unwrap().face_down);
     Driver::cast(&mut game, CardId(10));
     Driver::pick_object(&mut game, target);
     Driver::pay(&mut game, &[11]);
     settle_stack(&mut game);
-    let dead = Driver::object(&game, 1);
+    let dead = game.obj(1);
     assert_eq!(
         game.current(dead).unwrap().zone,
         Zone::Graveyard { owner: PlayerId(0) }
     );
-    let row = view(&game, 1)
+    let row = game
+        .observe_seat(1)
         .view
         .objects
         .into_iter()
@@ -455,24 +410,21 @@ fn a_face_down_permanent_is_revealed_as_it_leaves_the_battlefield() {
 #[test]
 fn a_land_with_morph_is_cast_as_a_creature_and_turns_face_up_into_a_land() {
     let mut game = Game::new(
-        lands(
-            board()
-                .permanent_or_hand("Zoetic Cavern", 0, 0, true)
-                .permanent_or_hand("Grizzly Bears", 1, 1, false),
-            "Forest",
-            5,
-        )
-        .empty_libraries()
-        .prepare(),
+        board()
+            .hand(0, "Zoetic Cavern")
+            .battlefield(1, "Grizzly Bears")
+            .battlefield_n(0, "Forest", 5)
+            .empty_libraries()
+            .prepare(),
     );
-    let decision = Driver::request(&mut game, u64::MAX);
-    let cavern = Driver::object(&game, 0);
+    let decision = game.req();
+    let cavern = game.obj(0);
     assert!(can(&decision, Action::PlayLand { object: cavern }));
     assert!(!can(&decision, Action::Cast { card: cavern }));
     let cavern = cast_face_down(&mut game);
     assert_face_down_characteristics(&game.characteristics(cavern).unwrap());
     // A face-down permanent has no mana abilities.
-    let decision = Driver::request(&mut game, u64::MAX);
+    let decision = game.req();
     assert!(!can(&decision, Action::ActivateMana { object: cavern }));
     // Turning it face up is not a land play.
     let played = game.state.rules.turn.lands_played;
@@ -482,7 +434,7 @@ fn a_land_with_morph_is_cast_as_a_creature_and_turns_face_up_into_a_land() {
     let c = game.characteristics(cavern).unwrap();
     assert_eq!(c.kind, CardKind::Land);
     assert!(!c.has_type(CardKind::Creature));
-    let decision = Driver::request(&mut game, u64::MAX);
+    let decision = game.req();
     assert!(can(&decision, Action::ActivateMana { object: cavern }));
     game.validate_state().unwrap();
     assert_recoverable((&game).into());
@@ -491,19 +443,17 @@ fn a_land_with_morph_is_cast_as_a_creature_and_turns_face_up_into_a_land() {
 #[test]
 fn a_face_down_legend_has_no_face_up_abilities_or_supertypes() {
     let mut game = Game::new(
-        lands(
-            board().permanent_or_hand("Akroma, Angel of Fury", 0, 0, true),
-            "Mountain",
-            9,
-        )
-        .empty_libraries()
-        .prepare(),
+        board()
+            .hand(0, "Akroma, Angel of Fury")
+            .battlefield_n(0, "Mountain", 9)
+            .empty_libraries()
+            .prepare(),
     );
     let akroma = cast_face_down(&mut game);
     // Not legendary, no flying, trample or protection, no pump ability.
     assert_face_down_characteristics(&game.characteristics(akroma).unwrap());
     assert!(game.current_keywords(akroma).is_empty());
-    let decision = Driver::request(&mut game, u64::MAX);
+    let decision = game.req();
     assert!(!can(
         &decision,
         Action::ActivateAbility {
@@ -523,24 +473,22 @@ fn a_face_down_legend_has_no_face_up_abilities_or_supertypes() {
 #[test]
 fn a_reversed_face_down_cast_returns_the_card_unrevealed() {
     let mut game = Game::new(
-        lands(
-            board().permanent_or_hand("Thelonite Hermit", 0, 0, true),
-            "Forest",
-            2,
-        )
-        .empty_libraries()
-        .prepare(),
+        board()
+            .hand(0, "Thelonite Hermit")
+            .battlefield_n(0, "Forest", 2)
+            .empty_libraries()
+            .prepare(),
     );
-    let before = view(&game, 1);
-    let card = Driver::object(&game, 0);
+    let before = game.observe_seat(1);
+    let card = game.obj(0);
     Driver::action(&mut game, Action::CastFaceDown { card });
     // Two Forests cannot pay {3}: the attempt is reversed (CR 734.1).
     Driver::pay(&mut game, &[1, 2]);
     assert!(game.state.rules.stack.is_empty());
-    let object = game.current(Driver::object(&game, 0)).unwrap();
+    let object = game.current(game.obj(0)).unwrap();
     assert_eq!(object.zone, Zone::Hand { owner: PlayerId(0) });
     assert!(!object.face_down);
-    let after = view(&game, 1);
+    let after = game.observe_seat(1);
     assert!(after.view.known_searched_hand.is_empty());
     assert_eq!(after.view.objects, before.view.objects);
     game.validate_state().unwrap();
@@ -553,21 +501,17 @@ fn a_reversed_face_down_cast_returns_the_card_unrevealed() {
 fn the_simulator_casts_face_down_only_at_the_quoted_cost() {
     use mtg_sim::policy::{Policy, Strategy};
     for taxed in [false, true] {
-        let mut board = lands(
-            board().permanent_or_hand("Thelonite Hermit", 0, 0, true),
-            "Forest",
-            3,
-        );
+        let mut board = board()
+            .hand(0, "Thelonite Hermit")
+            .battlefield_n(0, "Forest", 3);
         if taxed {
-            board = board.permanent_or_hand("Sphere of Resistance", 1, 1, false);
+            board = board.battlefield(1, "Sphere of Resistance");
         }
         let mut game = Game::new(board.empty_libraries().prepare());
-        Driver::request(&mut game, u64::MAX);
-        let o = view(&game, 0);
+        game.req();
+        let o = game.observe_seat(0);
         let d = o.decision.as_ref().unwrap();
-        let card = game
-            .handle_for(PlayerId(0), Driver::object(&game, 0))
-            .unwrap();
+        let card = game.handle_for(PlayerId(0), game.obj(0)).unwrap();
         let cost = game.quote_face_down_cast_cost(PlayerId(0), &card).unwrap();
         assert_eq!(cost.generic, (3 + i64::from(taxed)).into());
         let expected = if taxed {
@@ -593,18 +537,15 @@ fn a_commander_is_cast_face_down_only_from_the_command_zone() {
         Zone::Command { owner: PlayerId(0) },
     ] {
         let mut game = Game::new(
-            lands(
-                board()
-                    .card("Akroma, Angel of Fury", 0, 0, zone)
-                    .commander(CardId(0)),
-                "Mountain",
-                3,
-            )
-            .empty_libraries()
-            .prepare(),
+            board()
+                .card("Akroma, Angel of Fury", 0, 0, zone)
+                .commander(CardId(0))
+                .battlefield_n(0, "Mountain", 3)
+                .empty_libraries()
+                .prepare(),
         );
-        let akroma = Driver::object(&game, 0);
-        let decision = Driver::request(&mut game, u64::MAX);
+        let akroma = game.obj(0);
+        let decision = game.req();
         let offered = can(&decision, Action::CastFaceDown { card: akroma });
         assert_eq!(offered, matches!(zone, Zone::Command { .. }), "{zone:?}");
         let handle = game.handle_for(PlayerId(0), akroma).unwrap();

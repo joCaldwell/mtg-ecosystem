@@ -6,7 +6,7 @@
 //! Pinned CR 107.3, 122.1a-b, 122.3, 613.1f, 613.7c, 602.2b, 701.34a, 704.5f, 704.5q:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::HybridPayment;
-use mtg_contracts::kir::{CounterKind, Tiers, definition_tiers};
+use mtg_contracts::kir::{CounterKind, Tiers};
 use mtg_core::testkit::*;
 
 use mtg_witness::record;
@@ -25,42 +25,20 @@ const DARING_FIENDBONDER: &str = include_str!(concat!(
 /// A main-phase board whose catalog adds `cards`, each compiled
 /// from frozen source and checked against its expected execution tiers, if given.
 fn board(cards: &[(&str, Option<Tiers>)]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for &(raw, expected_tiers) in cards {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("frozen counter witness failed: {result:?}");
-        };
-        if let Some(expected_tiers) = expected_tiers {
-            assert_eq!(
-                definition_tiers(&definition).unwrap(),
-                expected_tiers,
-                "{}",
-                definition.name
-            );
-        }
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "counter-kinds")
-        .step(TurnStep::PrecombatMain)
-        .seed([7; 32])
-}
-
-/// State validation and an exact snapshot round trip.
-fn checked(g: &Game) {
-    assert_restorable(g);
+    let definitions = cards.iter().map(|&(raw, expected)| match expected {
+        Some(tiers) => mtg_witness::lower_tiers(raw, tiers),
+        None => mtg_witness::lower(raw),
+    });
+    Board::from_catalog(mtg_witness::catalog_defs(definitions), "counter-kinds").seed([7; 32])
 }
 
 /// The next decision, which must be `seat`'s `reason`, after a check.
 fn expect(g: &mut Game, seat: u8, reason: &Reason<Rules>) -> Decision<Rules> {
     for _ in 0..24 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if d.reason == *reason {
             assert_eq!(d.player, PlayerId(seat), "{d:?}");
-            checked(g);
+            assert_restorable(g);
             return d;
         }
         assert_eq!(d.reason, Reason::Priority, "{d:?}");
@@ -71,10 +49,10 @@ fn expect(g: &mut Game, seat: u8, reason: &Reason<Rules>) -> Decision<Rules> {
 
 fn targets(g: &mut Game, seat: u8) -> Decision<Rules> {
     for _ in 0..24 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if matches!(d.reason, Reason::Targets { .. }) {
             assert_eq!(d.player, PlayerId(seat), "{d:?}");
-            checked(g);
+            assert_restorable(g);
             return d;
         }
         assert_eq!(d.reason, Reason::Priority, "{d:?}");
@@ -85,35 +63,16 @@ fn targets(g: &mut Game, seat: u8) -> Decision<Rules> {
 
 fn answer(g: &mut Game, d: &Decision<Rules>, candidates: &[Candidate<Rules>]) {
     let picks = candidates.iter().map(|c| d.index(c).unwrap()).collect();
-    g.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
-        .unwrap();
+    g.reply(d, Answer::Pick { picks: vec![picks] });
 }
 
 /// Resolve to an empty stack, then prove replay from the journal.
 fn settle(g: &mut Game) {
-    for _ in 0..24 {
-        let d = Driver::request(g, 1);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            checked(g);
-            assert_recoverable((&*g).into());
-            return;
-        }
-        Driver::pass(g);
-    }
-    panic!("no empty-stack priority");
-}
-
-fn minus(g: &Game, card: u32) -> Quantity {
-    g.counters(g.obj(card), CounterKind::MinusOneMinusOne)
-}
-
-fn zone(g: &Game, card: u32) -> Zone {
-    g.zone(Driver::object(g, card)).unwrap()
+    g.settle_and_recover();
 }
 
 fn toughness(g: &Game, card: u32) -> Quantity {
-    let object = Driver::object(g, card);
+    let object = g.obj(card);
     let QueryResult::Complete(QueryValue::Observation(o)) =
         g.observe(PlayerId(1), Budget::unlimited())
     else {
@@ -145,27 +104,32 @@ fn toughness(g: &Game, card: u32) -> Quantity {
 #[test]
 fn black_suns_zenith_puts_x_minus_one_counters_on_each_creature() {
     let prepared = board(&[(BLACK_SUNS_ZENITH, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Black Sun's Zenith", 0, 0, true)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Colossal Dreadmaw", 1, 1, false)
+        .hand(0, "Black Sun's Zenith")
+        .battlefield_n(0, "Swamp", 4)
+        .battlefield(0, "Grizzly Bears")
+        .battlefield(1, "Colossal Dreadmaw")
         .libraries("Island", 2)
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
     Driver::cast(&mut g, CardId(0));
     let d = expect(&mut g, 0, &Reason::AnnounceX);
-    g.respond(d.player, d.id, Answer::Number { value: 2.into() })
-        .unwrap();
+    g.reply(&d, Answer::Number { value: 2.into() });
     Driver::pay(&mut g, &[1, 2, 3, 4]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 5), Zone::Graveyard { owner: PlayerId(0) });
-    assert_eq!(zone(&g, 6), Zone::Battlefield);
-    assert_eq!(minus(&g, 6), Quantity::from(2));
+    g.settle_and_recover();
+    assert_eq!(
+        g.card_zone(5).unwrap(),
+        Zone::Graveyard { owner: PlayerId(0) }
+    );
+    assert_eq!(g.card_zone(6).unwrap(), Zone::Battlefield);
+    assert_eq!(
+        g.counters(g.obj(6), CounterKind::MinusOneMinusOne),
+        Quantity::from(2)
+    );
     assert_eq!(toughness(&g, 6), Quantity::from(4));
-    assert_eq!(zone(&g, 0), Zone::Library { owner: PlayerId(0) });
+    assert_eq!(
+        g.card_zone(0).unwrap(),
+        Zone::Library { owner: PlayerId(0) }
+    );
     let QueryResult::Complete(QueryValue::Observation(o)) =
         g.observe(PlayerId(0), Budget::unlimited())
     else {
@@ -178,7 +142,7 @@ fn black_suns_zenith_puts_x_minus_one_counters_on_each_creature() {
         }]));
     // CR 122.1: a -1/-1 counter row must be positive and on the battlefield.
     let mut forged = g.fork();
-    let dreadmaw = Driver::object(&g, 6).card;
+    let dreadmaw = g.obj(6).card;
     forged
         .state
         .rules
@@ -202,28 +166,25 @@ fn black_suns_zenith_puts_x_minus_one_counters_on_each_creature() {
 #[test]
 fn scar_annihilates_with_plus_one_counters_and_bounds_their_removal_cost() {
     let prepared = board(&[(SCAR, Some(Tiers::EXECUTES)), (SPIKE_FEEDER, None)])
-        .permanent_or_hand("Spike Feeder", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Scar", 1, 1, true)
-        .permanent_or_hand("Swamp", 1, 1, false)
+        .hand(0, "Spike Feeder")
+        .battlefield_n(0, "Forest", 3)
+        .hand(1, "Scar")
+        .battlefield(1, "Swamp")
         .libraries("Island", 2)
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
-    settle(&mut g);
-    let feeder = Driver::object(&g, 0);
+    g.play_spell(0).pay(&[1, 2, 3]).to_priority();
+    g.settle_and_recover();
+    let feeder = g.obj(0);
     assert_eq!(
         g.current(feeder).unwrap().plus_one_counters,
         Quantity::from(2)
     );
     // Seat 1 casts Scar at instant speed in response to nothing.
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert_eq!(d.player, PlayerId(0));
     Driver::pass(&mut g);
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert_eq!((d.player, &d.reason), (PlayerId(1), &Reason::Priority));
     Driver::cast(&mut g, CardId(4));
     let d = expect(&mut g, 1, &Reason::ManaCostChoices);
@@ -237,7 +198,7 @@ fn scar_annihilates_with_plus_one_counters_and_bounds_their_removal_cost() {
     let d = targets(&mut g, 1);
     answer(&mut g, &d, &[Candidate::Object { object: feeder }]);
     Driver::pay(&mut g, &[5]);
-    settle(&mut g);
+    g.settle_and_recover();
     let o = g.current(feeder).unwrap();
     assert_eq!(o.plus_one_counters, Quantity::from(1));
     assert!(o.counters.is_empty(), "{:?}", o.counters);
@@ -246,18 +207,16 @@ fn scar_annihilates_with_plus_one_counters_and_bounds_their_removal_cost() {
         object: feeder,
         ability: ActivatedAbilityIdentity::Printed { index: 1 },
     };
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     if d.player != PlayerId(0) {
         Driver::pass(&mut g);
     }
     Driver::action(&mut g, gain);
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: PlayerId(0) });
-}
-
-fn next_turn(g: &mut Game) {
-    g.next_turn();
-    checked(g);
+    g.settle_and_recover();
+    assert_eq!(
+        g.card_zone(0).unwrap(),
+        Zone::Graveyard { owner: PlayerId(0) }
+    );
 }
 
 /// Daring Fiendbonder: "{1}{B}, Exile this card from your graveyard: Put an
@@ -266,29 +225,21 @@ fn next_turn(g: &mut Game) {
 #[test]
 fn daring_fiendbonder_indestructible_counter_survives_destruction() {
     let prepared = board(&[(DARING_FIENDBONDER, Some(Tiers::EXECUTES))])
-        .card(
-            "Daring Fiendbonder",
-            0,
-            0,
-            Zone::Graveyard { owner: PlayerId(0) },
-        )
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Murder", 1, 1, true)
-        .permanent_or_hand("Swamp", 1, 1, false)
-        .permanent_or_hand("Swamp", 1, 1, false)
-        .permanent_or_hand("Swamp", 1, 1, false)
+        .graveyard(0, "Daring Fiendbonder")
+        .battlefield_n(0, "Swamp", 2)
+        .battlefield(0, "Grizzly Bears")
+        .hand(1, "Murder")
+        .battlefield_n(1, "Swamp", 3)
         .libraries("Island", 4)
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let bears = Driver::object(&g, 3);
-    let fiendbonder = Driver::object(&g, 0);
+    let bears = g.obj(3);
+    let fiendbonder = g.obj(0);
     let activate = Action::ActivateAbility {
         object: fiendbonder,
         ability: ActivatedAbilityIdentity::Printed { index: 0 },
     };
-    let d = Driver::request(&mut g, u64::MAX);
+    let d = g.req();
     assert!(
         d.candidates.contains(&Candidate::Action {
             action: activate.clone()
@@ -299,8 +250,8 @@ fn daring_fiendbonder_indestructible_counter_survives_destruction() {
     let d = targets(&mut g, 0);
     answer(&mut g, &d, &[Candidate::Object { object: bears }]);
     Driver::pay(&mut g, &[1, 2]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Zone::Exile);
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(0).unwrap(), Zone::Exile);
     assert!(
         g.current_keywords(bears)
             .contains(&KeywordAbility::Indestructible)
@@ -310,9 +261,12 @@ fn daring_fiendbonder_indestructible_counter_survives_destruction() {
     let d = targets(&mut g, 1);
     answer(&mut g, &d, &[Candidate::Object { object: bears }]);
     Driver::pay(&mut g, &[5, 6, 7]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 3), Zone::Battlefield);
-    assert_eq!(zone(&g, 4), Zone::Graveyard { owner: PlayerId(1) });
+    g.settle_and_recover();
+    assert_eq!(g.card_zone(3).unwrap(), Zone::Battlefield);
+    assert_eq!(
+        g.card_zone(4).unwrap(),
+        Zone::Graveyard { owner: PlayerId(1) }
+    );
 }
 
 const TRANQUILIZE: &str = record!("1133633a-b717-42cb-b477-4e18584d876f");
@@ -324,25 +278,24 @@ const TRANQUILIZE: &str = record!("1133633a-b717-42cb-b477-4e18584d876f");
 #[test]
 fn tranquilize_stun_counters_replace_each_untap() {
     let prepared = board(&[(TRANQUILIZE, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Tranquilize", 0, 0, true)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Seeker of Skybreak", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .hand(0, "Tranquilize")
+        .battlefield_n(0, "Island", 2)
+        .battlefield(0, "Seeker of Skybreak")
+        .battlefield(1, "Grizzly Bears")
         .libraries("Island", 8)
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let bears = Driver::object(&g, 4);
+    let bears = g.obj(4);
     let stun = |g: &Game| g.current(bears).unwrap().counter_count(&CounterKind::Stun);
     Driver::cast(&mut g, CardId(0));
     let d = targets(&mut g, 0);
     answer(&mut g, &d, &[Candidate::Object { object: bears }]);
     Driver::pay(&mut g, &[1, 2]);
-    settle(&mut g);
+    g.settle_and_recover();
     assert!(g.current(bears).unwrap().tapped);
     assert_eq!(stun(&g), Quantity::from(3));
     // An untap effect is replaced too.
-    let seeker = Driver::object(&g, 3);
+    let seeker = g.obj(3);
     g.actual_journal = Some(Box::default());
     Driver::action(
         &mut g,
@@ -353,12 +306,15 @@ fn tranquilize_stun_counters_replace_each_untap() {
     );
     let d = targets(&mut g, 0);
     answer(&mut g, &d, &[Candidate::Object { object: bears }]);
-    settle(&mut g);
+    g.settle_and_recover();
     assert!(g.current(bears).unwrap().tapped);
     assert_eq!(stun(&g), Quantity::from(2));
     // Seat 1's next two untap steps each remove one; the third untaps.
     let seat_one_turn = |g: &mut Game| loop {
-        next_turn(g);
+        {
+            g.next_turn();
+            assert_restorable(g);
+        };
         if g.state.rules.active == Some(PlayerId(1)) {
             break;
         }
@@ -387,7 +343,7 @@ const ASSEMBLE_THE_LEGION: &str = record!("6f81bef3-6ca0-4cf4-aa99-7b2813eeef04"
 fn next_own_turn(g: &mut Game) {
     let turn = g.state.rules.turn.number;
     for _ in 0..400 {
-        let r = Driver::request(g, u64::MAX);
+        let r = g.req();
         if g.state.rules.turn.number > turn
             && g.state.rules.active == Some(PlayerId(0))
             && r.reason == Reason::Priority
@@ -395,19 +351,19 @@ fn next_own_turn(g: &mut Game) {
             && g.state.rules.turn.step != TurnStep::Untap
             && g.state.rules.turn.step != TurnStep::Upkeep
         {
-            checked(g);
+            assert_restorable(g);
             return;
         }
         let answer = match r.reason {
             Reason::Priority => default_answer(&r),
             Reason::Attackers => r.attack(vec![]),
             Reason::OptionalEffect => {
-                checked(g);
+                assert_restorable(g);
                 r.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap()
             }
             ref reason => panic!("unexpected turn boundary {reason:?}"),
         };
-        g.respond(r.player, r.id, answer).unwrap();
+        g.reply(&r, answer);
     }
     panic!("seat 0's next turn did not arrive");
 }
@@ -428,11 +384,11 @@ fn tokens(g: &Game) -> usize {
 #[test]
 fn assemble_the_legion_counts_its_own_muster_counters() {
     let prepared = board(&[(ASSEMBLE_THE_LEGION, Some(Tiers::EXECUTES))])
-        .permanent_or_hand("Assemble the Legion", 0, 0, false)
+        .battlefield(0, "Assemble the Legion")
         .libraries("Island", 12)
         .prepare();
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let legion = Driver::object(&g, 0);
+    let legion = g.obj(0);
     let muster = CounterKind::Named {
         name: "muster".into(),
     };
@@ -459,35 +415,29 @@ const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
 /// timestamp, so the creature flies again.
 #[test]
 fn keyword_counter_timestamps_order_against_ability_loss() {
-    let mut scenario = board(&[
+    let scenario = board(&[
         (SPONTANEOUS_FLIGHT, Some(Tiers::EXECUTES)),
         (HUMILITY, None),
     ])
-    .permanent_or_hand("Spontaneous Flight", 0, 0, true)
-    .permanent_or_hand("Humility", 0, 0, true)
-    .permanent_or_hand("Spontaneous Flight", 0, 0, true)
-    .permanent_or_hand("Grizzly Bears", 0, 0, false);
-    for _ in 0..10 {
-        scenario = scenario.permanent_or_hand("Plains", 0, 0, false);
-    }
-    let mut g = Game::with_trace(
-        scenario.libraries("Island", 4).prepare(),
-        TraceMode::Detailed,
-    );
-    let bears = Driver::object(&g, 3);
+    .hand(0, "Spontaneous Flight")
+    .hand(0, "Humility")
+    .hand(0, "Spontaneous Flight")
+    .battlefield(0, "Grizzly Bears")
+    .battlefield_n(0, "Plains", 10);
+    let mut g = scenario.libraries("Island", 4).game(TraceMode::Detailed);
+    let bears = g.obj(3);
     let flying = |g: &Game| g.current_keywords(bears).contains(&KeywordAbility::Flying);
     let flight = |g: &mut Game, card: u32, lands: &[u32]| {
         Driver::cast(g, CardId(card));
         let d = targets(g, 0);
         answer(g, &d, &[Candidate::Object { object: bears }]);
         Driver::pay(g, lands);
-        settle(g);
+        g.settle_and_recover();
     };
     flight(&mut g, 0, &[4, 5, 6]);
     assert!(flying(&g));
-    Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[7, 8, 9, 10]);
-    settle(&mut g);
+    g.play_spell(1).pay(&[7, 8, 9, 10]).to_priority();
+    g.settle_and_recover();
     assert!(
         !flying(&g),
         "an earlier keyword counter loses to the later loss"
@@ -544,27 +494,24 @@ fn a_returned_creature_enters_with_the_effects_counters() {
         };
         let mut cards = vec![(raw, Some(Tiers::EXECUTES))];
         cards.extend(creature.map(|raw| (raw, None)));
-        let mut scenario = board(&cards)
-            .card(name, 0, 0, Zone::Graveyard { owner: PlayerId(0) })
-            .permanent_or_hand(spell, 0, 0, true);
-        for _ in 0..5 {
-            scenario = scenario.permanent_or_hand("Swamp", 0, 0, false);
-        }
-        let mut g = Game::with_trace(
-            scenario.libraries("Island", 4).prepare(),
-            TraceMode::Detailed,
-        );
-        let object = Driver::object(&g, 0);
+        let scenario = board(&cards)
+            .graveyard(0, name)
+            .hand(0, spell)
+            .battlefield_n(0, "Swamp", 5);
+        let mut g = scenario.libraries("Island", 4).game(TraceMode::Detailed);
+        let object = g.obj(0);
         Driver::cast(&mut g, CardId(1));
         let d = targets(&mut g, 0);
         answer(&mut g, &d, &[Candidate::Object { object }]);
         Driver::pay(&mut g, &[2, 3, 4, 5, 6]);
-        settle(&mut g);
-        assert_eq!(zone(&g, 0), Zone::Battlefield, "{spell} on {name}");
+        g.settle_and_recover();
         assert_eq!(
-            g.current(Driver::object(&g, 0))
-                .unwrap()
-                .counter_count(&kind),
+            g.card_zone(0).unwrap(),
+            Zone::Battlefield,
+            "{spell} on {name}"
+        );
+        assert_eq!(
+            g.current(g.obj(0)).unwrap().counter_count(&kind),
             Quantity::from(count),
             "{spell} on {name}"
         );

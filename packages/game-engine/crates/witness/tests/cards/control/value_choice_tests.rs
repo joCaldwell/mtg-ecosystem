@@ -23,14 +23,6 @@ const SMUGGLERS_COPTER: &str = fixture!("49136bdc-bc50-49a2-999a-1ef9c16ea130");
 
 const QUANTA: [u64; 2] = [1, u64::MAX];
 
-fn board(step: TurnStep) -> Board {
-    mtg_witness::board_executes(&[CREEPING_RENAISSANCE, WORLD_QUELLER, SMUGGLERS_COPTER]).step(step)
-}
-
-fn checked(g: &Game) {
-    g.checked_recoverable();
-}
-
 /// Pass priority until the next decision that is not priority; `None` once
 /// the stack is empty.
 fn next_choice(g: &mut Game, quanta: u64) -> Option<Decision<Rules>> {
@@ -40,7 +32,7 @@ fn next_choice(g: &mut Game, quanta: u64) -> Option<Decision<Rules>> {
             return Some(d);
         }
         if g.state.rules.stack.is_empty() {
-            checked(g);
+            g.checked_recoverable();
             return None;
         }
         let pass = d
@@ -48,7 +40,7 @@ fn next_choice(g: &mut Game, quanta: u64) -> Option<Decision<Rules>> {
                 action: Action::Pass,
             })
             .unwrap();
-        g.respond(d.player, d.id, pass).unwrap();
+        g.reply(&d, pass);
     }
     panic!("no boundary within 16 priority passes")
 }
@@ -63,44 +55,22 @@ fn card_types(d: &Decision<Rules>) -> Vec<CardTypeName> {
         .collect()
 }
 
-fn objects(d: &Decision<Rules>) -> Vec<ObjectId> {
-    d.candidates
-        .iter()
-        .filter_map(|candidate| match candidate {
-            Candidate::Object { object } => Some(*object),
-            _ => None,
-        })
-        .collect()
-}
-
 fn pick_type(g: &mut Game, d: &Decision<Rules>, kind: CardTypeName) {
     let answer = d.pick_one(&Candidate::CardType { kind }).unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
-}
-
-fn graveyard(seat: u8) -> Zone {
-    Zone::Graveyard {
-        owner: PlayerId(seat),
-    }
-}
-
-fn hand(seat: u8) -> Zone {
-    Zone::Hand {
-        owner: PlayerId(seat),
-    }
+    g.reply(d, answer);
 }
 
 /// Cards 6.. are seat 0's graveyard; card 11 is seat 1's.
 fn renaissance(cast_from_graveyard: bool) -> Game {
-    let mut board = board(TurnStep::PrecombatMain);
+    let mut board =
+        mtg_witness::board_executes(&[CREEPING_RENAISSANCE, WORLD_QUELLER, SMUGGLERS_COPTER])
+            .step(TurnStep::PrecombatMain);
     board = if cast_from_graveyard {
-        board.card("Creeping Renaissance", 0, 0, graveyard(0))
+        board.graveyard(0, "Creeping Renaissance")
     } else {
-        board.permanent_or_hand("Creeping Renaissance", 0, 0, true)
+        board.hand(0, "Creeping Renaissance")
     };
-    for _ in 0..7 {
-        board = board.permanent_or_hand("Forest", 0, 0, false);
-    }
+    board = board.battlefield_n(0, "Forest", 7);
     for name in [
         "Smuggler's Copter",
         "Darksteel Myr",
@@ -108,11 +78,11 @@ fn renaissance(cast_from_graveyard: bool) -> Game {
         "Island",
         "Murder",
     ] {
-        board = board.card(name, 0, 0, graveyard(0));
+        board = board.graveyard(0, name);
     }
     Game::new(
         board
-            .card("Sol Ring", 1, 1, graveyard(1))
+            .graveyard(1, "Sol Ring")
             .libraries("Island", 4)
             .prepare(),
     )
@@ -145,23 +115,22 @@ fn creeping_renaissance_returns_every_card_of_the_chosen_permanent_type() {
                 "{d:?}"
             );
             assert_eq!(card_types(&d), CardTypeName::PERMANENT.to_vec());
-            checked(&g);
+            g.checked_recoverable();
             pick_type(&mut g, &d, kind);
             assert!(next_choice(&mut g, quanta).is_none(), "{kind:?}");
             for card in 8..=12 {
                 let expected = if returned.contains(&card) {
-                    hand(0)
+                    Zone::Hand { owner: PlayerId(0) }
                 } else {
-                    graveyard(0)
+                    Zone::Graveyard { owner: PlayerId(0) }
                 };
-                assert_eq!(
-                    g.zone(Driver::object(&g, card)),
-                    Some(expected),
-                    "{kind:?} card {card}"
-                );
+                assert_eq!(g.card_zone(card), Some(expected), "{kind:?} card {card}");
             }
-            assert_eq!(g.zone(Driver::object(&g, 13)), Some(graveyard(1)));
-            assert_eq!(g.zone(Driver::object(&g, 0)), Some(graveyard(0)));
+            assert_eq!(
+                g.card_zone(13),
+                Some(Zone::Graveyard { owner: PlayerId(1) })
+            );
+            assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
         }
     }
 }
@@ -170,17 +139,18 @@ fn creeping_renaissance_returns_every_card_of_the_chosen_permanent_type() {
 /// controls Sol Ring, Darksteel Myr and Grizzly Bears.
 fn queller() -> Game {
     let mut g = Game::new(
-        board(TurnStep::Untap)
-            .permanent_or_hand("World Queller", 0, 0, false)
-            .permanent_or_hand("Smuggler's Copter", 0, 0, false)
-            .permanent_or_hand("Sol Ring", 1, 1, false)
-            .permanent_or_hand("Darksteel Myr", 1, 1, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        mtg_witness::board_executes(&[CREEPING_RENAISSANCE, WORLD_QUELLER, SMUGGLERS_COPTER])
+            .step(TurnStep::Untap)
+            .battlefield(0, "World Queller")
+            .battlefield(0, "Smuggler's Copter")
+            .battlefield(1, "Sol Ring")
+            .battlefield(1, "Darksteel Myr")
+            .battlefield(1, "Grizzly Bears")
             .libraries("Island", 4)
             .prepare(),
     );
     for _ in 0..=g.live_players().len() {
-        let d = Driver::request(&mut g, u64::MAX);
+        let d = g.req();
         assert_eq!(d.reason, Reason::Priority);
         if g.turn().step == TurnStep::Upkeep {
             break;
@@ -199,9 +169,9 @@ fn optional(g: &mut Game, quanta: u64, flag: Flag) {
         (PlayerId(0), &Reason::OptionalEffect),
         "{d:?}"
     );
-    checked(g);
+    g.checked_recoverable();
     let answer = d.pick_one(&Candidate::Flag { flag }).unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+    g.reply(&d, answer);
 }
 
 /// CR 205.2a, 301.7, 701.21a: choosing artifact, each player sacrifices an
@@ -223,17 +193,13 @@ fn world_queller_each_player_sacrifices_a_permanent_of_the_chosen_type() {
             )
         );
         assert_eq!(card_types(&d), CardTypeName::ALL.to_vec());
-        checked(&g);
+        g.checked_recoverable();
         pick_type(&mut g, &d, CardTypeName::Artifact);
-        let (copter, ring, myr) = (
-            Driver::object(&g, 1),
-            Driver::object(&g, 2),
-            Driver::object(&g, 3),
-        );
+        let (copter, ring, myr) = (g.obj(1), g.obj(2), g.obj(3));
         let mut chose = vec![];
         while let Some(d) = next_choice(&mut g, quanta) {
-            checked(&g);
-            let offered = objects(&d);
+            g.checked_recoverable();
+            let offered = d.objects_offered();
             chose.push((d.player, offered.clone()));
             let pick = *offered.first().expect("a sacrifice candidate");
             Driver::pick_object(&mut g, pick);
@@ -247,10 +213,10 @@ fn world_queller_each_player_sacrifices_a_permanent_of_the_chosen_type() {
             assert_eq!(offered, &expected, "{player:?}");
         }
         assert!(chose.iter().any(|(player, _)| *player == PlayerId(1)));
-        assert_eq!(g.zone(Driver::object(&g, 1)), Some(graveyard(0)));
-        assert_eq!(g.zone(Driver::object(&g, 2)), Some(graveyard(1)));
+        assert_eq!(g.card_zone(1), Some(Zone::Graveyard { owner: PlayerId(0) }));
+        assert_eq!(g.card_zone(2), Some(Zone::Graveyard { owner: PlayerId(1) }));
         for card in [0, 3, 4] {
-            assert_eq!(g.zone(Driver::object(&g, card)), Some(Zone::Battlefield));
+            assert_eq!(g.card_zone(card), Some(Zone::Battlefield));
         }
     }
 }

@@ -29,14 +29,6 @@ fn fixture(rows: &[&str]) -> Board {
     board_with_catalog(&[], catalog)
 }
 
-fn lands(board: Board, name: &str, count: u32) -> Board {
-    (0..count).fold(board, |b, _| b.permanent_or_hand(name, 0, 0, false))
-}
-
-fn game(board: Board) -> Game {
-    Game::with_trace(board.libraries("Island", 4).prepare(), TraceMode::Detailed)
-}
-
 fn token_ids(game: &Game) -> Vec<ObjectId> {
     game.state
         .rules
@@ -66,11 +58,15 @@ fn equipment_creates_and_attaches_before_state_based_actions() {
         (BOW, "Bard's Bow", "Forest", 3, "Hero", (3, 3)),
         (SWORD, "Warrior's Sword", "Mountain", 4, "Hero", (4, 3)),
     ] {
-        let board = fixture(&[raw]).permanent_or_hand(name, 0, 0, true);
-        let mut game = game(lands(board, land, mana));
-        Driver::cast(&mut game, CardId(0));
-        Driver::pay(&mut game, &(1..=mana).collect::<Vec<_>>());
-        settle(&mut game);
+        let board = fixture(&[raw]).hand(0, name);
+        let mut game = board
+            .battlefield_n(0, land, mana as usize)
+            .libraries("Island", 4)
+            .game(TraceMode::Detailed);
+        game.play_spell(0)
+            .pay(&(1..=mana).collect::<Vec<_>>())
+            .to_priority();
+        game.settle_and_recover();
         let [token] = token_ids(&game).try_into().unwrap();
         let c = game.characteristics(token).unwrap();
         assert!(c.subtypes.iter().any(|subtype| subtype == printed));
@@ -88,57 +84,55 @@ fn equipment_creates_and_attaches_before_state_based_actions() {
 #[test]
 fn stack_static_prohibits_spells_and_nonmana_abilities_beneath_a_trigger() {
     let board = fixture(&[SHOCK, GUTTERSNIPE, GREED])
-        .permanent_or_hand("Sudden Shock", 0, 0, true)
-        .permanent_or_hand("Lightning Bolt", 0, 0, true)
-        .permanent_or_hand("Guttersnipe", 0, 0, false)
-        .permanent_or_hand("Greed", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false);
-    let mut game = game(board);
-    let cast = Action::Cast {
-        card: Driver::object(&game, 1),
-    };
+        .hand(0, "Sudden Shock")
+        .hand(0, "Lightning Bolt")
+        .battlefield(0, "Guttersnipe")
+        .battlefield(0, "Greed")
+        .battlefield_n(0, "Mountain", 2)
+        .battlefield(0, "Swamp");
+    let mut game = board.libraries("Island", 4).game(TraceMode::Detailed);
+    let cast = Action::Cast { card: game.obj(1) };
     let activate = Action::ActivateAbility {
-        object: Driver::object(&game, 3),
+        object: game.obj(3),
         ability: ActivatedAbilityIdentity::Printed { index: 0 },
     };
     let mana = Action::ActivateMana {
-        object: Driver::object(&game, 6),
+        object: game.obj(6),
     };
-    assert!(actions(&mut game).contains(&cast));
-    assert!(actions(&mut game).contains(&activate));
+    assert!(game.priority_actions().contains(&cast));
+    assert!(game.priority_actions().contains(&activate));
     Driver::cast(&mut game, CardId(0));
     let decision = Driver::request(&mut game, 1);
-    game.respond(
-        decision.player,
-        decision.id,
+    game.reply(
+        &decision,
         decision.entity_targets(vec![TargetEntity::Player {
             player: PlayerId(1),
         }]),
-    )
-    .unwrap();
+    );
     Driver::pay(&mut game, &[4, 5]);
-    let offered = actions(&mut game);
+    let offered = game.priority_actions();
     assert_eq!(game.state.rules.stack.len(), 2);
     assert!(!offered.contains(&cast));
     assert!(!offered.contains(&activate));
     assert!(offered.contains(&mana));
-    checked(&game);
+    assert_restorable(&game);
     assert_recoverable((&game).into());
-    settle(&mut game);
-    assert_eq!(life(&game, 1), Quantity::from(36));
-    assert!(actions(&mut game).contains(&cast));
-    assert!(actions(&mut game).contains(&activate));
+    game.settle_and_recover();
+    assert_eq!(game.life(1), Quantity::from(36));
+    assert!(game.priority_actions().contains(&cast));
+    assert!(game.priority_actions().contains(&activate));
 }
 
 #[test]
 fn outlast_counter_changes_the_active_keyword_grant() {
     let board = fixture(&[FALCONER, PATROL])
-        .permanent_or_hand("Salt Road Patrol", 0, 0, false)
-        .permanent_or_hand("Abzan Falconer", 0, 0, false);
-    let mut game = game(lands(board, "Plains", 2));
-    let object = Driver::object(&game, 0);
+        .battlefield(0, "Salt Road Patrol")
+        .battlefield(0, "Abzan Falconer");
+    let mut game = board
+        .battlefield_n(0, "Plains", 2)
+        .libraries("Island", 4)
+        .game(TraceMode::Detailed);
+    let object = game.obj(0);
     assert!(
         !game
             .current_keywords(object)
@@ -152,7 +146,7 @@ fn outlast_counter_changes_the_active_keyword_grant() {
         },
     );
     Driver::pay(&mut game, &[2, 3]);
-    settle(&mut game);
+    game.settle_and_recover();
     assert!(
         game.current_keywords(object)
             .contains(&KeywordAbility::Flying)

@@ -38,29 +38,23 @@ const COURT_HUSSAR: &str = record!("74fedfc4-3eb7-4845-9d3e-9d5243a0062a");
 /// Four seats; `spell` in seat 0's hand with `lands` to pay for it, then
 /// `cards` on top of seat 0's library, top first.
 fn table(raw: &[&str], spell: &str, lands: &[&str], cards: &[&str]) -> Game {
-    let mut setup = board(raw).permanent_or_hand(spell, 0, 0, true);
+    let mut setup = board(raw).hand(0, spell);
     for land in lands {
-        setup = setup.permanent_or_hand(land, 0, 0, false);
+        setup = setup.battlefield(0, land);
     }
     for card in cards {
         setup = setup.library_card(card, 0);
     }
-    Game::with_trace(setup.empty_libraries().prepare(), TraceMode::Detailed)
-}
-
-/// Cast seat 0's card 0, paying with every land.
-fn cast(g: &mut Game, lands: usize) {
-    Driver::cast(g, CardId(0));
-    Driver::pay(g, &(1..=lands as u32).collect::<Vec<_>>());
+    setup.empty_libraries().game(TraceMode::Detailed)
 }
 
 /// The observations of seats 1-3.
 fn observers(g: &Game) -> Vec<Observation> {
-    (1..4).map(|seat| observation(g, seat)).collect()
+    (1..4).map(|seat| g.observe_seat(seat)).collect()
 }
 
 fn zone_of(g: &Game, card: CardId) -> Option<Zone> {
-    g.zone(Driver::object(g, card.0))
+    g.card_zone(card.0)
 }
 
 /// Answer seat 0's pending `reason` with `cards`.
@@ -93,9 +87,11 @@ fn collected_company_puts_two_and_orders_the_rest_on_the_bottom() {
             "Island",
         ],
     );
-    cast(&mut g, lands.len());
+    g.play_spell(0)
+        .pay(&(1..=lands.len() as u32).collect::<Vec<_>>())
+        .to_priority();
     let original = library(&g, 0);
-    let d = next_choice(&mut g);
+    let d = g.next_choice();
     assert_eq!(
         d.candidates,
         objects_of(&g, &[original[0], original[2], original[4]])
@@ -106,12 +102,12 @@ fn collected_company_puts_two_and_orders_the_rest_on_the_bottom() {
     );
     inspect_private_prefix(&mut g, 6, 3, 0, 2);
     take(&mut g, Reason::ChooseInspected, &[original[0], original[4]]);
-    assert_eq!(next_choice(&mut g).reason, Reason::OrderLibraryBottom);
+    assert_eq!(g.next_choice().reason, Reason::OrderLibraryBottom);
     private_to(&mut g, 0, 4);
     assert_recoverable((&g).into());
     let bottom = [original[5], original[3], original[1], original[2]];
     take(&mut g, Reason::OrderLibraryBottom, &bottom);
-    settle(&mut g);
+    g.settle_and_recover();
     for card in [original[0], original[4]] {
         assert_eq!(zone_of(&g, card), Some(Zone::Battlefield));
     }
@@ -121,22 +117,17 @@ fn collected_company_puts_two_and_orders_the_rest_on_the_bottom() {
 /// Kinnan on the battlefield with seven lands to pay for its activation,
 /// and `cards` on top of seat 0's library.
 fn kinnan(cards: &[&str]) -> Game {
-    let mut setup = board(&[KINNAN, CHANGELING_OUTCAST]).permanent_or_hand(
-        "Kinnan, Bonder Prodigy",
-        0,
-        0,
-        false,
-    );
+    let mut setup = board(&[KINNAN, CHANGELING_OUTCAST]).battlefield(0, "Kinnan, Bonder Prodigy");
     for land in [
         "Forest", "Forest", "Forest", "Forest", "Forest", "Forest", "Island",
     ] {
-        setup = setup.permanent_or_hand(land, 0, 0, false);
+        setup = setup.battlefield(0, land);
     }
     for card in cards {
         setup = setup.library_card(card, 0);
     }
-    let mut g = Game::with_trace(setup.empty_libraries().prepare(), TraceMode::Detailed);
-    let kinnan = Driver::object(&g, 0);
+    let mut g = setup.empty_libraries().game(TraceMode::Detailed);
+    let kinnan = g.obj(0);
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -162,17 +153,17 @@ fn kinnan_offers_only_non_human_creatures_and_randomizes_the_rest() {
         "Island",
     ]);
     let original = library(&g, 0);
-    let d = next_choice(&mut g);
+    let d = g.next_choice();
     assert_eq!(
         d.candidates,
         [Candidate::Object {
-            object: Driver::object(&g, original[1].0)
+            object: g.obj(original[1].0)
         }]
     );
     inspect_private_prefix(&mut g, 5, 1, 0, 1);
     take(&mut g, Reason::ChooseInspected, &[original[1]]);
     // CR 401.4: a random order asks no one.
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(zone_of(&g, original[1]), Some(Zone::Battlefield));
     let after = library(&g, 0);
     assert_eq!(after[0], original[5]);
@@ -204,11 +195,13 @@ fn forbidden_alchemy_hides_the_card_put_into_hand() {
                 "Island",
             ],
         );
-        cast(&mut g, lands.len());
+        g.play_spell(0)
+            .pay(&(1..=lands.len() as u32).collect::<Vec<_>>())
+            .to_priority();
         let original = library(&g, 0);
         inspect_private_prefix(&mut g, 4, 4, 1, 1);
         take(&mut g, Reason::ChooseInspected, &[original[taken]]);
-        settle(&mut g);
+        g.settle_and_recover();
         assert_eq!(
             zone_of(&g, original[taken]),
             Some(Zone::Hand { owner: PlayerId(0) })
@@ -252,18 +245,18 @@ fn diabolic_vision_orders_the_rest_on_top() {
                 "Swamp",
             ],
         );
-        cast(&mut g, 2);
+        g.play_spell(0).pay(&[1, 2]).to_priority();
         let original = library(&g, 0);
         inspect_private_prefix(&mut g, 5, 5, 1, 1);
         take(&mut g, Reason::ChooseInspected, &[original[1]]);
-        assert_eq!(next_choice(&mut g).reason, Reason::OrderLibraryTop);
+        assert_eq!(g.next_choice().reason, Reason::OrderLibraryTop);
         private_to(&mut g, 0, 4);
         let mut top = vec![original[0], original[2], original[3], original[4]];
         if reverse {
             top.reverse();
         }
         take(&mut g, Reason::OrderLibraryTop, &top);
-        settle(&mut g);
+        g.settle_and_recover();
         assert_eq!(library(&g, 0), [&top[..], &original[5..]].concat());
         worlds.push(observers(&g));
     }
@@ -289,18 +282,20 @@ fn warm_welcome_reveals_the_creature_it_takes_and_makes_a_citizen() {
             "Swamp",
         ],
     );
-    cast(&mut g, lands.len());
+    g.play_spell(0)
+        .pay(&(1..=lands.len() as u32).collect::<Vec<_>>())
+        .to_priority();
     let original = library(&g, 0);
     inspect_private_prefix(&mut g, 5, 1, 0, 1);
     take(&mut g, Reason::ChooseInspected, &[original[1]]);
-    settle(&mut g);
+    g.settle_and_recover();
     assert_eq!(
         zone_of(&g, original[1]),
         Some(Zone::Hand { owner: PlayerId(0) })
     );
     for seat in 0..4 {
         assert_eq!(
-            observation(&g, seat).view.known_searched_hand,
+            g.observe_seat(seat).view.known_searched_hand,
             [(PlayerId(0), identity("Grizzly Bears"))],
             "seat {seat}"
         );
@@ -321,25 +316,27 @@ fn court_hussar_asks_for_the_order_of_the_rest() {
             &lands,
             &["Forest", "Grizzly Bears", "Lightning Bolt", "Island"],
         );
-        cast(&mut g, lands.len());
+        g.play_spell(0)
+            .pay(&(1..=lands.len() as u32).collect::<Vec<_>>())
+            .to_priority();
         let original = library(&g, 0);
         // Its look and its "sacrifice it unless {W} was spent" trigger
         // together; either order reaches the look.
-        let d = next_choice(&mut g);
+        let d = g.next_choice();
         assert_eq!(d.reason, Reason::OrderTriggers);
         let order = Answer::Order {
             order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
         };
-        g.respond(d.player, d.id, order).unwrap();
+        g.reply(&d, order);
         inspect_private_prefix(&mut g, 3, 3, 1, 1);
         take(&mut g, Reason::ChooseInspected, &[original[1]]);
-        assert_eq!(next_choice(&mut g).reason, Reason::OrderLibraryBottom);
+        assert_eq!(g.next_choice().reason, Reason::OrderLibraryBottom);
         let mut bottom = vec![original[0], original[2]];
         if reverse {
             bottom.reverse();
         }
         take(&mut g, Reason::OrderLibraryBottom, &bottom);
-        settle(&mut g);
+        g.settle_and_recover();
         assert_eq!(
             zone_of(&g, original[1]),
             Some(Zone::Hand { owner: PlayerId(0) })
@@ -352,7 +349,7 @@ fn court_hussar_asks_for_the_order_of_the_rest() {
 fn cor14_simultaneous_grants_keep_observer_order_independent_of_physical_ids() {
     use mtg_core::ManaAbilityIdentity;
 
-    let catalog = catalog(&[
+    let catalog = mtg_witness::catalog_executes(&[
         COLLECTED_COMPANY,
         record!("2bc3d5b2-076f-4e01-87be-28d7eb70a2db"),
         record!("2c09ca09-8e62-4fe3-9b3d-61573dd2ffbc"),
@@ -366,14 +363,10 @@ fn cor14_simultaneous_grants_keep_observer_order_independent_of_physical_ids() {
         } else {
             ["Gemhide Sliver", "Manaweft Sliver"]
         };
-        let prepared = Board::new(catalog.clone(), "cor14-grants")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Collected Company", 0, 0, true)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Dormant Sliver", 0, 0, false)
+        let prepared = Board::from_catalog(catalog.clone(), "cor14-grants")
+            .hand(0, "Collected Company")
+            .battlefield_n(0, "Forest", 4)
+            .battlefield(0, "Dormant Sliver")
             .library_card(entrants[0], 0)
             .library_card(entrants[1], 0)
             .library_card("Island", 0)
@@ -391,22 +384,22 @@ fn cor14_simultaneous_grants_keep_observer_order_independent_of_physical_ids() {
         }
         let mut game = Game::new(mtg_core::testkit::witness_scenario(catalog.clone(), config));
         let initial = (0..4)
-            .map(|seat| observation(&game, seat))
+            .map(|seat| game.observe_seat(seat))
             .collect::<Vec<_>>();
-        cast(&mut game, 4);
+        game.play_spell(0).pay(&[1, 2, 3, 4]).to_priority();
         let picks = library(&game, 0)
             .into_iter()
             .filter(|card| matches!(card.0, 6 | 7))
             .collect::<Vec<_>>();
         take(&mut game, Reason::ChooseInspected, &picks);
-        let bottom = next_choice(&mut game);
+        let bottom = game.next_choice();
         assert_eq!(bottom.reason, Reason::OrderLibraryBottom);
         Driver::answer(&mut game, 1, Answer::Order { order: vec![0, 1] });
-        let order = next_choice(&mut game);
+        let order = game.next_choice();
         assert_eq!(order.reason, Reason::OrderTriggers);
         Driver::answer(&mut game, 1, Answer::Order { order: vec![0, 1] });
-        settle(&mut game);
-        let observer = observation(&game, 1);
+        game.settle_and_recover();
+        let observer = game.observe_seat(1);
         let grant_orders = observer
             .view
             .objects
@@ -434,7 +427,7 @@ fn cor14_simultaneous_grants_keep_observer_order_independent_of_physical_ids() {
         let priority = all_seats(&game);
         let mut game = restore_snapshot(&game, &game.snapshot().unwrap());
         assert_eq!(all_seats(&game), priority);
-        let source = Driver::object(&game, 5);
+        let source = game.obj(5);
         Driver::action(&mut game, Action::ActivateMana { object: source });
         let choice = Driver::request(&mut game, 1);
         assert!(matches!(choice.reason, Reason::ManaAbility { .. }));
@@ -493,7 +486,7 @@ fn cor14_effect_list_and_target_order_across_hidden_ids() {
 
     const GEMHIDE: &str = "Gemhide Sliver";
 
-    let catalog = catalog(&[
+    let catalog = mtg_witness::catalog_executes(&[
         COLLECTED_COMPANY,
         record!("2c09ca09-8e62-4fe3-9b3d-61573dd2ffbc"),
         record!("204f9afe-c20b-4933-b5cd-aa572784762a"),
@@ -504,22 +497,17 @@ fn cor14_effect_list_and_target_order_across_hidden_ids() {
         } else {
             ["Gemhide Sliver", "Grizzly Bears"]
         };
-        let mut board = Board::new(catalog.clone(), "cor14-effect-list")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Collected Company", 0, 0, true);
-        for _ in 0..9 {
-            board = board.permanent_or_hand("Forest", 0, 0, false);
-        }
+        let mut board =
+            Board::from_catalog(catalog.clone(), "cor14-effect-list").hand(0, "Collected Company");
+        board = board.battlefield_n(0, "Forest", 9);
         let mut board = board
-            .permanent_or_hand("Overrun", 0, 0, true)
-            .permanent_or_hand("Unsummon", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
+            .hand(0, "Overrun")
+            .hand(0, "Unsummon")
+            .battlefield(0, "Island")
             .library_card(entrants[0], 0)
             .library_card(entrants[1], 0);
         if different_turns {
-            board = board
-                .permanent_or_hand("Grizzly Bears", 0, 0, true)
-                .libraries("Island", 2);
+            board = board.hand(0, "Grizzly Bears").libraries("Island", 2);
         }
         let prepared = board.empty_libraries().prepare();
         let mut config = prepared.config.clone();
@@ -539,9 +527,8 @@ fn cor14_effect_list_and_target_order_across_hidden_ids() {
         let mut game = Game::new(witness_scenario(catalog.clone(), config));
         let before = all_seats(&game);
         if different_turns {
-            Driver::cast(&mut game, CardId(15));
-            Driver::pay(&mut game, &[1, 2]);
-            settle(&mut game);
+            game.play_spell(15).pay(&[1, 2]).to_priority();
+            game.settle_and_recover();
             for _ in 0..250 {
                 let request = Driver::request(&mut game, 1);
                 if game.state.rules.turn.number == 5
@@ -558,12 +545,12 @@ fn cor14_effect_list_and_target_order_across_hidden_ids() {
                     Reason::Attackers => request.attack(vec![]),
                     _ => panic!("unexpected turn-boundary decision: {:?}", request.reason),
                 };
-                game.respond(request.player, request.id, answer).unwrap();
+                game.reply(&request, answer);
             }
             assert_eq!(game.state.rules.turn.number, 5);
             assert_eq!(game.state.rules.turn.step, TurnStep::PrecombatMain);
         }
-        cast(&mut game, 4);
+        game.play_spell(0).pay(&[1, 2, 3, 4]).to_priority();
         let picks = if different_turns {
             vec![CardId(if reverse { 14 } else { 13 })]
         } else {
@@ -571,22 +558,22 @@ fn cor14_effect_list_and_target_order_across_hidden_ids() {
         };
         take(&mut game, Reason::ChooseInspected, &picks);
         if different_turns {
-            let order = next_choice(&mut game);
+            let order = game.next_choice();
             assert_eq!(order.reason, Reason::OrderLibraryBottom);
             Driver::answer(&mut game, 1, Answer::Order { order: vec![0, 1] });
         }
-        settle(&mut game);
+        game.settle_and_recover();
         let after_entry = all_seats(&game);
-        Driver::cast(&mut game, CardId(10));
-        Driver::pay(&mut game, &[5, 6, 7, 8, 9]);
-        settle(&mut game);
+        game.play_spell(10).pay(&[5, 6, 7, 8, 9]).to_priority();
+        game.settle_and_recover();
         let installed = all_seats(&game);
-        let gemhide = Driver::object(&game, if reverse { 14 } else { 13 });
+        let gemhide = game.obj(if reverse { 14 } else { 13 });
         assert_eq!(game.definition(gemhide.card).unwrap().name, GEMHIDE);
-        Driver::cast(&mut game, CardId(11));
-        Driver::pick_object(&mut game, gemhide);
-        Driver::pay(&mut game, &[12]);
-        settle(&mut game);
+        game.play_spell(11)
+            .target_obj(gemhide)
+            .pay(&[12])
+            .to_priority();
+        game.settle_and_recover();
         let after = all_seats(&game);
         let restored = restore_snapshot(&game, &game.snapshot().unwrap());
         assert_eq!(all_seats(&restored), after);
@@ -627,5 +614,5 @@ fn cor14_effect_list_and_target_order_across_hidden_ids() {
 }
 
 fn all_seats(game: &Game) -> Vec<Observation> {
-    (0..4).map(|seat| observation(game, seat)).collect()
+    (0..4).map(|seat| game.observe_seat(seat)).collect()
 }

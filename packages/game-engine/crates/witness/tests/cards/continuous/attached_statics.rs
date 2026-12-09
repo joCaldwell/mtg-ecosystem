@@ -30,7 +30,7 @@ fn offered_attackers(g: &mut Game) -> Vec<ObjectId> {
     let Shape::Pick { slots, .. } = &r.shape else {
         panic!("attack shape")
     };
-    checked(g);
+    g.checked_recoverable();
     slots
         .iter()
         .map(|s| match &r.candidates[s.subject.unwrap() as usize] {
@@ -50,7 +50,7 @@ pub(super) fn equip_with(g: &mut Game, gear: ObjectId, index: u32, creature: Obj
     let r = g.req();
     g.reply(&r, r.targets(vec![creature]));
     g.finish_pay().resolve();
-    checked(g);
+    g.checked_recoverable();
 }
 
 // CR 301.5a, 604.1: Patriot's static reads whether an Equipment is
@@ -61,7 +61,7 @@ pub(super) fn equip_with(g: &mut Game, gear: ObjectId, index: u32, creature: Obj
 #[test]
 fn patriot_pumps_other_creatures_only_while_an_equipment_is_attached() {
     let mut g = with(
-        board(&[PATRIOT, ENCHANTMENTIZE, PACIFISM, SWIFTFOOT_BOOTS]),
+        mtg_witness::board_executes(&[PATRIOT, ENCHANTMENTIZE, PACIFISM, SWIFTFOOT_BOOTS]),
         &[
             ("Patriot, Young Avenger", 0, false),
             ("Grizzly Bears", 0, false),
@@ -77,14 +77,14 @@ fn patriot_pumps_other_creatures_only_while_an_equipment_is_attached() {
             ("Plains", 0, false),
         ],
     );
-    let [patriot, bears, boots] = [0, 1, 2].map(|card| object(&g, card));
+    let [patriot, bears, boots] = [0, 1, 2].map(|card| g.obj(card));
     assert_eq!(power(&g, bears), Some(2.into()));
 
-    cast_on(&mut g, 3, &[target(patriot)], &[5, 6]);
-    assert_eq!(
-        host(&g, object(&g, 3)),
-        Some(AttachmentHost::Object(patriot))
-    );
+    g.play_spell(3)
+        .target_obj(patriot)
+        .pay(&[5, 6])
+        .resolve_checked();
+    assert_eq!(host(&g, g.obj(3)), Some(AttachmentHost::Object(patriot)));
     assert_eq!(power(&g, bears), Some(2.into()));
     let own = power(&g, patriot);
 
@@ -93,11 +93,11 @@ fn patriot_pumps_other_creatures_only_while_an_equipment_is_attached() {
     assert_eq!(power(&g, bears), Some(3.into()));
     assert_eq!(power(&g, patriot), own);
 
-    cast_on(&mut g, 4, &[target(patriot)], &[8, 9, 10, 11]);
-    assert_eq!(
-        host(&g, object(&g, 4)),
-        Some(AttachmentHost::Object(patriot))
-    );
+    g.play_spell(4)
+        .target_obj(patriot)
+        .pay(&[8, 9, 10, 11])
+        .resolve_checked();
+    assert_eq!(host(&g, g.obj(4)), Some(AttachmentHost::Object(patriot)));
     assert!(
         !g.characteristics(patriot)
             .unwrap()
@@ -106,7 +106,7 @@ fn patriot_pumps_other_creatures_only_while_an_equipment_is_attached() {
     assert_eq!(host(&g, boots), None);
     assert_eq!(g.zone(boots), Some(Zone::Battlefield));
     assert_eq!(power(&g, bears), Some(2.into()));
-    checked(&g);
+    g.checked_recoverable();
 }
 
 // CR 303.4b, 604.1: Gate Hound's static reads whether an Aura is attached
@@ -123,7 +123,7 @@ fn patriot_pumps_other_creatures_only_while_an_equipment_is_attached() {
 /// hand, a Forest and a Plains.
 fn defender_board(raw: &str, name: &str) -> Game {
     with(
-        board(&[raw, BEQUEATHAL, SWIFTFOOT_BOOTS]),
+        mtg_witness::board_executes(&[raw, BEQUEATHAL, SWIFTFOOT_BOOTS]),
         &[
             (name, 0, false),
             ("Grizzly Bears", 0, false),
@@ -139,14 +139,14 @@ fn defender_board(raw: &str, name: &str) -> Game {
 /// (unattached, enchanted by Bequeathal, or equipped with Swiftfoot Boots).
 fn defender_attacks(raw: &str, name: &str, attach: Option<bool>) -> bool {
     let mut g = defender_board(raw, name);
-    let [creature, bears, boots] = [0, 1, 2].map(|card| object(&g, card));
+    let [creature, bears, boots] = [0, 1, 2].map(|card| g.obj(card));
     match attach {
         Some(true) => {
-            cast_on(&mut g, 3, &[target(creature)], &[4]);
-            assert_eq!(
-                host(&g, object(&g, 3)),
-                Some(AttachmentHost::Object(creature))
-            );
+            g.play_spell(3)
+                .target_obj(creature)
+                .pay(&[4])
+                .resolve_checked();
+            assert_eq!(host(&g, g.obj(3)), Some(AttachmentHost::Object(creature)));
         }
         Some(false) => {
             equip(&mut g, boots, creature);
@@ -189,7 +189,7 @@ fn sized(p: i64, t: i64) -> (Option<Quantity>, Option<Quantity>) {
 #[test]
 fn golem_skin_gauntlets_count_the_equipment_on_the_equipped_creature() {
     let mut g = with(
-        board(&[GOLEM_SKIN_GAUNTLETS, SWIFTFOOT_BOOTS]),
+        mtg_witness::board_executes(&[GOLEM_SKIN_GAUNTLETS, SWIFTFOOT_BOOTS]),
         &[
             ("Grizzly Bears", 0, false),
             ("Golem-Skin Gauntlets", 0, false),
@@ -201,7 +201,7 @@ fn golem_skin_gauntlets_count_the_equipment_on_the_equipped_creature() {
             ("Plains", 0, false),
         ],
     );
-    let [bears, gauntlets, boots, other] = [0, 1, 2, 3].map(|card| object(&g, card));
+    let [bears, gauntlets, boots, other] = [0, 1, 2, 3].map(|card| g.obj(card));
     equip(&mut g, gauntlets, bears);
     assert_eq!(pt(&g, bears), sized(3, 2));
     equip(&mut g, boots, bears);
@@ -210,7 +210,7 @@ fn golem_skin_gauntlets_count_the_equipment_on_the_equipped_creature() {
     assert_eq!(host(&g, boots), Some(AttachmentHost::Object(other)));
     assert_eq!(pt(&g, bears), sized(3, 2));
     assert_eq!(pt(&g, other), sized(2, 2));
-    checked(&g);
+    g.checked_recoverable();
 }
 
 // CR 208.3, 301.5c, 704.5n: Myr Adapter counts its Equipment. Once

@@ -22,10 +22,6 @@ fn board(records: &[&str]) -> Board {
     mtg_witness::board(&all)
 }
 
-fn game(board: Board) -> Game {
-    board.libraries("Island", 10).start()
-}
-
 fn replacement(g: &Game, viewer: PlayerId) -> VisibleEffect {
     let effects = g.observe_seat(viewer.0).view.effects;
     let mut rows = effects
@@ -50,13 +46,12 @@ fn installed_move_replacement_exiles_lethal_creatures_and_zero_loyalty_planeswal
         ("Lava Coil", "Grizzly Bears"),
         ("Scorching Dragonfire", "Jace Beleren"),
     ] {
-        let mut g = game(
-            board(&[])
-                .permanent_or_hand(spell, 0, 0, true)
-                .permanent_or_hand(name, 1, 1, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false),
-        );
+        let mut g = board(&[])
+            .hand(0, spell)
+            .battlefield(1, name)
+            .battlefield_n(0, "Mountain", 2)
+            .libraries("Island", 10)
+            .start();
         let TargetEntity::Object { object } = target(&g, 1) else {
             unreachable!()
         };
@@ -74,7 +69,7 @@ fn installed_move_replacement_exiles_lethal_creatures_and_zero_loyalty_planeswal
             .handle
             .clone();
         g.play_spell(0).quantum(Q).target_obj(object).resolve();
-        assert_eq!(g.zone(Driver::object(&g, 1)), Some(Zone::Exile));
+        assert_eq!(g.card_zone(1), Some(Zone::Exile));
         let VisibleEffect::MoveReplacement { target, origin, .. } = replacement(&g, P0) else {
             unreachable!()
         };
@@ -87,14 +82,13 @@ fn installed_move_replacement_exiles_lethal_creatures_and_zero_loyalty_planeswal
 
 #[test]
 fn installed_move_replacement_commander_choice_follows_exile() {
-    let mut g = game(
-        board(&[ISAMARU])
-            .permanent_or_hand("Lava Coil", 0, 0, true)
-            .permanent_or_hand("Isamaru, Hound of Konda", 1, 1, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .commander(CardId(1)),
-    );
+    let mut g = board(&[ISAMARU])
+        .hand(0, "Lava Coil")
+        .battlefield(1, "Isamaru, Hound of Konda")
+        .battlefield_n(0, "Mountain", 2)
+        .commander(CardId(1))
+        .libraries("Island", 10)
+        .start();
     let selected = target(&g, 1);
     Driver::cast(&mut g, CardId(0));
     g.finish_pay()
@@ -110,35 +104,30 @@ fn installed_move_replacement_commander_choice_follows_exile() {
             ..
         }
     ));
-    assert_eq!(g.zone(Driver::object(&g, 1)), Some(Zone::Exile));
+    assert_eq!(g.card_zone(1), Some(Zone::Exile));
     checkpoint(&g);
     let answer = decision
         .pick_one(&Candidate::Flag {
             flag: Flag::CommandZone,
         })
         .unwrap();
-    g.respond(decision.player, decision.id, answer).unwrap();
+    g.reply(&decision, answer);
     Driver::request(&mut g, Q);
-    assert_eq!(
-        g.zone(Driver::object(&g, 1)),
-        Some(Zone::Command { owner: P1 })
-    );
+    assert_eq!(g.card_zone(1), Some(Zone::Command { owner: P1 }));
     checkpoint(&g);
 }
 
 #[test]
 fn installed_move_replacement_stays_with_the_original_incarnation_after_blink() {
-    let mut g = game(
-        board(&[FLICKER])
-            .permanent_or_hand("Magma Spray", 0, 0, true)
-            .permanent_or_hand("Ghostly Flicker", 0, 0, true)
-            .permanent_or_hand("Colossal Dreadmaw", 0, 0, false)
-            .permanent_or_hand("Sol Ring", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false),
-    );
+    let mut g = board(&[FLICKER])
+        .hand(0, "Magma Spray")
+        .hand(0, "Ghostly Flicker")
+        .battlefield(0, "Colossal Dreadmaw")
+        .battlefield(0, "Sol Ring")
+        .battlefield(0, "Mountain")
+        .battlefield_n(0, "Island", 3)
+        .libraries("Island", 10)
+        .start();
     let old = target(&g, 2);
     g.play_spell(0).quantum(Q).targets(vec![old]).resolve();
     let VisibleEffect::MoveReplacement { target: live, .. } = replacement(&g, P0) else {
@@ -146,20 +135,13 @@ fn installed_move_replacement_stays_with_the_original_incarnation_after_blink() 
     };
     Driver::cast(&mut g, CardId(1));
     let ask = Driver::request(&mut g, Q);
-    let picks = [2, 3].map(|id| {
-        ask.index(&Candidate::Object {
-            object: Driver::object(&g, id),
-        })
-        .unwrap()
-    });
-    g.respond(
-        ask.player,
-        ask.id,
+    let picks = [2, 3].map(|id| ask.index(&Candidate::Object { object: g.obj(id) }).unwrap());
+    g.reply(
+        &ask,
         Answer::Pick {
             picks: vec![picks.to_vec()],
         },
-    )
-    .unwrap();
+    );
     Driver::pay(&mut g, &[5, 6, 7]);
     g.settle_stack();
     assert_ne!(target(&g, 2), old);
@@ -171,22 +153,22 @@ fn installed_move_replacement_stays_with_the_original_incarnation_after_blink() 
     };
     assert_eq!(retired.announced, live.announced);
     assert_eq!(retired.current, None);
-    assert_eq!(g.zone(Driver::object(&g, 2)), Some(Zone::Battlefield));
+    assert_eq!(g.card_zone(2), Some(Zone::Battlefield));
     checkpoint(&g);
 }
 
 #[test]
 fn installed_move_replacement_redirects_sacrifice_cost_without_a_death_trigger() {
-    let mut g = game(
-        board(&[LIFES_LEGACY, MAYHEM_DEVIL, BLOOD_ARTIST])
-            .hand(0, "Magma Spray")
-            .hand(0, "Life's Legacy")
-            .battlefield(0, "Colossal Dreadmaw")
-            .battlefield(0, "Mayhem Devil")
-            .battlefield(0, "Blood Artist")
-            .battlefield(0, "Mountain")
-            .battlefield_n(0, "Forest", 2),
-    );
+    let mut g = board(&[LIFES_LEGACY, MAYHEM_DEVIL, BLOOD_ARTIST])
+        .hand(0, "Magma Spray")
+        .hand(0, "Life's Legacy")
+        .battlefield(0, "Colossal Dreadmaw")
+        .battlefield(0, "Mayhem Devil")
+        .battlefield(0, "Blood Artist")
+        .battlefield(0, "Mountain")
+        .battlefield_n(0, "Forest", 2)
+        .libraries("Island", 10)
+        .start();
     let dreadmaw = g.obj(2);
     g.play_spell(0).quantum(Q).target_obj(dreadmaw).resolve();
     Driver::cast(&mut g, CardId(1));
@@ -201,7 +183,7 @@ fn installed_move_replacement_redirects_sacrifice_cost_without_a_death_trigger()
         matches!(damage.reason, Reason::Targets { .. }),
         "{damage:?}"
     );
-    assert_eq!(g.zone(Driver::object(&g, 2)), Some(Zone::Exile));
+    assert_eq!(g.card_zone(2), Some(Zone::Exile));
     checkpoint(&g);
     let answer = damage.entity_targets(vec![TargetEntity::Player { player: P1 }]);
     g.respond(P0, damage.id, answer).unwrap();
@@ -214,7 +196,7 @@ fn installed_move_replacement_redirects_sacrifice_cost_without_a_death_trigger()
             _ => None,
         })
         .collect();
-    assert_eq!(collected, [Driver::object(&g, 3)]);
+    assert_eq!(collected, [g.obj(3)]);
     assert!(
         matches!(replacement(&g, P0), VisibleEffect::MoveReplacement { target, .. } if target.current.is_none())
     );

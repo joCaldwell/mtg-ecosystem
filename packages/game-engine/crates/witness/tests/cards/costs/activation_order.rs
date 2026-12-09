@@ -10,7 +10,7 @@ const MARAXUS: &str = record!("af4b67c5-53dc-4e4d-9ec4-fa51cc3cd49a");
 const KRESH: &str = record!("6343cf6f-b1e3-49ce-8933-8fe6c9dc83f3");
 
 fn begin(g: &mut Game) -> ObjectId {
-    let source = Driver::object(g, 0);
+    let source = g.obj(0);
     Driver::action(
         g,
         Action::ActivateAbility {
@@ -22,12 +22,12 @@ fn begin(g: &mut Game) -> ObjectId {
 }
 
 fn sacrifice(g: &mut Game, card: u32) {
-    let object = Driver::object(g, card);
+    let object = g.obj(card);
     pick(g, 0, Reason::SacrificeCost, &[Candidate::Object { object }]);
 }
 
 fn order(g: &mut Game, sacrifice_first: bool) {
-    let d = expect(g, 0, Reason::OrderCosts);
+    let d = g.expect_decision(0, Reason::OrderCosts);
     assert_eq!(
         d.candidates,
         [
@@ -53,11 +53,9 @@ fn accept_kresh(g: &mut Game, card: u32, power: i64) {
             reason => panic!("expected Kresh's optional trigger, got {reason:?}"),
         }
     }
-    settle(g);
+    g.settle_and_recover();
     assert_eq!(
-        g.current(Driver::object(g, card))
-            .unwrap()
-            .plus_one_counters,
+        g.current(g.obj(card)).unwrap().plus_one_counters,
         Quantity::from(power)
     );
 }
@@ -69,22 +67,22 @@ fn druid_offers_distinct_orders_that_change_kreshs_capture() {
     for sacrifice_first in [false, true] {
         let mut g = Game::new(
             board(&[(QUAGMIRE_DRUID, None), (MARAXUS, None), (KRESH, None)])
-                .permanent_or_hand("Quagmire Druid", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Maraxus of Keld", 0, 0, false)
-                .permanent_or_hand("Kresh the Bloodbraided", 1, 1, false)
-                .permanent_or_hand("Glorious Anthem", 1, 1, false)
+                .battlefield(0, "Quagmire Druid")
+                .battlefield(0, "Forest")
+                .battlefield(0, "Maraxus of Keld")
+                .battlefield(1, "Kresh the Bloodbraided")
+                .battlefield(1, "Glorious Anthem")
                 .empty_libraries()
                 .prepare(),
         );
         let druid = begin(&mut g);
-        let target = Driver::object(&g, 4);
+        let target = g.obj(4);
         Driver::pick_object(&mut g, target);
         Driver::pay(&mut g, &[1]);
         sacrifice(&mut g, 2);
         order(&mut g, sacrifice_first);
         assert!(!g.current(druid).unwrap().tapped);
-        assert_eq!(zone(&g, 2), Some(Zone::Battlefield));
+        assert_eq!(g.card_zone(2), Some(Zone::Battlefield));
         accept_kresh(&mut g, 3, if sacrifice_first { 2 } else { 1 });
     }
 }
@@ -92,9 +90,9 @@ fn druid_offers_distinct_orders_that_change_kreshs_capture() {
 fn poacher(fodder: &str) -> Game {
     Game::new(
         board(&[(POACHER, None), (MARAXUS, None)])
-            .permanent_or_hand("Bushmeat Poacher", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand(fodder, 0, 0, false)
+            .battlefield(0, "Bushmeat Poacher")
+            .battlefield(0, "Forest")
+            .battlefield(0, fodder)
             .libraries("Island", 2)
             .prepare(),
     )
@@ -103,13 +101,13 @@ fn poacher(fodder: &str) -> Game {
 #[test]
 fn poacher_with_bears_coalesces_equivalent_orders() {
     let mut g = poacher("Grizzly Bears");
-    let before = life(&g, 0);
+    let before = g.life(0);
     begin(&mut g);
     Driver::pay(&mut g, &[1]);
     sacrifice(&mut g, 2);
-    settle(&mut g);
-    assert_eq!(life(&g, 0), plus(&before, 2));
-    assert_eq!(hand_size(&g, 0), 1);
+    g.settle_and_recover();
+    assert_eq!(g.life(0), plus(&before, 2));
+    assert_eq!(g.hand_cards(0).len(), 1);
 }
 
 #[test]
@@ -175,9 +173,9 @@ fn discard_and_sacrifice_costs_keep_distinct_graveyard_orders() {
     artifact.validate().unwrap();
     let g = Game::new(
         board_with_catalog(&[], catalog)
-            .permanent_or_hand("Sol Ring", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
+            .battlefield(0, "Sol Ring")
+            .battlefield(0, "Forest")
+            .hand(0, "Grizzly Bears")
             .libraries("Island", 2)
             .prepare(),
     );
@@ -185,7 +183,7 @@ fn discard_and_sacrifice_costs_keep_distinct_graveyard_orders() {
         let mut g = g.fork();
         begin(&mut g);
         Driver::pay(&mut g, &[1]);
-        let discard = Driver::object(&g, 2);
+        let discard = g.obj(2);
         pick(
             &mut g,
             0,
@@ -199,13 +197,10 @@ fn discard_and_sacrifice_costs_keep_distinct_graveyard_orders() {
         let choice = Driver::request(&mut g, 1);
         assert_eq!(choice.reason, Reason::OrderCosts);
         let answer = choice.pick_one(&Candidate::CostTerm { order }).unwrap();
-        g.respond(choice.player, choice.id, answer).unwrap();
-        settle(&mut g);
-        assert_eq!(
-            g.state.rules.graveyards[0],
-            pile.map(|card| Driver::object(&g, card))
-        );
-        assert_eq!(hand_size(&g, 0), 1);
+        g.reply(&choice, answer);
+        g.settle_and_recover();
+        assert_eq!(g.state.rules.graveyards[0], pile.map(|card| g.obj(card)));
+        assert_eq!(g.hand_cards(0).len(), 1);
         assert_recoverable((&g).into());
     }
 }
@@ -220,29 +215,29 @@ fn replacement_suspension_replays_the_chosen_cost_order_without_partial_payment(
         (scales, None),
         (season, None),
     ])
-    .permanent_or_hand("Bushmeat Poacher", 0, 0, false)
-    .permanent_or_hand("Forest", 0, 0, false)
-    .permanent_or_hand("Maraxus of Keld", 0, 0, false)
-    .permanent_or_hand("Hardened Scales", 0, 0, false)
-    .permanent_or_hand("Doubling Season", 0, 0, false)
+    .battlefield(0, "Bushmeat Poacher")
+    .battlefield(0, "Forest")
+    .battlefield(0, "Maraxus of Keld")
+    .battlefield(0, "Hardened Scales")
+    .battlefield(0, "Doubling Season")
     .libraries("Island", 2)
     .prepare();
     let mut g = Game::new(prepared);
-    let subject = Driver::object(&g, 2);
+    let subject = g.obj(2);
 
     // Synthetic CR 616.1 request during the sacrifice. The move settlement
     // currently admits the departing source's own automatic exile only.
     with_sacrifice_replacement(subject, || {
-        let before = life(&g, 0);
+        let before = g.life(0);
         let source = begin(&mut g);
         Driver::pay(&mut g, &[1]);
         sacrifice(&mut g, 2);
         order(&mut g, false);
         let affected = Some(TargetEntity::Object { object: subject });
-        let d = expect(&mut g, 0, Reason::Replacement { affected });
+        let d = g.expect_decision(0, Reason::Replacement { affected });
         assert_recoverable((&g).into());
         assert!(!g.current(source).unwrap().tapped);
-        assert_eq!(zone(&g, 2), Some(Zone::Battlefield));
+        assert_eq!(g.card_zone(2), Some(Zone::Battlefield));
         assert_eq!(
             g.state.rules.players[0].mana.get(&Color::G),
             Some(&1.into())
@@ -250,7 +245,7 @@ fn replacement_suspension_replays_the_chosen_cost_order_without_partial_payment(
 
         let snapshot = g.snapshot().unwrap();
         g = restore_snapshot(&g, &snapshot);
-        let scales = Driver::object(&g, 3);
+        let scales = g.obj(3);
         answer_candidate(
             &mut g,
             &d,
@@ -258,11 +253,11 @@ fn replacement_suspension_replays_the_chosen_cost_order_without_partial_payment(
                 choice: ReplacementOption::Source { object: scales },
             },
         );
-        settle(&mut g);
+        g.settle_and_recover();
         assert!(g.current(source).unwrap().tapped);
-        assert_eq!(zone(&g, 2), Some(Zone::Graveyard { owner: PlayerId(0) }));
-        assert_eq!(life(&g, 0), plus(&before, 1));
-        assert_eq!(hand_size(&g, 0), 1);
+        assert_eq!(g.card_zone(2), Some(Zone::Graveyard { owner: PlayerId(0) }));
+        assert_eq!(g.life(0), plus(&before, 1));
+        assert_eq!(g.hand_cards(0).len(), 1);
         assert_eq!(g.mana(PlayerId(0), Color::G).unwrap_or_default(), 0.into());
     });
 }

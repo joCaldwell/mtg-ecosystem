@@ -6,9 +6,7 @@ pub(super) fn prepared(empty: bool, commander: bool) -> Prepared {
     let mut c = FixtureCatalog::Witness.get().clone();
     let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile(
         mtg_witness::CURRENT_MANIFEST,
-        include_str!(
-            "../../../../../tests/fixtures/cards/bdcb7aed-3595-4c7e-b9da-543e92de919a.json"
-        ),
+        mtg_witness::record!("bdcb7aed-3595-4c7e-b9da-543e92de919a"),
     ) else {
         panic!("complete Locke Cole source must lower");
     };
@@ -25,33 +23,20 @@ pub(super) fn prepared(empty: bool, commander: bool) -> Prepared {
     c.schema_version = mtg_contracts::CURRENT_IR_VERSION;
     c.definitions.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     c.validate().unwrap();
-    let mut board =
-        Board::new(c, "damage-controller-discard-domain-witness").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(c, "damage-controller-discard-domain-witness");
     board = board
         .card("Locke Cole", 2, 0, Zone::Battlefield)
-        .card("Swamp", 0, 0, Zone::Hand { owner: PlayerId(0) })
-        .card("Forest", 1, 1, Zone::Hand { owner: PlayerId(1) });
+        .hand(0, "Swamp")
+        .hand(1, "Forest");
     if commander {
         board = board
-            .card(
-                "Isamaru, Hound of Konda",
-                0,
-                0,
-                Zone::Library { owner: PlayerId(0) },
-            )
+            .library_card("Isamaru, Hound of Konda", 0)
             .commander(CardId(3));
     }
     for seat in 0..4 {
         if seat != 0 || !empty {
             for _ in 0..3 {
-                board = board.card(
-                    "Swamp",
-                    seat,
-                    seat,
-                    Zone::Library {
-                        owner: PlayerId(seat),
-                    },
-                );
+                board = board.library_card("Swamp", seat);
             }
         }
     }
@@ -69,7 +54,7 @@ pub(super) fn settle(g: &mut Game) -> Decision<Rules> {
 }
 pub(super) fn answer(g: &mut Game, response: Answer) {
     let r = settle(g);
-    g.respond(r.player, r.id, response).unwrap();
+    g.reply(&r, response);
 }
 pub(super) fn passive(g: &mut Game) {
     let r = settle(g);
@@ -133,14 +118,6 @@ pub(super) fn to_step(g: &mut Game, number: u64, step: TurnStep) {
     }
     panic!("missing step {number}/{step:?}")
 }
-fn view(g: &Game, player: u8) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(o)) =
-        g.observe(PlayerId(player), Budget::unlimited())
-    else {
-        panic!("observation")
-    };
-    o
-}
 
 pub(super) fn placed(g: &mut Game) {
     to_step(g, 1, TurnStep::DeclareAttackers);
@@ -200,14 +177,6 @@ fn finish_discard_instruction(g: &mut Game) {
     panic!("discard did not reach its instruction boundary");
 }
 
-fn hand(g: &Game, p: u8) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == (Zone::Hand { owner: PlayerId(p) }))
-        .count()
-}
 #[test]
 fn damage_controller_discard_draws_before_private_controller_choice() {
     let mode = TraceMode::Detailed;
@@ -218,13 +187,13 @@ fn damage_controller_discard_draws_before_private_controller_choice() {
     // gains two life before the triggered draw/discard program resolves.
     assert_eq!(g.state.rules.players[0].life, 42.into());
     assert_eq!(g.state.rules.players[1].life, 38.into());
-    assert_eq!(hand(&g, 0), 2);
-    assert_eq!(hand(&g, 1), 1);
+    assert_eq!(g.hand_cards(0).len(), 2);
+    assert_eq!(g.hand_cards(1).len(), 1);
     assert!(
         matches!(g.state.rules.frames.first(),Some(Frame::Resolve {frame}) if frame.cursor==1 && matches!(frame.outcomes.as_slice(),[InstructionOutcome::Drawn {player:PlayerId(0),failed:false,movement:Some(_)}]))
     );
 
-    let own = view(&g, 0).decision.unwrap();
+    let own = g.observe_seat(0).decision.unwrap();
     let found @ Decision {
         reason: Reason::ResolveDiscard,
         ..
@@ -234,7 +203,7 @@ fn damage_controller_discard_draws_before_private_controller_choice() {
     };
     let candidates = found.objects_offered();
     assert_eq!(candidates.len(), 2);
-    assert!(view(&g, 1).decision.is_none());
+    assert!(g.observe_seat(1).decision.is_none());
     let chosen = candidates
         .iter()
         .find(|h| g.resolve_handle(PlayerId(0), h).unwrap().card == CardId(1))
@@ -295,8 +264,8 @@ fn damage_controller_discard_draws_before_private_controller_choice() {
     );
 
     finish(&mut g);
-    assert_eq!(hand(&g, 0), 1);
-    assert_eq!(hand(&g, 1), 1);
+    assert_eq!(g.hand_cards(0).len(), 1);
+    assert_eq!(g.hand_cards(1).len(), 1);
     assert!(g.is_live(PlayerId(0)));
 }
 #[test]
@@ -317,7 +286,7 @@ fn damage_controller_discard_hidden_commander_draw_replacement_resumes_at_discar
             }
         ));
         assert!(matches!(
-            view(&g, 0).decision,
+            g.observe_seat(0).decision,
             Some(Decision {
                 reason: Reason::CommanderReturn { object: None, .. },
                 ..
@@ -325,7 +294,7 @@ fn damage_controller_discard_hidden_commander_draw_replacement_resumes_at_discar
         ));
         for viewer in 0..4 {
             assert!(
-                !view(&g, viewer)
+                !g.observe_seat(viewer)
                     .view
                     .objects
                     .iter()
@@ -357,7 +326,7 @@ fn damage_controller_discard_hidden_commander_draw_replacement_resumes_at_discar
         );
         assert_eq!(g.state.rules.libraries[&PlayerId(0)].first(), Some(&next));
         assert_eq!(g.state.rules.libraries[&PlayerId(0)].len(), 3);
-        assert_eq!(hand(&g, 0), if to_command { 1 } else { 2 });
+        assert_eq!(g.hand_cards(0).len(), if to_command { 1 } else { 2 });
 
         let object = g.object_id(CardId(1)).unwrap();
         {
@@ -374,7 +343,7 @@ fn damage_controller_discard_hidden_commander_draw_replacement_resumes_at_discar
             }
         );
         assert_eq!(g.state.rules.libraries[&PlayerId(0)].first(), Some(&next));
-        assert_eq!(hand(&g, 0), usize::from(!to_command));
+        assert_eq!(g.hand_cards(0).len(), usize::from(!to_command));
         assert_eq!(
             g.replay_journal()
                 .decisions

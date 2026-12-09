@@ -9,68 +9,19 @@ const TARMOGOYF: &str = record!("45900b2f-f6a9-4c42-9642-008f3c1cf6dd");
 const GODHEAD_OF_AWE: &str = record!("1ed5751a-4b45-4cd2-b19c-ac84508de4f8");
 const NISHOBA_BRAWLER: &str = record!("c501e577-5137-4dd6-b923-95408b78258a");
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen CDA witness must lower: {result:?}");
-    };
-    definition.validate().unwrap();
-    *definition
-}
-
 fn game(cards: &[&str], setup: impl FnOnce(Board) -> Board) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog
-        .definitions
-        .extend(cards.iter().map(|raw| lowered(raw)));
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    let board = Board::new(catalog, "characteristic-pt-witness").step(TurnStep::PrecombatMain);
-    Game::with_trace(
-        setup(board).libraries("Island", 4).prepare(),
-        TraceMode::Detailed,
-    )
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
+    setup(Board::from_catalog(
+        mtg_witness::catalog(cards),
+        "characteristic-pt-witness",
+    ))
+    .libraries("Island", 4)
+    .game(TraceMode::Detailed)
 }
 
 /// Pass priority until the stack and pending triggers are empty.
 fn settle(g: &mut Game) {
-    for _ in 0..256 {
-        let d = Driver::request(g, u64::MAX);
-        if g.state.rules.stack.is_empty()
-            && g.state.rules.pending_triggers.is_empty()
-            && matches!(g.state.rules.frame, Frame::Priority)
-        {
-            checked(g);
-            return;
-        }
-        let answer = match &d.reason {
-            Reason::Priority => default_answer(&d),
-            other => panic!("unexpected decision {other:?}"),
-        };
-        g.respond(d.player, d.id, answer).unwrap();
-    }
-    panic!("the board never settled");
-}
-
-fn pt(g: &Game, id: u32) -> (Quantity, Quantity) {
-    let c = g.characteristics(Driver::object(g, id)).unwrap();
-    (c.power.unwrap(), c.toughness.unwrap())
-}
-
-fn q(value: i64) -> Quantity {
-    Quantity::from(value)
-}
-
-fn graveyard(owner: u8) -> Zone {
-    Zone::Graveyard {
-        owner: PlayerId(owner),
-    }
+    g.resolve_with(|_, d| panic!("expected Priority, got {d:?}"));
+    assert_restorable(g);
 }
 
 /// CR 604.3, 613.4a, 613.4c: Tarmogoyf's value is read whenever it is
@@ -80,25 +31,24 @@ fn graveyard(owner: u8) -> Zone {
 #[test]
 fn tarmogoyf_follows_the_graveyards_before_an_anthem() {
     let mut g = game(&[TARMOGOYF], |b| {
-        b.permanent_or_hand("Tarmogoyf", 0, 0, false)
-            .permanent_or_hand("Glorious Anthem", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
+        b.battlefield(0, "Tarmogoyf")
+            .battlefield(0, "Glorious Anthem")
+            .battlefield(1, "Grizzly Bears")
+            .hand(0, "Lightning Bolt")
+            .battlefield(0, "Mountain")
     });
     // 0/1 printed star values plus the anthem.
-    assert_eq!(pt(&g, 0), (q(1), q(2)));
+    assert_eq!(g.pt(g.obj(0)), (Quantity::from(1), Quantity::from(2)));
     Driver::cast(&mut g, CardId(3));
-    let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![Driver::object(&g, 2)]))
-        .unwrap();
+    let r = g.req();
+    g.reply(&r, r.targets(vec![g.obj(2)]));
     Driver::pay(&mut g, &[4]);
-    assert_eq!(pt(&g, 0), (q(1), q(2)));
+    assert_eq!(g.pt(g.obj(0)), (Quantity::from(1), Quantity::from(2)));
     settle(&mut g);
-    assert_eq!(g.zone(Driver::object(&g, 2)), Some(graveyard(1)));
-    assert_eq!(g.zone(Driver::object(&g, 3)), Some(graveyard(0)));
+    assert_eq!(g.card_zone(2), Some(Zone::Graveyard { owner: PlayerId(1) }));
+    assert_eq!(g.card_zone(3), Some(Zone::Graveyard { owner: PlayerId(0) }));
     // Creature and instant: 2/3, then +1/+1.
-    assert_eq!(pt(&g, 0), (q(3), q(4)));
+    assert_eq!(g.pt(g.obj(0)), (Quantity::from(3), Quantity::from(4)));
     assert_recoverable((&g).into());
 }
 
@@ -108,15 +58,14 @@ fn tarmogoyf_follows_the_graveyards_before_an_anthem() {
 #[test]
 fn domain_counts_basic_land_types_you_control() {
     let g = game(&[NISHOBA_BRAWLER], |b| {
-        b.permanent_or_hand("Nishoba Brawler", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Yavimaya Coast", 0, 0, false)
-            .permanent_or_hand("Mountain", 1, 1, false)
+        b.battlefield(0, "Nishoba Brawler")
+            .battlefield_n(0, "Forest", 2)
+            .battlefield(0, "Island")
+            .battlefield(0, "Yavimaya Coast")
+            .battlefield(1, "Mountain")
     });
-    assert_eq!(pt(&g, 0).0, q(2));
-    checked(&g);
+    assert_eq!(g.pt(g.obj(0)).0, Quantity::from(2));
+    assert_restorable(&g);
 }
 
 /// CR 613.4a-c: Godhead of Awe's base 1/1 (layer 7b) overrides the CDA's
@@ -124,20 +73,20 @@ fn domain_counts_basic_land_types_you_control() {
 #[test]
 fn a_later_base_setter_overrides_the_cda() {
     let g = game(&[TARMOGOYF, GODHEAD_OF_AWE], |b| {
-        b.permanent_or_hand("Tarmogoyf", 0, 0, false)
-            .permanent_or_hand("Godhead of Awe", 1, 1, false)
-            .permanent_or_hand("Glorious Anthem", 0, 0, false)
-            .card("Grizzly Bears", 1, 1, graveyard(1))
-            .card("Lightning Bolt", 1, 1, graveyard(1))
+        b.battlefield(0, "Tarmogoyf")
+            .battlefield(1, "Godhead of Awe")
+            .battlefield(0, "Glorious Anthem")
+            .graveyard(1, "Grizzly Bears")
+            .graveyard(1, "Lightning Bolt")
     });
-    assert_eq!(pt(&g, 0), (q(2), q(2)));
+    assert_eq!(g.pt(g.obj(0)), (Quantity::from(2), Quantity::from(2)));
     // Without the setter the 7a value is 2/3, plus the anthem.
     let g = game(&[TARMOGOYF], |b| {
-        b.permanent_or_hand("Tarmogoyf", 0, 0, false)
-            .permanent_or_hand("Glorious Anthem", 0, 0, false)
-            .card("Grizzly Bears", 1, 1, graveyard(1))
-            .card("Lightning Bolt", 1, 1, graveyard(1))
+        b.battlefield(0, "Tarmogoyf")
+            .battlefield(0, "Glorious Anthem")
+            .graveyard(1, "Grizzly Bears")
+            .graveyard(1, "Lightning Bolt")
     });
-    assert_eq!(pt(&g, 0), (q(3), q(4)));
-    checked(&g);
+    assert_eq!(g.pt(g.obj(0)), (Quantity::from(3), Quantity::from(4)));
+    assert_restorable(&g);
 }

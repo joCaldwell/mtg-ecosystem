@@ -48,46 +48,27 @@ fn to(g: &mut Game, step: TurnStep, attackers: &[u32], blocks: &[(u32, u32)]) {
             return;
         }
         let answer = match &d.reason {
-            Reason::Attackers => d.attack(
-                attackers
-                    .iter()
-                    .map(|id| (Driver::object(g, *id), P1))
-                    .collect(),
-            ),
-            Reason::Blockers => d.block(
-                blocks
-                    .iter()
-                    .map(|(b, a)| (Driver::object(g, *b), Driver::object(g, *a)))
-                    .collect(),
-            ),
+            Reason::Attackers => d.attack(attackers.iter().map(|id| (g.obj(*id), P1)).collect()),
+            Reason::Blockers => {
+                d.block(blocks.iter().map(|(b, a)| (g.obj(*b), g.obj(*a))).collect())
+            }
             _ => default_answer(&d),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("never reached {step:?}");
 }
 
 /// Seat 0 casts board id `spell`, whose target decision is returned.
 fn cast(g: &mut Game, spell: u32) -> Decision<Rules> {
-    Driver::action(
-        g,
-        Action::Cast {
-            card: Driver::object(g, spell),
-        },
-    );
-    let d = Driver::request(g, u64::MAX);
+    Driver::action(g, Action::Cast { card: g.obj(spell) });
+    let d = g.req();
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
     d
 }
 
-/// Seat 0 casts board id `spell` at board id `target` and it resolves.
-fn cast_at(g: &mut Game, spell: u32, target: u32) {
-    let target = g.obj(target);
-    g.play_spell(spell).target_obj(target).resolve();
-}
-
 fn tapped(g: &Game, id: u32) -> bool {
-    g.state.rules.objects[&Driver::object(g, id).card].tapped
+    g.state.rules.objects[&g.obj(id).card].tapped
 }
 
 #[test]
@@ -109,10 +90,19 @@ fn a_filter_reads_whether_the_creature_itself_attacked_or_blocked_this_turn() {
     let mut g = game(&cards);
     to(&mut g, TurnStep::PostcombatMain, &[0, 1], &[]);
     assert!(tapped(&g, 0) && tapped(&g, 1) && !tapped(&g, 2));
-    cast_at(&mut g, 3, 1);
+    {
+        let target = g.obj(1);
+        g.play_spell(3).target_obj(target).resolve();
+    };
     assert!(!tapped(&g, 1));
-    cast_at(&mut g, 4, 1);
-    cast_at(&mut g, 5, 2);
+    {
+        let target = g.obj(1);
+        g.play_spell(4).target_obj(target).resolve();
+    };
+    {
+        let target = g.obj(2);
+        g.play_spell(5).target_obj(target).resolve();
+    };
     assert!(tapped(&g, 0) && tapped(&g, 1) && tapped(&g, 2));
     g.play_spell(6).resolve();
     assert!(g.state.rules.stack.is_empty());
@@ -125,31 +115,23 @@ fn a_filter_reads_whether_the_creature_itself_attacked_or_blocked_this_turn() {
 
     // Sizzling Barrage, after blockers: seat 1's bear 4 blocked and bear 5
     // did not; seat 0's attacking bear 0 did not block.
-    let mut g = game(&[
-        ("Grizzly Bears", 0, false),
-        ("Sizzling Barrage", 0, true),
-        ("Mountain", 0, false),
-        ("Mountain", 0, false),
-        ("Grizzly Bears", 1, false),
-        ("Grizzly Bears", 1, false),
-        ("Mountain", 0, false),
-    ]);
+    let mut g = Board::from_catalog(catalog(), "declared-this-turn")
+        .battlefield(0, "Grizzly Bears")
+        .hand(0, "Sizzling Barrage")
+        .battlefield_n(0, "Mountain", 2)
+        .battlefield_n(1, "Grizzly Bears", 2)
+        .battlefield(0, "Mountain")
+        .libraries("Island", 8)
+        .start();
     to(&mut g, TurnStep::DeclareBlockers, &[0], &[(4, 0)]);
     let d = cast(&mut g, 1);
-    let offered = |id| {
-        d.index(&Candidate::Object {
-            object: Driver::object(&g, id),
-        })
-    };
+    let offered = |id| d.index(&Candidate::Object { object: g.obj(id) });
     assert!(offered(4).is_some(), "{d:?}");
     assert!(offered(5).is_none() && offered(0).is_none(), "{d:?}");
     let blocker = g.obj(4);
     g.reply(&d, d.targets(vec![blocker]));
     g.finish_pay().resolve();
-    assert_eq!(
-        g.zone(Driver::object(&g, 4)),
-        Some(Zone::Graveyard { owner: P1 })
-    );
+    assert_eq!(g.card_zone(4), Some(Zone::Graveyard { owner: P1 }));
     assert_restorable(&g);
     assert_recoverable_pending(&g);
 }

@@ -56,17 +56,8 @@ const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen granted-trigger witness must lower: {result:?}");
-    };
-    definition.validate().unwrap();
-    *definition
-}
-
 fn catalog() -> Catalog {
-    catalog_with(lowered(DORMANT_SLIVER))
+    catalog_with(mtg_witness::lower(DORMANT_SLIVER))
 }
 
 /// The witness catalog with `dormant` as Dormant Sliver's definition.
@@ -89,7 +80,7 @@ fn catalog_with(dormant: Definition) -> Catalog {
             BRONZE_GUARDIAN,
             CYBERMAN_PATROL,
         ]
-        .map(lowered),
+        .map(mtg_witness::lower),
     );
     catalog
         .definitions
@@ -104,18 +95,13 @@ fn game(cards: &[(&str, u8, bool)]) -> Game {
 }
 
 fn game_in(catalog: Catalog, cards: &[(&str, u8, bool)]) -> Game {
-    let mut board = Board::new(catalog, "granted-triggered-witness").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog, "granted-triggered-witness");
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
-    let mut g = Game::with_trace(board.libraries("Forest", 6).prepare(), TraceMode::Detailed);
-    Driver::request(&mut g, u64::MAX);
+    let mut g = board.libraries("Forest", 6).game(TraceMode::Detailed);
+    g.req();
     g
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
 }
 
 /// The grant of card `grantor`'s quoted ability (CR 113.10a, 613.1f).
@@ -134,7 +120,7 @@ fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg_core::Effe
         })
         .expect("a quoted grant");
     GrantedAbilityId::Static {
-        grantor: Driver::object(g, grantor),
+        grantor: g.obj(grantor),
         static_ability,
         change,
     }
@@ -199,7 +185,7 @@ fn drive(
     mut answer: impl FnMut(&Game, &Decision<Rules>) -> Option<Answer>,
 ) -> Decision<Rules> {
     for _ in 0..400 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if stop(g, &d) {
             return d;
         }
@@ -213,38 +199,13 @@ fn drive(
             Reason::OptionalEffect => d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
             other => panic!("unexpected decision {other:?}"),
         });
-        g.respond(d.player, d.id, a).unwrap();
+        g.reply(&d, a);
     }
     panic!("the stop condition never held");
 }
 
 fn settle(g: &mut Game) {
     drive(g, settled, |_, _| None);
-}
-
-fn cast_on(g: &mut Game, card: u32, target: ObjectId, lands: &[u32]) {
-    Driver::cast(g, CardId(card));
-    let r = Driver::request(g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![target])).unwrap();
-    Driver::pay(g, lands);
-}
-
-fn hand(g: &Game, seat: u8) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| {
-            o.zone
-                == Zone::Hand {
-                    owner: PlayerId(seat),
-                }
-        })
-        .count()
-}
-
-fn zone(g: &Game, card: u32) -> Zone {
-    g.state.rules.objects[&CardId(card)].zone
 }
 
 /// CR 603.10a, 113.7a: Infernal Scarring's grant applied as its creature
@@ -263,20 +224,23 @@ fn infernal_scarring_draws_after_its_aura_has_gone() {
         ("Swamp", 0, false),
         ("Swamp", 0, false),
     ]);
-    let bears = Driver::object(&g, 3);
-    cast_on(&mut g, 0, bears, &[1, 2]);
+    let bears = g.obj(3);
+    g.play_spell(0).target_obj(bears).pay(&[1, 2]).to_priority();
     settle(&mut g);
     let grant = grant_of(&g, 0);
-    cast_on(&mut g, 4, bears, &[5, 6, 7]);
-    let before = hand(&g, 0);
+    g.play_spell(4)
+        .target_obj(bears)
+        .pay(&[5, 6, 7])
+        .to_priority();
+    let before = g.hand_cards(0).len();
     drive(&mut g, |g, _| top_triggered(g), |_, _| None);
     assert_eq!(stacked(&g), vec![(grant, P0)]);
     assert!(g.current(*grant.grantor().unwrap()).is_err());
-    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
-    checked(&g);
+    assert_eq!(g.card_zone(0).unwrap(), Zone::Graveyard { owner: P0 });
+    g.checked_recoverable();
     settle(&mut g);
-    assert_eq!(hand(&g, 0), before + 1);
-    checked(&g);
+    assert_eq!(g.hand_cards(0).len(), before + 1);
+    g.checked_recoverable();
 }
 
 /// CR 113.2c, 603.2: two Dormant Slivers each grant the entering Sliver
@@ -303,7 +267,7 @@ fn dormant_slivers_trigger_once_per_grant() {
         |_, d| d.reason == Reason::OrderTriggers,
         |_, _| None,
     );
-    let entered = Driver::object(&g, 1);
+    let entered = g.obj(1);
     let own = grant_of(&g, 1);
     let mut grants = pending(&g);
     grants.sort();
@@ -316,8 +280,11 @@ fn dormant_slivers_trigger_once_per_grant() {
         |g, d| d.reason == Reason::Priority && stacked(g).len() == 2,
         |_, _| None,
     );
-    cast_on(&mut g, 6, *first.grantor().unwrap(), &[7]);
-    let before = hand(&g, 0);
+    g.play_spell(6)
+        .target_obj(*first.grantor().unwrap())
+        .pay(&[7])
+        .to_priority();
+    let before = g.hand_cards(0).len();
     drive(
         &mut g,
         |g, d| d.reason == Reason::Priority && g.state.rules.stack.len() == 2,
@@ -325,10 +292,10 @@ fn dormant_slivers_trigger_once_per_grant() {
     );
     assert!(g.current(*first.grantor().unwrap()).is_err());
     assert_eq!(stacked(&g).len(), 2);
-    checked(&g);
+    g.checked_recoverable();
     settle(&mut g);
-    assert_eq!(hand(&g, 0), before + 2);
-    checked(&g);
+    assert_eq!(g.hand_cards(0).len(), before + 2);
+    g.checked_recoverable();
 }
 
 /// CR 113.10a, 503.1a: Kataki gives every artifact the upkeep trigger,
@@ -344,29 +311,27 @@ fn kataki_taxes_each_artifact_on_its_controllers_upkeep() {
         ("Sol Ring", 1, false),
     ]);
     let grant = grant_of(&g, 0);
-    let ring = Driver::object(&g, 3);
+    let ring = g.obj(3);
     drive(&mut g, |g, _| top_triggered(g), |_, _| None);
     assert_eq!(g.state.rules.active, Some(P1));
     assert_eq!(g.state.rules.turn.step, TurnStep::Upkeep);
     assert_eq!(stacked(&g), vec![(grant, P1)]);
-    checked(&g);
+    g.checked_recoverable();
     let d = drive(
         &mut g,
         |_, d| d.reason == Reason::OptionalEffect,
         |_, _| None,
     );
     assert_eq!(d.player, P1);
-    g.respond(
-        d.player,
-        d.id,
+    g.reply(
+        &d,
         d.pick_one(&Candidate::Flag {
             flag: Flag::Decline,
         })
         .unwrap(),
-    )
-    .unwrap();
+    );
     drive(&mut g, |g, _| top_triggered(g), |_, _| None);
-    assert_eq!(zone(&g, 3), Zone::Graveyard { owner: P1 });
+    assert_eq!(g.card_zone(3).unwrap(), Zone::Graveyard { owner: P1 });
     assert!(g.current(ring).is_err());
     assert_eq!(g.state.rules.active, Some(P0));
     assert_eq!(stacked(&g), vec![(grant, P0)]);
@@ -376,16 +341,14 @@ fn kataki_taxes_each_artifact_on_its_controllers_upkeep() {
         |_, _| None,
     );
     assert_eq!(d.player, P0);
-    g.respond(
-        d.player,
-        d.id,
+    g.reply(
+        &d,
         d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
-    )
-    .unwrap();
+    );
     Driver::pay(&mut g, &[2]);
     settle(&mut g);
-    assert_eq!(zone(&g, 1), Zone::Battlefield);
-    checked(&g);
+    assert_eq!(g.card_zone(1).unwrap(), Zone::Battlefield);
+    g.checked_recoverable();
 }
 
 /// Dormant Sliver whose granted trigger's draw reads its grantor: "When
@@ -394,7 +357,7 @@ fn kataki_taxes_each_artifact_on_its_controllers_upkeep() {
 /// (`compose::quoted_trigger_tests`); the frozen row is edited here because
 /// only pinned rows compile in witnesses.
 fn grantor_reading_dormant() -> Definition {
-    let mut value = serde_json::to_value(lowered(DORMANT_SLIVER)).unwrap();
+    let mut value = serde_json::to_value(mtg_witness::lower(DORMANT_SLIVER)).unwrap();
     let player = &mut value["static_abilities"][1]["effect"]["continuous"]["changes"][0]["ability"]
         ["ability"]["program"]["instructions"][0]["node"]["do"]["player"];
     assert_eq!(
@@ -452,7 +415,10 @@ fn a_granted_trigger_reads_its_departed_grantor_as_last_known() {
         |g, d| responds(g, d) && g.current(grantor).unwrap().controller == P1,
         |_, _| None,
     );
-    cast_on(&mut g, 12, grantor, &[13]);
+    g.play_spell(12)
+        .target_obj(grantor)
+        .pay(&[13])
+        .to_priority();
     drive(
         &mut g,
         |g, d| d.reason == Reason::Priority && g.current(grantor).is_err() && stacked(g).len() == 2,
@@ -475,11 +441,14 @@ fn a_granted_trigger_reads_its_departed_grantor_as_last_known() {
         .collect();
     assert!(recorded.contains(&(stolen, P0, P1)), "{recorded:?}");
     assert!(recorded.contains(&(own, P0, P0)), "{recorded:?}");
-    checked(&g);
-    let (seat0, seat1) = (hand(&g, 0), hand(&g, 1));
+    g.checked_recoverable();
+    let (seat0, seat1) = (g.hand_cards(0).len(), g.hand_cards(1).len());
     settle(&mut g);
-    assert_eq!((hand(&g, 0), hand(&g, 1)), (seat0 + 1, seat1 + 1));
-    checked(&g);
+    assert_eq!(
+        (g.hand_cards(0).len(), g.hand_cards(1).len()),
+        (seat0 + 1, seat1 + 1)
+    );
+    g.checked_recoverable();
 }
 
 /// The ability card `grantor`'s first grant gives (CR 113.10).
@@ -527,7 +496,7 @@ fn granted_keywords_carry_their_cost_or_number() {
         ("Mountain", 1, false),
         ("Mountain", 1, false),
     ]);
-    let (boots, thopter) = (Driver::object(&g, 1), Driver::object(&g, 2));
+    let (boots, thopter) = (g.obj(1), g.obj(2));
     Driver::action(
         &mut g,
         Action::ActivateAbility {
@@ -564,7 +533,7 @@ fn granted_keywords_carry_their_cost_or_number() {
         assert_eq!(seen, wards.to_vec());
     }
     Driver::pass(&mut g);
-    cast_on(&mut g, 4, thopter, &[5]);
+    g.play_spell(4).target_obj(thopter).pay(&[5]).to_priority();
     let mut lands = vec![6, 7, 8, 9, 10, 11];
     let mut paid = vec![];
     for _ in 0..2 {
@@ -577,12 +546,10 @@ fn granted_keywords_carry_their_cost_or_number() {
         let (grant, controller) = *stacked(&g).last().unwrap();
         assert_eq!(controller, P0);
         let cost = if grant == guardian { 2 } else { 4 };
-        g.respond(
-            d.player,
-            d.id,
+        g.reply(
+            &d,
             d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
-        )
-        .unwrap();
+        );
         let pay: Vec<u32> = lands.drain(..cost).collect();
         Driver::pay(&mut g, &pay);
         paid.push(grant);
@@ -592,11 +559,11 @@ fn granted_keywords_carry_their_cost_or_number() {
     both.sort();
     assert_eq!(paid, both);
     settle(&mut g);
-    assert_eq!(zone(&g, 2), Zone::Graveyard { owner: P0 });
-    checked(&g);
+    assert_eq!(g.card_zone(2).unwrap(), Zone::Graveyard { owner: P0 });
+    g.checked_recoverable();
 
     let mut g = game(&[("Cyberman Patrol", 0, false), ("Grizzly Bears", 1, false)]);
-    let (patrol, bears) = (Driver::object(&g, 0), Driver::object(&g, 1));
+    let (patrol, bears) = (g.obj(0), g.obj(1));
     drive(
         &mut g,
         |g, d| settled(g, d) && g.state.rules.players[1].life == Quantity::from(37),
@@ -606,5 +573,5 @@ fn granted_keywords_carry_their_cost_or_number() {
             _ => None,
         },
     );
-    checked(&g);
+    g.checked_recoverable();
 }

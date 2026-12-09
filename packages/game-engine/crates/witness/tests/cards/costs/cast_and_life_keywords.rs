@@ -30,10 +30,6 @@ fn fixture(rows: &[&str]) -> Board {
     Board::from_catalog(fixture_catalog(rows), "r4-cost-witness")
 }
 
-fn game(board: Board) -> Game {
-    board.libraries("Island", 3).game(TraceMode::Detailed)
-}
-
 fn cast_to(game: &mut Game, card: u32, seat: u8) {
     Driver::cast(game, CardId(card));
     target_player(game, seat);
@@ -55,29 +51,25 @@ fn pass_until(game: &mut Game, reason: Reason<Rules>) -> Decision<Rules> {
     d
 }
 
-fn life(game: &Game, player: u8) -> Quantity {
-    game.life(player)
-}
-
 #[test]
 fn extort_offers_either_color_and_counts_each_actual_loss() {
     for (raw, name, basic, color) in [
         (TITHE, "Tithe Drinker", "Plains", mtg_contracts::Color::W),
         (SYNDIC, "Syndic of Tithes", "Swamp", mtg_contracts::Color::B),
     ] {
-        let mut game = game(
-            fixture(&[raw, BOLT])
-                .permanent_or_hand(name, 0, 0, false)
-                .permanent_or_hand("Lightning Bolt", 0, 0, true)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand(basic, 0, 0, false),
-        );
+        let mut game = fixture(&[raw, BOLT])
+            .battlefield(0, name)
+            .hand(0, "Lightning Bolt")
+            .battlefield(0, "Mountain")
+            .battlefield(0, basic)
+            .libraries("Island", 3)
+            .game(TraceMode::Detailed);
         cast_to(&mut game, 1, 2);
         Driver::pay(&mut game, &[2]);
         let d = pass_until(&mut game, Reason::OptionalEffect);
         assert_eq!(d.player, PlayerId(0));
-        assert!(observation(&game, 1).decision.is_none());
-        checked(&game);
+        assert!(game.observe_seat(1).decision.is_none());
+        assert_restorable(&game);
         assert_recoverable((&game).into());
         let off_color = HybridPayment::Mana(mtg_contracts::Color::U);
         assert!(
@@ -94,13 +86,13 @@ fn extort_offers_either_color_and_counts_each_actual_loss() {
             })
             .unwrap();
         assert!(game.respond(PlayerId(1), d.id, answer.clone()).is_err());
-        game.respond(d.player, d.id, answer).unwrap();
+        game.reply(&d, answer);
         Driver::pay(&mut game, &[3]);
-        settle(&mut game);
-        assert_eq!(life(&game, 0), 43.into());
-        assert_eq!(life(&game, 1), 39.into());
-        assert_eq!(life(&game, 2), 36.into());
-        assert_eq!(life(&game, 3), 39.into());
+        game.settle_and_recover();
+        assert_eq!(game.life(0), 43.into());
+        assert_eq!(game.life(1), 39.into());
+        assert_eq!(game.life(2), 36.into());
+        assert_eq!(game.life(3), 39.into());
     }
 }
 
@@ -109,30 +101,25 @@ fn extort_offers_either_color_and_counts_each_actual_loss() {
 /// Stage, CR 118.9).
 #[test]
 fn spectacle_requires_an_opponent_to_have_lost_life() {
-    let mut game = game(
-        fixture(&[SKEWER, JUGGLER, BOLT, LIGHT_UP_THE_STAGE])
-            .permanent_or_hand("Skewer the Critics", 0, 0, true)
-            .permanent_or_hand("Blade Juggler", 0, 0, true)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Light Up the Stage", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .library_card("Skewer the Critics", 0),
-    );
-    Driver::cast(&mut game, CardId(7));
-    Driver::pay(&mut game, &[8, 9, 10]);
-    settle(&mut game);
-    assert_eq!(game.zone(Driver::object(&game, 11)), Some(Zone::Exile));
+    let mut game = fixture(&[SKEWER, JUGGLER, BOLT, LIGHT_UP_THE_STAGE])
+        .hand(0, "Skewer the Critics")
+        .hand(0, "Blade Juggler")
+        .hand(0, "Lightning Bolt")
+        .hand(0, "Lightning Bolt")
+        .battlefield_n(0, "Mountain", 3)
+        .hand(0, "Light Up the Stage")
+        .battlefield_n(0, "Mountain", 3)
+        .library_card("Skewer the Critics", 0)
+        .libraries("Island", 3)
+        .game(TraceMode::Detailed);
+    game.play_spell(7).pay(&[8, 9, 10]).to_priority();
+    game.settle_and_recover();
+    assert_eq!(game.card_zone(11), Some(Zone::Exile));
     cast_to(&mut game, 2, 0);
     Driver::pay(&mut game, &[4]);
-    settle(&mut game);
+    game.settle_and_recover();
     let quote = |game: &Game, zone: Zone| {
-        let o = observation(game, 0);
+        let o = game.observe_seat(0);
         let card = o
             .view
             .objects
@@ -147,43 +134,41 @@ fn spectacle_requires_an_opponent_to_have_lost_life() {
     assert!(quote(&game, Zone::Exile).is_none());
     cast_to(&mut game, 3, 1);
     Driver::pay(&mut game, &[5]);
-    settle(&mut game);
+    game.settle_and_recover();
     assert_eq!(quote(&game, hand).unwrap().0, "spectacle");
     assert_eq!(quote(&game, Zone::Exile).unwrap().0, "spectacle");
     Driver::cast(&mut game, CardId(0));
-    let d = expect(&mut game, 0, Reason::AdditionalCosts);
+    let d = game.expect_decision(0, Reason::AdditionalCosts);
     let candidate = d
         .candidates
         .iter()
         .find(|c| matches!(c, Candidate::AdditionalCost { id, .. } if id == "spectacle"))
         .unwrap();
     let choice = d.pick_one(candidate).unwrap();
-    game.respond(d.player, d.id, choice).unwrap();
+    game.reply(&d, choice);
     target_player(&mut game, 1);
     Driver::pay(&mut game, &[6]);
-    settle(&mut game);
-    assert_eq!(life(&game, 0), 37.into());
-    assert_eq!(life(&game, 1), 34.into());
+    game.settle_and_recover();
+    assert_eq!(game.life(0), 37.into());
+    assert_eq!(game.life(1), 34.into());
     assert_recoverable((&game).into());
 }
 
 #[test]
 fn storm_copies_the_spell_even_if_the_original_is_countered() {
-    let mut game = game(
-        fixture(&[CHATTER, WEATHER, BOLT, COUNTER])
-            .permanent_or_hand("Lightning Bolt", 1, 1, true)
-            .permanent_or_hand("Chatterstorm", 0, 0, true)
-            .permanent_or_hand("Counterspell", 1, 1, true)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Island", 1, 1, false)
-            .permanent_or_hand("Island", 1, 1, false),
-    );
+    let mut game = fixture(&[CHATTER, WEATHER, BOLT, COUNTER])
+        .hand(1, "Lightning Bolt")
+        .hand(0, "Chatterstorm")
+        .hand(1, "Counterspell")
+        .battlefield(1, "Mountain")
+        .battlefield_n(0, "Forest", 2)
+        .battlefield_n(1, "Island", 2)
+        .libraries("Island", 3)
+        .game(TraceMode::Detailed);
     Driver::pass(&mut game);
     cast_to(&mut game, 0, 0);
     Driver::pay(&mut game, &[3]);
-    settle(&mut game);
+    game.settle_and_recover();
     Driver::cast(&mut game, CardId(1));
     Driver::pay(&mut game, &[4, 5]);
     Driver::pass(&mut game);
@@ -199,7 +184,7 @@ fn storm_copies_the_spell_even_if_the_original_is_countered() {
     let reason = Driver::request(&mut game, 1).reason;
     pick(&mut game, 1, reason, &[Candidate::Stack { stack: id }]);
     Driver::pay(&mut game, &[6, 7]);
-    settle(&mut game);
+    game.settle_and_recover();
     assert_eq!(
         game.state
             .rules
@@ -217,31 +202,24 @@ fn storm_copies_the_spell_even_if_the_original_is_countered() {
 #[test]
 fn disturb_back_enters_transformed_and_replaces_its_battlefield_move() {
     let graveyard = Zone::Graveyard { owner: PlayerId(0) };
-    let mut game = game(
-        fixture(&[BEGGAR, MURDER])
-            .card("Beloved Beggar", 0, 0, graveyard)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Plains", 0, 0, false)
-            .permanent_or_hand("Murder", 1, 1, true)
-            .permanent_or_hand("Swamp", 1, 1, false)
-            .permanent_or_hand("Swamp", 1, 1, false)
-            .permanent_or_hand("Swamp", 1, 1, false),
-    );
+    let mut game = fixture(&[BEGGAR, MURDER])
+        .card("Beloved Beggar", 0, 0, graveyard)
+        .battlefield_n(0, "Plains", 6)
+        .hand(1, "Murder")
+        .battlefield_n(1, "Swamp", 3)
+        .libraries("Island", 3)
+        .game(TraceMode::Detailed);
     let card = game.state.rules.objects[&CardId(0)].id;
     Driver::action(&mut game, Action::CastBackFace { card });
     Driver::pay(&mut game, &[1, 2, 3, 4, 5, 6]);
-    settle(&mut game);
+    game.settle_and_recover();
     let permanent = &game.state.rules.objects[&CardId(0)];
     assert_eq!(
         (permanent.zone, permanent.id.face),
         (Zone::Battlefield, CardFace::Back)
     );
     let permanent = permanent.id;
-    checked(&game);
+    assert_restorable(&game);
     Driver::pass(&mut game);
     Driver::cast(&mut game, CardId(7));
     let reason = Driver::request(&mut game, 1).reason;
@@ -252,13 +230,13 @@ fn disturb_back_enters_transformed_and_replaces_its_battlefield_move() {
         &[Candidate::Object { object: permanent }],
     );
     Driver::pay(&mut game, &[8, 9, 10]);
-    settle(&mut game);
+    game.settle_and_recover();
     let exiled = &game.state.rules.objects[&CardId(0)];
     assert_eq!(
         (exiled.zone, exiled.id.face),
         (Zone::Exile, CardFace::Front)
     );
-    checked(&game);
+    assert_restorable(&game);
     assert_recoverable((&game).into());
 }
 
@@ -269,35 +247,31 @@ fn disturb_aura_announces_its_host_and_exiles_when_the_host_leaves() {
         (INFANTRY, "Drogskol Infantry", "Plains", 4),
     ] {
         let graveyard = Zone::Graveyard { owner: PlayerId(0) };
-        let mut board = fixture(&[raw, MURDER])
+        let board = fixture(&[raw, MURDER])
             .card(name, 0, 0, graveyard)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Murder", 1, 1, true)
-            .permanent_or_hand("Swamp", 1, 1, false)
-            .permanent_or_hand("Swamp", 1, 1, false)
-            .permanent_or_hand("Swamp", 1, 1, false);
-        for _ in 0..count {
-            board = board.permanent_or_hand(land, 0, 0, false);
-        }
-        let mut game = game(board);
-        let card = Driver::object(&game, 0);
-        let host = Driver::object(&game, 1);
+            .battlefield(1, "Grizzly Bears")
+            .hand(1, "Murder")
+            .battlefield_n(1, "Swamp", 3)
+            .battlefield_n(0, land, count as usize);
+        let mut game = board.libraries("Island", 3).game(TraceMode::Detailed);
+        let card = game.obj(0);
+        let host = game.obj(1);
         Driver::action(&mut game, Action::CastBackFace { card });
         let reason = Driver::request(&mut game, 1).reason;
         pick(&mut game, 0, reason, &[Candidate::Object { object: host }]);
         Driver::pay(&mut game, &(6..6 + count).collect::<Vec<_>>());
-        settle(&mut game);
+        game.settle_and_recover();
         let aura = &game.state.rules.objects[&CardId(0)];
         assert_eq!(aura.zone, Zone::Battlefield);
         assert_eq!(aura.id.face, CardFace::Back);
         assert_eq!(aura.attached_to, Some(AttachmentHost::Object(host)));
-        checked(&game);
+        assert_restorable(&game);
         Driver::pass(&mut game);
         Driver::cast(&mut game, CardId(2));
         let reason = Driver::request(&mut game, 1).reason;
         pick(&mut game, 1, reason, &[Candidate::Object { object: host }]);
         Driver::pay(&mut game, &[3, 4, 5]);
-        settle(&mut game);
+        game.settle_and_recover();
         let exiled = &game.state.rules.objects[&CardId(0)];
         assert_eq!(
             (exiled.zone, exiled.id.face),
@@ -309,26 +283,23 @@ fn disturb_aura_announces_its_host_and_exiles_when_the_host_leaves() {
 
 #[test]
 fn storm_allows_new_targets_and_does_not_count_its_copies_again() {
-    let mut game = game(
-        fixture(&[GRAPE, WEATHER, BOLT])
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Grapeshot", 0, 0, true)
-            .permanent_or_hand("Weather the Storm", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 2, 2, false),
-    );
+    let mut game = fixture(&[GRAPE, WEATHER, BOLT])
+        .hand(0, "Lightning Bolt")
+        .hand(0, "Grapeshot")
+        .hand(0, "Weather the Storm")
+        .battlefield_n(0, "Mountain", 3)
+        .battlefield_n(0, "Forest", 2)
+        .hand(0, "Lightning Bolt")
+        .battlefield(0, "Mountain")
+        .battlefield(2, "Grizzly Bears")
+        .libraries("Island", 3)
+        .game(TraceMode::Detailed);
     cast_to(&mut game, 0, 1);
     Driver::pay(&mut game, &[3]);
-    settle(&mut game);
+    game.settle_and_recover();
     cast_to(&mut game, 8, 2);
     Driver::pay(&mut game, &[9]);
-    settle(&mut game);
+    game.settle_and_recover();
     cast_to(&mut game, 1, 1);
     Driver::pay(&mut game, &[4, 5]);
     let d = pass_until(&mut game, Reason::ResolveEntityChoice);
@@ -338,30 +309,29 @@ fn storm_allows_new_targets_and_does_not_count_its_copies_again() {
         })
         .is_none()
     );
-    checked(&game);
+    assert_restorable(&game);
     assert_recoverable((&game).into());
-    let bear = Driver::object(&game, 10);
+    let bear = game.obj(10);
     let answer = d.pick_one(&Candidate::Object { object: bear }).unwrap();
-    game.respond(d.player, d.id, answer).unwrap();
+    game.reply(&d, answer);
     let d = Driver::request(&mut game, 1);
     assert_eq!(d.reason, Reason::ResolveEntityChoice);
-    checked(&game);
+    assert_restorable(&game);
     assert_recoverable((&game).into());
     let answer = d
         .pick_one(&Candidate::Player {
             player: PlayerId(2),
         })
         .unwrap();
-    game.respond(d.player, d.id, answer).unwrap();
-    settle(&mut game);
-    assert_eq!(life(&game, 1), 36.into());
-    assert_eq!(life(&game, 2), 36.into());
+    game.reply(&d, answer);
+    game.settle_and_recover();
+    assert_eq!(game.life(1), 36.into());
+    assert_eq!(game.life(2), 36.into());
     assert_eq!(game.state.rules.objects[&bear.card].marked_damage, 1.into());
 
-    Driver::cast(&mut game, CardId(2));
-    Driver::pay(&mut game, &[6, 7]);
-    settle(&mut game);
-    assert_eq!(life(&game, 0), 52.into());
+    game.play_spell(2).pay(&[6, 7]).to_priority();
+    game.settle_and_recover();
+    assert_eq!(game.life(0), 52.into());
 }
 
 const DUALCASTER: &str = record!("8eb7c0a5-6190-40de-b473-2d1daa3bbe28");
@@ -370,12 +340,11 @@ const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 
 #[test]
 fn chain_of_smog_lets_its_target_copy_the_current_invocation() {
-    let mut game = game(
-        fixture(&[CHAIN])
-            .permanent_or_hand("Chain of Smog", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false),
-    );
+    let mut game = fixture(&[CHAIN])
+        .hand(0, "Chain of Smog")
+        .battlefield_n(0, "Swamp", 2)
+        .libraries("Island", 3)
+        .game(TraceMode::Detailed);
     cast_to(&mut game, 0, 1);
     Driver::pay(&mut game, &[1, 2]);
     let original = game.state.rules.stack.last().unwrap().id;
@@ -383,13 +352,13 @@ fn chain_of_smog_lets_its_target_copy_the_current_invocation() {
     for (copier, replacement) in [(1, 0), (0, 1)] {
         let decision = pass_until(&mut game, Reason::OptionalEffect);
         assert_eq!(decision.player, PlayerId(copier));
-        checked(&game);
+        assert_restorable(&game);
         answer_candidate(&mut game, &decision, Candidate::Flag { flag: Flag::Accept });
 
         let decision = Driver::request(&mut game, 1);
         assert_eq!(decision.reason, Reason::ResolveEntityChoice);
         assert_eq!(decision.player, PlayerId(copier));
-        checked(&game);
+        assert_restorable(&game);
         assert_recoverable((&game).into());
         answer_candidate(
             &mut game,
@@ -406,7 +375,7 @@ fn chain_of_smog_lets_its_target_copy_the_current_invocation() {
         assert_eq!(copy.controller, PlayerId(copier));
         assert_eq!(copy.player_targets, [PlayerId(replacement)]);
         assert_eq!(game.state.rules.stack.len(), 1);
-        checked(&game);
+        assert_restorable(&game);
     }
 
     let decision = pass_until(&mut game, Reason::OptionalEffect);
@@ -418,24 +387,20 @@ fn chain_of_smog_lets_its_target_copy_the_current_invocation() {
             flag: Flag::Decline,
         },
     );
-    settle(&mut game);
+    game.settle_and_recover();
 }
 
 #[test]
 fn dualcaster_copies_a_live_target_but_cannot_copy_one_that_left() {
     for countered in [false, true] {
-        let mut game = game(
-            fixture(&[DUALCASTER, BOLT, COUNTER])
-                .permanent_or_hand("Lightning Bolt", 0, 0, true)
-                .permanent_or_hand("Dualcaster Mage", 0, 0, true)
-                .permanent_or_hand("Counterspell", 0, 0, true)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false),
-        );
+        let mut game = fixture(&[DUALCASTER, BOLT, COUNTER])
+            .hand(0, "Lightning Bolt")
+            .hand(0, "Dualcaster Mage")
+            .hand(0, "Counterspell")
+            .battlefield_n(0, "Mountain", 4)
+            .battlefield_n(0, "Island", 2)
+            .libraries("Island", 3)
+            .game(TraceMode::Detailed);
         cast_to(&mut game, 0, 1);
         Driver::pay(&mut game, &[3]);
         let original = game.state.rules.stack.last().unwrap().id;
@@ -462,19 +427,17 @@ fn dualcaster_copies_a_live_target_but_cannot_copy_one_that_left() {
             Driver::pay(&mut game, &[7, 8]);
         } else {
             let decision = pass_until(&mut game, Reason::ResolveEntityChoice);
-            checked(&game);
+            assert_restorable(&game);
             assert_recoverable((&game).into());
-            game.respond(
-                decision.player,
-                decision.id,
+            game.reply(
+                &decision,
                 Answer::Pick {
                     picks: vec![vec![]],
                 },
-            )
-            .unwrap();
+            );
         }
-        settle(&mut game);
-        assert_eq!(life(&game, 1), if countered { 40 } else { 34 }.into());
+        game.settle_and_recover();
+        assert_eq!(game.life(1), if countered { 40 } else { 34 }.into());
     }
 }
 
@@ -507,14 +470,10 @@ fn copy_permanent_spell_board_with(name: &str, raws: &[&str], zone: Zone) -> Boa
     let mut board = board_with_catalog(&[], catalog)
         .step(TurnStep::PrecombatMain)
         .card(name, 0, 0, zone)
-        .permanent_or_hand("Synthetic Permanent Spell Copier", 0, 0, true)
-        .permanent_or_hand("Counterspell", 0, 0, true);
-    for _ in 0..6 {
-        board = board.permanent_or_hand("Plains", 0, 0, false);
-    }
-    for _ in 0..4 {
-        board = board.permanent_or_hand("Island", 0, 0, false);
-    }
+        .hand(0, "Synthetic Permanent Spell Copier")
+        .hand(0, "Counterspell");
+    board = board.battlefield_n(0, "Plains", 6);
+    board = board.battlefield_n(0, "Island", 4);
     board
 }
 
@@ -524,16 +483,16 @@ fn a_double_faced_permanent_spell_copy_keeps_both_faces_and_its_back_up() {
     // enters with the same face up as the spell it copies.
     // Wake the Reflections ({W} sorcery, "Populate.") is card 13, paid by
     // the Plains that is card 14.
-    let mut game = game(
-        copy_permanent_spell_board_with(
-            "Beloved Beggar",
-            &[BEGGAR, WAKE_THE_REFLECTIONS],
-            Zone::Graveyard { owner: PlayerId(0) },
-        )
-        .permanent_or_hand("Wake the Reflections", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false),
-    );
-    let card = Driver::object(&game, 0);
+    let mut game = copy_permanent_spell_board_with(
+        "Beloved Beggar",
+        &[BEGGAR, WAKE_THE_REFLECTIONS],
+        Zone::Graveyard { owner: PlayerId(0) },
+    )
+    .hand(0, "Wake the Reflections")
+    .battlefield(0, "Plains")
+    .libraries("Island", 3)
+    .game(TraceMode::Detailed);
+    let card = game.obj(0);
     Driver::action(&mut game, Action::CastBackFace { card });
     Driver::pay(&mut game, &[3, 4, 5, 6, 7, 8]);
     let original = game.state.rules.stack.last().unwrap().id;
@@ -545,7 +504,7 @@ fn a_double_faced_permanent_spell_copy_keeps_both_faces_and_its_back_up() {
         token.definition.face(CardFace::Back).unwrap().name,
         "Generous Soul",
     );
-    checked(&game);
+    assert_restorable(&game);
     assert_recoverable((&game).into());
     let mut countered = game.fork();
     let copy_id = countered.state.rules.stack.last().unwrap().id;
@@ -574,9 +533,9 @@ fn a_double_faced_permanent_spell_copy_keeps_both_faces_and_its_back_up() {
         [InstructionOutcome::Countered { target, movement: Some(movement) }]
             if *target == copy_id && movement.previous == copy
     ));
-    checked(&countered);
+    assert_restorable(&countered);
     assert_recoverable((&countered).into());
-    settle(&mut countered);
+    countered.settle_and_recover();
     assert_ne!(
         countered
             .state
@@ -586,7 +545,7 @@ fn a_double_faced_permanent_spell_copy_keeps_both_faces_and_its_back_up() {
             .map(|object| object.zone),
         Some(Zone::Battlefield),
     );
-    settle(&mut game);
+    game.settle_and_recover();
     let permanent = &game.state.rules.objects[&copy.card];
     assert_eq!(
         (permanent.zone, permanent.face()),
@@ -604,7 +563,7 @@ fn a_double_faced_permanent_spell_copy_keeps_both_faces_and_its_back_up() {
     let decision = Driver::request(&mut game, 1);
     assert_eq!(decision.reason, Reason::ResolveObjectChoice, "{decision:?}");
     answer_candidate(&mut game, &decision, Candidate::Object { object: original });
-    settle(&mut game);
+    game.settle_and_recover();
     let populated = game
         .state
         .rules
@@ -626,6 +585,6 @@ fn a_double_faced_permanent_spell_copy_keeps_both_faces_and_its_back_up() {
         game.copiable_definition(populated).unwrap().name,
         "Generous Soul"
     );
-    checked(&game);
+    assert_restorable(&game);
     assert_recoverable((&game).into());
 }
