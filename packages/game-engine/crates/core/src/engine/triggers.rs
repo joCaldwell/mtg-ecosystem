@@ -1978,9 +1978,7 @@ impl EffectiveTriggerAbility {
     pub(in crate::engine) fn granted(self) -> Option<ability_layers::GrantKey> {
         match self {
             Self::Granted { grant, .. } => Some(grant),
-            Self::Intrinsic { .. }
-            | Self::Followup { .. }
-            | Self::Rule { .. } => None,
+            Self::Intrinsic { .. } | Self::Followup { .. } | Self::Rule { .. } => None,
         }
     }
 

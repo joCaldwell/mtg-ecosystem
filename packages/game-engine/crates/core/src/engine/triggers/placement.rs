@@ -301,8 +301,7 @@ fn enqueue_trigger(
         // resolution row: its "when that mana is spent" rider is the one
         // delayed trigger carried as a printed ability (CR 106.6a). The
         // player who controlled the mana ability controls it (CR 603.7e).
-        EffectiveTriggerAbility::Intrinsic { .. }
-        | EffectiveTriggerAbility::Granted { .. } => {
+        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
             !matches!(occurrence, TriggerOccurrenceId::ManaSpent(_))
         }
         // A game rule's trigger has no source object.

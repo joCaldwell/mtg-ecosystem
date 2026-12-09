@@ -3,8 +3,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::super::*;
 use mtg_contracts::kir::{
-    ActivationProhibition, InstallableRule, PlayerRestriction, Ref, SpellRule, SpellRuleGift, Until,
-    Verb,
+    ActivationProhibition, InstallableRule, PlayerRestriction, Ref, SpellRule, SpellRuleGift,
+    Until, Verb,
 };
 
 impl RulesTxn {

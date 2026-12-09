@@ -2647,13 +2647,15 @@ impl Definition {
     /// CR 702.85a: the cast keywords this face's statics give spells, in
     /// static order (`StaticRule::SpellAbility`).
     fn spell_granted(&self) -> impl Iterator<Item = &TriggeredAbility> {
-        self.static_abilities.iter().filter_map(|s| match &s.effect {
-            kir::StaticEffect::Rule {
-                rule: kir::StaticRule::SpellAbility(grant),
-                ..
-            } => Some(&grant.ability),
-            _ => None,
-        })
+        self.static_abilities
+            .iter()
+            .filter_map(|s| match &s.effect {
+                kir::StaticEffect::Rule {
+                    rule: kir::StaticRule::SpellAbility(grant),
+                    ..
+                } => Some(&grant.ability),
+                _ => None,
+            })
     }
 
     pub fn requirements(&self) -> BTreeSet<Capability> {

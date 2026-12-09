@@ -200,8 +200,9 @@ fn validate_trigger_source(
     handles: &[publish::StoredObjectHandle],
 ) -> Result<(), String> {
     let intrinsic = match ability {
-        EffectiveTriggerAbility::Intrinsic { .. }
-        | EffectiveTriggerAbility::Granted { .. } => Some(txn.effective_trigger(key, ability)?),
+        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
+            Some(txn.effective_trigger(key, ability)?)
+        }
         EffectiveTriggerAbility::Followup { .. } => None,
         EffectiveTriggerAbility::Rule { .. } => {
             return Err("object source on a rule trigger".into());
