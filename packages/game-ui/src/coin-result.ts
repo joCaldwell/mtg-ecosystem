@@ -10,7 +10,7 @@ export function coinSummary(coins: readonly CoinResult[]) {
   const heads = coins.filter((coin) => coin.heads).length;
   const tails = coins.length - heads;
   const face = coins.length === 1 ? heads ? 'Heads' : 'Tails'
-    : `${heads} ${heads === 1 ? 'head' : 'heads'}, ${tails} ${tails === 1 ? 'tail' : 'tails'}`;
+    : `${heads} ${heads === 1 ? 'head' : 'heads'} · ${tails} ${tails === 1 ? 'tail' : 'tails'}`;
   const calls = [...new Set(coins.flatMap((coin) => coin.call ? [coin.call] : []))];
   const call = calls.length === 1 && coins.every((coin) => coin.call === calls[0]) ? `called ${calls[0]}` : '';
   const won = coins.filter((coin) => coin.won === true).length;
@@ -19,5 +19,5 @@ export function coinSummary(coins: readonly CoinResult[]) {
     ...(won ? [{ won: true, text: coins.length === 1 ? 'Won' : `${won} won` }] : []),
     ...(lost ? [{ won: false, text: coins.length === 1 ? 'Lost' : `${lost} lost` }] : []),
   ];
-  return { face, call, tags, text: [face, call, ...tags.map((tag) => tag.text)].filter(Boolean).join(', ') };
+  return { face, call, tags, text: [face, call, ...tags.map((tag) => tag.text)].filter(Boolean).join(' · ') };
 }

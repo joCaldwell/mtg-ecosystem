@@ -83,13 +83,13 @@ export function answerText(answer: Answer): string {
 export function costText(cost: ManaCost): string {
   return `${cost.generic !== '0' || !cost.colored.length ? `{${cost.generic}}` : ''}${cost.colored.map((color) => `{${color}}`).join('')}`;
 }
-/** "3 G, 1 U"; restricted mana says so. */
+/** "3 G · 1 U"; restricted mana says so. */
 export function poolText(pool: ManaPool): string {
   const parts = [
     ...Object.entries(pool.unrestricted).filter(([, amount]) => amount && amount !== '0').map(([color, amount]) => `${amount} ${color}`),
     ...(pool.restricted ?? []).map((unit) => `${unit.amount} ${unit.color} (restricted)`),
   ];
-  return parts.length ? parts.join(', ') : 'empty';
+  return parts.length ? parts.join(' · ') : 'empty';
 }
 
 /** The outcome of one advice read, for the decision it was made for:

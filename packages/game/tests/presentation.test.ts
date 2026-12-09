@@ -116,7 +116,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.equal(stackSpell.id, 's1'); assert.equal(stackSpell.face.name, 'Back Name');
   assert.ok(stackSpell.facts!.includes('Targets: Back Name, a target that is gone, Seat 3'));
   assert.ok(stackSpell.facts!.includes('X = 9007199254740993'));
-  assert.ok(stackSpell.facts!.includes('Chosen modes: Mode 1, Mode 1, Mode 3'));
+  assert.ok(stackSpell.facts!.includes('Chosen modes: Mode 1 · Mode 1 · Mode 3'));
   assert.ok(stackSpell.facts!.includes('Cast for its flashback cost'));
   assert.ok(stackSpell.facts!.includes("Can't be countered"));
   assert.ok(stackSpell.facts!.includes('All creature types'));
