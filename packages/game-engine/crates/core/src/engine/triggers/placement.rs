@@ -333,10 +333,8 @@ fn enqueue_trigger(
         .transpose()?
         .unwrap_or_default();
     let grantor = match (ability.granted(), grantor) {
-        (Some(ability_layers::GrantKey::Effect { effect, .. }), _) => {
-            Some(Box::new(actions::GrantorFacts::Effect {
-                handles: txn.capture_effect_handles(effect)?,
-            }))
+        (Some(grant @ ability_layers::GrantKey::Effect { .. }), _) => {
+            Some(Box::new(ability_layers::capture_grant(txn, grant)?))
         }
         (_, Some(facts)) => Some(Box::new(actions::GrantorFacts::Object {
             handles: txn.capture_trigger_source_handles(facts.object)?,
