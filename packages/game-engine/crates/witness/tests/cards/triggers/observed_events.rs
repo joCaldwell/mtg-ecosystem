@@ -165,9 +165,13 @@ fn observed_events_warstorm_forgeries_draws_becoming_target_warhound_and_surrak(
             ),
         );
         let surrak = g.obj(0);
-        exec(&mut g, "to BeginCombat");
         if ok {
-            exec(&mut g, "t 1; restore; play 2 t=5 pay=3 check");
+            exec(
+                &mut g,
+                "to_choice; chk step=BeginCombat; t 1; restore; play 2 t=5 pay=3 check",
+            );
+        } else {
+            exec(&mut g, "to BeginCombat");
         }
         assert_eq!(
             intervening(&g, surrak),

@@ -138,7 +138,12 @@ fn competing_move_replacements_order_and_forged_offer_rejection() {
         z.characteristics.legendary = true;
         z.capabilities = z.requirements();
         let mut g = Board::from_catalog(catalog, "cap21-move")
-            .graveyard(0, "Dregscape Zombie")
+            .card(
+                "Dregscape Zombie",
+                0,
+                0,
+                Zone::Graveyard { owner: PlayerId(0) },
+            )
             .battlefield(0, "Swamp")
             .hand(0, "Unsummon")
             .battlefield(0, "Island")

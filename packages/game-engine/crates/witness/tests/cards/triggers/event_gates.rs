@@ -150,11 +150,7 @@ fn event_gates_match_once_contrast_intervening_if_and_monarch_changes() {
             check(&g, "monarch=0");
         }
         let before = g.hand_cards(0).len();
-        exec(&mut g, "atk 0->1,1->2; blk -; blk -; to CombatDamage");
-        if monarch {
-            exec(&mut g, "order 0,1");
-        }
-        exec(&mut g, "req");
+        exec(&mut g, "atk 0->1,1->2; blk -; blk -; to CombatDamage; req");
         assert_eq!(intervening(&g, heroes_id), [(true, monarch); 2]);
         check(&g, &format!("stack={}", 2 * usize::from(monarch)));
         if monarch {

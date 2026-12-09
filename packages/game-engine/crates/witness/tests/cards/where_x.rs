@@ -87,7 +87,7 @@ fn where_x_binds_amass_lki_power_and_history_amounts() {
     check(&g, "hand 0=3; life 0=18; tok 0:Phyrexian Germ Token=1");
     let germ = g.tokens(0, Some("Phyrexian Germ Token"))[0];
     assert_eq!(g.characteristics(germ).unwrap().power, Some(1.into()));
-    exec(&mut g, "to BeginCombat; choice; t 4; settle");
+    exec(&mut g, "to_choice; chk step=BeginCombat; t 4; settle");
     check(&g, "pt 4=3/3");
     exec(&mut g, "to Main2; play 2 pay=12,13,14,15 check");
     check(&g, "life 0=20; zone 16=G1; tok 0:Phyrexian Germ Token=0");

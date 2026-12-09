@@ -150,17 +150,13 @@ fn verb_operands_controllers_grants_draws_stats_and_damage() {
             &format!("zone 1={zone}; zone 2=B; zone 3=B"),
         );
     }
-    let mtg_compiler::CompileResult::Lowered { definition: jace } =
-        mtg_witness::compile_pinned(super::planeswalker::JACE)
-    else {
-        panic!()
-    };
+    let jace = mtg_witness::lower(super::planeswalker::JACE);
     for (name, raw, loy) in [
         ("Tectonic Hazard", TECTONIC_HAZARD, 3),
         ("End the Festivities", END_THE_FESTIVITIES, 2),
     ] {
         let mut g = Board::from_catalog(
-            mtg_witness::catalog_defs([(*jace).clone(), mtg_witness::lower(raw)]),
+            mtg_witness::catalog_defs([jace.clone(), mtg_witness::lower(raw)]),
             "member-rel",
         )
         .hand(0, name)
