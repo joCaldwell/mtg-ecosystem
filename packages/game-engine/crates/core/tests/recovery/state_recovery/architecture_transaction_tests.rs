@@ -1,112 +1,81 @@
 use super::*;
 
-fn inputs() -> Vec<AcceptedInput> {
-    let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../../tests/fixtures/payment-inputs.json"
-    ))
-    .unwrap();
-    serde_json::from_value(fixture["accepted_inputs"].clone()).unwrap()
-}
-
-fn assert_equal_games(actual: &Game, reference: &Game) {
-    assert_eq!(actual.state, reference.state);
-    assert_eq!(actual.trace, reference.trace);
-    assert_eq!(
-        actual.state_digest().unwrap(),
-        reference.state_digest().unwrap()
-    );
-    assert_eq!(actual.snapshot().unwrap(), reference.snapshot().unwrap());
-    // Transaction ownership never escapes to a published game or branch.
-    assert!(!actual.in_rule_step);
-    assert!(!actual.fork().in_rule_step);
+fn eq_games(a: &Game, r: &Game) {
+    assert_eq!((&a.state, &a.trace), (&r.state, &r.trace));
+    assert_eq!(a.state_digest().unwrap(), r.state_digest().unwrap());
+    assert_eq!(a.snapshot().unwrap(), r.snapshot().unwrap());
+    assert!(!a.in_rule_step && !a.fork().in_rule_step);
 }
 
 #[test]
 fn coalesced_steps_match_nested_reference_at_every_input_and_budget_boundary() {
-    let inputs = inputs();
+    let (inputs, prep) = (payment_inputs(), land_return());
     for mode in [TraceMode::Off, TraceMode::Compact, TraceMode::Detailed] {
-        for units in [1, 2, 7, u64::MAX] {
-            let mut actual = Game::with_trace(
-                FixtureCatalog::Base.admit(ScenarioConfig::land_return()),
-                mode,
+        for u in [1, 2, 7, u64::MAX] {
+            let (mut act, mut r) = (
+                Game::with_trace(prep.clone(), mode),
+                Game::with_trace(prep.clone(), mode),
             );
-            let mut reference = Game::with_trace(
-                FixtureCatalog::Base.admit(ScenarioConfig::land_return()),
-                mode,
-            );
-            let mut index = 0;
-            let mut finished = false;
+            let (mut idx, mut done) = (0, false);
             for _ in 0..1_000 {
-                let outcome = actual.advance(Budget::new(units));
-                let expected =
-                    reference.advance_internal::<false, false>(Budget::new(units), &mut vec![]);
-                assert_eq!(outcome, expected);
-                assert_equal_games(&actual, &reference);
-                match outcome {
-                    Advance::AwaitingDecision(_) if index == inputs.len() => {
-                        finished = true;
+                let out = act.advance(Budget::new(u));
+                assert_eq!(
+                    out,
+                    r.advance_internal::<false, false>(Budget::new(u), &mut vec![])
+                );
+                eq_games(&act, &r);
+                match out {
+                    Advance::AwaitingDecision(_) if idx == inputs.len() => {
+                        done = true;
                         break;
                     }
-                    Advance::AwaitingDecision(request) => {
-                        let input = &inputs[index];
-                        assert_eq!(request.player, input.player);
-                        assert_eq!(request.id, input.decision_id);
-                        for game in [&mut actual, &mut reference] {
-                            game.respond(input.player, input.decision_id, input.answer.clone())
+                    Advance::AwaitingDecision(req) => {
+                        let i = &inputs[idx];
+                        assert_eq!((req.player, req.id), (i.player, i.decision_id));
+                        for g in [&mut act, &mut r] {
+                            g.respond(i.player, i.decision_id, i.answer.clone())
                                 .unwrap();
                         }
-                        index += 1;
-                        assert_equal_games(&actual, &reference);
+                        idx += 1;
+                        eq_games(&act, &r);
                     }
                     Advance::Suspended { .. } => {}
-                    other => panic!("unexpected fixture result: {other:?}"),
+                    o => panic!("unexpected fixture result: {o:?}"),
                 }
             }
-            assert!(finished, "fixture did not reach its final decision");
+            assert!(done);
         }
     }
 }
 
 #[test]
 fn decision_invariant_fault_is_sticky_and_invalidates_receipts_and_work() {
-    let mut game = Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()));
-    game.respond(PlayerId(0), 0, game.next_test_decision().cast(CardId(1)))
+    let mut g = Game::new(land_return());
+    g.respond(PlayerId(0), 0, g.next_test_decision().cast(CardId(1)))
         .unwrap();
-    assert!(matches!(
-        game.advance(Budget::unlimited()),
-        Advance::AwaitingDecision(Decision {
-            reason: Reason::Targets { .. },
-            ..
-        })
-    ));
-    let receipt = game
-        .check_response(
-            PlayerId(0),
-            game.state.rules.revision,
-            game.next_test_decision()
-                .targets(vec![game.object_id(CardId(2)).unwrap()]),
-        )
+    assert!(matches!(g.req().reason, Reason::Targets { .. }));
+    let ans = g.next_test_decision().targets(vec![g.obj(2)]);
+    let rec = g
+        .check_response(PlayerId(0), g.state.rules.revision, ans)
         .unwrap();
-    let QueryResult::Incomplete { work, .. } = game.observe(PlayerId(0), Budget::new(0)) else {
-        panic!("expected pending query work")
+    let QueryResult::Incomplete { work, .. } = g.observe(PlayerId(0), Budget::new(0)) else {
+        panic!("work")
     };
-    // Private malformed-state probe, not an admitted/recoverable fixture.
-    game.state.rules.stack.clear();
-    let reason = game.decision_for(PlayerId(0)).unwrap_err();
-    let trace = game.trace.clone();
-    let mut expected = game.state.clone();
-    assert_eq!(game.advance(Budget::new(0)), Advance::Fault(reason.clone()));
-    expected.rules.frame = Frame::Fault {
+    g.state.rules.stack.clear();
+    let reason = g.decision_for(PlayerId(0)).unwrap_err();
+    let (trace, mut exp) = (g.trace.clone(), g.state.clone());
+    assert_eq!(g.advance(Budget::new(0)), Advance::Fault(reason.clone()));
+    exp.rules.frame = Frame::Fault {
         reason: reason.clone(),
     };
-    assert_eq!(game.state, expected);
-    assert_eq!(game.trace, trace);
-    assert!(game.submit(receipt).is_err());
+    assert_eq!((&g.state, &g.trace), (&exp, &trace));
+    assert!(g.submit(rec).is_err());
+    let rej = g.resume_work(work, Budget::unlimited());
     assert!(matches!(
-        game.resume_work(work, Budget::unlimited()),
+        rej,
         QueryResult::Rejected(QueryRejection::StaleOrForeignWork)
     ));
-    let snapshot = game.snapshot().unwrap();
-    assert_eq!(game.advance(Budget::unlimited()), Advance::Fault(reason));
-    assert_eq!(game.snapshot().unwrap(), snapshot);
+    let snap = g.snapshot().unwrap();
+    assert_eq!(g.advance(Budget::unlimited()), Advance::Fault(reason));
+    assert_eq!(g.snapshot().unwrap(), snap);
 }

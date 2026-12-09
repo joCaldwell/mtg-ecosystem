@@ -1,533 +1,229 @@
-//! CR 118.12: "if you do / don't / can't" reads its decision step's record,
-//! whichever node made the decision.
+//! CR 118.12: decision records survive recovery, depart-to-unable, and reject tampered/illegal reads.
 use super::*;
-use mtg_contracts::ChosenCostAction;
-use mtg_contracts::kir::{
-    Amount, Cond, Context, Node, PlayerExpr, Pred, ResolutionCost, StepDecision, Verb,
-};
+use mtg_contracts::kir::{Context, KirError, Node, StepDecision as SD};
 
-fn you() -> PlayerExpr {
-    PlayerExpr::you(Context::Spell)
-}
-
-fn gain(amount: i64) -> Node {
-    Node::Do(Verb::GainLife {
-        player: you(),
-        amount: Amount::fixed(amount),
-    })
-}
-
-fn decided(step: u32, is: StepDecision) -> Cond {
-    Cond::Decision { step, is }
-}
-
-fn when(condition: Cond, then: Node) -> Node {
-    Node::If {
-        condition,
-        then: Box::new(then),
-        otherwise: None,
-    }
-}
-
-fn branches_in(context: Context, decision: Node) -> Node {
-    let gain = |amount| {
-        Node::Do(Verb::GainLife {
-            player: PlayerExpr::you(context),
-            amount: Amount::fixed(amount),
-        })
-    };
-    Node::Seq(vec![
-        decision,
-        when(decided(0, StepDecision::Accepted), gain(1)),
-        when(
-            Cond::Not {
-                condition: Box::new(decided(0, StepDecision::Accepted)),
-            },
-            gain(10),
-        ),
-        when(decided(0, StepDecision::Unable), gain(100)),
-    ])
-}
-
-fn gained(decision: StepDecision) -> i64 {
-    match decision {
-        StepDecision::Accepted => 1,
-        StepDecision::Declined => 10,
-        StepDecision::Unable => 110,
-    }
-}
-
-/// Unsummon, rewritten to `node`, cast by player 0 with `hand` and
-/// `battlefield` beside it, and passed to resolution.
-fn cast(node: Node, hand: &[&str], battlefield: &[&str]) -> Game {
-    start(prepared(node, hand, battlefield))
-}
-
-fn prepared(node: Node, hand: &[&str], battlefield: &[&str]) -> Prepared {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let spell = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Unsummon")
+fn prep_spell(node: Node, hand: &[&str]) -> Prepared {
+    let cat = edit_def(FixtureCatalog::Witness, "Unsummon", |s| {
+        let p = s.spell.as_mut().unwrap();
+        p.targets.clear();
+        kir_check(
+            &node,
+            Context::Spell,
+            FunctioningZone::Stack,
+            &p.targets,
+            None,
+        )
         .unwrap();
-    spell.source_labels = None;
-    let program = spell.spell.as_mut().unwrap();
-    program.targets.clear();
-    mtg_contracts::kir::check(
-        &node,
-        &mtg_contracts::kir::Env {
-            in_combat: false,
-            granted: false,
-            context: Context::Spell,
-            source_zone: mtg_contracts::FunctioningZone::Stack,
-            targets: &program.targets,
-            event: None,
-            announced_x: false,
-            single_cost_object: false,
-            chosen_counter_removal: false,
-        },
-    )
-    .unwrap();
-    program.instructions = vec![Instruction::Kernel {
-        node,
-        source_block: 0,
-    }];
-    spell.capabilities = spell.requirements();
-    let mut board = Board::from_catalog(catalog, "decision-witness")
+        p.instructions = vec![Instruction::Kernel {
+            node,
+            source_block: 0,
+        }];
+    });
+    let mut b = Board::from_catalog(cat, "dec")
         .hand(0, "Unsummon")
         .battlefield(0, "Island");
-    for name in hand {
-        board = board.hand(0, name);
+    for n in hand {
+        b = b.hand(0, n);
     }
-    for name in battlefield {
-        board = board.battlefield(0, name);
-    }
-    board.libraries("Forest", 4).prepare()
+    b.libraries("Forest", 4).prepare()
 }
-
-fn start(prepared: Prepared) -> Game {
-    let mut game = Game::new(prepared);
-    game.play_spell(0).pay(&[1]).to_priority();
-    for _ in 0..game.live_players().len() {
-        Driver::pass(&mut game);
-    }
-    game
+fn start(p: Prepared) -> Game {
+    let mut g = Game::new(p);
+    g.play_spell(0).pay(&[1]).to_priority();
+    pass_round(&mut g);
+    g
 }
-
-/// Answer every resolution prompt until priority returns: `accept` each
-/// optional question (or pay with the first object offered) and otherwise
-/// pick the first object offered. Returns the number
-/// of optional questions asked.
-fn resolve(game: &mut Game, accept: bool) -> usize {
-    let mut asked = 0;
-    loop {
-        let request = game.req();
-        let answer = match request.reason {
-            Reason::Priority => return asked,
-            Reason::OptionalEffect => {
-                asked += 1;
-                let flag = if accept { Flag::Accept } else { Flag::Decline };
-                // An object payment is accepted by naming what is paid; a
-                // private offer with nothing eligible can only be declined.
-                let offered = request.objects_offered();
-                match request.pick_one(&Candidate::Flag { flag }) {
-                    Ok(answer) => answer,
-                    Err(_) if accept && !offered.is_empty() => request.pick_object(offered[0]),
-                    Err(_) => request
-                        .pick_one(&Candidate::Flag {
-                            flag: Flag::Decline,
-                        })
-                        .unwrap(),
-                }
-            }
-            _ => request.pick_object(request.objects_offered()[0]),
-        };
-        game.reply(&request, answer);
-        game.validate_state().unwrap();
-    }
-}
-
-fn count(game: &Game, zone: Zone) -> usize {
-    game.state
+fn count_zone(g: &Game, z: Zone) -> usize {
+    g.state
         .rules
         .objects
         .values()
-        .filter(|object| object.zone == zone)
+        .filter(|o| o.zone == z)
         .count()
 }
-
-fn life(game: &Game) -> Quantity {
-    game.life(0)
+fn decs(v: &mut serde_json::Value) -> Option<&mut serde_json::Value> {
+    match v {
+        serde_json::Value::Object(m) => {
+            if m.contains_key("decisions") {
+                m.get_mut("decisions")
+            } else {
+                m.values_mut().find_map(decs)
+            }
+        }
+        serde_json::Value::Array(a) => a.iter_mut().find_map(decs),
+        _ => None,
+    }
 }
 
-fn after(before: &Quantity, gained: i64) -> Quantity {
-    plus(before, gained)
-}
-
-/// "You may draw a card. You may gain 1 life. If you drew, discard a card":
-/// the first decision survives a snapshot at the second question, and the
-/// restored reader takes the same branch. A record that names a node that
-/// isn't a decision, or one not yet reached, is rejected at restore.
 #[test]
 fn a_decision_recovers_and_a_tampered_record_is_rejected() {
-    let node = Node::Seq(vec![
-        Node::Optional {
-            chooser: you(),
-            node: Box::new(Node::Do(Verb::Draw {
-                player: you(),
-                amount: Amount::fixed(1),
-            })),
-        },
-        Node::Optional {
-            chooser: you(),
-            node: Box::new(gain(1)),
-        },
-        when(
-            decided(0, StepDecision::Accepted),
-            Node::Do(Verb::Discard {
-                player: you(),
-                amount: Some(Amount::fixed(1)),
-                random: false,
-                what: None,
-            }),
-        ),
-    ]);
-    let mut original = cast(node, &["Sol Ring", "Darksteel Relic"], &[]);
-    let request = Driver::request(&mut original, u64::MAX);
-    assert_eq!(request.reason, Reason::OptionalEffect);
-    let accept = request
-        .pick_one(&Candidate::Flag { flag: Flag::Accept })
-        .unwrap();
-    original
-        .respond(request.player, request.id, accept)
-        .unwrap();
-    assert_eq!(
-        Driver::request(&mut original, u64::MAX).reason,
-        Reason::OptionalEffect
-    );
-    original.validate_state().unwrap();
+    let raw = r#"{"seq":[{"optional":{"chooser":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"fixed","value":"1"}}}}},{"optional":{"chooser":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"node":{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"fixed","value":"1"}}}}},{"if":{"condition":{"cond":"decision","step":0,"is":"accepted"},"then":{"do":{"verb":"discard","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"fixed","value":"1"},"random":false}}}}]}"#;
+    let mut orig = start(prep_spell(j(raw), &["Sol Ring", "Darksteel Relic"]));
+    assert_eq!(orig.req().reason, Reason::OptionalEffect);
+    pick_flag(&mut orig, Flag::Accept);
+    assert_eq!(orig.req().reason, Reason::OptionalEffect);
+    orig.validate_state().unwrap();
 
-    let frames = serde_json::to_value(&original.state.rules.frames).unwrap();
-    fn decisions(value: &mut serde_json::Value) -> Option<&mut serde_json::Value> {
-        match value {
-            serde_json::Value::Object(fields) => {
-                if fields.contains_key("decisions") {
-                    return fields.get_mut("decisions");
-                }
-                fields.values_mut().find_map(decisions)
-            }
-            serde_json::Value::Array(items) => items.iter_mut().find_map(decisions),
-            _ => None,
-        }
-    }
+    let frames = serde_json::to_value(&orig.state.rules.frames).unwrap();
     let mut saved = frames.clone();
-    assert_eq!(
-        decisions(&mut saved).cloned(),
-        Some(serde_json::json!([[[[0], []], "accepted"]]))
-    );
-    let tampered = |edit: &dyn Fn(&mut serde_json::Value)| {
-        let mut changed = frames.clone();
-        edit(decisions(&mut changed).unwrap());
-        let mut game = original.fork();
-        game.state.rules.frames = serde_json::from_value(changed).unwrap();
-        game.validate_state().unwrap_err()
-    };
-    // The reader at step 2 is not a decision; the question at step 1 is still
-    // being asked.
-    let reader = tampered(&|rows| rows[0][0][0] = serde_json::json!([2]));
-    assert!(reader.contains("not name a decision step"), "{reader}");
-    let pending = tampered(&|rows| rows[0][0][0] = serde_json::json!([1]));
-    assert!(
-        pending.contains("does not precede current work"),
-        "{pending}"
-    );
-    // Two rows for one step don't decode.
-    let mut duplicate = frames.clone();
-    let rows = decisions(&mut duplicate).unwrap();
+    let exp_d = Some(serde_json::json!([[[[0], []], "accepted"]]));
+    assert_eq!(decs(&mut saved).cloned(), exp_d);
+    for (step, exp) in [
+        (2, "not name a decision step"),
+        (1, "does not precede current work"),
+    ] {
+        let mut ch = frames.clone();
+        decs(&mut ch).unwrap()[0][0][0] = serde_json::json!([step]);
+        let mut g = orig.fork();
+        g.state.rules.frames = jval(ch);
+        assert!(g.validate_state().unwrap_err().contains(exp));
+    }
+    let mut dup = frames;
+    let rows = decs(&mut dup).unwrap();
     let row = rows[0].clone();
     rows.as_array_mut().unwrap().push(row);
-    let mut game = original.fork();
-    assert!(
-        serde_json::from_value(duplicate)
-            .map(|frames| game.state.rules.frames = frames)
-            .is_err()
-    );
+    assert!(serde_json::from_value::<Vec<Frame>>(dup).is_err());
 
-    let prepared = original.prepared.as_ref().clone();
-    let mut restored = Game::restore(prepared, &original.snapshot().unwrap()).unwrap();
-    for game in [&mut original, &mut restored] {
-        let hand = Zone::Hand { owner: PlayerId(0) };
-        let held = count(game, hand);
-        // Decline the life; the restored reader still discards.
-        assert_eq!(resolve(game, false), 1);
-        assert_eq!(count(game, hand), held - 1);
-    }
-    assert_eq!(original.snapshot().unwrap(), restored.snapshot().unwrap());
-}
-
-/// The opponent whose beginning of combat this is (CR 506.2): a player the
-/// trigger names without targeting.
-fn active_opponent() -> PlayerExpr {
-    PlayerExpr::event(mtg_contracts::kir::EventPlayerRole::ActivePlayer)
-}
-
-/// Player 0's Grizzly Bears: "At the beginning of combat on each opponent's
-/// turn, `node`". Player 1 controls `battlefield`. Priority passes until
-/// the trigger is on the stack on player 1's turn.
-fn opponent_combat_trigger(node: Node, battlefield: &[&str]) -> Game {
-    use mtg_contracts::kir::EventPattern;
-    let mut catalog = FixtureCatalog::Action.get().clone();
-    let bears = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Grizzly Bears")
-        .unwrap();
-    let condition = TriggerCondition::on(EventPattern::StepBegins {
-        step: BeginningStep::BeginningOfCombat,
-        active: PlayerExpr::opponents(mtg_contracts::kir::Context::Triggered),
-    });
-    mtg_contracts::kir::check(
-        &node,
-        &mtg_contracts::kir::Env {
-            in_combat: false,
-            granted: false,
-            context: Context::Triggered,
-            source_zone: mtg_contracts::FunctioningZone::Battlefield,
-            targets: &[],
-            event: Some(&condition),
-            announced_x: false,
-            single_cost_object: false,
-            chosen_counter_removal: false,
-        },
-    )
-    .unwrap();
-    bears.source_labels = None;
-    bears.triggered.push(TriggeredAbility {
-        chapter: None,
-        modal: None,
-        functioning_zone: FunctioningZone::Battlefield,
-        condition,
-        program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([
-            Instruction::Kernel {
-                node,
-                source_block: 0,
-            },
-        ]),
-    });
-    bears.capabilities = bears.requirements();
-    let mut board = Board::new(catalog, "decision-event-player")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false);
-    for name in battlefield {
-        board = board.permanent_or_hand(name, 1, 1, false);
-    }
-    let mut game = Game::new(board.libraries("Forest", 4).prepare());
-    for _ in 0..256 {
-        if !game.state.rules.stack.is_empty() {
-            assert_eq!(game.state.rules.active, Some(PlayerId(1)));
-            return game;
+    let p = orig.prepared.as_ref().clone();
+    let mut rest = Game::restore(p, &orig.snapshot().unwrap()).unwrap();
+    let hand = Zone::Hand { owner: PlayerId(0) };
+    for g in [&mut orig, &mut rest] {
+        let (held, mut asked) = (count_zone(g, hand), 0);
+        loop {
+            let d = g.req();
+            let a = match d.reason {
+                Reason::Priority => break,
+                Reason::OptionalEffect => {
+                    asked += 1;
+                    d.select(Candidate::Flag {
+                        flag: Flag::Decline,
+                    })
+                }
+                _ => d.pick_object(d.objects_offered()[0]),
+            };
+            g.reply(&d, a);
+            g.validate_state().unwrap();
         }
-        let request = Driver::request(&mut game, u64::MAX);
-        let answer = match request.reason {
-            Reason::Attackers => request.attack(vec![]),
-            Reason::Priority => request
-                .pick_one(&Candidate::Action {
-                    action: Action::Pass,
-                })
-                .unwrap(),
-            reason => panic!("unexpected {reason:?} before the trigger"),
-        };
-        game.respond(request.player, request.id, answer).unwrap();
+        assert_eq!((asked, count_zone(g, hand)), (1, held - 1));
     }
-    panic!("the opponent's combat trigger never reached the stack")
+    assert_eq!(orig.snapshot().unwrap(), rest.snapshot().unwrap());
 }
 
-fn opponent_optional_gain() -> Node {
-    Node::Optional {
-        chooser: active_opponent(),
-        node: Box::new(Node::Do(Verb::GainLife {
-            player: active_opponent(),
-            amount: Amount::fixed(1),
-        })),
-    }
-}
-
-fn opponent_required_sacrifice() -> Node {
-    Node::IfPays {
-        payer: active_opponent(),
-        payment: ResolutionCost::chosen(ChosenCostAction::Sacrifice, 1, Pred::creatures()),
-        required: true,
-        node: Box::new(Node::Seq(vec![])),
-    }
-}
-
-/// CR 608.2d, 118.12: a player the trigger names, not a target, decides;
-/// "if that player does / doesn't" reads their record. Once they have left
-/// the game (CR 800.4a), neither the optional question nor the required
-/// sacrifice has a player to decide, and both record "can't".
 #[test]
 fn another_players_decision_and_their_departure_records_cannot() {
-    let cases: [(Node, &[&str], bool, StepDecision); 6] = [
-        (opponent_optional_gain(), &[], true, StepDecision::Accepted),
-        (opponent_optional_gain(), &[], false, StepDecision::Declined),
-        (opponent_optional_gain(), &[], true, StepDecision::Unable),
-        (
-            opponent_required_sacrifice(),
-            &["Isamaru, Hound of Konda"],
-            true,
-            StepDecision::Accepted,
-        ),
-        (
-            opponent_required_sacrifice(),
-            &[],
-            true,
-            StepDecision::Unable,
-        ),
-        (
-            opponent_required_sacrifice(),
-            &["Isamaru, Hound of Konda"],
-            true,
-            StepDecision::Unable,
-        ),
+    let opt = r#"{"optional":{"chooser":{"player":"is","who":{"ref":"event_player","role":"active_player"}},"node":{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"event_player","role":"active_player"}},"amount":{"amount":"fixed","value":"1"}}}}}"#;
+    let sac = r#"{"if_pays":{"payer":{"player":"is","who":{"ref":"event_player","role":"active_player"}},"payment":{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":1,"another":false}},"required":true,"node":{"seq":[]}}}"#;
+    let cond_s = r#"{"event":{"pattern":{"event":"step_begins","step":"beginning_of_combat","active":{"player":"opponents_of","of":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}}}}}"#;
+    let isa: &[&str] = &["Isamaru, Hound of Konda"];
+    let cases: [(&str, &[&str], bool, SD); 6] = [
+        (opt, &[], true, SD::Accepted),
+        (opt, &[], false, SD::Declined),
+        (opt, &[], true, SD::Unable),
+        (sac, isa, true, SD::Accepted),
+        (sac, &[], true, SD::Unable),
+        (sac, isa, true, SD::Unable),
     ];
-    for (index, (decision, battlefield, accept, expected)) in cases.into_iter().enumerate() {
-        let optional = matches!(decision, Node::Optional { .. });
-        let mut game =
-            opponent_combat_trigger(branches_in(Context::Triggered, decision), battlefield);
-        let departs = expected == StepDecision::Unable && (optional || !battlefield.is_empty());
-        if departs {
-            game.concede(PlayerId(1)).unwrap();
-            game.validate_state().unwrap();
-        }
-        let before = life(&game);
-        // Resolve the trigger, answering only player 1's question.
-        loop {
-            let request = Driver::request(&mut game, u64::MAX);
-            let answer = match request.reason {
-                Reason::Priority if game.state.rules.stack.is_empty() => break,
-                Reason::Priority => request
-                    .pick_one(&Candidate::Action {
-                        action: Action::Pass,
-                    })
-                    .unwrap(),
-                Reason::OptionalEffect => {
-                    assert_eq!(request.player, PlayerId(1), "case {index}");
-                    let flag = if accept { Flag::Accept } else { Flag::Decline };
-                    request.pick_one(&Candidate::Flag { flag }).unwrap()
-                }
-                _ => request.pick_object(request.objects_offered()[0]),
-            };
-            game.respond(request.player, request.id, answer).unwrap();
-            game.validate_state().unwrap();
-        }
-        assert_eq!(
-            life(&game),
-            after(&before, gained(expected)),
-            "case {index}: {expected:?}"
+    for (idx, (dec, bf, accept, exp)) in cases.into_iter().enumerate() {
+        let optional = dec == opt;
+        let node_s = format!(
+            r#"{{"seq":[{dec},{{"if":{{"condition":{{"cond":"decision","step":0,"is":"accepted"}},"then":{{"do":{{"verb":"gain_life","player":{{"player":"is","who":{{"ref":"controller","role":"ability_controller"}}}},"amount":{{"amount":"fixed","value":"1"}}}}}}}}}},{{"if":{{"condition":{{"cond":"not","condition":{{"cond":"decision","step":0,"is":"accepted"}}}},"then":{{"do":{{"verb":"gain_life","player":{{"player":"is","who":{{"ref":"controller","role":"ability_controller"}}}},"amount":{{"amount":"fixed","value":"10"}}}}}}}}}},{{"if":{{"condition":{{"cond":"decision","step":0,"is":"unable"}},"then":{{"do":{{"verb":"gain_life","player":{{"player":"is","who":{{"ref":"controller","role":"ability_controller"}}}},"amount":{{"amount":"fixed","value":"100"}}}}}}}}}}]}}"#
         );
-        if !departs && !optional {
-            let graveyard = count(&game, Zone::Graveyard { owner: PlayerId(1) });
-            assert_eq!(graveyard, battlefield.len(), "case {index}");
+        let (node, cond): (Node, TriggerCondition) = (j(&node_s), j(cond_s));
+        let fz = FunctioningZone::Battlefield;
+        kir_check(&node, Context::Triggered, fz, &[], Some(&cond)).unwrap();
+        let trig_s = format!(
+            r#"{{"functioning_zone":"battlefield","condition":{cond_s},"program":{{"timing":"instant","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{{"op":"kernel","source_block":0,"node":{node_s}}}]}}}}"#
+        );
+        let cat = edit_def(FixtureCatalog::Action, "Grizzly Bears", |b| {
+            b.triggered.push(j(&trig_s))
+        });
+        let b0 = Board::new(cat, "dec-ev").step(TurnStep::PrecombatMain);
+        let mut bd = b0.permanent_or_hand("Grizzly Bears", 0, 0, false);
+        for n in bf {
+            bd = bd.permanent_or_hand(n, 1, 1, false);
         }
-        assert_recoverable((&game).into());
+        let mut g = Game::new(bd.libraries("Forest", 4).prepare());
+        while g.state.rules.stack.is_empty() {
+            let d = g.req();
+            let a = match d.reason {
+                Reason::Attackers => d.attack(vec![]),
+                Reason::Priority => d.pass(),
+                r => panic!("{r:?}"),
+            };
+            g.reply(&d, a);
+        }
+        assert_eq!(g.state.rules.active, Some(PlayerId(1)));
+        let departs = exp == SD::Unable && (optional || !bf.is_empty());
+        if departs {
+            g.concede(PlayerId(1)).unwrap();
+            g.validate_state().unwrap();
+        }
+        let before = g.life(0);
+        loop {
+            let d = g.req();
+            let a = match d.reason {
+                Reason::Priority if g.state.rules.stack.is_empty() => break,
+                Reason::Priority => d.pass(),
+                Reason::OptionalEffect => {
+                    assert_eq!(d.player, PlayerId(1), "case {idx}");
+                    d.select(Candidate::Flag {
+                        flag: if accept { Flag::Accept } else { Flag::Decline },
+                    })
+                }
+                _ => d.pick_object(d.objects_offered()[0]),
+            };
+            g.reply(&d, a);
+            g.validate_state().unwrap();
+        }
+        let delta = match exp {
+            SD::Accepted => 1,
+            SD::Declined => 10,
+            SD::Unable => 110,
+        };
+        assert_eq!(g.life(0), plus(&before, delta), "case {idx}: {exp:?}");
+        if !departs && !optional {
+            assert_eq!(
+                count_zone(&g, Zone::Graveyard { owner: PlayerId(1) }),
+                bf.len()
+            );
+        }
+        assert_recoverable((&g).into());
     }
 }
 
-fn draw_one() -> Node {
-    Node::Optional {
-        chooser: you(),
-        node: Box::new(Node::Do(Verb::Draw {
-            player: you(),
-            amount: Amount::fixed(1),
-        })),
-    }
-}
-
-fn gain_drawn(step: u32) -> Node {
-    Node::Do(Verb::GainLife {
-        player: you(),
-        amount: Amount::Var {
-            of: mtg_contracts::kir::Ref::StepResult {
-                step,
-                role: mtg_contracts::kir::StepRole::Amount,
-            },
-        },
-    })
-}
-
-/// The shapes the compiler rejects (`wrap_renumbers_reads`) and catalog
-/// admission rejects (a read of a wrapped step, a read across a loop) also
-/// fault in core's reader with a located reason; neither reads some other
-/// step.
 #[test]
 fn reads_of_a_wrapped_step_or_across_a_loop_fault() {
-    let accepted = || decided(0, StepDecision::Accepted);
-    for (node, reason) in [
-        (
-            Node::Seq(vec![
-                draw_one(),
-                when(accepted(), Node::Seq(vec![gain(10), gain(100)])),
-                gain_drawn(1),
-            ]),
-            "missing step producer",
-        ),
-        (
-            Node::Seq(vec![
-                draw_one(),
-                Node::ForEach {
-                    var: 0,
-                    over: mtg_contracts::kir::Domain::Players { players: you() },
-                    body: Box::new(gain_drawn(0)),
-                },
-            ]),
-            "step result outside sequence",
-        ),
+    let b0 = r#"{"seq":[{"optional":{"chooser":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"fixed","value":"1"}}}}},{"if":{"condition":{"cond":"decision","step":0,"is":"accepted"},"then":{"seq":[{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"fixed","value":"10"}}},{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"fixed","value":"100"}}}]}}},{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"var","of":{"ref":"step_result","step":1,"role":"amount"}}}}]}"#;
+    let b1 = r#"{"seq":[{"optional":{"chooser":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"fixed","value":"1"}}}}},{"for_each":{"var":0,"over":{"over":"players","players":{"player":"is","who":{"ref":"controller","role":"spell_controller"}}},"body":{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"var","of":{"ref":"step_result","step":0,"role":"amount"}}}}}}]}"#;
+    let ok = r#"{"seq":[{"optional":{"chooser":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"fixed","value":"1"}}}}},{"do":{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"fixed","value":"1"}}}]}"#;
+    for (bad, reason) in [
+        (b0, "missing step producer"),
+        (b1, "step result outside sequence"),
     ] {
-        // Catalog admission rejects the shape (`kir::check`); swap it in
-        // after admission to reach the runtime reader.
-        let mut prepared = prepared(Node::Seq(vec![draw_one(), gain(1)]), &[], &[]);
-        let catalog = Arc::make_mut(&mut prepared.catalog);
-        let spell = catalog
+        let node: Node = j(bad);
+        let r = kir_check(&node, Context::Spell, FunctioningZone::Stack, &[], None);
+        assert!(matches!(r, Err(KirError::Scope(_))));
+        let mut prep = prep_spell(j(ok), &[]);
+        let cat = Arc::make_mut(&mut prep.catalog);
+        let d = cat
             .definitions
             .iter_mut()
             .find(|d| d.name == "Unsummon")
             .unwrap();
-        let admitted = mtg_contracts::kir::check(
-            &node,
-            &mtg_contracts::kir::Env {
-                in_combat: false,
-                granted: false,
-                context: Context::Spell,
-                source_zone: mtg_contracts::FunctioningZone::Stack,
-                targets: &[],
-                event: None,
-                announced_x: false,
-                single_cost_object: false,
-                chosen_counter_removal: false,
-            },
-        );
-        assert!(
-            matches!(admitted, Err(mtg_contracts::kir::KirError::Scope(_))),
-            "{admitted:?}"
-        );
-        spell.spell.as_mut().unwrap().instructions = vec![Instruction::Kernel {
+        d.spell.as_mut().unwrap().instructions = vec![Instruction::Kernel {
             node,
             source_block: 0,
         }];
-        prepared.catalog_digest = mtg_contracts::digest(catalog).unwrap();
-        let mut game = start(prepared);
-        let request = Driver::request(&mut game, u64::MAX);
-        let accept = request
-            .pick_one(&Candidate::Flag { flag: Flag::Accept })
-            .unwrap();
-        game.respond(request.player, request.id, accept).unwrap();
-        let fault = (0..256).find_map(|_| match game.advance(Budget::new(1)) {
-            Advance::Fault(fault) => Some(fault),
+        prep.catalog_digest = digest(cat).unwrap();
+        let mut g = start(prep);
+        pick_flag(&mut g, Flag::Accept);
+        let fault = (0..256).find_map(|_| match g.advance(Budget::new(1)) {
+            Advance::Fault(f) => Some(f),
             Advance::Suspended { .. } => None,
-            other => panic!("{other:?}"),
+            o => panic!("{o:?}"),
         });
         assert!(
-            fault.as_deref().is_some_and(|fault| fault.contains(reason)),
+            fault.as_deref().is_some_and(|f| f.contains(reason)),
             "{fault:?}"
         );
     }
