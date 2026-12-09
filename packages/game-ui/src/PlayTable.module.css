@@ -50,28 +50,32 @@
   grid-template-rows: auto minmax(0, 1fr) auto auto;
   grid-template-areas: 'seats seats' 'field rail' 'prompt rail' 'hand hand';
 }
-/* The table is the board's black surface: the seats, board and rail sit on
-   it, and it ends in a hairline rim over the shelf, where the hand is held
-   off the table. */
+/* The table is felt: the seats, board and rail sit on it, and it ends in a
+   lit rim over a bare shelf, where the hand is held off the table. */
 .felt {
   grid-column: 1 / -1;
   grid-row: 1 / -2;
   /* Out to the table's edges, and down to the shelf's top. */
   margin: -.75rem -.75rem -.5rem;
   border-radius: 0 0 1.125rem 1.125rem;
-  /* Another player's board lies on their mat: a flat wash of their colour,
-     faint enough that every card's art reads at full strength, and blends
-     in as the board changes. A player's own art can later take its place.
-     --game-mat-on runs 0% (the viewer's black) to 100%. */
+  /* Another player's board lies on their mat: the felt takes their colour,
+     dark enough that cards read, and blends in as the board changes. A
+     player's own art can later take this background's place. */
+  /* Their mat starts from a neutral dark, not the green felt, so every seat
+     colour stays its own hue. --game-mat-on runs 0% (the felt) to 100%. */
   --game-mat-seat: var(--game-seat, var(--game-mat-base));
-  background: color-mix(in oklab, var(--game-mat-seat) calc(var(--game-mat-on) * .07), var(--game-mat-base));
+  --game-mat-top-now: color-mix(in oklab, var(--game-mat-seat) calc(var(--game-mat-on) * .18), color-mix(in oklab, #181818 var(--game-mat-on), var(--game-mat-top)));
+  --game-mat-base-now: color-mix(in oklab, var(--game-mat-seat) calc(var(--game-mat-on) * .09), color-mix(in oklab, #101010 var(--game-mat-on), var(--game-mat-base)));
+  background:
+    radial-gradient(ellipse 80% 70% at 50% 40%, var(--game-mat-top-now), var(--game-mat-base-now) 75%),
+    var(--game-mat-base-now);
   transition: --game-mat-on var(--game-fast) ease-out, --game-mat-seat var(--game-fast) ease-out;
-  box-shadow: inset 0 -1px 0 var(--game-rim);
+  box-shadow: inset 0 -1px 0 rgb(255 255 255 / .07), inset 0 -3px 0 rgb(0 0 0 / .35), 0 .625rem 1.375rem rgb(0 0 0 / .7);
   pointer-events: none;
 }
 .felt[data-seat] { --game-mat-on: 100%; }
 @property --game-mat-on { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
-@property --game-mat-seat { syntax: '<color>'; inherits: false; initial-value: #000; }
+@property --game-mat-seat { syntax: '<color>'; inherits: false; initial-value: #121611; }
 /* Choosing an opening hand happens on the felt, which then has no shelf. */
 .layout[data-reveal='full'] > .felt { grid-row: 1 / -1; margin-block-end: -1rem; border-radius: 0; box-shadow: none; }
 /* Seats too many for one row at FIT.seatFloor wrap onto another, as play-fit.ts
