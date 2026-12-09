@@ -7,7 +7,8 @@
   gap: var(--s-1);
   padding: var(--s-1);
   border: 1px solid transparent;
-  border-radius: var(--r-xl);
+  /* Concentric with its buttons: their radius plus the inset (padding and border). */
+  border-radius: calc(var(--r-lg) + var(--s-1) + 1px);
   background: var(--glass);
   backdrop-filter: var(--glass-filter);
   box-shadow: var(--glass-edge);
