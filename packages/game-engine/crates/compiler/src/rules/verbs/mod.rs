@@ -750,11 +750,9 @@ fn pilot_x_binding(
     Ok(Some(amount))
 }
 
-/// A step outside every verb module's rows: `verb:<effect>:<detail>`.
 /// CR 201.5a: the card's name inside a quoted ability names the grantor.
 /// A resolving step's grant has none to read once its spell or ability has
 /// resolved (CR 113.7a, 611.2c), so the name is refused there.
-/// A resolving effect's quote has no grantor (CR 611.2): refuse its name.
 pub(crate) fn grantor_allowed() -> Result<(), Failure> {
     if crate::references::in_resolving_quote() {
         return Err(step("gain-abilities", "quoted:grantor"));
@@ -762,6 +760,7 @@ pub(crate) fn grantor_allowed() -> Result<(), Failure> {
     Ok(())
 }
 
+/// A step outside every verb module's rows: `verb:<effect>:<detail>`.
 pub(crate) fn step(effect: &str, detail: &str) -> Failure {
     unsupported("effects.steps", format!("verb:{effect}:{detail}"))
 }
