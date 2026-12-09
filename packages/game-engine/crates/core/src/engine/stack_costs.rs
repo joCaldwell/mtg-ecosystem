@@ -325,6 +325,9 @@ fn activated_condition(
         ActivatedAbilityIdentity::Granted { grant } => {
             ability_layers::granted_activated(txn.face_definition(defining)?, grant)?
         }
+        ActivatedAbilityIdentity::Gained { .. } => {
+            return Err("a gained ability's condition is read as printed".into());
+        }
     };
     Ok(defined
         .restriction
@@ -367,12 +370,14 @@ fn activation_restriction_allows(
             .as_ref()
             .is_none_or(|c| txn.activation_condition_check(player, source, c).is_ok())
         && restriction.each_turn_limit().is_none_or(|limit| {
-            // Use rows are keyed by printed index (CR 602.5b).
-            txn.values_key(source).is_ok_and(|key| {
-                ability
-                    .printed_index()
-                    .is_some_and(|index| txn.activation_use_count(source, key, index) < limit)
-            })
+            // Use rows are keyed by the defining values and printed index
+            // (CR 602.5b, 707.9a).
+            txn.activated_origin(source, ability)
+                .is_ok_and(|(key, stacked)| {
+                    stacked
+                        .printed_index()
+                        .is_some_and(|index| txn.activation_use_count(source, key, index) < limit)
+                })
         })
 }
 fn activation_use_count(
@@ -593,14 +598,10 @@ fn announce_ability(
     }
     txn.validate_activation(player, object, ability)?;
     // CR 602.5: the condition is read once, as the activation begins,
-    // from the values of the object or grantor that defines the ability.
-    let defining = txn
-        .copiable_values(CopiableView::Live(
-            ability.granted().map_or(object, |grant| grant.grantor),
-        ))?
-        .key()?;
+    // from the values that define the ability (CR 113.7a, 707.9a).
+    let (defining, stacked) = txn.activated_origin(object, ability)?;
     let condition = txn
-        .activated_condition(defining, ability)?
+        .activated_condition(defining, stacked)?
         .map(|c| txn.activation_condition_check(player, object, &c))
         .transpose()?;
     let cost = txn.object_activated(object, ability)?.cost.clone();
@@ -654,14 +655,18 @@ fn announce_ability(
         entity_targets: vec![],
         announced_entity_targets: vec![],
         kind: StackKind::Activated {
-            ability,
+            ability: stacked,
             grantor,
             source_handles,
             condition,
         },
         // CR 602.2a, 113.7a: the activated values, fixed as it is put on
-        // the stack (CR 701.27f).
-        source_key: Some(txn.values_key(object)?),
+        // the stack (CR 701.27f); a gained ability's are the face it is
+        // printed on (CR 707.9a).
+        source_key: Some(match ability {
+            ActivatedAbilityIdentity::Gained { .. } => defining,
+            _ => txn.values_key(object)?,
+        }),
         source_transforms: txn.current(object)?.transforms,
         stack_targets: vec![],
         announced_stack_targets: vec![],

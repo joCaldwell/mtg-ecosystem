@@ -691,6 +691,27 @@ fn candidate_label(
                         |d| format!("Activate ability granted by {}", d.name),
                     )
             }
+            // CR 707.9a: a gained ability is described from the face it is
+            // printed on.
+            Action::ActivateAbility {
+                object,
+                ability: ActivatedAbilityIdentity::Gained { index },
+            } => {
+                source = txn.resolve_handle(viewer, object).ok().and_then(|id| {
+                    identified_candidate_object(txn, viewer, id)?;
+                    let (key, printed) = txn
+                        .activated_origin(id, ActivatedAbilityIdentity::Gained { index: *index })
+                        .ok()?;
+                    txn.described_face_source(
+                        viewer,
+                        id,
+                        Some(txn.face_definition(key).ok()?),
+                        DecisionSourceKind::Activated,
+                        printed.printed_index(),
+                    )
+                });
+                "Activate ability".into()
+            }
             Action::ActivateAbility { object, ability } => {
                 source = describe(
                     object,

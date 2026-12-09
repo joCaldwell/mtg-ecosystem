@@ -104,8 +104,13 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
             return Err("effect state identity invariant".into());
         }
         if e.origin.stack_id.0 >= txn.state.rules.next_stack_id
-            // CR 113.7a: the saved key names a printed face.
+            // CR 113.7a: the saved key names a printed face, and a copy
+            // exception's ability is saved as the printed one it is.
             || txn.face_definition(e.origin.source_key).is_err()
+            || matches!(
+                e.origin.activated_ability,
+                Some(ActivatedAbilityIdentity::Gained { .. })
+            )
         {
             return Err("effect origin stack identity invariant".into());
         }
@@ -526,7 +531,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && txn
                                 .current(*target)
                                 .is_ok_and(|o| o.zone == Zone::Battlefield)
-                            && !matches!(values, CopiedValues::Card { key } if txn.face_definition(*key).is_err())
+                            && values.valid(txn)
                     }
                     // CR 502.3, 400.7: a skip of the incarnation bound as it
                     // was installed; it is dropped as that one leaves. Phasing

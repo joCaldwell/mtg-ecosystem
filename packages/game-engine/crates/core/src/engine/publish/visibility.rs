@@ -271,6 +271,7 @@ struct ObjectCore {
     activation_ban: Option<mtg_contracts::kir::ActivationBan>,
     token: Option<VisibleToken>,
     copied_oracle_id: Option<String>,
+    gained: Vec<mtg_view::VisibleGainedAbility>,
     mana_ability_used: Option<bool>,
     characteristics: Characteristics,
     names: Vec<String>,
@@ -1396,6 +1397,7 @@ fn project_visible_object<H: Clone + Ord>(
             token: None,
             keywords: vec![],
             granted_abilities: vec![],
+            gained_abilities: vec![],
             restrictions: vec![],
             activation_ban: None,
             attachments: vec![],
@@ -1448,6 +1450,7 @@ fn project_visible_object<H: Clone + Ord>(
         activation_ban,
         token,
         copied_oracle_id,
+        gained,
         mana_ability_used,
         characteristics,
         names,
@@ -1511,6 +1514,7 @@ fn project_visible_object<H: Clone + Ord>(
         // CR 708.2a: the printed card a copy shows goes with identity, like
         // `oracle_id` and `faces`.
         copied_oracle_id: copied_oracle_id.filter(|_| identified),
+        gained_abilities: gained.into_iter().filter(|_| identified).collect(),
         mana_ability_used,
         plus_one_counters: object.plus_one_counters.clone(),
         loyalty_counters: object.loyalty_counters.clone(),
@@ -1643,6 +1647,18 @@ fn object_core(
         activation_ban: txn.activation_ban_with_sources(object.id, static_sources)?,
         token,
         copied_oracle_id,
+        // CR 707.9a: abilities copy exceptions added, by their printed card.
+        gained: txn
+            .gained_abilities(object)
+            .iter()
+            .map(|ability| {
+                Ok(mtg_view::VisibleGainedAbility {
+                    oracle_id: txn.key_oracle_id(ability.key)?.unwrap_or_default(),
+                    face: ability.key.face(),
+                    index: ability.index,
+                })
+            })
+            .collect::<Result<_, String>>()?,
         granted: txn
             .granted_abilities(object.id, static_sources)?
             .into_iter()
@@ -1748,7 +1764,15 @@ fn project_stack_entry<H: for<'a> From<&'a HandleId<b's'>>, O: for<'a> From<&'a 
                         .map(O::from)
                         .ok(),
                 },
-                oracle_id: txn.visible_ability_oracle_id(instance.source_id()?)?.into(),
+                // CR 113.7a, 707.9a: a printed ability names the card whose
+                // values it was activated from, which a copy exception's
+                // ability is printed on.
+                oracle_id: match ability {
+                    ActivatedAbilityIdentity::Printed { .. } => txn
+                        .key_oracle_id(instance.program_key()?)?
+                        .unwrap_or_default(),
+                    _ => txn.visible_ability_oracle_id(instance.source_id()?)?.into(),
+                },
                 // CR 113.7a: the grantor as announced; it may have left.
                 ability: ability.try_map_handles(|_| -> Result<O, String> {
                     Ok(grantor

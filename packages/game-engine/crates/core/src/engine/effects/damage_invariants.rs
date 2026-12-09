@@ -206,7 +206,7 @@ fn validate_fact_identity(txn: &RulesTxn, fact: &ObjectBefore) -> Result<(), Str
             source: fact.object,
             transforms: fact.transforms,
             face_down: fact.face_down,
-            copy: fact.copy,
+            copy: fact.copy.as_ref(),
         },
         fact.zone,
         &fact.characteristics,

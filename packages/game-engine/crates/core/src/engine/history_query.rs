@@ -58,7 +58,7 @@ impl From<&ObjectBefore> for HistoryAppearance {
             controller: facts.controller,
             transforms: facts.transforms,
             face_down: facts.face_down,
-            copy: facts.copy,
+            copy: facts.copy.clone(),
             characteristics: facts.characteristics.clone(),
         }
     }
@@ -504,7 +504,7 @@ fn validate_history_appearance(
             source: object,
             transforms: fact.transforms,
             face_down: fact.face_down,
-            copy: fact.copy,
+            copy: fact.copy.as_ref(),
         },
         fact.zone,
         &fact.characteristics,

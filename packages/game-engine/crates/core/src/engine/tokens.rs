@@ -203,13 +203,13 @@ pub(super) fn token_copy_definition(original: &Definition, id: CardId) -> Defini
 fn token_copy_view(
     txn: &RulesTxn,
     original: ObjectId,
-) -> Result<(CopiableView<'static>, bool, Option<CopiedValues>), String> {
+) -> Result<(CopiableValues<'_>, bool, Option<CopiedValues>), String> {
     if txn.is_battlefield_object(original) {
         let live = txn.current(original)?;
         return Ok((
-            CopiableView::Live(original),
+            txn.copiable_values(CopiableView::Live(original))?,
             live.face_down,
-            txn.effective_copy(live),
+            txn.effective_copy(live).cloned(),
         ));
     }
     let entry = txn.entry(txn.kernel_root()?.stack_id)?;
@@ -221,12 +221,12 @@ fn token_copy_view(
         return Err("token copy source facts name another object".into());
     }
     Ok((
-        CopiableView::Fact {
+        txn.copiable_values(CopiableView::Fact {
             source: original,
             transforms: facts.transforms,
             face_down: facts.face_down,
-            copy: facts.copy,
-        },
+            copy: facts.copy.as_ref(),
+        })?,
         facts.face_down,
         facts.copy,
     ))
@@ -263,7 +263,7 @@ impl RulesTxn {
     pub(super) fn token_copy_view(
         &self,
         original: ObjectId,
-    ) -> Result<(CopiableView<'static>, bool, Option<CopiedValues>), String> {
+    ) -> Result<(CopiableValues<'_>, bool, Option<CopiedValues>), String> {
         token_copy_view(self, original)
     }
 
@@ -722,11 +722,8 @@ fn create_evaluated_tokens(
     // the questions; the batch applies exactly those answers.
     let trial = match &spec {
         TokenCreationSpec::Copy { original }
-            if RulesTxn::printed_entry_choice(
-                txn.copiable_values(txn.token_copy_view(*original)?.0)?
-                    .current()?,
-            )
-            .is_some() =>
+            if RulesTxn::printed_entry_choice(txn.token_copy_view(*original)?.0.current()?)
+                .is_some() =>
         {
             let mut trial = txn.fork();
             match trial.commit_batch(cause.clone(), group.clone()) {
@@ -899,8 +896,7 @@ fn apply_token_creation(
     // has only its recipe's values (CR 111.3-4), so its creator is not read.
     let (base, face, original_face_down, original_copy, copied_oracle_id) = match original {
         Some(original) => {
-            let (view, face_down, copy) = txn.token_copy_view(original)?;
-            let values = txn.copiable_values(view)?;
+            let (values, face_down, copy) = txn.token_copy_view(original)?;
             let copied_oracle_id = txn.copied_oracle_id(&values)?;
             (
                 Some(values.definition.clone()),
@@ -921,7 +917,7 @@ fn apply_token_creation(
                 TokenTemplate::TokenCopy {
                     original: *original,
                     original_face_down,
-                    original_copy,
+                    original_copy: original_copy.clone(),
                     copied_oracle_id: copied_oracle_id.clone(),
                 },
                 token_copy_definition(base.as_ref().ok_or("token copy has no original")?, card),
@@ -1124,21 +1120,23 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     // original's identity with no face (`copied_definition`);
                     // the face up is the token's own, and a back face is up
                     // only on a copy of a two-faced card.
-                    let copied =
-                        match txn.copied_definition(*original, *original_face_down, *original_copy)
+                    let copied = match txn.copied_definition(
+                        *original,
+                        *original_face_down,
+                        original_copy.as_ref(),
+                    ) {
+                        Ok(copied)
+                            if txn
+                                .state
+                                .rules
+                                .objects
+                                .get(id)
+                                .is_none_or(|object| txn.token_face_admitted(object.id)) =>
                         {
-                            Ok(copied)
-                                if txn
-                                    .state
-                                    .rules
-                                    .objects
-                                    .get(id)
-                                    .is_none_or(|object| txn.token_face_admitted(object.id)) =>
-                            {
-                                copied
-                            }
-                            _ => return Err("snapshot token copy provenance invariant".into()),
-                        };
+                            copied
+                        }
+                        _ => return Err("snapshot token copy provenance invariant".into()),
+                    };
                     // CR 707.2, 707.3: the saved card is the one these same
                     // values came from.
                     if *copied_oracle_id != txn.copied_oracle_id(&copied)? {

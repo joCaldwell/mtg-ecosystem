@@ -2563,6 +2563,11 @@ impl<'a, 'e> Walk<'a, 'e> {
             } => Ok(()),
             Change::Controller { player } => self.player(player),
             Change::Copy { of, exceptions } => {
+                // CR 608.2b, 707.2: both executors read the original as an
+                // announced target or the source, and nothing else.
+                if !matches!(of, Ref::Target { .. } | Ref::Source) {
+                    return unaudited("copied permanent reference");
+                }
                 self.expect(of, &[RefKind::Object], "copied permanent")?;
                 for exception in exceptions {
                     match exception {
@@ -2575,7 +2580,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                                 || self.env.granted
                                 || self.nested_trigger
                             {
-                                return kind("copy exception: this ability outside a printed activated ability");
+                                return kind(
+                                    "copy exception: this ability outside a printed activated ability",
+                                );
                             }
                         }
                     }
