@@ -26,7 +26,10 @@ fn command_casts_charge_exact_tax_failed_cast_reverses_and_forgeries_reject() {
     pass_round(&mut g);
     Driver::pass(&mut g);
     let cmdr = g.obj(0);
-    g.play_spell(7).target_obj(cmdr).pay(&[6]).to_priority();
+    g.play_spell(7)
+        .targets(vec![TargetEntity::Object { object: cmdr }])
+        .pay(&[6])
+        .to_priority();
     pass_round(&mut g);
     let d = g.req();
     assert!(
@@ -152,7 +155,9 @@ fn top_library_replacement_and_draw_replacement_are_separate_owner_choices() {
     };
     let mut base = action_game(ScenarioConfig::commander_library());
     let orig = base.obj(4);
-    let sp = base.play_spell(0).target_obj(orig);
+    let sp = base
+        .play_spell(0)
+        .targets(vec![TargetEntity::Object { object: orig }]);
     sp.pay(&[1, 2, 3]).to_priority();
     pass_round(&mut base);
     let d = base.req();

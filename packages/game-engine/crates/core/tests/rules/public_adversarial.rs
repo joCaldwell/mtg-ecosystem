@@ -1,16 +1,94 @@
 //! Public-API adversarial and closed-pool admission proofs using `crate::support` only.
 use crate::support::{
-    Fixture, action_scenario, complete, fixture_catalog, input, observe, pass_default, reject,
-    replay_equal, request, settle, settle_budget, submit, visible_controller,
+    Fixture, complete, fixture_catalog, observe, pass_default, request, settle_budget, submit,
 };
 use mtg_contracts::{Catalog, Color, Definition, Instruction, Quantity};
 use mtg_core::{
     CardId as C, Flag::*, PlayerId as P, QueryRejection::*, TurnStep::*, Zone::Battlefield, *,
 };
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const ISAMARU: &str = "cfb756dd-6fe1-430a-8f04-8b10cac62a86";
+fn visible_controller(o: &VisibleObject) -> PlayerId {
+    o.controller
+}
+fn action_scenario(config: ScenarioConfig) -> Prepared {
+    Prepared::admit(fixture_catalog(Fixture::Action).clone(), config).unwrap()
+}
+fn settle(g: &mut Game) -> Advance {
+    g.advance(Budget::unlimited())
+}
+fn input(g: &mut Game, response: Answer) {
+    let finish = matches!(
+        response,
+        Answer::Pay {
+            pay: PayAnswer::Finish { .. }
+        }
+    );
+    submit(g, response);
+    if finish
+        && let Advance::AwaitingDecision(r) = settle(g)
+        && let QueryResult::Complete(QueryValue::Decision(Some(Decision {
+            id: token,
+            shape:
+                Shape::Pay {
+                    cost,
+                    pool:
+                        ManaPool {
+                            unrestricted: mut pool,
+                            ..
+                        },
+                    ..
+                },
+            reason: Reason::SpendMana { .. },
+            ..
+        }))) = g.player_decision_for(r.player, Budget::unlimited())
+    {
+        let mut spend = BTreeMap::<_, Quantity>::new();
+        for c in cost.colored {
+            pool.get_mut(&c).unwrap().subtract(&q(1));
+            spend.entry(c).or_default().add(&q(1));
+        }
+        let mut rem = cost.generic;
+        for (c, n) in pool {
+            let a = std::cmp::min(n, rem.clone());
+            if a > Quantity::zero() {
+                spend.entry(c).or_default().add(&a);
+                rem.subtract(&a);
+            }
+        }
+        assert_eq!(rem, Quantity::zero());
+        let ans = Answer::Pay {
+            pay: PayAnswer::Spend {
+                unrestricted: spend,
+            },
+        };
+        let QueryResult::Complete(QueryValue::Validated(rcpt)) =
+            g.check_player_response(r.player, token, ans, Budget::unlimited())
+        else {
+            panic!("spend rejected")
+        };
+        g.submit(rcpt).unwrap();
+    }
+    await_dec(settle(g));
+}
+fn replay_equal(g: &Game, prepared: &Prepared, mode: TraceMode) {
+    let r = Game::replay_with_trace(prepared.clone(), &g.replay_journal(), mode).unwrap();
+    assert_eq!(r.state_digest().unwrap(), g.state_digest().unwrap());
+}
+fn reject(g: &Game, actor: PlayerId, token: DecisionToken, response: Answer) {
+    let before = g.snapshot().unwrap();
+    let mut r = g.check_player_response(actor, token, response, Budget::new(0));
+    for _ in 0..2000 {
+        match r {
+            QueryResult::Rejected(_) => return assert_eq!(before, g.snapshot().unwrap()),
+            QueryResult::Incomplete { work, .. } => r = g.resume_work(work, Budget::new(1)),
+            QueryResult::Complete(_) => panic!("illegal response accepted"),
+        }
+    }
+    panic!("rejection did not finish")
+}
 fn q(n: i64) -> Quantity {
     n.into()
 }

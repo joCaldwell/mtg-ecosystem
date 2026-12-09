@@ -210,11 +210,6 @@ impl<'a> ActionDriver<'a> {
         self.targets = targets;
         self
     }
-    /// Target a single permanent/object `object`.
-    pub fn target_obj(mut self, object: ObjectId) -> Self {
-        self.targets.push(TargetEntity::Object { object });
-        self
-    }
     /// Pay mana by activating these exact land `CardId`s instead of auto-tapping.
     pub fn pay(mut self, lands: &'a [u32]) -> Self {
         self.lands = Some(lands);
