@@ -210,6 +210,10 @@ fn collect_trigger_witness_staged(
                         controller_at_match,
                         ..
                     }
+                    | TriggerEventWitness::LandPlayed {
+                        controller_at_match,
+                        ..
+                    }
                     | TriggerEventWitness::Sacrificed {
                         controller_at_match,
                         ..
@@ -259,6 +263,12 @@ fn collect_trigger_witness_staged(
                         && pattern.object().is_some_and(Pred::reads_characteristics)
                     {
                         *card = Some(Box::new(observers.object_before(movement.successor)?));
+                    }
+                    if let TriggerEventWitness::LandPlayed { movement, land, .. } =
+                        &mut matched_witness
+                        && pattern.object().is_some_and(Pred::reads_characteristics)
+                    {
+                        *land = Some(Box::new(observers.object_before(movement.successor)?));
                     }
                     if let TriggerEventWitness::DamageDealt {
                         match_recipient, ..
@@ -650,7 +660,7 @@ fn pattern_holds(
         } => {
             matches!(&witness, TriggerEventWitness::SpellCast { cast }
                 if player_in(caster, Some(cast.caster), you)
-                    && cast_zone_holds(*from, *not_from, cast, you)
+                    && cast_zone_holds(*from, *not_from, cast.cast_from, you)
                     && (!*targets_source || cast.targets.contains(&object.id))
                     // CR 601.2c, 115.9b: a targeted permanent as
                     // cast; a card in another zone, or a target
@@ -750,6 +760,25 @@ fn pattern_holds(
                     })
                 } else {
                     identity_holds(card, movement.successor, &identity)
+                })
+        }
+        // CR 116.2a, 305.4: the played land as the permanent it became.
+        EventPattern::LandPlayed {
+            player,
+            land,
+            from,
+            not_from,
+        } => {
+            matches!(&witness, TriggerEventWitness::LandPlayed { player: playing, movement, .. }
+            if player_in(player, Some(*playing), you)
+                && cast_zone_holds(*from, *not_from, movement.from, you)
+                && if land.reads_characteristics() {
+                    observers.current(movement.successor).is_ok_and(|c| {
+                        holds(land, Some(&observers.object_facts(c)), you,
+                            movement.successor, &identity)
+                    })
+                } else {
+                    identity_holds(land, movement.successor, &identity)
                 })
         }
         // CR 603.10a: the sacrificed permanent as it last

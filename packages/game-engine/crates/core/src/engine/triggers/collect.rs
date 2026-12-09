@@ -360,7 +360,6 @@ fn collect_triggers(
                     active: txn.state.rules.active,
                 }]
             }
-
             _ => vec![],
         };
         for member in members {
@@ -524,6 +523,24 @@ fn collect_triggers(
                 _ => {}
             }
         }
+        // CR 116.2a, 305.4: the played land's own entry move is the play;
+        // a land an effect puts onto the battlefield isn't played.
+        for member in members {
+            if let BatchCause::LandPlay { player, source, .. } = &member.cause
+                && let Some(movement) = member.zone_change()
+                && movement.previous.card == source.card
+                && movement.previous.incarnation == source.incarnation
+                && movement.destination == Zone::Battlefield
+            {
+                witnesses.push(TriggerEventWitness::LandPlayed {
+                    player: *player,
+                    movement: movement.clone(),
+                    controller_at_match: *player,
+                    land: None,
+                    member: member.id.clone(),
+                });
+            }
+        }
         for member in members {
             if let Some(Facet::ManaProduced {
                 recipient,
@@ -578,6 +595,7 @@ fn collect_triggers(
                         | TriggerEventWitness::TurnedFaceUp { .. }
                         | TriggerEventWitness::LifeGained { .. }
                         | TriggerEventWitness::Discarded { .. }
+                        | TriggerEventWitness::LandPlayed { .. }
                         | TriggerEventWitness::Sacrificed { .. }
                         | TriggerEventWitness::Blocked { .. }
                         | TriggerEventWitness::BlockedCreature { .. }
