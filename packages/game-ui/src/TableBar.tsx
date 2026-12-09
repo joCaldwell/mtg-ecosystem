@@ -30,12 +30,19 @@ export function TableBarIcon({ name, className }: { name: TableBarIconName; clas
 }
 
 /** The table's top bar. The host fills each slot: the start (a way back),
- * the centre (the turn) and the end (its tools). On another seat's turn,
- * `seat` colours the current step and the primary button; the host's own
- * marks can read the colour as `--game-bar-seat`. */
-export function TableBar({ start, center, end, seat, className }: {
+ * the centre (the turn) and the end (its tools). The centre stays on the
+ * bar's midline while it fits: `lead` grows leftward from its left edge and
+ * `trail` rightward from its right edge, so text changing length beside it
+ * moves nothing else. On another seat's turn, `seat` colours the current
+ * step and the primary button; the host's own marks can read the colour as
+ * `--game-bar-seat`. */
+export function TableBar({ start, lead, center, trail, end, seat, className }: {
   start?: ReactNode;
+  /** Beside the centre on its left, such as the turn's number. */
+  lead?: ReactNode;
   center?: ReactNode;
+  /** Beside the centre on its right, such as the primary command. */
+  trail?: ReactNode;
   end?: ReactNode;
   /** The active seat when it is not the viewer's (see `--game-seat-N`). */
   seat?: number | undefined;
@@ -44,9 +51,15 @@ export function TableBar({ start, center, end, seat, className }: {
   return (
     <header className={`${styles.bar} ${className ?? ''}`} data-seat={seat || undefined}
       style={seat ? { '--game-bar-seat': `var(--game-seat-${seat})` } as CSSProperties : undefined}>
-      <div className={styles.start}>{start}</div>
+      <div className={styles.side}>
+        <div className={styles.start}>{start}</div>
+        {lead != null && <div className={styles.lead}>{lead}</div>}
+      </div>
       <div className={styles.center}>{center}</div>
-      <div className={styles.end}>{end}</div>
+      <div className={styles.side}>
+        {trail != null && <div className={styles.trail}>{trail}</div>}
+        <div className={styles.end}>{end}</div>
+      </div>
     </header>
   );
 }
@@ -126,10 +139,15 @@ export interface TableStep {
   /** A step that toggles, such as a stop: its state for assistive tech;
    * `mixed` when only some of its parts are on. */
   readonly pressed?: boolean | 'mixed' | undefined;
+  /** Its widest label, such as "Combat 2": the step keeps that room. */
+  readonly room?: ReactNode;
   /** Its full name where the label is short, such as "End of combat". */
   readonly name?: string | undefined;
-  /** The step's parts, shown in its place as one tray, such as combat's. */
+  /** The step's parts, shown over the track as one tray, such as combat's. */
   readonly parts?: readonly TableStep[] | undefined;
+  /** Every part the step can show, such as combat's with first strike: the
+   * track keeps the tray's room, so no step moves as it opens or grows. */
+  readonly partsRoom?: readonly TableStep[] | undefined;
   /** The parts' group name; the label when it is a string. */
   readonly partsLabel?: string | undefined;
   /** A menu on the step, such as its stops: the step (or, while its parts
@@ -149,24 +167,34 @@ export interface TableStepMenu {
 }
 
 /** The steps of the turn as buttons, the current one lifted. What a press
- * does is the host's (`onStep`); steps with parts show the parts instead,
- * as one group named by `partsLabel` (or a string label). */
+ * does is the host's (`onStep`); a step with parts shows them over the track
+ * as one tray, named by `partsLabel` (or a string label), while the other
+ * steps keep their places hidden under it. Each step keeps the room of its
+ * widest label, bold or not, so the track never changes width. */
 export function TableSteps({ label, steps, onStep }: {
   label: string;
   steps: readonly TableStep[];
   onStep: (id: string) => void;
 }) {
+  const text = (x: TableStep) => <span className={styles.stepText}>
+    <span>{x.label}</span><span className={styles.stepRoom} aria-hidden="true">{x.label}</span>
+    {x.room != null && <span className={styles.stepRoom} aria-hidden="true">{x.room}</span>}
+  </span>;
   const button = (x: TableStep) => {
     const { label: menuLabel, ...menu } = x.menu ?? { label: undefined };
     return (
       <button key={x.id} type="button" className={styles.step} disabled={x.disabled} title={x.title ?? menuLabel} aria-label={menuLabel ?? x.name}
         aria-current={x.current ? 'step' : undefined} aria-pressed={x.menu ? undefined : x.pressed} data-passed={x.passed || undefined}
         data-skipped={x.skipped || undefined} onClick={() => onStep(x.id)} {...menu}>
-        {x.label}{x.menu && <TableBarIcon name="down" className={styles.stepChevron} />}{x.key && <TableKeys keys={[x.key]} />}
+        {text(x)}{x.menu && <TableBarIcon name="down" className={styles.stepChevron} />}{x.key && <TableKeys keys={[x.key]} />}
         {x.marker != null && <span className={styles.marker} aria-hidden="true">{x.marker}</span>}
       </button>
     );
   };
+  // A step's look without its controls: its place under a tray, or room.
+  const shape = (x: TableStep) => <span key={x.id} className={styles.step}>
+    {text(x)}{x.menu && <TableBarIcon name="down" className={styles.stepChevron} />}{x.key && <TableKeys keys={[x.key]} />}
+  </span>;
   const more = (x: TableStep) => {
     if (!x.menu) return null;
     const { label: menuLabel, ...menu } = x.menu;
@@ -174,12 +202,21 @@ export function TableSteps({ label, steps, onStep }: {
       <TableBarIcon name="down" className={styles.stepChevron} />
     </button>;
   };
+  const open = steps.find((x) => x.parts?.length);
+  const trays = steps.filter((x) => (x.partsRoom ?? x.parts)?.length);
   return (
-    <div className={styles.track} role="group" aria-label={label}>
-      {steps.map((x) => x.parts?.length
-        ? <span key={x.id} className={styles.substeps} role="group"
-          aria-label={x.partsLabel ?? (typeof x.label === 'string' ? x.label : undefined)}>{x.parts.map(button)}{more(x)}</span>
-        : button(x))}
+    <div className={styles.track} role="group" aria-label={label} data-open={open ? '' : undefined}>
+      <div className={styles.trackRow} inert={!!open} aria-hidden={open ? true : undefined}>
+        {steps.map((x) => x === open ? shape(x) : button(x))}
+      </div>
+      {trays.map((x) => <div key={x.id} className={styles.trayBox}>
+        <span className={`${styles.substeps} ${styles.trayRoom}`} aria-hidden="true">
+          {(x.partsRoom ?? x.parts)!.map(shape)}{x.menu && <span className={`${styles.step} ${styles.stepMore}`}>
+            <TableBarIcon name="down" className={styles.stepChevron} /></span>}
+        </span>
+        {x === open && <span className={styles.substeps} role="group"
+          aria-label={x.partsLabel ?? (typeof x.label === 'string' ? x.label : undefined)}>{x.parts!.map(button)}{more(x)}</span>}
+      </div>)}
     </div>
   );
 }

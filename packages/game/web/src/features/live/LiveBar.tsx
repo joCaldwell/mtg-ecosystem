@@ -79,7 +79,8 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   readonly own: boolean;
   /** Opening hands: no step is current yet. */
   readonly setup: boolean;
-  /** This combat has a first-strike damage step. */
+  /** This combat has a first-strike damage step; without one, the step
+   * shows struck through once passed. */
   readonly firstStrike: boolean;
   /** Combat phases begun this turn; added ones follow the first (CR 500.8). */
   readonly combats: number;
@@ -137,10 +138,14 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   const combatLabel = combats > 1 ? `Combat ${combats}` : 'Combat';
   const steps: TableStep[] = [
     ...STOP_STEPS.filter((s) => TURN.indexOf(s) < TURN.indexOf('beginning_combat')).map(item),
-    combat
-      ? { id: 'combat', label: combatLabel, partsLabel: combatLabel, menu: combatMenu,
-        parts: COMBAT_STEPS.filter((s) => s !== 'first_strike_damage' || firstStrike).map(item) }
-      : { id: 'combat', label: combatLabel, passed: at > TURN.indexOf('end_combat') && !combatToCome, marker: dot(combatSome), menu: combatMenu },
+    // Combat keeps the room of its widest label and of all its steps, so
+    // opening it moves no step. First strike always shows, struck through
+    // once this combat passes it without one (CR 510.4).
+    { id: 'combat', label: combatLabel, room: 'Combat 2', menu: combatMenu, partsRoom: COMBAT_STEPS.map(item),
+      ...combat
+        ? { partsLabel: combatLabel, parts: COMBAT_STEPS.map((s) => s === 'first_strike_damage' && !firstStrike && at > TURN.indexOf(s)
+          ? { ...item(s), skipped: true } : item(s)) }
+        : { passed: at > TURN.indexOf('end_combat') && !combatToCome, marker: dot(combatSome) } },
     ...STOP_STEPS.filter((s) => TURN.indexOf(s) > TURN.indexOf('end_combat')).map(item),
   ];
   const onStep = (id: string) => { if (id !== 'combat') onStopsChange(toggleStop(stops, side, id as StopStep)); };
@@ -159,7 +164,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
       aria-label={`Passed for you: ${passed.running ?? passed.last!.times}`} title={passed.running === null ? passed.last!.title : 'Passed for you'}
       media={passed.running === null ? passed.last!.media : undefined}>
       <span aria-hidden="true">↷</span>
-      {passed.running !== null ? passed.running : <>{passed.last!.name}{passed.last!.times > 1 && ` ×${passed.last!.times}`}</>}
+      <span className={styles.clip}>{passed.running !== null ? passed.running : <>{passed.last!.name}{passed.last!.times > 1 && ` ×${passed.last!.times}`}</>}</span>
     </TableBarChip>
     <TableMenu label="Passed for you" {...passedMenu.menu} items={passed.entries.length ? [
       { kind: 'heading', id: 'passed', label: 'Passed for you · This turn' },
@@ -171,17 +176,27 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   return <>
     <TableBar seat={primary.kind === 'status' ? primary.seat : undefined}
       start={back && <LiveBackControl back={back} />}
-      center={<>
-        <TableBarLabel><span className={styles.turn}><span>{round !== null ? <>Round <b>{round}</b></> : <>Turn <b>{turn}</b></>}</span><small>{owner}</small></span></TableBarLabel>
+      lead={<>
         {full && (onCancelFull
           ? <TableBarChip tone="warn" className={styles.full} aria-label="Full control this turn: cancel" title="Cancel Full control this turn"
             onClick={onCancelFull}>Full control</TableBarChip>
           : <TableBarChip tone="warn" className={styles.full}>Full control</TableBarChip>)}
-        <TableSteps label={own ? 'Steps of your turn: dots are your stops' : "Steps of this turn: dots are your stops on others' turns"} steps={steps} onStep={onStep} />
+        <TableBarLabel><span className={styles.turn} title={owner}>
+          <span>{round !== null ? <>Round <b>{round}</b></> : <>Turn <b>{turn}</b></>}</span><small>{owner}</small>
+        </span></TableBarLabel>
+      </>}
+      center={<TableSteps label={own ? 'Steps of your turn: dots are your stops' : "Steps of this turn: dots are your stops on others' turns"} steps={steps} onStep={onStep} />}
+      trail={<>
         <TableBarRule />
-        {notice && <TableBarChip tone="warn" media={notice.media}>{notice.text}</TableBarChip>}
-        <Primary primary={primary} full={!!full} />
-        {chip}
+        {/* The primary command from the track's edge, its notes from the
+            tools': each holds its place whatever the other says. */}
+        <div className={styles.act}>
+          <span className={styles.primary}><Primary primary={primary} full={!!full} /></span>
+          <span className={styles.notes}>
+            {notice && <TableBarChip tone="warn" media={notice.media} title={notice.text}><span className={styles.clip}>{notice.text}</span></TableBarChip>}
+            {chip}
+          </span>
+        </div>
       </>}
       end={<>
         <TableBarButton icon="log" label="Log" aria-expanded={log.open} aria-controls={log.open ? log.id : undefined} onClick={log.onToggle} />
