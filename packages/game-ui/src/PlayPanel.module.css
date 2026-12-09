@@ -51,19 +51,18 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
 .counts b { color: var(--game-soft); font-weight: 600; }
 .summary { display: block; text-overflow: ellipsis; color: var(--game-faint); }
 
-/* The open group lies on the panel itself, no tile (Plate: no boxes inside
-   boxes); a hairline closes it. Its heading stays where the folded row was;
-   only the rows below move, a 1rem step down. */
+/* The open group: a borderless tile like the bar's current step. Its heading
+   stays where the folded row was; only the rows below move, a 1rem step down. */
 .group[data-open] {
-  margin-block-end: 15px;
+  margin-block-end: 16px;
   padding-block-end: 8px;
-  border-block-end: 1px solid var(--game-line);
+  border-radius: 8px;
+  background: var(--game-panel-tile);
 }
-.group[data-open]:last-child { border-block-end: 0; }
 .group[data-open]:last-child { margin-block-end: 0; }
 .head { position: sticky; top: 0; z-index: 1; margin: 0; font: inherit; font-variant-numeric: tabular-nums; container-type: scroll-state; }
 /* Opaque, so lines never show through the stuck heading. */
-.group[data-open] .head { background: var(--game-panel-head); }
+.group[data-open] .head { border-radius: 8px 8px 0 0; background: var(--game-panel-head); }
 /* Lines scrolling under the stuck heading dissolve instead of slicing. */
 .group[data-open] .row { position: relative; }
 .group[data-open] .row::after {
@@ -77,7 +76,7 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
 /* A group inside an open group (a player's turn in a round): rows on the
    round's tile, only the round's heading sticks, the open one a shade up. */
 .lines .group { margin-inline: 4px; }
-.lines .group[data-open] { margin-block-end: 4px; border-block-end: 0; }
+.lines .group[data-open] { margin-block-end: 4px; background: var(--game-panel-head); }
 .lines .group[data-open]:last-child { margin-block-end: 0; }
 .lines .head { position: static; }
 .lines .group[data-open] .head { background: transparent; }

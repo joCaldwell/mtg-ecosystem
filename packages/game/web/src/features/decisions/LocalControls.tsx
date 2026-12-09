@@ -90,8 +90,8 @@ export function LocalControls({ control, draft, onChange, onComplete, confirmLab
           <input id={`${id}-option-${index}`} aria-describedby={`${id}-help${showError ? ` ${id}-error` : ''}`} type={control.kind === 'choice' ? 'radio' : 'checkbox'} name={id} value={option.id} checked={draft.selected.includes(option.id)} onChange={() => onChange(toggleDraft(control, draft, option.id))} />
           {media?.(option)}<span>{option.label}{tagged(option) && <small>{tagged(option)}</small>}</span>
         </label>)}</div>}
-      {control.kind === 'selection' && <p className={styles.count}>Selected {draft.selected.length}, required {control.minimum === control.maximum ? control.minimum : `${control.minimum}–${control.maximum}`}</p>}
-      {control.kind === 'selection' && control.ordered && <><h3>Chosen order, first to last</h3><ol className={styles.order}>{draft.selected.map((selected, index) => {
+      {control.kind === 'selection' && <p className={styles.count}>Selected {draft.selected.length} · Required {control.minimum === control.maximum ? control.minimum : `${control.minimum}–${control.maximum}`}</p>}
+      {control.kind === 'selection' && control.ordered && <><h3>Chosen order · first to last</h3><ol className={styles.order}>{draft.selected.map((selected, index) => {
         const option=control.options.find(value=>value.id===selected);
         const label=option?.label ?? 'Unavailable object';
         const row = `${id}-order-${index}`;

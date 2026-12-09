@@ -175,7 +175,7 @@ assert.equal(new Set(rows.map((r) => r.label)).size, 1, 'one label column');
 assert.equal(new Set(rows.filter((r) => r.expanded !== null).map((r) => r.chevron)).size, 1, 'one chevron edge');
 const turns = rows.filter((r) => r.expanded !== null);
 assert.deepEqual(turns.map((r) => [r.name, r.expanded]), [['Opening', 'false'], ['Turn 1', 'false'], ['Turn 2', 'false'], ['Turn 3', 'false'], ['Turn 4', 'true']]);
-assert.match(await drawer.getByRole('button', { name: /^Opening/ }).innerText(), /Kept 6, 2 mulligans/);
+assert.match(await drawer.getByRole('button', { name: /^Opening/ }).innerText(), /Kept 6 · 2 mulligans/);
 assert.ok(await drawer.getByRole('group', { name: 'Game totals' }).isVisible());
 
 // A turn of nine cards shows four and "+5"; an opponent's are ringed.

@@ -39,7 +39,7 @@
   scrollbar-width: none;
   border-radius: .875rem;
   background: var(--game-background);
-  box-shadow: var(--game-edge), 0 4px 14px rgb(0 0 0 / .45);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .1), 0 4px 14px rgb(0 0 0 / .45);
 }
 .row > * { flex: none; }
 .say { gap: .5em; min-inline-size: 0; }
@@ -59,7 +59,7 @@
   padding: var(--game-space-3);
   border-radius: .875rem;
   background: var(--game-background);
-  box-shadow: var(--game-edge), 0 8px 24px rgb(0 0 0 / .5);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / .1), 0 8px 24px rgb(0 0 0 / .5);
 }
 .form button { white-space: nowrap; }
 .row button > .thumb { inline-size: auto; block-size: 1.75rem; margin: 0 2px 0 -6px; }
