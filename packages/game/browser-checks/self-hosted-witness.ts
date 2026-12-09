@@ -24,7 +24,7 @@ import { freePort, repository, OBSERVATION_VERSION } from "./lib/product-session
 import type { GameIdentity, GameRecord } from "../shared/contracts.ts";
 
 const started = Date.now();
-const ORACLE_SOURCE = "f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738"; // inputs.lock.json
+const ORACLE_SOURCE = "6d478a565f622ff23d8373e31914fe5bcc141b521d5a2f4d23fcdfee90aa20f4"; // inputs.lock.json
 const { values } = parseArgs({ options: { out: { type: "string" }, server: { type: "string" } } });
 if (!values.out || !values.server) throw new Error("Pass --out DIR and --server <unpacked multiverse-server/multiverse-server>");
 const out = resolve(values.out); mkdirSync(out, { recursive: true });

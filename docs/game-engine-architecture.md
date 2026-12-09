@@ -67,6 +67,8 @@ python3 -B scripts/archive-cut.py register "$CUT" --fixture "$ORACLE_ID" --sim t
 python3 -B scripts/archive-cut.py report "$PREVIOUS_ARCHIVE" "oracle-ast-${CUT}.jsonl"
 ```
 
+A new Scryfall snapshot: lock the Oracle Cards, Default Cards and `build-paper-evidence.ts --locked` outputs by hand, `inputs.py import` each, commit, then `archive-cut.py build "$CUT" --oracle NAME --paper-evidence NAME`. D0 then matches rows by Oracle identity; the receipt lists each changed row's kind (`added`, `printed`, `exclusion`, `parse`, `source`) and `removedRows`.
+
 Printed verifier (with `MTG_PRINTED_VERIFIER_ROWS` pointing at the pinned archive):
 
 ```sh
