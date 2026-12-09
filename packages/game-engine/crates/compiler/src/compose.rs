@@ -1017,22 +1017,8 @@ pub(super) fn lower(
     compose(archive, record, None)
 }
 
-/// Every blocker the gap report should rank, without changing what lowers:
-/// the card-wide binding checks are recorded instead of returned, so the
-/// first block that also fails is named rather than hidden behind them. The
-/// definition built under deferred checks is discarded; only `lower` admits.
-pub(super) fn blockers(archive: &AcceptedArchive, record: &VerifiedRow) -> Blockers {
-    let mut found = Blockers::default();
-    if let Err(failure) = compose(archive, record, Some(&mut found))
-        && !(failure.path == "compose" && failure.reason == BLOCKS_FAILED)
-    {
-        found.card = Some(failure);
-    }
-    found
-}
-
 /// A card-wide reference-graph check: enforced by `lower`, recorded (every
-/// failure, in the enforced order) by `blockers`.
+/// failure, in the enforced order) by `probe_blockers`.
 fn binding_gate(
     check: Result<(), Failure>,
     deferred: &mut Option<&mut Blockers>,
@@ -1054,18 +1040,15 @@ fn compose(
     compose_card(archive, ingest::read_card(record)?, deferred)
 }
 
-/// The blocker probe's entry: the deferred blockers of a card it has already
-/// read (and possibly edited), and the card-wide failure if one stopped it.
-#[cfg(test)]
-pub(crate) fn probe_blockers(
-    archive: &AcceptedArchive,
-    card: ingest::CardSource,
-) -> (Blockers, Option<Failure>) {
+/// The blocker probe's entry (`coverage/blocker_probe.rs`, its only caller):
+/// the deferred blockers of a card it has already read (and possibly
+/// edited), with the card-wide failure if one stopped it.
+pub(crate) fn probe_blockers(archive: &AcceptedArchive, card: ingest::CardSource) -> Blockers {
     let mut found = Blockers::default();
-    let failure = compose_card(archive, card, Some(&mut found))
+    found.card = compose_card(archive, card, Some(&mut found))
         .err()
         .filter(|failure| !(failure.path == "compose" && failure.reason == BLOCKS_FAILED));
-    (found, failure)
+    found
 }
 
 fn compose_card(

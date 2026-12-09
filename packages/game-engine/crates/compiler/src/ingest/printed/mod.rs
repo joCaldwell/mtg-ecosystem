@@ -42,11 +42,6 @@ fn present_error<'de, D: serde::Deserializer<'de>>(
 
 impl ArchivedResult {
     pub(in crate::ingest) fn complete(&self) -> Result<ParseResult, Failure> {
-        #[cfg(test)]
-        if crate::compose::probe::partial_faces() && (!self.ok || self.lines.iter().any(|l| !l.ok))
-        {
-            return Ok(self.parsed_lines());
-        }
         // The evidence accepts null as an absent diagnostic. The successful
         // compiler result has no diagnostic field at all.
         if self.lines.iter().any(|line| line.error.is_some()) {
@@ -72,46 +67,6 @@ impl ArchivedResult {
     }
 }
 
-impl ArchivedResult {
-    /// The face as if only its parsed lines were printed (the blocker
-    /// probe's read of a partly parsed face).
-    #[cfg(test)]
-    fn parsed_lines(&self) -> ParseResult {
-        let lines: Vec<SourceLine> = (self.lines.iter().filter(|line| line.ok))
-            .map(|line| SourceLine {
-                text: line.text.clone(),
-                ok: true,
-                ability: line.ability.clone().unwrap_or(Value::Null),
-                recorded_costs: line.recorded_costs.clone(),
-                node_starts: line.node_starts.clone(),
-            })
-            .collect();
-        let asts: Vec<&Value> = lines.iter().map(|line| &line.ability).collect();
-        ParseResult {
-            _name: self.name.clone(),
-            ok: true,
-            abilities: RawValue::from_string(
-                serde_json::to_string(&asts).expect("AST values serialize"),
-            )
-            .expect("serialized JSON is valid"),
-            lines,
-        }
-    }
-
-    /// Every printed line: (parsed, text, grammar error).
-    #[cfg(test)]
-    pub(in crate::ingest) fn probe_lines(&self) -> Vec<(bool, &str, Option<&str>)> {
-        (self.lines.iter())
-            .map(|line| {
-                (
-                    line.ok,
-                    line.text.as_str(),
-                    line.error.as_ref().and_then(|e| e.as_deref()),
-                )
-            })
-            .collect()
-    }
-}
 
 pub(super) fn verify(
     source: &Value,

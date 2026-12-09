@@ -121,14 +121,15 @@ pub(super) fn blockers<'a>(archive: &AcceptedArchive, fixture: impl Into<Fixture
     match fixture.into() {
         Fixture::Exact(raw) => {
             let verified = ingest::verify_current_fixture(archive, raw).unwrap();
-            super::blockers(archive, &verified)
+            match ingest::read_card(&verified) {
+                Ok(card) => probe_blockers(archive, card),
+                Err(failure) => Blockers {
+                    card: Some(failure),
+                    ..Blockers::default()
+                },
+            }
         }
-        Fixture::Edited(edited) => {
-            let (mut found, failure) =
-                probe_blockers(archive, edited_card(archive, edited).unwrap());
-            found.card = failure;
-            found
-        }
+        Fixture::Edited(edited) => probe_blockers(archive, edited_card(archive, edited).unwrap()),
     }
 }
 

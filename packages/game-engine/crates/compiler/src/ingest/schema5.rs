@@ -197,16 +197,6 @@ pub(crate) struct VerifiedRow {
 }
 
 impl VerifiedRow {
-    /// Per face, every printed line: (parsed, text, grammar error).
-    #[cfg(test)]
-    pub(crate) fn probe_lines(&self) -> Vec<Vec<(bool, &str, Option<&str>)>> {
-        (self.faces.iter())
-            .map(|face| {
-                face.as_ref()
-                    .map_or_else(Vec::new, |result| result.probe_lines())
-            })
-            .collect()
-    }
 
     pub(crate) fn failed_face_location(&self) -> Option<String> {
         self.faces.iter().enumerate().find_map(|(i, face)| {
