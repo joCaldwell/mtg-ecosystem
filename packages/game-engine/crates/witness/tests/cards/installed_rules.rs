@@ -2,7 +2,7 @@
 //! A player rule (CR 101.2) fixes its players as it resolves; "damage can't
 //! be prevented" (CR 615.12) outlasts a prevention shield created earlier.
 //! Both end in cleanup (CR 514.2).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{DamageKindFilter, PlayerAction, Tiers, definition_tiers};
 use mtg_core::testkit::*;
 use mtg_witness::equipped::cast;

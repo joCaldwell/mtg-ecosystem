@@ -1,5 +1,5 @@
 //! CR 118.11, 122.6, 601.2b/h, 602.2b, 614.16, 616.1, 701.68.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{CounterKind, StaticRule};
 use mtg_contracts::{QuantityModification, StaticEffect};

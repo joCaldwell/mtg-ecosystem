@@ -3,7 +3,7 @@
 //! read once as the token count (CR 608.2f, 608.2h), from frozen R7-2
 //! source. Every finished resolution replays in all trace modes at quanta 1
 //! and u64::MAX.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
@@ -205,7 +205,7 @@ fn listed_players_draw_in_apnap_order() {
     }
 }
 
-/// CR 111.2, 608.2f, 714.2a: Chapter I creates one Food for each of its
+/// CR 111.2, 608.2f, 715.2a: Chapter I creates one Food for each of its
 /// two distinct players, in the same batch.
 #[test]
 fn oath_of_the_grey_host_creates_two_foods_together() {

@@ -1,7 +1,7 @@
 // Predicates about how many colors an object is, after "that's" / "is".
 // CR 105.1–105.2: an object is zero or more of the five colors; one that is
 // none of them is colorless.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectFilter } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

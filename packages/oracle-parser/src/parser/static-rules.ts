@@ -1,8 +1,8 @@
 // Static abilities that state a rule about one event or procedure instead of
 // modifying characteristics: what happens as a permanent enters, what a
 // permanent can be attached to, and how the untap step treats permanents.
-// CR 301.5, 303.4, 502.3, 614.1c, 614.12, 731.1:
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// CR 301.5, 303.4, 502.3, 614.1c, 614.12, 732.1:
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectRef, PlayerRef, StaticEffect } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";
@@ -17,7 +17,7 @@ function isWord(token: Token | undefined, ...values: string[]): boolean {
 
 /** "If it's neither day nor night, it becomes day as this creature enters."
  * The designation changes while the permanent is entering (CR 614.1c,
- * 731.1), exactly like "As ~ enters, …"; it is neither a trigger nor an
+ * 732.1), exactly like "As ~ enters, …"; it is neither a trigger nor an
  * instruction that resolves. Only day/night changes are known to be worded
  * with the entering clause last. */
 function parseTrailingAsEnters(c: Cursor): StaticEffect | null {

@@ -224,9 +224,11 @@ fn validate_trigger_source(
         || fact.controller.0 >= 4
         || fact.default_controller.0 >= 4
         || intrinsic.is_some_and(|definition| {
-            // CR 702.29c: a discard of this card triggers from the
-            // graveyard it was put into, under its owner's control.
-            let graveyard = definition.condition.pattern().discards_source();
+            // CR 113.6m, 702.29c: a discard of this card, or an effect
+            // moving it out of its graveyard, triggers from that graveyard,
+            // under its owner's control (CR 108.4a, 603.3a).
+            let graveyard = definition.condition.pattern().discards_source()
+                || definition.moves_own_graveyard_card();
             let (expected, actual) = if graveyard {
                 (
                     FunctioningZone::Graveyard,
@@ -239,8 +241,7 @@ fn validate_trigger_source(
             };
             definition.functioning_zone != expected
                     || fact.zone != actual
-                    || (graveyard
-                        && (fact.controller != fact.owner || controller != fact.owner))
+                    || (graveyard && controller != fact.owner)
                     // CR 603.3a: a spell's ability is controlled by the
                     // spell's controller, who may have cast another
                     // player's card (CR 608.2g).
@@ -255,7 +256,7 @@ fn validate_trigger_source(
 
 /// CR 113.7a, 113.10a: exactly a granted trigger records its grantor: the
 /// incarnation its grant names, from a face that incarnation can have
-/// (CR 712.18), as it was on the battlefield when the trigger triggered,
+/// (CR 712.15), as it was on the battlefield when the trigger triggered,
 /// with each viewer's handle. The face is the identity's alone. A trigger
 /// a resolved effect grants records none: it names a live spell-grant
 /// effect, which keeps its installer's facts (CR 611.2a, 514.2).

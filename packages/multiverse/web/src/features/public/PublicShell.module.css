@@ -71,3 +71,6 @@
     padding: 0 var(--s-4);
   }
 }
+
+/* Inside the app the page draws its own gutters and widths. */
+.inApp { --page-gutter: 0px; }

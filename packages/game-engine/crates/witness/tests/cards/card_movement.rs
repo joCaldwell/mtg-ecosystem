@@ -1,6 +1,6 @@
 //! current-cut card movement, discard and private library procedures.
 //! CR 101.4, 102.2, 400.2, 400.7, 601.2c, 608.2b-d, 701.9, 701.20, 701.23, 701.24b, 806.1, 903.2:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {

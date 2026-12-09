@@ -1,6 +1,6 @@
 //! current-cut zone changes performed by the shared evaluator.
 //! CR 110.2a, 400.3, 400.7, 401.4, 603.2, 608.2b-c, 608.2h, 701.24a:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::Definition;
 use mtg_core::testkit::*;
 

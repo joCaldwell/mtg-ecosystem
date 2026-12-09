@@ -1,5 +1,5 @@
 //! Intrinsic and continuous layer-6 granted keywords. CR 702.2/9/10/15/17/20, 120.3f, 510.2, 704.5h.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -97,7 +97,7 @@ impl RulesTxn {
     // CR 702.13b, 702.28b, 702.31b, 702.36b, 702.118b: checked against the
     // current characteristics at the declaration (CR 509.1b); different
     // evasion abilities are cumulative.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     fn evasion_prevents_block(
         &self,
@@ -110,7 +110,7 @@ impl RulesTxn {
 
     // CR 509.1b/702.14: each attack has its own defending player. Basic land
     // types are current subtypes, independently of the Basic supertype.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     fn landwalk_prevents_block(&self, attacker: ObjectId, keywords: &[KeywordAbility]) -> bool {
         landwalk_prevents_block(self, attacker, keywords)
@@ -132,8 +132,7 @@ fn has_color(source: &Characteristics) -> bool {
 }
 fn printed_protection_from_everything(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
     Ok(txn
-        .copiable_definition(object)?
-        .keywords
+        .copiable_keywords(object)?
         .contains(&KeywordAbility::ProtectionFromEverything)
         && !txn.printed_abilities_lost(object)?)
 }

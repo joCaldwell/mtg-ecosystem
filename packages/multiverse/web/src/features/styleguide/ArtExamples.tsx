@@ -1,7 +1,7 @@
 import styles from "./ArtExamples.module.css";
 import { useSession } from "../../app/Session.tsx";
 import type { ArtFacts } from "../../domain/art.ts";
-import { DeckArt, DeckThumbnail } from "../../mtg/index.ts";
+import { DeckArt, DeckPlate, DeckThumbnail } from "../../mtg/index.ts";
 import { Section, Stack, Text } from "../../ui/index.ts";
 
 // Fixed examples, so the reference looks the same for every viewer. These are
@@ -22,16 +22,16 @@ function Example({ label, children }: { label: string; children: string }) {
 export function ArtExamples() {
   const { session } = useSession();
   return <Section title="Deck art"><Stack gap={6}>
-    <Text>Real Scryfall crops in gallery tiles and header bands, each credited inside its own crop. Frames reserve their space before images load.</Text>
+    <Text>Real Scryfall crops, each credited inside its own crop. Frames reserve their space before images load.</Text>
     <div className={styles.grid}>
-      <DeckArt cards={[AKIRI]} identity="W"><Example label="Strip · single">Roster card. The commander is named on the card, so the credit is the artist alone.</Example></DeckArt>
-      <DeckArt cards={PAIR} identity="WR"><Example label="Strip · partners">Two crops, one credit in each half.</Example></DeckArt>
-      <DeckArt cards={[RUNE_TAIL]} identity="W"><Example label="Strip · double-faced">Credited by its front face.</Example></DeckArt>
-      <DeckArt cards={[]}><Example label="No commander">No art; a quiet identity surface keeps the same gallery frame.</Example></DeckArt>
-      <DeckArt cards={[{ ...AKIRI, artist: null }]} identity="W"><Example label="Unknown artist">Uncredited art is never drawn.</Example></DeckArt>
-      <div className={styles.unavailable}><DeckArt cards={PAIR} identity="WR"><Example label="Image failed">The frame keeps its space; the credit goes with the picture.</Example></DeckArt></div>
+      <figure className={styles.plate}><DeckPlate cards={[AKIRI]} identity="W" /><Example label="Plate, single">Deck tiles and the public deck page. The art keeps its own size inside a mat tinted by the deck's colours; the commander is named beside it, so the credit is the artist alone.</Example></figure>
+      <figure className={styles.plate}><DeckPlate cards={PAIR} identity="WR" /><Example label="Plate, partners">Two crops share the plate, one credit in each.</Example></figure>
+      <figure className={styles.plate}><DeckPlate cards={[RUNE_TAIL]} identity="W" /><Example label="Plate, double-faced">Credited by its front face.</Example></figure>
+      <figure className={styles.plate}><DeckPlate cards={[]} identity="" /><Example label="No commander">An empty plate keeps the tile's shape.</Example></figure>
+      <figure className={styles.plate}><DeckPlate cards={[{ ...AKIRI, artist: null }]} identity="W" /><Example label="Unknown artist">Uncredited art is never drawn.</Example></figure>
+      <DeckArt cards={[ALENA]} identity="G"><Example label="Strip">First run and not found: a band of art over a short note.</Example></DeckArt>
     </div>
-    <DeckArt cards={PAIR} variant="editor" identity="WR"><Example label="Editor">The deck editor and the public deck page. Commander art fades into the title's black canvas.</Example></DeckArt>
+    <DeckArt cards={PAIR} variant="editor" identity="WR"><Example label="Editor">The deck editor. Commander art fades into the title's black canvas.</Example></DeckArt>
     <DeckArt cards={PAIR} variant="banner" identity="WR"><Example label="Banner">Phone deck header.</Example></DeckArt>
     <DeckArt cards={session.backdrop ? [session.backdrop] : [ALENA]} variant="backdrop"><Example label="Backdrop">Sign-in and first run. No card is named nearby, so the credit names it.</Example></DeckArt>
     <div className={styles.thumbs}>

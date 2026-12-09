@@ -1,8 +1,8 @@
 //! SPECIAL-MANA: monocolored hybrid symbols `{2/C}` from exact current-cut
 //! source. Each is announced as one mana of its color or {2} before the cost
 //! locks, and counts 2 toward mana value in every zone (CR 107.4e, 202.3f,
-//! 601.2b, 601.2f-h, 733.1).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! 601.2b, 601.2f-h, 734.1).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 macro_rules! record {

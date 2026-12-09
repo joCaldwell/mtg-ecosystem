@@ -1,5 +1,5 @@
 //! Independent permitted-capture and hypothetical-origin adversarial proofs.
-//! CR103.5/.5c,117.3/.4,302.6,400.2/.7,401.2/.3,402.3,701.24a,733.1/.2.
+//! CR103.5/.5c,117.3/.4,302.6,400.2/.7,401.2/.3,402.3,701.24a,734.1/.2.
 //! Constructors below read capture DTOs only; trusted real snapshots are used
 //! separately to verify that paired test roots actually differ in hidden state.
 use mtg_contracts::{CardKind, canonical, digest, sha256};

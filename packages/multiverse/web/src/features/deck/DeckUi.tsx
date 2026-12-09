@@ -1,8 +1,7 @@
 // What is on screen in the deck view that the server does not know about:
-// the grouping, the open tab, the open card, the selection, and whether a
-// review is in progress. One reducer, so the rules between them live in one
-// place — opening a card clears nothing, starting a review switches the panel
-// to Review, and so on.
+// the grouping, the open tab, the open card and the selection. One reducer,
+// so the rules between them live in one place — opening a card clears
+// nothing, choosing a tab closes the card, and so on.
 
 import { createContext, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode, type RefObject } from "react";
 import type { SortBy } from "../../domain/cards.ts";
@@ -37,12 +36,6 @@ export interface DeckUiState {
   openCard: OpenCard | null;
   /** oracle_ids the owner has selected for a bulk action. Also reported as focus. */
   selected: string[];
-  /** Review mode: pending proposal items are drawn into the list. */
-  reviewing: boolean;
-  /** Index into the pending review units (domain/review.ts). */
-  cursor: number;
-  /** Key of the unit whose rejection reason is being typed. */
-  rejecting: string | null;
   dialog: DeckDialog | null;
 }
 
@@ -57,10 +50,6 @@ type Action =
   | { t: "openCard"; card: OpenCard | null }
   | { t: "toggleSelected"; oracleId: string }
   | { t: "clearSelection" }
-  | { t: "startReview" }
-  | { t: "stopReview" }
-  | { t: "cursor"; index: number }
-  | { t: "rejecting"; key: string | null }
   | { t: "dialog"; value: DeckDialog | null };
 
 const GROUP_BY_KEY = "deck.groupBy";
@@ -96,14 +85,6 @@ function reducer(ui: DeckUiState, action: Action): DeckUiState {
     }
     case "clearSelection":
       return { ...ui, selected: [] };
-    case "startReview":
-      return { ...ui, reviewing: true, tab: "review", openCard: null, cursor: 0, rejecting: null };
-    case "stopReview":
-      return { ...ui, reviewing: false, rejecting: null };
-    case "cursor":
-      return { ...ui, cursor: Math.max(0, action.index), rejecting: null };
-    case "rejecting":
-      return { ...ui, rejecting: action.key, ...(action.key ? { tab: "review", openCard: null } : {}) };
     case "dialog":
       return { ...ui, dialog: action.value };
   }
@@ -123,22 +104,19 @@ export interface DeckUi extends DeckUiState {
   cancelCardLookup: () => void;
   toggleSelected: (oracleId: string) => void;
   clearSelection: () => void;
-  startReview: () => void;
-  stopReview: () => void;
-  setCursor: (index: number) => void;
-  setRejecting: (key: string | null) => void;
   openDialog: (value: DeckDialog) => void;
   closeDialog: () => void;
 }
 
 const DeckUiContext = /* @__PURE__ */ createContext<DeckUi | null>(null);
 
-export function DeckUiProvider({ children }: { children: ReactNode }) {
+/** `groupBy` fixes a reader's first grouping and keeps their choice out of the owner's saved one. */
+export function DeckUiProvider({ children, groupBy: fixedGroupBy }: { children: ReactNode; groupBy?: GroupBy }) {
   const cardOrigin = useRef<HTMLElement | null>(null);
   const currentCard = useRef<OpenCard | null>(null);
   const inspectionEpoch = useRef(0);
   const [ui, dispatch] = useReducer(reducer, null, (): DeckUiState => ({
-    groupBy: localStorage.getItem(GROUP_BY_KEY) === "type" ? "type" : "slot",
+    groupBy: fixedGroupBy ?? (localStorage.getItem(GROUP_BY_KEY) === "type" ? "type" : "slot"),
     sortBy: storedSortBy(),
     searchTerm: "",
     tagIds: [],
@@ -147,18 +125,16 @@ export function DeckUiProvider({ children }: { children: ReactNode }) {
     tab: "brief",
     openCard: null,
     selected: [],
-    reviewing: false,
-    cursor: 0,
-    rejecting: null,
     dialog: null,
   }));
   currentCard.current = ui.openCard;
 
   useEffect(() => () => { inspectionEpoch.current++; }, []);
 
+  const persistGroupBy = fixedGroupBy === undefined;
   useEffect(() => {
-    localStorage.setItem(GROUP_BY_KEY, ui.groupBy);
-  }, [ui.groupBy]);
+    if (persistGroupBy) localStorage.setItem(GROUP_BY_KEY, ui.groupBy);
+  }, [ui.groupBy, persistGroupBy]);
 
   useEffect(() => {
     localStorage.setItem(SORT_BY_KEY, ui.sortBy);
@@ -190,10 +166,6 @@ export function DeckUiProvider({ children }: { children: ReactNode }) {
       cancelCardLookup,
       toggleSelected: (oracleId: string) => dispatch({ t: "toggleSelected", oracleId }),
       clearSelection: () => dispatch({ t: "clearSelection" }),
-      startReview: () => { cancelCardLookup(); dispatch({ t: "startReview" }); },
-      stopReview: () => dispatch({ t: "stopReview" }),
-      setCursor: (index: number) => dispatch({ t: "cursor", index }),
-      setRejecting: (key: string | null) => { if (key) cancelCardLookup(); dispatch({ t: "rejecting", key }); },
       openDialog: (value: DeckDialog) => { cancelCardLookup(); dispatch({ t: "dialog", value }); },
       closeDialog: () => dispatch({ t: "dialog", value: null }),
     };

@@ -24,18 +24,19 @@ export function App() {
   return (
     <ErrorBoundary><ToastProvider><a className="skip-link" href="#main-content" onClick={(e) => { e.preventDefault(); document.getElementById("main-content")?.focus(); }}>Skip to main content</a><Suspense fallback={<Loading />}>
       <SessionProvider open={open}>
-        {route.page === "shared" ? <CardProviders><PublicDeckPage slug={route.slug} comments={route.comments} key={route.slug} /></CardProviders>
-          : route.page === "user" ? <CardProviders><PublicProfilePage handle={route.handle} key={route.handle} /></CardProviders>
-          : route.page === "join" ? <CardProviders><JoinPage code={route.code} key={route.code} /></CardProviders>
-          : route.page === "browse" ? <Browse route={route} />
+        {route.page === "join" ? <CardProviders><JoinPage code={route.code} key={route.code} /></CardProviders>
+          : route.page === "shared" || route.page === "user" || route.page === "browse" ? <Shared route={route} />
           : <AppProviders><SignedIn route={route} /></AppProviders>}
       </SessionProvider>
     </Suspense></ToastProvider></ErrorBoundary>
   );
 }
 
-/** Browse is in the app when signed in and a shared page when not. */
-function Browse({ route }: { route: Route }) {
+/** Browse, a shared deck and a profile are in the app when signed in, and
+ *  shared pages in their own frame when not. */
+function Shared({ route }: { route: Route }) {
   const { session } = useSession();
-  return session.mode === "local" || session.user ? <AppProviders><SignedIn route={route} /></AppProviders> : <CardProviders><PublicBrowse /></CardProviders>;
+  if (session.mode === "local" || session.user) return <AppProviders><SignedIn route={route} /></AppProviders>;
+  return <CardProviders>{route.page === "shared" ? <PublicDeckPage slug={route.slug} comments={route.comments} key={route.slug} />
+    : route.page === "user" ? <PublicProfilePage handle={route.handle} key={route.handle} /> : <PublicBrowse />}</CardProviders>;
 }

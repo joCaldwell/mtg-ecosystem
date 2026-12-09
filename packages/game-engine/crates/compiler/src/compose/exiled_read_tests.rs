@@ -1,7 +1,7 @@
 //! A present read of the one object an earlier step exiled face up reads the
 //! step's result (CR 608.2h): exact frozen rows, each guard pinned by a
 //! neighbour that fails it.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::tests::{EditedSource, Fixture, changed, composed};
 use super::*;
 use crate::tests::CURRENT;

@@ -1725,7 +1725,7 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if
                     objects.iter().any(|&id| txn.current(id).is_ok_and(Object::present_on_battlefield)))
         }
-        // CR 701.27c-f: the source can still turn over.
+        // CR 701.27d-g: the source can still turn over.
         Evaluated::ChangeFace { .. } => {
             txn.source_transformable(txn.entry(txn.kernel_root()?.stack_id)?)?
         }

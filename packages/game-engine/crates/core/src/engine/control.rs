@@ -2,7 +2,7 @@
 //! durations, caching the derived controllers (`layers::control`) and
 //! exiling what a departed player would control. Pinned CR 109.5, 110.2,
 //! 302.6, 506.4, 611.2b, 611.3 and 800.4a-c.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 impl RulesTxn {

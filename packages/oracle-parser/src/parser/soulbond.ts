@@ -1,6 +1,6 @@
 // CR 702.95b-e: soulbond pairs two creatures. Abilities may ask whether a
 // creature is paired and may refer to both members of its pair.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Condition, ObjectFilter, ObjectRef, StaticEffect, StaticModifier } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { bindOtherExclusion } from "./other-exclusion.ts";

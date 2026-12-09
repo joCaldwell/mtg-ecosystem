@@ -1,15 +1,16 @@
-//! CR 400.7 and 707.2 (2026-09-25): every incarnation's copiable values are
+//! CR 400.7 and 707.2 (2026-11-06): every incarnation's copiable values are
 //! its immutable physical (or generated token) definition and, for two-part
-//! cards, the face chosen for that incarnation (CR 712.8a,f, 715.3b) or the
-//! face a transforming permanent currently has up (CR 712.8d-e, 712.18).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! cards, the face chosen for that incarnation (CR 712.6a,e, 716.3b) or the
+//! face a transforming permanent currently has up (CR 712.6c-d, 712.15).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_contracts::kir::{Change, CopyException, Supertype};
 
 /// What a copiable-values read is about (CR 707.2). Every view answers the
 /// face-down, transform and two-face questions in `copiable_values`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum CopiableView<'a> {
-    /// A present incarnation: the face it has up now (CR 712.18), or its
+    /// A present incarnation: the face it has up now (CR 712.15), or its
     /// face-down characteristics (CR 708.2).
     Live(ObjectId),
     /// Captured facts (CR 608.2h): the incarnation, how many times it had
@@ -21,7 +22,7 @@ pub(crate) enum CopiableView<'a> {
         copy: Option<&'a CopiedValues>,
     },
     /// A stack item: a spell's object, or the face an ability came from
-    /// (CR 113.7a, 712.18).
+    /// (CR 113.7a, 712.15).
     Stack(&'a StackInstance),
     /// The spell a copy is made from (CR 707.10, 707.10g): its incarnation,
     /// and whether it was cast face down.
@@ -48,7 +49,8 @@ pub struct ValuesKey {
 /// CR 707.2, 707.3, 708.2: the copiable values a permanent is a copy of: a
 /// card's face (a copy of a copy names the original's) with the activated
 /// abilities copy exceptions added to them (CR 707.9a), or the face-down
-/// characteristics.
+/// characteristics; either way with the characteristics its exceptions
+/// changed (CR 707.9b).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CopiedValues {
@@ -56,8 +58,15 @@ pub enum CopiedValues {
         key: ValuesKey,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         gained: Vec<AbilityKey>,
+        /// CR 707.9b: the characteristics its exceptions changed, in order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        changes: Vec<CopyException>,
     },
-    FaceDown,
+    FaceDown {
+        /// CR 707.9b: a copy of face-down values keeps its exceptions.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        changes: Vec<CopyException>,
+    },
 }
 
 /// CR 707.9a: an activated ability a copy exception added to copiable
@@ -72,17 +81,35 @@ pub struct AbilityKey {
 
 impl CopiedValues {
     /// CR 707.2, 707.3: the values `original` has now, which a copy of it
-    /// takes, the abilities its exceptions gained included.
+    /// takes, what its exceptions gained and changed included.
     pub(crate) fn of(txn: &RulesTxn, original: ObjectId) -> Result<Self, String> {
-        Ok(
-            match txn.copiable_values(CopiableView::Live(original))?.key {
-                Some(key) => Self::Card {
-                    key,
-                    gained: txn.gained_abilities(txn.current(original)?).to_vec(),
-                },
-                None => Self::FaceDown,
+        let values = txn.copiable_values(CopiableView::Live(original))?;
+        Ok(match values.key {
+            Some(key) => Self::Card {
+                key,
+                gained: txn.gained_abilities(txn.current(original)?).to_vec(),
+                changes: values.changes.to_vec(),
             },
-        )
+            None => Self::FaceDown {
+                changes: values.changes.to_vec(),
+            },
+        })
+    }
+
+    /// CR 707.9b: adds characteristic `changes` to these values.
+    pub(crate) fn change(&mut self, changes: &[CopyException]) {
+        match self {
+            Self::Card { changes: own, .. } | Self::FaceDown { changes: own } => {
+                own.extend_from_slice(changes)
+            }
+        }
+    }
+
+    /// CR 707.9b: the characteristics these values' exceptions changed.
+    pub(crate) fn changes(&self) -> &[CopyException] {
+        match self {
+            Self::Card { changes, .. } | Self::FaceDown { changes } => changes,
+        }
     }
 
     /// CR 707.2: the printed card these values came from, which a copy
@@ -92,7 +119,7 @@ impl CopiedValues {
             txn,
             match self {
                 Self::Card { key, .. } => Some(key.card),
-                Self::FaceDown => None,
+                Self::FaceDown { .. } => None,
             },
         )
     }
@@ -101,20 +128,25 @@ impl CopiedValues {
     /// ability a printed activated ability of its face.
     pub(crate) fn valid(&self, txn: &RulesTxn) -> bool {
         match self {
-            Self::Card { key, gained } => {
-                txn.face_definition(*key).is_ok()
+            Self::Card {
+                key,
+                gained,
+                changes,
+            } => {
+                changes.iter().all(CopyException::valid_change)
+                    && txn.face_definition(*key).is_ok()
                     && gained.iter().all(|ability| {
                         txn.face_definition(ability.key)
                             .is_ok_and(|face| face.activated.len() > ability.index as usize)
                     })
             }
-            Self::FaceDown => true,
+            Self::FaceDown { changes } => changes.iter().all(CopyException::valid_change),
         }
     }
 }
 
 impl ValuesKey {
-    /// The face these values are printed on (CR 712.18).
+    /// The face these values are printed on (CR 712.15).
     #[inline]
     pub(crate) fn face(self) -> CardFace {
         self.face
@@ -128,7 +160,7 @@ impl ValuesKey {
 /// spell); otherwise it is that one face, and `face` is `Front`. A
 /// face-down object's values are the face-down characteristics, face up.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct CopiableValues<'d> {
+pub(crate) struct CopiableValues<'d, 'c> {
     pub(crate) definition: &'d Definition,
     pub(crate) face: CardFace,
     /// The card whose printed values these are; `None` for face-down
@@ -139,9 +171,11 @@ pub(crate) struct CopiableValues<'d> {
     /// The card and the face whose printed values these are; `None` with
     /// `card`.
     key: Option<ValuesKey>,
+    /// CR 707.9b: what the copy effect's exceptions change in them.
+    pub(crate) changes: &'c [CopyException],
 }
 
-impl<'d> CopiableValues<'d> {
+impl<'d> CopiableValues<'d, '_> {
     /// The key of these values, for a reader that takes one; face-down
     /// characteristics have none (CR 708.2).
     #[inline]
@@ -155,6 +189,79 @@ impl<'d> CopiableValues<'d> {
         self.definition
             .face(self.face)
             .ok_or_else(|| "card has no selected face".into())
+    }
+
+    /// CR 707.9b: the characteristics of the face that is up, as the copy
+    /// exceptions changed them.
+    pub(crate) fn characteristics(&self) -> Result<std::borrow::Cow<'d, Characteristics>, String> {
+        let face = self.current()?;
+        if self.changes.is_empty() {
+            return Ok(std::borrow::Cow::Borrowed(&face.characteristics));
+        }
+        let mut characteristics = face.characteristics.clone();
+        change_characteristics(&mut characteristics, self.changes);
+        Ok(std::borrow::Cow::Owned(characteristics))
+    }
+
+    /// CR 707.9a: the keywords of the face that is up and those the copy
+    /// exceptions added.
+    pub(crate) fn keywords(&self) -> Result<std::borrow::Cow<'d, [KeywordAbility]>, String> {
+        let face = self.current()?;
+        if self.changes.is_empty() {
+            return Ok(std::borrow::Cow::Borrowed(&face.keywords));
+        }
+        let mut keywords = face.keywords.clone();
+        change_keywords(&mut keywords, self.changes);
+        Ok(std::borrow::Cow::Owned(keywords))
+    }
+
+    /// CR 707.2, 707.9: the whole definition a token copy of these values
+    /// keeps, its exceptions applied.
+    pub(crate) fn changed_definition(&self) -> Definition {
+        let mut definition = self.definition.clone();
+        change_characteristics(&mut definition.characteristics, self.changes);
+        change_keywords(&mut definition.keywords, self.changes);
+        definition
+    }
+}
+
+/// CR 707.9b, 707.9d: added card types join the others in canonical order
+/// (as layer 4 adds them); removed supertypes are gone.
+fn change_characteristics(characteristics: &mut Characteristics, changes: &[CopyException]) {
+    for change in changes {
+        if let CopyException::Types {
+            add,
+            remove_supertypes,
+        } = change
+        {
+            let printed = characteristics.clone();
+            layers::types::apply_type_change(
+                characteristics,
+                &Change::AddTypes { kinds: add.clone() },
+                &printed,
+                &mut false,
+            );
+            for supertype in remove_supertypes {
+                match supertype {
+                    Supertype::Legendary => characteristics.legendary = false,
+                    Supertype::Basic => characteristics.basic = false,
+                    Supertype::Snow => characteristics.snow = false,
+                }
+            }
+        }
+    }
+}
+
+/// CR 707.9a: each added keyword once.
+fn change_keywords(keywords: &mut Vec<KeywordAbility>, changes: &[CopyException]) {
+    for change in changes {
+        if let CopyException::Keywords { keywords: added } = change {
+            for keyword in added {
+                if !keywords.contains(keyword) {
+                    keywords.push(*keyword);
+                }
+            }
+        }
     }
 }
 
@@ -218,10 +325,10 @@ impl RulesTxn {
     /// (`copiable_definition`, `stack_definition`, `fact_definition`) and
     /// token and spell copies all read through it.
     #[inline]
-    pub(crate) fn copiable_values(
-        &self,
-        view: CopiableView<'_>,
-    ) -> Result<CopiableValues<'_>, String> {
+    pub(crate) fn copiable_values<'t: 'c, 'c>(
+        &'t self,
+        view: CopiableView<'c>,
+    ) -> Result<CopiableValues<'t, 'c>, String> {
         copiable_values(self, view)
     }
 
@@ -245,6 +352,16 @@ impl RulesTxn {
         object: &Object,
     ) -> Result<std::borrow::Cow<'_, Characteristics>, String> {
         copiable_characteristics(self, object)
+    }
+
+    /// CR 613.1f, 707.9a: the keywords `object`'s copiable values give it,
+    /// those its copy exceptions added included.
+    #[inline]
+    pub(crate) fn copiable_keywords(
+        &self,
+        object: ObjectId,
+    ) -> Result<Vec<KeywordAbility>, String> {
+        copiable_keywords(self, object)
     }
 
     /// CR 602.2: the activated ability `ability` of `object`, as its
@@ -293,7 +410,7 @@ impl RulesTxn {
         kind_activated(self, kind, source)
     }
 
-    /// CR 113.7a, 712.18: an activated or triggered ability on the stack is
+    /// CR 113.7a, 712.15: an activated or triggered ability on the stack is
     /// the ability of the face it was activated or triggered from, even after
     /// its source transforms; a spell has the characteristics of its object.
     #[inline]
@@ -309,12 +426,12 @@ impl RulesTxn {
     /// was up is the token's own (`ObjectId::face`). Restoring a token copy
     /// reads this and no face of `original`.
     #[inline]
-    pub(crate) fn copied_definition(
-        &self,
+    pub(crate) fn copied_definition<'t: 'c, 'c>(
+        &'t self,
         original: ObjectId,
         face_down: bool,
-        copy: Option<&CopiedValues>,
-    ) -> Result<CopiableValues<'_>, String> {
+        copy: Option<&'c CopiedValues>,
+    ) -> Result<CopiableValues<'t, 'c>, String> {
         copied_definition(self, original, face_down, copy)
     }
 
@@ -334,7 +451,7 @@ impl RulesTxn {
     #[inline]
     pub(crate) fn copied_oracle_id(
         &self,
-        values: &CopiableValues<'_>,
+        values: &CopiableValues<'_, '_>,
     ) -> Result<Option<String>, String> {
         copied_oracle_id(self, values)
     }
@@ -375,7 +492,7 @@ impl RulesTxn {
 
     /// The physical card (or generated token) that represents an object,
     /// whatever its copiable values: whether it can transform
-    /// (CR 701.27c, 712.8), the hidden card of a face-down object (CR 708.8),
+    /// (CR 701.27d, 712.7), the hidden card of a face-down object (CR 708.8),
     /// layout gates, and invariants that a saved id names a card face.
     #[inline]
     pub(crate) fn physical_definition(&self, card: CardId) -> Result<&Definition, String> {
@@ -420,7 +537,10 @@ fn fact_key(txn: &RulesTxn, fact: &ObjectBefore) -> Result<Option<ValuesKey>, St
         .key)
 }
 
-fn copied_oracle_id(txn: &RulesTxn, values: &CopiableValues<'_>) -> Result<Option<String>, String> {
+fn copied_oracle_id(
+    txn: &RulesTxn,
+    values: &CopiableValues<'_, '_>,
+) -> Result<Option<String>, String> {
     card_oracle_id(txn, values.card)
 }
 fn key_oracle_id(txn: &RulesTxn, key: ValuesKey) -> Result<Option<String>, String> {
@@ -446,12 +566,12 @@ fn card_oracle_id(txn: &RulesTxn, card: Option<CardId>) -> Result<Option<String>
 }
 
 #[inline]
-fn copied_definition<'txn>(
+fn copied_definition<'txn: 'c, 'c>(
     txn: &'txn RulesTxn,
     original: ObjectId,
     face_down: bool,
-    copy: Option<&CopiedValues>,
-) -> Result<CopiableValues<'txn>, String> {
+    copy: Option<&'c CopiedValues>,
+) -> Result<CopiableValues<'txn, 'c>, String> {
     copiable_values(
         txn,
         CopiableView::Fact {
@@ -463,10 +583,10 @@ fn copied_definition<'txn>(
     )
 }
 
-fn copiable_values<'txn>(
+fn copiable_values<'txn: 'c, 'c>(
     txn: &'txn RulesTxn,
-    view: CopiableView<'_>,
-) -> Result<CopiableValues<'txn>, String> {
+    view: CopiableView<'c>,
+) -> Result<CopiableValues<'txn, 'c>, String> {
     // `permanent`: the object is not a spell, so a two-faced card keeps both
     // faces (CR 707.8a); a spell keeps them only as a permanent spell
     // (CR 707.10g).
@@ -510,6 +630,7 @@ fn copiable_values<'txn>(
                     face: CardFace::Front,
                     card: Some(source.card),
                     key: Some(key),
+                    changes: &[],
                 });
             }
             (
@@ -525,23 +646,30 @@ fn copiable_values<'txn>(
             face_down,
         } => (original.card, original.face, face_down, false, None),
     };
-    if face_down || matches!(copy, Some(CopiedValues::FaceDown)) {
+    // CR 708.2: a face-down permanent has no exceptions; a copy of
+    // face-down values keeps its own (CR 707.9b).
+    if face_down || matches!(copy, Some(CopiedValues::FaceDown { .. })) {
         return Ok(CopiableValues {
             definition: face_down::face_down_definition(),
             face: CardFace::Front,
             card: None,
             key: None,
+            changes: match copy {
+                Some(copy) if !face_down => copy.changes(),
+                _ => &[],
+            },
         });
     }
     // CR 707.8: a copy of a permanent has the values of the face that was
     // up; only a token copy, made by `create_tokens`, keeps both faces
     // (CR 707.8a).
-    if let Some(&CopiedValues::Card { key, .. }) = copy {
+    if let Some(CopiedValues::Card { key, changes, .. }) = copy {
         return Ok(CopiableValues {
-            definition: face_definition(txn, key)?,
+            definition: face_definition(txn, *key)?,
             face: CardFace::Front,
             card: Some(key.card),
-            key: Some(key),
+            key: Some(*key),
+            changes,
         });
     }
     let root = definition(txn, card)?;
@@ -561,6 +689,7 @@ fn copiable_values<'txn>(
             face,
             card: Some(card),
             key,
+            changes: &[],
         }
     } else {
         CopiableValues {
@@ -568,6 +697,7 @@ fn copiable_values<'txn>(
             face: CardFace::Front,
             card: Some(card),
             key,
+            changes: &[],
         }
     })
 }
@@ -600,14 +730,14 @@ fn copiable_definition(
 ///   stack, where it has the cast half's. Fuse and Aftermath are rejected
 ///   when the card compiles, so no fused spell has both. Rooms (CR 709.5)
 ///   compile nowhere yet; supporting them must read their lock state here.
-/// - CR 712.8a, 715.4: any other two-part card outside the battlefield and
+/// - CR 712.6a, 716.4: any other two-part card outside the battlefield and
 ///   stack has only its front face's (or normal) name, including an
 ///   adventurer exiled on an adventure.
-/// - CR 712.8d-e, 715.3b-c: on the stack or battlefield, the face that is
+/// - CR 712.6c-d, 716.3b-c: on the stack or battlefield, the face that is
 ///   up; an Adventure spell, and a copy of one, has the Adventure's name.
 /// - Meld and flip layouts are rejected at ingest.
 ///
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn object_names<'txn>(txn: &'txn RulesTxn, object: &Object) -> Result<Vec<&'txn str>, String> {
     if object.face_down || object.hideaway.is_some() {
         return Ok(vec![]);
@@ -635,24 +765,31 @@ fn copiable_characteristics<'txn>(
     txn: &'txn RulesTxn,
     object: &Object,
 ) -> Result<std::borrow::Cow<'txn, Characteristics>, String> {
-    let definition = txn.copiable_definition(object.id)?;
-    // CR 202.3b, 712.8e: a copy of a transforming card's back face has mana
+    let values = txn.copiable_values(CopiableView::Live(object.id))?;
+    let definition = values.current()?;
+    let mut characteristics = values.characteristics()?;
+    // CR 202.3b, 712.6d: a copy of a transforming card's back face has mana
     // value 0; only that back face carries its front face's mana value.
     if !object.face_down
         && matches!(txn.effective_copy(object), Some(CopiedValues::Card { .. }))
-        && definition.characteristics.front_face_mana_value.is_some()
+        && characteristics.front_face_mana_value.is_some()
     {
-        let mut characteristics = definition.characteristics.clone();
-        characteristics.front_face_mana_value = Some(Quantity::zero());
-        return Ok(std::borrow::Cow::Owned(characteristics));
+        characteristics.to_mut().front_face_mana_value = Some(Quantity::zero());
+        return Ok(characteristics);
     }
     Ok(
         if object.zone != Zone::Stack && definition.layout == FaceLayout::Split {
             definition.card_characteristics()
         } else {
-            std::borrow::Cow::Borrowed(&definition.characteristics)
+            characteristics
         },
     )
+}
+fn copiable_keywords(txn: &RulesTxn, object: ObjectId) -> Result<Vec<KeywordAbility>, String> {
+    Ok(txn
+        .copiable_values(CopiableView::Live(object))?
+        .keywords()?
+        .into_owned())
 }
 fn object_activated(
     txn: &RulesTxn,

@@ -11,7 +11,7 @@
 //! - A noncreature (Treasure) token is captured the same way.
 //! - The creator's instruction fixes membership even after the tokens cease to exist.
 //!
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {

@@ -1,7 +1,7 @@
 // Persistent permissions do not instruct a resolving ability to perform an
 // action. CR 401.5/708.5 (private information), 502.3/4 (turn-based untapping),
 // and 903.3a/113.6n (pregame commander eligibility).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 import type { Duration, Effect, LookPermission, ObjectRef, PlayerRef, StaticEffect } from "../ast.ts";
 import { Cursor } from "./cursor.ts";

@@ -28,3 +28,8 @@
     height: var(--tap);
   }
 }
+
+/* The owner's preview note, on the page's gutter above the lead. */
+.preview { padding: var(--s-6) var(--s-8) 0; }
+@media (max-width: 1099px) { .preview { padding-inline: var(--s-6); } }
+@media (max-width: 719px) { .preview { padding: var(--s-4) var(--s-4) 0; } }

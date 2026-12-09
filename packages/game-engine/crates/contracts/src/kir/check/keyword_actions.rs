@@ -1,5 +1,5 @@
 //! Fight operands (CR 701.14, 701.34, 701.36).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 impl Walk<'_, '_> {

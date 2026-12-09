@@ -1,7 +1,7 @@
 //! Complete Regress/Disperse sources in private configurations, not legal pods.
 //! Accepted spell payments/concessions; initial ownership/control is explicit.
 //! Pinned CR500.3/7,608.2b,800.4a,903.9b:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_core::testkit::{Feature, ProfileError};
 

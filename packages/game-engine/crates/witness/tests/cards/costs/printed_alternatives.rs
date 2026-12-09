@@ -6,7 +6,7 @@
 //! condition is read once (CR 601.2b); taxes still apply (CR 118.9d) and
 //! the mana value is unchanged (CR 118.9c). A returned permanent goes to
 //! its owner's hand (CR 400.3).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 macro_rules! record {
@@ -580,7 +580,7 @@ fn printed_alternative_costs_offer_under_their_printed_condition() {
                 )
                 .unwrap();
                 Driver::pay(&mut g, &[]);
-                // CR 119.4, 733.1: 3 life can't pay 4; the cast reverses.
+                // CR 119.4, 734.1: 3 life can't pay 4; the cast reverses.
                 assert_eq!(life(&g, 0), 3.into(), "{row}");
                 assert_eq!(zone_of(&g, card), hand, "{row}");
                 checked(&g);

@@ -1,7 +1,7 @@
 // Printed-symbol and narrow direct-source analysis, not a mana/rules simulator.
 // Symbols: https://scryfall.com/docs/api/card-symbols (CR 107.4).
 // Intrinsic Land subtypes: CR 305.6; relative output needs context (CR 106.7):
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 // Faces: https://scryfall.com/docs/api/cards and /docs/api/layouts. Never sum
 // alternative faces as simultaneous resources or substitute colour identity.
 export const MANA_TYPES = ["W", "U", "B", "R", "G", "C"] as const;

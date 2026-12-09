@@ -101,9 +101,9 @@ pub fn land_color(catalog: &Catalog, oracle: &str) -> Option<Color> {
     {
         return None;
     }
-    // CR305.6, pinned2026-09-25: intrinsic mana follows basic land subtypes,
+    // CR305.6, pinned2026-11-06: intrinsic mana follows basic land subtypes,
     // not printed colors/identity or a CardName dispatch.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     let colors = d
         .characteristics
         .subtypes

@@ -314,15 +314,20 @@ function compareRow(oldLine: Buffer, line: Buffer, record: ArchiveRecord, change
 /** A predecessor read from a different source: rows by Oracle identity.
  * Excluded and duplicate rows share their identity with the in-scope row. */
 interface PredecessorIdentity {
-  name: string; lines: Set<string>; seen: boolean;
+  name: string; lines: Set<string>; seen: boolean; excluded: boolean;
   inScope?: { status: string; printedSha256: string; facesSha256: string };
+}
+
+// A new source shifts most rows; only the bytes after sourceIndex are a change.
+function rowDigest(line: Buffer): string {
+  return sha256(utf8.decode(line).replace(/^\{"recordType":"card","sourceIndex":\d+,/, ""));
 }
 
 function facesDigest(record: ArchiveRecord): string {
   return record.status === "excluded" ? "excluded" : sha256(JSON.stringify(record.faces));
 }
 
-async function indexPredecessor(predecessor: Predecessor, expected: Baseline, rulesPin: WriterPins["rules"]) {
+async function indexPredecessor(predecessor: Predecessor, expected: Baseline) {
   const rows = new Map<string, PredecessorIdentity>();
   const fileHash = createHash("sha256");
   let bytes = 0;
@@ -333,15 +338,15 @@ async function indexPredecessor(predecessor: Predecessor, expected: Baseline, ru
     if (!header) {
       if (sha256(line.subarray(0, -1)) !== expected.manifestSha256) throw new Error("predecessor header hash differs from the pin");
       header = canonicalObject<R7Manifest>(line);
-      if (header.cut !== "r7" || header.schemaVersion !== 5 ||
-          header.rules.edition !== rulesPin.edition || header.rules.sha256 !== rulesPin.sha256)
-        throw new Error("predecessor must carry the frozen R7 schema and rules");
+      if (header.cut !== "r7" || header.schemaVersion !== 5) throw new Error("predecessor must carry the frozen R7 schema");
       continue;
     }
     const row = JSON.parse(utf8.decode(line)) as ArchiveRecord & { printedSha256?: string };
-    const entry = rows.get(row.oracleIdentity) ?? { name: row.source.name, lines: new Set<string>(), seen: false };
-    entry.lines.add(sha256(line));
-    if (row.status !== "excluded")
+    const entry = rows.get(row.oracleIdentity) ??
+      { name: row.source.name, lines: new Set<string>(), seen: false, excluded: false };
+    entry.lines.add(rowDigest(line));
+    if (row.status === "excluded") entry.excluded = true;
+    else
       entry.inScope = { status: row.status, printedSha256: row.printedSha256!, facesSha256: facesDigest(row) };
     rows.set(row.oracleIdentity, entry);
   }
@@ -354,15 +359,17 @@ function compareIdentity(line: Buffer, record: ArchiveRecord, printedSha256: str
   rows: Map<string, PredecessorIdentity>, changed: ChangedRow[]): void {
   const old = rows.get(record.oracleIdentity);
   if (old) old.seen = true;
-  if (old?.lines.has(sha256(line))) return;
+  if (old?.lines.has(rowDigest(line))) return;
+  // Match the predecessor row on the same side of the exclusion line, so an
+  // identity with both kinds of row is labelled by its own kind.
   const inScope = record.status !== "excluded";
-  const change: ChangeKind = !old ? "added"
-    : inScope !== (old.inScope !== undefined) ? "exclusion"
-      : !inScope ? "source"
-        : old.inScope!.printedSha256 !== printedSha256 ? "printed"
-          : old.inScope!.facesSha256 !== facesDigest(record) ? "parse" : "source";
+  const same = inScope ? old?.inScope : old?.excluded;
+  const change: ChangeKind = !old ? "added" : !same ? "exclusion" : !inScope ? "source"
+    : old.inScope!.printedSha256 !== printedSha256 ? "printed"
+      : old.inScope!.facesSha256 !== facesDigest(record) ? "parse" : "source";
+  const before = !old ? "absent" : inScope ? old.inScope?.status ?? "excluded" : old.excluded ? "excluded" : old.inScope!.status;
   changed.push({ sourceIndex: record.sourceIndex, oracleIdentity: record.oracleIdentity, name: record.source.name,
-    before: old?.inScope?.status ?? (old ? "excluded" : "absent"), after: record.status, change });
+    before, after: record.status, change });
 }
 
 async function firstLine(file: string): Promise<R7Manifest> {
@@ -390,7 +397,7 @@ export async function verifyR7Archive(candidateFile: string, rulesPin: WriterPin
   // The same source and paper evidence compare row by row in source order. A
   // new source is a listed difference matched by Oracle identity instead.
   const sameSource = predecessor && await sharesSource(candidateFile, predecessor.file);
-  const byIdentity = predecessor && !sameSource ? await indexPredecessor(predecessor, expected, rulesPin) : undefined;
+  const byIdentity = predecessor && !sameSource ? await indexPredecessor(predecessor, expected) : undefined;
   const baseline = sameSource ? archiveLines(predecessor.file) : undefined;
   const baselineHash = createHash("sha256");
   const fileHash = createHash("sha256");
@@ -422,9 +429,8 @@ export async function verifyR7Archive(candidateFile: string, rulesPin: WriterPin
             if (sha256(oldLine.subarray(0, -1)) !== expected.manifestSha256)
               throw new Error("predecessor header hash differs from the pin");
             baselineHeader = canonicalObject<R7Manifest>(oldLine);
-            if (baselineHeader.cut !== "r7" || baselineHeader.schemaVersion !== 5 ||
-                baselineHeader.rules.edition !== rulesPin.edition || baselineHeader.rules.sha256 !== rulesPin.sha256)
-              throw new Error("predecessor must carry the frozen R7 schema and rules");
+            if (baselineHeader.cut !== "r7" || baselineHeader.schemaVersion !== 5)
+              throw new Error("predecessor must carry the frozen R7 schema");
           }
           manifest = verifyHeader(line, rulesPin, expected);
           candidateHeader = Buffer.from(line);
@@ -456,12 +462,20 @@ export async function verifyR7Archive(candidateFile: string, rulesPin: WriterPin
     if (printedHash.digest("hex") !== manifest.printed.recordsSha256 ||
         JSON.stringify(printedSummary) !== JSON.stringify(manifest.printedSummary))
       throw new Error("D0 line 1: ordered printed digest or capture summary mismatch");
-    if (!candidateHeader.equals(serializeR7Manifest(r7Manifest({ ...(baselineHeader ?? manifest), ...acceptance }, manifest))))
+    // The candidate's rules equal the pin (verifyHeader); a predecessor on
+    // other rules is a listed header change.
+    const before = (baselineHeader ?? byIdentity?.header)?.rules;
+    const headerChanges = before && (before.edition !== manifest.rules.edition || before.sha256 !== manifest.rules.sha256)
+      ? [{ field: "rules" as const, before: { edition: before.edition, sha256: before.sha256 },
+        after: { edition: manifest.rules.edition, sha256: manifest.rules.sha256 } }]
+      : [];
+    const old = baselineHeader && headerChanges.length ? { ...baselineHeader, rules: manifest.rules } : baselineHeader;
+    if (!candidateHeader.equals(serializeR7Manifest(r7Manifest({ ...(old ?? manifest), ...acceptance }, manifest))))
       throw new Error("D0 line 1: grammar-cut header differs from the schema-5 writer over its own rows");
     for (const [oracleIdentity, old] of byIdentity?.rows ?? [])
       if (!old.seen) removedRows.push({ oracleIdentity, name: old.name, before: old.inScope?.status ?? "excluded" });
     return { manifest, manifestSha256, fileSha256: fileHash.digest("hex"), bytes, largestLine,
-      rows: lineNumber - 1, lines: lineNumber, changedRows, removedRows };
+      rows: lineNumber - 1, lines: lineNumber, changedRows, removedRows, headerChanges };
   } finally {
     await baseline?.return(undefined);
   }
@@ -497,7 +511,8 @@ function reportArchive(result: Awaited<ReturnType<typeof verifyR7Archive>>, comp
     baseline: manifest.baseline,
     sizes: { bytes, rows, lines, largestLine, archiveLimits: ARCHIVE_LIMITS, bulkLimits: BULK_LIMITS },
     printedSummary: manifest.printedSummary,
-    ...(compared ? { d0: { status: "passed" }, changedRows: result.changedRows, removedRows: result.removedRows } : {}),
+    ...(compared ? { d0: { status: "passed" }, changedRows: result.changedRows, removedRows: result.removedRows,
+      ...(result.headerChanges.length ? { headerChanges: result.headerChanges } : {}) } : {}),
   };
 }
 
@@ -540,9 +555,9 @@ export async function writeR7Candidate(options: {
   // Fresh reproduction reads exactly the compile pins. A new cut may read
   // another source only when both snapshot files are locked inputs.
   const sources = [sourceManifest.corpus, sourceManifest.paperEvidence];
-  if ("expect" in mode ? sources.some((source, i) => source.sha256 !== [pins.oracle, pins.paperEvidence][i].sha256 ||
-        source.bytes !== [pins.oracle, pins.paperEvidence][i].bytes)
-    : !sources.every(source => lockedInput(source)))
+  const pinned = sources.map((source, i) =>
+    source.sha256 === [pins.oracle, pins.paperEvidence][i].sha256 && source.bytes === [pins.oracle, pins.paperEvidence][i].bytes);
+  if ("expect" in mode ? !pinned.every(Boolean) : !sources.every((source, i) => pinned[i] || lockedInput(source)))
     throw new Error("Oracle or paper evidence bytes differ from the frozen inputs");
   const printedContract = printedIdentity();
   const names = createHash("sha256");

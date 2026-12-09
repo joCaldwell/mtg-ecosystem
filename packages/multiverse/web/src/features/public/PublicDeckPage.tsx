@@ -11,15 +11,16 @@ import { fromPublic } from "../../domain/readOnlyDeck.ts";
 import { ReadOnlyDeck } from "../deck/index.ts";
 import { Banner, Button, EmptyState, ErrorPanel, Icon, Loading } from "../../ui/index.ts";
 
-import { PublicShell } from "./PublicShell.tsx";
-import { dialogs, SharedDeckHeader } from "./SharedDeckHeader.tsx";
+import { PublicFrame } from "./PublicShell.tsx";
+import { dialogs, SharedDeckLead } from "./SharedDeckLead.tsx";
 // The Comments tab loads with the reader's other actions, only when it opens.
 const CommentsPanel = dialogs("CommentsPanel");
 import styles from "./PublicDeckPage.module.css";
 
 type Loaded = { deck: PublicDeckState } | { missing: true } | { error: string };
 
-export function PublicDeckPage({ slug, comments }: { slug: string; comments?: boolean }) {
+/** `inApp` when signed in: the app's shell frames it instead of the shared one. */
+export function PublicDeckPage({ slug, comments, inApp = false }: { slug: string; comments?: boolean; inApp?: boolean }) {
   const [response, setResponse] = useState<{ key: string; value: Loaded } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const key = JSON.stringify([slug, attempt]);
@@ -43,13 +44,13 @@ export function PublicDeckPage({ slug, comments }: { slug: string; comments?: bo
   useScrollRestore(loaded !== null);
 
   return (
-    <PublicShell>
+    <PublicFrame inApp={inApp}>
       {!loaded ? <Loading /> : "missing" in loaded ? (
         <EmptyState heading="h1" icon="link" title="This deck is private or no longer shared" />
       ) : "error" in loaded ? (
         <ErrorPanel heading="h1" title="Couldn't load this deck" onRetry={() => setAttempt((n) => n + 1)}>{loaded.error}</ErrorPanel>
       ) : <SharedDeck shared={loaded.deck} openComments={comments} />}
-    </PublicShell>
+    </PublicFrame>
   );
 }
 
@@ -78,7 +79,7 @@ function SharedDeck({ shared, openComments }: { shared: PublicDeckState; openCom
   // The tab's label follows what the panel last loaded (a post or a delete changes it).
   const [summary, setSummary] = useState(shared.deck.comments);
   const comments = summary && {
-    label: summary.off ? "Comments · off" : `Comments · ${summary.count}`,
+    label: summary.off ? "Comments off" : summary.count ? `Comments ${summary.count}` : "Comments",
     open: openComments,
     panel: <Suspense fallback={<Loading />}><CommentsPanel slug={slug} onCount={(count, off) => setSummary({ count, off })} /></Suspense>,
   };
@@ -86,8 +87,8 @@ function SharedDeck({ shared, openComments }: { shared: PublicDeckState; openCom
     <ReadOnlyDeck
       model={model}
       comments={comments || undefined}
-      header={<>
-        {note && <Banner tone="neutral">
+      lead={<SharedDeckLead shared={shared} own={own} />}
+      header={note && <div className={styles.preview}><Banner tone="neutral">
           <span className={styles.note}>
             {deckId != null && (
               <a className={styles.back} href={href({ page: "deck", deckId })} aria-label={`Back to ${shared.deck.name}`} title={`Back to ${shared.deck.name}`}>
@@ -96,9 +97,7 @@ function SharedDeck({ shared, openComments }: { shared: PublicDeckState; openCom
             )}
             <span>{note}</span>
           </span>
-        </Banner>}
-        <SharedDeckHeader shared={shared} own={own} />
-      </>}
+        </Banner></div>}
     />
   );
 }

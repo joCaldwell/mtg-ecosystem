@@ -4,7 +4,7 @@
 //! for a look and one public offer at a time for a reveal; the chosen cards
 //! move before the rest, and the owner orders the rest unless the card
 //! prints a random order or one card is placed.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 macro_rules! record {

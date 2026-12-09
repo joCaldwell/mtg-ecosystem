@@ -4,7 +4,6 @@
 import { useEffect, useState } from "react";
 import type { PublicDeckTile } from "../../api/client.ts";
 import { href } from "../../app/routes.ts";
-import { ButtonLink } from "../../ui/index.ts";
 import { DeckTiles, publicDecks } from "./DeckTile.tsx";
 import styles from "./RecentlyShared.module.css";
 
@@ -17,7 +16,7 @@ export function RecentlyShared() {
   }, []);
   if (decks.length === 0) return null;
   return <section className={styles.shared} aria-labelledby="home-shared-title">
-    <div className={styles.heading}><h2 id="home-shared-title">Recently shared</h2><ButtonLink variant="ghost" href={`${href({ page: "browse" })}?sort=new`}>Browse</ButtonLink></div>
+    <div className={styles.heading}><h2 id="home-shared-title">Recently shared</h2><a href={`${href({ page: "browse" })}?sort=new`}>Browse all</a></div>
     <DeckTiles decks={decks} />
   </section>;
 }

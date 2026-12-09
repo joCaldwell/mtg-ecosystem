@@ -2,7 +2,7 @@
 // (CR 402.2), life-total prohibitions (119.7–119.8), winning and losing
 // (104.2–104.3, 810.8a), and unspent mana (500.5). These are continuous
 // effects on game rules (613.11), never one-shot instructions.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Color, Duration, Effect, PlayerRef, PlayerRule, StaticEffect } from "../ast.ts";
 import { COLORS } from "../vocab.ts";
 import type { Cursor } from "./cursor.ts";

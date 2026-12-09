@@ -4,7 +4,7 @@
 // entry state precede a long object phrase; the instruction is the same
 // zone move as "put/return [objects] onto/to the battlefield …" (CR 608.2c:
 // the text is read as ordinary English, the word order carries no meaning).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, ObjectRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseBattlefieldEntryDetails } from "./entry.ts";

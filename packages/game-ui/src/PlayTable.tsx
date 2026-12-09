@@ -535,7 +535,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           {model.player.zones.length > 0 && <div className={styles.zones} data-dim={board ? '' : undefined}>
             {model.player.zones.map((zone) => <ZoneView key={zone.id} zone={zone} />)}
           </div>}
-          <div className={styles.piles} data-dim={board ? '' : undefined}>{model.piles.map((pile) => <PileView key={pile.id} pile={pile}
+          {/* A host may show the shown board's own piles here: they stay bright. */}
+          <div className={styles.piles} data-dim={board && !model.piles.every((pile) => pile.seat === board.id) ? '' : undefined}>{model.piles.map((pile) => <PileView key={pile.id} pile={pile}
             open={Boolean(overlay) && overlayPlacement !== 'dock' && overlayAnchor === pile.id} />)}</div>
         </aside>
         {coinNotice && <PlayCoinNotice key={coinNotice.outcome.id} frame={layout} outcome={coinNotice.outcome}

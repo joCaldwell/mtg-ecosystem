@@ -3,7 +3,7 @@
 //! battlefield and the rest on the bottom of your library in a random order
 //! (CR 701.20a, 401.4, 608.2c), from pinned Oracle text. Every finished
 //! resolution replays in all trace modes at quanta 1 and u64::MAX.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 

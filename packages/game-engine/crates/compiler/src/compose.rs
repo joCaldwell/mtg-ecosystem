@@ -11,8 +11,8 @@
 //! reference is not consumed. Nothing here reads a card
 //! name, an Oracle identity or a profile.
 //!
-//! CR 113.1-113.3, 602.1, 603.1, 608.2 (pinned 2026-09-25).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! CR 113.1-113.3, 602.1, 603.1, 608.2 (pinned 2026-11-06).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use vars::VarIds;
 
@@ -694,16 +694,49 @@ fn activation(
     vars: &VarIds,
 ) -> Result<ActivatedAbility, Failure> {
     let mut ability = activation_header(costs, timing, printed)?;
+    let graveyard_source = moves_own_card_from_graveyard(effects);
+    if graveyard_source {
+        if ability.functioning_zone != FunctioningZone::Battlefield {
+            return Err(unsupported(
+                "compose.cost",
+                "graveyard move with a zone cost",
+            ));
+        }
+        ability.functioning_zone = FunctioningZone::Graveyard;
+    }
     append_effects(
         &mut ability.program,
         effects,
         block,
         &mut BTreeMap::new(),
         Context::Activated,
-        Scope::default(),
+        Scope {
+            graveyard_source,
+            ..Scope::default()
+        },
         vars,
     )?;
+    if graveyard_source && !ability.moves_own_graveyard_card() {
+        return Err(unsupported("compose.effects", "graveyard ability shape"));
+    }
     Ok(ability)
+}
+
+/// CR 113.6m: an ability whose effect moves its own card "from your
+/// graveyard" functions from that graveyard.
+pub(crate) fn moves_own_card_from_graveyard(effects: &[ast::Sentence]) -> bool {
+    effects
+        .iter()
+        .flat_map(|sentence| &sentence.steps)
+        .any(|step| {
+            let (what, from) = match step {
+                ast::Effect::MoveZone(movement) => (&movement.what, &movement.from),
+                ast::Effect::ReturnToHand(movement) => (&movement.what, &movement.from),
+                _ => return false,
+            };
+            from.as_deref().is_some_and(costs::your_graveyard)
+                && crate::references::names_source(what)
+        })
 }
 
 fn activation_header(
@@ -889,13 +922,23 @@ fn trigger_event(
             "alternatives differ in functioning zone",
         )
     })?;
-    Ok(TriggeredAbility {
+    let mut ability = TriggeredAbility {
         chapter: None,
         modal: None,
         functioning_zone,
         condition,
         program,
-    })
+    };
+    // CR 113.6m: an effect moving this card "from your graveyard".
+    if let TriggerBody::Effects(effects) = body
+        && moves_own_card_from_graveyard(effects)
+    {
+        ability.functioning_zone = FunctioningZone::Graveyard;
+        if !ability.moves_own_graveyard_card() {
+            return Err(unsupported("compose.effects", "graveyard ability shape"));
+        }
+    }
+    Ok(ability)
 }
 
 /// "This ability triggers only once each turn" (CR 603.2): the one printed
@@ -1104,7 +1147,7 @@ fn compose_card(
             .collect();
         keywords::printed(&card.source, &keywords)?;
         match card.layout {
-            // CR 202.3b, 712.8e: the back face's mana value uses the front
+            // CR 202.3b, 712.6d: the back face's mana value uses the front
             // face's mana cost.
             FaceLayout::Transforming => {
                 back.characteristics.front_face_mana_value =

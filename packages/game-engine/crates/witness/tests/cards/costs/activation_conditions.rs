@@ -2,7 +2,7 @@
 //! 506.1, 102.1). One measurement decides whether an activation is offered
 //! and whether it may begin; the counts it read stay with the activation
 //! and a snapshot whose counts fail the condition is rejected.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 macro_rules! record {

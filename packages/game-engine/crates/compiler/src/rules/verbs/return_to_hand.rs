@@ -32,11 +32,22 @@ pub(super) fn lower(
     if who.is_some() || decided_by.is_some() {
         return Err(step("return-to-hand", "mover"));
     }
-    if from.is_some() {
-        return Err(step("return-to-hand", "from"));
-    }
     let optional = optional.is_some().then_some(true);
     let to = to.as_str();
+    if let Some(from) = from {
+        if to != "your" {
+            return Err(step("return-to-hand", "from"));
+        }
+        uncounted(cx)?;
+        return super::move_zone::own_graveyard_card(
+            cx,
+            what,
+            from,
+            optional.is_some(),
+            Destination::OwnerHand,
+            "return-to-hand",
+        );
+    }
     uncounted(cx)?;
     if to == "your" {
         let what = what.as_ref();
@@ -114,7 +125,7 @@ pub(super) fn lower(
         }));
     }
     // CR 109.5, 115.1d, 400.3, 608.2c-d: choose the permanent when returning it.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     if let ast::ObjectRef::Filter(selection) = what
         && matches!(&*selection.count, ast::Amount::Fixed(count) if count.value == 1)
         && selection.up_to.is_none()

@@ -20,14 +20,6 @@
   text-overflow: ellipsis; white-space: nowrap;
 }
 
-.identity { position: absolute; inset: 0 0 auto; display: flex; height: var(--identity-stripe-h); background: var(--identity-grey); opacity: var(--identity-opacity); pointer-events: none; }
-.identity i { flex: 1; }
-.identity [data-color="W"] { background: var(--identity-w); }
-.identity [data-color="U"] { background: var(--identity-u); }
-.identity [data-color="B"] { background: var(--identity-b); }
-.identity [data-color="R"] { background: var(--identity-r); }
-.identity [data-color="G"] { background: var(--identity-g); }
-
 /* Art runs through the caption. A long eased fade starts a full caption
    fade above the title; the gradient alone supplies every contrast floor. */
 .strip {
@@ -40,7 +32,7 @@
   overflow: hidden;
   background: linear-gradient(135deg, color-mix(in srgb, var(--deck-tint) 18%, transparent), transparent), var(--surface);
 }
-.strip > :first-child:not(.visual, .identity) {
+.strip > :first-child:not(.visual) {
   --muted: var(--text-soft);
   --faint: var(--text-soft);
   align-self: end;
@@ -93,14 +85,12 @@
   right: var(--s-4);
   transform: none;
 }
-.editor .identity, .banner .identity { opacity: var(--identity-opacity); }
 
 .backdrop .visual { height: calc(var(--band) + var(--s-8)); }
 .backdrop .visual::after { background: linear-gradient(to bottom, transparent, var(--art-overlay-top) calc(var(--band) * 0.6), var(--art-overlay-text) var(--band), var(--surface)); }
 
 /* Sign-in and first run: the land unblurred in a band, the form on the surface below. */
 .backdrop { --band: var(--art-backdrop-space); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
-.backdrop .identity { display: none; }
 
 .thumbnail { --band: 0px; display: block; width: var(--art-thumb); height: var(--art-thumb); flex: none; border-radius: var(--r-sm); overflow: hidden; }
 .thumbnail .visual { position: static; height: 100%; }

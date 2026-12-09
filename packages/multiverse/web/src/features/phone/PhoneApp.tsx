@@ -1,5 +1,4 @@
 import { lazy, Suspense } from "react";
-import { proposalParam } from "../../domain/reviewStart.ts";
 import type { Route } from "../../app/routes.ts";
 import { Loading } from "../../ui/index.ts";
 import { LargerScreen } from "./LargerScreen.tsx";
@@ -15,6 +14,9 @@ const BrowsePage = lazy(() => import("../browse/index.ts").then(module => ({ def
 const ModerationPage = lazy(() => import("../safety/index.ts").then(module => ({ default: module.ModerationPage })));
 const PlaygroupsPage = lazy(() => import("../playgroups/index.ts").then(module => ({ default: module.PlaygroupsPage })));
 const PlaygroupPage = lazy(() => import("../playgroups/index.ts").then(module => ({ default: module.PlaygroupPage })));
+const PublicDeckPage = lazy(() => import("../public/PublicDeckPage.tsx").then(module => ({ default: module.PublicDeckPage })));
+const PublicProfilePage = lazy(() => import("../public/PublicProfilePage.tsx").then(module => ({ default: module.PublicProfilePage })));
+const ReviewPage = lazy(() => import("../review/index.ts").then(module => ({ default: module.ReviewPage })));
 const ServersPage = lazy(() => import("../servers/index.ts").then(module => ({ default: module.ServersPage })));
 
 /** The signed-in app below 720 px (contract §11): read and rule. Only the
@@ -27,13 +29,16 @@ export function PhoneApp({ route }: { route: Route }) {
         : route.page === "play" ? <PlayPage deckId={route.deckId} server={route.server} />
         : route.page === "servers" ? <ServersPage />
         : route.page === "decks" || route.page === "privacy" || route.page === "terms" ? <PhoneDecks />
-        : route.page === "deck" ? <PhoneDeck deckId={route.deckId} proposalId={route.proposal ?? (route.review && typeof location !== "undefined" ? proposalParam(location.search) : undefined)} />
+        : route.page === "deck" ? <PhoneDeck deckId={route.deckId} />
+        : route.page === "review" ? <ReviewPage deckId={route.deckId} key={route.deckId} />
         : route.page === "inbox" ? <PhoneInbox />
         : route.page === "browse" ? <BrowsePage />
         : route.page === "moderation" ? <ModerationPage />
         : route.page === "playgroups" ? <PlaygroupsPage />
         : route.page === "playgroup" ? <PlaygroupPage id={route.id} key={route.id} />
-        : route.page === "missing" || route.page === "shared" || route.page === "user" || route.page === "join"
+        : route.page === "shared" ? <PublicDeckPage slug={route.slug} comments={route.comments} inApp key={route.slug} />
+        : route.page === "user" ? <PublicProfilePage handle={route.handle} inApp key={route.handle} />
+        : route.page === "missing" || route.page === "join"
           ? <NotFound />
           : <LargerScreen route={route} />}</Suspense>
     </PhoneShell>

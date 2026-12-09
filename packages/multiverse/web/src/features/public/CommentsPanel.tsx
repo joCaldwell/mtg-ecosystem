@@ -125,8 +125,8 @@ function Comment({ comment: c, signedIn, onReply, onCopy, onReport, onBlock, onD
     <div className={styles.text}>
       <p className={styles.line}>
         <b>{c.author ? <a className={styles.who} href={href({ page: "user", handle: c.author.handle })}>{c.author.handle}</a> : "Deleted account"}</b>
-        <span className={styles.when}>{c.author?.owner ? " · owner" : ""} · <time dateTime={c.created_at}>{ago(c.created_at)}</time></span>
-        {c.hidden && <Text size="xs" tone="warn"> · hidden while a report is reviewed</Text>}
+        <span className={styles.when}>{c.author?.owner ? ", owner" : ""}, <time dateTime={c.created_at}>{ago(c.created_at)}</time></span>
+        {c.hidden && <Text size="xs" tone="warn">, hidden while a report is reviewed</Text>}
       </p>
       {c.author ? <p className={styles.body}><PostBody body={c.body} /></p> : <Text size="sm" tone="faint" as="p">This comment's account was deleted.</Text>}
     </div>

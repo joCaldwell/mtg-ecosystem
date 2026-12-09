@@ -18,16 +18,16 @@ impl RulesTxn {
 
     // CR 305.2: compare the total allowance with lands already played. The
     // controller and turn were frozen when each continuous effect resolved.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(crate) fn has_land_play_allowance(&self, player: PlayerId) -> Result<bool, String> {
         has_land_play_allowance(self, player)
     }
 
     // CR 305.1-3: playing a land is a special action during the active
-    // player's main phase with priority and an empty stack. CR 715.3d: an
+    // player's main phase with priority and an empty stack. CR 716.3d: an
     // exiled Adventure's controller may play its land card from exile.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(crate) fn validate_land_face(
         &self,
@@ -74,7 +74,7 @@ impl RulesTxn {
     // transition and entry work are separate serializable, budgeted frames.
     // A departed active player's turn continues (800.4j), without its personal
     // turn actions, until cleanup advances to the next living seat.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(crate) fn transition_turn_step(&mut self) -> Result<(), String> {
         transition_turn_step(self)

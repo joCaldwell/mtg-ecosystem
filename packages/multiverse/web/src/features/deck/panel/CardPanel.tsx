@@ -9,8 +9,9 @@ import { ptString } from "../../../domain/cards.ts";
 import { formatPrice } from "../../../domain/price.ts";
 import { pendingOf } from "../../../domain/grouping.ts";
 import { CardImage, InlineText, ManaCost, OracleText, RichText, useCardLookup, type CardInfo } from "../../../mtg/index.ts";
-import { Box, Button, Chip, Loading, Text } from "../../../ui/index.ts";
-import { ProposalEyebrow } from "../../decisions/index.ts";
+import { Box, ButtonLink, Chip, Loading, Text } from "../../../ui/index.ts";
+import { href } from "../../../app/routes.ts";
+import { proposer } from "../../../domain/changeReview.ts";
 import { useDeckState } from "../DeckStore.tsx";
 import { useDeckUi, type OpenCard } from "../DeckUi.tsx";
 import { CardActions } from "./CardActions.tsx";
@@ -30,9 +31,9 @@ export function CardPanel({ card: open, backRef, bodyRef }: { card: OpenCard; ba
   const onAddId = useId();
   const proposals = pendingOf(state).filter((i) => i.oracle_id === open.oracleId);
   const proposal = proposals[0];
-  // Attribution for a pending item: who proposed it reads `handle via label`.
+  // Who proposed a pending item, in words: "deckhelper for rowan" or "sam".
   const proposedBy = proposal ? state.proposals.find((p) => p.id === proposal.proposal_id) : undefined;
-  const byAgent = proposedBy?.author_via !== "ui";
+  const who = proposedBy ? proposer(proposedBy) : null;
   const seen = state.proposals.flatMap((p) => p.items).find((i) => i.oracle_id === open.oracleId);
 
   const live = useLive("cards");
@@ -58,7 +59,7 @@ export function CardPanel({ card: open, backRef, bodyRef }: { card: OpenCard; ba
           ? "Companion"
           : "In the deck";
   const pt = info ? ptString(info) : "";
-  const type = info ? [info.type_line, pt].filter(Boolean).join(" · ") : "";
+  const type = info ? [info.type_line, pt].filter(Boolean).join(", ") : "";
 
   return (
     <>
@@ -68,7 +69,7 @@ export function CardPanel({ card: open, backRef, bodyRef }: { card: OpenCard; ba
           <h2 className={styles.name}>{open.name}</h2>
           <div className={styles.status}>
             <Chip>{where}</Chip>
-            {proposal && <Chip tone={byAgent ? "agent" : "neutral"}>Proposed {proposal.action}</Chip>}
+            {proposal && <Chip>Proposed {proposal.action === "add" ? "add" : proposal.to_maybe ? "move to Maybe" : "cut"}</Chip>}
           </div>
           {info && <span className={styles.cost}><ManaCost cost={info.mana_cost} /></span>}
         </div>
@@ -76,15 +77,15 @@ export function CardPanel({ card: open, backRef, bodyRef }: { card: OpenCard; ba
       <div ref={bodyRef} className={panelStyles.body} role="region" aria-label={`Card details for ${open.name}`} tabIndex={0} data-panel-body>
       {proposal && (
         <div className={styles.note}>
-          {proposedBy
-            ? <ProposalEyebrow proposal={proposedBy} />
-            : <Text tone="muted" size="xs" weight="medium">Proposal #{proposal.proposal_id}</Text>}
+          {who && <Text tone="muted" size="xs" weight="medium">{who.agent
+            ? `${who.name}${who.on ? ` for ${who.on}` : ""} proposed this`
+            : `${who.name} suggested this`}</Text>}
           {proposal.reason && (
             <Text tone="soft" size="sm" as="p">
               <InlineText text={proposal.reason} />
             </Text>
           )}
-          <div><Button size="sm" tone="agent" onClick={() => (ui.reviewing ? ui.setTab("review") : ui.startReview())}>Review in the list</Button></div>
+          <div><ButtonLink size="sm" href={href({ page: "review", deckId: state.deck.id })}>Review changes</ButtonLink></div>
         </div>
       )}
 
@@ -100,7 +101,7 @@ export function CardPanel({ card: open, backRef, bodyRef }: { card: OpenCard; ba
               {info.cents != null && <div className={styles.price}>
                 <Text tone="soft" as="p"><Text>{formatPrice(info.cents, info.currency)}</Text> <span className={styles.date}>cheapest printing</span></Text>
                 <Text tone="muted" size="sm" as="p">
-                  {info.store === "tcgplayer" ? "TCGplayer" : "Cardmarket"} · Scryfall{" "}
+                  {info.store === "tcgplayer" ? "TCGplayer" : "Cardmarket"} through Scryfall,{" "}
                   {info.as_of ? <Text className={styles.date}>{info.as_of.slice(0, 10)}</Text> : "date unknown"}
                 </Text>
               </div>}

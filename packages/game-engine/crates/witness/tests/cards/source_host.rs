@@ -1,6 +1,6 @@
 //! The ability's source and the permanent it is attached to, as mentions.
 //! CR 113.7a, 301.5f, 303.4m, 400.7, 608.2h, 611.2c, 704.5m.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_compiler::CompileResult;
 use mtg_contracts::kir::{CombatProhibitionScope, CombatRequirement, Tiers, definition_tiers};
 use mtg_core::testkit::*;

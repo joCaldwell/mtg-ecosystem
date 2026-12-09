@@ -1,13 +1,13 @@
-//! CR 701.27, 712.9-712.10, 712.18: a permanent's own ability transforms it.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! CR 701.27, 712.7, 712.15: a permanent's own ability transforms it.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
 
 impl RulesTxn {
     /// Whether the invocation's source can transform now: it is still the
     /// same permanent on the battlefield, a transforming double-faced card,
     /// has not transformed since this ability was put onto the stack
-    /// (CR 701.27f), and would not turn an instant or sorcery face up
-    /// (CR 701.27c-d, 712.9-712.10).
+    /// (CR 701.27g), and would not turn an instant or sorcery face up
+    /// (CR 701.27d-e, 712.7).
     #[inline]
     pub(in crate::engine) fn source_transformable(
         &self,

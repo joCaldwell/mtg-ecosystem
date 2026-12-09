@@ -3,7 +3,7 @@
 // object filter; it is the counter count of that object or player, and "for
 // each charge counter removed this way" is what the stated removal actually
 // removed (608.2h/i). Either one multiplies a quantity inside one instruction.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, CounterSpec, Effect, ObjectFilter, ObjectRef, PlayerRef } from "../ast.ts";
 import { hasCombatHistory, parseAggregateCount } from "./aggregates.ts";
 import { wordNumber } from "../vocab.ts";

@@ -5,7 +5,7 @@
 //! permanent casting and no recursion prevent accumulating episodes. Two Healers
 //! tap at most once before cleanup, so two Growths +Disfigure +Fog +two shields
 //! give <=6 live resolved effects (reviewed cap16). <=24 positive combat edges.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 mod characteristics;
 pub(crate) use characteristics::distinct_values;
@@ -21,7 +21,6 @@ use mtg_contracts::kir::{
     Scope, SetExpr, SpellCostChange, StaticRule, StepRole, SubtypeFamily, Until, Verb, ZoneExpr,
 };
 pub(in crate::engine) use statics::Holder;
-use std::borrow::Cow;
 
 macro_rules! effect_id {
     ($name:ident,$ty:ty) => {
@@ -60,7 +59,7 @@ pub enum DamageKind {
     Noncombat,
 }
 /// The granted ability whose program created an effect: its grant and the
-/// grantor's face (CR 113.7a, 712.18).
+/// grantor's face (CR 113.7a, 712.15).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GrantedOrigin {
@@ -77,7 +76,7 @@ pub struct EffectOrigin {
     /// whose static holds the program that created the effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted: Option<GrantedOrigin>,
-    /// CR 113.7a, 712.18: the values whose program created the effect.
+    /// CR 113.7a, 712.15: the values whose program created the effect.
     pub source_key: copiable_identity::ValuesKey,
     pub stack_id: StackId,
     pub source: ObjectId,

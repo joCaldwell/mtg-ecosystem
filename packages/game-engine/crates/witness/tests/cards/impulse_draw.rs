@@ -3,7 +3,7 @@
 //! opponents a player has (CR 102.2, 102.3, 800.4a), from pinned Oracle text.
 //! Every finished resolution replays in all trace modes at quanta 1 and
 //! u64::MAX.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 

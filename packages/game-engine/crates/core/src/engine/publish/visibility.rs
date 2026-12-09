@@ -271,6 +271,7 @@ struct ObjectCore {
     activation_ban: Option<mtg_contracts::kir::ActivationBan>,
     token: Option<VisibleToken>,
     copied_oracle_id: Option<String>,
+    copy_exceptions: Vec<mtg_contracts::kir::CopyException>,
     gained: Vec<mtg_view::VisibleGainedAbility>,
     mana_ability_used: Option<bool>,
     characteristics: Characteristics,
@@ -402,7 +403,7 @@ impl RulesTxn {
     }
 
     // CR 400.2, 401.2, 402.3: own hand is visible; all libraries and other
-    // hands remain hidden. https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // hands remain hidden. https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(in crate::engine) fn visible_to(&self, viewer: PlayerId, object: &Object) -> bool {
         visible_to(self, viewer, object)
@@ -444,7 +445,7 @@ impl RulesTxn {
         visible_player_indexed(self, viewer, player, index)
     }
 
-    /// Keep only aliases already issued for this incarnation. CR 733.1:
+    /// Keep only aliases already issued for this incarnation. CR 734.1:
     /// an exact reversal restores the old object and its disclosed identity.
     #[inline]
     pub(in crate::engine) fn issued_object_handles(
@@ -1440,6 +1441,7 @@ fn project_visible_object<H: Clone + Ord, E>(
             keywords: vec![],
             granted_abilities: vec![],
             gained_abilities: vec![],
+            copy_exceptions: vec![],
             restrictions: vec![],
             activation_ban: None,
             attachments: vec![],
@@ -1492,6 +1494,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         activation_ban,
         token,
         copied_oracle_id,
+        copy_exceptions,
         gained,
         mana_ability_used,
         characteristics,
@@ -1551,6 +1554,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         // `oracle_id` and `faces`.
         copied_oracle_id: copied_oracle_id.filter(|_| identified),
         gained_abilities: gained.into_iter().filter(|_| identified).collect(),
+        copy_exceptions: copy_exceptions.into_iter().filter(|_| identified).collect(),
         mana_ability_used,
         plus_one_counters: object.plus_one_counters.clone(),
         loyalty_counters: object.loyalty_counters.clone(),
@@ -1650,7 +1654,18 @@ fn object_core(
             .get(&object.id.card)
             .and_then(|copy| copy.spec.copied_oracle_id().map(str::to_owned))
     };
+    let copy_exceptions = match txn.effective_copy(object) {
+        Some(copy) => copy.changes().to_vec(),
+        None => txn
+            .state
+            .rules
+            .tokens
+            .get(&object.id.card)
+            .map(|token| token.spec.copy_exceptions().to_vec())
+            .unwrap_or_default(),
+    };
     Ok(ObjectCore {
+        copy_exceptions,
         names: txn
             .object_names(object)?
             .into_iter()
@@ -2153,7 +2168,7 @@ fn publish_full(
     // and back faces above; the object incarnation and its dirty chunk; active
     // effects, stack, turn number, mana uses, combat, and the designations,
     // life totals and live seats a static condition can read (CR 611.3a,
-    // 725.3, 800.4a).
+    // 726.3, 800.4a).
     // Static sources can read other permanents, so a dirty board with a static
     // source in either revision or an active effect invalidates the whole layer.
     // Reusing a viewer row also requires unchanged viewer knowledge, the same

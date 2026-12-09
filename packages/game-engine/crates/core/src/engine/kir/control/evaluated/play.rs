@@ -3,7 +3,7 @@
 //! only a card that is still that object and can be cast now (CR 400.7,
 //! 601.2c). The chosen spell becomes the topmost object, no player receives
 //! priority, and the resolution continues, which may cast another.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::engine::casting::ResolutionCast;
 
@@ -53,7 +53,7 @@ impl RulesTxn {
     }
 
     /// The cards and faces the chooser may cast now, in a stable order
-    /// (CR 709.3, 712.11b, 715.3).
+    /// (CR 709.3, 712.8b, 716.3).
     #[inline]
     fn play_offers(
         &self,
@@ -115,7 +115,7 @@ impl RulesTxn {
 }
 
 fn begin_plays(txn: &mut RulesTxn, mut task: Task, what: &SetExpr) -> Result<(), String> {
-    // CR 601.3e, 709.3a, 715.3a: "a spell with [quality] from [zone]"
+    // CR 601.3e, 709.3a, 716.3a: "a spell with [quality] from [zone]"
     // asks of the spell each face would be, so the zone keeps only its
     // controller atoms and each offer tests the face being cast.
     let unfiltered;

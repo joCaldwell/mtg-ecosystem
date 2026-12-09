@@ -4,7 +4,7 @@
 //! simultaneous event; a member that left before resolution is skipped and
 //! the spell is countered only when every member is illegal.
 //! Pinned CR 115.1, 115.1d, 115.3, 120.3, 601.2c, 608.2b, 903.9b:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 macro_rules! frozen {

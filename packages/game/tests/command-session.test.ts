@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { GameClient, parsePreparedCommand, prepareCommand } from '@multiverse/game-server-sdk/browser';
+import { parsePreparedCommand, prepareCommand } from '@multiverse/game-server-sdk/browser';
 import type { CommandEnvelope } from '@multiverse/game-server-sdk';
-import { CommandLifecycle, type CommandContext, type CommandEffects, type CommandSnapshot, type DecisionIntent } from '../web/src/session/command.ts';
+import { CommandLifecycle, type CommandContext, type CommandEffects, type CommandSnapshot, type DecisionIntent, type ReadPosition } from '../web/src/session/command.ts';
 import type { CommandJournal, JournalRecord } from '../web/src/session/contracts.ts';
 import { JournalFailure } from '../web/src/session/journal.ts';
 
@@ -10,11 +10,15 @@ const codec = { prepare: prepareCommand, parse: parsePreparedCommand };
 const binding = { origin: 'http://127.0.0.1:18741', match: 'a1', seat: '0', engineBuild: '1'.repeat(64), serverBuild: '2'.repeat(64), catalog: '3'.repeat(64), protocol: '4'.repeat(64) };
 const context: CommandContext = { binding, incarnation: 1, revision: '1', token: 'v0-d0' };
 const intent: DecisionIntent = { kind: 'decision', source: 'human', context, response: { answer: 'pick', picks: [[0]] } };
+// Ends the later status checks of accepted commands.
+const rigs = new AbortController(); test.after(() => rigs.abort());
+async function flushJournal() { for (let i = 0; i < 20; i++) await Promise.resolve(); }
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { resolve, promise }; }
 // ---- CommandLifecycle ----
 
 function lifecycleRig(initial: JournalRecord<CommandEnvelope> | null = null) {
-  let record = initial, active = true, refreshed = 0, newIds = 0;
+  let record = initial, active = true, newIds = 0;
+  let position: ReadPosition | null = { revision: context.revision, token: context.token };
   let current: CommandContext | null = context;
   let state: CommandSnapshot | null = null;
   let onPublish: (value: CommandSnapshot) => void = () => {};
@@ -26,25 +30,19 @@ function lifecycleRig(initial: JournalRecord<CommandEnvelope> | null = null) {
   };
   const effects: CommandEffects = { journal, codec, protocol: binding.protocol, protocolVersion: 2,
     newId: () => (++newIds).toString(16).padStart(32, '0'), transport: {
-      async submitExact(body) { events.push('send'); bodies.push(body); assert.equal(record?.exactBody, body); return { status: 'accepted', command_id: record.envelope.command_id }; },
+      async submitExact(body) { events.push('send'); bodies.push(body); return { status: 'accepted', command_id: parsePreparedCommand(body).envelope.command_id }; },
       async execution(id) { events.push('execution'); return { command_id: id, status: { status: 'pending' } }; },
       async cancelQueued(id) { events.push('cancel'); return { command_id: id, status: 'accepted' }; },
     } };
-  const lifecycle = new CommandLifecycle({ effects, binding, signal: new AbortController().signal, active: () => active,
-    context: () => current, publish: value => { state = value; onPublish(value); }, refresh: () => { refreshed++; } });
-  return { lifecycle, effects, events, bodies, state: () => state!, record: () => record, refreshes: () => refreshed,
+  const lifecycle = new CommandLifecycle({ effects, binding, signal: rigs.signal, active: () => active,
+    context: () => current, publish: value => { state = value; onPublish(value); }, position: () => position });
+  return { lifecycle, effects, events, bodies, state: () => state!, record: () => record, position: (value: ReadPosition | null) => { position = value; },
     publish: (handler: (value: CommandSnapshot) => void) => { onPublish = handler; },
     stop: () => { active = false; }, context: (value: CommandContext | null) => { current = value; } };
 }
-async function pending() { const r = lifecycleRig(); await r.lifecycle.recover(); await r.lifecycle.submitIntent(intent); return r; }
+async function pending() { const r = lifecycleRig(); await r.lifecycle.recover(); await r.lifecycle.submitIntent(intent); await flushJournal(); return r; }
 
-test('journal failures fail closed; atomic persist precedes SDK send; crash recovers exact bytes', async () => {
-  for (const kind of ['unavailable', 'blocked', 'full', 'corrupt', 'conflict', 'failed'] as const) {
-    const r = lifecycleRig(); await r.lifecycle.recover();
-    r.effects.journal.persist = async () => { throw new JournalFailure(kind); };
-    await r.lifecycle.submitIntent(intent);
-    assert.equal(r.state().failure, kind); assert.equal(r.bodies.length, 0);
-  }
+test('a move sends without waiting on storage, resolves from the next read and recovers exact bytes', async () => {
   const gated = lifecycleRig(); await gated.lifecycle.recover();
   for (const patch of [{ incarnation: 2 }, { revision: '2' }, { token: 'other' }, { binding: { ...binding, seat: '1' } }]) {
     await gated.lifecycle.submitIntent({ ...intent, context: { ...context, ...patch } });
@@ -52,27 +50,30 @@ test('journal failures fail closed; atomic persist precedes SDK send; crash reco
   await gated.lifecycle.submitIntent({ ...intent, source: 'policy' } as unknown as DecisionIntent);
   assert.deepEqual(gated.events, ['scan']);
 
-  // Atomic persistence precedes actual SDK bytes; duplicate clicks blocked
+  // Storage that never finishes (or fails) does not hold the send; duplicate clicks are blocked.
   const r = lifecycleRig(), commit = deferred<void>(); await r.lifecycle.recover();
   const origPersist = r.effects.journal.persist;
   r.effects.journal.persist = async rec => { await commit.promise; await origPersist(rec); };
-  const bodies: string[] = [];
-  const sdk = new GameClient({ baseURL: binding.origin, matchId: binding.match, capability: 'test-only', fetch: async (_url, options) => {
-    assert.ok(r.record()); bodies.push(options!.body as string);
-    return new Response(JSON.stringify({ command_id: r.record()!.envelope.command_id, status: 'accepted' }), { headers: { 'content-type': 'application/json' } });
-  } });
-  r.effects.transport.submitExact = (body, signal) => sdk.submitExact(body, { signal });
+  r.effects.transport.submitExact = async body => { r.bodies.push(body); return { status: 'accepted', command_id: parsePreparedCommand(body).envelope.command_id }; };
   const first = r.lifecycle.submitIntent(intent);
-  await r.lifecycle.submitIntent(intent); assert.equal(bodies.length, 0);
-  commit.resolve(); await first;
-  assert.equal(bodies[0], r.record()!.exactBody);
-  await r.lifecycle.submitIntent(intent); assert.equal(bodies.length, 1);
+  await r.lifecycle.submitIntent(intent); await first;
+  assert.equal(r.bodies.length, 1); assert.equal(r.state().phase, 'unresolved');
+  // A read past the expected revision that still offers the decision is not consumption.
+  r.position({ revision: '2', token: context.token }); await r.lifecycle.read(); assert.equal(r.state().phase, 'unresolved');
+  r.position({ revision: '3', token: 'v0-d1' }); await r.lifecycle.read();
+  assert.equal(r.state().phase, 'ready'); assert.equal(r.state().disposition, 'consumed');
+  assert.ok(!r.events.includes('execution'));
+  commit.resolve(); await flushJournal();
+  assert.deepEqual(r.events.filter(e => e !== 'send'), ['scan', 'persist', 'resolve:consumed']); assert.equal(r.record(), null);
 
-  // Crash between persist and send recovers exact body including whitespace
+  const failing = lifecycleRig(); await failing.lifecycle.recover();
+  failing.effects.journal.persist = async () => { throw new JournalFailure('full'); };
+  await failing.lifecycle.submitIntent(intent); assert.equal(failing.bodies.length, 1); assert.equal(failing.state().failure, null);
+
+  // A record saved before a crash is sent again with its exact bytes, whitespace included.
   const c = lifecycleRig(); await c.lifecycle.recover();
-  const cPersist = c.effects.journal.persist;
-  c.effects.journal.persist = async rec => { await cPersist(rec); c.stop(); };
-  await c.lifecycle.submitIntent(intent); assert.equal(c.bodies.length, 0);
+  c.effects.transport.submitExact = async () => { c.stop(); return new Promise(() => {}); };
+  void c.lifecycle.submitIntent(intent); await flushJournal();
   const exactBody = ` \n${c.record()!.exactBody}  `;
   const rec = lifecycleRig({ ...c.record()!, ...parsePreparedCommand(exactBody) });
   await rec.lifecycle.recover(); rec.effects.transport.execution = async () => null;
@@ -85,16 +86,15 @@ test('command dispositions, stale rejection, cancellation, binding mismatch and 
   for (const [status, disposition] of [[{ status: 'consumed_by_rules' }, 'consumed'], [{ status: 'discarded_by_departure' }, 'departure-discarded'],
     [{ status: 'cancelled' }, 'cancelled'], [{ status: 'rejected', reason: 'invalid_response' }, 'rejected']] as const) {
     const r = await pending(); r.effects.transport.execution = async id => ({ command_id: id, status });
-    await r.lifecycle.reconcile(); assert.equal(r.state().disposition, disposition); assert.equal(r.record(), null);
+    await r.lifecycle.reconcile(); await flushJournal(); assert.equal(r.state().disposition, disposition); assert.equal(r.record(), null);
   }
 
-  // Stale rejection waits for refresh and never replays old intent
+  // A stale rejection never replays the old intent; a new view takes a new choice.
   const stale = lifecycleRig(); await stale.lifecycle.recover();
   stale.effects.transport.submitExact = async body => { stale.bodies.push(body); return { command_id: parsePreparedCommand(body).envelope.command_id, status: 'rejected', reason: 'stale_revision' }; };
   await stale.lifecycle.submitIntent(intent);
-  assert.equal(stale.record(), null); assert.equal(stale.state().rejection, 'stale_revision'); assert.equal(stale.refreshes(), 1);
-  await stale.lifecycle.submitIntent(intent); assert.equal(stale.bodies.length, 1);
-  stale.context({ ...context, revision: '2' }); stale.lifecycle.refreshed();
+  assert.equal(stale.state().rejection, 'stale_revision'); assert.equal(stale.state().phase, 'ready');
+  stale.context({ ...context, revision: '2' });
   await stale.lifecycle.submitIntent(intent); assert.equal(stale.bodies.length, 1);
   await stale.lifecycle.submitIntent({ ...intent, context: { ...context, revision: '2' } }); assert.equal(stale.bodies.length, 2);
 
@@ -104,7 +104,7 @@ test('command dispositions, stale rejection, cancellation, binding mismatch and 
   q.effects.transport.cancelQueued = async () => { throw new Error('missing'); };
   await q.lifecycle.cancelQueued(); assert.equal(q.record(), qRec);
   q.effects.transport.execution = async id => ({ command_id: id, status: { status: 'cancelled' } });
-  await q.lifecycle.reconcile(true); assert.equal(q.record(), null);
+  await q.lifecycle.reconcile(true); await flushJournal(); assert.equal(q.record(), null);
 
   // Binding mismatch blocks replay/replacement
   const origRec = (await pending()).record()!;
@@ -126,22 +126,17 @@ test('command dispositions, stale rejection, cancellation, binding mismatch and 
   assert.equal(u.state(), snapBeforeStop); assert.ok(u.record(), 'late completion after stop cannot publish or resolve');
 
   const df = await pending();
-  df.effects.transport.execution = async id => ({ command_id: id, status: { status: 'consumed_by_rules' } });
-  df.effects.journal.resolve = async () => { throw new JournalFailure('failed'); };
-  await df.lifecycle.reconcile(); assert.ok(df.record()); assert.equal(df.state().failure, 'failed');
   df.effects.transport.execution = async () => ({ command_id: 'f'.repeat(32), status: { status: 'consumed_by_rules' } });
   await df.lifecycle.reconcile(true); assert.ok(df.record()); assert.equal(df.state().failure, 'transport');
 
   const cr = lifecycleRig(); cr.effects.journal.unresolved = async () => { throw new JournalFailure('corrupt'); };
   await cr.lifecycle.recover(); await cr.lifecycle.submitIntent(intent); assert.equal(cr.bodies.length, 0);
 
-  for (const phase of ['persisting', 'sending', 'rejection'] as const) {
-    const s = lifecycleRig(); await s.lifecycle.recover();
-    if (phase === 'rejection') s.effects.transport.submitExact = async body => ({ status: 'rejected', reason: 'stale_revision', command_id: parsePreparedCommand(body).envelope.command_id });
-    s.publish(snap => { if (snap.phase === phase || (phase === 'rejection' && snap.rejection)) s.stop(); });
-    await s.lifecycle.submitIntent(intent);
-    assert.ok(!s.events.some(e => e.startsWith('resolve:'))); assert.equal(s.bodies.length, 0);
-  }
+  const s = lifecycleRig(); await s.lifecycle.recover();
+  s.effects.transport.submitExact = async body => ({ status: 'rejected', reason: 'stale_revision', command_id: parsePreparedCommand(body).envelope.command_id });
+  s.publish(snap => { if (snap.rejection) s.stop(); });
+  await s.lifecycle.submitIntent(intent); await flushJournal();
+  assert.ok(!s.events.some(e => e.startsWith('resolve:')));
 });
 
 // ---- ReadSession + CommandLifecycle integration ----

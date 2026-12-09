@@ -79,7 +79,7 @@ impl<T> CombatProhibitionScope<T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FaceChange {
-    /// CR 701.27, 712.18: expose the other printed face on the same object.
+    /// CR 701.27, 712.15: expose the other printed face on the same object.
     OtherPrintedFace,
     /// CR 708.8: reveal the front face of a face-down permanent.
     RevealFront,
@@ -194,7 +194,7 @@ pub enum CounterKind {
     /// CR 122.1d: untapping removes one instead.
     #[serde(deserialize_with = "no_operands")]
     Stun,
-    /// CR 714.2b and 714.4.
+    /// CR 715.2b and 715.4.
     #[serde(deserialize_with = "no_operands")]
     Lore,
     Named {
@@ -206,9 +206,9 @@ pub enum CounterKind {
 /// 107.17 ticket, 122.1b keywords, 122.1c shield, 122.1d stun, 122.1e
 /// loyalty, 122.1f poison, 122.1g defense, 122.1h finality, 122.1i rad,
 /// 122.1j hone, 702.24 age, 702.32 fade, 702.62/702.63 time, 711 level,
-/// 714 lore, 107.14 energy, and experience. A [`CounterKind::Named`] is a
+/// 715 lore, 107.14 energy, and experience. A [`CounterKind::Named`] is a
 /// counter with none of these meanings (CR 122.1).
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 const RULES_COUNTER_NAMES: &[&str] = &[
     "age",
     "decayed",
@@ -413,6 +413,50 @@ pub enum CopyException {
     /// CR 707.9a: "except it has this ability": the copy also has the
     /// printed activated ability that made it.
     ThisAbility {},
+    /// CR 707.9b, 707.9d: the copy also has the card types in `add` ("in
+    /// addition to its other types", so a type-defining ability is still
+    /// copied) and lacks the supertypes in `remove_supertypes`.
+    Types {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        add: Vec<CardKind>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove_supertypes: Vec<Supertype>,
+    },
+    /// CR 707.9a: the copy also has these keyword abilities.
+    Keywords { keywords: Vec<KeywordAbility> },
+}
+
+impl CopyException {
+    /// Whether this exception changes characteristics (CR 707.9b) that a
+    /// copy of these values keeps, with each list nonempty and each
+    /// keyword one the engine applies; `ThisAbility` is resolved by its
+    /// executor.
+    pub fn valid_change(&self) -> bool {
+        match self {
+            Self::ThisAbility {} => false,
+            Self::Types {
+                add,
+                remove_supertypes,
+            } => {
+                (!add.is_empty() || !remove_supertypes.is_empty())
+                    && add
+                        .iter()
+                        .all(|kind| !matches!(kind, CardKind::Instant | CardKind::Sorcery))
+            }
+            Self::Keywords { keywords } => crate::supported_temporary_keywords(keywords),
+        }
+    }
+}
+
+/// CR 205.4a: a supertype a copy exception removes.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Supertype {
+    Legendary,
+    Basic,
+    Snow,
 }
 
 /// CR 105.3, 105.4: the colors a [`Change::Colors`] sets or adds.
@@ -1237,7 +1281,7 @@ pub enum Verb {
     },
 }
 
-/// CR 725.1: a designation belongs to a player, independently of any card.
+/// CR 726.1: a designation belongs to a player, independently of any card.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]

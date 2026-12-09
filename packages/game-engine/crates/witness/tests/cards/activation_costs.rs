@@ -7,7 +7,7 @@
 //! begins, and locked into the total; increases apply before reductions and
 //! generic mana is never reduced below zero (CR 118.7d). Each board is checked
 //! for state validity, a snapshot round trip and journal recovery.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::SpellCostChange;
 use mtg_core::testkit::*;
 

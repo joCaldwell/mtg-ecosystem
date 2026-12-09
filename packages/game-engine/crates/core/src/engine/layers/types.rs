@@ -9,7 +9,7 @@
 //! generates: a basic land type set on a land source removes them (CR 305.7),
 //! except for the effect doing so (an effect never depends on itself).
 //!
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::ability_layers::{StaticKey, first_layer};
 use super::super::condition::CondCtx;
 use super::super::*;
@@ -337,7 +337,7 @@ impl RulesTxn {
         &'s self,
         state: &'s Layer4,
         target: ObjectId,
-    ) -> Result<&'s Characteristics, String> {
+    ) -> Result<Cow<'s, Characteristics>, String> {
         layer4_facts(self, state, target)
     }
 
@@ -637,10 +637,13 @@ fn layer4_facts<'s>(
     txn: &'s RulesTxn,
     state: &'s Layer4,
     target: ObjectId,
-) -> Result<&'s Characteristics, String> {
+) -> Result<Cow<'s, Characteristics>, String> {
     Ok(match state.entries.get(&target) {
-        Some(e) => &e.facts,
-        None => &txn.copiable_definition(target)?.characteristics,
+        Some(e) => Cow::Borrowed(&e.facts),
+        // CR 707.9b: the copiable values, copy exceptions applied.
+        None => txn
+            .copiable_values(CopiableView::Live(target))?
+            .characteristics()?,
     })
 }
 fn layer4_application(
@@ -690,7 +693,7 @@ fn layer4_application(
                     affects,
                     source,
                     target,
-                    facts(target.id)?,
+                    &*facts(target.id)?,
                     target.controller,
                 )
             {
@@ -707,7 +710,7 @@ fn layer4_application(
                     affects,
                     source,
                     target,
-                    facts(target.id)?,
+                    &*facts(target.id)?,
                     target.controller,
                 ) {
                     recipients.push(target.id);
@@ -717,8 +720,11 @@ fn layer4_application(
     }
     let mut out = vec![];
     for object in recipients {
-        let printed = &txn.copiable_definition(object)?.characteristics;
-        let mut now = facts(object)?.clone();
+        let printed = txn
+            .copiable_values(CopiableView::Live(object))?
+            .characteristics()?;
+        let printed = &*printed;
+        let mut now = facts(object)?.into_owned();
         let effective = changes
             .iter()
             .filter(|c| c.layer() == Layer::Type)
@@ -739,7 +745,10 @@ fn apply_layer4_effect(
     state: &mut Layer4,
 ) -> Result<(), String> {
     for object in members {
-        let printed = &txn.copiable_definition(*object)?.characteristics;
+        let printed = txn
+            .copiable_values(CopiableView::Live(*object))?
+            .characteristics()?;
+        let printed = &*printed;
         let entry = state.entries.entry(*object).or_insert_with(|| Entry {
             facts: printed.clone(),
             removed: false,

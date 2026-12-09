@@ -148,7 +148,7 @@ fn sacrifice_rechecks_control_subtype_and_departure_during_selection() {
     assert_restorable(&game);
 }
 
-/// CR 614.6, 701.21a, 733.1: all three reachable kinds of exile
+/// CR 614.6, 701.21a, 734.1: all three reachable kinds of exile
 /// redirect still pay the sacrifice. Its inverse restores the exact member.
 #[test]
 fn chosen_sacrifice_restores_each_exile_redirect() {

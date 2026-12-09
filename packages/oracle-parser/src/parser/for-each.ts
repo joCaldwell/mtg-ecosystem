@@ -1,7 +1,7 @@
 // Explicit resolution instructions for each member of a printed set.
 // CR 608.2e/f, 101.4: each action spans the members before the next action;
 // this is not a sequential JavaScript-style loop over whole instruction lists.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, ObjectFilter, ObjectRef, PlayerRef, Sentence } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";

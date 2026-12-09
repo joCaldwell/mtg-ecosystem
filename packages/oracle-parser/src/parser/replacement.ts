@@ -1,7 +1,7 @@
 // Replacement effects watch prospective events; the watched event does not
 // happen when replaced. They never use trigger or ordinary-condition nodes.
 // CR 614.1, 614.5–6, 614.11, 614.16, 616.1:
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type {
   Amount, Comparison, CounterSpec, Duration, Effect, ObjectFilter, ObjectRef,
   PlayerRef, ReplacementEvent, ReplacementInstruction, Sentence, StaticEffect,

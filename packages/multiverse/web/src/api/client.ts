@@ -27,7 +27,6 @@ import type {
   Jobs,
   Currency, Store, PriceSource, PriceStatus,
   SearchResult,
-  PlayerStats,
   GameServerRecord, PairingDetails,
   listBlocked, moderationQueue, relations, ModerationAction,
   FeedItem, JoinState, myPlaygroups, playgroupPage, playgroupInbox, previewLink, createLink,
@@ -69,7 +68,6 @@ export type {
   Finding,
   ImportDiff,
   LogEntry,
-  PlayerStats,
 };
 export type Power = DeckState["power"];
 export type Visibility = DeckState["deck"]["visibility"];
@@ -226,7 +224,7 @@ export const api = {
   setCommentsOff: (slug: string, off: boolean) => request<{ off: boolean }>("PATCH",`/api/public/decks/${encodeURIComponent(slug)}/comments`,{ off }),
   deleteComment: (id: number) => request("DELETE",`/api/comments/${id}`),
   markCommentsSeen: (at: { slug: string } | { comment_id: number }) => request("POST","/api/comments/seen",at),
-  suggest: (slug: string, input: { note: string; add: string[]; cut: string[] }) => request<{ proposal_id: number | null }>("POST",`/api/public/decks/${encodeURIComponent(slug)}/suggestions`,input),
+  suggest: (slug: string, input: { note: string; changes: Array<{ add?: string; cut?: string; reason?: string }> }) => request<{ proposal_id: number | null }>("POST",`/api/public/decks/${encodeURIComponent(slug)}/suggestions`,input),
   moderationQueue: () => request<ModerationQueue>("GET","/api/admin/reports"),
   moderate: (id:number, action:ModerationAction, reason:string) => request<ModerationQueue>("POST",`/api/admin/reports/${id}`,{action,reason}),
   tableCard: (oracleId: string) => request<{ card: TableCard }>("GET", `/api/cards/${oracleId}/table`),
@@ -256,9 +254,6 @@ export const api = {
   forkDeck: (id: number, name: string) => request<StateResponse>("POST", `/api/decks/${id}/fork`, { name }),
   compareDecks: (id: number, other?: number) =>
     request<DeckComparison>("GET", `/api/decks/${id}/compare${other ? `?other=${other}` : ""}`),
-
-  acceptProposals: (deckId: number, proposals: Array<{ proposal_id: number; acknowledge_stale?: boolean }>, expected_revision: number, reason = "") =>
-    request<{ state: DeckState; inbox: Inbox }>("POST", `/api/decks/${deckId}/proposals/rule`, { proposals, expected_revision, reason }),
 
   // ---------- sharing (contract §18) ----------
   setSharing: (deckId: number, patch: { visibility?: Visibility; publish_decisions?: boolean }) =>
@@ -327,23 +322,16 @@ export const api = {
   // ---------- decisions (contract §8) ----------
   getInbox: () => request<Inbox>("GET", "/api/inbox"),
   proposalHistory: () => request<{ proposals: Proposal[]; document_edits: DocumentEdit[] }>("GET", "/api/proposal-history"),
-  ruleItems: (deckId: number, itemIds: number[], outcome: Outcome, reason = "", options: { expected_revision?: number; acknowledge_stale?: boolean } = {}) =>
-    request<StateResponse & { inbox: Inbox }>("POST", `/api/decks/${deckId}/items/rule`, {
-      ...options,
-      item_ids: itemIds,
-      outcome,
-      reason,
-    }),
-  ruleProposal: (deckId: number, proposalId: number, outcome: Outcome, reason = "", options: { expected_revision?: number; acknowledge_stale?: boolean } = {}) =>
-    request<StateResponse & { inbox: Inbox }>("POST", `/api/decks/${deckId}/proposals/${proposalId}/rule`, {
-      ...options,
-      outcome,
-      reason,
-    }),
+  /** Every kept and skipped change of one review, applied as one act. */
+  applyReview: (deckId: number, expectedRevision: number, decisions: Array<{ item_id: number; keep: boolean; reason?: string }>) =>
+    request<StateResponse & { inbox: Inbox; log_ids: number[] }>("POST", `/api/decks/${deckId}/review`, { expected_revision: expectedRevision, decisions }),
+  /** Undoes a whole review: its changes wait on the owner again. */
+  undoReview: (deckId: number, logIds: number[]) =>
+    request<StateResponse & { inbox: Inbox; skipped: string[] }>("POST", `/api/decks/${deckId}/review/undo`, { log_ids: logIds }),
   ruleDocumentEdit: (editId: number, outcome: Outcome, reason = "", options: { expected_revision?: number; acknowledge_stale?: boolean; expected_documents?: Record<string, string> } = {}) =>
     request<Envelope & { inbox: Inbox }>("POST", `/api/document-edits/${editId}/rule`, { outcome, reason, ...options }),
   undo: (deckId: number, logId: number) =>
-    request<StateResponse & { skipped: string[] }>("POST", `/api/decks/${deckId}/log/${logId}/undo`),
+    request<StateResponse & { inbox: Inbox; skipped: string[] }>("POST", `/api/decks/${deckId}/log/${logId}/undo`),
 
   // ---------- documents (contract §6) ----------
   updateBrief: (deckId: number, patch: Partial<{ thesis: string; constraints_md: string }>) =>
@@ -401,7 +389,6 @@ export const api = {
     return request<ActivityPage>("GET", `/api/activity?${params}`);
   },
   createSample: () => request<{ state: DeckState; missing: string[] }>("POST", "/api/demo"),
-  getStats: () => request<PlayerStats>("GET", "/api/stats"),
   getFocus: () => request<{ focus: ServerFocus | null }>("GET", "/api/focus"),
   setFocus: (deckId: number | null, selected: string[] = [], report?: FocusReport) =>
     request<{ accepted: boolean; focus: ServerFocus | null }>("PUT", "/api/focus", { deck_id: deckId, selected, ...report }),

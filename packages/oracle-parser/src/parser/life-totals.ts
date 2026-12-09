@@ -1,6 +1,6 @@
 // CR 119.5: an effect that sets a life total makes the player gain or lose
 // the necessary amount of life; it is not a continuous effect.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Effect, PlayerRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

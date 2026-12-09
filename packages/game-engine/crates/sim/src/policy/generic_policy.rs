@@ -295,7 +295,7 @@ fn tap_source_creature_untap(d: &Definition, p: &SpellProgram) -> bool {
 
 // A distinct complete compound contract: the pump must not disappear into the
 // pure keyword recognizer. CR 608.2c, 611.2a, 613.4c and 702.12:
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 fn contains_untap(p: &SpellProgram) -> bool {
     p.instructions.iter().any(|i| {

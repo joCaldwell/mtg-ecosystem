@@ -4,7 +4,7 @@
 // happens, chosen by the stated player as the instruction is carried out
 // (CR 608.2d); a target shared by both positions is one declaration. CR 401.7
 // places a card N from the top of a too-short library on the bottom.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, ObjectRef, PlayerRef, ZoneRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseLibraryDepth } from "./library-placement.ts";

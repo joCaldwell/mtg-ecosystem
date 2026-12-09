@@ -3,7 +3,7 @@
 //! independent of library position. Only its chooser sees the searched
 //! library. Entry questions and commits share the same rules transactions
 //! as evaluated moves (CR 303.4f-g, 614.1c, 614.12).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
 use crate::engine::battlefield_entry::EntryChoice;
 use mtg_contracts::kir::{CounterKind, SearchGroup, SearchSpec, SelectionZone};
@@ -119,7 +119,7 @@ impl RulesTxn {
     /// legal one when chosen: the answer was accepted only from
     /// `entry_hosts`, and restore replays that answer. So this reads no face
     /// of the host, only that the Aura's own front face (the face it enters
-    /// with, CR 712.8a) enchants a permanent.
+    /// with, CR 712.6a) enchants a permanent.
     #[inline]
     fn departed_host_admissible(&self, aura: ObjectId) -> Result<bool, String> {
         departed_host_admissible(self, aura)

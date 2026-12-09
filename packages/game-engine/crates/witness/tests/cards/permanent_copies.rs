@@ -13,7 +13,7 @@
 //! Four seats, each with a library of twenty Forests; seat 0 acts in its
 //! first precombat main phase unless a witness says otherwise, and each
 //! question is checked for restore and recovery.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::Definition;
 use mtg_core::testkit::*;
 
@@ -64,6 +64,18 @@ const GISA_AND_GERALF: &str = record!("20e94d0f-6887-45f8-a137-877011d786c6");
 const DIREGRAF_GHOUL: &str = record!("6048fc70-0dcc-4b54-977d-16e240225f82");
 /// "Destroy target creature."
 const MURDER: &str = record!("938b4e2c-88d9-4637-bc00-e228920c9a78");
+/// "…enter as a copy of a creature or planeswalker you control, except it
+/// enters with an additional +1/+1 counter on it if it's a creature, it
+/// enters with an additional loyalty counter on it if it's a planeswalker,
+/// and it isn't legendary."
+const SPARK_DOUBLE: &str = record!("8dcb35e5-ae44-455f-86e3-4a77d496ff34");
+/// "…enter as a copy of any artifact or creature on the battlefield, except
+/// it's an artifact in addition to its other types."
+const PHYREXIAN_METAMORPH: &str = record!("340bbe8b-e987-4c3e-ab4e-9dee63e57d4f");
+/// "You may have this land enter tapped as a copy of any land on the
+/// battlefield."
+const VESUVA: &str = record!("4001b868-ada1-43f4-92e2-27ab0e80c913");
+const JACE_BELEREN: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 
 const P0: PlayerId = PlayerId(0);
 const P2: PlayerId = PlayerId(2);
@@ -95,6 +107,10 @@ fn board(life: i64) -> Board {
         GISA_AND_GERALF,
         DIREGRAF_GHOUL,
         MURDER,
+        SPARK_DOUBLE,
+        PHYREXIAN_METAMORPH,
+        VESUVA,
+        JACE_BELEREN,
     ] {
         let definition = lowered(raw);
         if !catalog
@@ -527,7 +543,7 @@ fn coat(g: &mut Game, coating: u32, target: ObjectId) {
 
 /// Liquimetal Coating (card 1) makes seat 0's The Birth of Meletis (card 0)
 /// an artifact, and Relm's Sketching (card 2) copies it: the Saga copy
-/// enters with its own lore counter (CR 714.3a) and its chapter I triggers,
+/// enters with its own lore counter (CR 715.3a) and its chapter I triggers,
 /// while the original's lore count is unchanged.
 #[test]
 fn sketching_copies_a_saga_with_its_own_lore() {
@@ -731,6 +747,91 @@ fn clone_casts_with_a_copied_permission_and_dies_in_response() {
     );
     let ghoul = g.current(Driver::object(&g, 2)).unwrap();
     assert_eq!((ghoul.zone, ghoul.tapped), (Zone::Battlefield, true));
+    checked(&g);
+    assert_recoverable((&g).into());
+}
+
+/// Copy exceptions are copied values (CR 707.9a-b). Spark Double (card 3)
+/// copies seat 0's legendary Isamaru (card 0): it isn't legendary, so both
+/// stay (CR 704.5j), and its additional +1/+1 counter is there because the
+/// copy is a creature (CR 707.9f). Another (card 4) copies Jace Beleren
+/// (card 1) and enters with four loyalty counters, one placement (CR 122.6,
+/// 306.5b). Phyrexian Metamorph (card 5) copying Exalted Angel (card 2) is
+/// an artifact too, and so is a Clone (card 6) copying the Metamorph
+/// (CR 707.3). Vesuva (card 8) copies a Vesuva that never copied anything
+/// (card 7), so that one's rule applies too (CR 614.12): it enters tapped
+/// as a copy of an Island.
+#[test]
+fn entry_copy_exceptions_are_copied_values() {
+    use mtg_contracts::{CardKind, kir::CounterKind};
+    let mut g = game(|b| {
+        let b = b
+            .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, false)
+            .permanent_or_hand("Jace Beleren", 0, 0, false)
+            .permanent_or_hand("Exalted Angel", 0, 0, false)
+            .permanent_or_hand("Spark Double", 0, 0, true)
+            .permanent_or_hand("Spark Double", 0, 0, true)
+            .permanent_or_hand("Phyrexian Metamorph", 0, 0, true)
+            .permanent_or_hand("Clone", 0, 0, true)
+            .permanent_or_hand("Vesuva", 0, 0, false)
+            .permanent_or_hand("Vesuva", 0, 0, true);
+        lands(b, "Island", 0, 16)
+    });
+    let [isamaru, jace, angel] = [0, 1, 2].map(|card| Driver::object(&g, card));
+    let types = |g: &Game, card: u32| g.characteristics(Driver::object(g, card)).unwrap();
+    let on_battlefield =
+        |g: &Game, card: u32| g.current(Driver::object(g, card)).unwrap().zone == Zone::Battlefield;
+
+    enter_as(&mut g, 3, isamaru, &[9, 10, 11, 12]);
+    enter_as(&mut g, 4, jace, &[13, 14, 15, 16]);
+    // CR 107.4f: Metamorph's Phyrexian symbol is paid with 2 life.
+    Driver::cast(&mut g, CardId(5));
+    let d = Driver::request(&mut g, u64::MAX);
+    let life = Candidate::HybridPayment {
+        payment: mtg_contracts::HybridPayment::PayTwoLife,
+    };
+    g.respond(d.player, d.id, d.pick_one(&life).unwrap())
+        .unwrap();
+    Driver::pay(&mut g, &[17, 18, 19]);
+    let angel_pick = Candidate::Object { object: angel };
+    resolve(&mut g, |_, d| d.pick_one(&angel_pick).unwrap());
+    let metamorph = Driver::object(&g, 5);
+    enter_as(&mut g, 6, metamorph, &[20, 21, 22, 23]);
+    let vesuva = Driver::object(&g, 8);
+    Driver::action(&mut g, Action::PlayLand { object: vesuva });
+    let mut picks = [7, 9]
+        .map(|card| Candidate::Object {
+            object: Driver::object(&g, card),
+        })
+        .into_iter();
+    resolve(&mut g, |_, d| d.pick_one(&picks.next().unwrap()).unwrap());
+    assert_eq!(picks.len(), 0);
+    for (card, artifact, counters) in [(3, false, 1), (4, false, 4), (5, true, 0), (6, true, 0)] {
+        let c = types(&g, card);
+        assert_eq!(
+            (c.legendary, c.has_type(CardKind::Artifact)),
+            (false, artifact),
+            "card {card}"
+        );
+        let object = g.current(Driver::object(&g, card)).unwrap();
+        let placed = if card == 4 {
+            object.loyalty_counters.clone()
+        } else {
+            object.counter_count(&CounterKind::PlusOnePlusOne)
+        };
+        assert_eq!(placed, counters.into(), "card {card}");
+    }
+    assert!([0, 1, 3, 4].iter().all(|&card| on_battlefield(&g, card)));
+    assert!(g.current(Driver::object(&g, 8)).unwrap().tapped);
+    assert!(types(&g, 8).subtypes.iter().any(|s| s == "Island"));
+    // Every seat is shown how the exceptions change the copied card.
+    assert!(
+        view(&g, 1)
+            .view
+            .objects
+            .iter()
+            .any(|row| !row.copy_exceptions.is_empty())
+    );
     checked(&g);
     assert_recoverable((&g).into());
 }

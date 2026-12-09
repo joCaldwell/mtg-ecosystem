@@ -9,7 +9,7 @@
 //! the current battlefield. Damage that can't be prevented (CR 615.12)
 //! offers no prevention candidate: no admitted prevention has an
 //! additional effect, and shields are not reduced by such damage.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
     Atom, Cmp, Cond, DamageEvent, DamageKindFilter, DamageModification, DamageRecipients, DamageTo,
@@ -201,7 +201,7 @@ impl RulesTxn {
     /// planeswalker or battle (CR 115.4, 120.1), and a legal "target
     /// creature" is a battlefield creature. No rule narrows a shielded
     /// recipient or a prevented source by card type.
-    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(super) fn prevention_kind(
         &self,

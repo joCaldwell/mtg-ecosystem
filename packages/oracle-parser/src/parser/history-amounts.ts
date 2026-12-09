@@ -3,7 +3,7 @@
 // "spell your opponents have cast this turn". They count completed actions
 // (CR 608.2i: as each happened), never the current game state, and mirror
 // the player-action-history / cast-count conditions.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, ObjectFilter, PlayerRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseFilter, parsePlayerRef, parseZoneRef } from "./refs.ts";

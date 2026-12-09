@@ -12,10 +12,13 @@ import type { ParseCardResult } from "../packages/oracle-parser/src/ast.ts";
 import { readCards, type ScryfallCard } from "./lib/scryfall.ts";
 import { SCOPE, identity, sha256, sourceIdentity } from "./validate-parser.ts";
 import { loadPaperEvidence, paperExclusion, type PaperEvidence } from "./lib/paper-evidence.ts";
-import { currentInputs, currentPredecessor, frozenSource, inputPath } from "./lib/inputs.ts";
+import { currentInputs, currentPredecessor, frozenSource, inputPath, lockedSha256 } from "./lib/inputs.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const CANDIDATE_OUTPUT = path.join(ROOT, "generated/archive-cuts/oracle-ast-candidate.jsonl");
+// The Comprehensive Rules edition this checkout cites; its text is the locked input RULES_FILE.
+const RULES = { edition: "2026-11-06", url: "https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt" };
+const RULES_FILE = `ComprehensiveRules-${RULES.edition.replaceAll("-", "")}.txt`;
 type Fingerprint = ReturnType<typeof sourceIdentity>;
 type Fingerprinter = () => Fingerprint;
 
@@ -95,7 +98,7 @@ export function prepareArchive(options: ArchiveOptions = {}) {
     corpus: { sha256: corpusSha256, bytes: corpus.length, canonicalRecordsSha256: "", snapshotFile: `oracle-source-${corpusSha256}.json` },
     paperEvidence: evidence.fingerprint,
     parser,
-    rules: { edition: "2026-09-25", url: "https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt" },
+    rules: { ...RULES },
     scope: SCOPE, inputRecords: cards.length, excluded: {},
     cardsChecked: 0, cardsOk: 0, linesChecked: 0, linesOk: 0,
   };
@@ -205,7 +208,9 @@ async function main(): Promise<void> {
   }
   const verify = options.get("--verify-candidate");
   const { checkR7Candidate, writeR7Candidate } = await import("./archive-r7.ts");
-  const pins = currentInputs();
+  // A cut carries this checkout's locked rules; a predecessor on older rules is
+  // a listed header change.
+  const pins = { ...currentInputs(), rules: { edition: RULES.edition, sha256: lockedSha256(RULES_FILE) } };
   if (verify) {
     if (options.size !== 1) throw new Error("--verify-candidate takes just the candidate path");
     console.log(JSON.stringify(await checkR7Candidate(verify, currentPredecessor(), pins), null, 2));
@@ -222,7 +227,7 @@ async function main(): Promise<void> {
   const outputFile = options.get("--output") ?? CANDIDATE_OUTPUT;
   const evidenceFile = options.get("--paper-evidence") ?? inputPath(path.basename(pins.paperEvidence.path));
   const report = await writeR7Candidate({
-    mode, output: outputFile, rulesFile: options.get("--rules") ?? inputPath("ComprehensiveRules-20260925.txt"),
+    mode, output: outputFile, rulesFile: options.get("--rules") ?? inputPath(RULES_FILE),
     archive: { cacheFile, paperEvidence: loadPaperEvidence(evidenceFile) },
   }, pins);
   console.log(JSON.stringify(report, null, 2));

@@ -7,8 +7,8 @@
 //! and replacement prefix. Only a positive, settled hit is damage dealt.
 //! The runtime invariants in `docs/game-engine-architecture.md#runtime-invariants` own the
 //! contract. CR 111.1-2, 111.13, 119.2–10, 120.4b, 120.8, 121.2, 121.6, 400.7, 508.1f, 603.2c, 603.6a,
-//! 603.10a, 700.4, 701.9, 701.17, 701.21, 701.26, 702.29, 733.1:
-//! <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
+//! 603.10a, 700.4, 701.9, 701.17, 701.21, 701.26, 702.29, 734.1:
+//! <https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt>
 use super::*;
 use history_query::{
     CompletedSpell, ExilingInstruction, HistoryFact, HistoryId, HistoryLedger, HistoryRecord,
@@ -401,7 +401,7 @@ impl ActualRef {
     }
 }
 
-/// Exact history rows produced by committed actuals, also used by CR 733.1
+/// Exact history rows produced by committed actuals, also used by CR 734.1
 /// to remove only the history made by a reversed payment.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1316,7 +1316,7 @@ fn counter_placement_route(
         && entry.occurrence == occurrence.id
         && change.placed_by == [controller]
     {
-        // CR 122.6a, 306.5b, 714.3a: the admitted entry effects
+        // CR 122.6a, 306.5b, 715.3a: the admitted entry effects
         // have no printed placer. The entering controller puts them on.
         let member = entry.member as usize;
         let entrant = if let Some(creation) = &occurrence.actual.creation {
@@ -1375,7 +1375,7 @@ fn counter_placement_route(
             && change.counter == CounterKind::Lore
             && active == Some(controller) =>
         {
-            // CR 505.4, 703.4f, 714.3c.
+            // CR 505.4, 703.4f, 715.3c.
             (Route::MainPhaseLore, controller)
         }
         (

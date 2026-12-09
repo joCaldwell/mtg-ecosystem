@@ -1,7 +1,7 @@
 // "You may pay {W} to end this effect." CR 116.2c: an effect can let a
 // player end a continuous effect later by taking a special action. "This
 // effect" is the lasting effect the same ability just created.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, Sentence } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseCostList } from "./costs.ts";

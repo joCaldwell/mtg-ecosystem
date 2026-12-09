@@ -1,6 +1,6 @@
 //! Tap, untap and phase-out effects settle the evaluated battlefield
 //! members together. CR 400.7, 608.2b/h, 609.3, 701.26 and 702.26.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
 
 impl RulesTxn {

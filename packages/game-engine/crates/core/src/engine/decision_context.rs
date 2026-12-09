@@ -3,7 +3,7 @@
 use super::*;
 
 impl RulesTxn {
-    /// `key`: the values the trigger came from (CR 113.7a, 712.18).
+    /// `key`: the values the trigger came from (CR 113.7a, 712.15).
     #[inline]
     pub(crate) fn trigger_source_label(
         &self,

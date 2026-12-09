@@ -5,7 +5,7 @@ type SecretChoiceDamage = Extract<Effect, { effect: "secret-choice-damage" }>;
 
 /** CR 101.1, 101.4, 608.2c–f, 701.38c. Capture the complete choice and
  * reveal with both unanimous outcomes and one choice-filtered fallback.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
  * https://mtg-jp.com/products/card-gallery/0000275/649972/
  */
 export function parseSecretChoiceDamage(c: Cursor): SecretChoiceDamage | null {

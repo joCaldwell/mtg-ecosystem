@@ -1,5 +1,5 @@
 //! CR 701.14, 701.16, 701.34, 701.36, 704.5c, 707.2.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -739,7 +739,7 @@ fn populate(game: &mut Game, original: ObjectId, offered: usize) {
     empty_stack(game);
 }
 
-/// CR 701.36a, 707.8a, 712.18: Jin-Gitaxias copies a Thraben Gargoyle
+/// CR 701.36a, 707.8a, 712.15: Jin-Gitaxias copies a Thraben Gargoyle
 /// spell into a token, which transforms. Populating that token creates a
 /// double-faced token with both faces that enters back face up; a copy of
 /// that copy does too. A front-up copy made before the transform keeps its
@@ -792,7 +792,7 @@ fn populate_copies_a_transformed_token_back_face_up_with_both_faces() {
     };
     assert_eq!(front_copy.face, CardFace::Front);
 
-    // CR 712.18: the original transforms; the earlier copy keeps its values.
+    // CR 712.15: the original transforms; the earlier copy keeps its values.
     transform(&mut game, first);
     assert_eq!(
         faces(&game, first),
@@ -839,7 +839,7 @@ fn populate_copies_a_transformed_token_back_face_up_with_both_faces() {
     };
     assert_eq!(faces(&game, copy_of_copy), faces(&game, back_copy));
 
-    // CR 712.18: the front-up copy has both faces and transforms itself.
+    // CR 712.15: the front-up copy has both faces and transforms itself.
     transform(&mut game, front_copy);
     assert_eq!(faces(&game, front_copy).0, CardFace::Back);
 

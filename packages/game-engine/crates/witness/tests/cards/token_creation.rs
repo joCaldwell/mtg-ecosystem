@@ -5,7 +5,7 @@
 //! one instruction creates enter in one event, so each sees the others
 //! enter (CR 603.2c). Every board is checked for state validity, a snapshot
 //! round trip and journal replay at every quantum.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Amount, Verb};
 use mtg_core::testkit::*;
 mod predefined;

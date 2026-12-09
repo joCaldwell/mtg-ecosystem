@@ -2,7 +2,7 @@
 //! modes before announcing targets. Each choice runs its modes in their
 //! printed order. Spells, activated and triggered abilities share one
 //! declaration; each mode lowers through its block's ordinary lowerer.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::{ConditionalModeCount, ModalCountCondition, ModeCost};
 

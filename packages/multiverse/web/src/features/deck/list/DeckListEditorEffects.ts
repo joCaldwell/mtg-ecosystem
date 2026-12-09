@@ -1,24 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { useDeckUi } from "../DeckUi.tsx";
-import type { DeckViewModel } from "../useDeckView.ts";
 
 export interface DeckListEditorEffectsProps {
   scroll: RefObject<HTMLDivElement | null>;
-  unit: DeckViewModel["units"][number] | null;
   filterActive: boolean;
 }
 
-/** Review and filter reveals belong to the editor, not its read-only lists. */
-export function DeckListEditorEffects({ scroll, unit, filterActive }: DeckListEditorEffectsProps) {
+/** Filter reveals belong to the editor, not its read-only lists. */
+export function DeckListEditorEffects({ scroll, filterActive }: DeckListEditorEffectsProps) {
   const ui = useDeckUi();
-
-  // J and K move the cursor; keep the decision it lands on in view.
-  // Only a change of decision scrolls, never an unrelated re-render.
-  const unitKey = unit?.key;
-  useEffect(() => {
-    if (!unitKey) return;
-    scrollToReviewCard(scroll.current, unit?.items[0]?.oracle_id);
-  }, [unitKey]);
 
   // Where the unfiltered list was scrolled, kept up to date only while no
   // filter is active, so clearing one returns the owner to it. The desktop
@@ -72,12 +62,12 @@ function restoreScroll(list: HTMLElement | null, to: { list: number; window: num
 
 interface Span { top: number; bottom: number }
 
-/** How far to scroll so a decision's rows sit inside `view` with `gap` (one
- *  row) clear above and below, so their group's context and the next row
- *  show too. All of them when they fit together with that clearance,
- *  otherwise the named row (or the first). Rows already clear stay put;
- *  anything that has to move is centred. */
-function reviewRevealDelta(view: Span, rows: Span[], named: Span | undefined, gap: number): number {
+/** How far to scroll so rows sit inside `view` with `gap` (one row) clear
+ *  above and below, so their group's context and the next row show too. All
+ *  of them when they fit together with that clearance, otherwise the named
+ *  row (or the first). Rows already clear stay put; anything that has to
+ *  move is centred. */
+function revealDelta(view: Span, rows: Span[], named: Span | undefined, gap: number): number {
   if (!rows.length) return 0;
   const top = Math.min(...rows.map(r => r.top));
   const bottom = Math.max(...rows.map(r => r.bottom));
@@ -86,15 +76,7 @@ function reviewRevealDelta(view: Span, rows: Span[], named: Span | undefined, ga
   return Math.round((target.top + target.bottom) / 2 - (view.top + view.bottom) / 2);
 }
 
-/** Reveal a decision's rows (reviewRevealDelta). A swap's add and cut often
- *  sit in different groups. */
-function scrollToReviewCard(list: HTMLElement | null, oracleId: string | undefined): void {
-  const rows = Array.from(list?.querySelectorAll<HTMLElement>('[data-current="true"]') ?? [])
-    .filter(row => row.getClientRects().length > 0);
-  if (list && rows.length) revealRows(list, rows, rows.find(row => row.dataset.oracleId === oracleId));
-}
-
-/** Bring one card's row in the editable list into view, the same way, and
+/** Bring one card's row in the editable list into view (revealDelta), and
  *  focus it, so closing its details returns there. Nothing happens when a
  *  filter hides it. */
 export function revealCardRow(root: ParentNode, oracleId: string): void {
@@ -117,10 +99,10 @@ function revealRows(list: HTMLElement, rows: HTMLElement[], named: HTMLElement |
   if (style.overflowY === "auto" || style.overflowY === "scroll") {
     const box = list.getBoundingClientRect();
     const view = { top: box.top + (parseFloat(style.scrollPaddingTop) || 0), bottom: box.top + list.clientHeight };
-    list.scrollTop += reviewRevealDelta(view, boxes, namedBox, boxes[0].height);
+    list.scrollTop += revealDelta(view, boxes, namedBox, boxes[0].height);
   } else {
     const view = { top: parseFloat(getComputedStyle(rows[0]).scrollMarginTop) || 0, bottom: innerHeight };
-    const delta = reviewRevealDelta(view, boxes, namedBox, boxes[0].height);
+    const delta = revealDelta(view, boxes, namedBox, boxes[0].height);
     if (delta) scrollBy({ top: delta, behavior: "instant" });
   }
 }

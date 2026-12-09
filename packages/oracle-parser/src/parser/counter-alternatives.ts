@@ -2,7 +2,7 @@
 // alternative leaves out the counter kind, which is the kind the first
 // alternative names (CR 608.2c). It is the same instruction as "remove a
 // charge counter from it", offered as the same one-actor choice (CR 608.2d).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, ObjectRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

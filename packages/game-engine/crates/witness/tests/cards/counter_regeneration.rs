@@ -1,5 +1,5 @@
 //! current-cut witnesses for CR 608.2b, 701.6, 701.19, 702.34a and 704.5f–h.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {

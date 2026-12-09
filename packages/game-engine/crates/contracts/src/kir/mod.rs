@@ -30,8 +30,8 @@
 //! variant needs a `/// Non-decomposable (CR ...): ...` declaration citing
 //! the rule and explaining why general operations cannot express it.
 //!
-//! Pinned Comprehensive Rules 2026-09-25:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! Pinned Comprehensive Rules 2026-11-06:
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{
     Capability, CardKind, Color, CreatureToken, KeywordAbility, PredefinedToken, Quantity,
     TargetDomain, TargetSpec, TriggerCondition,

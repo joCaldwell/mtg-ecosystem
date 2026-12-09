@@ -68,7 +68,7 @@ const LABELS: Record<StopStep, string> = {
  * primary command with what was passed; then Log, Effects, Settings and ⋯.
  * Combat opens into its steps while it lasts. */
 export function LiveBar({ turn, round = null, owner, step, own, setup, firstStrike, combats, combatToCome, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
-  back, log, effects, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, menu, menuNote, menuAt }: {
+  back, log, effects, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, menu, menuNote, menuAt }: {
   readonly turn: number;
   /** The turn's round around the table; it replaces the turn number when set. */
   readonly round?: number | null;
@@ -113,6 +113,11 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   /** Card marks, such as marked damage, on table cards. */
   readonly cardMarks?: boolean | undefined;
   readonly onCardMarksChange?: ((on: boolean) => void) | undefined;
+  /** Cards as text instead of images. */
+  readonly textCards?: boolean | undefined;
+  readonly onTextCardsChange?: ((on: boolean) => void) | undefined;
+  /** Opens the keyboard shortcuts, as `?` does. */
+  readonly onKeys?: (() => void) | undefined;
   readonly effectsAuto: boolean;
   readonly onEffectsAutoChange: (on: boolean) => void;
   readonly moveSound?: boolean | undefined;
@@ -230,12 +235,16 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
         onChange: (value: string) => onRowsChange(value === '2' ? 2 : value === '3' ? 3 : 'auto') } as const] : []),
       ...(onCardMarksChange ? [{ kind: 'switch', id: 'card-marks', label: 'Card marks', checked: cardMarks,
         onToggle: () => onCardMarksChange(!cardMarks) } as const] : []),
+      ...(onTextCardsChange ? [{ kind: 'radio', id: 'cards', label: 'Cards', value: textCards ? 'text' : 'images',
+        options: [{ value: 'images', label: 'Images' }, { value: 'text', label: 'Text' }],
+        onChange: (value: string) => onTextCardsChange(value === 'text') } as const] : []),
       { kind: 'switch', id: 'auto', label: 'Open Effects when there are effects', checked: effectsAuto, onToggle: () => onEffectsAutoChange(!effectsAuto) },
       ...(onMoveSoundChange ? [{ kind: 'switch', id: 'sound', label: "Sound when it's your move", checked: !!moveSound,
         onToggle: () => onMoveSoundChange(!moveSound) } as const] : []),
       { kind: 'separator', id: 'rule' },
       { kind: 'heading', id: 'stops', label: 'Stops' },
       { kind: 'action', id: 'edit', label: 'Edit all stops…', detail: preset, onSelect: () => setEditing(true) },
+      ...(onKeys ? [{ kind: 'separator', id: 'keys-rule' } as const, { kind: 'action', id: 'keys', label: 'Keyboard shortcuts', keys: ['?'], onSelect: onKeys } as const] : []),
     ]} />
     <TableMenu label="Game" {...more.menu} note={menuNote} items={[
       ...menu,

@@ -4,7 +4,7 @@
 // sentence reduce the total cost if that cost was paid. CR 118.7b: a reduction
 // by colored mana turns into generic mana when the cost lacks that color,
 // unless the text restricts it to that color.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Color, CostModification, StaticEffect } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseCostList } from "./costs.ts";

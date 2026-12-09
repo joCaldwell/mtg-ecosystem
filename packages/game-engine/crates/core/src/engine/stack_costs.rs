@@ -17,8 +17,8 @@ impl AnnouncementOrigin {
 
 /// CR 602.5b-c, 400.7: a turn limit follows the ability slot of this
 /// incarnation through control changes. A zone change creates a new object;
-/// a transformed permanent's other face has its own abilities (CR 712.18).
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// a transformed permanent's other face has its own abilities (CR 712.15).
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActivationUse {
@@ -54,7 +54,7 @@ impl RulesTxn {
     /// stack and mana abilities. The activation keeps what the condition
     /// read as evidence; the condition is never read again. An unaudited
     /// condition never holds.
-    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(super) fn activation_condition_check(
         &self,
@@ -260,7 +260,7 @@ impl RulesTxn {
 
     // CR 101.2/101.3, 113.6 and 608.2b: protection applies when countering
     // the source spell. Its stack target legality is evaluated separately.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(super) fn spell_cannot_be_countered(&self, entry: &StackInstance) -> Result<bool, String> {
         spell_cannot_be_countered(self, entry)
@@ -660,7 +660,7 @@ fn announce_ability(
             condition,
         },
         // CR 602.2a, 113.7a: the activated values, fixed as it is put on
-        // the stack (CR 701.27f); a gained ability's are the face it is
+        // the stack (CR 701.27g); a gained ability's are the face it is
         // printed on (CR 707.9a).
         source_key: Some(match ability {
             ActivatedAbilityIdentity::Gained { .. } => defining,
@@ -973,8 +973,9 @@ fn validate_activated_entry(
         {
             hand_discard_activation(activated)
         } else {
-            // CR 702.84a: unearth pays mana; its card stays until resolution.
-            activated.is_unearth()
+            // CR 113.6m, 702.84a: a graveyard move of its own card pays mana;
+            // the card stays until resolution.
+            activated.moves_own_graveyard_card()
         };
         if !shape
             || fact.object != entry.source_id()?
@@ -987,7 +988,7 @@ fn validate_activated_entry(
                     entry.source_id()?,
                 ))
             || (entry.paid.is_some()
-                && !activated.is_unearth()
+                && !activated.moves_own_graveyard_card()
                 && txn.current(entry.source_id()?).is_ok())
         {
             return Err("snapshot hand activation cost/source invariant".into());

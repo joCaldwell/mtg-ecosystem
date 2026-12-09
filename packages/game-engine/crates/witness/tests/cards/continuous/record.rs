@@ -3,7 +3,7 @@
 //! set locked at resolution and an indefinite Amass subtype that outlives
 //! cleanup. CR 113.10, 205.1a, 514.2, 611.2a/c, 613.1b/d-f, 613.4b-c,
 //! 613.6-7, 701.47a-b, 702.10.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 macro_rules! fixture {

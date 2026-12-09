@@ -3,7 +3,7 @@
 // the putting player chooses one printed counter kind as the instruction is
 // carried out (CR 608.2d) and puts one counter of that kind; the other kinds
 // are not put. Each option is the instruction "put a <kind> counter on it".
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { CounterSpec, Effect, ObjectRef, PlayerRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

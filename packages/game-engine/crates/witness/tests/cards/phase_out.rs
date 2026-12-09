@@ -6,7 +6,7 @@
 //! it (800.4a, 800.4c); an indirect member whose host leaves stays out and
 //! leaves with its own owner (702.26k). An illegal target is not phased
 //! out (608.2b).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{CounterKind, Tiers, definition_tiers};
 use mtg_core::testkit::*;
 use std::collections::BTreeMap;

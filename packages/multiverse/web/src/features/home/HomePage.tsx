@@ -1,11 +1,11 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { api, errorWords, type DeckSummary } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useSession } from "../../app/Session.tsx";
 import { href } from "../../app/routes.ts";
-import { parseServerTime } from "../../domain/time.ts";
-import { ColorIdentity, DeckThumbnail } from "../../mtg/index.ts";
-import { Button, ButtonLink, ErrorPanel, Icon, Loading, Page, PageHeader, useToast } from "../../ui/index.ts";
+import { ago, parseServerTime } from "../../domain/time.ts";
+import { DeckCard, DeckGrid } from "../../mtg/index.ts";
+import { Button, ButtonLink, ErrorPanel, Icon, Loading, Page, Text, useToast } from "../../ui/index.ts";
 import { CommanderSearch, freeDeckName, NewDeckDialog, startDeck } from "../decks/index.ts";
 import { ImportDialog } from "../import/index.ts";
 import { HomeBanner } from "./HomeBanner.tsx";
@@ -25,23 +25,27 @@ export function HomePage() {
   const [dialog, setDialog] = useState<"new" | "import" | "playgroup" | null>(null);
   // Playgroups are for people with accounts; one local user has no one to invite.
   const hosted = useSession().session.mode === "hosted";
-  const actions = <>
-    {hosted && <Button variant="ghost" icon={<Icon name="people" />} onClick={() => setDialog("playgroup")}>New playgroup</Button>}
-    <Button variant="primary" icon={<Icon name="plus" />} onClick={() => setDialog("new")}>New deck</Button>
+  const create = <>
+    <Button onClick={() => setDialog("new")}>New deck</Button>
+    {hosted && <Button variant="ghost" onClick={() => setDialog("playgroup")}>New playgroup</Button>}
   </>;
   const recent = decks.data ? lastEdited(decks.data) : null;
-  return <Page header={<PageHeader title="Home" actions={actions} />}>
+  return <Page>
+    {/* The page's title; the hero names a deck, not the page. */}
+    {recent && <h1 className="visually-hidden">Home</h1>}
     {decks.error ? <ErrorPanel title="Couldn't load your decks" onRetry={decks.reload}>{decks.error}</ErrorPanel> : decks.loading || !decks.data ? <Loading />
-      : !recent ? <FirstDeck first={decks.data.length === 0} onImport={() => setDialog("import")} />
+      : !recent ? <FirstDeck first={decks.data.length === 0} onImport={() => setDialog("import")} create={create} />
       : <>
-        <HomeBanner art={recent.commander_art} identity={recent.color_identity} eyebrow="Continue" title={recent.name}
-          meta={<>{recent.card_count} / 100 cards{recent.pending_items > 0 && ` · ${recent.pending_items} waiting on you`}</>}>
+        <HomeBanner art={recent.commander_art} identity={recent.color_identity} title={recent.name} heading="h2"
+          meta={<>Edited {ago(recent.edited_at)}{recent.card_count !== 100 && <>, {recent.card_count} of 100 cards</>}</>}>
           <div className={styles.actions}>
             <ButtonLink variant="primary" href={href({ page: "deck", deckId: recent.id })}>Open deck</ButtonLink>
-            <ButtonLink variant="glass" href={href({ page: "play", deckId: recent.id })}>Start a game</ButtonLink>
+            <ButtonLink href={href({ page: "play", deckId: recent.id })}>Start a game</ButtonLink>
+            <span className={styles.gap} />
+            {create}
           </div>
         </HomeBanner>
-        <YourDecks decks={decks.data} />
+        <YourDecks decks={decks.data} skip={recent.id} />
       </>}
     {decks.data && <Suspense fallback={null}><RecentlyShared /></Suspense>}
     {dialog === "new" && <NewDeckDialog onClose={() => setDialog(null)} />}
@@ -51,7 +55,7 @@ export function HomePage() {
 }
 
 /** No live decks (none yet, or all archived): the first step is choosing a commander. */
-function FirstDeck({ first, onImport }: { first: boolean; onImport: () => void }) {
+function FirstDeck({ first, onImport, create }: { first: boolean; onImport: () => void; create: ReactNode }) {
   const { session } = useSession();
   const { toast } = useToast();
   const [busy, setBusy] = useState(false);
@@ -64,24 +68,24 @@ function FirstDeck({ first, onImport }: { first: boolean; onImport: () => void }
           setBusy(false);
         });
       }} />
-      <div className={styles.actions}><Button variant="glass" icon={<Icon name="import" />} onClick={onImport}>Import a list</Button></div>
+      <div className={styles.actions}><Button icon={<Icon name="import" />} onClick={onImport}>Import a list</Button>{create}</div>
     </div>
   </HomeBanner>;
 }
 
-function YourDecks({ decks }: { decks: readonly DeckSummary[] }) {
-  const shown = [...decks].filter(deck => deck.category !== "archived")
-    .sort((a, b) => parseServerTime(b.edited_at) - parseServerTime(a.edited_at)).slice(0, 6);
-  return <section className={styles.library} aria-labelledby="home-decks-title">
-    <div className={styles.heading}><h2 id="home-decks-title">Your decks</h2><ButtonLink variant="ghost" href={href({ page: "decks" })}>My decks</ButtonLink></div>
-    <ul className={styles.decks} role="list">{shown.map(deck => <li key={deck.id}>
-      <DeckThumbnail cards={deck.commander_art} className={styles.art} />
-      <div className={styles.deck}>
-        <a className={styles.name} href={href({ page: "deck", deckId: deck.id })}>{deck.name}</a>
-        <p>{deck.commanders.length ? deck.commanders.join(" + ") : "No commander"}</p>
-        <div className={styles.details}><ColorIdentity colors={deck.color_identity} /> <span>{deck.card_count} cards</span></div>
-      </div>
-      <ButtonLink variant="ghost" href={href({ page: "play", deckId: deck.id })} aria-label={`Play with ${deck.name}`}>Play <span aria-hidden="true">→</span></ButtonLink>
-    </li>)}</ul>
+/** Up to six other live decks, newest edit first: whole rows in two or three columns. */
+function YourDecks({ decks, skip }: { decks: readonly DeckSummary[]; skip: number }) {
+  const live = [...decks].filter(deck => deck.category !== "archived" && deck.id !== skip)
+    .sort((a, b) => parseServerTime(b.edited_at) - parseServerTime(a.edited_at));
+  const shown = live.slice(0, 6);
+  if (!shown.length) return null;
+  return <section className={styles.section} aria-labelledby="home-decks-title">
+    <div className={styles.heading}><h2 id="home-decks-title">Your decks</h2><a href={href({ page: "decks" })}>All {decks.length} decks</a></div>
+    <DeckGrid>{shown.map(deck => <DeckCard key={deck.id} name={deck.name} href={href({ page: "deck", deckId: deck.id })}
+      art={deck.commander_art} identity={deck.color_identity}
+      commanders={deck.commanders.length ? deck.commanders.join(" + ") : <Text tone="faint">No commander yet</Text>}>
+      {deck.card_count !== 100 && <span>{deck.card_count} of 100</span>}
+      <span data-end data-wide>{ago(deck.edited_at)}</span>
+    </DeckCard>)}</DeckGrid>
   </section>;
 }

@@ -1,5 +1,5 @@
 //! CR 508.3a: the player declaring attackers against the enchanted player.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 pub(crate) fn event(trigger: &ast::Trigger) -> bool {

@@ -8,7 +8,7 @@
 //! Four seats, each with a library of twenty Forests; seat 0 acts in its
 //! first precombat main phase unless a witness says otherwise, and each
 //! question is checked for restore and recovery.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::Definition;
 use mtg_core::testkit::*;
 
@@ -357,7 +357,7 @@ fn propagator_destroyed_in_response_is_copied_as_it_last_existed() {
 /// A Thraben Gargoyle given the self-copy ability on its back face only
 /// (card 0) transforms ({6}, Forests 3-8) and activates it (Forests 9-11);
 /// Cloudshift (card 1, Plains 2) flickers it in response, and it returns as
-/// a new object, front face up (CR 400.7, 712.14). The token copies the
+/// a new object, front face up (CR 400.7, 712.11). The token copies the
 /// incarnation that left: it has both faces with the back face up (CR
 /// 707.8a), a Gargoyle Horror, not the returned Gargoyle.
 #[test]

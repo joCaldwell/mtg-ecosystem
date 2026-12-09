@@ -2,7 +2,7 @@
 // players each discard a card", "up to two target players each draw a card".
 // CR 115.3, 601.2c: the controller announces how many and which different
 // players; the floating "each" makes every one of them perform the action.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, PlayerRef } from "../ast.ts";
 import { wordNumber } from "../vocab.ts";
 import type { Cursor } from "./cursor.ts";

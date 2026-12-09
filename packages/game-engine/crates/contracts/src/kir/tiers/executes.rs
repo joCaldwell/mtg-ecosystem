@@ -10,7 +10,7 @@
 //! CR 602.1-602.2: an activated ability is its cost, targets and effect.
 //! CR 603.1-603.3: a triggered ability is its event, condition and effect.
 //! CR 608.2: a resolving spell or ability follows its instructions in order.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::*;
 
 /// The snake-case name of a variant, for a cell code.
@@ -177,7 +177,7 @@ fn paid_cost_reads<'a>(c: &'a kir::Cond, out: &mut Vec<&'a str>) {
 /// The optional-cost identities a node reads. The engine announces all
 /// program targets, so it cannot admit a target in a cost-gated branch
 /// (CR 601.2c, 702.33d).
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<(), String> {
     match node {
         kir::Node::Do(_) => Ok(()),
@@ -1107,16 +1107,37 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             false,
         );
     }
-    // CR 702.84a: unearth is a sorcery-speed graveyard ability of a
-    // permanent card paying one fixed mana cost.
+    // CR 113.6m, 110.4: a graveyard ability paying one fixed mana cost
+    // moves its own card; only a permanent card enters the battlefield
+    // (CR 702.84a's unearth among them).
     if a.functioning_zone == FunctioningZone::Graveyard
         && let Some(cost) = a.cost.mana_only()
     {
-        if !a.is_unearth()
-            || !matches!(
-                d.characteristics.kind,
-                CardKind::Creature | CardKind::Artifact | CardKind::Enchantment
-            )
+        let to_hand = a
+            .program
+            .instructions
+            .iter()
+            .any(|Instruction::Kernel { node, .. }| {
+                node.any_verb(&mut |verb| {
+                    matches!(
+                        verb,
+                        kir::Verb::Move {
+                            to: kir::Destination::OwnerHand,
+                            ..
+                        }
+                    )
+                })
+            });
+        if !a.moves_own_graveyard_card()
+            || (!to_hand
+                && !matches!(
+                    d.characteristics.kind,
+                    CardKind::Land
+                        | CardKind::Creature
+                        | CardKind::Artifact
+                        | CardKind::Enchantment
+                        | CardKind::Planeswalker
+                ))
             || cost.generic.is_negative()
             || cost.colored.contains(&Color::C)
             || (cost.generic == Quantity::zero() && cost.colored.is_empty())
@@ -1357,7 +1378,13 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
             }
         }
     }
-    let zone = pattern.functioning_zone().expect("checked event zone");
+    // CR 113.6m: the event names the zone, unless the effect moves the
+    // card out of its graveyard.
+    let zone = if a.moves_own_graveyard_card() {
+        FunctioningZone::Graveyard
+    } else {
+        pattern.functioning_zone().expect("checked event zone")
+    };
     let source_kind = match zone {
         // CR 702.85a, 305.9: any spell, never a land.
         FunctioningZone::Stack => kind != CardKind::Land,
@@ -1546,7 +1573,7 @@ pub(crate) fn validate<T>(
         FaceLayout::ModalDoubleFaced => {
             back.characteristics.front_face_mana_value.is_none() && !adventure_subtype(back)
         }
-        // CR 712.2, 712.8e, 712.10, 202.3b: both faces of an admitted
+        // CR 712.2, 712.6d, 701.27e, 202.3b: both faces of an admitted
         // transforming card are permanents; the back face has no mana cost
         // and takes its mana value from the front face's mana cost. A
         // permanent that stops being a creature leaves combat (CR 506.4).
@@ -1577,7 +1604,7 @@ pub(crate) fn validate<T>(
                     )
                 && !adventure_subtype(back)
         }
-        // CR 715.2-715.3: the inset Adventure is an instant or sorcery spell
+        // CR 716.2-716.3: the inset Adventure is an instant or sorcery spell
         // with no ability other than its spell effect; the card's normal
         // characteristics are a permanent's.
         FaceLayout::Adventurer => {
@@ -1627,7 +1654,7 @@ pub(crate) fn validate<T>(
     Ok(inspect_source(&source))
 }
 
-/// CR 715.2: the Adventure subtype marks an adventurer's inset spell.
+/// CR 716.2: the Adventure subtype marks an adventurer's inset spell.
 fn adventure_subtype(d: &Definition) -> bool {
     d.characteristics.subtypes.iter().any(|s| s == "Adventure")
 }
@@ -1793,7 +1820,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             return cell("trigger", "self-cast-announcement");
         }
     }
-    // CR 714.2, 714.3: admit printed single-faced Saga enchantments
+    // CR 715.2, 715.3: admit printed single-faced Saga enchantments
     // with chapter abilities. Other layouts and Saga creatures reject.
     let saga = c.has_subtype("Saga");
     if saga
@@ -1846,7 +1873,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         || c.snow
         || (c.basic && c.kind != CardKind::Land)
         || c.subtypes.iter().any(|s| {
-            // CR 715.2: only an instant or sorcery Adventure; `validate`
+            // CR 716.2: only an instant or sorcery Adventure; `validate`
             // admits it only as an adventurer's back part.
             (unsupported_rules_subtype(s)
                 && s != "Saga"

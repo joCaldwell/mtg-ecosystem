@@ -4,7 +4,7 @@
 // event or zone-change relation already describes each object as that event
 // happened to it (CR 608.2h-i). Over a turn ("you controlled that died this
 // turn") the time of control is not stated, so it is not read here.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectFilter, PlayerRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

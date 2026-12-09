@@ -13,5 +13,5 @@ pub(crate) use statics::*;
 pub(crate) use triggers::*;
 pub(crate) use verbs::{
     MoveExile, StepCx, append_spell_effects, card_result, cast_keyword_name, cast_keyword_operands,
-    each_other_player, exile_until_cast, listed_player_group, move_exile, reveal,
+    each_other_player, exile_until_cast, gained_keyword, listed_player_group, move_exile, reveal,
 };

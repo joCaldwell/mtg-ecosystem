@@ -69,7 +69,7 @@ import { parseStickerKind } from "./stickers.ts";
 /** Mint an identity from the actual target word, never the cursor offset of a
  * sliced phrase or the structure of its filter. CR 601.2c distinguishes target
  * occurrences even when their filters are identical.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export function targetSelectionProvenance(token: Token | undefined): TargetSelection {
   return token?.kind === "word" && !token.possessive && ["target", "targets"].includes(token.value) && token.provenance
     ? { selectionId: `${token.provenance.sourceId}:${token.provenance.index}` } : {};
@@ -265,7 +265,7 @@ function parseAmountTerm(c: Cursor): Amount | null {
 /** CR 107.2: numeric information, including maxima/minima, remains symbolic
  * until evaluated. This is a value comparison, never an arbitrary choice of
  * one object with that value (ties are preserved by the consuming filter).
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 function parseAttributeExtremum(c: Cursor): Extract<Amount, { amount: "attribute-extremum" }> | null {
   return c.attempt(c => {
     c.word("the");
@@ -294,7 +294,7 @@ function parseAttributeExtremum(c: Cursor): Extract<Amount, { amount: "attribute
  * identity when present. Only one explicitly singular object is supported;
  * plural possessors need distributive semantics, not an arbitrary singleton.
  * CR 109.4 and 608.2h keep controller information dependent on that object.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export function parsePossessiveObject(c: Cursor): ObjectRef | null {
   return c.attempt(c => {
     if (c.selfrefPossessive()) return { ref: "self" };
@@ -516,7 +516,7 @@ export function parseZoneRef(c: Cursor): ZoneRef | null {
  * quantified zone phrase quantifies over those players. Pooled ("all
  * graveyards"), distributive ("each graveyard") and same-zone ("a single
  * graveyard") readings stay distinct; grammatical number must agree.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 function parseQuantifiedPersonalZone(c: Cursor): ZoneRef | null {
   return c.attempt((c): ZoneRef | null => {
     let owner: ZoneRef["owner"];
@@ -577,7 +577,7 @@ function orCompatible(a: NominalClass, b: NominalClass): boolean {
  * candidate classes, not independently counted selections. Keep prenominal
  * restrictions in their own branch; trailing qualifiers apply to the union.
  * Circuitous Route/Map the Frontier use "basic land cards and/or Gate cards".
- * CR 608.2c; https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * CR 608.2c; https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 function parseRepeatedCardUnionHead(c: Cursor): ObjectFilter | null {
   return c.attempt(c => {
     const heads: { start: number; end: number }[] = [];
@@ -643,7 +643,7 @@ function parseMixedCardAttributeUnionHead(c: Cursor): ObjectFilter | null {
  * prenominal qualifier starts a new predicate term. A compound whose scope
  * cannot be distinguished from a shared suffix is deliberately unsupported.
  * CR 608.2c requires the complete English instruction to retain its meaning.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 /** Preserve the lexical conjunction until its grammatical role is known.
  * A union of candidate predicates is not a list of independent choices. */
 function parseLogicalJoin(c: Cursor): "and" | "or" | "and-or" | null {
@@ -1227,7 +1227,7 @@ function parseFilterExpression(c: Cursor, predicate: boolean, eachUnion = false,
           else {
             // CR 110.4a: a permanent card/spell has a permanent card type;
             // it is not itself a permanent outside the battlefield.
-            // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+            // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
             if (f.cls === "permanent" && (n.word === "card" || n.word === "spell")) f.permanent = true;
             else if (f.cls && f.cls !== n.word) (f.allOf ??= []).push({ cls: f.cls });
             f.cls = n.word as ObjectFilter["cls"];
@@ -1759,7 +1759,7 @@ function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | nul
     }
     const baseStat = parseBaseStatQualifier(c, parseComparison);
     if (baseStat) return baseStat;
-    // CR 715.1: an Adventurer card has an Adventure (a second set of
+    // CR 716.1: an Adventurer card has an Adventure (a second set of
     // characteristics); "has an Adventure" tests for that.
     if (c.words("that", "has", "an", "adventure") || c.words("that", "have", "an", "adventure") || c.words("with", "an", "adventure")) return { adventure: true };
     const comparative = parseComparativeAttribute(c, { parseObjectRef });
@@ -1809,7 +1809,7 @@ function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | nul
 
 /** CR 122.1: presence means at least one counter, absence means zero. Counter
  * kinds are kept separate and these constraints bind to each selected object.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 function parseCounterConstraint(c: Cursor, predicate = false): ObjectFilter | null {
   return c.attempt(c => {
     // "that has a +1/+1 counter on it" / "that doesn't have …" restate
@@ -1849,7 +1849,7 @@ function parseCounterConstraint(c: Cursor, predicate = false): ObjectFilter | nu
 /** Bare keyword-name tests use the same closed registry as keyword abilities.
  * Under negation, "without flying or reach" requires both to be absent.
  * CR 702.1: a keyword can stand for one or more abilities.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 function parseAbilityConstraint(c: Cursor): ObjectFilter | null {
   return c.attempt(c => {
     // "a spell that has convoke" states the same test as "with convoke".
@@ -2195,7 +2195,7 @@ function parsePlayerBase(c: Cursor): PlayerRef | null {
       if (c.isWord("who", "whose", "with", "to")) return null;
       return { player: "the-player" };
     }
-    // CR 725.1: the player who is the monarch.
+    // CR 726.1: the player who is the monarch.
     if (c.words("the", "monarch")) return { player: "the-monarch" };
     if (c.word("they") !== null) return { player: "they" };
     if (c.words("defending", "player")) return { player: "defending-player" };
@@ -2253,7 +2253,7 @@ export function parseObjectRef(c: Cursor): ObjectRef | null {
 /** CR 109.2, 109.2b: a bare type beside a bare spell names a permanent
  * on the battlefield. A subsequent head ("creature or sorcery spell")
  * or qualifier belongs to the ordinary filter grammar.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 function parseBareSpellOrPermanent(c: Cursor): ObjectFilter | null {
   const start = c.pos;
   const connector = c.peek(1);
@@ -2416,7 +2416,7 @@ function parseObjectRefInternal(c: Cursor, groups: boolean): ObjectRef | null {
       if (!owner) return null;
       // CR 903.3, 702.124e: ownership of the designation persists across zones;
       // singular "your commander" selects either one when both qualify.
-      // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+      // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
       if (c.word("commander") !== null) return { ref: "commander", owner, count: { amount: "fixed", value: 1 } };
       const zone = c.word("graveyard", "hand", "library") as "graveyard" | "hand" | "library" | null;
       return zone && { ref: "zone-cards", zone, owner };
@@ -2694,7 +2694,7 @@ export function parsePossessivePlayer(c: Cursor): PlayerRef | null {
       return null;
     }
     if (c.word("that") !== null && c.possessive("player", "opponent") !== null) return { player: "that-player" };
-    // CR 724.1: the monarch is a designation one player holds at a time.
+    // CR 725.1: the monarch is a designation one player holds at a time.
     if (c.attempt(c => c.word("the") !== null && c.possessive("monarch") !== null ? true : null)) return { player: "the-monarch" };
     if (c.word("the") !== null && c.possessive("player") !== null) return { player: "the-player" };
     if (c.word("an") !== null && c.possessive("opponent") !== null) return { player: "an-opponent" };
@@ -2708,7 +2708,7 @@ export function parsePossessivePlayer(c: Cursor): PlayerRef | null {
 
 /** CR607.1c/607.2d includes both self-linked and separate printed choices.
  * Preserve the choice kind and recency; neither supplies its origin link.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 function parseChosenPlayer(c: Cursor, possessive = false): PlayerRef | null {
   return c.attempt(c => {
     if (c.word("the") === null) return null;
@@ -2734,7 +2734,7 @@ const DEFINITE_RESULT_EVENTS = { ...RESULT_EVENTS, milled: "mill" } as const;
 /** CR 607.1–2: "exiled with" is an explicit link, not an arbitrary object in
  * exile. Bare definite result references can be linked or within the same
  * resolution, so leave their contextual antecedent symbolic until binding.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 function parseObjectRelation(c: Cursor): ObjectRelation | null {
   return c.attempt(c => {
     const who = parsePlayerRef(c);
@@ -2797,7 +2797,7 @@ function relatedNumber(c: Cursor, start: number, end: number): "singular" | "plu
 /** CR601.2c, 608.2d and 607.2d keep announcement, resolution and linked
  * choices distinct. This lexical result reference captures none of those
  * automatically. It also never introduces a fresh target selection ID.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 function parseChosenObjectRef(c: Cursor): ObjectRef | null {
   return c.attempt(c => {
     if (c.word("the") === null) return null;
@@ -2871,7 +2871,7 @@ export function parseDuration(c: Cursor): Duration | null {
     if (nextOf) return nextOf;
     // CR 611.2a and 511.2 distinguish beginning an end step, ending combat,
     // and cleanup of the next turn; these boundaries must not be collapsed.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     if (c.words("until", "the", "end", "of", "your", "next", "turn") || c.words("until", "end", "of", "your", "next", "turn"))
       return { duration: "end-of-your-next-turn" };
     if (c.words("until", "your", "next", "end", "step") || c.words("until", "the", "beginning", "of", "your", "next", "end", "step"))

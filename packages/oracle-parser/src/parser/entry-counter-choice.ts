@@ -4,7 +4,7 @@
 // menace, deathtouch, and lifelink". One entry replacement (CR 614.1c) whose
 // choice is made before the permanent enters (614.12a); only the chosen
 // options' counters are put on it.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, CounterSpec, StaticEffect } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseCount, parseCounterSpec, parseObjectRef } from "./refs.ts";

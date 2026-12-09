@@ -2,7 +2,7 @@
 // lands] to cast this spell." These limit which mana may pay the spell's or
 // ability's own cost as it is paid (CR 601.2h, 602.2b; X: 107.3). They are
 // not properties of produced mana (106.6) and never resolve.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Color, PaymentRestriction } from "../ast.ts";
 import { COLORS } from "../vocab.ts";
 import type { Cursor } from "./cursor.ts";

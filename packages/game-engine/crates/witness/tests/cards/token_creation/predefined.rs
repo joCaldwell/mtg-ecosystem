@@ -1,5 +1,5 @@
 //! CR 111.4, 111.10a–c,f,g, 601.2h, 614.6 and 707.2.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::PredefinedToken;
 use mtg_core::HistoryFact;

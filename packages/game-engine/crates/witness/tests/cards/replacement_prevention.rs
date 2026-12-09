@@ -2,7 +2,7 @@
 //! static and resolved prevention, CR 615.7 shields, CR 615.12
 //! unpreventable damage and the CR 616.1 affected-recipient order.
 //! CR 120.4b, 120.8, 609.7a, 614.1a, 615.1, 615.7, 615.10, 615.12, 616.1e-f.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::HistoryFact;
 use mtg_core::testkit::*;

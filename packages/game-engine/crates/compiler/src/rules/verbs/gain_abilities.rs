@@ -1,9 +1,9 @@
 //! CR 611.2c, 613.1f and 613.7b: a resolved grant captures the affected
 //! permanents and applies in layer 6 from the timestamp of its creation.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-pub(super) fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Failure> {
+pub(crate) fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Failure> {
     let keyword = bare_keyword(grant, None)?;
     serde::Deserialize::deserialize(
         serde::de::value::StrDeserializer::<serde::de::value::Error>::new(keyword),

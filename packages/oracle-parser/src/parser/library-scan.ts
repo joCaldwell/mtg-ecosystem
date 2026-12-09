@@ -1,7 +1,7 @@
 // Sequential top-of-library reveal/exile instructions. Revealing does not
 // move a card; a subsequent iteration advances past the revealed prefix.
 // CR 609.3, 701.13, 701.20a/b; no hidden-zone search or arbitrary choice.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Effect, ObjectFilter, PlayerRef, ZoneRef } from '../ast.ts';
 import { Cursor } from './cursor.ts';
 

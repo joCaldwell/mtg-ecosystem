@@ -2,7 +2,7 @@
 // CR 603.7a–c and 603.12: creating an ability does not execute its body now;
 // a delayed ability normally triggers once, while a reflexive ability checks
 // the associated action that happened earlier in the same resolution.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 import type { Duration, Effect, ObjectRef, PlayerRef, Sentence, Trigger } from "../ast.ts";
 import { isCardCopyCast } from "./card-copy.ts";

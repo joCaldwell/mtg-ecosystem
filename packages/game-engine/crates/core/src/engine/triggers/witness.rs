@@ -80,16 +80,6 @@ fn collect_trigger_witness_staged(
     };
     // Filled once per actual entry, only for observers that need it.
     let mut reads = EventReads::default();
-    // CR 702.29c: the discarded card observes its own discard from the
-    // graveyard it was put into.
-    let discarded = match &witness {
-        TriggerEventWitness::Discarded { movement, .. }
-            if matches!(movement.destination, Zone::Graveyard { .. }) =>
-        {
-            Some(movement.successor)
-        }
-        _ => None,
-    };
     let cast_source = match &witness {
         TriggerEventWitness::SpellCast { cast } => Some(cast.spell.object),
         _ => None,
@@ -119,16 +109,30 @@ fn collect_trigger_witness_staged(
         .filter(|object| !public_order.contains(&object.id))
         .chain(wave)
         .filter(|o| {
-            o.present_on_battlefield() || Some(o.id) == discarded || Some(o.id) == cast_source
-        })
-        .filter(|o| {
             !matches!(
                 &witness,
                 TriggerEventWitness::Tapped { .. } | TriggerEventWitness::TurnedFaceUp { .. }
             ) || Some(o.id) == subject
         })
     {
-        let you = object.controller;
+        // CR 113.6m, 702.29c: a card in a graveyard observes through its
+        // graveyard abilities (a discarded card's among them), under its
+        // owner's control (CR 108.4a, 603.3a).
+        let you = match object.zone {
+            Zone::Graveyard { owner }
+                if observers
+                    .copiable_definition(object.id)?
+                    .triggered
+                    .iter()
+                    .any(|ability| ability.functioning_zone == FunctioningZone::Graveyard) =>
+            {
+                owner
+            }
+            _ if object.present_on_battlefield() || Some(object.id) == cast_source => {
+                object.controller
+            }
+            _ => continue,
+        };
         let attached_player = match object.attached_to {
             Some(AttachmentHost::Player { player }) => Some(player),
             _ => None,
@@ -185,7 +189,7 @@ fn collect_trigger_witness_staged(
                             | (FunctioningZone::Stack, Zone::Stack)
                             | (FunctioningZone::Graveyard, Zone::Graveyard { .. })
                     )
-                    && observers.is_live(object.controller)
+                    && observers.is_live(you)
                 {
                     let mut matched_witness = entry_witness.unwrap_or_else(|| witness.clone());
                     if pattern.matches_each_counter_placed()
@@ -474,7 +478,7 @@ fn collect_trigger_witness_staged(
                         }
                         txn.enqueue_trigger(
                             ability,
-                            source_facts.controller,
+                            you,
                             Some(source_facts),
                             grantor,
                             death_controller,

@@ -116,7 +116,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
         }
         // CR 113.7a, 113.10a: exactly a granted ability's effect names its
         // grant, the same grant its activated identity names, read from a
-        // face of the grantor (CR 712.18).
+        // face of the grantor (CR 712.15).
         let granted_activation = match e.origin.activated_ability {
             Some(ActivatedAbilityIdentity::Granted { grant }) => Some(grant),
             _ => None,

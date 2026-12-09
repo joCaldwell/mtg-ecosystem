@@ -2,7 +2,7 @@
 // ability's own history, rather than the current game state.
 // CR 118.9, 118.12, 602.2, 607.2, 701.59c, 702.35b, 702.76a, 702.104b,
 // 702.117a, 702.137a, 702.138b, 702.166b, 702.174k, 707.10b:
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Comparison, Condition, LinkedChoiceKeyword, ObjectRef } from "../ast.ts";
 import { isManaSymbol } from "../symbols.ts";
 import type { ConditionGrammar } from "./conditions.ts";

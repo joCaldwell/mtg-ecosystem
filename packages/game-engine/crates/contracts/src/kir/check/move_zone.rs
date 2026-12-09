@@ -2,7 +2,7 @@
 //! Public graveyard sets can go to exile. Return to hand and battlefield
 //! entry from a set admit the mover's graveyard only. Foreign graveyard entry
 //! remains on the single-target path with its reviewed target constraints.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 impl Walk<'_, '_> {
@@ -48,6 +48,30 @@ impl Walk<'_, '_> {
                     exile_on_leave: true,
                 },
             ) if self.env.context == Context::Activated => Ok(Tiers::EXECUTES),
+            // CR 113.6m, 400.7, 110.2a: an ability functioning from its
+            // card's graveyard moves that card, as the same object, to its
+            // owner's hand or onto the battlefield under its controller.
+            (
+                SetExpr::One {
+                    object: Ref::Source,
+                },
+                Destination::OwnerHand,
+            ) if self.env.source_zone == FunctioningZone::Graveyard => Ok(Tiers::EXECUTES),
+            (
+                SetExpr::One {
+                    object: Ref::Source,
+                },
+                Destination::Battlefield {
+                    controller,
+                    counters,
+                    ..
+                },
+            ) if self.env.source_zone == FunctioningZone::Graveyard
+                && controller.is_you()
+                && counters.is_empty() =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             // CR 400.7, 608.2h: the source's current battlefield incarnation
             // to its owner's hand or library top; a new object is unaffected.
             (

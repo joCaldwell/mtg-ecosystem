@@ -3,8 +3,8 @@
 //!
 //! CR 602.1a (cost before the colon), 118.1-118.3 (costs are paid in full),
 //! 701.21a (sacrifice), 106.1/107.4 (mana symbols), 119.4 (paying life) -
-//! pinned 2026-09-25.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! pinned 2026-11-06.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 pub(crate) mod chosen;
@@ -33,7 +33,7 @@ pub(super) fn chosen_objects(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilte
 }
 
 /// "your graveyard" (CR 404.1), with no position or depth.
-pub(super) fn your_graveyard(zone: &ast::ZoneRef) -> bool {
+pub(crate) fn your_graveyard(zone: &ast::ZoneRef) -> bool {
     your_zone(zone, ast::Zone::Graveyard)
 }
 

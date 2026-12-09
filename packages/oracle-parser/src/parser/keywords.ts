@@ -74,7 +74,7 @@ const KEYWORDS: Record<string, Shape> = {
   "squad": "cost", "prototype": "prototype", "more than meets the eye": "cost",
   // CR 702: explicit keyword abilities, as opposed to keyword actions (701)
   // or cosmetic ability words (207.2c). Each parameter remains structured.
-  // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+  // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
   "umbra armor": "bare", "living metal": "bare", "ravenous": "bare",
   "demonstrate": "bare", "mutate": "cost", "cleave": "cost",
   "escalate": "cost", "freerunning": "cost", "harmonize": "cost",
@@ -466,7 +466,7 @@ export function parseKeyword(c: Cursor, options: { allowFreshProtectionChoices?:
         return shape === "optional-cost" ? { keyword: name } : null;
       }
       case "prototype": {
-        // CR 702.160/718: the alternate mana cost AND both stats are required.
+        // CR 702.160/719: the alternate mana cost AND both stats are required.
         const cost = parseSymbolCosts(c);
         if (!cost || cost.some(item => item.cost !== "mana") || !c.punct("—")) return null;
         const power = c.number();

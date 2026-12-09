@@ -2,7 +2,7 @@
 //! defining attack triggers, from exact current-cut source on private boards.
 //! Mentor's target bound is rechecked on resolution, from the source's last
 //! known information once it has left (CR 608.2b).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 // The must-attack form reads as the attack-requirement combat rule from

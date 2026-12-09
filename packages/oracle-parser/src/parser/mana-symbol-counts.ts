@@ -2,7 +2,7 @@
 // the mana costs of a set of objects. A hybrid or Phyrexian symbol of that
 // color is a mana symbol of that color (CR 107.4e–f). This is not devotion
 // (700.5): effects that modify devotion (700.5a) do not apply to it.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Color, ObjectFilter } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { COLORS } from "../vocab.ts";

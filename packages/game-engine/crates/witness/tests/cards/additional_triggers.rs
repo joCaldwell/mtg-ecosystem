@@ -1,6 +1,6 @@
 //! Statics that make a permanent's triggered abilities trigger an
 //! additional time (CR 603.2d, 603.10).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {

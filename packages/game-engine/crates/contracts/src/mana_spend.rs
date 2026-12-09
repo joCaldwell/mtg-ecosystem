@@ -4,7 +4,7 @@
 //! atoms and linked creature-type choice (CR 205, 607.2d). A spend effect
 //! can prohibit countering the paid spell (CR 101.2, 701.6), or carry the
 //! delayed trigger its mana ability created (CR 106.6, 603.7a, 603.7e).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::kir::{Atom, CreatureType, Pred};
 use std::collections::BTreeMap;

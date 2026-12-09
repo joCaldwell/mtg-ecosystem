@@ -1,0 +1,25 @@
+/* The plate (DESIGN.md "Plate"): the art at its own size or smaller, matted
+   in its colour identity, one inset hairline, the credit on lineless glass. */
+.plate {
+  position: relative;
+  max-inline-size: calc(var(--plate-art-max) + 2 * var(--plate-pad));
+  padding: var(--plate-pad);
+  border-radius: calc(var(--r-md) + 1px);
+  background: var(--mat);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.frame { display: flex; aspect-ratio: var(--art-aspect); overflow: hidden; border-radius: var(--r-sm); background: var(--surface); }
+.crop { position: relative; flex: 1; min-width: 0; }
+.crop img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: var(--art-position); }
+.crop[data-failed] > * { visibility: hidden; }
+.credit {
+  position: absolute; left: var(--s-3); bottom: var(--s-3);
+  max-width: calc(100% - var(--s-5)); overflow: hidden; padding: var(--s-1) var(--s-4);
+  border-radius: var(--r-pill); background: var(--glass); backdrop-filter: var(--glass-filter);
+  color: var(--text-soft); font-size: var(--text-2xs); line-height: var(--leading);
+  text-overflow: ellipsis; white-space: nowrap;
+}
+@media (max-width: 719px) {
+  .plate { --plate-pad: 5px; }
+  .credit { left: var(--s-2); bottom: var(--s-2); }
+}

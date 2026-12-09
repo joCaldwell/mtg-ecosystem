@@ -2,7 +2,7 @@
 // this turn", "that died under your control this turn", "that was put there
 // from the battlefield this turn". CR 608.2i (looking back), 700.4 (dies),
 // 400.7 (an object that changes zones is a new object).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectFilter, PlayerRef, ZoneRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 

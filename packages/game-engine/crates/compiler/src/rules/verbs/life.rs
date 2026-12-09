@@ -2,7 +2,7 @@
 use super::*;
 
 /// CR 107.1b, 119.3, 608.2h: read the quantity and apply simultaneous life changes.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     life: &ast::EffectVariant99,

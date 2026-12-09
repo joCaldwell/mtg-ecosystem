@@ -2,7 +2,7 @@
 // several votes casts them all at the time they would otherwise vote.
 // "While voting, you may vote an additional time" (optional) and "While
 // voting, you get an additional vote" are rules of the game for that player.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { StaticEffect } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parsePlayerRef } from "./refs.ts";

@@ -106,7 +106,7 @@
 //! (outside quotes and parentheses): an ability word's label (CR 207.2c);
 //! a cost through its colon (CR 602.1), a trigger condition through its
 //! first clause comma, past list commas and an intervening "if" (CR 603.1,
-//! 603.4), chapter numerals (CR 714.2b); one sentence per effect, with
+//! 603.4), chapter numerals (CR 715.2b); one sentence per effect, with
 //! "Spend this mana only …", "If that mana is spent …", "It can't be
 //! regenerated." and an "… instead" self-replacement completing the
 //! sentence before them and activation or trigger limits belonging to the

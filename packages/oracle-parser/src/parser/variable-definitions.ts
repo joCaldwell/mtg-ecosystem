@@ -1,7 +1,7 @@
 // A separate sentence "X is <amount>." defines the X of its whole ability,
 // including an {X} in the activation cost: the controller doesn't choose it
 // (CR 107.3a), and that is its value while the ability is on the stack
-// (107.3c). https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// (107.3c). https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Sentence, VariableDefinition } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseAmount } from "./refs.ts";

@@ -3,7 +3,7 @@
 //! owner's zone, or enters under the mover's control (CR 110.2a). Entry
 //! questions precede the move proposal. The batch settles the proposed
 //! destinations together, including a commander's owner choice.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::Destination;
 
@@ -195,6 +195,15 @@ fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<
         SetExpr::One {
             object: Ref::Target { slot },
         } => return graveyard_target(*slot as usize),
+        // CR 113.6m, 400.7: an ability that functions from its card's
+        // graveyard moves that card only while it is the same object there.
+        SetExpr::One {
+            object: Ref::Source,
+        } => txn
+            .entry(txn.kernel_root()?.stack_id)?
+            .source_facts
+            .as_ref()
+            .is_some_and(|fact| matches!(fact.zone, Zone::Graveyard { .. })),
         SetExpr::Targets { slots } => {
             let Some(slot) = slots.first() else {
                 return Ok(false);
