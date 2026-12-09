@@ -111,20 +111,6 @@ fn core_cost_mechanics_table() {
             "life 0=1; zone 0=B",
         ),
         (
-            "tolarian geyser unkicked",
-            &[TOLARIAN_GEYSER],
-            "0H Tolarian Geyser; 0B Island*3; 0B Plains; 1B Grizzly Bears; libs Island*2",
-            "cast 0; add_cost -; t 5; pay 1,2,3; settle",
-            "zone 5=H1; hand 0=1; life 0=40",
-        ),
-        (
-            "tolarian geyser kicked gains 3",
-            &[TOLARIAN_GEYSER],
-            "0H Tolarian Geyser; 0B Island*3; 0B Plains; 1B Grizzly Bears; libs Island*2",
-            "cast 0; add_cost 0; t 5; pay 1,2,3,4; settle",
-            "zone 5=H1; hand 0=1; life 0=43",
-        ),
-        (
             "greed life 1 not offered",
             &[GREED],
             "life 0=1; 0B Greed; 0B Swamp; libs Island*2",
@@ -146,27 +132,6 @@ fn core_cost_mechanics_table() {
             "zone 0=G0; life 0=44",
         ),
         (
-            "whispers without buyback goes to gy",
-            &[WHISPERS],
-            "0H Whispers of the Muse; 0B Island; libs Island*2",
-            "cast 0; add_cost -; pay 1; settle",
-            "hand 0=1; zone 0=G0",
-        ),
-        (
-            "whispers with buyback returns to hand",
-            &[WHISPERS],
-            "0H Whispers of the Muse; 0B Island*6; libs Island*2",
-            "cast 0; add_cost 0; pay 1,2,3,4,5,6; settle",
-            "hand 0=2; zone 0=H0",
-        ),
-        (
-            "whispers unpayable buyback reverses",
-            &[WHISPERS],
-            "0H Whispers of the Muse; 0B Island; libs Island*2",
-            "cast 0; add_cost 0; pay 1; settle",
-            "hand 0=1; zone 0=H0",
-        ),
-        (
             "bone splinters not offered without own creature",
             &[BONE_SPLINTERS],
             "empty; 0H Bone Splinters; 0B Swamp; 1B Colossal Dreadmaw",
@@ -181,6 +146,75 @@ fn core_cost_mechanics_table() {
     );
     exec(&mut g, "cast 0; hyb life; pay 1; restore");
     check(&g, "life 0=0");
+
+    // Tolarian Geyser: kicker adds {W} to locked colored cost and gains 3 life iff kicked.
+    for kicked in [false, true] {
+        let mut g = setup(
+            &[TOLARIAN_GEYSER],
+            "0H Tolarian Geyser; 0B Island*3; 0B Plains; 1B Grizzly Bears; libs Island*2",
+        );
+        exec(
+            &mut g,
+            if kicked {
+                "cast 0; add_cost 0; t 5; req; restore"
+            } else {
+                "cast 0; add_cost -; t 5; req; restore"
+            },
+        );
+        let colored = &g.state.rules.stack.last().unwrap().total_cost.colored;
+        assert_eq!(
+            colored.as_slice(),
+            if kicked {
+                &[Color::U, Color::W][..]
+            } else {
+                &[Color::U][..]
+            }
+        );
+        exec(
+            &mut g,
+            if kicked {
+                "pay 1,2,3,4; settle"
+            } else {
+                "pay 1,2,3; settle"
+            },
+        );
+        check(
+            &g,
+            if kicked {
+                "zone 5=H1; hand 0=1; life 0=43"
+            } else {
+                "zone 5=H1; hand 0=1; life 0=40"
+            },
+        );
+    }
+
+    // Whispers of the Muse: exact BUYBACK_COST candidate identity, paid/unpaid/reversed departure.
+    for (buyback, can_pay, expected) in [
+        (false, true, "hand 0=1; zone 0=G0"),
+        (true, true, "hand 0=2; zone 0=H0"),
+        (true, false, "hand 0=1; zone 0=H0"),
+    ] {
+        let lands = if buyback && can_pay { 6 } else { 1 };
+        let mut g = setup(
+            &[WHISPERS],
+            &format!("0H Whispers of the Muse; 0B Island*{lands}; libs Island*2"),
+        );
+        exec(&mut g, "cast 0");
+        let d = g.expect_decision(0, Reason::AdditionalCosts);
+        assert!(matches!(
+            d.candidates.as_slice(),
+            [Candidate::AdditionalCost { id, .. }] if id == mtg_contracts::BUYBACK_COST
+        ));
+        let pay = if lands == 6 { "1,2,3,4,5,6" } else { "1" };
+        exec(
+            &mut g,
+            &format!(
+                "add_cost {}; pay {pay}; settle",
+                if buyback { "0" } else { "-" }
+            ),
+        );
+        check(&g, expected);
+    }
 }
 
 /// Blaze X announcement order + locked cost + forged origin check; Boros Recruit exact hybrid

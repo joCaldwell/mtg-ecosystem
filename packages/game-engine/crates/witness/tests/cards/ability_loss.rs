@@ -81,7 +81,7 @@ fn ability_loss_layers_dependencies_and_land_types() {
             &[KEIGA, COMMAND_TOWER, BLOOD_MOON, SONG_OF_THE_DRYADS],
             "any; 1B Keiga, the Tide Star; 1B Command Tower; 0B Blood Moon; 0H Song of the Dryads*2; 0B Forest*6; libs Forest*6",
             "play 3 t=0 pay=5,6,7 check; play 4 t=1 pay=8,9,10 check",
-            "has_type 0=Land; subtypes 0=Mountain; col 0=-; kw 0=-; mana_abils 0=R; subtypes 1=Forest; mana_abils 1=G",
+            "kind 0=Land; no_pt 0=y; subtypes 0=Mountain; col 0=-; kw 0=-; mana_abils 0=R; subtypes 1=Forest; mana_abils 1=G",
         ),
         (
             "Humility makes all creatures 1/1 abilityless; later Lightfoot Technique grants flying",

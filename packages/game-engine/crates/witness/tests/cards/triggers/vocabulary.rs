@@ -168,39 +168,54 @@ fn linked_exile_and_linked_abilities() {
     }
 
     // Ugin's Labyrinth: decline, imprint for {C}{C} (other Labyrinth still {C}), return, flicker breaks link.
-    for (label, script, expected, links) in [
+    for (label, script, first_mana, second_mana, expected, links) in [
         (
             "decline",
-            "land 0; choice; pick -; settle; mana 0; mana 2; req",
-            "zone 1=H0; mana 0=C:2",
+            "land 0; choice; pick -; settle",
+            "C:1",
+            "C:2",
+            "zone 1=H0",
             0,
         ),
         (
             "imprint_mana",
-            "land 0; choice; pickc 1; settle; mana 0; mana 2; req",
-            "zone 1=E; mana 0=C:3",
+            "land 0; choice; pickc 1; settle",
+            "C:2",
+            "C:3",
+            "zone 1=E",
             1,
         ),
         (
             "imprint_return",
             "land 0; choice; pickc 1; settle; act 0; settle",
+            "",
+            "",
             "zone 1=H0",
             0,
         ),
         (
             "flicker",
-            "land 0; cast 3; pickc 0,4; pay 4,5,6; choice; pick -; choice; pickc 1; settle; mana 0; mana 2; req",
-            "zone 1=E; mana 0=C:2",
+            "land 0; cast 3; pickc 0,4; pay 4,5,6; choice; pick -; choice; pickc 1; settle",
+            "C:1",
+            "C:2",
+            "zone 1=E",
             0,
         ),
     ] {
-        let g = run(
+        let mut g = run(
             &[LABYRINTH, CRUSHER, GHOSTLY_FLICKER],
             "any; 0H Ugin's Labyrinth; 0H Ulamog's Crusher; 0B Ugin's Labyrinth; 0H Ghostly Flicker; 0B Island*3; libs Island*6",
             script,
             expected,
         );
         assert_eq!(g.state.rules.linked_exile.len(), links, "{label}");
+        if !first_mana.is_empty() {
+            exec(&mut g, "mana 0; req");
+            check(&g, &format!("mana 0={first_mana}"));
+            exec(&mut g, "mana 2; req");
+            check(&g, &format!("mana 0={second_mana}"));
+            assert_restorable(&g);
+        }
     }
 
     // Synod Sanctum exiles 0 or 2 permanents across turns; sacrifice returns only linked ones.

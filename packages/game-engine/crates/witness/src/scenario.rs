@@ -24,7 +24,7 @@
 //!   `attach <c>=<t|p0|->`, `phased <c>=<y|n>`, `hand <s>=<N>`, `gy <s>=<N>`, `lib <s>=<N>`,
 //!   `stack=<N>`, `tok <s>[:<Name>]=<N>`, `kw <c>=<k1,k2|->`, `has_kw <c>=<k>`, `no_kw <c>=<k>`,
 //!   `col <c>=<W,U,...|->`, `mana <s>=<R:2,G:1|->`, `mana_abils <c>=<W,U|->`, `subtypes <c>=<s1,s2|->`,
-//!   `has_type <c>=<Kind>`, `monarch=<s|->`, `can_cast <c>=<y|n>`, `can_act <c>[.<i>]=<y|n>`,
+//!   `has_type <c>=<Kind>`, `kind <c>=<Kind>`, `no_pt <c>=y`, `monarch=<s|->`, `can_cast <c>=<y|n>`, `can_act <c>[.<i>]=<y|n>`,
 //!   `can_mana <c>=<y|n>`, `live <s>=<y|n>`, `step=<Step>`, `turn=<N>`,
 //!   `face_down <c>=<y|n>`, `transforms <c>=<N>`
 use mtg_contracts::{CardFace, Color, HybridPayment, KeywordAbility, Quantity, kir::CounterKind};
@@ -1016,6 +1016,25 @@ fn check_one(g: &Game, raw: &str) {
                 g.characteristics(g.obj(parse_u32(arg)))
                     .unwrap()
                     .has_type(kind),
+                "{raw}"
+            );
+        }
+        "kind" => {
+            let kind: CardKind =
+                serde_json::from_value(serde_json::Value::String(rhs.to_ascii_lowercase()))
+                    .unwrap_or_else(|_| panic!("unknown CardKind {rhs:?}"));
+            let c = g.characteristics(g.obj(parse_u32(arg))).unwrap();
+            assert_eq!(
+                (c.kind, c.additional_types.as_slice()),
+                (kind, &[][..]),
+                "{raw}"
+            );
+        }
+        "no_pt" => {
+            let c = g.characteristics(g.obj(parse_u32(arg))).unwrap();
+            assert_eq!(
+                c.power.is_none() && c.toughness.is_none(),
+                parse_bool(rhs),
                 "{raw}"
             );
         }
