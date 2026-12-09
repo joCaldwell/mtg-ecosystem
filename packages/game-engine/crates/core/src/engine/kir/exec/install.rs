@@ -3,7 +3,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::super::*;
 use mtg_contracts::kir::{
-    ActivationProhibition, InstallableRule, PlayerRestriction, Ref, SpellRule, Until,
+    ActivationProhibition, InstallableRule, PlayerRestriction, Ref, SpellRule, SpellRuleGift, Until,
+    Verb,
 };
 
 impl RulesTxn {
@@ -98,7 +99,16 @@ fn installed_rule_kind(
                     spells: rule.spells.clone(),
                     from: rule.from,
                     next: rule.next,
-                    gives: Box::new(rule.gives.clone()),
+                    gives: match rule.gives {
+                        SpellRuleGift::Trigger { .. } => SpellGift::Trigger {
+                            step: txn.grant_step(frame.stack_id, |step| {
+                                matches!(step, Verb::InstallRule {
+                                    rule: InstallableRule::SpellRule(own), ..
+                                } if own == rule)
+                            })?,
+                        },
+                        SpellRuleGift::CantBeCountered => SpellGift::CantBeCountered,
+                    },
                     spent_by: None,
                 }),
                 [_] | [] => None,

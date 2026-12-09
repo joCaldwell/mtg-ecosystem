@@ -247,7 +247,7 @@ pub enum ResolvedEffectKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<mtg_contracts::kir::HistoryZone>,
         next: bool,
-        gives: Box<mtg_contracts::kir::SpellRuleGift>,
+        gives: SpellGift,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spent_by: Option<StackId>,
     },
@@ -261,6 +261,17 @@ pub enum ResolvedEffectKind {
         filter: Option<Pred>,
         action: PlayAction,
     },
+}
+/// What a spell rule gives each spell it applies to (`kir::SpellRuleGift`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "gift", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SpellGift {
+    /// CR 113.7a, 113.10a: the cast trigger of the install step `step` of
+    /// the effect's face (`Definition::grant_steps`); the effect keeps no
+    /// copy, so a stacked trigger reads it from the face.
+    Trigger { step: u32 },
+    /// CR 101.2.
+    CantBeCountered,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -228,8 +228,7 @@ fn trigger_condition(
 ) -> Result<Option<Cond>, String> {
     match ability {
         EffectiveTriggerAbility::Intrinsic { .. }
-        | EffectiveTriggerAbility::Granted { .. }
-        | EffectiveTriggerAbility::Effect { .. } => {
+        | EffectiveTriggerAbility::Granted { .. } => {
             intervening(&*txn.effective_trigger(key, ability)?)
         }
         EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => Ok(None),
@@ -242,8 +241,7 @@ fn trigger_match_condition(
 ) -> Result<Option<Cond>, String> {
     match ability {
         EffectiveTriggerAbility::Intrinsic { .. }
-        | EffectiveTriggerAbility::Granted { .. }
-        | EffectiveTriggerAbility::Effect { .. } => {
+        | EffectiveTriggerAbility::Granted { .. } => {
             match_condition(&*txn.effective_trigger(key, ability)?)
         }
         EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => Ok(None),

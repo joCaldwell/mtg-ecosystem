@@ -134,9 +134,11 @@ pub enum GrantorFacts {
     },
     /// CR 611.2c: a resolved effect's grant, which has no grantor object
     /// once its spell or source is gone: each viewer's handle for the
-    /// effect.
+    /// effect, and for the source of the instruction that created it, as
+    /// the effect kept it when it began (CR 113.7a).
     Effect {
         handles: Vec<publish::HandleId<b'e'>>,
+        installers: Vec<publish::StoredObjectHandle>,
     },
 }
 impl GrantorFacts {
