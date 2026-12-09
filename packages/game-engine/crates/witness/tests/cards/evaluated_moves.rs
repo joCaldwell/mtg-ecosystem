@@ -21,6 +21,9 @@ const RESTORATION_ANGEL: &str = record!("dfbd3afc-9905-4cff-a4f4-df08a4d0a7fa");
 const HOARD_SMELTER: &str = record!("cf9db2be-3c95-45a2-ab85-694e3bd3bf1d");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
 const SILHANA_LEDGEWALKER: &str = record!("5b15dcac-38dc-4957-bc01-40153ea07559");
+const SYPHON_FLESH: &str = record!("bc7c3151-ad07-429a-8af8-e4f24b7d9f6b");
+const KAYAS_WRATH: &str = record!("bc8de6c7-c69d-4add-8f25-825d945874f9");
+const REST_IN_PEACE: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -410,4 +413,63 @@ fn malanthrope_counts_the_creature_cards_exiled_this_way() {
         g.state.rules.objects[&malanthrope.card].plus_one_counters,
         Quantity::from(2)
     );
+}
+
+/// CR 701.8a, 701.21a, 608.2c, 608.2h: "destroyed/sacrificed this way"
+/// reads each permanent the action moved off the battlefield, as it last
+/// existed there. A creature Rest in Peace exiled instead still was (Kaya's
+/// Wrath ruling, 2019-01-25); a stolen one counts for its controller.
+#[test]
+fn event_results_count_what_happened() {
+    let bears = |b: Board, owner, controller| {
+        b.permanent_or_hand("Grizzly Bears", owner, controller, false)
+    };
+    let wrath = board_of(vec![], &[KAYAS_WRATH, REST_IN_PEACE]).permanent_or_hand(
+        "Kaya's Wrath",
+        0,
+        0,
+        true,
+    );
+    let wrath = bears(bears(bears(wrath, 0, 0), 1, 0), 1, 1).permanent_or_hand(
+        "Rest in Peace",
+        1,
+        1,
+        false,
+    );
+    let syphon = board_of(vec![], &[SYPHON_FLESH]).permanent_or_hand("Syphon Flesh", 0, 0, true);
+    let syphon = bears(bears(syphon, 1, 1), 0, 0);
+    let observe = |g: &Game| {
+        (
+            g.state.rules.players[0].life.clone(),
+            g.state.rules.tokens.len(),
+        )
+    };
+    for (board, first, lands, gained, tokens) in [
+        (wrath, 5, &["Plains", "Plains", "Swamp", "Swamp"][..], 2, 0),
+        (syphon, 3, &["Swamp"; 5][..], 0, 1),
+    ] {
+        let board = lands
+            .iter()
+            .fold(board, |b, land| b.permanent_or_hand(land, 0, 0, false));
+        let mut g = Game::new(board.empty_libraries().prepare());
+        let (mut life, before) = observe(&g);
+        life.add(&Quantity::from(gained));
+        Driver::cast(&mut g, CardId(0));
+        Driver::pay(
+            &mut g,
+            &(first..first + lands.len() as u32).collect::<Vec<_>>(),
+        );
+        // Each player's one sacrifice choice, then priority until it settles.
+        while !matches!(&g.state.rules.frame, Frame::Priority) || !g.state.rules.stack.is_empty() {
+            let d = Driver::request(&mut g, u64::MAX);
+            match d.reason {
+                Reason::Priority => Driver::pass(&mut g),
+                _ => g
+                    .respond(d.player, d.id, d.pick_one(&d.candidates[0]).unwrap())
+                    .unwrap(),
+            }
+        }
+        checked(&g);
+        assert_eq!(observe(&g), (life, before + tokens));
+    }
 }

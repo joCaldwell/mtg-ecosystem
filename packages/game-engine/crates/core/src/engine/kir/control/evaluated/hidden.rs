@@ -65,6 +65,16 @@ impl RulesTxn {
         public_move_characteristics(self, movement, batch)
     }
 
+    /// CR 701.8a, 608.2c: finish a destruction with what actually moved.
+    #[inline]
+    pub(in crate::engine) fn finish_destruction(
+        &mut self,
+        frame: Resolving,
+        batch: Option<&CommittedBatch>,
+    ) -> Result<(), String> {
+        finish_destruction(self, frame, batch)
+    }
+
     #[inline]
     pub(in crate::engine::kir::control) fn result_cards(
         &self,
@@ -183,6 +193,42 @@ fn public_move_characteristics(
         })
         .map(|fact| Box::new(fact.clone())))
 }
+/// CR 701.8a, 608.2c, 608.2h: a destruction's result is every permanent it
+/// moved off the battlefield, under its last-known controller. Wherever it
+/// went counts: Kaya's Wrath ruling (2019-01-25), "If a creature you control
+/// is destroyed but put into a zone other than a graveyard, you will gain
+/// life for it." A regenerated (CR 701.19a) or indestructible (CR 702.12b)
+/// permanent did not move, so it is not one.
+fn finish_destruction(
+    txn: &mut RulesTxn,
+    frame: Resolving,
+    batch: Option<&CommittedBatch>,
+) -> Result<(), String> {
+    let mut result = StepResult {
+        amount: Some(Quantity::zero()),
+        ..StepResult::default()
+    };
+    let mut movements = vec![];
+    for receipt in batch.into_iter().flat_map(|batch| &batch.occurrences) {
+        let Some(movement) = &receipt.actual.movement else {
+            continue;
+        };
+        movements.push(movement.clone());
+        if movement.from != Zone::Battlefield {
+            continue;
+        }
+        let last_known = departed_facts(movement, batch)
+            .ok_or("destroyed permanent without last-known facts")?;
+        result.events.push(receipt.id.clone());
+        let facts = txn.public_move_characteristics(movement, batch)?;
+        result.record_move(last_known.controller, movement, facts, Some(last_known));
+    }
+    let link = frame.procedure.ok_or("destruction outside its step")?;
+    let task = txn.procedure_task(link)?.clone();
+    super::operands::record_evaluated_result(txn, &task, result)?;
+    txn.finish_evaluated_procedure(frame, InstructionOutcome::SetMoved { movements })
+}
+
 fn result_cards(
     txn: &RulesTxn,
     task: &Task,
@@ -205,6 +251,25 @@ fn result_cards(
         Some(ZoneExpr::Exile) => Some(Zone::Exile),
         Some(_) => return Err("unsupported result destination".into()),
     };
+    // CR 109.5: "you" is the resolving controller; any other controller
+    // term names the players it denotes now.
+    let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
+    let mut controllers: Option<Vec<PlayerId>> = None;
+    let mut printed = Pred::default();
+    for atom in &filter.0 {
+        let Atom::ControlledBy { player } = atom else {
+            printed.0.push(atom.clone());
+            continue;
+        };
+        let players = match txn.evaluated_players(task, player)? {
+            Resolved::Present(players) => players,
+            Resolved::Absent(_) => vec![],
+        };
+        controllers = Some(match controllers {
+            None => players,
+            Some(known) => known.into_iter().filter(|p| players.contains(p)).collect(),
+        });
+    }
     let mut matching = vec![];
     for member in &result.objects {
         if destination.is_some() && member.destination != destination {
@@ -212,6 +277,21 @@ fn result_cards(
         }
         if filter.0.is_empty() {
             matching.push(member.prior);
+        } else if let Some(facts) = member
+            .last_known
+            .as_ref()
+            .filter(|facts| facts.zone == Zone::Battlefield)
+        {
+            // CR 608.2h: a permanent that left the battlefield is read as it
+            // last existed there, under its last-known controller, never as
+            // the card it became (Kaya's Wrath with a stolen creature).
+            if controllers
+                .as_ref()
+                .is_none_or(|players| players.contains(&facts.controller))
+                && txn.damage_fact_matches(&printed, you, None, facts)
+            {
+                matching.push(member.successor.ok_or("missing result card successor")?);
+            }
         } else if let Some(facts) = &member.public_card {
             let object = member.successor.ok_or("missing result card successor")?;
             // A successor now in a hidden zone is read only through
@@ -222,12 +302,7 @@ fn result_cards(
                 .filter(|current| !hidden_zone(current.zone))
                 .map(|_| txn.object_before(object))
                 .transpose()?;
-            if txn.damage_fact_matches(
-                filter,
-                facts.controller,
-                None,
-                current.as_ref().unwrap_or(facts),
-            ) {
+            if txn.damage_fact_matches(filter, you, None, current.as_ref().unwrap_or(facts)) {
                 matching.push(object);
             }
         }

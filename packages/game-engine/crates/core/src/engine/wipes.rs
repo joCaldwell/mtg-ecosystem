@@ -150,7 +150,7 @@ fn destroy_board_objects(
         .map(|object| ProposedEvent::DestroyPermanent { object })
         .collect();
     if occurrences.is_empty() {
-        return txn.finish_instruction(frame, InstructionOutcome::SetMoved { movements: vec![] });
+        return txn.finish_destruction(frame, None);
     }
     txn.settle_event_batch(
         txn.instruction_cause(&frame, block)?,
