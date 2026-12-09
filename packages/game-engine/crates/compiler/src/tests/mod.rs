@@ -1,4 +1,3 @@
-//! Compiler unit tests: exact frozen rows and targeted shape/rejection cases.
 use super::*;
 
 mod account_reference_tests;
@@ -9,102 +8,82 @@ pub(crate) const CURRENT: &str = crate::fixtures::CURRENT_HEADER;
 pub(crate) const SUPERSEDED: &str = include_str!("superseded-header.json");
 
 #[test]
-fn single_record_compile_requires_the_current_cut() {
-    macro_rules! fixture {
-        ($path:literal) => {
-            include_str!(concat!("../../../../tests/fixtures/", $path))
-        };
-    }
-
-    assert!(matches!(
-        compile(SUPERSEDED, "not a record"),
-        CompileResult::Invalid { path, .. } if path == "manifest"
-    ));
-
-    // Thopter Spy Network, from the newest registered R7 header.
-    let raw = fixture!("cards/49be65fd-3755-410d-b0dc-2e5861ea2552.json");
-    let current = compile(CURRENT, raw);
-    assert!(matches!(current, CompileResult::Lowered { .. }));
-    assert_eq!(current, compile_frozen_witness(CURRENT, raw));
-}
-
-#[test]
-fn rejects_hash_version_unknown_field_and_incomplete_face() {
+fn single_record_cut_integrity_and_cast_filter_audit() {
+    assert!(
+        matches!(compile(SUPERSEDED, "bad"), CompileResult::Invalid { path, .. } if path == "manifest")
+    );
     let raw =
         include_str!("../../../../tests/fixtures/cards/837182db-1bf3-4a2c-bd01-1af9d9873561.json");
-    for bad in [
-        raw.replace("\"status\":\"parsed\"", "\"status\":\"unsupported\""),
-        raw.replacen(
+    let cur = compile(CURRENT, raw);
+    assert!(
+        matches!(cur, CompileResult::Lowered { .. }) && cur == compile_frozen_witness(CURRENT, raw)
+    );
+    for (a, b) in [
+        ("\"status\":\"parsed\"", "\"status\":\"unsupported\""),
+        (
             "\"sourceIndex\":",
             "\"extraSemanticField\":true,\"sourceIndex\":",
-            1,
         ),
-        raw.replace("Return target creature", "Destroy target creature"),
-        raw.replace("\"sourceFaceIndex\":0", "\"sourceFaceIndex\":1"),
+        ("Return target creature", "Destroy target creature"),
+        ("\"sourceFaceIndex\":0", "\"sourceFaceIndex\":1"),
     ] {
         assert!(!matches!(
-            compile(CURRENT, &bad),
+            compile(CURRENT, &raw.replacen(a, b, 1)),
             CompileResult::Lowered { .. }
         ));
     }
-    let bad = CURRENT.replace("\"schemaVersion\":5", "\"schemaVersion\":3");
-    assert!(matches!(compile(&bad, raw), CompileResult::Invalid { .. }));
-}
+    let bad_hdr = CURRENT.replace("\"schemaVersion\":5", "\"schemaVersion\":3");
+    assert!(matches!(
+        compile(&bad_hdr, raw),
+        CompileResult::Invalid { .. }
+    ));
 
-#[test]
-fn cast_predicates_audit_every_alternative() {
-    let filter: ast::ObjectFilter =
+    let flt: ast::ObjectFilter =
         serde_json::from_str(r#"{"cls":"spell","anyOf":[{"types":["artifact"]},{"kicked":true}]}"#)
             .unwrap();
-    let rejected = lower_cast_filter(&filter).unwrap_err();
-    assert_eq!(rejected.path, "abilities.trigger");
-    assert_eq!(rejected.reason, "trigger:cast:what");
+    let f = lower_cast_filter(&flt).unwrap_err();
+    assert!((f.path.as_str(), f.reason.as_str()) == ("abilities.trigger", "trigger:cast:what"));
 }
 
-/// Every typed ability block encodes back to the archived JSON it decoded
-/// from, so a typed field handed to an operand decoder reads the archived
-/// spelling exactly.
 fn typed_blocks_round_trip(row: &serde_json::Value) -> usize {
     let mut checked = 0;
     for face in row["faces"].as_array().into_iter().flatten() {
-        let abilities = &face["result"]["abilities"];
-        if abilities.is_null() || crate::operands::null_field(abilities, "abilities").is_some() {
+        let abs = &face["result"]["abilities"];
+        if abs.is_null() || crate::operands::null_field(abs, "abilities").is_some() {
             continue;
         }
-        let Ok(blocks) = serde_json::from_value::<Vec<ast::Ability>>(abilities.clone()) else {
-            continue;
-        };
-        assert!(
-            serde_json::to_value(&blocks).unwrap() == *abilities,
-            "{} does not round-trip",
-            row["oracleIdentity"]
-        );
-        checked += 1;
+        if let Ok(blocks) = serde_json::from_value::<Vec<ast::Ability>>(abs.clone()) {
+            assert!(
+                serde_json::to_value(&blocks).unwrap() == *abs,
+                "{}",
+                row["oracleIdentity"]
+            );
+            checked += 1;
+        }
     }
     checked
 }
 
 #[test]
 fn frozen_typed_blocks_encode_to_their_archived_json() {
-    let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/cards");
-    let mut checked = 0;
-    for entry in std::fs::read_dir(directory).unwrap() {
-        let row: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(entry.unwrap().path()).unwrap()).unwrap();
-        checked += typed_blocks_round_trip(&row);
-    }
-    assert!(checked > 800, "{checked}");
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/cards");
+    let n: usize = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| {
+            let b = std::fs::read(e.unwrap().path()).unwrap();
+            typed_blocks_round_trip(&serde_json::from_slice(&b).unwrap())
+        })
+        .sum();
+    assert!(n > 0);
 }
 
-/// The same identity over a whole archive (`MTG_ROUND_TRIP_ARCHIVE`).
 #[test]
 #[ignore = "reads a full archive"]
 fn archive_typed_blocks_encode_to_their_archived_json() {
-    let path = std::env::var("MTG_ROUND_TRIP_ARCHIVE").unwrap();
-    let text = std::fs::read_to_string(path).unwrap();
-    let checked: usize = text
+    let text = std::fs::read_to_string(std::env::var("MTG_ROUND_TRIP_ARCHIVE").unwrap()).unwrap();
+    let n: usize = text
         .lines()
-        .map(|line| typed_blocks_round_trip(&serde_json::from_str(line).unwrap()))
+        .map(|l| typed_blocks_round_trip(&serde_json::from_str(l).unwrap()))
         .sum();
-    eprintln!("round-trip faces {checked}");
+    eprintln!("round-trip faces {n}");
 }

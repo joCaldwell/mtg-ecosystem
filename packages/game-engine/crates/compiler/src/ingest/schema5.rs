@@ -354,223 +354,110 @@ mod tests {
 
     const ID: &str = "12345678-1234-1234-1234-123456789abc";
 
-    fn print_row(original: &str, normalized: &str) -> Value {
-        let ability = json!({
-            "kind": "spell", "effects": [{
-                "effect": "draw", "count": {"amount": "fixed", "value": 3},
-                "target": {"selectionId": "line:0:1"}
-            }]
-        });
-        let tokens: Vec<_> = normalized.split_ascii_whitespace().enumerate().scan(0, |start, (index, word)| {
-            let n = [*start, *start + word.len()];
-            *start = n[1] + 1;
-            let o = if index == 0 { [0, 7] } else { n.map(|x| x + 6) };
-            Some(json!({"t": if index == 0 { "selfref" } else { "word" }, "n": n, "o": o, "grammarIndex": index}))
+    fn print_row(orig: &str, norm: &str) -> Value {
+        let ab = json!({"kind":"spell","effects":[{"effect":"draw","count":{"amount":"fixed","value":3},"target":{"selectionId":"line:0:1"}}]});
+        let tokens: Vec<_> = norm.split_ascii_whitespace().enumerate().scan(0, |st, (i, w)| {
+            let n = [*st, *st + w.len()];
+            *st = n[1] + 1;
+            let o = if i == 0 { [0, 7] } else { n.map(|x| x + 6) };
+            Some(json!({"t": if i == 0 { "selfref" } else { "word" }, "n": n, "o": o, "grammarIndex": i}))
         }).collect();
-        let source = json!({"oracle_id": ID, "name": "Example", "layout": "normal",
-            "oracle_text": original, "type_line": "Sorcery"});
-        let blocks = json!([{"status":"read","lines":[0,1],"n":[0,normalized.len()],
-                    "nodes":[{"path":"","basis":"hull","span":[[0,0,3]]},
-                        {"path":"/effects/0","basis":"recorded","span":[[0,0,3]]},
-                        {"path":"/effects/0/count","basis":"recorded","span":[[0,2,3]]},
-                        {"path":"/effects/0/target","basis":"recorded","span":[[0,1,2]]}],
-                    "facts":[{"fact":"target","at":"/effects/0/target","tok":[0,1,2],
-                        "field":"/effects/0/target/selectionId","targetIndex":0,"scope":"","selectionId":"line:0:1"},
-                        {"fact":"quantity","at":"/effects/0/count","tok":[0,2,3],
-                        "field":"/effects/0/count/value","form":"word","value":3}]}]);
+        let src = json!({"oracle_id":ID,"name":"Example","layout":"normal","oracle_text":orig,"type_line":"Sorcery"});
+        let blocks = json!([{"status":"read","lines":[0,1],"n":[0,norm.len()],
+            "nodes":[{"path":"","basis":"hull","span":[[0,0,3]]},{"path":"/effects/0","basis":"recorded","span":[[0,0,3]]},{"path":"/effects/0/count","basis":"recorded","span":[[0,2,3]]},{"path":"/effects/0/target","basis":"recorded","span":[[0,1,2]]}],
+            "facts":[{"fact":"target","at":"/effects/0/target","tok":[0,1,2],"field":"/effects/0/target/selectionId","targetIndex":0,"scope":"","selectionId":"line:0:1"},
+                {"fact":"quantity","at":"/effects/0/count","tok":[0,2,3],"field":"/effects/0/count/value","form":"word","value":3}]}]);
         json!({
-            "recordType": "card", "sourceIndex": 0, "oracleIdentity": ID,
-            "sourceSha256": sha256(source.to_string().as_bytes()), "source": source,
-            "status": "parsed", "faces": [{"status":"attempted", "sourceFaceIndex": 0,
-                "result":{"name":"Example", "ok":true, "lines":[{"text":normalized, "ok":true, "ability":ability}],
-                "abilities":[ability]}}],
-            "astSha256": sha256(json!([[ability]]).to_string().as_bytes()),
-            "printed": {"artifactKind":"oracle-printed-evidence", "schemaVersion":1, "faces":[{
-                "sourceFaceIndex": 0, "status": "read",
-                "original":{"bytes":original.len(),"sha256":sha256(original.as_bytes())},
-                "normalized":{"bytes":normalized.len(),"sha256":sha256(normalized.as_bytes())},
+            "recordType":"card","sourceIndex":0,"oracleIdentity":ID,"sourceSha256":sha256(src.to_string().as_bytes()),"source":src,"status":"parsed",
+            "faces":[{"status":"attempted","sourceFaceIndex":0,"result":{"name":"Example","ok":true,"lines":[{"text":norm,"ok":true,"ability":ab}],"abilities":[ab]}}],
+            "astSha256":sha256(json!([[ab]]).to_string().as_bytes()),
+            "printed":{"artifactKind":"oracle-printed-evidence","schemaVersion":1,"faces":[{"sourceFaceIndex":0,"status":"read",
+                "original":{"bytes":orig.len(),"sha256":sha256(orig.as_bytes())},
+                "normalized":{"bytes":norm.len(),"sha256":sha256(norm.as_bytes())},
                 "edits":[{"edit":"self-name","form":"full","o":[0,7],"n":[0,1]}],
-                "lines":[{"status":"lexed","sourceId":"line:0","n":[0,normalized.len()],"tokens":tokens}],
-                "removedReminders":[],
-                "blocks":blocks}]}
-
+                "lines":[{"status":"lexed","sourceId":"line:0","n":[0,norm.len()],"tokens":tokens}],
+                "removedReminders":[],"blocks":blocks}]}
         })
     }
 
     #[test]
-    fn reader_opens_every_registered_schema5_cut_and_no_other_generator() {
-        let registered = mtg_contracts::accepted_archives().unwrap();
-        for archive in registered {
-            assert_eq!(
-                archive.pins.printed_generator_sha256,
-                PRINTED_GENERATOR_SHA256
-            );
-            assert!(Schema5Evidence::new(archive, 0).is_ok());
-        }
-        let mut other = registered[0].clone();
-        other.pins.printed_generator_sha256 = sha256(b"another generator");
-        assert_eq!(
-            Schema5Evidence::new(&other, 0).err().as_deref(),
-            Some("schema-5 printed decoder identity mismatch")
+    fn schema5_cut_registration_and_printed_integrity_checks() {
+        let reg = mtg_contracts::accepted_archives().unwrap();
+        assert!(reg.iter().all(
+            |a| a.pins.printed_generator_sha256 == PRINTED_GENERATOR_SHA256
+                && Schema5Evidence::new(a, 0).is_ok()
+        ));
+        let mut other = reg[0].clone();
+        other.pins.printed_generator_sha256 = sha256(b"other");
+        assert!(
+            Schema5Evidence::new(&other, 0).err().as_deref()
+                == Some("schema-5 printed decoder identity mismatch")
         );
-    }
 
-    fn rehash(row: &mut Value) {
-        row["printedSha256"] = sha256(row["printed"].to_string().as_bytes()).into();
-    }
-
-    #[test]
-    fn retained_printed_integrity_checks_reject_their_own_mutations() {
-        let mut baseline = print_row("Example target three", "~ target three");
-        rehash(&mut baseline);
-        verify_schema5_row(&baseline.to_string(), &mut printed::NameClaims::default()).unwrap();
-        let mutations = [
-            ("P1", "/printedSha256".to_owned(), json!("stale")),
-            ("P2", "/printed/faces/0/original/bytes".to_owned(), json!(2)),
-            (
-                "P3",
-                "/printed/faces/0/edits/0/form".to_owned(),
-                json!("first-word"),
-            ),
-            (
-                "P4",
-                "/printed/faces/0/lines/0/tokens/1/o".to_owned(),
-                json!([7, 13]),
-            ),
-            (
-                "P6",
-                "/printed/faces/0/blocks/0/lines".to_owned(),
-                json!([0, 0]),
-            ),
-            (
-                "P6",
-                "/printed/faces/0/blocks/0/nodes/0/span".to_owned(),
-                json!([[0, 0, 4]]),
-            ),
-            (
-                "P6",
-                "/faces/0/result/abilities/0/effects/0/count/value".to_owned(),
-                json!(2),
-            ),
-            (
-                "P7",
-                "/printed/faces/0/blocks/0/facts/1/at".to_owned(),
-                json!("/effects/0"),
-            ),
-            (
-                "P7",
-                "/printed/faces/0/blocks/0/facts/1/tok".to_owned(),
-                json!([0, 2, 4]),
-            ),
-        ];
-        for (check, path, value) in mutations {
-            let mut row = baseline.clone();
-            *row.pointer_mut(&path).unwrap() = value;
-            if check != "P1" {
-                rehash(&mut row);
+        let mut base = print_row("Example target three", "~ target three");
+        base["printedSha256"] = sha256(base["printed"].to_string().as_bytes()).into();
+        let verify =
+            |r: &Value| verify_schema5_row(&r.to_string(), &mut printed::NameClaims::default());
+        verify(&base).unwrap();
+        for spec in [
+            r#"P1|/printedSha256|"stale""#,
+            "P2|/printed/faces/0/original/bytes|2",
+            r#"P3|/printed/faces/0/edits/0/form|"first-word""#,
+            "P4|/printed/faces/0/lines/0/tokens/1/o|[7,13]",
+            "P6|/printed/faces/0/blocks/0/lines|[0,0]",
+            "P6|/printed/faces/0/blocks/0/nodes/0/span|[[0,0,4]]",
+            "P6|/faces/0/result/abilities/0/effects/0/count/value|2",
+            r#"P7|/printed/faces/0/blocks/0/facts/1/at|"/effects/0""#,
+            "P7|/printed/faces/0/blocks/0/facts/1/tok|[0,2,4]",
+        ] {
+            let p: Vec<_> = spec.split('|').collect();
+            let mut row = base.clone();
+            *row.pointer_mut(p[1]).unwrap() = serde_json::from_str(p[2]).unwrap();
+            if p[0] != "P1" {
+                row["printedSha256"] = sha256(row["printed"].to_string().as_bytes()).into();
             }
-            let err = verify_schema5_row(&row.to_string(), &mut printed::NameClaims::default())
-                .err()
-                .unwrap();
-            assert_eq!(
-                err.path.rsplit(['.', '/']).next(),
-                Some(check),
-                "{path}: {err:?}"
+            assert!(
+                verify(&row).err().unwrap().path.rsplit(['.', '/']).next() == Some(p[0]),
+                "{spec}"
             );
         }
-
-        // A test that bypasses the whole-file pin still re-reads archived O.
-        let mut row = baseline;
-        row["source"]["oracle_text"] = "Example target twice".into();
-        row["sourceSha256"] = sha256(row["source"].to_string().as_bytes()).into();
-        let err = verify_schema5_row(&row.to_string(), &mut printed::NameClaims::default())
-            .err()
-            .unwrap();
-        assert!(err.path.ends_with("/P2"), "{err:?}");
+        base["source"]["oracle_text"] = "Example target twice".into();
+        base["sourceSha256"] = sha256(base["source"].to_string().as_bytes()).into();
+        assert!(verify(&base).err().unwrap().path.ends_with("/P2"));
     }
 
     #[test]
     #[ignore = "opt-in full-archive row diagnostic"]
     fn verify_candidate_rows() {
-        use std::collections::BTreeMap;
-        use std::io::BufRead;
+        use std::{collections::BTreeMap, io::BufRead};
         let path =
             std::env::var_os("MTG_PRINTED_VERIFIER_ROWS").expect("set MTG_PRINTED_VERIFIER_ROWS");
         let mut lines = std::io::BufReader::new(std::fs::File::open(path).unwrap()).lines();
-        let header = lines.next().expect("archive header").unwrap();
-        mtg_contracts::accepted_manifest(&header).unwrap();
-        let mut claims = printed::NameClaims::default();
-        let mut failures = BTreeMap::<String, usize>::new();
-        // Inventory each check covered on passing rows (see the check owners).
-        let mut covered = BTreeMap::<String, usize>::new();
-        let mut add = |key: String, n: usize| *covered.entry(key).or_default() += n;
-        let started = std::time::Instant::now();
-        let mut count = 0;
+        mtg_contracts::accepted_manifest(&lines.next().unwrap().unwrap()).unwrap();
+        let (mut claims, mut fails, mut n) = (
+            printed::NameClaims::default(),
+            BTreeMap::<String, usize>::new(),
+            0,
+        );
         for line in lines {
             let line = line.unwrap();
-            count += 1;
+            n += 1;
             if let Err(err) = verify_schema5_row(&line, &mut claims) {
-                let check = err.path.rsplit(['.', '/']).next().unwrap();
-                let n = failures.entry(check.to_owned()).or_default();
-                *n += 1;
-                if *n <= 30 {
-                    let record: Value = serde_json::from_str(&line).unwrap();
+                let c = fails
+                    .entry(err.path.rsplit(['.', '/']).next().unwrap().into())
+                    .or_default();
+                *c += 1;
+                if *c <= 30 {
+                    let r: Value = serde_json::from_str(&line).unwrap();
                     eprintln!(
                         "{} {}: {}",
-                        record["sourceIndex"],
-                        record["source"]["name"],
+                        r["sourceIndex"],
+                        r["source"]["name"],
                         failure(err)
                     );
                 }
-                continue;
-            }
-            let record: Value = serde_json::from_str(&line).unwrap();
-            add(format!("P1 rows {}", record["status"].as_str().unwrap()), 1);
-            for face in record["printed"]["faces"].as_array().into_iter().flatten() {
-                add(format!("P2 faces {}", face["status"].as_str().unwrap()), 1);
-                for edit in face["edits"].as_array().into_iter().flatten() {
-                    add(format!("P3 edits {}", edit["edit"].as_str().unwrap()), 1);
-                }
-                for line in face["lines"].as_array().into_iter().flatten() {
-                    add(format!("P4 lines {}", line["status"].as_str().unwrap()), 1);
-                    add(
-                        "P4 tokens".into(),
-                        line["tokens"].as_array().map_or(0, Vec::len),
-                    );
-                }
-                for block in face["blocks"].as_array().into_iter().flatten() {
-                    add(
-                        format!("P6 blocks {}", block["status"].as_str().unwrap()),
-                        1,
-                    );
-                    for node in block["nodes"].as_array().into_iter().flatten() {
-                        add(format!("P6 nodes {}", node["basis"].as_str().unwrap()), 1);
-                        let clauses = node["clauses"].as_array().map_or(0, Vec::len);
-                        add("P6 hull clause runs".into(), clauses);
-                    }
-                    for fact in block["facts"].as_array().into_iter().flatten() {
-                        add(format!("P7 facts {}", fact["fact"].as_str().unwrap()), 1);
-                        if fact.get("field").is_some() {
-                            add("P10 linked fields".into(), 1);
-                        }
-                        if fact.get("value").is_some() || fact.get("form").is_some() {
-                            add("P8 valued facts".into(), 1);
-                        }
-                        if fact.get("targetIndex").is_some() {
-                            add("P9 target introductions".into(), 1);
-                        }
-                    }
-                }
             }
         }
-        eprintln!(
-            "{}",
-            serde_json::json!({"rows": count, "failures": failures, "covered": covered,
-                "elapsed_seconds": started.elapsed().as_secs_f64()})
-        );
-        assert!(
-            count != 0 && failures.is_empty(),
-            "rows={count}, failures={failures:?}"
-        );
+        assert!(n != 0 && fails.is_empty(), "rows={n}, failures={fails:?}");
     }
 }

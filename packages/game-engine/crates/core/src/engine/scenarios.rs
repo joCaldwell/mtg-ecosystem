@@ -399,52 +399,48 @@ impl ScenarioConfig {
 mod tests {
     use super::*;
 
-    fn catalog() -> Catalog {
-        Catalog::read(include_str!("../../../../tests/fixtures/expected-ir.json")).unwrap()
-    }
-
     #[test]
     fn combat_admission_rejects_every_unreviewed_setup_mutation() {
-        for config in [
+        let cat =
+            Catalog::read(include_str!("../../../../tests/fixtures/expected-ir.json")).unwrap();
+        let edits: [fn(&mut ScenarioConfig); 13] = [
+            |c| c.mode = Mode::CommanderMatch,
+            |c| c.players = 3,
+            |c| c.profile.push_str("-x"),
+            |c| c.commanders.push(CardId(1)),
+            |c| c.cards[0].controller = PlayerId(1),
+            |c| c.cards[0].owner = PlayerId(1),
+            |c| c.cards[0].zone = Zone::Hand { owner: PlayerId(0) },
+            |c| c.cards[0].oracle_id = ISLAND.into(),
+            |c| c.cards[0].id = CardId(99),
+            |c| {
+                c.cards.pop();
+            },
+            |c| c.cards.push(c.cards[0].clone()),
+            |c| c.cards.reverse(),
+            |c| {
+                c.initial.libraries.remove(&PlayerId(0));
+            },
+        ];
+        for cfg in [
             ScenarioConfig::combat_game(),
             ScenarioConfig::combat_interactions(),
         ] {
-            assert!(Prepared::admit(catalog(), config.clone()).is_ok());
-            type Mutation = fn(&mut ScenarioConfig);
-            let mutations: Vec<Mutation> = vec![
-                |c| c.mode = Mode::CommanderMatch,
-                |c| c.players = 3,
-                |c| c.profile.push_str("-unreviewed"),
-                |c| c.commanders.push(CardId(1)),
-                |c| c.cards[0].controller = PlayerId(1),
-                |c| c.cards[0].owner = PlayerId(1),
-                |c| c.cards[0].zone = Zone::Hand { owner: PlayerId(0) },
-                |c| c.cards[0].oracle_id = ISLAND.into(),
-                |c| c.cards[0].id = CardId(99),
-                |c| {
-                    c.cards.pop();
-                },
-                |c| c.cards.push(c.cards[0].clone()),
-                |c| c.cards.reverse(),
-                |c| {
-                    c.initial.libraries.remove(&PlayerId(0));
-                },
-            ];
-            for mutation in mutations {
-                let mut changed = config.clone();
-                mutation(&mut changed);
-                assert!(Prepared::admit(catalog(), changed).is_err());
+            assert!(Prepared::admit(cat.clone(), cfg.clone()).is_ok());
+            for f in edits {
+                let mut ch = cfg.clone();
+                f(&mut ch);
+                assert!(Prepared::admit(cat.clone(), ch).is_err());
             }
-            let mut changed_catalog = catalog();
-            let bears = changed_catalog
-                .definitions
+            let mut cc = cat.clone();
+            cc.definitions
                 .iter_mut()
                 .find(|d| d.oracle_id == BEARS)
-                .unwrap();
-            bears.characteristics.power = Some(Quantity::from(3));
-            // Structurally valid lowering is not exact-definition admission.
-            changed_catalog.validate().unwrap();
-            assert!(Prepared::admit(changed_catalog, config).is_err());
+                .unwrap()
+                .characteristics
+                .power = Some(3.into());
+            cc.validate().unwrap();
+            assert!(Prepared::admit(cc, cfg).is_err());
         }
     }
 }
