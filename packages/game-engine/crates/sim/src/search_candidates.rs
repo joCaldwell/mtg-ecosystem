@@ -541,52 +541,50 @@ mod tests {
 
     #[test]
     fn target_plans_require_a_known_match_for_each_slot() {
-        let catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
-        let root = crate::search_roots::prepare(&catalog, 0).unwrap();
-        let capture = crate::search_roots::capture(&root.game, root.case.viewer).unwrap();
-        let mut observation = capture.data().context.observation.clone();
-        let visible = observation
+        let cat = mtg_compiler::catalog::embedded_catalog("match").unwrap();
+        let root = crate::search_roots::prepare(&cat, 0).unwrap();
+        let cap = crate::search_roots::capture(&root.game, root.case.viewer).unwrap();
+        let mut obs = cap.data().context.observation.clone();
+        let base = obs
             .view
             .objects
             .iter()
             .find(|o| o.zone == Zone::Battlefield && o.characteristics.is_some())
             .unwrap()
             .clone();
-        let object = |key: &str, kind: Option<CardKind>| {
-            let mut object = visible.clone();
-            object.handle = ObjectHandle(key.into());
+        let obj = |key: &str, kind| {
+            let mut o = base.clone();
+            o.handle = ObjectHandle(key.into());
             match kind {
-                Some(kind) => object.characteristics.as_mut().unwrap().kind = kind,
-                None => object.characteristics = None,
+                Some(k) => o.characteristics.as_mut().unwrap().kind = k,
+                None => o.characteristics = None,
             }
-            object
+            o
         };
-        observation.view.objects = vec![
-            object("artifact", Some(CardKind::Artifact)),
-            object("creature", Some(CardKind::Creature)),
-            object("unknown", None),
+        obs.view.objects = vec![
+            obj("artifact", Some(CardKind::Artifact)),
+            obj("creature", Some(CardKind::Creature)),
+            obj("unknown", None),
         ];
-        let mut program = SpellProgram::instructions(mtg_contracts::SpellTiming::Instant);
-        program.targets = [CardKind::Artifact, CardKind::Creature]
+        let mut p = SpellProgram::instructions(mtg_contracts::SpellTiming::Instant);
+        p.targets = [CardKind::Artifact, CardKind::Creature]
             .into_iter()
             .enumerate()
-            .map(|(slot, kind)| {
+            .map(|(s, k)| {
                 TargetSpec::new(
-                    slot as u32,
-                    format!("line:0:{slot}"),
+                    s as u32,
+                    format!("line:0:{s}"),
                     TargetDomain::BattlefieldPermanent,
                 )
-                .with_filter(PermanentFilter::any().with_types([kind]))
+                .with_filter(PermanentFilter::any().with_types([k]))
             })
             .collect();
-        assert_eq!(
-            target_plans(&program, &observation, &mut || Ok(())).unwrap(),
-            [TargetPlan::Objects {
-                objects: vec![
-                    ObjectHandle("artifact".into()),
-                    ObjectHandle("creature".into())
-                ],
-            }]
-        );
+        let want = [TargetPlan::Objects {
+            objects: vec![
+                ObjectHandle("artifact".into()),
+                ObjectHandle("creature".into()),
+            ],
+        }];
+        assert_eq!(target_plans(&p, &obs, &mut || Ok(())).unwrap(), want);
     }
 }

@@ -56,192 +56,92 @@ impl SnapshotVerifier {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn prepared(config: ScenarioConfig) -> Prepared {
-        Prepared::admit(
-            Catalog::read(include_str!("../../../../tests/fixtures/expected-ir.json")).unwrap(),
-            config,
-        )
-        .unwrap()
+
+    fn prep(cfg: ScenarioConfig) -> Prepared {
+        Prepared::admit(Catalog::read(include_str!("../../../../tests/fixtures/expected-ir.json")).unwrap(), cfg).unwrap()
     }
+
     #[test]
-    fn sequence_verification_matches_standalone_restore_detailed() {
-        sequence_verification_matches_standalone_restore(TraceMode::Detailed);
-    }
-    /// Verifies the snapshot sequence through pending and automatic work.
-    fn sequence_verification_matches_standalone_restore(mode: TraceMode) {
-        let p = prepared(ScenarioConfig::combat_interactions());
-        let mut game = Game::with_trace(p.clone(), mode);
-        let mut verifier = SnapshotVerifier::new(p.clone(), mode);
-        let mut finished = false;
-        let mut saw_automatic_work = false;
-        let mut saw_decision = false;
-        for index in 0..400 {
-            let json = game.snapshot().unwrap();
-            let recovered = verifier.verify(&json).unwrap();
-            assert_eq!(recovered.state, game.state);
-            assert_eq!(recovered.trace, game.trace);
-            assert_eq!(
-                verifier.verified_digest(),
-                Some(game.state_digest().unwrap().as_str())
-            );
-            if index % 23 == 0 {
-                let standalone = Game::restore(p.clone(), &json).unwrap();
-                assert_eq!(recovered.state, standalone.state);
-                assert_eq!(recovered.trace, standalone.trace);
+    fn sequence_verification_departures_and_forged_snapshots() {
+        let p = prep(ScenarioConfig::combat_interactions());
+        let (mut g, mut v) = (Game::with_trace(p.clone(), TraceMode::Detailed), SnapshotVerifier::new(p.clone(), TraceMode::Detailed));
+        let (mut fin, mut auto, mut dec) = (false, false, false);
+        for i in 0..400 {
+            let j = g.snapshot().unwrap();
+            let rec = v.verify(&j).unwrap();
+            assert!(rec.state == g.state && rec.trace == g.trace
+                && v.verified_digest() == Some(g.state_digest().unwrap().as_str()));
+            if i % 23 == 0 {
+                let s = Game::restore(p.clone(), &j).unwrap();
+                assert!(rec.state == s.state && rec.trace == s.trace);
             }
-            // Alternating short and long advances exercises the cursor across
-            // both adjacent and skipped automatic boundaries in the same journal.
-            let quantum = if index % 2 == 0 { 1 } else { 8 };
-            match game.advance(Budget::new(quantum)) {
-                Advance::AwaitingDecision(request) => {
-                    saw_decision = true;
-                    let response = match request {
-                        Decision {
-                            reason: Reason::Priority,
-                            ..
-                        } => Answer::Pick {
-                            picks: vec![vec![0]],
-                        },
-                        Decision {
-                            reason: Reason::Attackers,
-                            ..
-                        } => request.attack(vec![]),
-                        _ => panic!("unexpected passive request"),
+            match g.advance(Budget::new(if i % 2 == 0 { 1 } else { 8 })) {
+                Advance::AwaitingDecision(r) => {
+                    dec = true;
+                    let a = match r.reason {
+                        Reason::Priority => Answer::Pick { picks: vec![vec![0]] },
+                        Reason::Attackers => r.attack(vec![]),
+                        _ => panic!(),
                     };
-                    game.respond(request.player, request.id, response).unwrap();
+                    g.respond(r.player, r.id, a).unwrap();
                 }
-                Advance::Suspended { .. } => saw_automatic_work = true,
+                Advance::Suspended { .. } => auto = true,
                 Advance::Finished { winner } => {
                     assert_eq!(winner, PlayerId(0));
-                    verifier.verify(&game.snapshot().unwrap()).unwrap();
-                    finished = true;
+                    v.verify(&g.snapshot().unwrap()).unwrap();
+                    fin = true;
                     break;
                 }
-                other => panic!("unexpected {other:?}"),
+                other => panic!("{other:?}"),
             }
         }
-        assert!(finished && saw_automatic_work && saw_decision);
-    }
-    #[test]
-    fn queued_departures_at_same_boundary_extend_and_recover_without_repeating_inputs() {
-        let p = prepared(ScenarioConfig::land_return());
-        let mut game = Game::new(p.clone());
-        let mut verifier = SnapshotVerifier::new(p.clone(), TraceMode::Detailed);
-        for player in [PlayerId(1), PlayerId(2)] {
-            game.concede(player).unwrap();
-            let json = game.snapshot().unwrap();
-            assert_eq!(
-                verifier.verify(&json).unwrap().state,
-                Game::restore(p.clone(), &json).unwrap().state
-            );
+        assert!(fin && auto && dec);
+
+        let p = prep(ScenarioConfig::land_return());
+        let (mut g, mut v) = (Game::new(p.clone()), SnapshotVerifier::new(p.clone(), TraceMode::Detailed));
+        for pl in [PlayerId(1), PlayerId(2)] {
+            g.concede(pl).unwrap();
+            let j = g.snapshot().unwrap();
+            assert_eq!(v.verify(&j).unwrap().state, Game::restore(p.clone(), &j).unwrap().state);
         }
         for _ in 0..2 {
-            game.advance(Budget::new(1));
-            verifier.verify(&game.snapshot().unwrap()).unwrap();
+            g.advance(Budget::new(1));
+            v.verify(&g.snapshot().unwrap()).unwrap();
         }
-        game.concede(PlayerId(3)).unwrap();
-        verifier.verify(&game.snapshot().unwrap()).unwrap();
-        assert_eq!(
-            game.advance(Budget::new(1)),
-            Advance::Finished {
-                winner: PlayerId(0)
-            }
-        );
-        verifier.verify(&game.snapshot().unwrap()).unwrap();
-    }
-    #[test]
-    fn forged_backward_and_changed_prefix_snapshots_cannot_poison_the_verified_cursor() {
-        let p = prepared(ScenarioConfig::combat_game());
-        let mut game = Game::new(p.clone());
-        let mut verifier = SnapshotVerifier::new(p.clone(), TraceMode::Detailed);
-        let initial = game.snapshot().unwrap();
-        verifier.verify(&initial).unwrap();
-        let mut recovered = verifier.verify(&initial).unwrap();
-        let receipt = game
-            .check_response(
-                PlayerId(0),
-                0,
-                Answer::Pick {
-                    picks: vec![vec![0]],
-                },
-            )
-            .unwrap();
-        assert!(
-            recovered.submit(receipt).is_err(),
-            "restored games need a fresh receipt scope"
-        );
-        let mut forged: Snapshot = strict_read(&initial).unwrap();
-        forged.state.rules.turn.lands_played = 1;
-        forged.state_sha256 = digest(&forged.state).unwrap();
-        assert!(verifier.verify(&canonical(&forged).unwrap()).is_err());
-        assert_eq!(verifier.verify(&initial).unwrap().state, game.state);
-        game.respond(
-            PlayerId(0),
-            0,
-            Answer::Pick {
-                picks: vec![vec![0]],
-            },
-        )
-        .unwrap();
-        let accepted = game.snapshot().unwrap();
-        verifier.verify(&accepted).unwrap();
-        let request = match game.advance(Budget::unlimited()) {
-            Advance::AwaitingDecision(request) => request,
-            other => panic!("unexpected {other:?}"),
+        g.concede(PlayerId(3)).unwrap();
+        v.verify(&g.snapshot().unwrap()).unwrap();
+        assert_eq!(g.advance(Budget::new(1)), Advance::Finished { winner: PlayerId(0) });
+        v.verify(&g.snapshot().unwrap()).unwrap();
+
+        let p = prep(ScenarioConfig::combat_game());
+        let (mut g, mut v) = (Game::new(p.clone()), SnapshotVerifier::new(p, TraceMode::Detailed));
+        let init = g.snapshot().unwrap();
+        let mut rec = v.verify(&init).unwrap();
+        let pass = Answer::Pick { picks: vec![vec![0]] };
+        assert!(rec.submit(g.check_response(PlayerId(0), 0, pass.clone()).unwrap()).is_err());
+        let forge = |raw: &str, f: fn(&mut Snapshot)| {
+            let mut s: Snapshot = strict_read(raw).unwrap();
+            f(&mut s);
+            s.state_sha256 = digest(&s.state).unwrap();
+            canonical(&s).unwrap()
         };
-        game.respond(
-            request.player,
-            request.id,
-            Answer::Pick {
-                picks: vec![vec![0]],
-            },
-        )
-        .unwrap();
-        let valid = game.snapshot().unwrap();
-        let mut later_forgery: Snapshot = strict_read(&valid).unwrap();
-        later_forgery.state.rules.turn.lands_played = 1;
-        later_forgery.state_sha256 = digest(&later_forgery.state).unwrap();
-        assert!(
-            verifier
-                .verify(&canonical(&later_forgery).unwrap())
-                .is_err()
-        );
-        // Even a failure after consuming additional inputs must leave the
-        // original pending-input boundary available to the cursor.
-        assert_eq!(
-            verifier
-                .verify(&accepted)
-                .unwrap()
-                .state
-                .audit
-                .journal
-                .len(),
-            1
-        );
-        let mut forged: Snapshot = strict_read(&valid).unwrap();
-        forged.state.audit.journal[0].answer = Answer::Pick {
-            picks: vec![vec![u32::MAX]],
-        };
-        forged.state_sha256 = digest(&forged.state).unwrap();
-        assert!(verifier.verify(&canonical(&forged).unwrap()).is_err());
-        assert!(verifier.verify(&initial).is_err());
-        let mut changed: Snapshot = strict_read(&valid).unwrap();
-        changed.trace.mode = TraceMode::Off;
-        assert!(verifier.verify(&canonical(&changed).unwrap()).is_err());
-        let recovered = verifier.verify(&valid).unwrap();
-        assert_eq!(recovered.state, game.state);
-        assert_eq!(recovered.trace, game.trace);
-        let receipt = game.check_response(
-            request.player,
-            request.id,
-            Answer::Pick {
-                picks: vec![vec![0]],
-            },
-        );
-        assert!(
-            receipt.is_err(),
-            "accepted pending input still suppresses another response"
-        );
-        assert_eq!(recovered.snapshot().unwrap(), valid);
+        assert!(v.verify(&forge(&init, |s| s.state.rules.turn.lands_played = 1)).is_err());
+        assert_eq!(v.verify(&init).unwrap().state, g.state);
+        g.respond(PlayerId(0), 0, pass.clone()).unwrap();
+        let acc = g.snapshot().unwrap();
+        v.verify(&acc).unwrap();
+        let Advance::AwaitingDecision(req) = g.advance(Budget::unlimited()) else { panic!() };
+        g.respond(req.player, req.id, pass.clone()).unwrap();
+        let valid = g.snapshot().unwrap();
+        assert!(v.verify(&forge(&valid, |s| s.state.rules.turn.lands_played = 1)).is_err());
+        assert_eq!(v.verify(&acc).unwrap().state.audit.journal.len(), 1);
+        let bad_ans = forge(&valid, |s| s.state.audit.journal[0].answer = Answer::Pick { picks: vec![vec![u32::MAX]] });
+        assert!(v.verify(&bad_ans).is_err() && v.verify(&init).is_err());
+        let mut bm: Snapshot = strict_read(&valid).unwrap();
+        bm.trace.mode = TraceMode::Off;
+        assert!(v.verify(&canonical(&bm).unwrap()).is_err());
+        let rec = v.verify(&valid).unwrap();
+        assert!(rec.state == g.state && rec.trace == g.trace && rec.snapshot().unwrap() == valid);
+        assert!(g.check_response(req.player, req.id, pass).is_err());
     }
 }

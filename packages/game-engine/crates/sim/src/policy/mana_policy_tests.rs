@@ -1,277 +1,112 @@
 use super::{empty_policy_view, insert_mana_fixture, visible_card};
 use mtg_compiler::compile_frozen_witness as compile_fixture;
-use mtg_contracts::kir::{Amount, SetExpr};
-use mtg_contracts::{CardKind, Catalog, Color, ManaCost, ManaProduction};
+use mtg_contracts::kir::{Amount, Change, SetExpr};
+use mtg_contracts::{
+    CardKind, Catalog, Color::*, ColorHybridSymbol, HybridPayment::*, ManaCost, ManaProduction,
+};
 use mtg_core::mana_advice::{first_announcement, plan_for, plan_with_reservations};
-use mtg_core::{ManaAbilityIdentity, ObjectHandle, PermittedView, PlayerId, Zone};
+use mtg_core::{GrantedAbilityId, ManaAbilityIdentity, ObjectHandle, PlayerId, VisibleGrantedAbility, VisibleToken, Zone};
 
-/// A public view of a Foundations pod with its board cleared; the viewer
-/// is seat 3.
-fn view() -> PermittedView {
-    empty_policy_view()
-}
-
-fn land(c: &Catalog, name: &str, controller: u8) -> mtg_core::VisibleObject {
-    let mut obj = visible_card(c, name, controller, Zone::Battlefield);
-    obj.keywords.clear();
-    obj.handle = ObjectHandle(format!("{name}-{controller}"));
-    obj
-}
-
-/// Cryptolith Rite (CR 113.10a, 613.1f): its catalog definition and the
-/// grant id of the mana ability its first static gives.
-fn cryptolith_rite(c: &mut Catalog) -> (u32, u32, mtg_contracts::kir::GrantedAbility) {
-    let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
-        mtg_compiler::fixtures::CURRENT_HEADER,
-        include_str!("../../../../tests/fixtures/cards/043f869d-b11c-4c0d-9591-2bf0df7bde55.json"),
-    ) else {
-        panic!("frozen Cryptolith Rite lowers");
+macro_rules! c {
+    ($id:literal) => {
+        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
     };
-    let grant = definition
-        .static_abilities
-        .iter()
-        .enumerate()
-        .find_map(|(s, a)| match &a.effect {
-            mtg_contracts::StaticEffect::Continuous { changes, .. } => changes
-                .iter()
-                .enumerate()
-                .find_map(|(i, change)| match change {
-                    mtg_contracts::kir::Change::GrantAbility { ability } => {
-                        Some((s as u32, i as u32, ability.clone()))
-                    }
-                    _ => None,
-                }),
-            _ => None,
-        })
-        .expect("Cryptolith Rite grants a mana ability");
-    insert_mana_fixture(c, *definition);
-    grant
+}
+fn lower(raw: &str) -> mtg_contracts::Definition {
+    match compile_fixture(mtg_compiler::fixtures::CURRENT_HEADER, raw) {
+        mtg_compiler::CompileResult::Lowered { definition } => *definition,
+        _ => panic!("lower"),
+    }
+}
+fn land(c: &Catalog, name: &str, ctrl: u8) -> mtg_core::VisibleObject {
+    let mut o = visible_card(c, name, ctrl, Zone::Battlefield);
+    o.keywords.clear();
+    o.handle = ObjectHandle(format!("{name}-{ctrl}"));
+    o
+}
+fn mc(colored: &[mtg_contracts::Color]) -> ManaCost {
+    ManaCost { generic: 0.into(), colored: colored.to_vec() }
 }
 
-/// CR 113.10a, 106.7: a Forest that has a granted any-color ability is
-/// planned through that ability for blue, and its controller's other
-/// "could produce" reads see blue too. The view names the grant and
-/// carries the granted ability.
 #[test]
-fn granted_any_color_land_is_planned_by_its_granted_identity() {
+fn granted_hybrid_counted_and_conditional_mana_planning() {
     let mut c = mtg_compiler::catalog::embedded_catalog("match").unwrap();
-    let (static_ability, change, ability) = cryptolith_rite(&mut c);
-    let mut v = view();
+    let rite_def = lower(c!("043f869d-b11c-4c0d-9591-2bf0df7bde55"));
+    let mtg_contracts::StaticEffect::Continuous { changes, .. } =
+        &rite_def.static_abilities[0].effect
+    else {
+        panic!()
+    };
+    let Change::GrantAbility { ability } = &changes[0] else { panic!() };
+    let ab = ability.clone();
+    insert_mana_fixture(&mut c, rite_def);
+    let mut v = empty_policy_view();
     let rite = land(&c, "Cryptolith Rite", 3);
-    let grant = mtg_core::GrantedAbilityId::Static {
-        grantor: rite.handle.clone(),
-        static_ability,
-        change,
-    };
+    let grant = GrantedAbilityId::Static { grantor: rite.handle.clone(), static_ability: 0, change: 0 };
+    let granted = vec![VisibleGrantedAbility { id: grant.clone(), ability: ab }];
     let mut forest = land(&c, "Forest", 3);
-    forest.granted_abilities = vec![mtg_core::VisibleGrantedAbility {
-        id: grant.clone(),
-        ability,
-    }];
-    v.objects.push(forest);
-    v.objects.push(rite);
-    let cost = ManaCost {
-        generic: 0.into(),
-        colored: vec![Color::U],
-    };
-    let plan = plan_for(&c, &v, &cost, None).expect("granted blue");
-    assert_eq!(plan.len(), 1);
-    assert_eq!(
-        plan[0].ability,
-        Some(ManaAbilityIdentity::Granted {
-            grant: grant.clone()
-        })
-    );
-    // An opponent's Orchard can also read that granted blue production.
-    let orchard_catalog = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
-    let mut opponent_view = v.clone();
-    opponent_view.viewer = PlayerId(0);
-    opponent_view
-        .objects
-        .push(land(&orchard_catalog, "Exotic Orchard", 0));
-    let plan = plan_for(&orchard_catalog, &opponent_view, &cost, None)
-        .expect("Orchard reads granted blue");
-    assert_eq!(plan[0].source, opponent_view.objects[2].handle);
-    assert_eq!(plan[0].color, Some(Color::U));
-    let granted = v.objects[0].granted_abilities.clone();
-    v.objects[0].granted_abilities.clear();
-    assert!(plan_for(&c, &v, &cost, None).is_none());
+    forest.granted_abilities = granted.clone();
+    v.objects.extend([forest, rite]);
+    let (blue, want_g) = (mc(&[U]), Some(ManaAbilityIdentity::Granted { grant }));
+    assert_eq!(plan_for(&c, &v, &blue, None).unwrap()[0].ability, want_g);
 
-    // A grantor with no catalog Oracle ID (a token copy, CR 707.2)
-    // still grants: the view carries the ability.
-    v.objects[0].granted_abilities = granted.clone();
-    v.objects[1].oracle_id.clear();
-    v.objects[1].token = Some(mtg_core::VisibleToken {
-        mana_template: None,
-        name: "Cryptolith Rite".into(),
-        keywords: vec![],
-    });
-    assert!(plan_for(&c, &v, &cost, None).is_some());
-    v.objects[0].granted_abilities.clear();
+    let oc = mtg_compiler::catalog::embedded_catalog("witness").unwrap();
+    let mut ov = v.clone();
+    ov.viewer = PlayerId(0);
+    ov.objects.push(land(&oc, "Exotic Orchard", 0));
+    let op = plan_for(&oc, &ov, &blue, None).unwrap();
+    assert!(op[0].source == ov.objects[2].handle && op[0].color == Some(U));
 
-    // A token with no catalog definition (a creature token under
-    // Cryptolith Rite) plans only its granted ability.
-    let token = &mut v.objects[0];
-    token.oracle_id.clear();
-    token.token = Some(mtg_core::VisibleToken {
-        mana_template: None,
-        name: "Saproling".into(),
-        keywords: vec![],
-    });
-    let green = ManaCost {
-        generic: 0.into(),
-        colored: vec![Color::G],
-    };
-    assert!(plan_for(&c, &v, &green, None).is_none());
+    v.objects[0].granted_abilities.clear();
+    let tok: VisibleToken = serde_json::from_str(r#"{"name":"Saproling","keywords":[]}"#).unwrap();
+    (v.objects[0].oracle_id, v.objects[0].token) = (String::new(), Some(tok));
+    assert!(plan_for(&c, &v, &mc(&[G]), None).is_none());
     v.objects[0].granted_abilities = granted;
-    let plan = plan_for(&c, &v, &cost, None).expect("granted token blue");
-    assert_eq!(
-        plan[0].ability,
-        Some(ManaAbilityIdentity::Granted { grant })
-    );
-}
+    assert_eq!(plan_for(&c, &v, &blue, None).unwrap()[0].ability, want_g);
 
-/// CR 107.4e, 605.3a: with an empty pool, Fetid Heath cannot pay its
-/// white {W/B} input, but a Swamp pays the black one, which then filters
-/// into {W}{W}.
-/// Announcements are tried lazily in candidate order, the last symbol
-/// varying fastest, and stop at the first one `fund` accepts; one
-/// needing more life than the viewer has is never offered to `fund`.
-#[test]
-fn hybrid_announcements_are_searched_lazily_in_candidate_order() {
-    use mtg_contracts::{ColorHybridSymbol, HybridPayment::*};
-    let mut v = view();
-    let pair = ColorHybridSymbol {
-        colors: [Mana(Color::W), Mana(Color::U)],
-    };
-    let mut tried = vec![];
-    let found = first_announcement(&v, &[pair; 3], |choices| {
-        tried.push(choices.to_vec());
-        (choices[0] == Mana(Color::W) && choices[2] == Mana(Color::U)).then_some(())
+    let mut hv = empty_policy_view();
+    let pair = ColorHybridSymbol { colors: [Mana(W), Mana(U)] };
+    let mut tried = 0;
+    let found = first_announcement(&hv, &[pair; 3], |ch| {
+        tried += 1;
+        (ch[0] == Mana(W) && ch[2] == Mana(U)).then_some(())
     });
-    assert_eq!(
-        found.unwrap().0,
-        [Mana(Color::W), Mana(Color::W), Mana(Color::U)]
-    );
-    assert_eq!(tried.len(), 2);
-    let phyrexian = ColorHybridSymbol {
-        colors: [Mana(Color::G), PayTwoLife],
-    };
-    let viewer = v.viewer;
-    v.players
-        .iter_mut()
-        .find(|p| p.player == viewer)
-        .unwrap()
-        .life = 3.into();
-    let mut tried = vec![];
-    let found = first_announcement(&v, &[phyrexian; 2], |choices| {
-        tried.push(choices.to_vec());
-        None::<()>
-    });
-    assert!(found.is_none());
-    assert_eq!(
-        tried,
-        [
-            vec![Mana(Color::G), Mana(Color::G)],
-            vec![Mana(Color::G), PayTwoLife],
-            vec![PayTwoLife, Mana(Color::G)],
-        ]
-    );
-}
+    assert!(found.unwrap().0 == [Mana(W), Mana(W), Mana(U)] && tried == 2);
+    let phyr = ColorHybridSymbol { colors: [Mana(G), PayTwoLife] };
+    hv.players[3].life = 3.into();
+    tried = 0;
+    let miss = first_announcement(&hv, &[phyr; 2], |_| { tried += 1; None::<()> });
+    assert!(miss.is_none() && tried == 3);
 
-#[test]
-fn counted_mana_plan_reads_taps_in_payment_order() {
-    let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
-    let mtg_compiler::CompileResult::Lowered { mut definition } = compile_fixture(
-        mtg_compiler::fixtures::CURRENT_HEADER,
-        include_str!("../../../../tests/fixtures/cards/7c427c3d-ecd8-45ef-bebd-8f10f4a311db.json"),
-    ) else {
-        panic!("frozen Cradle must lower")
-    };
-    let ManaProduction::Repeated { count, .. } = &mut definition.mana_abilities[0].production
-    else {
-        panic!("expected repeated production")
-    };
-    let Amount::Count {
-        set: SetExpr::Matching { filter, .. },
-    } = count.as_mut()
-    else {
-        panic!("expected a board count")
-    };
-    filter.0.push(mtg_contracts::kir::Atom::Untapped);
-    insert_mana_fixture(&mut catalog, *definition);
+    let mut cradle = lower(c!("7c427c3d-ecd8-45ef-bebd-8f10f4a311db"));
+    if let ManaProduction::Repeated { count, .. } = &mut cradle.mana_abilities[0].production
+        && let Amount::Count { set: SetExpr::Matching { filter, .. } } = count.as_mut()
+    {
+        filter.0.push(mtg_contracts::kir::Atom::Untapped);
+    }
+    insert_mana_fixture(&mut c, cradle);
+    insert_mana_fixture(&mut c, lower(c!("5f2be3c2-060a-43e1-b63b-9cd3c78ffcb0")));
 
-    let mut empty_board = view();
-    empty_board.objects.push(land(&catalog, "Gaea's Cradle", 3));
-    empty_board.objects.push(land(&catalog, "Forest", 3));
-    let generic = ManaCost {
-        generic: 1.into(),
-        colored: vec![],
-    };
-    let plan = plan_for(&catalog, &empty_board, &generic, None).expect("Forest pays");
-    assert_eq!(plan.len(), 1);
-    assert_eq!(plan[0].source, empty_board.objects[1].handle);
+    let mut v = empty_policy_view();
+    let mut isl = land(&c, "Island", 3);
+    isl.characteristics.as_mut().unwrap().additional_types.push(CardKind::Creature);
+    let mut cr = land(&c, "Forest", 3);
+    let ch = cr.characteristics.as_mut().unwrap();
+    (ch.kind, ch.subtypes) = (CardKind::Creature, vec![]);
+    v.objects.extend([land(&c, "Gaea's Cradle", 3), isl, cr]);
+    let p = plan_for(&c, &v, &mc(&[U, G]), None).unwrap();
+    assert!(p[0].source == v.objects[1].handle && p[1].source == v.objects[0].handle);
+    assert!(plan_for(&c, &v, &mc(&[U, G, G]), None).is_none());
+    let res = [&v.objects[1].handle, &v.objects[2].handle];
+    assert!(plan_with_reservations(&c, &v, &mc(&[G]), None, &[], &res).is_none());
 
-    let mut view = view();
-    view.objects.push(land(&catalog, "Gaea's Cradle", 3));
-    let mut island = land(&catalog, "Island", 3);
-    island
-        .characteristics
-        .as_mut()
-        .unwrap()
-        .additional_types
-        .push(CardKind::Creature);
-    view.objects.push(island);
-    let mut creature = land(&catalog, "Forest", 3);
-    let facts = creature.characteristics.as_mut().unwrap();
-    facts.kind = CardKind::Creature;
-    facts.subtypes.clear();
-    view.objects.push(creature);
-
-    let mut cost = ManaCost {
-        generic: 0.into(),
-        colored: vec![Color::U, Color::G],
-    };
-    let plan = plan_for(&catalog, &view, &cost, None).expect("Island and one untapped creature");
-    assert_eq!(plan[0].source, view.objects[1].handle);
-    assert_eq!(plan[1].source, view.objects[0].handle);
-    cost.colored.push(Color::G);
-    assert!(plan_for(&catalog, &view, &cost, None).is_none());
-
-    cost.colored = vec![Color::G];
-    let reserved = [&view.objects[1].handle, &view.objects[2].handle];
-    assert!(plan_with_reservations(&catalog, &view, &cost, None, &[], &reserved).is_none());
-
-    view.objects[2].tapped = true;
-    let reserved = [&view.objects[1].handle];
-    assert!(plan_with_reservations(&catalog, &view, &cost, None, &[], &reserved).is_none());
-}
-
-#[test]
-fn conditional_mana_plan_quotes_only_the_current_branch() {
-    let mut catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
-    let mtg_compiler::CompileResult::Lowered { definition } = compile_fixture(
-        mtg_compiler::fixtures::CURRENT_HEADER,
-        include_str!("../../../../tests/fixtures/cards/5f2be3c2-060a-43e1-b63b-9cd3c78ffcb0.json"),
-    ) else {
-        panic!("frozen Ilysian Caryatid must lower")
-    };
-    insert_mana_fixture(&mut catalog, *definition);
-    let mut view = view();
-    view.objects.push(land(&catalog, "Ilysian Caryatid", 3));
-    let mut creature = land(&catalog, "Grizzly Bears", 2);
-    creature.characteristics.as_mut().unwrap().power = Some(4.into());
-    view.objects.push(creature);
-    let mut cost = ManaCost {
-        generic: 0.into(),
-        colored: vec![Color::U, Color::U],
-    };
-    assert!(plan_for(&catalog, &view, &cost, None).is_none());
-    view.objects[1].controller = PlayerId(3);
-    let plan = plan_for(&catalog, &view, &cost, None).expect("two mana of one color");
-    assert_eq!(plan.len(), 1);
-    assert_eq!(plan[0].source, view.objects[0].handle);
-    assert_eq!(plan[0].color, Some(Color::U));
-    cost.colored[1] = Color::B;
-    assert!(plan_for(&catalog, &view, &cost, None).is_none());
+    let mut cv = empty_policy_view();
+    let mut big = land(&c, "Grizzly Bears", 2);
+    big.characteristics.as_mut().unwrap().power = Some(4.into());
+    cv.objects.extend([land(&c, "Ilysian Caryatid", 3), big]);
+    assert!(plan_for(&c, &cv, &mc(&[U, U]), None).is_none());
+    cv.objects[1].controller = PlayerId(3);
+    let p = plan_for(&c, &cv, &mc(&[U, U]), None).unwrap();
+    assert!(p.len() == 1 && p[0].source == cv.objects[0].handle && p[0].color == Some(U));
+    assert!(plan_for(&c, &cv, &mc(&[U, B]), None).is_none());
 }

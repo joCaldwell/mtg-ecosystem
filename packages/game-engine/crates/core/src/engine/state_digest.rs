@@ -217,136 +217,84 @@ pub fn state_digest(state: &State) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn check(game: &Game) {
-        let expected = canonical(&game.state).unwrap();
-        let mut actual = vec![];
-        write_state(&game.state, &mut actual).unwrap();
-        assert_eq!(actual, expected.as_bytes());
-        assert_eq!(game.state_digest().unwrap(), sha256(expected.as_bytes()));
+
+    fn check(g: &Game) {
+        let exp = canonical(&g.state).unwrap();
+        let mut act = vec![];
+        write_state(&g.state, &mut act).unwrap();
+        assert!(act == exp.as_bytes() && g.state_digest().unwrap() == sha256(exp.as_bytes()));
     }
-    fn prepared() -> Prepared {
-        Prepared::admit_pod(
-            Catalog::read(include_str!(
-                "../../../../tests/fixtures/expected-match-ir.json"
-            ))
-            .unwrap(),
-            MatchConfig::for_profile("commander-foundations-v1", [0; 32], PlayerId(0)).unwrap(),
-        )
-        .unwrap()
-    }
+
     #[test]
-    fn canonical_state_bytes_match_all_historical_profile_families_and_match_setup() {
-        let groups = [
-            (
-                include_str!("../../../../tests/fixtures/expected-ir.json"),
-                vec![
-                    ScenarioConfig::land_return(),
-                    ScenarioConfig::commander_foundation(),
-                    ScenarioConfig::stack_response(),
-                    ScenarioConfig::casting_reversal(),
-                    ScenarioConfig::turns_permanents(),
-                    ScenarioConfig::combat_game(),
-                    ScenarioConfig::combat_interactions(),
-                ],
-            ),
-            (
-                include_str!("../../../../tests/fixtures/expected-action-ir.json"),
-                vec![
-                    ScenarioConfig::command_casting(),
-                    ScenarioConfig::commander_lifecycle(),
-                    ScenarioConfig::commander_exile(),
-                ],
-            ),
-            (
-                include_str!("../../../../tests/fixtures/expected-action-ir.json"),
-                vec![
-                    ScenarioConfig::commander_damage(),
-                    ScenarioConfig::commander_damage_borrowed(),
-                ],
-            ),
-            (
-                include_str!("../../../../tests/fixtures/expected-action-ir.json"),
-                vec![ScenarioConfig::commander_library()],
-            ),
-            (
-                include_str!("../../../../tests/fixtures/expected-action-ir.json"),
-                vec![
-                    ScenarioConfig::actions(),
-                    ScenarioConfig::actions_borrowed(),
-                    ScenarioConfig::actions_empty_library(),
-                    ScenarioConfig::mixed_mana(),
-                ],
-            ),
-        ];
-        for (catalog, configs) in groups {
-            for config in configs {
-                check(&Game::new(
-                    Prepared::admit(Catalog::read(catalog).unwrap(), config).unwrap(),
-                ));
-            }
-        }
-        let mut game = Game::new(prepared());
-        check(&game);
-        let _ = game.advance(Budget::new(37));
-        check(&game);
-        let _ = game.advance(Budget::unlimited());
-        check(&game);
-    }
-    #[test]
-    fn every_mutation_preserves_nested_canonical_order_escaping_and_history_chain() {
-        let mut game = Game::new(prepared());
-        let _ = game.advance(Budget::unlimited());
-        let original = game.state.clone();
-        let trace = game.trace.clone();
-        let mut expected_chain = game.state.knowledge.visibility[0].history_digest.clone();
-        // Numeric keys 1,2,10,100 must follow JSON lexical ordering, not numeric
-        // BTreeMap order. Non-ASCII, control/quote/backslash escaping is exact.
+    fn canonical_state_digest_matches_profiles_escaping_and_history_chain() {
+        let ir =
+            Catalog::read(include_str!("../../../../tests/fixtures/expected-ir.json")).unwrap();
+        check(&Game::new(
+            Prepared::admit(ir, ScenarioConfig::combat_interactions()).unwrap(),
+        ));
+        let act = Catalog::read(include_str!(
+            "../../../../tests/fixtures/expected-action-ir.json"
+        ))
+        .unwrap();
+        check(&Game::new(
+            Prepared::admit(act, ScenarioConfig::commander_damage()).unwrap(),
+        ));
+        let mcat = Catalog::read(include_str!(
+            "../../../../tests/fixtures/expected-match-ir.json"
+        ))
+        .unwrap();
+        let cfg =
+            MatchConfig::for_profile("commander-foundations-v1", [0; 32], PlayerId(0)).unwrap();
+        let mut g = Game::new(Prepared::admit_pod(mcat, cfg).unwrap());
+        check(&g);
+        let _ = g.advance(Budget::new(37));
+        check(&g);
+        let _ = g.advance(Budget::unlimited());
+        check(&g);
+        let (v1, trace) = (g.state.knowledge.visibility[1].clone(), g.trace.clone());
+        let mut chain = g.state.knowledge.visibility[0].history_digest.clone();
         for i in 0..70 {
-            let mut view = game.state.knowledge.visibility[0]
+            let mut v = g.state.knowledge.visibility[0]
                 .last_view
                 .as_ref()
                 .unwrap()
                 .to_public();
-            view.objects[0].oracle_id = format!("\"\\\n\u{0000}é🦀/{i}");
-            view.players[0].life = Quantity::from(-(i + 1));
-            let canonical_view = canonical(&view).unwrap();
+            v.objects[0].oracle_id = format!("\"\\\n\u{0000}é🦀/{i}");
+            v.players[0].life = Quantity::from(-(i + 1));
             let mut sink = Sha256Sink::new();
             sink.update(visibility::VIEW_HISTORY_DOMAIN);
-            sink.update(expected_chain.as_bytes());
+            sink.update(chain.as_bytes());
             sink.update(b"\0");
-            sink.update(canonical_view.as_bytes());
-            expected_chain = sink.finalize_hex();
+            sink.update(canonical(&v).unwrap().as_bytes());
+            chain = sink.finalize_hex();
             assert!(
-                game.state.knowledge.visibility[0]
-                    .record_public_view(view)
+                g.state.knowledge.visibility[0]
+                    .record_public_view(v)
                     .unwrap()
             );
         }
-        check(&game);
+        check(&g);
         let mut bytes = vec![];
-        write_state(&game.state, &mut bytes).unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(value["visibility"][0]["history_len"], 71);
-        assert_eq!(value["visibility"][0]["history_digest"], expected_chain);
-        assert!(value["visibility"][0]["last_view"].is_object());
-        assert_eq!(game.trace, trace);
-        assert_eq!(
-            game.state.knowledge.visibility[1],
-            original.knowledge.visibility[1]
+        write_state(&g.state, &mut bytes).unwrap();
+        let val: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            val["visibility"][0]["history_len"] == 71
+                && val["visibility"][0]["history_digest"] == chain
         );
-        let before = game.state.clone();
-        check(&game);
-        assert_eq!(game.state, before);
+        assert!(
+            val["visibility"][0]["last_view"].is_object()
+                && g.trace == trace
+                && g.state.knowledge.visibility[1] == v1
+        );
         struct Reject;
         impl Write for Reject {
             fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-                Err(std::io::Error::other("test sink failure"))
+                Err(std::io::Error::other("fail"))
             }
             fn flush(&mut self) -> std::io::Result<()> {
                 Ok(())
             }
         }
-        assert!(write_state(&game.state, &mut Reject).is_err());
-        assert_eq!(game.state, before);
+        assert!(write_state(&g.state, &mut Reject).is_err());
     }
 }

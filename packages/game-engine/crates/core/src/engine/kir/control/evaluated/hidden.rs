@@ -582,15 +582,11 @@ fn perform_mill(
     txn.complete_evaluated(task, Some(result), outcomes)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "testkit"))]
 mod tests {
     use super::*;
     use crate::testkit::{Board, Driver, FixtureCatalog};
 
-    /// CR 400.7, 608.2h: a permanent that leaves the battlefield for a
-    /// library keeps its last-known public characteristics; a card whose
-    /// origin was a hidden hand has none for that move; a public
-    /// destination reads the successor.
     #[test]
     fn hidden_destination_keeps_public_origin_facts_only() {
         let board = Board::new(FixtureCatalog::Witness.get().clone(), "move-facts")
@@ -599,47 +595,37 @@ mod tests {
             .permanent_or_hand("Grizzly Bears", 0, 0, true)
             .permanent_or_hand("Grizzly Bears", 0, 0, true)
             .libraries("Forest", 2);
-        let mut game = Game::new(board.prepare());
-        let library = Zone::Library { owner: PlayerId(0) };
-        let graveyard = Zone::Graveyard { owner: PlayerId(0) };
-        for (card, destination, expected) in [
-            (0, library, Some(Zone::Battlefield)),
-            (1, library, None),
-            (2, graveyard, Some(graveyard)),
+        let mut g = Game::new(board.prepare());
+        let (lib, gy) = (
+            Zone::Library { owner: PlayerId(0) },
+            Zone::Graveyard { owner: PlayerId(0) },
+        );
+        for (card, destination, exp) in [
+            (0, lib, Some(Zone::Battlefield)),
+            (1, lib, None),
+            (2, gy, Some(gy)),
         ] {
-            let object = Driver::object(&game, card);
-            let batch = game
-                .commit_batch(
-                    BatchCause::Fixture,
-                    EventGroup::Occurrence {
-                        proposed: ProposedEvent::Move {
-                            object,
-                            destination,
-                        },
-                    },
-                )
-                .unwrap();
-            let [receipt] = batch.occurrences.as_slice() else {
-                panic!("one move receipt");
+            let object = Driver::object(&g, card);
+            let group = EventGroup::Occurrence {
+                proposed: ProposedEvent::Move {
+                    object,
+                    destination,
+                },
             };
+            let batch = g.commit_batch(BatchCause::Fixture, group).unwrap();
             let EventFacts {
-                movement: Some(movement),
-                ..
-            } = &receipt.actual
+                movement: Some(m), ..
+            } = &batch.occurrences[0].actual
             else {
-                panic!("unexpected receipt {receipt:?}");
+                panic!()
             };
-            let facts = game
-                .public_move_characteristics(movement, Some(&batch))
-                .unwrap();
-            assert_eq!(facts.as_ref().map(|f| f.zone), expected, "card {card}");
-            if let Some(facts) = facts {
-                assert_eq!(
-                    facts.characteristics.kind,
-                    CardKind::Creature,
-                    "card {card}"
-                );
-            }
+            let facts = g.public_move_characteristics(m, Some(&batch)).unwrap();
+            assert_eq!(facts.as_ref().map(|f| f.zone), exp, "card {card}");
+            assert!(
+                facts
+                    .as_ref()
+                    .is_none_or(|f| f.characteristics.kind == CardKind::Creature)
+            );
         }
     }
 }

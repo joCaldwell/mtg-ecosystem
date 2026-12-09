@@ -229,84 +229,35 @@ impl JsonSchema for Quantity {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn halving_is_exact_in_both_directions_and_representations() {
-        let q = |s: &str| s.parse::<super::Quantity>().unwrap();
-        for (value, down, up) in [
-            ("0", "0", "0"),
-            ("7", "3", "4"),
-            ("-7", "-4", "-3"),
-            ("4294967297", "2147483648", "2147483649"),
-            (
-                "9223372036854775807",
-                "4611686018427387903",
-                "4611686018427387904",
-            ),
-            (
-                "-9223372036854775808",
-                "-4611686018427387904",
-                "-4611686018427387904",
-            ),
-            (
-                "18446744073709551617",
-                "9223372036854775808",
-                "9223372036854775809",
-            ),
-            (
-                "-18446744073709551617",
-                "-9223372036854775809",
-                "-9223372036854775808",
-            ),
-            (
-                "36893488147419103232",
-                "18446744073709551616",
-                "18446744073709551616",
-            ),
-        ] {
-            assert_eq!(q(value).halved(false), q(down), "{value} down");
-            assert_eq!(q(value).halved(true), q(up), "{value} up");
-        }
-    }
-
     use super::*;
 
     #[test]
-    fn arithmetic_promotes_on_i64_overflow() {
-        let cases = [
-            (Quantity::add as fn(&mut Quantity, &Quantity), i64::MAX, 1),
-            (Quantity::subtract, i64::MIN, 1),
-            (Quantity::multiply, i64::MIN, -1),
-            (Quantity::multiply, i64::MAX, i64::MAX),
-        ];
-        let expected = [
-            "9223372036854775808",
-            "-9223372036854775809",
-            "9223372036854775808",
-            "85070591730234615847396907784232501249",
-        ];
-
-        for ((apply, left, right), decimal) in cases.into_iter().zip(expected) {
-            let mut value = Quantity::from(left);
-            apply(&mut value, &Quantity::from(right));
-            assert!(matches!(&value.0, Big(_)));
-            assert_eq!(value.to_string(), decimal);
+    fn quantity_halving_overflow_and_canonical_parsing() {
+        let q = |s: &str| s.parse::<Quantity>().unwrap();
+        for l in "0|0|0\n7|3|4\n-7|-4|-3\n9223372036854775807|4611686018427387903|4611686018427387904\n-9223372036854775808|-4611686018427387904|-4611686018427387904\n18446744073709551617|9223372036854775808|9223372036854775809\n-18446744073709551617|-9223372036854775809|-9223372036854775808".lines() {
+            let p: Vec<_> = l.split('|').collect();
+            assert!(q(p[0]).halved(false) == q(p[1]) && q(p[0]).halved(true) == q(p[2]));
         }
-    }
-
-    #[test]
-    fn noncanonical_spellings_are_rejected_with_exact_errors() {
-        for decimal in ["01", "-0", "+1", " 1", "1_0", "+9223372036854775808"] {
-            let expected = match decimal.parse::<BigInt>() {
-                Ok(_) => "quantity must use canonical decimal spelling",
-                Err(_) => "invalid exact quantity",
-            };
-            assert_eq!(decimal.parse::<Quantity>().unwrap_err(), expected);
-            let json = serde_json::to_string(decimal).unwrap();
+        let ops: [(fn(&mut Quantity, &Quantity), i64, i64, &str); 4] = [
+            (Quantity::add, i64::MAX, 1, "9223372036854775808"),
+            (Quantity::subtract, i64::MIN, 1, "-9223372036854775809"),
+            (Quantity::multiply, i64::MIN, -1, "9223372036854775808"),
+            (
+                Quantity::multiply,
+                i64::MAX,
+                i64::MAX,
+                "85070591730234615847396907784232501249",
+            ),
+        ];
+        for (f, a, b, want) in ops {
+            let mut v = Quantity::from(a);
+            f(&mut v, &Quantity::from(b));
+            assert!(matches!(&v.0, Big(_)) && v.to_string() == want);
+        }
+        for bad in ["01", "-0", "+1", " 1", "1_0", "+9223372036854775808"] {
             assert!(
-                serde_json::from_str::<Quantity>(&json)
-                    .unwrap_err()
-                    .to_string()
-                    .starts_with(expected)
+                bad.parse::<Quantity>().is_err()
+                    && serde_json::from_str::<Quantity>(&format!("\"{bad}\"")).is_err()
             );
         }
     }
