@@ -254,10 +254,36 @@ export function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<s
     name: object.token?.name ?? face?.name ?? active ?? 'Unidentified card',
     image,
     manaCost: face?.mana_cost ?? null,
-    typeLine: face?.type_line ?? typeLine,
-    text: face?.oracle_text ?? null,
+    typeLine: face?.type_line ? exceptedTypeLine(face.type_line, object.copy_exceptions) : typeLine,
+    text: face?.oracle_text != null ? exceptedText(face.oracle_text, object.copy_exceptions) : null,
     stats,
   };
+}
+
+type CopyExceptions = VisibleObject['copy_exceptions'];
+const SUPERTYPES = new Set(['Legendary', 'Basic', 'Snow', 'World', 'Ongoing']);
+const spelled = (word: string) => word[0]!.toUpperCase() + word.slice(1).replaceAll('_', ' ');
+
+/** CR 707.9b: the copied card's type line as its copy exceptions change it:
+ * supertypes removed, card types added before the others. */
+function exceptedTypeLine(line: string, exceptions: CopyExceptions): string {
+  const [types = '', ...subtypes] = line.split(' — ');
+  let words = types.split(' ');
+  for (const e of exceptions ?? []) {
+    if (e.exception !== 'types') continue;
+    const removed = new Set((e.remove_supertypes ?? []).map(spelled));
+    words = words.filter((w) => !removed.has(w));
+    const added = (e.add ?? []).map(spelled).filter((w) => !words.includes(w));
+    const at = words.findIndex((w) => !SUPERTYPES.has(w));
+    words.splice(at < 0 ? words.length : at, 0, ...added);
+  }
+  return [words.join(' '), ...subtypes].join(' — ');
+}
+
+/** CR 707.9a: the copied card's text and the keywords its exceptions add. */
+function exceptedText(text: string, exceptions: CopyExceptions): string {
+  const added = (exceptions ?? []).flatMap((e) => e.exception === 'keywords' ? e.keywords.map(spelled) : []);
+  return added.length ? [text, ...added].filter(Boolean).join('\n') : text;
 }
 
 /** A printed card a decision source names by `oracle_id` alone. */
