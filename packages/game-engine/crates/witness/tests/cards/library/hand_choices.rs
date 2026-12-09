@@ -7,6 +7,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_core::HistoryFact;
+use mtg_witness::{check, exec};
 
 /// "Target player reveals their hand. You choose a nonland card from it.
 /// That player discards that card." (a sorcery, {B}{B})
@@ -20,20 +21,6 @@ const CASTIGATE: &str = record!("28a972a6-cf67-4ee3-aa91-f7b2549f6c48");
 
 const HAND: Zone = Zone::Hand { owner: PlayerId(1) };
 const GRAVEYARD: Zone = Zone::Graveyard { owner: PlayerId(1) };
-
-fn four(cards: &[&str]) -> Board {
-    board(cards)
-}
-
-fn target_player(g: &mut Game, player: u8) {
-    let d = Driver::request(g, 1);
-    let answer = d
-        .pick_one(&Candidate::Player {
-            player: PlayerId(player),
-        })
-        .unwrap();
-    g.reply(&d, answer);
-}
 
 /// The cards of seat 1's hand whose identity `seat` sees now.
 fn shown(g: &Game, seat: u8) -> usize {
@@ -54,16 +41,10 @@ fn hand_inspections_and_effect_discard_hide_physical_card_order() {
             ["Sol Ring", "Forest", "Grizzly Bears"],
         ]
         .map(|hand| {
-            let mut fixture = four(&[record, GRIMOIRE]).hand(0, spell);
-            fixture = fixture.battlefield_n(0, "Swamp", cost);
-            for name in hand {
-                fixture = fixture.card(name, 1, 1, HAND);
-            }
-            fixture = fixture.battlefield(0, "Geth's Grimoire");
-            let mut game = Game::new(fixture.empty_libraries().prepare());
-            Driver::cast(&mut game, CardId(0));
-            target_player(&mut game, 1);
-            Driver::pay(&mut game, &(1..=cost as u32).collect::<Vec<_>>());
+            let [a, b, c] = hand;
+            let mut game = setup(&[record, GRIMOIRE], &format!("profile=r4-library-witness; empty; 0H {spell}; 0B Swamp*{cost}; 1H {a}; 1H {b}; 1H {c}; 0B Geth's Grimoire"));
+            let pay = if cost == 2 { "1,2" } else { "1,2,3,4,5" };
+            exec(&mut game, &format!("cast 0; t p1; pay {pay}"));
             game
         });
         let a = left.next_choice();
@@ -106,7 +87,7 @@ fn hand_inspections_and_effect_discard_hide_physical_card_order() {
             for game in [&mut left, &mut right] {
                 Driver::answer(game, 1, Answer::Order { order: vec![1, 0] });
                 assert_eq!(Driver::request(game, 1).reason, Reason::Priority);
-                assert_eq!(game.state.rules.stack.len(), 2);
+                check(&game, "stack=2");
                 assert_recoverable((&*game).into());
             }
             compare(&left, &right);
@@ -118,16 +99,11 @@ fn hand_inspections_and_effect_discard_hide_physical_card_order() {
 /// only its nonland cards, and that player discards the chosen one.
 #[test]
 fn distress_discards_the_chosen_nonland_card() {
-    let mut g = four(&[DISTRESS])
-        .hand(0, "Distress")
-        .battlefield_n(0, "Swamp", 2)
-        .card("Forest", 1, 1, HAND)
-        .card("Grizzly Bears", 1, 1, HAND)
-        .empty_libraries()
-        .game(TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(0));
-    target_player(&mut g, 1);
-    Driver::pay(&mut g, &[1, 2]);
+    let mut g = setup(
+        &[DISTRESS],
+        "profile=r4-library-witness; empty; 0H Distress; 0B Swamp*2; 1H Forest; 1H Grizzly Bears",
+    );
+    exec(&mut g, "cast 0; t p1; pay 1,2");
     let (forest, bears) = (g.obj(3), g.obj(4));
     let d = g.next_choice();
     assert_eq!(
@@ -170,7 +146,7 @@ fn distress_discards_the_chosen_nonland_card() {
     assert_recoverable_pending(&g);
     g.actual_journal = Some(Box::default());
     answer(&mut g, 0, Reason::ResolveObjectChoice, &[bears]);
-    g.settle_and_recover();
+    exec(&mut g, "settle");
     // CR 701.9a: an ordinary discard, not a cycle.
     let journal = g.actual_journal.take().unwrap();
     assert_eq!(
@@ -200,42 +176,15 @@ fn distress_discards_the_chosen_nonland_card() {
 /// CR 406.1: Castigate exiles the chosen card instead.
 #[test]
 fn castigate_exiles_the_chosen_card() {
-    let mut g = four(&[CASTIGATE])
-        .hand(0, "Castigate")
-        .battlefield(0, "Plains")
-        .battlefield(0, "Swamp")
-        .card("Forest", 1, 1, HAND)
-        .card("Grizzly Bears", 1, 1, HAND)
-        .empty_libraries()
-        .game(TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(0));
-    target_player(&mut g, 1);
-    Driver::pay(&mut g, &[1, 2]);
+    let mut g = setup(
+        &[CASTIGATE],
+        "profile=r4-library-witness; empty; 0H Castigate; 0B Plains; 0B Swamp; 1H Forest; 1H Grizzly Bears",
+    );
+    exec(&mut g, "cast 0; t p1; pay 1,2");
     let bears = g.obj(4);
     answer(&mut g, 0, Reason::ResolveObjectChoice, &[bears]);
-    g.settle_and_recover();
-    assert_eq!(g.card_zone(4), Some(Zone::Exile));
-    assert_eq!(g.card_zone(3), Some(HAND));
-}
-
-/// Extortion's board: seat 0 holds Extortion and five Swamps; seat 1 holds
-/// three lands.
-fn extortion() -> Game {
-    extortion_over(&["Forest", "Island", "Plains"])
-}
-
-/// Extortion cast at seat 1, whose hand holds `hand`.
-fn extortion_over(hand: &[&str]) -> Game {
-    let mut board = four(&[EXTORTION]).hand(0, "Extortion");
-    board = board.battlefield_n(0, "Swamp", 5);
-    for card in hand {
-        board = board.card(card, 1, 1, HAND);
-    }
-    let mut g = board.empty_libraries().game(TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(0));
-    target_player(&mut g, 1);
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
-    g
+    exec(&mut g, "settle");
+    check(&g, "zone 4=E; zone 3=H1");
 }
 
 /// CR 402.3, 701.20e, 608.2d: Extortion's look is the caster's alone; it
@@ -243,7 +192,11 @@ fn extortion_over(hand: &[&str]) -> Game {
 /// both.
 #[test]
 fn extortion_discards_up_to_two_privately_chosen_cards() {
-    let mut g = extortion();
+    let mut g = setup(
+        &[EXTORTION],
+        "profile=r4-library-witness; empty; 0H Extortion; 0B Swamp*5; 1H Forest; 1H Island; 1H Plains",
+    );
+    exec(&mut g, "cast 0; t p1; pay 1,2,3,4,5");
     let d = g.next_choice();
     assert_eq!(
         (d.player, &d.reason),
@@ -262,8 +215,6 @@ fn extortion_discards_up_to_two_privately_chosen_cards() {
         assert_eq!(shown(&g, seat), 0, "seat {seat} saw the hand");
     }
     pick(&mut g, &d, &hand[..2]);
-    g.settle_and_recover();
-    let zones: Vec<_> = (6..9).map(|card| g.card_zone(card)).collect();
-    assert_eq!(zones.iter().filter(|z| **z == Some(GRAVEYARD)).count(), 2);
-    assert_eq!(zones.iter().filter(|z| **z == Some(HAND)).count(), 1);
+    exec(&mut g, "settle");
+    check(&g, "zone 6=G1; zone 7=G1; zone 8=H1");
 }

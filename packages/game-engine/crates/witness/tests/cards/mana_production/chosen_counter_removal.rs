@@ -16,13 +16,11 @@ fn dream() -> CounterKind {
 }
 
 fn rasputin_entry() -> Game {
-    let board = Board::from_catalog(mtg_witness::catalog(&[RASPUTIN]), "mana-production")
-        .hand(0, "Rasputin, the Oneiromancer")
-        .battlefield(0, "Plains")
-        .battlefield(0, "Island")
-        .battlefield(0, "Mountain");
-    let mut game = with_libraries(board).game(TraceMode::Detailed);
-    game.play_spell(0).pay(&[1, 2, 3]).to_priority();
+    let mut game = setup(
+        &[RASPUTIN],
+        "any; profile=mana-production; 0H Rasputin, the Oneiromancer; 0B Plains; 0B Island; 0B Mountain; 0L Plains*12; 1L Island*12; 2L Swamp*12; 3L Mountain*12",
+    );
+    exec(&mut game, "play 0 pay=1,2,3 prio");
     pass_round(&mut game);
     assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
     assert!(matches!(
@@ -145,56 +143,21 @@ fn storage() -> CounterKind {
     }
 }
 
-fn with_libraries(mut board: Board) -> Board {
-    for (seat, name) in ["Plains", "Island", "Swamp", "Mountain"]
-        .into_iter()
-        .enumerate()
-    {
-        for _ in 0..12 {
-            board = board.library_card(name, seat as u8);
-        }
-    }
-    board
-}
-
 fn fountain(count: i64, aura: bool, floating_white: bool) -> Game {
-    let mut board = Board::from_catalog(
-        mtg_witness::catalog(&[FOUNTAIN, WHITE_KNIGHT, WILD_GROWTH]),
-        "mana-production",
-    )
-    .hand(0, "Fountain of Cho")
-    .hand(0, "White Knight")
-    .hand(0, "Wild Growth")
-    .battlefield(0, "Forest");
-    if floating_white {
-        board = board.battlefield(0, "Plains");
-    }
-    let mut game = with_libraries(board).game(TraceMode::Detailed);
-    let land = game.obj(0);
-    Driver::action(&mut game, Action::PlayLand { object: land });
-    assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
-    let land = game.obj(0);
-    assert!(game.current(land).unwrap().tapped);
-    assert_eq!(
-        game.current(land).unwrap().counter_count(&storage()),
-        0.into()
+    let extra = if floating_white { "; 0B Plains" } else { "" };
+    let mut game = setup(
+        &[FOUNTAIN, WHITE_KNIGHT, WILD_GROWTH],
+        &format!(
+            "any; profile=mana-production; 0H Fountain of Cho; 0H White Knight; 0H Wild Growth; 0B Forest{extra}; 0L Plains*12; 1L Island*12; 2L Swamp*12; 3L Mountain*12"
+        ),
     );
+    exec(&mut game, "land 0; req");
+    check(&game, "tap 0=y; ctr 0:storage=0");
     let turn = game.turn().number;
     advance_round(&mut game, turn);
     for n in 1..=count {
-        Driver::action(
-            &mut game,
-            Action::ActivateAbility {
-                object: land,
-                ability: ActivatedAbilityIdentity::Printed { index: 0 },
-            },
-        );
-        pass_round(&mut game);
-        assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
-        assert_eq!(
-            game.current(land).unwrap().counter_count(&storage()),
-            n.into()
-        );
+        exec(&mut game, "use 0");
+        check(&game, &format!("ctr 0:storage={n}"));
         let turn = game.turn().number;
         advance_round(&mut game, turn);
     }
@@ -203,7 +166,7 @@ fn fountain(count: i64, aura: bool, floating_white: bool) -> Game {
     }
     assert_eq!(mana(&game, Color::W), 0.into());
     assert_eq!(mana(&game, Color::G), 0.into());
-    assert!(!game.current(land).unwrap().tapped);
+    check(&game, "tap 0=n");
     if floating_white {
         activate_mana(&mut game, Q, 4);
         assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
@@ -364,7 +327,7 @@ fn fountain_policy_uses_the_enclosing_payable_deficit() {
     ] {
         let mut game = fountain(balance, false, white);
         if paying {
-            Driver::cast(&mut game, CardId(1));
+            exec(&mut game, "cast 1");
             assert!(matches!(
                 Driver::request(&mut game, Q).shape,
                 Shape::Pay { .. }
@@ -393,7 +356,7 @@ fn fountain_white_knight_payment_restores_and_reverses() {
     let land = game.obj(0);
     let turn = game.turn().number;
     let old_history = game.state.rules.history.clone();
-    Driver::cast(&mut game, CardId(1));
+    exec(&mut game, "cast 1");
     let payment = Driver::request(&mut game, Q);
     assert!(matches!(payment.shape, Shape::Pay { .. }));
     assert!(
@@ -421,7 +384,7 @@ fn fountain_white_knight_payment_restores_and_reverses() {
     );
     assert_eq!(receipt["cost_events"].as_array().unwrap().len(), 1);
     assert_eq!(receipt["credits"], json!([]));
-    Driver::pay(&mut zero, &[]);
+    exec(&mut zero, "pay -");
     assert_eq!(Driver::request(&mut zero, Q).reason, Reason::Priority);
     assert_eq!(zero.state.rules.history, old_history);
     assert!(!zero.current(land).unwrap().tapped);
@@ -454,14 +417,14 @@ fn fountain_white_knight_payment_restores_and_reverses() {
                     json!("3");
             });
         }
-        Driver::pay(branch, &[]);
+        exec(branch, "pay -");
         assert_eq!(Driver::request(branch, Q).reason, Reason::Priority);
         assert_eq!(
             (branch.turn().number, branch.active_player()),
             (turn, Some(P0))
         );
     }
-    assert_eq!(game.state.rules.stack.len(), 1);
+    check(&game, "stack=1");
     pass_round(&mut game);
     assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
     assert_eq!(game.current(game.obj(1)).unwrap().zone, Zone::Battlefield);

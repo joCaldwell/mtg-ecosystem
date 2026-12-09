@@ -1,8 +1,7 @@
 //! CR 106.4, 605.1, 608.2h: fixed and counted production while resolving.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
-
-use mtg_witness::record;
+use mtg_witness::{check, exec, record, setup};
 
 mod chosen_counter_removal;
 
@@ -18,7 +17,7 @@ const Q: u64 = u64::MAX;
 
 fn pass_round(game: &mut Game) {
     for _ in game.live_players() {
-        Driver::pass(game);
+        exec(game, "pass");
     }
 }
 
@@ -54,44 +53,39 @@ fn mana(game: &Game, color: Color) -> Quantity {
 
 #[test]
 fn spells_credit_the_printed_fixed_bundle() {
-    for (raw, name, land, lands, expected) in [
-        (DARK_RITUAL, "Dark Ritual", "Swamp", 1, &[(Color::B, 3)][..]),
+    for (card, board, cast, first_color, expected) in [
+        (
+            DARK_RITUAL,
+            "0H Dark Ritual; 0B Swamp",
+            "play 0 pay=1 prio",
+            Color::B,
+            "mana 0=B:3",
+        ),
         (
             SEETHING_SONG,
-            "Seething Song",
-            "Mountain",
-            3,
-            &[(Color::R, 5)],
+            "0H Seething Song; 0B Mountain*3",
+            "play 0 pay=1,2,3 prio",
+            Color::R,
+            "mana 0=R:5",
         ),
         (
             CHANNEL_THE_SUNS,
-            "Channel the Suns",
-            "Forest",
-            4,
-            &[
-                (Color::W, 1),
-                (Color::U, 1),
-                (Color::B, 1),
-                (Color::R, 1),
-                (Color::G, 1),
-            ],
+            "0H Channel the Suns; 0B Forest*4",
+            "play 0 pay=1,2,3,4 prio",
+            Color::W,
+            "mana 0=W:1,U:1,B:1,R:1,G:1",
         ),
     ] {
-        let mut prepared =
-            Board::from_catalog(mtg_witness::catalog(&[raw]), "mana-production").hand(0, name);
-        prepared = prepared.battlefield_n(0, land, lands as usize);
-        let mut game = Game::new(prepared.libraries("Forest", 4).prepare());
-        game.play_spell(0)
-            .pay(&(1..=lands).collect::<Vec<_>>())
-            .to_priority();
-        assert_eq!(game.state.rules.stack.len(), 1);
-        for &(color, _) in expected {
-            assert_eq!(mana(&game, color), Quantity::zero());
-        }
+        let mut game = setup(
+            &[card],
+            &format!("any; profile=mana-production; unstarted; {board}; libs Forest*4"),
+        );
+        exec(&mut game, cast);
+        check(&game, "stack=1; mana 0=-");
         pass_round(&mut game);
         // The complete bundle settles in one rule step even at quantum one.
         for _ in 0..32 {
-            if mana(&game, expected[0].0) > Quantity::zero() {
+            if mana(&game, first_color) > Quantity::zero() {
                 break;
             }
             assert!(matches!(
@@ -99,9 +93,7 @@ fn spells_credit_the_printed_fixed_bundle() {
                 Advance::Suspended { .. }
             ));
         }
-        for &(color, amount) in expected {
-            assert_eq!(mana(&game, color), Quantity::from(amount));
-        }
+        check(&game, expected);
         assert_recoverable((&game).into());
         assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
         assert!(game.state.rules.stack.is_empty());
@@ -111,21 +103,14 @@ fn spells_credit_the_printed_fixed_bundle() {
 #[test]
 fn battle_hymn_reads_the_creature_count_on_resolution() {
     for destroy in [false, true] {
-        let mut game = Game::new(
-            Board::from_catalog(mtg_witness::catalog(&[BATTLE_HYMN]), "mana-production")
-                .hand(0, "Battle Hymn")
-                .battlefield(0, "Mountain")
-                .battlefield(0, "Forest")
-                .battlefield(0, "Llanowar Elves")
-                .hand(1, "Lightning Bolt")
-                .battlefield(1, "Mountain")
-                .libraries("Forest", 4)
-                .prepare(),
+        let mut game = setup(
+            &[BATTLE_HYMN],
+            "any; profile=mana-production; unstarted; 0H Battle Hymn; 0B Mountain; 0B Forest; 0B Llanowar Elves; 1H Lightning Bolt; 1B Mountain; libs Forest*4",
         );
         let creature = game.obj(3);
-        game.play_spell(0).pay(&[1, 2]).to_priority();
+        exec(&mut game, "play 0 pay=1,2 prio");
         if destroy {
-            Driver::pass(&mut game);
+            exec(&mut game, "pass");
             game.play_spell(4)
                 .target_obj(creature)
                 .pay(&[5])
@@ -133,7 +118,7 @@ fn battle_hymn_reads_the_creature_count_on_resolution() {
             pass_round(&mut game);
             assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
             assert!(game.zone(creature).is_none());
-            assert_eq!(game.state.rules.stack.len(), 1);
+            check(&game, "stack=1");
         }
         pass_round(&mut game);
         assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
@@ -186,25 +171,16 @@ fn mana_flare_restores_the_frozen_choice_and_reverses_abandoned_payment() {
     const BURST_OF_ENERGY: &str = record!("b795ecfd-31ac-4a2a-9679-97b088932d93");
     for q in [1, Q] {
         for (color, keep) in [(Color::U, true), (Color::G, false)] {
-            let mut game = Board::from_catalog(
-                mtg_witness::catalog(&[
+            let mut game = setup(
+                &[
                     MANA_FLARE,
                     MANA_REFLECTION,
                     SIMIC_GROWTH_CHAMBER,
                     MANABARBS,
                     BURST_OF_ENERGY,
-                ]),
-                "mana-production",
-            )
-            .battlefield(0, "Simic Growth Chamber")
-            .battlefield(1, "Mana Flare")
-            .battlefield(0, "Mana Reflection")
-            .battlefield(1, "Manabarbs")
-            .battlefield(0, "Sol Ring")
-            .hand(0, "Grizzly Bears")
-            .hand(0, "Burst of Energy")
-            .libraries("Forest", 4)
-            .game(TraceMode::Detailed);
+                ],
+                "any; profile=mana-production; unstarted; 0B Simic Growth Chamber; 1B Mana Flare; 0B Mana Reflection; 1B Manabarbs; 0B Sol Ring; 0H Grizzly Bears; 0H Burst of Energy; libs Forest*4",
+            );
             let chamber = game.obj(0);
             let flare = game.obj(1);
             activate_mana(&mut game, q, 4);
@@ -292,7 +268,7 @@ fn mana_flare_restores_the_frozen_choice_and_reverses_abandoned_payment() {
                 }]
             );
 
-            Driver::pay(&mut game, &[]);
+            exec(&mut game, "pay -");
             assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
             assert_eq!(game.current(chamber).unwrap().tapped, keep);
             assert_eq!(game.state.rules.stack.len(), if keep { 2 } else { 0 });
@@ -310,26 +286,20 @@ fn mana_flare_restores_the_frozen_choice_and_reverses_abandoned_payment() {
 #[test]
 fn mana_events_multiply_a_bundle_with_both_replacements() {
     for q in [1, Q] {
-        let mut game = Board::from_catalog(
-            mtg_witness::catalog(&[
+        let mut game = setup(
+            &[
                 MANA_REFLECTION,
                 NYXBLOOM_ANCIENT,
                 SIMIC_GROWTH_CHAMBER,
                 MANABARBS,
-            ]),
-            "mana-production",
-        )
-        .battlefield(0, "Simic Growth Chamber")
-        .battlefield(0, "Mana Reflection")
-        .battlefield(0, "Nyxbloom Ancient")
-        .battlefield(1, "Manabarbs")
-        .libraries("Forest", 4)
-        .game(TraceMode::Detailed);
+            ],
+            "any; profile=mana-production; unstarted; 0B Simic Growth Chamber; 0B Mana Reflection; 0B Nyxbloom Ancient; 1B Manabarbs; libs Forest*4",
+        );
         activate_mana(&mut game, q, 0);
         assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
         assert_eq!(mana(&game, Color::G), 6.into());
         assert_eq!(mana(&game, Color::U), 6.into());
-        assert_eq!(game.state.rules.stack.len(), 1);
+        check(&game, "stack=1");
         assert_eq!(production_rows(&game).len(), 1);
         let row = game
             .trace()
@@ -430,14 +400,14 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
 
             activate_mana(&mut game, q, 5);
             assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
-            Driver::cast(&mut game, CardId(4));
+            exec(&mut game, "cast 4");
             activate_mana(&mut game, q, 3);
             activate_mana(&mut game, q, 1);
             assert_eq!(Driver::request(&mut game, q).player, P0);
             assert_eq!(mana(&game, Color::G), 3.into());
             assert_eq!(game.state.rules.pending_triggers.len(), 1);
             let manabarbs = game.state.rules.pending_triggers[0].id;
-            Driver::pay(&mut game, &[]);
+            exec(&mut game, "pay -");
             assert_eq!(Driver::request(&mut game, q).player, P0);
             assert_eq!(mana(&game, Color::G), 0.into());
             assert_eq!(mana(&game, Color::U), 2.into());
@@ -445,7 +415,7 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
             assert_recoverable((&game).into());
 
             // The spell still needs green.
-            Driver::pay(&mut game, &[]);
+            exec(&mut game, "pay -");
             assert_eq!(Driver::request(&mut game, q).reason, Reason::Priority);
             assert_eq!(mana(&game, Color::G), 0.into());
             assert_eq!(mana(&game, Color::U), (2 * i64::from(kept)).into());
@@ -513,14 +483,9 @@ fn mana_events_reverse_bundled_children_through_nested_payment() {
 fn kinnan_adds_a_type_only_nonland_permanents_produced() {
     const KINNAN: &str = record!("8d11aa49-d4cd-48b1-aa0f-8548fa733416");
     for q in [1, Q] {
-        let mut game = Game::new(
-            Board::from_catalog(mtg_witness::catalog(&[KINNAN]), "mana-production")
-                .battlefield(0, "Kinnan, Bonder Prodigy")
-                .battlefield(0, "Sol Ring")
-                .battlefield(0, "Llanowar Elves")
-                .battlefield(0, "Forest")
-                .libraries("Forest", 4)
-                .prepare(),
+        let mut game = setup(
+            &[KINNAN],
+            "any; profile=mana-production; unstarted; 0B Kinnan, Bonder Prodigy; 0B Sol Ring; 0B Llanowar Elves; 0B Forest; libs Forest*4",
         );
         for (card, color, total) in [(1, Color::C, 3), (2, Color::G, 2), (3, Color::G, 3)] {
             activate_mana(&mut game, q, card);

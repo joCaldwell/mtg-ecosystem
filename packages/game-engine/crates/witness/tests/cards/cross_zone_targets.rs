@@ -5,8 +5,7 @@
 //! continues on the permanent it becomes (CR 400.7a).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
-
-use mtg_witness::record;
+use mtg_witness::{check, exec, record, setup};
 
 const VENSER: &str = record!("0f41cefc-d6ff-4db7-ba35-502b7e081de1");
 const UNSUBSTANTIATE: &str = record!("c387f46f-ad91-4964-8dc6-acefe537fe3c");
@@ -14,7 +13,6 @@ const REPRIEVE: &str = record!("f0449cbd-855c-4c20-a1f5-f76a395d8d39");
 const VERDICT: &str = record!("0230de18-8d15-4cfa-9d42-7ccddd9f9570");
 const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
-const ISAMARU: &str = record!("cfb756dd-6fe1-430a-8f04-8b10cac62a86");
 const CAVERN: &str = record!("3763de30-28e1-4689-a71c-07d2fea3a466");
 const COUNTERSPELL: &str = record!("cc187110-1148-4090-bbb8-e205694a39f5");
 /// "Target spell or permanent becomes red."
@@ -24,15 +22,12 @@ const CHAOSLACE: &str = record!("08842aa3-f923-46e9-a106-f542331e9cc1");
 const ERSATZ_GNOMES: &str = record!("ea016b84-7f77-42e7-bd14-2e62a1e35f3b");
 /// "Protection from red"
 const CRIMSON_ACOLYTE: &str = record!("969626f0-19d9-47ae-8766-4d59269e389c");
-/// "Return target creature to its owner's hand."
-const UNSUMMON: &str = record!("837182db-1bf3-4a2c-bd01-1af9d9873561");
 /// "{T}: Target instant or sorcery spell becomes the color of your choice."
 const VODALIAN_MYSTIC: &str = record!("c7feecf0-5229-4c12-806a-16c9ab38e147");
 /// "Protection from blue"
 const GOBLIN_PILEDRIVER: &str = record!("4d74d12b-1ffb-482f-8bac-635a8d4d32e9");
 /// "Counter target blue spell."
 const GAINSAY: &str = record!("5115eb6b-efae-4561-912a-f7909cc75775");
-const BOLT: &str = record!("4457ed35-7c10-48c8-9776-456485fdf070");
 /// "{1}{U}: Target spell or permanent becomes the color of your choice until
 /// end of turn."
 const BLIND_SEER: &str = record!("f905b72d-734a-44e8-b118-c8de889994a9");
@@ -40,17 +35,6 @@ const BLIND_SEER: &str = record!("f905b72d-734a-44e8-b118-c8de889994a9");
 const EIGHT_AND_A_HALF_TAILS: &str = record!("01c8d29f-4924-4d55-80bc-0c0c06bcb733");
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
-
-fn board(records: &[&str]) -> Board {
-    Board::from_catalog(mtg_witness::catalog(records), "cross-zone-targets")
-}
-
-fn lands(mut board: Board, seat: u8, names: &[&str]) -> Board {
-    for name in names {
-        board = board.battlefield(seat, name);
-    }
-    board
-}
 
 fn zone(game: &Game, card: u32) -> Option<Zone> {
     game.object_id(CardId(card))
@@ -86,7 +70,7 @@ fn priority(game: &mut Game, seat: PlayerId) -> Decision<Rules> {
         if request.player == seat {
             return request;
         }
-        Driver::pass(game);
+        exec(game, "pass");
     }
     panic!("seat {seat:?} did not receive priority");
 }
@@ -105,7 +89,7 @@ fn resolve_top(game: &mut Game, quantum: u64) -> Decision<Rules> {
         {
             return request;
         }
-        Driver::pass(game);
+        exec(game, "pass");
     }
     panic!("stack item {resolving:?} did not resolve");
 }
@@ -127,19 +111,14 @@ fn check_stack_label(game: &Game, request: &Decision<Rules>, stack: StackId, lab
 
 #[test]
 fn venser_targets_its_own_source_a_noncreature_and_an_uncounterable_spell() {
-    let setup = board(&[VENSER, VERDICT])
-        .hand(1, "Venser, Shaper Savant")
-        .hand(0, "Supreme Verdict")
-        .card("Sol Ring", 0, 1, Zone::Battlefield);
-    let setup = lands(setup, 0, &["Plains", "Plains", "Island", "Island"]);
-    let setup = lands(setup, 1, &["Island"; 4]);
-    let mut g = setup.libraries("Forest", 6).game(TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[3, 4, 5, 6]);
+    let mut g = setup(
+        &[VENSER, VERDICT],
+        "any; profile=cross-zone-targets; unstarted; 1H Venser, Shaper Savant; 0H Supreme Verdict; 0>1B Sol Ring; 0B Plains*2; 0B Island*2; 1B Island*4; libs Forest*6",
+    );
+    exec(&mut g, "cast 1; pay 3,4,5,6");
     let verdict = top(&g);
     priority(&mut g, P1);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[7, 8, 9, 10]);
+    exec(&mut g, "cast 0; pay 7,8,9,10");
 
     let request = resolve_top(&mut g, 1);
     assert!(matches!(request.reason, Reason::Targets { .. }));
@@ -173,15 +152,11 @@ fn venser_targets_its_own_source_a_noncreature_and_an_uncounterable_spell() {
 #[test]
 fn reprieve_draws_only_after_a_legal_target_resolves() {
     for counter_first in [false, true] {
-        let setup = board(&[REPRIEVE, THINK_TWICE, COUNTERSPELL])
-            .hand(0, "Think Twice")
-            .hand(1, "Reprieve")
-            .hand(0, "Counterspell");
-        let setup = lands(setup, 0, &["Island"; 4]);
-        let setup = lands(setup, 1, &["Plains"; 2]);
-        let mut g = setup.libraries("Forest", 6).game(TraceMode::Detailed);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[3, 4]);
+        let mut g = setup(
+            &[REPRIEVE, THINK_TWICE, COUNTERSPELL],
+            "any; profile=cross-zone-targets; unstarted; 0H Think Twice; 1H Reprieve; 0H Counterspell; 0B Island*4; 1B Plains*2; libs Forest*6",
+        );
+        exec(&mut g, "cast 0; pay 3,4");
         let spell = top(&g);
         priority(&mut g, P1);
         cast_target(&mut g, 1, Candidate::Stack { stack: spell }, &[7, 8]);
@@ -208,16 +183,15 @@ fn reprieve_draws_only_after_a_legal_target_resolves() {
 fn each_mixed_branch_offers_the_commanders_owner_the_hand_replacement() {
     for on_stack in [false, true] {
         for quantum in [1, u64::MAX] {
-            let setup = board(&[UNSUBSTANTIATE, ISAMARU])
-                .hand(1, "Unsubstantiate")
-                .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, on_stack)
-                .commander(CardId(1));
-            let setup = lands(setup, 0, &["Plains"]);
-            let setup = lands(setup, 1, &["Island"; 2]);
-            let mut g = setup.libraries("Forest", 6).game(TraceMode::Detailed);
+            let placement = if on_stack { "H" } else { "B" };
+            let mut g = setup(
+                &[UNSUBSTANTIATE],
+                &format!(
+                    "any; profile=cross-zone-targets; unstarted; 1H Unsubstantiate; 0{placement}! Isamaru, Hound of Konda; 0B Plains; 1B Island*2; libs Forest*6"
+                ),
+            );
             let candidate = if on_stack {
-                Driver::cast(&mut g, CardId(1));
-                Driver::pay(&mut g, &[2]);
+                exec(&mut g, "cast 1; pay 2");
                 Candidate::Stack { stack: top(&g) }
             } else {
                 Candidate::Object { object: g.obj(1) }
@@ -268,30 +242,22 @@ fn each_mixed_branch_offers_the_commanders_owner_the_hand_replacement() {
 
 #[test]
 fn a_face_down_spell_has_a_permitted_handle_and_is_revealed_on_return() {
-    let setup = board(&[UNSUBSTANTIATE, CAVERN])
-        .hand(0, "Zoetic Cavern")
-        .hand(1, "Unsubstantiate");
-    let setup = lands(setup, 0, &["Island"; 3]);
-    let setup = lands(setup, 1, &["Island"; 2]);
-    let mut g = setup
-        .hand(0, "Sol Ring")
-        .libraries("Forest", 6)
-        .game(TraceMode::Detailed);
-    let cavern = g.obj(0);
-    Driver::action(&mut g, Action::CastFaceDown { card: cavern });
-    Driver::pay(&mut g, &[2, 3, 4]);
+    let mut g = setup(
+        &[UNSUBSTANTIATE, CAVERN],
+        "any; profile=cross-zone-targets; unstarted; 0H Zoetic Cavern; 1H Unsubstantiate; 0B Island*3; 1B Island*2; 0H Sol Ring; libs Forest*6",
+    );
+    exec(&mut g, "cast_down 0; pay 2,3,4");
     let spell = top(&g);
     priority(&mut g, P1);
-    Driver::cast(&mut g, CardId(1));
+    exec(&mut g, "cast 1");
     let d = Driver::request(&mut g, 1);
     check_stack_label(&g, &d, spell, "Face-down spell");
     assert!(g.observe_seat(P1.0).view.known_searched_hand.is_empty());
     pick(&mut g, &d, Candidate::Stack { stack: spell });
-    Driver::pay(&mut g, &[5, 6]);
+    exec(&mut g, "pay 5,6");
     assert_eq!(resolve_top(&mut g, 1).reason, Reason::Priority);
     let oracle_id = "3763de30-28e1-4689-a71c-07d2fea3a466";
-    assert_eq!(zone(&g, 0), Some(Zone::Hand { owner: P0 }));
-    assert!(!g.current(g.obj(0)).unwrap().face_down);
+    check(&g, "zone 0=H0; face_down 0=n");
     for viewer in g.live_players() {
         let seen = g.observe_seat(viewer.0);
         assert_eq!(seen.view.known_searched_hand, [(P0, oracle_id.to_owned())]);
@@ -309,17 +275,11 @@ fn a_face_down_spell_has_a_permitted_handle_and_is_revealed_on_return() {
 #[test]
 fn a_copied_mixed_slot_can_retarget_into_either_branch() {
     for original_is_stack in [false, true] {
-        let setup = board(&[UNSUBSTANTIATE, THINK_TWICE, TWINCAST])
-            .hand(0, "Think Twice")
-            .hand(0, "Twincast")
-            .hand(1, "Unsubstantiate")
-            .battlefield(0, "Grizzly Bears")
-            .battlefield(0, "Sol Ring");
-        let setup = lands(setup, 0, &["Island"; 4]);
-        let setup = lands(setup, 1, &["Island"; 2]);
-        let mut g = setup.libraries("Forest", 6).game(TraceMode::Detailed);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[5, 6]);
+        let mut g = setup(
+            &[UNSUBSTANTIATE, THINK_TWICE, TWINCAST],
+            "any; profile=cross-zone-targets; unstarted; 0H Think Twice; 0H Twincast; 1H Unsubstantiate; 0B Grizzly Bears; 0B Sol Ring; 0B Island*4; 1B Island*2; libs Forest*6",
+        );
+        exec(&mut g, "cast 0; pay 5,6");
         let spell = top(&g);
         let bears = g.obj(3);
         priority(&mut g, P1);
@@ -356,7 +316,7 @@ fn a_copied_mixed_slot_can_retarget_into_either_branch() {
             assert_eq!(request, d);
             pick(&mut g, &request, after);
             assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
-            assert_eq!(g.state.rules.stack.len(), 3);
+            check(&g, "stack=3");
             assert_recoverable((&g).into());
             assert_eq!(resolve_top(&mut g, u64::MAX).reason, Reason::Priority);
             assert_eq!(
@@ -379,17 +339,10 @@ fn a_copied_mixed_slot_can_retarget_into_either_branch() {
 /// counters a blue spell can target it.
 #[test]
 fn a_spell_keeps_a_colour_change() {
-    let setup = board(&[CHAOSLACE, ERSATZ_GNOMES, CRIMSON_ACOLYTE, UNSUMMON])
-        .hand(0, "Unsummon")
-        .hand(1, "Chaoslace")
-        .battlefield(1, "Crimson Acolyte")
-        .hand(0, "Grizzly Bears")
-        .hand(0, "Glorious Anthem")
-        .battlefield_n(0, "Ersatz Gnomes", 2);
-    let setup = lands(setup, 0, &["Island", "Forest", "Forest"]);
-    let setup = lands(setup, 0, &["Plains", "Plains", "Plains"]);
-    let setup = lands(setup, 1, &["Mountain"]);
-    let mut g = setup.libraries("Forest", 6).game(TraceMode::Detailed);
+    let mut g = setup(
+        &[CHAOSLACE, ERSATZ_GNOMES, CRIMSON_ACOLYTE],
+        "any; profile=cross-zone-targets; unstarted; 0H Unsummon; 1H Chaoslace; 1B Crimson Acolyte; 0H Grizzly Bears; 0H Glorious Anthem; 0B Ersatz Gnomes*2; 0B Island; 0B Forest*2; 0B Plains*3; 1B Mountain; libs Forest*6",
+    );
     let colors = |g: &Game, card: u32| g.characteristics(g.obj(card)).unwrap().colors;
     let acolyte = g.obj(2);
 
@@ -408,8 +361,7 @@ fn a_spell_keeps_a_colour_change() {
         .unwrap();
     assert_eq!(spell.characteristics.as_ref().unwrap().colors, [Color::R]);
     assert_eq!(resolve_top(&mut g, 1).reason, Reason::Priority);
-    assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: P0 }));
-    assert_eq!(g.zone(acolyte), Some(Zone::Battlefield));
+    check(&g, "zone 0=G0; zone 2=B");
 
     for (card, printed, gnomes, payment) in [
         (3, Color::G, 5, &[8, 9][..]),
@@ -439,14 +391,10 @@ fn a_spell_keeps_a_colour_change() {
     }
     assert_recoverable((&g).into());
 
-    let setup = board(&[VODALIAN_MYSTIC, GOBLIN_PILEDRIVER, GAINSAY, BOLT])
-        .hand(0, "Lightning Bolt")
-        .battlefield(0, "Vodalian Mystic")
-        .battlefield(1, "Goblin Piledriver")
-        .hand(1, "Gainsay");
-    let setup = lands(setup, 0, &["Mountain"]);
-    let setup = lands(setup, 1, &["Island", "Island"]);
-    let mut g = setup.libraries("Forest", 6).game(TraceMode::Detailed);
+    let mut g = setup(
+        &[VODALIAN_MYSTIC, GOBLIN_PILEDRIVER, GAINSAY],
+        "any; profile=cross-zone-targets; unstarted; 0H Lightning Bolt; 0B Vodalian Mystic; 1B Goblin Piledriver; 1H Gainsay; 0B Mountain; 1B Island*2; libs Forest*6",
+    );
     let piledriver = g.obj(2);
     cast_target(&mut g, 0, Candidate::Object { object: piledriver }, &[4]);
     let bolt = top(&g);
@@ -473,8 +421,7 @@ fn a_spell_keeps_a_colour_change() {
         }
         assert_eq!(resolve_top(&mut g, 1).reason, Reason::Priority);
         assert!(g.state.rules.stack.is_empty());
-        assert_eq!(zone(&g, 0), Some(Zone::Graveyard { owner: P0 }));
-        assert_eq!(g.zone(piledriver), Some(Zone::Battlefield));
+        check(&g, "zone 0=G0; zone 2=B");
     }
 }
 
@@ -482,87 +429,32 @@ fn a_spell_keeps_a_colour_change() {
 /// as a spell does.
 #[test]
 fn an_activated_ability_targets_a_spell_or_permanent() {
-    let setup = board(&[BLIND_SEER, EIGHT_AND_A_HALF_TAILS, CRIMSON_ACOLYTE])
-        .battlefield(0, "Blind Seer")
-        .battlefield(0, "Eight-and-a-Half-Tails")
-        .hand(0, "Grizzly Bears")
-        .battlefield(1, "Crimson Acolyte");
-    let setup = lands(setup, 0, &["Island", "Forest", "Forest", "Plains"]);
-    let open = setup.libraries("Forest", 6).game(TraceMode::Detailed);
-    let colors = |g: &Game, card: u32| g.characteristics(g.obj(card)).unwrap().colors;
-
-    // (row, source card, ability, target a spell, payment, chosen colour, colour)
-    for (name, source, index, spell, payment, chosen, color) in [
-        (
-            "Blind Seer, spell",
-            0,
-            0,
-            true,
-            &[4, 7][..],
-            Some(Color::B),
-            Color::B,
-        ),
-        (
-            "Blind Seer, permanent",
-            0,
-            0,
-            false,
-            &[4, 7][..],
-            Some(Color::B),
-            Color::B,
-        ),
-        (
-            "Eight-and-a-Half-Tails, spell",
-            1,
-            1,
-            true,
-            &[7][..],
-            None,
-            Color::W,
-        ),
-        (
-            "Eight-and-a-Half-Tails, permanent",
-            1,
-            1,
-            false,
-            &[7][..],
-            None,
-            Color::W,
-        ),
-    ] {
-        let mut g = open.fork();
-        let (target, candidate) = if spell {
-            Driver::cast(&mut g, CardId(2));
-            Driver::pay(&mut g, &[5, 6]);
-            (2, Candidate::Stack { stack: top(&g) })
-        } else {
-            let object = g.obj(3);
-            (3, Candidate::Object { object })
-        };
-        let object = g.obj(source);
-        Driver::action(
-            &mut g,
-            Action::ActivateAbility {
-                object,
-                ability: ActivatedAbilityIdentity::Printed { index },
-            },
-        );
-        let request = Driver::request(&mut g, 1);
-        assert!(matches!(request.reason, Reason::Targets { .. }), "{name}");
-        pick(&mut g, &request, candidate);
-        Driver::pay(&mut g, payment);
-        let request = resolve_top(&mut g, 1);
-        if let Some(color) = chosen {
-            pick(&mut g, &request, Candidate::Color { color });
-        }
-        assert_eq!(
-            Driver::request(&mut g, 1).reason,
-            Reason::Priority,
-            "{name}"
-        );
-        assert_eq!(colors(&g, target), [color], "{name}");
-        if spell && chosen.is_some() {
-            assert_recoverable((&g).into());
+    let open = setup(
+        &[BLIND_SEER, EIGHT_AND_A_HALF_TAILS, CRIMSON_ACOLYTE],
+        "any; profile=cross-zone-targets; unstarted; 0B Blind Seer; 0B Eight-and-a-Half-Tails; 0H Grizzly Bears; 1B Crimson Acolyte; 0B Island; 0B Forest*2; 0B Plains; libs Forest*6",
+    );
+    for (ability, pay, choose, color) in [("0", "4,7", true, "B"), ("1.1", "7", false, "W")] {
+        for (spell, target, card) in [(true, "s0", 2), (false, "3", 3)] {
+            let mut g = open.fork();
+            if spell {
+                exec(&mut g, "cast 2; pay 5,6");
+            }
+            exec(&mut g, &format!("act {ability}"));
+            let request = Driver::request(&mut g, 1);
+            assert!(
+                matches!(request.reason, Reason::Targets { .. }),
+                "{ability}, {target}"
+            );
+            exec(&mut g, &format!("t {target}; pay {pay}"));
+            resolve_top(&mut g, 1);
+            if choose {
+                exec(&mut g, "col B");
+            }
+            assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
+            check(&g, &format!("col {card}={color}"));
+            if spell && choose {
+                assert_recoverable((&g).into());
+            }
         }
     }
 }

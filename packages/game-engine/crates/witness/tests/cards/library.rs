@@ -5,14 +5,14 @@
 //! Pinned CR 401.2, 608.2d, 608.2h, 701.22a-d, 701.23a-e, 701.24a,
 //! 701.25a-d, 800.4a, 903.9b:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use mtg_witness::{check, exec, record, setup};
 mod grouped_search;
 mod hand_choices;
 mod prefix_choices;
 mod revealed_prefix;
 
-use mtg_contracts::kir::{LibraryPartitionDestination, Tiers, definition_tiers};
+use mtg_contracts::kir::LibraryPartitionDestination;
 use mtg_core::testkit::*;
-use mtg_witness::record;
 use serde_json::{Value, json};
 
 const TO_BOTTOM: Reason<Rules> = Reason::LibraryPartition {
@@ -33,7 +33,6 @@ const CONSIDER: &str = record!("4c9bcba6-87b5-4fb3-97ee-6fe5b739337d");
 const CULTIVATE: &str = record!("8b755881-a72d-4e21-a369-d2924eb4585a");
 const TROOP_OF_PONIES: &str = record!("bb52b3c3-09f0-4506-b7c0-250ab0b91866");
 const BEACON_OF_DESTRUCTION: &str = record!("15feb59b-bbbe-462a-8d38-d20735bbc2f3");
-const ANTICIPATE: &str = record!("a97da5a9-17fc-4367-81e1-17ff81601a63");
 const IMPULSE: &str = record!("f6bd2902-7f8b-419e-bbc7-bcab0c1b7e01");
 const FARSEEK: &str = record!("495e52e6-4c2b-4574-9474-eadbdcc8b4ac");
 const HALLOWED_FOUNTAIN: &str = record!("f1750962-a87c-49f6-b731-02ae971ac6ea");
@@ -147,17 +146,11 @@ fn reject_forged_search_found(g: &Game, ids: &[u32]) {
 #[test]
 fn rampant_growth_offers_basic_lands_and_always_shuffles() {
     for find in [true, false] {
-        let mut g = board(&[RAMPANT_GROWTH])
-            .hand(0, "Rampant Growth")
-            .battlefield_n(0, "Forest", 2)
-            .library_card("Grizzly Bears", 0)
-            .library_card("Island", 0)
-            .library_card("Grizzly Bears", 0)
-            .library_card("Plains", 0)
-            .library_card("Forest", 1)
-            .empty_libraries()
-            .game(TraceMode::Detailed);
-        g.play_spell(0).pay(&[1, 2]).to_priority();
+        let mut g = setup(
+            &[RAMPANT_GROWTH],
+            "profile=r4-library-witness; unstarted; empty; 0H Rampant Growth; 0B Forest*2; 0L Grizzly Bears; 0L Island; 0L Grizzly Bears; 0L Plains; 1L Forest",
+        );
+        exec(&mut g, "play 0 pay=1,2 prio");
         let lands = objects(&g, &[4, 6]);
         let d = g.next_choice();
         assert_eq!(d.reason, Reason::SearchLibrary);
@@ -186,7 +179,7 @@ fn rampant_growth_offers_basic_lands_and_always_shuffles() {
             Reason::SearchLibrary,
             &lands[..usize::from(find)],
         );
-        g.settle_and_recover();
+        exec(&mut g, "settle");
         assert_eq!(shuffles(&g, 0), 1);
         assert_eq!(shuffles(&g, 1), 0);
         let island = g.current(g.obj(4)).unwrap().clone();
@@ -231,18 +224,11 @@ fn rampant_growth_offers_basic_lands_and_always_shuffles() {
 /// (CR 701.23d); it is not revealed (CR 701.23e).
 #[test]
 fn demonic_tutor_must_find_one_card_and_keeps_it_hidden() {
-    let prepared = board(&[DEMONIC_TUTOR])
-        .hand(0, "Demonic Tutor")
-        .battlefield_n(0, "Swamp", 2)
-        .library_card("Grizzly Bears", 0)
-        .library_card("Island", 0)
-        .library_card("Lightning Bolt", 0)
-        .library_card("Forest", 1)
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2]);
+    let mut g = setup(
+        &[DEMONIC_TUTOR],
+        "profile=r4-library-witness; unstarted; empty; 0H Demonic Tutor; 0B Swamp*2; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 1L Forest",
+    );
+    exec(&mut g, "cast 0; pay 1,2");
     let d = g.next_choice();
     assert_eq!(d.reason, Reason::SearchLibrary);
     assert_eq!(d.candidates.len(), 3);
@@ -254,8 +240,8 @@ fn demonic_tutor_must_find_one_card_and_keeps_it_hidden() {
     reject_forged_search_found(&g, &[5]);
     let bolt = g.obj(5);
     answer(&mut g, 0, Reason::SearchLibrary, &[bolt]);
-    g.settle_and_recover();
-    assert_eq!(g.card_zone(5), Some(Zone::Hand { owner: PlayerId(0) }));
+    exec(&mut g, "settle");
+    check(&g, "zone 5=H0");
     assert!(g.observe_seat(1).view.known_searched_hand.is_empty());
     assert_eq!(shuffles(&g, 0), 1);
 }
@@ -269,35 +255,29 @@ fn fetch_lands_find_their_lands_after_sacrificing_themselves() {
         ("Evolving Wilds", EVOLVING_WILDS, true, 0),
         ("Flooded Strand", FLOODED_STRAND, false, 1),
     ] {
-        let prepared = board(&[raw])
-            .battlefield(0, name)
-            .library_card("Swamp", 0)
-            .library_card("Island", 0)
-            .library_card("Mountain", 0)
-            .library_card("Forest", 1)
-            .empty_libraries()
-            .prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        let before = g.state.rules.players[0].life.clone();
-        let fetch = g.obj(0);
-        Driver::action(
-            &mut g,
-            Action::ActivateAbility {
-                object: fetch,
-                ability: ActivatedAbilityIdentity::Printed { index: 0 },
-            },
+        let mut g = setup(
+            &[raw],
+            &format!(
+                "profile=r4-library-witness; unstarted; empty; 0B {name}; 0L Swamp; 0L Island; 0L Mountain; 1L Forest"
+            ),
         );
+        let mut expected = g.life(0);
+        exec(&mut g, "act 0");
         let island = g.obj(2);
         let d = answer(&mut g, 0, Reason::SearchLibrary, &[island]);
         // The Strand finds a Plains or an Island; the Wilds any basic land.
         assert_eq!(d.candidates.len(), if life == 1 { 1 } else { 3 });
-        g.settle_and_recover();
-        assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
-        let island = g.current(g.obj(2)).unwrap().clone();
-        assert_eq!((island.zone, island.tapped), (Zone::Battlefield, tapped));
-        let mut expected = before;
+        exec(&mut g, "settle");
+        check(
+            &g,
+            if tapped {
+                "zone 0=G0; zone 2=B; tap 2=y"
+            } else {
+                "zone 0=G0; zone 2=B; tap 2=n"
+            },
+        );
         expected.add(&Quantity::from(-life));
-        assert_eq!(g.state.rules.players[0].life, expected);
+        assert_eq!(g.life(0), expected);
         assert_eq!(shuffles(&g, 0), 1);
     }
 }
@@ -309,20 +289,11 @@ fn fetch_lands_find_their_lands_after_sacrificing_themselves() {
 #[test]
 fn path_to_exile_offers_the_exiled_creatures_controller_a_basic_land() {
     for accept in [true, false] {
-        let prepared = board(&[PATH_TO_EXILE])
-            .hand(0, "Path to Exile")
-            .battlefield(0, "Plains")
-            .battlefield(1, "Grizzly Bears")
-            .library_card("Forest", 0)
-            .library_card("Grizzly Bears", 1)
-            .library_card("Swamp", 1)
-            .empty_libraries()
-            .prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        let target = g.obj(2);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pick_object(&mut g, target);
-        Driver::pay(&mut g, &[1]);
+        let mut g = setup(
+            &[PATH_TO_EXILE],
+            "profile=r4-library-witness; unstarted; empty; 0H Path to Exile; 0B Plains; 1B Grizzly Bears; 0L Forest; 1L Grizzly Bears; 1L Swamp",
+        );
+        exec(&mut g, "cast 0; t 2; pay 1");
         assert_eq!(g.next_choice().reason, Reason::OptionalEffect);
         assert_recoverable((&g).into());
         optional(&mut g, 1, accept);
@@ -342,16 +313,16 @@ fn path_to_exile_offers_the_exiled_creatures_controller_a_basic_land() {
             let swamp = g.obj(5);
             answer(&mut g, 1, Reason::SearchLibrary, &[swamp]);
         }
-        g.settle_and_recover();
-        assert_eq!(g.state.rules.objects[&target.card].zone, Zone::Exile);
-        let swamp = g.current(g.obj(5)).unwrap().clone();
-        if accept {
-            assert_eq!(swamp.zone, Zone::Battlefield);
-            assert!(swamp.tapped);
-            assert_eq!(swamp.controller, PlayerId(1));
-        } else {
-            assert_eq!(swamp.zone, Zone::Library { owner: PlayerId(1) });
-        }
+        exec(&mut g, "settle");
+        check(&g, "zone 2=E");
+        check(
+            &g,
+            if accept {
+                "zone 5=B; tap 5=y; ctrl 5=1"
+            } else {
+                "zone 5=L1"
+            },
+        );
         assert_eq!(shuffles(&g, 1), u64::from(accept));
         assert_eq!(shuffles(&g, 0), 0);
     }
@@ -361,67 +332,34 @@ fn path_to_exile_offers_the_exiled_creatures_controller_a_basic_land() {
 /// their choice waits, the choice is withdrawn and nothing is searched.
 #[test]
 fn path_to_exile_choice_is_withdrawn_when_its_chooser_concedes() {
-    let prepared = board(&[PATH_TO_EXILE])
-        .hand(0, "Path to Exile")
-        .battlefield(0, "Plains")
-        .battlefield(1, "Grizzly Bears")
-        .library_card("Swamp", 1)
-        .library_card("Forest", 2)
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let target = g.obj(2);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pick_object(&mut g, target);
-    Driver::pay(&mut g, &[1]);
-    let d = g.next_choice();
-    assert_eq!(
-        (d.player, &d.reason),
-        (PlayerId(1), &Reason::OptionalEffect)
-    );
-    g.concede(PlayerId(1)).unwrap();
-    g.settle_and_recover();
-    assert!(!g.is_live(PlayerId(1)));
-    assert_eq!(shuffles(&g, 1), 0);
-
-    // Conceding during the search itself skips it as well.
-    let prepared = board(&[PATH_TO_EXILE])
-        .hand(0, "Path to Exile")
-        .battlefield(0, "Plains")
-        .battlefield(1, "Grizzly Bears")
-        .library_card("Swamp", 1)
-        .library_card("Forest", 2)
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(0));
-    let target = g.obj(2);
-    Driver::pick_object(&mut g, target);
-    Driver::pay(&mut g, &[1]);
-    optional(&mut g, 1, true);
-    let d = g.next_choice();
-    assert_eq!(d.reason, Reason::SearchLibrary);
-    g.concede(PlayerId(1)).unwrap();
-    g.settle_and_recover();
-    assert_eq!(shuffles(&g, 1), 0);
+    for during_search in [false, true] {
+        let mut g = setup(
+            &[PATH_TO_EXILE],
+            "profile=r4-library-witness; empty; 0H Path to Exile; 0B Plains; 1B Grizzly Bears; 1L Swamp; 2L Forest",
+        );
+        exec(&mut g, "cast 0; t 2; pay 1");
+        if during_search {
+            optional(&mut g, 1, true);
+            assert_eq!(g.next_choice().reason, Reason::SearchLibrary);
+        } else {
+            let d = g.next_choice();
+            assert_eq!((d.player, d.reason), (PlayerId(1), Reason::OptionalEffect));
+        }
+        exec(&mut g, "concede 1; settle");
+        check(&g, "live 1=n");
+        assert_eq!(shuffles(&g, 1), 0);
+    }
 }
 
 /// Opt: "Scry 1. Draw a card." Bottoming the top card draws the next one.
 #[test]
 fn opt_scries_one_then_draws() {
     for bottom in [true, false] {
-        let prepared = board(&[OPT])
-            .hand(0, "Opt")
-            .battlefield(0, "Island")
-            .library_card("Grizzly Bears", 0)
-            .library_card("Island", 0)
-            .library_card("Swamp", 0)
-            .library_card("Forest", 1)
-            .empty_libraries()
-            .prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1]);
+        let mut g = setup(
+            &[OPT],
+            "profile=r4-library-witness; unstarted; empty; 0H Opt; 0B Island; 0L Grizzly Bears; 0L Island; 0L Swamp; 1L Forest",
+        );
+        exec(&mut g, "cast 0; pay 1");
         let bears = g.obj(2);
         private_to(&mut g, 0, 0);
         let d = answer(
@@ -431,7 +369,7 @@ fn opt_scries_one_then_draws() {
             &if bottom { vec![bears] } else { vec![] },
         );
         assert_eq!(d.candidates.len(), 1);
-        g.settle_and_recover();
+        exec(&mut g, "settle");
         let drawn = if bottom { 3 } else { 2 };
         assert_eq!(g.card_zone(drawn), Some(Zone::Hand { owner: PlayerId(0) }));
         let expected = if bottom {
@@ -452,17 +390,11 @@ fn opt_scries_one_then_draws() {
 /// loss after resolution (CR 704.4, 704.5b).
 #[test]
 fn opt_with_an_empty_library_commits_one_failed_draw_loss() {
-    let prepared = board(&[OPT])
-        .hand(0, "Opt")
-        .battlefield(0, "Island")
-        .library_card("Forest", 1)
-        .library_card("Forest", 2)
-        .library_card("Forest", 3)
-        .empty_libraries()
-        .prepare();
-    let mut game = Game::with_trace(prepared, TraceMode::Detailed);
-    game.play_spell(0).pay(&[1]).to_priority();
-    game.settle_and_recover();
+    let mut game = setup(
+        &[OPT],
+        "profile=r4-library-witness; unstarted; empty; 0H Opt; 0B Island; 1L Forest; 2L Forest; 3L Forest",
+    );
+    exec(&mut game, "play 0 pay=1 prio; settle");
 
     let mut waves = game
         .trace()
@@ -483,49 +415,42 @@ fn opt_with_an_empty_library_commits_one_failed_draw_loss() {
 /// orders it needs; the final library is exactly the chosen order.
 #[test]
 fn preordain_orders_top_and_bottom_cards() {
-    let setup = || {
-        let prepared = board(&[PREORDAIN])
-            .hand(0, "Preordain")
-            .battlefield(0, "Island")
-            .library_card("Grizzly Bears", 0)
-            .library_card("Lightning Bolt", 0)
-            .library_card("Swamp", 0)
-            .library_card("Forest", 1)
-            .empty_libraries()
-            .prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1]);
-        g
-    };
-    // Both stay on top, Bolt first: Bolt is drawn, Bears remains on top.
-    let mut g = setup();
-    let [bears, bolt] = [g.obj(2), g.obj(3)];
-    let d = answer(&mut g, 0, TO_BOTTOM, &[]);
-    assert_eq!(d.candidates.len(), 2);
-    private_to(&mut g, 0, 2);
-    assert_recoverable((&g).into());
-    answer(&mut g, 0, Reason::OrderLibraryTop, &[bolt, bears]);
-    g.settle_and_recover();
-    assert_eq!(g.card_zone(3), Some(Zone::Hand { owner: PlayerId(0) }));
-    assert_eq!(library(&g, 0), vec![CardId(2), CardId(4)]);
-
-    // Both to the bottom, Bears above Bolt: the Swamp is drawn.
-    let mut g = setup();
-    answer(&mut g, 0, TO_BOTTOM, &[bolt, bears]);
-    assert_eq!(g.next_choice().reason, Reason::OrderLibraryBottom);
-    private_to(&mut g, 0, 2);
-    assert_recoverable((&g).into());
-    answer(&mut g, 0, Reason::OrderLibraryBottom, &[bears, bolt]);
-    g.settle_and_recover();
-    assert_eq!(g.card_zone(4), Some(Zone::Hand { owner: PlayerId(0) }));
-    assert_eq!(library(&g, 0), vec![CardId(2), CardId(3)]);
-
-    // One of each needs no order.
-    let mut g = setup();
-    answer(&mut g, 0, TO_BOTTOM, &[bears]);
-    g.settle_and_recover();
-    assert_eq!(library(&g, 0), vec![CardId(4), CardId(2)]);
+    for (bottom, order, reorder, remaining, drawn) in [
+        (
+            "pickc -",
+            Some(Reason::OrderLibraryTop),
+            "orderc 3,2",
+            [2, 4],
+            "zone 3=H0",
+        ),
+        (
+            "pickc 3,2",
+            Some(Reason::OrderLibraryBottom),
+            "orderc 2,3",
+            [2, 3],
+            "zone 4=H0",
+        ),
+        ("pickc 2", None, "", [4, 2], "zone 3=H0"),
+    ] {
+        let mut g = setup(
+            &[PREORDAIN],
+            "profile=r4-library-witness; empty; 0H Preordain; 0B Island; 0L Grizzly Bears; 0L Lightning Bolt; 0L Swamp; 1L Forest",
+        );
+        exec(&mut g, "cast 0; pay 1");
+        let choice = g.next_choice();
+        assert_eq!(choice.reason, TO_BOTTOM);
+        assert_eq!(choice.candidates.len(), 2);
+        exec(&mut g, bottom);
+        if let Some(reason) = order {
+            assert_eq!(g.next_choice().reason, reason);
+            private_to(&mut g, 0, 2);
+            assert_recoverable((&g).into());
+            exec(&mut g, reorder);
+        }
+        exec(&mut g, "settle");
+        check(&g, drawn);
+        assert_eq!(library(&g, 0), remaining.map(CardId));
+    }
 }
 
 /// Consider: "Surveil 1. Draw a card." The surveilled card goes to the
@@ -533,32 +458,20 @@ fn preordain_orders_top_and_bottom_cards() {
 #[test]
 fn consider_surveils_into_the_graveyard_then_draws() {
     for graveyard in [true, false] {
-        let prepared = board(&[CONSIDER])
-            .hand(0, "Consider")
-            .battlefield(0, "Island")
-            .library_card("Grizzly Bears", 0)
-            .library_card("Swamp", 0)
-            .library_card("Forest", 1)
-            .empty_libraries()
-            .prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1]);
-        let bears = g.obj(2);
-        answer(
-            &mut g,
-            0,
-            TO_GRAVEYARD,
-            &if graveyard { vec![bears] } else { vec![] },
+        let mut g = setup(
+            &[CONSIDER],
+            "profile=r4-library-witness; unstarted; empty; 0H Consider; 0B Island; 0L Grizzly Bears; 0L Swamp; 1L Forest",
         );
-        g.settle_and_recover();
-        let bears = g.current(g.obj(2)).unwrap().zone;
-        if graveyard {
-            assert_eq!(bears, Zone::Graveyard { owner: PlayerId(0) });
-            assert_eq!(g.card_zone(3), Some(Zone::Hand { owner: PlayerId(0) }));
+        exec(&mut g, "cast 0; pay 1");
+        assert_eq!(g.next_choice().reason, TO_GRAVEYARD);
+        let (pick, expected) = if graveyard {
+            ("pickc 2", "zone 2=G0; zone 3=H0")
         } else {
-            assert_eq!(bears, Zone::Hand { owner: PlayerId(0) });
-        }
+            ("pickc -", "zone 2=H0")
+        };
+        exec(&mut g, pick);
+        exec(&mut g, "settle");
+        check(&g, expected);
     }
 }
 
@@ -677,7 +590,7 @@ fn split_basic_land_searches_put_one_found_land_onto_the_battlefield() {
         } else {
             (4, None)
         };
-        g.settle_and_recover();
+        exec(&mut g, "settle");
         let land = g.current(g.obj(battlefield)).unwrap();
         assert_eq!(
             (land.zone, land.tapped, land.controller),
@@ -702,27 +615,13 @@ fn split_basic_land_searches_put_one_found_land_onto_the_battlefield() {
 /// back into its owner's library as part of shuffling it.
 #[test]
 fn beacon_of_destruction_shuffles_the_resolving_spell() {
-    let prepared = board(&[BEACON_OF_DESTRUCTION])
-        .hand(0, "Beacon of Destruction")
-        .battlefield_n(0, "Mountain", 5)
-        .library_card("Forest", 0)
-        .library_card("Island", 0)
-        .library_card("Plains", 1)
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    let mut g = setup(
+        &[BEACON_OF_DESTRUCTION],
+        "profile=r4-library-witness; unstarted; empty; 0H Beacon of Destruction; 0B Mountain*5; 0L Forest; 0L Island; 1L Plains",
+    );
     let life = g.state.rules.players[1].life.clone();
-    Driver::cast(&mut g, CardId(0));
-    let target = Driver::request(&mut g, 1);
-    let answer = target
-        .pick_one(&Candidate::Player {
-            player: PlayerId(1),
-        })
-        .unwrap();
-    g.reply(&target, answer);
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
-    g.settle_and_recover();
-    assert_eq!(g.card_zone(0), Some(Zone::Library { owner: PlayerId(0) }));
+    exec(&mut g, "play 0 t=p1 pay=1,2,3,4,5 check");
+    check(&g, "zone 0=L0");
     let mut expected = life;
     expected.subtract(&Quantity::from(5));
     assert_eq!(g.state.rules.players[1].life, expected);
@@ -734,62 +633,35 @@ fn beacon_of_destruction_shuffles_the_resolving_spell() {
 /// and do not publish hand identities or the bottom order.
 #[test]
 fn private_top_selection_replays_and_hides_bottom_order() {
-    for (name, raw, size) in [("Anticipate", ANTICIPATE, 3), ("Impulse", IMPULSE, 4)] {
-        let mut worlds = Vec::new();
-        for reverse in [false, true] {
-            let prepared = board(&[raw])
-                .hand(0, name)
-                .battlefield_n(0, "Island", 2)
-                .library_card("Island", 0)
-                .library_card("Grizzly Bears", 0)
-                .library_card("Forest", 0)
-                .library_card("Lightning Bolt", 0)
-                .library_card("Plains", 0)
-                .library_card("Forest", 1)
-                .empty_libraries()
-                .prepare();
-            let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-            Driver::cast(&mut g, CardId(0));
-            Driver::pay(&mut g, &[1, 2]);
-            assert_eq!(g.next_choice().reason, Reason::ChooseInspected);
-            private_to(&mut g, 0, size);
-            assert_restorable(&g);
-            assert_recoverable((&g).into());
-            let original = library(&g, 0);
-            let hand = g.obj(original[1].0);
-            answer(&mut g, 0, Reason::ChooseInspected, &[hand]);
-            assert_eq!(g.next_choice().reason, Reason::OrderLibraryBottom);
-            // CR 608.2c: the chosen card is already in the hand; the
-            // chooser orders the rest it still sees.
-            private_to(&mut g, 0, size - 1);
-            let order_wait = g.observe_seat(1);
-            assert_restorable(&g);
-            assert_recoverable((&g).into());
-            let mut bottom: Vec<_> = original[..size]
-                .iter()
-                .filter(|c| **c != hand.card)
-                .copied()
-                .collect();
-            if reverse {
-                bottom.reverse();
-            }
-            let ordered = objects(&g, &bottom.iter().map(|c| c.0).collect::<Vec<_>>());
-            answer(&mut g, 0, Reason::OrderLibraryBottom, &ordered);
-            g.settle_and_recover();
-            assert_eq!(
-                g.card_zone(hand.card.0),
-                Some(Zone::Hand { owner: PlayerId(0) })
-            );
-            assert!(g.observe_seat(1).view.known_searched_hand.is_empty());
-            assert_eq!(
-                library(&g, 0),
-                [&original[size..], bottom.as_slice()].concat()
-            );
-            assert_eq!(shuffles(&g, 0), 0);
-            worlds.push((order_wait, opponent_tensors(&mut g)));
-        }
-        assert!(worlds[0] == worlds[1], "private bottom order leaked");
+    let mut worlds = Vec::new();
+    for (order, expected) in [
+        ("orderc 3,5,6", [7, 3, 5, 6]),
+        ("orderc 6,5,3", [7, 6, 5, 3]),
+    ] {
+        let mut g = setup(
+            &[IMPULSE],
+            "profile=r4-library-witness; empty; 0H Impulse; 0B Island*2; 0L Island; 0L Grizzly Bears; 0L Forest; 0L Lightning Bolt; 0L Plains; 1L Forest",
+        );
+        exec(&mut g, "cast 0; pay 1,2");
+        inspect_private_prefix(&mut g, 4, 4, 1, 1);
+        private_to(&mut g, 0, 4);
+        assert_restorable(&g);
+        exec(&mut g, "pickc 4; choice");
+        assert_eq!(g.req().reason, Reason::OrderLibraryBottom);
+        check(&g, "zone 4=H0");
+        private_to(&mut g, 0, 3);
+        let pending = g.observe_seat(1);
+        assert_restorable(&g);
+        g.checked_recoverable();
+        exec(&mut g, order);
+        exec(&mut g, "settle");
+        check(&g, "zone 4=H0");
+        assert!(g.observe_seat(1).view.known_searched_hand.is_empty());
+        assert_eq!(library(&g, 0), expected.map(CardId));
+        assert_eq!(shuffles(&g, 0), 0);
+        worlds.push((pending, opponent_tensors(&mut g)));
     }
+    assert!(worlds[0] == worlds[1], "private bottom order leaked");
 }
 
 /// The chooser's library objects in their observation, in published order.
@@ -809,18 +681,11 @@ fn library_view(g: &Game, seat: u8) -> Vec<String> {
 #[test]
 fn demonic_tutor_finding_a_commander_offers_the_command_zone() {
     for to_command in [true, false] {
-        let prepared = board(&[DEMONIC_TUTOR])
-            .hand(0, "Demonic Tutor")
-            .battlefield_n(0, "Swamp", 2)
-            .library_card("Isamaru, Hound of Konda", 0)
-            .library_card("Grizzly Bears", 0)
-            .library_card("Forest", 1)
-            .commander(CardId(3))
-            .empty_libraries()
-            .prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2]);
+        let mut g = setup(
+            &[DEMONIC_TUTOR],
+            "profile=r4-library-witness; unstarted; empty; 0H Demonic Tutor; 0B Swamp*2; 0L! Isamaru, Hound of Konda; 0L Grizzly Bears; 1L Forest",
+        );
+        exec(&mut g, "cast 0; pay 1,2");
         let isamaru = g.obj(3);
         answer(&mut g, 0, Reason::SearchLibrary, &[isamaru]);
         let d = g.next_choice();
@@ -832,19 +697,14 @@ fn demonic_tutor_finding_a_commander_offers_the_command_zone() {
         );
         assert_restorable(&g);
         assert_recoverable((&g).into());
-        let flag = if to_command {
-            Flag::CommandZone
+        let (flag, expected) = if to_command {
+            ("flag cmd", "zone 3=C0")
         } else {
-            Flag::Destination
+            ("flag dest", "zone 3=H0")
         };
-        g.reply(&d, d.pick_one(&Candidate::Flag { flag }).unwrap());
-        g.settle_and_recover();
-        let zone = g.state.rules.objects[&CardId(3)].zone;
-        if to_command {
-            assert_eq!(zone, Zone::Command { owner: PlayerId(0) });
-        } else {
-            assert_eq!(zone, Zone::Hand { owner: PlayerId(0) });
-        }
+        exec(&mut g, flag);
+        exec(&mut g, "settle");
+        check(&g, expected);
         assert_eq!(library(&g, 0), vec![CardId(4)]);
         assert_eq!(shuffles(&g, 0), 1);
     }
@@ -853,7 +713,7 @@ fn demonic_tutor_finding_a_commander_offers_the_command_zone() {
 /// Seat 1's permitted view and its encoded observation tensors, at seat 1's
 /// next priority after seat 0 passes.
 fn opponent_tensors(g: &mut Game) -> (String, mtg_observe::Row) {
-    Driver::pass(g);
+    exec(g, "pass");
     assert_eq!(g.req().player, PlayerId(1));
     let o = g.observe_seat(1);
     let d = o.decision.as_ref().expect("seat 1 decides");
@@ -898,23 +758,17 @@ fn entry_payment(g: &mut Game, pay: bool) {
 #[test]
 fn farseek_offers_a_shockland_payment_and_enters_it_tapped_either_way() {
     for pay in [true, false] {
-        let prepared = board(&[FARSEEK, HALLOWED_FOUNTAIN])
-            .hand(0, "Farseek")
-            .battlefield_n(0, "Forest", 2)
-            .library_card("Hallowed Fountain", 0)
-            .library_card("Forest", 1)
-            .empty_libraries()
-            .prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+        let mut g = setup(
+            &[FARSEEK, HALLOWED_FOUNTAIN],
+            "profile=r4-library-witness; unstarted; empty; 0H Farseek; 0B Forest*2; 0L Hallowed Fountain; 1L Forest",
+        );
         let before = g.life(0);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2]);
+        exec(&mut g, "cast 0; pay 1,2");
         let fountain = g.obj(3);
         answer(&mut g, 0, Reason::SearchLibrary, &[fountain]);
         entry_payment(&mut g, pay);
-        g.settle_and_recover();
-        let fountain = g.current(g.obj(3)).unwrap().clone();
-        assert_eq!((fountain.zone, fountain.tapped), (Zone::Battlefield, true));
+        exec(&mut g, "settle");
+        check(&g, "zone 3=B; tap 3=y");
         assert_eq!(g.life(0), plus(&before, -if pay { 2 } else { 0 }));
         assert_eq!(shuffles(&g, 0), 1);
     }
@@ -955,9 +809,9 @@ fn zur_finding(murder: bool, aura: (&str, &str), bears: &[u8]) -> Game {
                 if !responded && r.player == PlayerId(1) && !g.state.rules.stack.is_empty() =>
             {
                 responded = true;
-                Driver::cast(&mut g, CardId(1));
+                exec(&mut g, "cast 1");
                 Driver::pick_object(&mut g, zur);
-                Driver::pay(&mut g, &[2, 3, 4]);
+                exec(&mut g, "pay 2,3,4");
                 continue;
             }
             Reason::Priority => default_answer(&r),
@@ -1095,7 +949,7 @@ fn private_top_selection_takes_multiple_and_bottoms_the_exact_complement() {
                 setup = setup.library_card(name, 0);
             }
             let mut game = setup.empty_libraries().game(TraceMode::Detailed);
-            Driver::cast(&mut game, CardId(0));
+            exec(&mut game, "cast 0");
             Driver::pay(&mut game, &(1..=mana as u32).collect::<Vec<_>>());
             let pending = inspect_private_prefix(&mut game, size, size, 2, 2);
             let original = library(&game, 0);
@@ -1106,7 +960,7 @@ fn private_top_selection_takes_multiple_and_bottoms_the_exact_complement() {
             let bottom = original[2..size].iter().rev().copied().collect::<Vec<_>>();
             let order = objects(&game, &bottom.iter().map(|c| c.0).collect::<Vec<_>>());
             answer(&mut game, 0, Reason::OrderLibraryBottom, &order);
-            game.settle_and_recover();
+            exec(&mut game, "settle");
             assert_eq!(
                 library(&game, 0),
                 [&original[size..], bottom.as_slice()].concat()

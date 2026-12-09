@@ -9,6 +9,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::Tiers;
 use mtg_core::testkit::*;
+use mtg_witness::{check, exec, setup};
 
 use mtg_witness::record as r7;
 
@@ -55,79 +56,49 @@ fn resolve(g: &mut Game, sacrifice: &[ObjectId]) {
     panic!("no empty-stack priority");
 }
 
-fn in_hand(g: &Game) -> usize {
-    g.hand_cards(P0.0).len()
-}
-
 /// Tolarian Winds: "Discard all the cards in your hand, then draw that many
 /// cards." The draw counts the cards actually discarded: three cards give
 /// three draws, and an otherwise empty hand draws none.
-#[test]
 fn tolarian_winds_draws_as_many_cards_as_it_discarded() {
-    for held in [3u32, 0] {
-        let mut board = board_with(
-            [TOLARIAN_WINDS]
-                .iter()
-                .map(|raw| mtg_witness::lower_tiers(raw, Tiers::EXECUTES)),
-        )
-        .hand(0, "Tolarian Winds")
-        .battlefield_n(0, "Island", 2);
-        for _ in 0..held {
-            board = board.hand(0, "Grizzly Bears");
-        }
-        let mut g = Game::new(board.libraries("Swamp", 6).prepare());
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2]);
+    for (hand, expected) in [
+        (
+            "; 0H Grizzly Bears*3",
+            "hand 0=3; zone 3=G0; zone 4=G0; zone 5=G0",
+        ),
+        ("", "hand 0=0"),
+    ] {
+        let mut g = setup(
+            &[TOLARIAN_WINDS],
+            &format!(
+                "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Tolarian Winds; 0B Island*2{hand}; libs Swamp*6"
+            ),
+        );
+        exec(&mut g, "cast 0; pay 1,2");
         resolve(&mut g, &[]);
-        for card in 3..3 + held {
-            assert_eq!(g.card_zone(card).unwrap(), Zone::Graveyard { owner: P0 });
-        }
-        assert_eq!(in_hand(&g), held as usize);
+        check(&g, expected);
     }
 }
 
-/// Victimize: "Choose two target creature cards in your graveyard.
-/// Sacrifice a creature. If you do, return the chosen cards to the
-/// battlefield tapped." The chosen cards are the two targets, not the
-/// sacrificed creature or an untargeted graveyard card; with no creature to
-/// sacrifice, nothing returns.
-#[test]
+/// A sacrifice returns just the two announced creatures tapped (CR 701.21a).
 fn victimize_returns_its_targets_only_if_a_creature_was_sacrificed() {
-    for fodder in [true, false] {
-        let mut board = board_with(
-            [VICTIMIZE]
-                .iter()
-                .map(|raw| mtg_witness::lower_tiers(raw, Tiers::EXECUTES)),
-        )
-        .hand(0, "Victimize")
-        .battlefield_n(0, "Swamp", 3)
-        .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
-        .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
-        .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 });
-        if fodder {
-            board = board.battlefield(0, "Grizzly Bears");
-        }
-        let mut g = Game::new(board.libraries("Swamp", 3).prepare());
-        let chosen = [g.obj(4), g.obj(5)];
-        Driver::cast(&mut g, CardId(0));
-        let d = g.req();
-        let answer = d.pick_objects(chosen.to_vec());
-        g.reply(&d, answer);
-        Driver::pay(&mut g, &[1, 2, 3]);
-        let sacrifice: Vec<_> = if fodder { vec![g.obj(7)] } else { vec![] };
-        resolve(&mut g, &sacrifice);
-        assert_eq!(g.card_zone(6).unwrap(), Zone::Graveyard { owner: P0 });
-        for card in [4, 5] {
-            let object = g.current(g.obj(card)).unwrap();
-            if fodder {
-                assert_eq!((object.zone, object.tapped), (Zone::Battlefield, true));
-            } else {
-                assert_eq!(object.zone, Zone::Graveyard { owner: P0 });
-            }
-        }
-        if fodder {
-            assert_eq!(g.card_zone(7).unwrap(), Zone::Graveyard { owner: P0 });
-        }
+    for (fodder, expected) in [
+        (
+            "; 0B Grizzly Bears",
+            "zone 4=B; tap 4=y; zone 5=B; tap 5=y; zone 7=G0",
+        ),
+        ("", "zone 4=G0; zone 5=G0"),
+    ] {
+        let mut g = setup(
+            &[VICTIMIZE],
+            &format!(
+                "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Victimize; 0B Swamp*3; 0G Grizzly Bears*3{fodder}; libs Swamp*3"
+            ),
+        );
+        exec(&mut g, "cast 0; pickc 4,5; pay 1,2,3");
+        let sacrifice = (!fodder.is_empty()).then(|| g.obj(7));
+        resolve(&mut g, sacrifice.as_slice());
+        check(&g, expected);
+        check(&g, "zone 6=G0");
     }
 }
 
@@ -135,23 +106,12 @@ fn victimize_returns_its_targets_only_if_a_creature_was_sacrificed() {
 /// hand. Vito's targeted trigger carries that amount through recovery.
 #[test]
 fn vito_reads_the_life_gain_occurrence_at_resolution() {
-    let prepared = board_with(
-        [VITO, HEARTWARMING_REDEMPTION]
-            .iter()
-            .map(|raw| mtg_witness::lower_tiers(raw, Tiers::EXECUTES)),
-    )
-    .battlefield(0, "Vito, Thorn of the Dusk Rose")
-    .hand(0, "Heartwarming Redemption")
-    .battlefield_n(0, "Mountain", 2)
-    .battlefield_n(0, "Plains", 2)
-    .libraries("Swamp", 6)
-    .prepare();
-    let mut g = Game::new(prepared);
-    Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[2, 3, 4, 5]);
-    for _ in 0..g.live_players().len() {
-        Driver::pass(&mut g);
-    }
+    let mut g = setup(
+        &[VITO, HEARTWARMING_REDEMPTION],
+        "seed=23; life 0=20; life 1=20; profile=counted-results; unstarted; 0B Vito, Thorn of the Dusk Rose; 0H Heartwarming Redemption; 0B Mountain*2; 0B Plains*2; libs Swamp*6",
+    );
+    exec(&mut g, "cast 1; pay 2,3,4,5");
+    exec(&mut g, "pass 4");
     let d = Driver::request(&mut g, 1);
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
     assert_recoverable((&g).into());
@@ -165,8 +125,7 @@ fn vito_reads_the_life_gain_occurrence_at_resolution() {
     assert_recoverable((&g).into());
 
     resolve(&mut g, &[]);
-    assert_eq!(g.life(0), (START + 1).into());
-    assert_eq!(g.life(1), (START - 1).into());
+    check(&g, "life 0=21; life 1=19");
 }
 
 fn group_discard_board(board: Board, name: &str, lands: u32, hands: [u32; 4]) -> Board {
@@ -180,23 +139,12 @@ fn group_discard_board(board: Board, name: &str, lands: u32, hands: [u32; 4]) ->
     board.libraries("Swamp", 8)
 }
 
-#[test]
 fn awaken_counts_each_members_discards_before_creating_their_tokens() {
-    let prepared = group_discard_board(
-        board_with(
-            [AWAKEN, DOUBLING_SEASON]
-                .iter()
-                .map(|raw| mtg_witness::lower_tiers(raw, Tiers::EXECUTES)),
-        ),
-        "Awaken the Erstwhile",
-        5,
-        [2, 3, 0, 1],
-    )
-    .battlefield(1, "Doubling Season")
-    .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
+    let mut g = setup(
+        &[AWAKEN, DOUBLING_SEASON],
+        "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Awaken the Erstwhile; 0B Swamp*5; 0H Grizzly Bears*2; 1H Grizzly Bears*3; 3H Grizzly Bears; 1B Doubling Season; libs Swamp*8",
+    );
+    exec(&mut g, "cast 0; pay 1,2,3,4,5");
     resolve(&mut g, &[]);
 
     for (seat, count) in (0..4).zip([2, 6, 0, 1]) {
@@ -230,25 +178,13 @@ fn awaken_counts_each_members_discards_before_creating_their_tokens() {
     assert_eq!(action_batches, [(6, 0), (0, 3)]);
 }
 
-#[test]
 fn dark_deal_draws_for_each_member_in_apnap_order() {
-    let prepared = group_discard_board(
-        board_with(
-            [DARK_DEAL]
-                .iter()
-                .map(|raw| mtg_witness::lower_tiers(raw, Tiers::EXECUTES)),
-        ),
-        "Dark Deal",
-        3,
-        [3, 2, 0, 4],
-    )
-    .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
-    for _ in 0..g.live_players().len() {
-        Driver::pass(&mut g);
-    }
+    let mut g = setup(
+        &[DARK_DEAL],
+        "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Dark Deal; 0B Swamp*3; 0H Grizzly Bears*3; 1H Grizzly Bears*2; 3H Grizzly Bears*4; libs Swamp*8",
+    );
+    exec(&mut g, "cast 0; pay 1,2,3");
+    exec(&mut g, "pass 4");
     let checkpoint = (0..64)
         .find_map(|_| {
             assert!(matches!(
@@ -286,15 +222,12 @@ fn dark_deal_draws_for_each_member_in_apnap_order() {
     }
 
     let mut departed = g.fork();
-    departed.concede(P1).unwrap();
+    exec(&mut departed, "concede 1");
     resolve(&mut departed, &[]);
-    assert_eq!(departed.hand_cards(P1.0).len(), 0);
-    assert_eq!(departed.hand_cards(3).len(), 3);
+    check(&departed, "hand 1=0; hand 3=3");
     resolve(&mut g, &[]);
 
-    for (seat, count) in (0..4).zip([2, 1, 0, 3]) {
-        assert_eq!(g.hand_cards(seat).len(), count);
-    }
+    check(&g, "hand 0=2; hand 1=1; hand 2=0; hand 3=3");
     let draws = g
         .trace()
         .batches()
@@ -313,18 +246,9 @@ fn dark_deal_draws_for_each_member_in_apnap_order() {
     assert_eq!(draws, [0, 0, 1, 3, 3, 3]);
 }
 
-fn enter_and_pass_trigger(g: &mut Game, lands: &[u32]) {
-    Driver::cast(g, CardId(0));
-    Driver::pay(g, lands);
-    for _ in 0..2 * g.live_players().len() {
-        Driver::pass(g);
-    }
-}
-
 /// Plaguecrafter (CR 701.21a, 101.4): the player who controls the
 /// planeswalker can sacrifice it, including under a destination redirect.
 /// A player who controls only an artifact must instead discard.
-#[test]
 fn plaguecrafter_reports_the_actual_sacrificing_players() {
     use mtg_contracts::kir::{
         Destination, ReplacementRule, Scope, StaticEffect, StaticRule, ZoneExpr,
@@ -361,31 +285,37 @@ fn plaguecrafter_reports_the_actual_sacrificing_players() {
     .battlefield(2, "Sol Ring")
     .prepare();
     let mut g = Game::new(prepared);
-    enter_and_pass_trigger(&mut g, &[1, 2, 3]);
+    exec(&mut g, "cast 0; pay 1,2,3; pass 8");
     for (seat, card) in [(P0, 0), (P1, 40)] {
         let object = g.obj(card);
         let pick = Driver::request(&mut g, 1);
         assert_eq!(pick.player, seat);
         assert!(matches!(pick.reason, Reason::ForcedSacrifice { .. }));
         assert_eq!(pick.objects_offered(), [object]);
-        assert_eq!(g.card_zone(0).unwrap(), Zone::Battlefield);
+        check(&g, "zone 0=B");
         Driver::pick_object(&mut g, object);
     }
     for (seat, card) in [(PlayerId(2), 6), (PlayerId(3), 7)] {
         let pick = Driver::request(&mut g, 1);
         assert_eq!((pick.player, pick.reason), (seat, Reason::ResolveDiscard));
-        assert_eq!(g.card_zone(0).unwrap(), Zone::Graveyard { owner: P0 });
-        assert_eq!(g.card_zone(40).unwrap(), Zone::Exile);
-        assert_eq!(g.card_zone(41).unwrap(), Zone::Battlefield);
+        check(&g, "zone 0=G0; zone 40=E; zone 41=B");
         assert_recoverable_pending(&g);
         let object = g.obj(card);
         Driver::pick_object(&mut g, object);
     }
     resolve(&mut g, &[]);
-    assert_eq!(
-        (0..4)
-            .map(|seat| g.hand_cards(seat).len())
-            .collect::<Vec<_>>(),
-        [1, 1, 0, 0]
-    );
+    check(&g, "hand 0=1; hand 1=1; hand 2=0; hand 3=0");
+}
+
+#[test]
+fn discard_result_drives_the_draw_or_token_count() {
+    tolarian_winds_draws_as_many_cards_as_it_discarded();
+    dark_deal_draws_for_each_member_in_apnap_order();
+    awaken_counts_each_members_discards_before_creating_their_tokens();
+}
+
+#[test]
+fn actual_sacrifices_gate_later_effects() {
+    victimize_returns_its_targets_only_if_a_creature_was_sacrificed();
+    plaguecrafter_reports_the_actual_sacrificing_players();
 }

@@ -3,169 +3,54 @@
 //! patterns; they do not modify or claim new semantics for a card definition.
 use super::*;
 use mtg_contracts::kir::EventPattern;
-fn catalog() -> Catalog {
-    let mut c = FixtureCatalog::Witness.get().clone();
-    let manifest = mtg_witness::CURRENT_MANIFEST;
-    for raw in [
-        mtg_witness::record!("ba5055ce-6809-47a4-bee6-fb97a5b60f8a"),
-        mtg_witness::record!("4caa8e68-e599-416f-b839-3d009569ff29"),
-    ] {
-        let mtg_compiler::CompileResult::Lowered { definition } =
-            mtg_witness::compile(manifest, raw)
-        else {
-            panic!("complete filtered-damage source must lower");
-        };
-        if let Some(existing) = c.definition_by_oracle_id(&definition.oracle_id) {
-            assert_eq!(existing, definition.as_ref());
-        } else {
-            c.definitions.push(*definition);
+use mtg_witness::{check, exec, record, setup};
+const THIEF: &str = record!("ba5055ce-6809-47a4-bee6-fb97a5b60f8a");
+const MYR: &str = record!("4caa8e68-e599-416f-b839-3d009569ff29");
+
+fn fixture() -> Game {
+    let g = setup(
+        &[THIEF, MYR],
+        "any; profile=step-program-domain-witness; unstarted; 2>0B Research Thief; 3>0B Alpha Myr; libs Swamp*8",
+    );
+    for card in [0, 1] {
+        let definition = g.definition(CardId(card)).unwrap();
+        if let Some(existing) = FixtureCatalog::Witness
+            .get()
+            .definition_by_oracle_id(&definition.oracle_id)
+        {
+            assert_eq!(existing, definition);
         }
     }
-    c.schema_version = mtg_contracts::CURRENT_IR_VERSION;
-    c.definitions.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    c.validate().unwrap();
-    c
-}
-fn prepared(sources: &[(&str, u8, u8, Zone)]) -> Prepared {
-    let c = catalog();
-    let mut board = Board::from_catalog(c, "step-program-domain-witness");
-    for &(name, owner, controller, zone) in sources {
-        board = board.card(name, owner, controller, zone);
-    }
-    board = board.libraries("Swamp", 8);
-    board.prepare()
-}
-fn passive(g: &mut Game) {
-    let r = g.req();
-    let (player, decision_id) = (r.player, r.id);
-    let response = match r.clone() {
-        Decision {
-            reason: Reason::Priority,
-            ..
-        } => Answer::Pick {
-            picks: vec![vec![0]],
-        },
-        Decision {
-            reason: Reason::Attackers,
-            ..
-        } => r.attack(vec![]),
-        Decision {
-            reason: Reason::Blockers,
-            ..
-        } => r.block(vec![]),
-        found @ Decision {
-            reason: Reason::OrderTriggers,
-            ..
-        } => {
-            let candidates = found
-                .candidates
-                .iter()
-                .filter_map(|c| {
-                    if let Candidate::Trigger { trigger } = c {
-                        Some(*trigger)
-                    } else {
-                        None
-                    }
-                })
-                .collect::<Vec<_>>();
-            Answer::Order {
-                order: (candidates)
-                    .into_iter()
-                    .map(|trigger| r.test_index(Candidate::Trigger { trigger }))
-                    .collect(),
-            }
-        }
-        found @ Decision {
-            reason: Reason::Discard,
-            ..
-        } => {
-            let count = found.required_count();
-            let candidates = found.objects_offered();
-            r.pick_objects(candidates.into_iter().take(count).collect())
-        }
-        other => panic!("unexpected passive request {other:?}"),
-    };
-    g.respond(player, decision_id, response).unwrap();
-}
-fn to_step(g: &mut Game, number: u64, step: TurnStep) {
-    for _ in 0..500 {
-        let _ = g.req();
-        if g.state.rules.turn.number == number && g.state.rules.turn.step == step {
-            return;
-        }
-        passive(g);
-    }
-    panic!("missing step {number}/{step:?}")
-}
-fn placed(g: &mut Game) {
-    loop {
-        match g.req() {
-            Decision {
-                reason: Reason::Priority,
-                ..
-            } => return,
-            found @ Decision {
-                reason: Reason::OrderTriggers,
-                ..
-            } => {
-                let candidates = found
-                    .candidates
-                    .iter()
-                    .filter_map(|c| {
-                        if let Candidate::Trigger { trigger } = c {
-                            Some(*trigger)
-                        } else {
-                            None
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                {
-                    Driver::answer(
-                        g,
-                        u64::MAX,
-                        Answer::Order {
-                            order: (candidates)
-                                .into_iter()
-                                .map(|trigger| {
-                                    g.next_test_decision()
-                                        .test_index(Candidate::Trigger { trigger })
-                                })
-                                .collect(),
-                        },
-                    )
-                }
-            }
-            r => panic!("placement {r:?}"),
-        }
-    }
-}
-fn resolve(g: &mut Game) {
-    for _ in 0..g.live_players().len() {
-        Driver::answer(
-            g,
-            u64::MAX,
-            Answer::Pick {
-                picks: vec![vec![0]],
-            },
-        );
-    }
-    let _ = g.req();
+    g
 }
 
-fn game() -> Game {
-    Game::new(prepared(&[
-        ("Research Thief", 2, 0, Zone::Battlefield),
-        ("Alpha Myr", 3, 0, Zone::Battlefield),
-    ]))
+fn passive(g: &mut Game) {
+    let d = g.req();
+    let answer = if d.reason == Reason::OrderTriggers {
+        Answer::Order {
+            order: (0..d.candidates.len() as u32).collect(),
+        }
+    } else {
+        default_answer(&d)
+    };
+    g.reply(&d, answer);
 }
-fn attack(g: &mut Game, turn: u64, attacks: &[(u32, u8)]) {
-    to_step(g, turn, TurnStep::DeclareAttackers);
-    let attacks = attacks
-        .iter()
-        .map(|(id, p)| (g.obj(*id), PlayerId(*p)))
-        .collect();
-    Driver::answer(g, u64::MAX, g.next_test_decision().attack(attacks));
+
+fn placed(g: &mut Game) {
+    loop {
+        let d = g.req();
+        match d.reason {
+            Reason::Priority => return,
+            Reason::OrderTriggers => passive(g),
+            _ => panic!("placement {d:?}"),
+        }
+    }
 }
+
+fn resolve(g: &mut Game) {
+    exec(g, &format!("pass {}; req", g.live_players().len()));
+}
+
 fn pending(g: &mut Game) {
     for _ in 0..500 {
         if !g.state.rules.pending_triggers.is_empty() {
@@ -187,7 +72,7 @@ fn witness(t: &PendingTrigger) -> TriggerEventWitness {
 fn grouped_combat_damage_keeps_one_trigger_per_recipient_and_only_matching_members() {
     // Synthetic KIR for the event in the frozen Thopter Spy Network text.
     // Use Research Thief's existing draw program and artifact-creature filter.
-    let mut catalog = catalog();
+    let mut catalog = mtg_witness::catalog(&[THIEF, MYR]);
     let definition = catalog
         .definitions
         .iter_mut()
@@ -210,7 +95,12 @@ fn grouped_combat_damage_keeps_one_trigger_per_recipient_and_only_matching_membe
     }
     let prepared = limit_stack(board.libraries("Swamp", 8).prepare(), 2);
     let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    attack(&mut g, 1, &attacks);
+    let script = attacks
+        .iter()
+        .map(|(source, seat)| format!("{source}->{seat}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    exec(&mut g, &format!("atk {script}"));
     pending(&mut g);
     let grouped = g
         .state
@@ -252,15 +142,8 @@ fn grouped_combat_damage_keeps_one_trigger_per_recipient_and_only_matching_membe
 }
 #[test]
 fn filtered_damage_exact_sources_separate_observer_damager_and_owner() {
-    let mode = TraceMode::Detailed;
-    let mut g = Game::with_trace(
-        prepared(&[
-            ("Research Thief", 2, 0, Zone::Battlefield),
-            ("Alpha Myr", 3, 0, Zone::Battlefield),
-        ]),
-        mode,
-    );
-    attack(&mut g, 1, &[(1, 1)]);
+    let mut g = fixture();
+    exec(&mut g, "atk 1->1");
     pending(&mut g);
     assert_eq!(g.state.rules.pending_triggers.len(), 1);
     let trigger = &g.state.rules.pending_triggers[0];
@@ -279,13 +162,15 @@ fn filtered_damage_exact_sources_separate_observer_damager_and_owner() {
 }
 #[test]
 fn trigger_capacity_fault_rolls_back_last_simultaneous_member_and_replays() {
-    let fixture = prepared(&[
-        ("Research Thief", 0, 0, Zone::Battlefield),
-        ("Alpha Myr", 0, 0, Zone::Battlefield),
-        ("Alpha Myr", 0, 0, Zone::Battlefield),
-    ]);
-    let mut game = Game::with_trace(limit_stack(fixture, 1), TraceMode::Detailed);
-    attack(&mut game, 1, &[(1, 1), (2, 1)]);
+    let base = setup(
+        &[THIEF, MYR],
+        "any; profile=step-program-domain-witness; unstarted; 0B Research Thief; 0B Alpha Myr*2; libs Swamp*8",
+    );
+    let mut game = Game::with_trace(
+        limit_stack(base.prepared.as_ref().clone(), 1),
+        TraceMode::Detailed,
+    );
+    exec(&mut game, "atk 1->1,2->1");
     for _ in 0..100 {
         let before = game.fork();
         match game.advance(Budget::new(1)) {
@@ -302,7 +187,7 @@ fn trigger_capacity_fault_rolls_back_last_simultaneous_member_and_replays() {
                 );
                 assert_eq!(game.state.rules.next_trigger_id, 0);
                 assert!(game.state.rules.pending_triggers.is_empty());
-                assert_eq!(game.state.rules.players[1].life, Quantity::from(40));
+                check(&game, "life 1=40");
                 assert_recoverable((&before).into());
                 let mut restored =
                     Game::restore(game.prepared.as_ref().clone(), &before.snapshot().unwrap())
@@ -324,8 +209,8 @@ fn trigger_capacity_fault_rolls_back_last_simultaneous_member_and_replays() {
 #[test]
 fn filtered_damage_observer_and_damager_departure_preserve_frozen_witness() {
     for departing in [vec![2], vec![3], vec![2, 3]] {
-        let mut g = game();
-        attack(&mut g, 1, &[(1, 1)]);
+        let mut g = fixture();
+        exec(&mut g, "atk 1->1");
         pending(&mut g);
         let frozen = witness(&g.state.rules.pending_triggers[0]);
         for player in departing {

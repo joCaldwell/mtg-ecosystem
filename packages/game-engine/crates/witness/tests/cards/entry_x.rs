@@ -6,8 +6,7 @@ use history_query::HistoryFact;
 use mtg_contracts::TargetDomain;
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
-
-use mtg_witness::record;
+use mtg_witness::{check, exec, record, setup};
 
 /// "When Gadwick enters, draw X cards." Mana cost {X}{U}{U}{U}.
 const GADWICK: &str = record!("c7530ecd-e22f-41e7-a76b-de32809901c8");
@@ -43,11 +42,6 @@ fn draws(game: &Game) -> usize {
         .count()
 }
 
-fn choose_x(game: &mut Game, x: i64) {
-    assert_eq!(Driver::request(game, 1).reason, Reason::AnnounceX);
-    Driver::answer(game, 1, Answer::Number { value: x.into() });
-}
-
 /// Pass priority until `done` holds at a priority window.
 fn pass_until(game: &mut Game, done: impl Fn(&Game) -> bool) {
     for _ in 0..32 {
@@ -55,7 +49,7 @@ fn pass_until(game: &mut Game, done: impl Fn(&Game) -> bool) {
         if done(game) {
             return;
         }
-        Driver::pass(game);
+        exec(game, "pass");
     }
     panic!("priority window never reached");
 }
@@ -66,10 +60,6 @@ fn entry_trigger_on_top(game: &Game) -> bool {
         .stack
         .last()
         .is_some_and(|entry| matches!(entry.kind, StackKind::Triggered { .. }))
-}
-
-fn stack_empty(game: &Game) -> bool {
-    game.state.rules.stack.is_empty()
 }
 
 /// The `completing_spell` of every retained entry row, in order.
@@ -94,28 +84,14 @@ fn carriers(game: &Game) -> Vec<Option<(StackId, Quantity)>> {
         .collect()
 }
 
-/// Cast Gadwick (card 0) for `x` with `x + 3` Islands, then stop with its
-/// entry trigger on the stack. A `sampled` board also puts `x` Islands on
-/// seat 0's library for search capture.
-fn cast_gadwick(x: i64, sampled: bool) -> (Game, StackId) {
-    let lands_needed = usize::try_from(x).unwrap() + 3;
-    let mut game = game(catalog(&[GADWICK]), |board| {
-        let mut board =
-            board
-                .hand(0, "Gadwick, the Wizened")
-                .battlefield_n(0, "Island", lands_needed);
-        // A scenario keeps no own-draw memory, so search capture reads the
-        // drawing seat's library after the draws as its opening library.
-        for _ in 0..if sampled { x } else { 0 } {
-            board = board.library_card("Island", 0);
-        }
-        board
-    });
-    Driver::cast(&mut game, CardId(0));
-    choose_x(&mut game, x);
+fn cast_gadwick() -> (Game, StackId) {
+    let mut game = setup(
+        &[GADWICK],
+        "any; 0H Gadwick, the Wizened; 0B Island*6; libs Island*92",
+    );
+    exec(&mut game, "cast 0; x 3; req");
     let spell = game.state.rules.stack.last().unwrap().id;
-    let paid: Vec<u32> = (1..=u32::try_from(lands_needed).unwrap()).collect();
-    Driver::pay(&mut game, &paid);
+    exec(&mut game, "pay 1,2,3,4,5,6");
     pass_until(&mut game, entry_trigger_on_top);
     (game, spell)
 }
@@ -141,7 +117,7 @@ fn forged_rejects(game: &Game, forge: impl FnOnce(&mut serde_json::Value), expec
 
 #[test]
 fn gadwick_draws_the_x_of_the_spell_that_became_it() {
-    let (mut game, spell) = cast_gadwick(3, false);
+    let (mut game, spell) = cast_gadwick();
     assert_eq!(carriers(&game), [Some((spell, 3.into()))]);
     // The pending trigger survives restore in every trace mode, and its
     // carrier and the cast's mana value (CR 202.3e) both bind X.
@@ -158,7 +134,7 @@ fn gadwick_draws_the_x_of_the_spell_that_became_it() {
         |moved| moved["completing_spell"]["x"] = serde_json::json!("5"),
         "completing spell movement invariant",
     );
-    pass_until(&mut game, stack_empty);
+    exec(&mut game, "settle_stack");
     assert_eq!(draws(&game), 3);
     // CR 107.3m: the permanent's own X is 0.
     let gadwick = game.obj(0);
@@ -180,18 +156,9 @@ fn a_copy_of_gadwick_draws_the_copied_x() {
             .hand(0, "Synthetic Permanent Spell Copier")
             .battlefield_n(0, "Island", 7)
     });
-    Driver::cast(&mut game, CardId(0));
-    choose_x(&mut game, 2);
+    exec(&mut game, "cast 0; x 2; req");
     let original = game.state.rules.stack.last().unwrap().id;
-    Driver::pay(&mut game, &[2, 3, 4, 5, 6]);
-    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
-    Driver::cast(&mut game, CardId(1));
-    let decision = Driver::request(&mut game, 1);
-    let answer = decision
-        .pick_one(&Candidate::Stack { stack: original })
-        .unwrap();
-    game.reply(&decision, answer);
-    Driver::pay(&mut game, &[7, 8]);
+    exec(&mut game, "pay 2,3,4,5,6; cast 1; t s0; pay 7,8");
     pass_until(&mut game, entry_trigger_on_top);
     let [Some((copy, x))] = &carriers(&game)[..] else {
         panic!("one carrier: {:?}", carriers(&game));
@@ -206,14 +173,14 @@ fn a_copy_of_gadwick_draws_the_copied_x() {
             .any(|entry| entry.id == original)
     );
     assert_recoverable((&game).into());
-    Driver::pass(&mut game);
+    exec(&mut game, "pass");
     pass_until(&mut game, |game| {
         game.state.rules.stack.last().map(|entry| entry.id) == Some(original)
     });
     assert_eq!(draws(&game), 2);
 }
 
-pub(super) fn permanent_spell_copier() -> Definition {
+pub(crate) fn permanent_spell_copier() -> Definition {
     let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(TWINCAST)
     else {
         panic!("Twincast must lower")
@@ -228,20 +195,15 @@ pub(super) fn permanent_spell_copier() -> Definition {
 
 #[test]
 fn a_reanimated_gadwick_draws_nothing() {
-    let mut game = game(catalog(&[GADWICK, REANIMATE]), |board| {
-        board
-            .graveyard(0, "Gadwick, the Wizened")
-            .hand(0, "Reanimate")
-            .battlefield(0, "Swamp")
-    });
-    let gadwick = game.obj(0);
-    Driver::cast(&mut game, CardId(1));
-    Driver::pick_object(&mut game, gadwick);
-    Driver::pay(&mut game, &[2]);
+    let mut game = setup(
+        &[GADWICK, REANIMATE],
+        "any; 0G Gadwick, the Wizened; 0H Reanimate; 0B Swamp; libs Island*92",
+    );
+    exec(&mut game, "play 1 t=0 pay=2 prio");
     pass_until(&mut game, entry_trigger_on_top);
     assert_eq!(carriers(&game), [None]);
     assert_recoverable((&game).into());
-    pass_until(&mut game, stack_empty);
+    exec(&mut game, "settle_stack");
     assert_eq!(draws(&game), 0);
 }
 
@@ -251,15 +213,11 @@ fn a_reanimated_gadwick_draws_nothing() {
 /// Dam for X = 2 costs five mana and taps two lands.
 #[test]
 fn each_x_symbol_counts_the_announced_x() {
-    let mut game = game(catalog(&[WALKING_BALLISTA, FLOODWATER_DAM]), |board| {
-        let board = board.hand(0, "Walking Ballista");
-        let board = board.battlefield_n(0, "Island", 4);
-        let board = board.battlefield(0, "Floodwater Dam");
-        let board = board.battlefield_n(0, "Island", 5);
-        board.battlefield_n(0, "Forest", 2)
-    });
-    Driver::cast(&mut game, CardId(0));
-    choose_x(&mut game, 2);
+    let mut game = setup(
+        &[WALKING_BALLISTA, FLOODWATER_DAM],
+        "any; 0H Walking Ballista; 0B Island*4; 0B Floodwater Dam; 0B Island*5; 0B Forest*2; libs Island*92",
+    );
+    exec(&mut game, "cast 0; x 2");
     let d = game.req();
     assert!(matches!(d.reason, Reason::Mana { .. }), "{d:?}");
     let spell = game.state.rules.stack.last().unwrap();
@@ -270,8 +228,8 @@ fn each_x_symbol_counts_the_announced_x() {
         panic!("observation unavailable");
     };
     assert_eq!(view.view.stack[0].mana_value, Some(4.into()));
-    Driver::pay(&mut game, &[1, 2, 3, 4]);
-    pass_until(&mut game, stack_empty);
+    exec(&mut game, "pay 1,2,3,4");
+    exec(&mut game, "settle_stack");
     let ballista = game.current(game.obj(0)).unwrap();
     assert_eq!(ballista.plus_one_counters, 2.into());
     assert_eq!(
@@ -282,30 +240,16 @@ fn each_x_symbol_counts_the_announced_x() {
         0.into()
     );
 
-    let dam = game.obj(5);
-    Driver::action(
-        &mut game,
-        Action::ActivateAbility {
-            object: dam,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    choose_x(&mut game, 2);
-    let d = game.req();
-    assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    let forests = [game.obj(11), game.obj(12)];
-    let picks = forests
-        .iter()
-        .map(|object| d.index(&Candidate::Object { object: *object }).unwrap())
-        .collect();
-    game.reply(&d, Answer::Pick { picks: vec![picks] });
+    exec(&mut game, "act 5; x 2");
+    assert!(matches!(game.req().reason, Reason::Targets { .. }));
+    exec(&mut game, "t 11,12");
     let d = game.req();
     assert!(matches!(d.reason, Reason::Mana { .. }), "{d:?}");
     assert_eq!(
         game.state.rules.stack.last().unwrap().total_cost.generic,
         5.into()
     );
-    Driver::pay(&mut game, &[6, 7, 8, 9, 10]);
-    pass_until(&mut game, stack_empty);
-    assert!(forests.iter().all(|f| game.current(*f).unwrap().tapped));
+    exec(&mut game, "pay 6,7,8,9,10");
+    exec(&mut game, "settle_stack");
+    check(&game, "tap 11=y; tap 12=y");
 }

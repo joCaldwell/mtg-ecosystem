@@ -10,115 +10,14 @@ use mtg_contracts::kir::{
 };
 use mtg_contracts::{Definition, Instruction};
 use mtg_core::testkit::*;
-
-use mtg_witness::record;
+use mtg_witness::{check, exec, record, setup};
 
 const AEGIS_ANGEL: &str = record!("5902e074-7154-4fc7-8776-b87e8b1925e7");
-const KYODAI: &str = record!("d89bd776-8489-4c34-94ea-db1b088d9379");
 const MU_YANLING: &str = record!("5f39accf-62fd-407a-a147-781210569d33");
 const ACT_OF_TREASON: &str = record!("9d08af23-9f4a-4097-9abc-3b17475ab744");
 const ACT_OF_AGGRESSION: &str = record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c");
 
 const P0: PlayerId = PlayerId(0);
-const P1: PlayerId = PlayerId(1);
-const P2: PlayerId = PlayerId(2);
-const P3: PlayerId = PlayerId(3);
-
-fn catalog(extra: Vec<Definition>) -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for definition in [
-        AEGIS_ANGEL,
-        KYODAI,
-        MU_YANLING,
-        ACT_OF_TREASON,
-        ACT_OF_AGGRESSION,
-    ]
-    .map(|raw| mtg_witness::lower_tiers(raw, Tiers::EXECUTES))
-    .into_iter()
-    .chain(extra)
-    {
-        catalog
-            .definitions
-            .retain(|d| d.oracle_id != definition.oracle_id);
-        catalog.definitions.push(definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    catalog
-}
-
-/// Seat 0's precombat main phase. Each entry is (name, controller, in
-/// hand); object ids follow the order.
-fn game(catalog: Catalog, cards: &[(&str, u8, bool)]) -> Game {
-    let mut board = Board::from_catalog(catalog, "cap30-lasting-durations");
-    for &(name, seat, hand) in cards {
-        board = board.permanent_or_hand(name, seat, seat, hand);
-    }
-    board
-        .libraries("Island", 8)
-        .seed([30; 32])
-        .game(TraceMode::Detailed)
-}
-
-/// Pass priority and answer targets with `targets` until `stop` accepts a
-/// decision, which is returned unanswered.
-fn until(
-    g: &mut Game,
-    targets: &[ObjectId],
-    stop: impl Fn(&Game, &Decision<Rules>) -> bool,
-) -> Decision<Rules> {
-    for _ in 0..256 {
-        let d = g.req();
-        if stop(g, &d) {
-            return d;
-        }
-        let answer = match d.reason {
-            Reason::Priority => default_answer(&d),
-            Reason::Targets { .. } => d.targets(targets.to_vec()),
-            Reason::Attackers => d.attack(vec![]),
-            Reason::Blockers => d.block(vec![]),
-            ref reason => panic!("unexpected decision {reason:?}"),
-        };
-        g.reply(&d, answer);
-    }
-    panic!("never stopped");
-}
-
-/// Until the stack is empty and a player holds priority.
-fn settled(g: &mut Game, targets: &[ObjectId]) {
-    until(g, targets, |g, d| {
-        d.reason == Reason::Priority && g.state.rules.stack.is_empty()
-    });
-    g.checked_recoverable();
-}
-
-/// Until priority in live `seat`'s end step.
-fn end_step(g: &mut Game, seat: PlayerId) {
-    until(g, &[], |g, d| {
-        d.reason == Reason::Priority
-            && g.state.rules.active == Some(seat)
-            && g.state.rules.turn.step == TurnStep::End
-    });
-    g.checked_recoverable();
-}
-
-/// Until `seat` holds priority on an empty stack in its main phase.
-fn main_phase(g: &mut Game, seat: PlayerId) {
-    until(g, &[], |g, d| {
-        d.reason == Reason::Priority
-            && d.player == seat
-            && g.state.rules.active == Some(seat)
-            && g.state.rules.turn.step == TurnStep::PrecombatMain
-            && g.state.rules.stack.is_empty()
-    });
-    g.checked_recoverable();
-}
-
-fn controller(g: &Game, object: ObjectId) -> PlayerId {
-    g.current(object).unwrap().controller
-}
 
 fn indestructible(g: &Game, object: ObjectId) -> bool {
     g.visible_object(P0, g.current(object).unwrap())
@@ -126,10 +25,6 @@ fn indestructible(g: &Game, object: ObjectId) -> bool {
         .unwrap()
         .keywords
         .contains(&KeywordAbility::Indestructible)
-}
-
-fn power(g: &Game, object: ObjectId) -> Option<Quantity> {
-    g.characteristics(object).unwrap().power
 }
 
 fn as_long_as(g: &Game) -> usize {
@@ -141,69 +36,32 @@ fn as_long_as(g: &Game) -> usize {
         .count()
 }
 
-/// Cast `card` on `object`, paying {R} for each Phyrexian symbol and the
-/// rest with `lands`.
-fn cast_on(g: &mut Game, card: u32, object: ObjectId, lands: &[u32]) {
-    Driver::cast(g, CardId(card));
-    loop {
-        let d = g.req();
-        let answer = match d.reason {
-            Reason::ManaCostChoices => {
-                let Shape::Pick { slots, .. } = &d.shape else {
-                    panic!("expected pick: {d:?}");
-                };
-                let red = d
-                    .index(&Candidate::HybridPayment {
-                        payment: HybridPayment::Mana(Color::R),
-                    })
-                    .unwrap();
-                Answer::Pick {
-                    picks: slots.iter().map(|_| vec![red]).collect(),
-                }
-            }
-            Reason::Targets { .. } => d.targets(vec![object]),
-            _ => break,
-        };
-        g.reply(&d, answer);
-    }
-    Driver::pay(g, lands);
-}
-
 /// CR 611.2b: Aegis Angel (card 0) gives seat 1's Bears indestructible.
 /// When Act of Treason takes the Angel, seat 0 no longer controls it and
 /// the grant ends; it stays ended when the Angel returns at cleanup.
 /// Cards: 0 Angel, 1-6 Plains, 7 Bears, 8 Act of Treason, 9-11 Mountains.
 #[test]
 fn aegis_angels_grant_ends_when_its_controller_loses_the_angel() {
-    let mut cards = vec![("Aegis Angel", 0, true)];
-    cards.extend([("Plains", 0, false); 6]);
-    cards.extend([
-        ("Grizzly Bears", 1, false),
-        ("Act of Treason", 1, true),
-        ("Mountain", 1, false),
-        ("Mountain", 1, false),
-        ("Mountain", 1, false),
-    ]);
-    let mut g = game(catalog(vec![]), &cards);
+    let mut g = setup(
+        &[AEGIS_ANGEL, ACT_OF_TREASON],
+        "profile=cap30-lasting-durations; seed=30; 0H Aegis Angel; 0B Plains*6; 1B Grizzly Bears; 1H Act of Treason; 1B Mountain*3; libs Island*8",
+    );
     let bears = g.obj(7);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);
-    settled(&mut g, &[bears]);
+    exec(&mut g, "cast 0; pay 1,2,3,4,5,6; choice; t 7; settle");
     let angel = g.obj(0);
     assert!(indestructible(&g, bears));
     assert!(!indestructible(&g, angel));
     assert_eq!(as_long_as(&g), 1);
 
-    main_phase(&mut g, P1);
+    exec(&mut g, "to_main 1; recover");
     assert!(indestructible(&g, bears));
-    cast_on(&mut g, 8, angel, &[9, 10, 11]);
-    settled(&mut g, &[]);
-    assert_eq!(controller(&g, angel), P1);
+    exec(&mut g, "play 8 t=0 pay=9,10,11 check");
+    check(&g, "ctrl 0=1");
     assert!(!indestructible(&g, bears));
     assert_eq!(as_long_as(&g), 0);
 
-    main_phase(&mut g, P0);
-    assert_eq!(controller(&g, angel), P0);
+    exec(&mut g, "to_main 0; recover");
+    check(&g, "ctrl 0=0");
     assert!(!indestructible(&g, bears));
 }
 
@@ -238,30 +96,31 @@ fn reclaiming_angel() -> Definition {
 /// starts at the end of that batch and lasts.
 #[test]
 fn a_pending_grant_starts_when_its_bound_holds_later_in_the_resolution() {
-    let mut cards = vec![("Synthetic Reclaiming Angel", 0, true)];
-    cards.extend([("Plains", 0, false); 6]);
-    cards.extend([("Grizzly Bears", 1, false), ("Act of Aggression", 1, true)]);
-    cards.extend([("Mountain", 1, false); 5]);
-    let mut g = game(catalog(vec![reclaiming_angel()]), &cards);
+    let catalog = mtg_witness::catalog_defs([
+        reclaiming_angel(),
+        mtg_witness::lower_tiers(ACT_OF_AGGRESSION, Tiers::EXECUTES),
+    ]);
+    let mut g = Board::from_catalog(catalog, "cap30-lasting-durations")
+        .seed([30; 32])
+        .hand(0, "Synthetic Reclaiming Angel")
+        .battlefield_n(0, "Plains", 6)
+        .battlefield(1, "Grizzly Bears")
+        .hand(1, "Act of Aggression")
+        .battlefield_n(1, "Mountain", 5)
+        .libraries("Island", 8)
+        .start();
     let bears = g.obj(7);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);
-    until(&mut g, &[bears], |g, d| {
-        d.reason == Reason::Priority
-            && d.player == P1
-            && !g.state.rules.stack.is_empty()
-            && g.current(g.obj(0)).unwrap().zone == Zone::Battlefield
-    });
-    let angel = g.obj(0);
-    cast_on(&mut g, 8, angel, &[9, 10, 11, 12, 13]);
-    settled(&mut g, &[]);
-    assert_eq!(controller(&g, angel), P0);
+    exec(&mut g, "cast 0; pay 1,2,3,4,5,6; choice; t 7; pass");
+    assert_eq!(g.req().player, PlayerId(1));
+    check(&g, "stack=1; zone 0=B");
+    exec(&mut g, "cast 8; hyb R,R; t 0; pay 9,10,11,12,13; settle");
+    check(&g, "ctrl 0=0");
     assert!(indestructible(&g, bears));
     assert_eq!(as_long_as(&g), 1);
     assert!(g.state.rules.pending_effects.is_empty());
 
-    main_phase(&mut g, P1);
-    assert_eq!(controller(&g, angel), P0);
+    exec(&mut g, "to_main 1; recover");
+    check(&g, "ctrl 0=0");
     assert!(indestructible(&g, bears));
 }
 
@@ -272,24 +131,12 @@ fn a_pending_grant_starts_when_its_bound_holds_later_in_the_resolution() {
 /// next turn begins. Cards: 0 Mu Yanling, 1-6 Islands, 7 Bears.
 #[test]
 fn mu_yanlings_pump_ends_where_its_departed_controllers_turn_would_have_begun() {
-    let mut cards = vec![("Mu Yanling, Celestial Wind", 0, true)];
-    cards.extend([("Island", 0, false); 6]);
-    cards.push(("Grizzly Bears", 1, false));
-    let mut g = game(catalog(vec![]), &cards);
-    let bears = g.obj(7);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);
-    settled(&mut g, &[]);
-    let mu = g.obj(0);
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: mu,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
+    let mut g = setup(
+        &[MU_YANLING],
+        "profile=cap30-lasting-durations; seed=30; 0H Mu Yanling, Celestial Wind; 0B Island*6; 1B Grizzly Bears; libs Island*8",
     );
-    settled(&mut g, &[bears]);
-    assert_eq!(power(&g, bears), Some((-3).into()));
+    exec(&mut g, "play 0 pay=1,2,3,4,5,6 check; use 0 t=7 check");
+    check(&g, "pt 7=-3/2");
     assert!(
         g.state
             .rules
@@ -298,16 +145,17 @@ fn mu_yanlings_pump_ends_where_its_departed_controllers_turn_would_have_begun() 
             .any(|e| e.duration.until == Until::ControllerNextTurn)
     );
 
-    main_phase(&mut g, P1);
-    assert_eq!(power(&g, bears), Some((-3).into()));
-    g.concede(P0).unwrap();
+    exec(&mut g, "to_main 1; recover");
+    check(&g, "pt 7=-3/2");
+    exec(&mut g, "concede 0");
     g.checked_recoverable();
-    assert_eq!(power(&g, bears), Some((-3).into()));
-    for seat in [P1, P2, P3] {
-        end_step(&mut g, seat);
-        assert_eq!(power(&g, bears), Some((-3).into()));
+    check(&g, "pt 7=-3/2");
+    for script in ["to End", "to_turn 2; to End", "to_turn 3; to End"] {
+        exec(&mut g, script);
+        g.checked_recoverable();
+        check(&g, "pt 7=-3/2");
     }
-    main_phase(&mut g, P1);
-    assert_eq!(power(&g, bears), Some(2.into()));
+    exec(&mut g, "to_main 1; recover");
+    check(&g, "pt 7=2/2");
     assert!(g.state.rules.effects.is_empty());
 }

@@ -3,10 +3,9 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::evasion::{accepts, attack, checked, game, lowered, offered, refuses, until};
 use mtg_core::testkit::*;
-use mtg_witness::record;
+use mtg_witness::{check, record};
 use std::collections::BTreeMap;
 
-const HUNTED_GHOUL: &str = record!("12827076-450d-42b1-98ca-9f9279a539fc");
 const NORWOOD_RIDERS: &str = record!("1816b87c-73ba-4bfc-a51e-c982381c067d");
 const FAMILIAR_GROUND: &str = record!("3b92c4dc-2605-42f4-a374-c3be4de3279e");
 // The must-attack form reads as the attack-requirement combat rule from
@@ -19,12 +18,9 @@ const BLAZING_ARCHON: &str = record!("82a70e4c-01ed-4280-80e4-86cb2bf6e63d");
 const CLOUD_ELEMENTAL: &str = record!("0b751cc7-3a19-4207-9e64-83e18d279588");
 const RAMPAGING_CERATOPS: &str = record!("91d01119-9b3e-4629-8cf0-bbca2c19a7cc");
 const SPIRE_TRACER: &str = record!("9b38ab81-7ee7-4d89-878b-3507e44836ca");
-const ORCISH_VETERAN: &str = record!("a3b66180-ee08-4bef-90aa-7859dc77cb10");
-const BOWER_PASSAGE: &str = record!("f91ef713-5289-4901-9291-0a5afe6f997b");
 const SACRED_KNIGHT: &str = record!("fe8f5cc0-5849-437f-8d1f-cb191f2fc638");
 
 const SOURCES: &[&str] = &[
-    HUNTED_GHOUL,
     NORWOOD_RIDERS,
     FAMILIAR_GROUND,
     JUGGERNAUT,
@@ -35,8 +31,6 @@ const SOURCES: &[&str] = &[
     CLOUD_ELEMENTAL,
     RAMPAGING_CERATOPS,
     SPIRE_TRACER,
-    ORCISH_VETERAN,
-    BOWER_PASSAGE,
     SACRED_KNIGHT,
 ];
 
@@ -48,20 +42,9 @@ use Zone::Battlefield as B;
 /// "can block only creatures with flying" reads the attacker's.
 #[test]
 fn blocker_filters_read_current_blockers() {
-    let mut g = game(
+    let mut g = mtg_witness::setup(
         SOURCES,
-        &[
-            ("Silhana Ledgewalker", 0, B),
-            ("Steel Leaf Champion", 0, B),
-            ("Sacred Knight", 0, B),
-            ("Spire Tracer", 0, B),
-            ("Storm Crow", 1, B),
-            ("Grizzly Bears", 1, B),
-            ("Royal Assassin", 1, B),
-            ("Colossal Dreadmaw", 1, B),
-            ("Cloud Elemental", 1, B),
-            ("Storm Crow", 0, B),
-        ],
+        "any; unstarted; 0B Silhana Ledgewalker; 0B Steel Leaf Champion; 0B Sacred Knight; 0B Spire Tracer; 1B Storm Crow; 1B Grizzly Bears; 1B Royal Assassin; 1B Colossal Dreadmaw; 1B Cloud Elemental; 0B Storm Crow; libs Island*8",
     );
     let d = attack(&mut g, &[0, 1, 2, 3, 9]);
     let offered = offered(&g, &d);
@@ -82,15 +65,9 @@ fn blocker_filters_read_current_blockers() {
 /// legal block.
 #[test]
 fn blocker_counts_bound_the_whole_declaration() {
-    let mut g = game(
+    let mut g = mtg_witness::setup(
         SOURCES,
-        &[
-            ("Norwood Riders", 0, B),
-            ("Rampaging Ceratops", 0, B),
-            ("Grizzly Bears", 1, B),
-            ("Grizzly Bears", 1, B),
-            ("Grizzly Bears", 1, B),
-        ],
+        "any; unstarted; 0B Norwood Riders; 0B Rampaging Ceratops; 1B Grizzly Bears*3; libs Island*8",
     );
     let d = attack(&mut g, &[0, 1]);
     let Shape::Pick { rules, .. } = &d.shape else {
@@ -114,16 +91,9 @@ fn blocker_counts_bound_the_whole_declaration() {
     refuses(&mut g, &d, &[(2, 1), (3, 1)]);
     accepts(&mut g, &d, &[(2, 1), (3, 1), (4, 1)]);
 
-    let mut g = game(
+    let mut g = mtg_witness::setup(
         SOURCES,
-        &[
-            ("Rampaging Ceratops", 0, B),
-            ("Grizzly Bears", 0, B),
-            ("Familiar Ground", 0, B),
-            ("Grizzly Bears", 1, B),
-            ("Grizzly Bears", 1, B),
-            ("Grizzly Bears", 1, B),
-        ],
+        "any; unstarted; 0B Rampaging Ceratops; 0B Grizzly Bears; 0B Familiar Ground; 1B Grizzly Bears*3; libs Island*8",
     );
     let d = attack(&mut g, &[0, 1]);
     refuses(&mut g, &d, &[(3, 0)]);
@@ -158,33 +128,19 @@ fn attack_offer(g: &Game, d: &Decision<Rules>) -> BTreeMap<u32, (Vec<u8>, u32)> 
         .collect()
 }
 
-const MOBILE_FORT: &str = record!("0547e426-e23e-4c60-ba6b-cfd4b5ff8485");
 const HECKLING_FIENDS: &str = record!("4b8fb8dc-f1c5-4994-8a58-4849e7e85539");
-const ROLLING_STONES: &str = record!("7ce533d0-8b6e-46d8-b21e-a2932bdffb67");
 const BOILING_BLOOD: &str = record!("cd55a003-da0d-4522-b08a-d0731b1050c6");
-const RETURNED_PHALANX: &str = record!("f8d64a8e-1bff-4960-bc36-1fbb4fc18c8f");
 
-const TURN_SOURCES: &[&str] = &[
-    MOBILE_FORT,
-    HECKLING_FIENDS,
-    ROLLING_STONES,
-    RETURNED_PHALANX,
-];
+const TURN_SOURCES: &[&str] = &[HECKLING_FIENDS];
 
 /// CR 508.1d, 611.2c: "Target creature attacks this turn if able" makes
 /// the announced creature's slot required for this turn only.
 #[test]
 fn attacks_this_turn_if_able_requires_the_target() {
     assert!(lowered(BOILING_BLOOD).validate().is_ok());
-    let mut g = game(
+    let mut g = mtg_witness::setup(
         TURN_SOURCES,
-        &[
-            ("Heckling Fiends", 0, B),
-            ("Grizzly Bears", 0, B),
-            ("Mountain", 0, B),
-            ("Mountain", 0, B),
-            ("Mountain", 0, B),
-        ],
+        "any; unstarted; 0B Heckling Fiends; 0B Grizzly Bears; 0B Mountain*3; libs Island*8",
     );
     let bears = g.obj(1);
     {
@@ -208,13 +164,9 @@ const DORAN: &str = record!("a46d96d9-8e59-4777-8208-7730b9e33240");
 
 #[test]
 fn combat_damage_assignment_uses_toughness_for_attackers_and_blockers() {
-    let mut g = game(
+    let mut g = mtg_witness::setup(
         &[DORAN],
-        &[
-            ("Doran, the Siege Tower", 0, B),
-            ("Storm Crow", 1, B),
-            ("Grizzly Bears", 1, B),
-        ],
+        "any; unstarted; 0B Doran, the Siege Tower; 1B Storm Crow; 1B Grizzly Bears; libs Island*8",
     );
     let d = attack(&mut g, &[0]);
     accepts(&mut g, &d, &[(1, 0), (2, 0)]);
@@ -260,14 +212,9 @@ const PALACE_GUARD: &str = record!("5c92f375-ae6a-4be5-a499-ab87d6bdc49b");
 
 #[test]
 fn unlimited_blocking_allows_joint_lethal_assignments_from_two_tramplers() {
-    let mut g = game(
+    let mut g = mtg_witness::setup(
         &[PALACE_GUARD],
-        &[
-            ("Colossal Dreadmaw", 0, B),
-            ("Colossal Dreadmaw", 0, B),
-            ("Grizzly Bears", 0, B),
-            ("Palace Guard", 1, B),
-        ],
+        "any; unstarted; 0B Colossal Dreadmaw*2; 0B Grizzly Bears; 1B Palace Guard; libs Island*8",
     );
     let d = attack(&mut g, &[0, 1, 2]);
     let Shape::Pick { slots, .. } = &d.shape else {
@@ -336,7 +283,7 @@ fn unlimited_blocking_allows_joint_lethal_assignments_from_two_tramplers() {
         d.damage_to(vec![(targets[0], 0.into()), (targets[1], 1.into())]),
     );
     let _ = until(&mut g, &Reason::Priority);
-    assert_eq!(g.state.rules.players[1].life, 30.into());
+    check(&g, "life 1=30");
     checked(&g);
 }
 

@@ -1,9 +1,9 @@
 //! Query predictions from the named fixture board, checked against derived and permitted facts.
-use super::damage_controller_discard_tests::{answer, settle, to_step};
 use super::*;
 use mtg_contracts::kir::{Atom, Pred, ZoneExpr};
 use mtg_contracts::{CreaturePowerFilter, PermanentFilter};
 use mtg_core::testkit::query::{self, ObjectFacts, Tri};
+use mtg_witness::exec;
 
 const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
 const CROW: &str = "000d5588-5a4c-434e-988d-396632ade42c";
@@ -50,56 +50,22 @@ fn board() -> Board {
         });
         id
     };
-    let mut first = vec![];
-    for seat in 0..4u8 {
+    for seat in 0..4 {
         for oracle in [BEARS, CROW, DREADMAW, SOL_RING, FOREST, CREATURE_LAND] {
-            first.push((seat, oracle, place(oracle, seat, seat, Zone::Battlefield)));
+            place(oracle, seat, seat, Zone::Battlefield);
         }
-        place(
-            BEARS,
-            seat,
-            seat,
-            Zone::Graveyard {
-                owner: PlayerId(seat),
-            },
-        );
-        place(
-            SOL_RING,
-            seat,
-            seat,
-            Zone::Graveyard {
-                owner: PlayerId(seat),
-            },
-        );
-        place(
-            BOLT,
-            seat,
-            seat,
-            Zone::Hand {
-                owner: PlayerId(seat),
-            },
-        );
+        let owner = PlayerId(seat);
+        for oracle in [BEARS, SOL_RING] {
+            place(oracle, seat, seat, Zone::Graveyard { owner });
+        }
+        place(BOLT, seat, seat, Zone::Hand { owner });
         for _ in 0..3 {
-            place(
-                FOREST,
-                seat,
-                seat,
-                Zone::Library {
-                    owner: PlayerId(seat),
-                },
-            );
+            place(FOREST, seat, seat, Zone::Library { owner });
         }
     }
     // Derived power differs from printed power, and control from ownership.
     place(ANTHEM, 0, 0, Zone::Battlefield);
     place(DREADMAW, 2, 3, Zone::Battlefield);
-    let card = |seat: u8, oracle: &str| {
-        first
-            .iter()
-            .find(|(s, o, _)| *s == seat && *o == oracle)
-            .unwrap()
-            .2
-    };
     let prepared = Prepared {
         catalog_digest: digest(&catalog).unwrap(),
         catalog: Arc::new(catalog),
@@ -109,56 +75,26 @@ fn board() -> Board {
         stack_limit: None,
     };
     let mut game = Game::new(prepared);
-    to_step(&mut game, 1, TurnStep::DeclareAttackers);
-    let attacker = game.obj(card(0, DREADMAW).0);
-    let blocker = game.obj(card(1, BEARS).0);
-    {
-        let selected_answer = game
-            .next_test_decision()
-            .attack(vec![(attacker, PlayerId(1))]);
-        answer(&mut game, selected_answer)
-    };
-    loop {
-        match settle(&mut game) {
-            Decision {
-                reason: Reason::Blockers,
-                ..
-            } => {
-                let selected_answer = game.next_test_decision().block(vec![(blocker, attacker)]);
-                answer(&mut game, selected_answer)
-            }
-            Decision {
-                reason: Reason::Priority,
-                ..
-            } if game.state.rules.turn.step == TurnStep::DeclareBlockers => {
-                break;
-            }
-            Decision {
-                reason: Reason::Priority,
-                ..
-            } => {
-                let selected_answer = Answer::Pick {
-                    picks: vec![vec![0]],
-                };
-                answer(&mut game, selected_answer)
-            }
-            other => panic!("unexpected combat request {other:?}"),
-        }
-    }
-    // Status facts no archived card here supplies: tapped noncreatures, three
-    // +1/+1 counters and a phased-out permanent.
-    let grown = game.obj(card(2, BEARS).0);
-    let phased = game.obj(card(3, CROW).0);
+    let [attacker, blocker, grown, phased] = [2, 12, 24, 37].map(|id| game.obj(id));
+    exec(&mut game, "to Attackers");
+    let d = game.req();
+    game.reply(&d, d.attack(vec![(attacker, PlayerId(1))]));
+    exec(&mut game, "to Blockers");
+    let d = game.req();
+    game.reply(&d, d.block(vec![(blocker, attacker)]));
+    exec(&mut game, "req");
+    // Synthetic status facts on the fixed slots below.
     let objects = &mut game.state.rules.objects;
-    objects.get_mut(&card(2, SOL_RING)).unwrap().tapped = true;
-    objects.get_mut(&card(2, FOREST)).unwrap().tapped = true;
+    for card in [27, 28] {
+        objects.get_mut(&CardId(card)).unwrap().tapped = true;
+    }
     objects.get_mut(&grown.card).unwrap().plus_one_counters = Quantity::from(3);
     objects.get_mut(&phased.card).unwrap().phased_out = Some(phasing::PhaseReturn::Direct {
         controller_at_phase_out: PlayerId(3),
     });
     game.refresh_visibility().unwrap();
     Board {
-        creature_land: game.obj(card(1, CREATURE_LAND).0),
+        creature_land: game.obj(17),
         grown,
         phased,
         attacker,

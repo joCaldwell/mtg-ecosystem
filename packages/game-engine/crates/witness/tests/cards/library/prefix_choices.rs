@@ -35,19 +35,6 @@ const WARM_WELCOME: &str = record!("53807ded-5bbb-44a1-9c22-ffdd4b8523e0");
 /// of your library in any order. ..."
 const COURT_HUSSAR: &str = record!("74fedfc4-3eb7-4845-9d3e-9d5243a0062a");
 
-/// Four seats; `spell` in seat 0's hand with `lands` to pay for it, then
-/// `cards` on top of seat 0's library, top first.
-fn table(raw: &[&str], spell: &str, lands: &[&str], cards: &[&str]) -> Game {
-    let mut setup = board(raw).hand(0, spell);
-    for land in lands {
-        setup = setup.battlefield(0, land);
-    }
-    for card in cards {
-        setup = setup.library_card(card, 0);
-    }
-    setup.empty_libraries().game(TraceMode::Detailed)
-}
-
 /// The observations of seats 1-3.
 fn observers(g: &Game) -> Vec<Observation> {
     (1..4).map(|seat| g.observe_seat(seat)).collect()
@@ -72,24 +59,11 @@ fn objects_of(g: &Game, cards: &[CardId]) -> Vec<ObjectId> {
 /// to order the other four on the bottom (CR 401.4).
 #[test]
 fn collected_company_puts_two_and_orders_the_rest_on_the_bottom() {
-    let lands = ["Forest"; 4];
-    let mut g = table(
+    let mut g = setup(
         &[COLLECTED_COMPANY],
-        "Collected Company",
-        &lands,
-        &[
-            "Grizzly Bears",
-            "Colossal Dreadmaw",
-            "Llanowar Elves",
-            "Forest",
-            "Storm Crow",
-            "Lightning Bolt",
-            "Island",
-        ],
+        "profile=r4-library-witness; empty; 0H Collected Company; 0B Forest*4; 0L Grizzly Bears; 0L Colossal Dreadmaw; 0L Llanowar Elves; 0L Forest; 0L Storm Crow; 0L Lightning Bolt; 0L Island",
     );
-    g.play_spell(0)
-        .pay(&(1..=lands.len() as u32).collect::<Vec<_>>())
-        .to_priority();
+    exec(&mut g, "play 0 pay=1,2,3,4 prio");
     let original = library(&g, 0);
     let d = g.next_choice();
     assert_eq!(
@@ -107,36 +81,9 @@ fn collected_company_puts_two_and_orders_the_rest_on_the_bottom() {
     assert_recoverable((&g).into());
     let bottom = [original[5], original[3], original[1], original[2]];
     take(&mut g, Reason::OrderLibraryBottom, &bottom);
-    g.settle_and_recover();
-    for card in [original[0], original[4]] {
-        assert_eq!(zone_of(&g, card), Some(Zone::Battlefield));
-    }
+    exec(&mut g, "settle");
+    check(&g, "zone 5=B; zone 9=B");
     assert_eq!(library(&g, 0), [&original[6..], &bottom[..]].concat());
-}
-
-/// Kinnan on the battlefield with seven lands to pay for its activation,
-/// and `cards` on top of seat 0's library.
-fn kinnan(cards: &[&str]) -> Game {
-    let mut setup = board(&[KINNAN, CHANGELING_OUTCAST]).battlefield(0, "Kinnan, Bonder Prodigy");
-    for land in [
-        "Forest", "Forest", "Forest", "Forest", "Forest", "Forest", "Island",
-    ] {
-        setup = setup.battlefield(0, land);
-    }
-    for card in cards {
-        setup = setup.library_card(card, 0);
-    }
-    let mut g = setup.empty_libraries().game(TraceMode::Detailed);
-    let kinnan = g.obj(0);
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: kinnan,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    Driver::pay(&mut g, &(1..=7).collect::<Vec<_>>());
-    g
 }
 
 /// W2, W6: Kinnan's activation offers a non-Human creature card and
@@ -144,14 +91,11 @@ fn kinnan(cards: &[&str]) -> Game {
 /// bottom in one random placement with no order question.
 #[test]
 fn kinnan_offers_only_non_human_creatures_and_randomizes_the_rest() {
-    let mut g = kinnan(&[
-        "Soul's Attendant",
-        "Grizzly Bears",
-        "Changeling Outcast",
-        "Forest",
-        "Azure Mage",
-        "Island",
-    ]);
+    let mut g = setup(
+        &[KINNAN, CHANGELING_OUTCAST],
+        "profile=r4-library-witness; empty; 0B Kinnan, Bonder Prodigy; 0B Forest*6; 0B Island; 0L Soul's Attendant; 0L Grizzly Bears; 0L Changeling Outcast; 0L Forest; 0L Azure Mage; 0L Island",
+    );
+    exec(&mut g, "use 0 pay=1,2,3,4,5,6,7 prio");
     let original = library(&g, 0);
     let d = g.next_choice();
     assert_eq!(
@@ -163,7 +107,7 @@ fn kinnan_offers_only_non_human_creatures_and_randomizes_the_rest() {
     inspect_private_prefix(&mut g, 5, 1, 0, 1);
     take(&mut g, Reason::ChooseInspected, &[original[1]]);
     // CR 401.4: a random order asks no one.
-    g.settle_and_recover();
+    exec(&mut g, "settle");
     assert_eq!(zone_of(&g, original[1]), Some(Zone::Battlefield));
     let after = library(&g, 0);
     assert_eq!(after[0], original[5]);
@@ -182,26 +126,15 @@ fn kinnan_offers_only_non_human_creatures_and_randomizes_the_rest() {
 fn forbidden_alchemy_hides_the_card_put_into_hand() {
     let mut worlds = vec![];
     for taken in [0, 1] {
-        let lands = ["Island"; 3];
-        let mut g = table(
+        let mut g = setup(
             &[FORBIDDEN_ALCHEMY],
-            "Forbidden Alchemy",
-            &lands,
-            &[
-                "Grizzly Bears",
-                "Grizzly Bears",
-                "Lightning Bolt",
-                "Forest",
-                "Island",
-            ],
+            "profile=r4-library-witness; empty; 0H Forbidden Alchemy; 0B Island*3; 0L Grizzly Bears*2; 0L Lightning Bolt; 0L Forest; 0L Island",
         );
-        g.play_spell(0)
-            .pay(&(1..=lands.len() as u32).collect::<Vec<_>>())
-            .to_priority();
+        exec(&mut g, "play 0 pay=1,2,3 prio");
         let original = library(&g, 0);
         inspect_private_prefix(&mut g, 4, 4, 1, 1);
         take(&mut g, Reason::ChooseInspected, &[original[taken]]);
-        g.settle_and_recover();
+        exec(&mut g, "settle");
         assert_eq!(
             zone_of(&g, original[taken]),
             Some(Zone::Hand { owner: PlayerId(0) })
@@ -232,20 +165,11 @@ fn forbidden_alchemy_hides_the_card_put_into_hand() {
 fn diabolic_vision_orders_the_rest_on_top() {
     let mut worlds = vec![];
     for reverse in [false, true] {
-        let mut g = table(
+        let mut g = setup(
             &[DIABOLIC_VISION],
-            "Diabolic Vision",
-            &["Island", "Swamp"],
-            &[
-                "Forest",
-                "Grizzly Bears",
-                "Island",
-                "Lightning Bolt",
-                "Plains",
-                "Swamp",
-            ],
+            "profile=r4-library-witness; empty; 0H Diabolic Vision; 0B Island; 0B Swamp; 0L Forest; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Plains; 0L Swamp",
         );
-        g.play_spell(0).pay(&[1, 2]).to_priority();
+        exec(&mut g, "play 0 pay=1,2 prio");
         let original = library(&g, 0);
         inspect_private_prefix(&mut g, 5, 5, 1, 1);
         take(&mut g, Reason::ChooseInspected, &[original[1]]);
@@ -256,7 +180,7 @@ fn diabolic_vision_orders_the_rest_on_top() {
             top.reverse();
         }
         take(&mut g, Reason::OrderLibraryTop, &top);
-        g.settle_and_recover();
+        exec(&mut g, "settle");
         assert_eq!(library(&g, 0), [&top[..], &original[5..]].concat());
         worlds.push(observers(&g));
     }
@@ -268,27 +192,15 @@ fn diabolic_vision_orders_the_rest_on_top() {
 /// the token sentence still resolves.
 #[test]
 fn warm_welcome_reveals_the_creature_it_takes_and_makes_a_citizen() {
-    let lands = ["Forest"; 3];
-    let mut g = table(
+    let mut g = setup(
         &[WARM_WELCOME],
-        "Warm Welcome",
-        &lands,
-        &[
-            "Forest",
-            "Grizzly Bears",
-            "Island",
-            "Lightning Bolt",
-            "Plains",
-            "Swamp",
-        ],
+        "profile=r4-library-witness; empty; 0H Warm Welcome; 0B Forest*3; 0L Forest; 0L Grizzly Bears; 0L Island; 0L Lightning Bolt; 0L Plains; 0L Swamp",
     );
-    g.play_spell(0)
-        .pay(&(1..=lands.len() as u32).collect::<Vec<_>>())
-        .to_priority();
+    exec(&mut g, "play 0 pay=1,2,3 prio");
     let original = library(&g, 0);
     inspect_private_prefix(&mut g, 5, 1, 0, 1);
     take(&mut g, Reason::ChooseInspected, &[original[1]]);
-    g.settle_and_recover();
+    exec(&mut g, "settle");
     assert_eq!(
         zone_of(&g, original[1]),
         Some(Zone::Hand { owner: PlayerId(0) })
@@ -309,25 +221,18 @@ fn warm_welcome_reveals_the_creature_it_takes_and_makes_a_citizen() {
 #[test]
 fn court_hussar_asks_for_the_order_of_the_rest() {
     for reverse in [false, true] {
-        let lands = ["Island"; 3];
-        let mut g = table(
+        let mut g = setup(
             &[COURT_HUSSAR],
-            "Court Hussar",
-            &lands,
-            &["Forest", "Grizzly Bears", "Lightning Bolt", "Island"],
+            "profile=r4-library-witness; empty; 0H Court Hussar; 0B Island*3; 0L Forest; 0L Grizzly Bears; 0L Lightning Bolt; 0L Island",
         );
-        g.play_spell(0)
-            .pay(&(1..=lands.len() as u32).collect::<Vec<_>>())
-            .to_priority();
+        exec(&mut g, "play 0 pay=1,2,3 prio");
         let original = library(&g, 0);
         // Its look and its "sacrifice it unless {W} was spent" trigger
         // together; either order reaches the look.
         let d = g.next_choice();
         assert_eq!(d.reason, Reason::OrderTriggers);
-        let order = Answer::Order {
-            order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
-        };
-        g.reply(&d, order);
+        assert_eq!(d.candidates.len(), 2);
+        exec(&mut g, "order 0,1");
         inspect_private_prefix(&mut g, 3, 3, 1, 1);
         take(&mut g, Reason::ChooseInspected, &[original[1]]);
         assert_eq!(g.next_choice().reason, Reason::OrderLibraryBottom);
@@ -336,7 +241,7 @@ fn court_hussar_asks_for_the_order_of_the_rest() {
             bottom.reverse();
         }
         take(&mut g, Reason::OrderLibraryBottom, &bottom);
-        g.settle_and_recover();
+        exec(&mut g, "settle");
         assert_eq!(
             zone_of(&g, original[1]),
             Some(Zone::Hand { owner: PlayerId(0) })
@@ -386,7 +291,7 @@ fn cor14_simultaneous_grants_keep_observer_order_independent_of_physical_ids() {
         let initial = (0..4)
             .map(|seat| game.observe_seat(seat))
             .collect::<Vec<_>>();
-        game.play_spell(0).pay(&[1, 2, 3, 4]).to_priority();
+        exec(&mut game, "play 0 pay=1,2,3,4 prio");
         let picks = library(&game, 0)
             .into_iter()
             .filter(|card| matches!(card.0, 6 | 7))
@@ -394,11 +299,11 @@ fn cor14_simultaneous_grants_keep_observer_order_independent_of_physical_ids() {
         take(&mut game, Reason::ChooseInspected, &picks);
         let bottom = game.next_choice();
         assert_eq!(bottom.reason, Reason::OrderLibraryBottom);
-        Driver::answer(&mut game, 1, Answer::Order { order: vec![0, 1] });
+        exec(&mut game, "order 0,1");
         let order = game.next_choice();
         assert_eq!(order.reason, Reason::OrderTriggers);
-        Driver::answer(&mut game, 1, Answer::Order { order: vec![0, 1] });
-        game.settle_and_recover();
+        exec(&mut game, "order 0,1");
+        exec(&mut game, "settle");
         let observer = game.observe_seat(1);
         let grant_orders = observer
             .view
@@ -427,8 +332,7 @@ fn cor14_simultaneous_grants_keep_observer_order_independent_of_physical_ids() {
         let priority = all_seats(&game);
         let mut game = restore_snapshot(&game, &game.snapshot().unwrap());
         assert_eq!(all_seats(&game), priority);
-        let source = game.obj(5);
-        Driver::action(&mut game, Action::ActivateMana { object: source });
+        exec(&mut game, "mana 5");
         let choice = Driver::request(&mut game, 1);
         assert!(matches!(choice.reason, Reason::ManaAbility { .. }));
         assert_eq!(choice.candidates.len(), 2);
@@ -527,30 +431,11 @@ fn cor14_effect_list_and_target_order_across_hidden_ids() {
         let mut game = Game::new(witness_scenario(catalog.clone(), config));
         let before = all_seats(&game);
         if different_turns {
-            game.play_spell(15).pay(&[1, 2]).to_priority();
-            game.settle_and_recover();
-            for _ in 0..250 {
-                let request = Driver::request(&mut game, 1);
-                if game.state.rules.turn.number == 5
-                    && game.state.rules.turn.step == TurnStep::PrecombatMain
-                {
-                    break;
-                }
-                let answer = match request.reason {
-                    Reason::Priority => request
-                        .pick_one(&Candidate::Action {
-                            action: Action::Pass,
-                        })
-                        .unwrap(),
-                    Reason::Attackers => request.attack(vec![]),
-                    _ => panic!("unexpected turn-boundary decision: {:?}", request.reason),
-                };
-                game.reply(&request, answer);
-            }
-            assert_eq!(game.state.rules.turn.number, 5);
-            assert_eq!(game.state.rules.turn.step, TurnStep::PrecombatMain);
+            exec(&mut game, "play 15 pay=1,2 prio; settle");
+            exec(&mut game, "to_main 0");
+            check(&game, "turn=5; step=Main");
         }
-        game.play_spell(0).pay(&[1, 2, 3, 4]).to_priority();
+        exec(&mut game, "play 0 pay=1,2,3,4 prio");
         let picks = if different_turns {
             vec![CardId(if reverse { 14 } else { 13 })]
         } else {
@@ -560,20 +445,18 @@ fn cor14_effect_list_and_target_order_across_hidden_ids() {
         if different_turns {
             let order = game.next_choice();
             assert_eq!(order.reason, Reason::OrderLibraryBottom);
-            Driver::answer(&mut game, 1, Answer::Order { order: vec![0, 1] });
+            exec(&mut game, "order 0,1");
         }
-        game.settle_and_recover();
+        exec(&mut game, "settle");
         let after_entry = all_seats(&game);
-        game.play_spell(10).pay(&[5, 6, 7, 8, 9]).to_priority();
-        game.settle_and_recover();
+        exec(&mut game, "play 10 pay=5,6,7,8,9 prio; settle");
         let installed = all_seats(&game);
         let gemhide = game.obj(if reverse { 14 } else { 13 });
         assert_eq!(game.definition(gemhide.card).unwrap().name, GEMHIDE);
-        game.play_spell(11)
-            .target_obj(gemhide)
-            .pay(&[12])
-            .to_priority();
-        game.settle_and_recover();
+        exec(
+            &mut game,
+            &format!("play 11 t={} pay=12 check", gemhide.card.0),
+        );
         let after = all_seats(&game);
         let restored = restore_snapshot(&game, &game.snapshot().unwrap());
         assert_eq!(all_seats(&restored), after);

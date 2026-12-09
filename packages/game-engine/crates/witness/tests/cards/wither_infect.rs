@@ -3,6 +3,7 @@
 use super::*;
 use crate::costs::add_creature_counter_replacement;
 use mtg_core::SnapshotVerifier;
+use mtg_witness::{check, exec, setup};
 use serde_json::{Value, json};
 
 const BLAST: &str = record!("e296581d-01ac-43bf-898c-2edb4c81bcbe");
@@ -25,10 +26,6 @@ const P1: PlayerId = PlayerId(1);
 const P2: PlayerId = PlayerId(2);
 const P3: PlayerId = PlayerId(3);
 const MINUS: CounterKind = CounterKind::MinusOneMinusOne;
-
-fn damage_board(records: &[&str]) -> Board {
-    Board::from_catalog(mtg_witness::catalog(records), "damage-placements")
-}
 
 fn damage_receipt(
     game: &mut Game,
@@ -95,34 +92,24 @@ fn main_of(game: &mut Game, seat: PlayerId) {
 
 #[test]
 fn puncture_blast_and_ram_gang_use_the_same_counter_replacements() {
-    for combat in [false, true] {
-        for (season, vizier, placed) in [(true, false, 3), (false, true, 2), (true, true, 4)] {
-            let card = if combat {
-                "Boggart Ram-Gang"
-            } else {
-                "Puncture Blast"
-            };
-            let mut scenario = damage_board(&[BLAST, RAM_GANG, VIZIER, SEASON, DEFENSES])
-                .permanent_or_hand(card, 0, 0, !combat)
-                .battlefield_n(0, "Mountain", 3)
-                .battlefield(1, "Colossal Dreadmaw")
-                .battlefield(0, "Flourishing Defenses");
-            if season {
-                scenario = scenario.battlefield(1, "Doubling Season");
-            }
-            if vizier {
-                scenario = scenario.battlefield(1, "Vizier of Remedies");
-            }
-            let mut game = Game::new(scenario.libraries("Forest", 3).prepare());
+    for (source, combat) in [("0H Puncture Blast", false), ("0B Boggart Ram-Gang", true)] {
+        for (replacements, placed) in [
+            ("1B Doubling Season", 3),
+            ("1B Vizier of Remedies", 2),
+            ("1B Doubling Season; 1B Vizier of Remedies", 4),
+        ] {
+            let mut game = setup(
+                &[BLAST, RAM_GANG, VIZIER, SEASON, DEFENSES],
+                &format!(
+                    "any; profile=damage-placements; unstarted; {source}; 0B Mountain*3; 1B Colossal Dreadmaw; 0B Flourishing Defenses; {replacements}; libs Forest*3"
+                ),
+            );
             let dealer = game.obj(0);
             let holder = game.obj(4);
             let row = if combat {
                 damage_receipt(&mut game, &[(dealer, P1)], &[(holder, dealer)])
             } else {
-                game.play_spell(0)
-                    .targets(vec![TargetEntity::Object { object: holder }])
-                    .pay(&[1, 2, 3])
-                    .to_priority();
+                exec(&mut game, "play 0 t=4 pay=1,2,3 prio");
                 damage_receipt(&mut game, &[], &[])
             };
             assert_eq!(game.counters(holder, MINUS), placed.into());
@@ -140,15 +127,16 @@ fn puncture_blast_and_ram_gang_use_the_same_counter_replacements() {
 
 #[test]
 fn glistener_elf_places_the_tenth_poison_counter_on_an_opponent() {
-    let board = damage_board(&[ELF]).battlefield_n(0, "Glistener Elf", 10);
-    let mut game = Game::new(board.libraries("Forest", 3).prepare());
+    let mut game = setup(
+        &[ELF],
+        "any; profile=damage-placements; unstarted; 0B Glistener Elf*10; libs Forest*3",
+    );
     let attacks: Vec<_> = (0..10).map(|id| (game.obj(id), P1)).collect();
     let row = damage_receipt(&mut game, &attacks, &[]);
     assert_eq!(row.actual.damage.unwrap().placements.len(), 10);
-    assert_eq!(game.state.rules.players[1].poison_counters, 10.into());
-    assert_eq!(game.state.rules.players[1].life, 40.into());
+    check(&game, "poison 1=10; life 1=40");
     assert_eq!(game.live_players(), [P0, P1, P2, P3]);
-    game.req();
+    exec(&mut game, "req");
     assert_eq!(game.live_players(), [P0, P2, P3]);
     assert_eq!(
         game.trace()
@@ -159,26 +147,10 @@ fn glistener_elf_places_the_tenth_poison_counter_on_an_opponent() {
     );
 }
 
-fn redirect_board(watchers: &[&str]) -> Board {
-    let mut records = vec![FLENSERMITE, RAM_GANG, PARIAH, OX];
-    records.extend_from_slice(watchers);
-    damage_board(&records)
-        .battlefield(0, "Flensermite")
-        .battlefield(0, "Grizzly Bears")
-        .battlefield(0, "Yoked Ox")
-        .battlefield(1, "Boggart Ram-Gang")
-        .hand(1, "Pariah")
-        .battlefield_n(1, "Plains", 3)
-}
-
 fn redirected_hits(game: &mut Game) -> (ObjectId, OccurrenceResult) {
     let [flenser, ordinary, holder, ram] = [0, 1, 2, 3].map(|id| game.obj(id));
     main_of(game, P1);
-    game.play_spell(4)
-        .targets(vec![TargetEntity::Object { object: holder }])
-        .pay(&[5, 6, 7])
-        .to_priority();
-    settle(game);
+    exec(game, "play 4 t=2 pay=5,6,7 check");
     main_of(game, P0);
     let receipt = damage_receipt(
         game,
@@ -190,12 +162,9 @@ fn redirected_hits(game: &mut Game) -> (ObjectId, OccurrenceResult) {
 
 #[test]
 fn nest_of_scarabs_binds_only_its_controllers_damage_counter_share() {
-    let mut game = Game::new(
-        redirect_board(&[NEST])
-            .battlefield(0, "Nest of Scarabs")
-            .battlefield(1, "Nest of Scarabs")
-            .libraries("Forest", 3)
-            .prepare(),
+    let mut game = setup(
+        &[FLENSERMITE, RAM_GANG, PARIAH, OX, NEST],
+        "any; profile=damage-placements; unstarted; 0B Flensermite; 0B Grizzly Bears; 0B Yoked Ox; 1B Boggart Ram-Gang; 1H Pariah; 1B Plains*3; 0B Nest of Scarabs; 1B Nest of Scarabs; libs Forest*3",
     );
     let (holder, receipt) = redirected_hits(&mut game);
     assert_eq!(game.counters(holder, MINUS), 4.into());
@@ -328,13 +297,12 @@ fn damage_counter_orders_follow_apnap_then_source_and_survive_replay() {
     let [a, b, c, d] = [0, 1, 2, 3].map(|id| game.obj(id));
     let [left, subtract_left, add_left, right, add_right] =
         [4, 5, 6, 11, 13].map(|id| game.obj(id));
-    for (seat, aura, holder, mana) in [(P1, 14, right, [15, 16, 17]), (P3, 7, left, [8, 9, 10])] {
+    for (seat, cast) in [
+        (P1, "play 14 t=11 pay=15,16,17 check"),
+        (P3, "play 7 t=4 pay=8,9,10 check"),
+    ] {
         main_of(&mut game, seat);
-        game.play_spell(aura)
-            .targets(vec![TargetEntity::Object { object: holder }])
-            .pay(&mana)
-            .to_priority();
-        settle(&mut game);
+        exec(&mut game, cast);
     }
     // Seat 3 is first after the active seat 2, before seat 1.
     main_of(&mut game, P2);
@@ -379,36 +347,16 @@ fn jace_damage_game(spell: &str, raw: &str, animate: bool) -> Game {
     const JACE: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
     const COATING: &str = record!("f4bdc551-c2eb-4a34-a3e3-b4a017c925af");
     const ENSOUL: &str = record!("02628058-c9d8-4265-afd1-3fb697ec89f7");
-    let mut game = Game::new(
-        damage_board(&[raw, JACE, COATING, ENSOUL])
-            .hand(0, spell)
-            .battlefield(1, "Jace Beleren")
-            .battlefield(0, "Liquimetal Coating")
-            .hand(0, "Ensoul Artifact")
-            .battlefield_n(0, "Island", 2)
-            .battlefield_n(0, "Mountain", 3)
-            .libraries("Forest", 3)
-            .prepare(),
+    let mut game = setup(
+        &[raw, JACE, COATING, ENSOUL],
+        &format!(
+            "any; profile=damage-placements; unstarted; 0H {spell}; 1B Jace Beleren; 0B Liquimetal Coating; 0H Ensoul Artifact; 0B Island*2; 0B Mountain*3; libs Forest*3"
+        ),
     );
-    let holder = game.obj(1);
     if animate {
-        let coating = game.obj(2);
-        Driver::action(
-            &mut game,
-            Action::ActivateAbility {
-                object: coating,
-                ability: ActivatedAbilityIdentity::Printed { index: 0 },
-            },
-        );
-        Driver::pick_object(&mut game, holder);
-        settle(&mut game);
-        game.play_spell(3)
-            .targets(vec![TargetEntity::Object { object: holder }])
-            .pay(&[4, 5])
-            .to_priority();
-        settle(&mut game);
+        exec(&mut game, "use 2 t=1 check; play 3 t=1 pay=4,5 check");
     }
-    let characteristics = game.characteristics(holder).unwrap();
+    let characteristics = game.characteristics(game.obj(1)).unwrap();
     assert!(characteristics.has_type(mtg_contracts::CardKind::Planeswalker));
     assert_eq!(
         characteristics.has_type(mtg_contracts::CardKind::Creature),
@@ -422,10 +370,7 @@ fn wither_removes_loyalty_from_both_kinds_of_planeswalker() {
     for creature in [false, true] {
         let mut game = jace_damage_game("Puncture Blast", BLAST, creature);
         let holder = game.obj(1);
-        game.play_spell(0)
-            .targets(vec![TargetEntity::Object { object: holder }])
-            .pay(&[6, 7, 8])
-            .to_priority();
+        exec(&mut game, "play 0 t=1 pay=6,7,8 prio");
         let receipt = damage_receipt(&mut game, &[], &[]);
         let jace = game.current(holder).unwrap();
         assert_eq!(jace.counter_count(&CounterKind::Loyalty), 0.into());
@@ -450,16 +395,11 @@ fn granted_infect_reads_control_departure_and_ability_loss_at_damage_time() {
         ("Unsummon", &[9][..], Some(P0)),
         ("Turn to Frog", &[4, 9][..], None),
     ] {
-        let mut game = Game::new(
-            damage_board(&[STRIKE, PYROMANCER, WORD, TURN_TO_FROG])
-                .battlefield(0, "Prodigal Pyromancer")
-                .hand(0, "Tainted Strike")
-                .battlefield(0, "Swamp")
-                .hand(1, response)
-                .battlefield_n(1, "Mountain", 5)
-                .battlefield(1, "Island")
-                .libraries("Forest", 2)
-                .prepare(),
+        let mut game = setup(
+            &[STRIKE, PYROMANCER, WORD, TURN_TO_FROG],
+            &format!(
+                "any; profile=damage-placements; unstarted; 0B Prodigal Pyromancer; 0H Tainted Strike; 0B Swamp; 1H {response}; 1B Mountain*5; 1B Island; libs Forest*2"
+            ),
         );
         let dealer = game.obj(0);
         let source = TargetEntity::Object { object: dealer };
@@ -480,7 +420,7 @@ fn granted_infect_reads_control_departure_and_ability_loss_at_damage_time() {
         game.reply(&target, answer);
         let request = Driver::request(&mut game, 1);
         assert_eq!(request.player, P0);
-        Driver::pass(&mut game);
+        exec(&mut game, "pass");
         let request = Driver::request(&mut game, 1);
         assert_eq!(request.player, P1);
         game.play_spell(3)

@@ -12,6 +12,7 @@
 //! clause-only kernel reads a returned creature's last-known power.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
+use mtg_witness::{check, exec, setup};
 use serde_json::{Value, json};
 
 use mtg_witness::record as r7;
@@ -89,22 +90,6 @@ fn a_pronoun_source_names_the_tapped_target() {
 /// value 2.
 const VAULT_SKIRGE: &str = r7!("64cf5d59-7bcd-4b0b-a160-c8468d4c0f60");
 
-fn tinkerer_game(
-    definitions: Vec<mtg_contracts::Definition>,
-    cards: &[(&str, u8, u8, bool)],
-) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.extend(definitions);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut board = Board::from_catalog(catalog, "damage-sources").seed([5; 32]);
-    for &(name, owner, controller, hand) in cards {
-        board = board.permanent_or_hand(name, owner, controller, hand);
-    }
-    Game::new(board.empty_libraries().prepare())
-}
-
 /// Activate card 0's first ability on `target`, paying from P0's lands.
 fn activate_on(g: &mut Game, quantum: u64, target: ObjectId) {
     Driver::action(
@@ -127,7 +112,7 @@ fn resolve_stack(g: &mut Game, quantum: u64) {
         if g.state.rules.stack.is_empty() {
             return;
         }
-        Driver::pass(g);
+        exec(g, "pass");
     }
     panic!("stack did not resolve");
 }
@@ -149,22 +134,15 @@ fn a_destroyed_target_deals_damage_as_it_last_existed() {
         json!({"amount": "stat_of", "object": target(0), "stat": "mana_value"})
     );
     for quantum in [1, u64::MAX] {
-        let mut g = tinkerer_game(
-            vec![mtg_witness::lower(GOBLIN_TINKERER)],
-            &[
-                ("Goblin Tinkerer", 0, 0, false),
-                ("Sol Ring", 1, 1, false),
-                ("Mountain", 0, 0, false),
-            ],
+        let mut g = setup(
+            &[GOBLIN_TINKERER],
+            "any; profile=damage-sources; seed=5; empty; 0B Goblin Tinkerer; 1B Sol Ring; 0B Mountain",
         );
-        let (tinkerer, ring) = (g.obj(0), g.obj(1));
+        let ring = g.obj(1);
         activate_on(&mut g, quantum, ring);
         resolve_stack(&mut g, quantum);
         assert_eq!(g.zone(ring), None);
-        assert_eq!(
-            g.current(tinkerer).unwrap().marked_damage,
-            Quantity::from(1)
-        );
+        check(&g, "dmg 0=1");
         g.validate_state().unwrap();
         assert_recoverable((&g).into());
     }
@@ -175,28 +153,17 @@ fn a_destroyed_target_deals_damage_as_it_last_existed() {
 #[test]
 fn a_target_gone_before_resolution_deals_no_damage() {
     for quantum in [1, u64::MAX] {
-        let mut g = tinkerer_game(
-            vec![
-                mtg_witness::lower(GOBLIN_TINKERER),
-                mtg_witness::lower(VAULT_SKIRGE),
-            ],
-            &[
-                ("Goblin Tinkerer", 0, 0, false),
-                ("Vault Skirge", 1, 1, false),
-                ("Mountain", 0, 0, false),
-                ("Unsummon", 0, 0, true),
-                ("Island", 0, 0, false),
-            ],
+        let mut g = setup(
+            &[GOBLIN_TINKERER, VAULT_SKIRGE],
+            "any; profile=damage-sources; seed=5; empty; 0B Goblin Tinkerer; 1B Vault Skirge; 0B Mountain; 0H Unsummon; 0B Island",
         );
-        let (tinkerer, skirge) = (g.obj(0), g.obj(1));
+        let skirge = g.obj(1);
         let before1 = g.life(1);
         activate_on(&mut g, quantum, skirge);
-        Driver::cast(&mut g, CardId(3));
-        Driver::pick_object(&mut g, skirge);
-        Driver::pay(&mut g, &[4]);
+        exec(&mut g, "play 3 t=1 pay=4 prio");
         resolve_stack(&mut g, quantum);
         assert_eq!(g.zone(skirge), None);
-        assert_eq!(g.current(tinkerer).unwrap().marked_damage, Quantity::zero());
+        check(&g, "dmg 0=0");
         assert_eq!(g.life(1), before1);
         g.validate_state().unwrap();
         assert_recoverable((&g).into());

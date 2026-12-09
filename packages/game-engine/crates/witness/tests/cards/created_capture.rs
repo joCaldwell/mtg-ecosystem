@@ -13,8 +13,7 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
-
-use mtg_witness::record;
+use mtg_witness::{exec, record, setup};
 
 /// "{3}{B}, Discard a card: Target player loses 2 life. ... {3}{R}: Create a
 /// 1/1 red Goblin creature token with haste. Exile it at the beginning of
@@ -25,31 +24,12 @@ const TIDAL_WAVE: &str = record!("c5f5b7e5-af1e-4c8a-8d44-3e2152955d4e");
 const CONTROL_MAGIC: &str = record!("cd0d7141-46d2-4aa3-bc77-6b3b4513803e");
 
 const P0: PlayerId = PlayerId(0);
-/// Rakdos Guildmage's "{3}{R}: Create ..." activated ability.
-const GOBLIN: u32 = 1;
-
 fn board(definitions: Vec<Definition>) -> Board {
     Board::from_catalog(
         mtg_witness::catalog_defs(definitions),
         "s3d-d4-created-capture",
     )
     .seed([7; 32])
-}
-
-/// Card 0 is `source` on seat 0's battlefield, then `extra` cards, then
-/// `mountains` Mountains.
-fn game(
-    definitions: Vec<Definition>,
-    source: &str,
-    extra: &[(&str, bool)],
-    mountains: usize,
-) -> Game {
-    let mut b = board(definitions).battlefield(0, source);
-    for (name, hand) in extra {
-        b = b.permanent_or_hand(name, 0, 0, *hand);
-    }
-    b = b.battlefield_n(0, "Mountain", mountains);
-    Game::new(b.libraries("Island", 8).prepare())
 }
 
 /// Pass priority, declare no attackers or blockers, until `done` holds at a
@@ -140,14 +120,12 @@ fn restore_rejection(g: &Game, edit: impl FnOnce(&mut serde_json::Value)) -> Str
 #[test]
 fn rakdos_guildmage_exiles_each_token_at_its_next_end_step() {
     for quantum in [1, u64::MAX] {
-        let mut g = game(
-            vec![mtg_witness::lower(RAKDOS_GUILDMAGE)],
-            "Rakdos Guildmage",
-            &[],
-            8,
+        let mut g = setup(
+            &[RAKDOS_GUILDMAGE],
+            "any; profile=s3d-d4-created-capture; 0B Rakdos Guildmage; 0B Mountain*8; libs Island*8",
         );
         let turn = g.state.rules.turn.number;
-        g.play_ability(0, GOBLIN).pay(&[1, 2, 3, 4]).to_priority();
+        exec(&mut g, "use 0.1 pay=1,2,3,4 prio");
         run_until(&mut g, quantum, settled);
         let [first] = tokens(&g)[..] else {
             panic!("expected one Goblin: {:?}", tokens(&g));
@@ -157,7 +135,7 @@ fn rakdos_guildmage_exiles_each_token_at_its_next_end_step() {
         run_until(&mut g, quantum, end_step_trigger(turn));
         g.validate_state().unwrap();
         assert_recoverable((&g).into());
-        g.play_ability(0, GOBLIN).pay(&[5, 6, 7, 8]).to_priority();
+        exec(&mut g, "use 0.1 pay=5,6,7,8 prio");
         run_until(&mut g, quantum, settled);
         let [second] = tokens(&g)[..] else {
             panic!("expected only the second Goblin: {:?}", tokens(&g));
@@ -187,17 +165,12 @@ fn rakdos_guildmage_exiles_each_token_at_its_next_end_step() {
 #[test]
 fn doubling_season_goblins_are_both_exiled() {
     for quantum in [1, u64::MAX] {
-        let mut g = game(
-            vec![
-                mtg_witness::lower(RAKDOS_GUILDMAGE),
-                mtg_witness::lower(DOUBLING_SEASON),
-            ],
-            "Rakdos Guildmage",
-            &[("Doubling Season", false)],
-            4,
+        let mut g = setup(
+            &[RAKDOS_GUILDMAGE, DOUBLING_SEASON],
+            "any; profile=s3d-d4-created-capture; 0B Rakdos Guildmage; 0B Doubling Season; 0B Mountain*4; libs Island*8",
         );
         let turn = g.state.rules.turn.number;
-        g.play_ability(0, GOBLIN).pay(&[2, 3, 4, 5]).to_priority();
+        exec(&mut g, "use 0.1 pay=2,3,4,5 prio");
         run_until(&mut g, quantum, settled);
         let goblins = tokens(&g);
         assert_eq!(goblins.len(), 2);
@@ -268,8 +241,7 @@ fn tidal_wave_sacrifices_its_controlled_walls_after_the_spell_leaves() {
                     && g.turn().step == TurnStep::PrecombatMain
                     && d.player == P0
             });
-            Driver::cast(&mut g, CardId(0));
-            Driver::pay(&mut g, &[2, 3, 4]);
+            exec(&mut g, "cast 0; pay 2,3,4");
             run_until(&mut g, quantum, settled);
             let [first, second] = tokens(&g)[..] else {
                 panic!("expected two Walls")
@@ -294,9 +266,9 @@ fn tidal_wave_sacrifices_its_controlled_walls_after_the_spell_leaves() {
             if steal {
                 let p1 = PlayerId(1);
                 run_until(&mut g, quantum, |_, decision| decision.player == p1);
-                Driver::cast(&mut g, CardId(5));
+                exec(&mut g, "cast 5");
                 Driver::pick_object(&mut g, first);
-                Driver::pay(&mut g, &[6, 7, 8, 9]);
+                exec(&mut g, "pay 6,7,8,9");
                 run_until(&mut g, quantum, settled);
                 assert_eq!(g.current(first).unwrap().controller, p1);
             }

@@ -5,51 +5,12 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{DamageKindFilter, PlayerAction};
 use mtg_core::testkit::*;
-use mtg_witness::record;
+use mtg_witness::{check, exec, record, setup};
 
-/// The installing spells, each executable.
-const RULES: [&str; 4] = [
-    record!("a6fc0b0c-9ba2-47f2-ab92-26fd20d0f86d"), // Skullcrack
-    record!("ca54e14c-67ee-4de2-bc0f-19a5f9461d37"), // Call In a Professional
-    record!("cad19ad2-3ea9-43f5-bb5a-b0793402fab0"), // Flaring Pain
-    record!("f76a0e5b-74c1-4ee8-b502-e8b988086de4"), // Wild Slash
-];
-
-/// Neighbours outside the witness catalog.
-const OTHERS: [&str; 4] = [
-    record!("4ed55e9c-84ea-42a3-a32f-469da56b3eb5"), // Shieldmate's Blessing
-    record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba"), // Jace Beleren
-    record!("95e94dea-5ac0-4d6f-adec-ca147aee861f"), // Ajani's Pridemate
-    record!("b1544f21-7e98-461b-aed5-e748b0168c52"), // Swords to Plowshares
-];
-
-const P1: PlayerId = PlayerId(1);
-const SEATS: [PlayerId; 4] = [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)];
-
-fn catalog() -> Catalog {
-    let all: Vec<&str> = RULES.into_iter().chain(OTHERS).collect();
-    mtg_witness::catalog_executes(&all)
-}
-
-/// Seat 0's main phase in a four-seat game. Each entry is (name,
-/// controller, in hand); object ids follow the order.
-fn game(cards: &[(&str, u8, bool)], adjust: impl FnOnce(Board) -> Board) -> Game {
-    let mut board = Board::from_catalog(catalog(), "installed-rules");
-    for &(name, seat, hand) in cards {
-        board = board.permanent_or_hand(name, seat, seat, hand);
-    }
-    let g = adjust(board.libraries("Island", 4)).start();
-    g.checked_recoverable();
-    g
-}
-
-fn player(player: PlayerId) -> TargetEntity {
-    TargetEntity::Player { player }
-}
-
-fn object(g: &Game, id: u32) -> TargetEntity {
-    TargetEntity::Object { object: g.obj(id) }
-}
+const SKULLCRACK: &str = record!("a6fc0b0c-9ba2-47f2-ab92-26fd20d0f86d");
+const WILD_SLASH: &str = record!("f76a0e5b-74c1-4ee8-b502-e8b988086de4");
+const BLESSING: &str = record!("4ed55e9c-84ea-42a3-a32f-469da56b3eb5");
+const JACE: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 
 /// The installed rules seat 0's view shows, without handles and origins.
 #[derive(Debug, PartialEq)]
@@ -97,35 +58,35 @@ fn skullcrack_damage_lands_through_an_earlier_shield() {
                 } else {
                     "Lightning Bolt"
                 };
-                let mut g = game(
-                    &[
-                        ("Plains", 0, false),
-                        ("Mountain", 0, false),
-                        ("Mountain", 0, false),
-                        ("Shieldmate's Blessing", 0, true),
-                        (spell, 0, true),
-                        ("Jace Beleren", 1, false),
-                    ],
-                    |board| board,
+                let mut g = setup(
+                    &[SKULLCRACK, BLESSING, JACE],
+                    &format!(
+                        "0B Plains; 0B Mountain*2; 0H Shieldmate's Blessing; 0H {spell}; 1B Jace Beleren"
+                    ),
                 );
-                let target = if walker { object(&g, 5) } else { player(P1) };
-                let before = g.life(P1.0);
-                g.play_spell(3)
-                    .quantum(quantum)
-                    .targets(vec![target])
-                    .resolve_checked();
-                g.play_spell(4)
-                    .quantum(quantum)
-                    .targets(vec![target])
-                    .resolve_checked();
-                let landed = if crack { -3 } else { 0 };
-                if walker {
-                    let jace = g.state.rules.objects[&CardId(5)].zone;
-                    assert_eq!(jace == Zone::Battlefield, !crack, "{spell}");
-                    assert_eq!(g.life(P1.0), before);
+                g.checked_recoverable();
+                let target = if walker {
+                    TargetEntity::Object { object: g.obj(5) }
                 } else {
-                    assert_eq!(g.life(P1.0), plus(&before, landed), "{spell}");
+                    TargetEntity::Player {
+                        player: PlayerId(1),
+                    }
+                };
+                for card in [3, 4] {
+                    g.play_spell(card)
+                        .quantum(quantum)
+                        .targets(vec![target])
+                        .resolve_checked();
                 }
+                check(
+                    &g,
+                    match (walker, crack) {
+                        (true, true) => "life 1=40; zone 5=G1",
+                        (true, false) => "life 1=40; zone 5=B",
+                        (false, true) => "life 1=37",
+                        (false, false) => "life 1=40",
+                    },
+                );
                 // CR 615.12: the shield prevented nothing and stays whole.
                 assert!(
                     g.state.rules.effects.iter().any(|effect| matches!(
@@ -138,7 +99,7 @@ fn skullcrack_damage_lands_through_an_earlier_shield() {
                     shown(&g),
                     if crack {
                         vec![
-                            Shown::Players(SEATS.to_vec(), PlayerAction::GainLife),
+                            Shown::Players((0..4).map(PlayerId).collect(), PlayerAction::GainLife),
                             Shown::Unpreventable(DamageKindFilter::All),
                         ]
                     } else {
@@ -157,26 +118,20 @@ fn skullcrack_damage_lands_through_an_earlier_shield() {
 #[test]
 fn wild_slash_installs_its_rule_only_when_ferocious() {
     for ferocious in [false, true] {
-        let mut cards = vec![
-            ("Plains", 0, false),
-            ("Mountain", 0, false),
-            ("Shieldmate's Blessing", 0, true),
-            ("Wild Slash", 0, true),
-        ];
-        if ferocious {
-            cards.push(("Colossal Dreadmaw", 0, false));
-        }
-        let mut g = game(&cards, |board| board);
-        let before = g.life(P1.0);
-        g.play_spell(2)
-            .quantum(u64::MAX)
-            .targets(vec![player(P1)])
-            .resolve_checked();
-        g.play_spell(3)
-            .quantum(u64::MAX)
-            .targets(vec![player(P1)])
-            .resolve_checked();
-        assert_eq!(g.life(P1.0), plus(&before, if ferocious { -2 } else { 0 }));
+        let creature = if ferocious {
+            "0B Colossal Dreadmaw"
+        } else {
+            ""
+        };
+        let mut g = setup(
+            &[WILD_SLASH, BLESSING],
+            &format!("0B Plains; 0B Mountain; 0H Shieldmate's Blessing; 0H Wild Slash; {creature}"),
+        );
+        exec(
+            &mut g,
+            "recover; play 2 t=p1 pay=0 check; play 3 t=p1 pay=1 check",
+        );
+        check(&g, if ferocious { "life 1=38" } else { "life 1=40" });
         // The conditional installs from a nested address (CR 608.2c).
         assert_eq!(
             g.state

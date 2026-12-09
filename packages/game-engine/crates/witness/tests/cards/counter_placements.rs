@@ -1,35 +1,30 @@
 use super::*;
 use mtg_contracts::kir::{EventPattern, Pred};
 use mtg_core::HistoryFact;
+use mtg_witness::{check, exec};
 
 const NEST: &str = record!("1f21cf59-6390-44b4-ab2e-ef290dfd8c85");
 const HAPATRA: &str = record!("a8ddea1c-8d80-49c1-a5b4-630d5e51d66e");
 const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
 
-fn zenith_game(watcher: &str, card: &str, watcher_seat: u8) -> Game {
-    let prepared = board(&[
+fn zenith_game(watcher: &str, card: &str) -> Game {
+    let mut g = board(&[
         (BLACK_SUNS_ZENITH, Some(Tiers::EXECUTES)),
         (watcher, Some(Tiers::EXECUTES)),
         (DOUBLING_SEASON, Some(Tiers::EXECUTES)),
     ])
     .hand(0, "Black Sun's Zenith")
     .battlefield_n(0, "Swamp", 3)
-    .battlefield(watcher_seat, card)
+    .battlefield(0, card)
     .battlefield(0, "Doubling Season")
     .battlefield(0, "Colossal Dreadmaw")
     .battlefield(1, "Colossal Dreadmaw")
     .hand(0, "Unsummon")
     .battlefield(0, "Island")
     .libraries("Island", 2)
-    .prepare();
-    Game::with_trace(prepared, TraceMode::Detailed)
-}
-
-fn cast_zenith(g: &mut Game, x: i64) {
-    Driver::cast(g, CardId(0));
-    let d = expect(g, 0, &Reason::AnnounceX);
-    g.reply(&d, Answer::Number { value: x.into() });
-    Driver::pay(g, if x == 0 { &[1, 2] } else { &[1, 2, 3] });
+    .start();
+    exec(&mut g, "cast 0; x 1; pay 1,2,3");
+    g
 }
 
 fn pending_placements(g: &mut Game, count: usize) {
@@ -41,7 +36,7 @@ fn pending_placements(g: &mut Game, count: usize) {
             Advance::Suspended { .. } => {}
             Advance::AwaitingDecision(d) => {
                 assert_eq!(d.reason, Reason::Priority, "{d:?}");
-                Driver::pass(g);
+                exec(g, "pass");
             }
             other => panic!("unexpected state before placement triggers: {other:?}"),
         }
@@ -61,8 +56,7 @@ fn token_counts(g: &Game) -> Vec<u32> {
 
 #[test]
 fn nest_of_scarabs_binds_each_holders_settled_placement_amount() {
-    let mut g = zenith_game(NEST, "Nest of Scarabs", 0);
-    cast_zenith(&mut g, 1);
+    let mut g = zenith_game(NEST, "Nest of Scarabs");
     pending_placements(&mut g, 2);
     assert_recoverable_pending(&g);
     let json: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
@@ -130,18 +124,14 @@ fn nest_of_scarabs_binds_each_holders_settled_placement_amount() {
         branch.state = forged.state;
         assert!(branch.validate_state().is_err(), "accepted {lie}");
     }
-    let d = expect(&mut g, 0, &Reason::OrderTriggers);
-    g.reply(&d, Answer::Order { order: vec![1, 0] });
+    expect(&mut g, 0, &Reason::OrderTriggers);
+    exec(&mut g, "order 1,0");
     let d = Driver::request(&mut g, 1);
     assert_eq!(d.reason, Reason::Priority);
-    assert_eq!(g.state.rules.stack.len(), 2);
+    check(&g, "stack=2");
     assert_recoverable_pending(&g);
-    Driver::cast(&mut g, CardId(8));
-    let removed = g.obj(6);
-    Driver::pick_object(&mut g, removed);
-    Driver::pay(&mut g, &[9]);
-    g.settle_and_recover();
-    assert_eq!(g.card_zone(6).unwrap(), Zone::Hand { owner: PlayerId(0) });
+    exec(&mut g, "cast 8; t 6; pay 9; settle");
+    check(&g, "zone 6=H0");
     let mut counts = token_counts(&g);
     counts.sort();
     assert_eq!(counts, [1, 2]);
@@ -149,18 +139,11 @@ fn nest_of_scarabs_binds_each_holders_settled_placement_amount() {
 
 #[test]
 fn hapatra_creates_one_snake_per_holder_even_when_a_placement_is_doubled() {
-    let mut g = zenith_game(HAPATRA, "Hapatra, Vizier of Poisons", 0);
-    cast_zenith(&mut g, 1);
+    let mut g = zenith_game(HAPATRA, "Hapatra, Vizier of Poisons");
     pending_placements(&mut g, 3);
     let d = expect(&mut g, 0, &Reason::OrderTriggers);
     assert_eq!(d.candidates.len(), 3);
-    g.reply(
-        &d,
-        Answer::Order {
-            order: vec![0, 1, 2],
-        },
-    );
-    g.settle_and_recover();
+    exec(&mut g, "order 0,1,2; settle");
     assert_eq!(token_counts(&g), [1, 1, 1]);
 }
 
@@ -242,7 +225,7 @@ fn lore_from_the_turn_action_uses_the_active_player_and_keeps_chapter_crossings(
                 if g.state.rules.active == Some(PlayerId(1))
                     && g.turn().step == TurnStep::PrecombatMain
                 {
-                    assert_eq!(g.state.rules.stack.len(), 1);
+                    check(&g, "stack=1");
                     assert_eq!(g.top().unwrap().source, Some(other));
                     saw_placement(&g, other, PlayerId(1), CounterKind::Lore, "main_phase_lore");
                     // CR 715.3b: a lore counter on a noncreature Saga.
@@ -264,7 +247,7 @@ fn lore_from_the_turn_action_uses_the_active_player_and_keeps_chapter_crossings(
                     && g.state.rules.active == Some(PlayerId(0))
                     && g.turn().step == TurnStep::PrecombatMain
                 {
-                    assert_eq!(g.state.rules.stack.len(), 2);
+                    check(&g, "stack=2");
                     assert!(
                         g.state
                             .rules
@@ -283,7 +266,7 @@ fn lore_from_the_turn_action_uses_the_active_player_and_keeps_chapter_crossings(
                     assert!(!crate::placed_on_creature(&g, 0));
                     assert!(opponent_chapter);
                     assert_recoverable_pending(&g);
-                    g.settle_and_recover();
+                    exec(&mut g, "settle");
                     return;
                 }
                 default_answer(&d)

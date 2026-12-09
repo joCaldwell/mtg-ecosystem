@@ -13,10 +13,9 @@
 use mtg_contracts::kir::{Change, GrantedAbility, StaticEffect, Tiers, definition_tiers};
 use mtg_core::GrantedAbilityId;
 use mtg_core::testkit::*;
+use mtg_witness::{check, exec, record, setup};
 
 use crate::token_controllers::{ACT_OF_AGGRESSION, aggression};
-
-use mtg_witness::record;
 
 /// "Enchanted creature gets +2/+0 and has \"When this creature dies, draw
 /// a card.\""
@@ -38,10 +37,6 @@ const CURIOUS_INQUIRY: &str = record!("52fe8101-82af-4aed-a395-54e7b7639bd2");
 /// "All Slivers have \"Whenever this permanent becomes the target of a spell
 /// an opponent controls, you may draw a card.\""
 const OPALINE_SLIVER: &str = record!("a871b03e-0218-4c15-8ad8-c8284b5be45f");
-/// "Enchanted creature gets -2/-0 and loses all abilities."
-const MYSTIC_SUBDUAL: &str = record!("fdd423d5-f19b-4bb2-98ca-75cc3c058d32");
-/// "Destroy target artifact or enchantment."
-const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
 /// "Equipped creature has flying and ward {4}. / Equip {1}"
 const WINGED_BOOTS: &str = record!("a178a789-1f5f-46ca-a90b-574bd236a671");
 /// "Double strike / Ward {2} / Other artifacts you control have ward {2}.
@@ -56,42 +51,28 @@ const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
-fn catalog() -> Catalog {
-    catalog_with(mtg_witness::lower(DORMANT_SLIVER))
-}
+const RECORDS: &[&str] = &[
+    DORMANT_SLIVER,
+    INFERNAL_SCARRING,
+    KATAKI,
+    RETALIATION,
+    DIAMOND_PICK_AXE,
+    CURIOUS_INQUIRY,
+    OPALINE_SLIVER,
+    ORNITHOPTER,
+    ACT_OF_AGGRESSION,
+    WINGED_BOOTS,
+    BRONZE_GUARDIAN,
+    CYBERMAN_PATROL,
+];
 
-/// The witness catalog with `dormant` as Dormant Sliver's definition.
 fn catalog_with(dormant: Definition) -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.push(dormant);
-    catalog.definitions.extend(
-        [
-            INFERNAL_SCARRING,
-            KATAKI,
-            RETALIATION,
-            DIAMOND_PICK_AXE,
-            CURIOUS_INQUIRY,
-            OPALINE_SLIVER,
-            MYSTIC_SUBDUAL,
-            DISENCHANT,
-            ORNITHOPTER,
-            ACT_OF_AGGRESSION,
-            WINGED_BOOTS,
-            BRONZE_GUARDIAN,
-            CYBERMAN_PATROL,
-        ]
-        .map(mtg_witness::lower),
-    );
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    catalog
-}
-
-/// Cards are numbered in order: `(name, controller, in hand)`.
-fn game(cards: &[(&str, u8, bool)]) -> Game {
-    game_in(catalog(), cards)
+    mtg_witness::catalog_defs(
+        RECORDS
+            .iter()
+            .map(|raw| mtg_witness::lower(raw))
+            .chain([dormant]),
+    )
 }
 
 fn game_in(catalog: Catalog, cards: &[(&str, u8, bool)]) -> Game {
@@ -100,7 +81,7 @@ fn game_in(catalog: Catalog, cards: &[(&str, u8, bool)]) -> Game {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
     let mut g = board.libraries("Forest", 6).game(TraceMode::Detailed);
-    g.req();
+    exec(&mut g, "req");
     g
 }
 
@@ -214,16 +195,10 @@ fn settle(g: &mut Game) {
 /// trigger still draws.
 #[test]
 fn infernal_scarring_draws_after_its_aura_has_gone() {
-    let mut g = game(&[
-        ("Infernal Scarring", 0, true),
-        ("Swamp", 0, false),
-        ("Swamp", 0, false),
-        ("Grizzly Bears", 0, false),
-        ("Murder", 0, true),
-        ("Swamp", 0, false),
-        ("Swamp", 0, false),
-        ("Swamp", 0, false),
-    ]);
+    let mut g = setup(
+        &[INFERNAL_SCARRING],
+        "any; 0H Infernal Scarring; 0B Swamp*2; 0B Grizzly Bears; 0H Murder; 0B Swamp*3; libs Forest*6",
+    );
     let bears = g.obj(3);
     g.play_spell(0).target_obj(bears).pay(&[1, 2]).to_priority();
     settle(&mut g);
@@ -236,7 +211,7 @@ fn infernal_scarring_draws_after_its_aura_has_gone() {
     drive(&mut g, |g, _| top_triggered(g), |_, _| None);
     assert_eq!(stacked(&g), vec![(grant, P0)]);
     assert!(g.current(*grant.grantor().unwrap()).is_err());
-    assert_eq!(g.card_zone(0).unwrap(), Zone::Graveyard { owner: P0 });
+    check(&g, "zone 0=G0");
     g.checked_recoverable();
     settle(&mut g);
     assert_eq!(g.hand_cards(0).len(), before + 1);
@@ -249,19 +224,12 @@ fn infernal_scarring_draws_after_its_aura_has_gone() {
 /// grantor's trigger still resolves (CR 113.7a).
 #[test]
 fn dormant_slivers_trigger_once_per_grant() {
-    let mut g = game(&[
-        ("Dormant Sliver", 0, false),
-        ("Dormant Sliver", 0, true),
-        ("Forest", 0, false),
-        ("Forest", 0, false),
-        ("Island", 0, false),
-        ("Island", 0, false),
-        ("Lightning Bolt", 0, true),
-        ("Mountain", 0, false),
-    ]);
+    let mut g = setup(
+        &[DORMANT_SLIVER],
+        "any; 0B Dormant Sliver; 0H Dormant Sliver; 0B Forest*2; 0B Island*2; 0H Lightning Bolt; 0B Mountain; libs Forest*6",
+    );
     let first = grant_of(&g, 0);
-    Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[2, 3, 4, 5]);
+    exec(&mut g, "cast 1; pay 2,3,4,5");
     drive(
         &mut g,
         |_, d| d.reason == Reason::OrderTriggers,
@@ -304,12 +272,10 @@ fn dormant_slivers_trigger_once_per_grant() {
 /// sacrificed (CR 701.21a); seat 0 pays {1} for its Ornithopter.
 #[test]
 fn kataki_taxes_each_artifact_on_its_controllers_upkeep() {
-    let mut g = game(&[
-        ("Kataki, War's Wage", 0, false),
-        ("Ornithopter", 0, false),
-        ("Plains", 0, false),
-        ("Sol Ring", 1, false),
-    ]);
+    let mut g = setup(
+        &[KATAKI, ORNITHOPTER],
+        "any; 0B Kataki, War's Wage; 0B Ornithopter; 0B Plains; 1B Sol Ring; libs Forest*6",
+    );
     let grant = grant_of(&g, 0);
     let ring = g.obj(3);
     drive(&mut g, |g, _| top_triggered(g), |_, _| None);
@@ -331,7 +297,7 @@ fn kataki_taxes_each_artifact_on_its_controllers_upkeep() {
         .unwrap(),
     );
     drive(&mut g, |g, _| top_triggered(g), |_, _| None);
-    assert_eq!(g.card_zone(3).unwrap(), Zone::Graveyard { owner: P1 });
+    check(&g, "zone 3=G1");
     assert!(g.current(ring).is_err());
     assert_eq!(g.state.rules.active, Some(P0));
     assert_eq!(stacked(&g), vec![(grant, P0)]);
@@ -345,9 +311,9 @@ fn kataki_taxes_each_artifact_on_its_controllers_upkeep() {
         &d,
         d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
     );
-    Driver::pay(&mut g, &[2]);
+    exec(&mut g, "pay 2");
     settle(&mut g);
-    assert_eq!(g.card_zone(1).unwrap(), Zone::Battlefield);
+    check(&g, "zone 1=B");
     g.checked_recoverable();
 }
 
@@ -402,8 +368,7 @@ fn a_granted_trigger_reads_its_departed_grantor_as_last_known() {
     );
     let stolen = grant_of(&g, 0);
     let grantor = *stolen.grantor().unwrap();
-    Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[2, 3, 4, 5]);
+    exec(&mut g, "cast 1; pay 2,3,4,5");
     let responds = |g: &Game, d: &Decision<Rules>| {
         d.reason == Reason::Priority && d.player == P1 && stacked(g).len() == 2
     };
@@ -482,20 +447,10 @@ fn granted_ability(g: &Game, grantor: u32) -> GrantedAbility {
 /// itself afflict 3: blocked, it makes the defending player lose 3 life.
 #[test]
 fn granted_keywords_carry_their_cost_or_number() {
-    let mut g = game(&[
-        ("Bronze Guardian", 0, false),
-        ("Winged Boots", 0, false),
-        ("Ornithopter", 0, false),
-        ("Island", 0, false),
-        ("Lightning Bolt", 1, true),
-        ("Mountain", 1, false),
-        ("Mountain", 1, false),
-        ("Mountain", 1, false),
-        ("Mountain", 1, false),
-        ("Mountain", 1, false),
-        ("Mountain", 1, false),
-        ("Mountain", 1, false),
-    ]);
+    let mut g = setup(
+        &[BRONZE_GUARDIAN, WINGED_BOOTS, ORNITHOPTER],
+        "any; 0B Bronze Guardian; 0B Winged Boots; 0B Ornithopter; 0B Island; 1H Lightning Bolt; 1B Mountain*7; libs Forest*6",
+    );
     let (boots, thopter) = (g.obj(1), g.obj(2));
     Driver::action(
         &mut g,
@@ -505,7 +460,7 @@ fn granted_keywords_carry_their_cost_or_number() {
         },
     );
     Driver::pick_object(&mut g, thopter);
-    Driver::pay(&mut g, &[3]);
+    exec(&mut g, "pay 3");
     settle(&mut g);
     let (guardian, boots) = (grant_of(&g, 0), grant_of(&g, 1));
     let wards = [granted_ability(&g, 0), granted_ability(&g, 1)];
@@ -532,7 +487,7 @@ fn granted_keywords_carry_their_cost_or_number() {
         seen.sort_by_key(|a| a != &wards[0]);
         assert_eq!(seen, wards.to_vec());
     }
-    Driver::pass(&mut g);
+    exec(&mut g, "pass");
     g.play_spell(4).target_obj(thopter).pay(&[5]).to_priority();
     let mut lands = vec![6, 7, 8, 9, 10, 11];
     let mut paid = vec![];
@@ -559,10 +514,13 @@ fn granted_keywords_carry_their_cost_or_number() {
     both.sort();
     assert_eq!(paid, both);
     settle(&mut g);
-    assert_eq!(g.card_zone(2).unwrap(), Zone::Graveyard { owner: P0 });
+    check(&g, "zone 2=G0");
     g.checked_recoverable();
 
-    let mut g = game(&[("Cyberman Patrol", 0, false), ("Grizzly Bears", 1, false)]);
+    let mut g = setup(
+        &[CYBERMAN_PATROL],
+        "any; 0B Cyberman Patrol; 1B Grizzly Bears; libs Forest*6",
+    );
     let (patrol, bears) = (g.obj(0), g.obj(1));
     drive(
         &mut g,

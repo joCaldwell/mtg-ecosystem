@@ -9,8 +9,8 @@ use mtg_contracts::Capability;
 use mtg_contracts::kir::LibraryPartitionDestination;
 use mtg_core::testkit::*;
 use mtg_core::{DecisionSourceKind, RandomOutcome, RolledDie};
+use mtg_witness::{exec, record, run, setup};
 
-use mtg_witness::record;
 const CONTACT_OTHER_PLANE: &str = record!("a352cc67-eae8-4fa5-abba-507821c4cf47");
 const ANCIENT_COPPER_DRAGON: &str = record!("48daee9d-ddaf-410f-8c3a-12fa1064ab56");
 const LAST_ONE_STANDING: &str = record!("b01465ea-cab9-4a59-81a6-8db4648b89f4");
@@ -18,40 +18,21 @@ const LAST_ONE_STANDING: &str = record!("b01465ea-cab9-4a59-81a6-8db4648b89f4");
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
-/// The witness catalog with the three consumers lowered from pinned source;
-/// each asserts the capability its random choice derives.
-fn board(seed: u8, step: TurnStep) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for (raw, capability) in [
-        (CONTACT_OTHER_PLANE, Capability::DiceRollV1),
-        (ANCIENT_COPPER_DRAGON, Capability::DiceRollV1),
-        (LAST_ONE_STANDING, Capability::RandomChoiceV1),
+fn random_card(raw: &str, capability: Capability) -> &str {
+    let def = mtg_witness::lower(raw);
+    for candidate in [
+        Capability::CoinFlipV1,
+        Capability::DiceRollV1,
+        Capability::RandomChoiceV1,
     ] {
-        let r = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = r else {
-            panic!("no lower {r:?}");
-        };
-        assert!(definition.capabilities.contains(&capability));
-        for other in [
-            Capability::CoinFlipV1,
-            Capability::DiceRollV1,
-            Capability::RandomChoiceV1,
-        ] {
-            assert_eq!(
-                definition.capabilities.contains(&other),
-                other == capability,
-                "{}",
-                definition.name
-            );
-        }
-        catalog.definitions.push(*definition);
+        assert_eq!(
+            def.capabilities.contains(&candidate),
+            candidate == capability,
+            "{}",
+            def.name
+        );
     }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "dice-and-random-picks")
-        .step(step)
-        .seed([seed; 32])
+    raw
 }
 
 fn outcomes(g: &Game, seat: PlayerId) -> Vec<RandomOutcome> {
@@ -87,57 +68,23 @@ fn the_die(outcome: &RandomOutcome) -> RolledDie {
     *die
 }
 
-/// Answer every decision until priority returns on an empty stack: scry
-/// keeps every card on top in order, combat attacks with `attacker`.
-/// Returns the size of each scry asked.
-fn settle(g: &mut Game, quantum: u64, attacker: Option<ObjectId>) -> Vec<usize> {
-    let mut scries = vec![];
-    for _ in 0..256 {
-        let d = Driver::request(g, quantum);
-        match &d.reason {
-            Reason::Priority
-                if g.state.rules.stack.is_empty()
-                    && g.state.rules.pending_triggers.is_empty()
-                    && (attacker.is_none() || !outcomes(g, P0).is_empty()) =>
-            {
-                return scries;
+fn settle_scries(g: &mut Game) -> Vec<usize> {
+    let mut sizes = Vec::new();
+    g.resolve_with(|_, d| match d.reason {
+        Reason::LibraryPartition {
+            destination: LibraryPartitionDestination::Bottom,
+        } => {
+            sizes.push(d.candidates.len());
+            Answer::Pick {
+                picks: vec![vec![]],
             }
-            Reason::Priority => Driver::pass(g),
-            Reason::Attackers => {
-                let attack = attacker.map(|a| vec![(a, P1)]).unwrap_or_default();
-                g.reply(&d, d.attack(attack));
-            }
-            Reason::Blockers => g.reply(&d, d.block(vec![])),
-            Reason::LibraryPartition {
-                destination: LibraryPartitionDestination::Bottom,
-            } => {
-                scries.push(d.candidates.len());
-                let keep = Answer::Pick {
-                    picks: vec![vec![]],
-                };
-                g.reply(&d, keep);
-            }
-            Reason::OrderLibraryTop | Reason::OrderTriggers => {
-                let order = (0..u32::try_from(d.candidates.len()).unwrap()).collect();
-                g.reply(&d, Answer::Order { order });
-            }
-            reason => panic!("unexpected decision {reason:?}"),
         }
-    }
-    panic!("no empty-stack priority");
-}
-
-/// Contact Other Plane (0) in seat 0's hand with four Islands (1-4).
-fn contact(seed: u8, mode: TraceMode) -> Game {
-    let prepared = board(seed, TurnStep::PrecombatMain)
-        .hand(0, "Contact Other Plane")
-        .battlefield_n(0, "Island", 4)
-        .libraries("Island", 12)
-        .prepare();
-    let mut g = Game::with_trace(prepared, mode);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4]);
-    g
+        Reason::OrderLibraryTop | Reason::OrderTriggers => Answer::Order {
+            order: (0..d.candidates.len() as u32).collect(),
+        },
+        _ => panic!("unexpected decision {d:?}"),
+    });
+    sizes
 }
 
 /// CR 706.1-706.3a: Contact Other Plane rolls one d20 and performs the
@@ -146,10 +93,15 @@ fn contact(seed: u8, mode: TraceMode) -> Game {
 /// roll is published alike to both seats with the spell as its source.
 #[test]
 fn contact_other_plane_performs_the_row_its_roll_lands_in() {
+    let card = random_card(CONTACT_OTHER_PLANE, Capability::DiceRollV1);
     let mut seen = [false; 3];
     for seed in 0..=u8::MAX {
-        let mut g = contact(seed, TraceMode::Detailed);
-        let scries = settle(&mut g, u64::MAX, None);
+        let mut g = setup(
+            &[card],
+            &format!("any; seed={seed}; 0H Contact Other Plane; 0B Island*4; libs Island*12"),
+        );
+        exec(&mut g, "play 0 pay=1,2,3,4 prio");
+        let scries = settle_scries(&mut g);
         let [entry] = outcomes(&g, P0).try_into().unwrap();
         assert_eq!(unhandled(&g, P1), unhandled(&g, P0));
         let RandomOutcome::Dice {
@@ -193,27 +145,22 @@ fn contact_other_plane_performs_the_row_its_roll_lands_in() {
     panic!("seeds never reached every row: {seen:?}");
 }
 
-/// Ancient Copper Dragon (0) attacking seat 1, with seat 1's life above
-/// its combat damage.
-fn dragon(seed: u8) -> Game {
-    let prepared = board(seed, TurnStep::BeginningCombat)
-        .battlefield(0, "Ancient Copper Dragon")
-        .libraries("Forest", 12)
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let dragon = g.obj(0);
-    settle(&mut g, u64::MAX, Some(dragon));
-    g
-}
-
 /// CR 706.2, 111.10a: Ancient Copper Dragon's combat damage trigger rolls
 /// a d20, and the next sentence's "the result" reads that roll: its
 /// controller creates exactly that many Treasure tokens.
 #[test]
 fn ancient_copper_dragon_creates_treasures_equal_to_its_roll() {
+    let card = random_card(ANCIENT_COPPER_DRAGON, Capability::DiceRollV1);
     let mut results = std::collections::BTreeSet::new();
     for seed in 0..4 {
-        let g = dragon(seed);
+        let mut g = setup(
+            &[card],
+            &format!(
+                "any; seed={seed}; step=BeginCombat; 0B Ancient Copper Dragon; libs Forest*12"
+            ),
+        );
+        exec(&mut g, "atk 0->1; to CombatDamage; settle_stack");
+
         let [entry] = outcomes(&g, P0).try_into().unwrap();
         assert_eq!(unhandled(&g, P1), unhandled(&g, P0));
         let RandomOutcome::Dice { source, .. } = &entry else {
@@ -236,26 +183,6 @@ fn ancient_copper_dragon_creates_treasures_equal_to_its_roll() {
     assert!(results.len() > 1, "{results:?}");
 }
 
-/// Last One Standing (0) in seat 0's hand with a Swamp and two Mountains
-/// (1-3), Sol Ring (4), then `creatures` split across both seats from 5.
-fn last_one_standing(seed: u8, creatures: usize) -> Game {
-    let mut board = board(seed, TurnStep::PrecombatMain)
-        .hand(0, "Last One Standing")
-        .battlefield(0, "Swamp")
-        .battlefield_n(0, "Mountain", 2)
-        .battlefield(1, "Sol Ring");
-    for index in 0..creatures {
-        let seat = u8::try_from(index % 2).unwrap();
-        board = board.battlefield(seat, "Grizzly Bears");
-    }
-    let prepared = board.libraries("Forest", 6).prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
-    settle(&mut g, u64::MAX, None);
-    g
-}
-
 fn on_battlefield(g: &Game, card: u32) -> bool {
     g.card_zone(card) == Some(Zone::Battlefield)
 }
@@ -276,15 +203,24 @@ fn last_one_standing_keeps_one_creature_at_random() {
             .random
             .seat_random[0]
     };
+    let card = random_card(LAST_ONE_STANDING, Capability::RandomChoiceV1);
     let mut survivors = std::collections::BTreeSet::new();
     for (seed, creatures) in [(0, 0), (0, 1), (0, 4), (1, 4), (2, 4), (3, 4), (4, 4)] {
-        let g = last_one_standing(seed, creatures);
+        let bears = ["0B Grizzly Bears", "1B Grizzly Bears"]
+            .into_iter()
+            .cycle()
+            .take(creatures)
+            .collect::<Vec<_>>()
+            .join("; ");
+        let board = format!(
+            "any; seed={seed}; 0H Last One Standing; 0B Swamp; 0B Mountain*2; 1B Sol Ring; {bears}; libs Forest*6"
+        );
+        let g = run(&[card], &board, "play 0 pay=1,2,3", "zone 0=G0");
         let alive: Vec<u32> = (5..5 + creatures as u32)
             .filter(|card| on_battlefield(&g, *card))
             .collect();
         assert_eq!(alive.len(), creatures.min(1), "{creatures}");
         assert!((1..=4).all(|card| on_battlefield(&g, card)));
-        assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: P0 }));
         assert!(outcomes(&g, P0).is_empty());
         assert_eq!(ordinal(&g), u64::from(creatures > 1), "{creatures}");
         if creatures == 4 {

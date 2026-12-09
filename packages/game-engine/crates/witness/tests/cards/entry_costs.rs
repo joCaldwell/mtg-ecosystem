@@ -5,8 +5,7 @@ use crate::entry_x::permanent_spell_copier;
 use history_query::{CompletedSpell, HistoryFact};
 use mtg_contracts::kir::{ExecutionTier, definition_tiers};
 use mtg_core::testkit::*;
-
-use mtg_witness::record;
+use mtg_witness::{check, exec, record, setup};
 
 const RELIC: &str = record!("eb44b65d-6b56-4f20-a4fb-c5dd147a54c4");
 const JIN: &str = record!("f5daadc1-98ff-480a-82bb-fe7bfaa7b60e");
@@ -15,25 +14,16 @@ const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
 const MULLDRIFTER: &str = record!("24d0f5e7-0d9e-4b76-900e-a7274e80312d");
 
 fn catalog(rows: &[&str]) -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in rows {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("expected a whole entry-cost card: {result:?}");
-        };
+    let defs = rows.iter().map(|raw| {
+        let def = mtg_witness::lower(raw);
         assert!(
-            definition_tiers(&definition)
+            definition_tiers(&def)
                 .unwrap()
                 .admits(ExecutionTier::Executes)
         );
-        if catalog
-            .definition_by_oracle_id(&definition.oracle_id)
-            .is_none()
-        {
-            catalog.definitions.push(*definition);
-        }
-    }
-    catalog
+        def
+    });
+    mtg_witness::catalog_defs(defs)
 }
 
 fn game(catalog: Catalog, cards: impl FnOnce(Board) -> Board, library: usize) -> Game {
@@ -62,13 +52,6 @@ fn cast_with_cost(game: &mut Game, card: u32, identity: Option<&str>, lands: &[u
     let id = game.state.rules.stack.last().unwrap().id;
     Driver::pay(game, lands);
     id
-}
-
-fn cast_targeting_spell(game: &mut Game, card: u32, stack: StackId, lands: &[u32]) {
-    Driver::cast(game, CardId(card));
-    let d = Driver::request(game, 1);
-    game.reply(&d, d.pick_one(&Candidate::Stack { stack }).unwrap());
-    Driver::pay(game, lands);
 }
 
 fn pass_until(game: &mut Game, done: impl Fn(&Game) -> bool) {
@@ -139,15 +122,9 @@ fn assert_forged_rejected(game: &Game, forge: impl FnOnce(&mut [serde_json::Valu
 #[test]
 fn jin_copies_skyclave_relic_with_its_announced_kicker() {
     for kicked in [false, true] {
-        let mut game = game(
-            catalog(&[RELIC, JIN, WOODREADERS]),
-            |board| {
-                board
-                    .hand(0, "Skyclave Relic")
-                    .battlefield(0, "Jin-Gitaxias, Progress Tyrant")
-                    .battlefield_n(0, "Island", 6)
-            },
-            20,
+        let mut game = setup(
+            &[RELIC, JIN, WOODREADERS],
+            "any; 0H Skyclave Relic; 0B Jin-Gitaxias, Progress Tyrant; 0B Island*6; libs Island*20",
         );
         let payment = if kicked {
             &[2, 3, 4, 5, 6, 7][..]
@@ -263,22 +240,12 @@ fn jin_copies_skyclave_relic_with_its_announced_kicker() {
 
 #[test]
 fn reanimated_woodreaders_has_no_paid_cost() {
-    let mut game = game(
-        catalog(&[WOODREADERS, REANIMATE]),
-        |board| {
-            board
-                .graveyard(0, "Citanul Woodreaders")
-                .hand(0, "Reanimate")
-                .battlefield(0, "Swamp")
-        },
-        20,
+    let mut game = setup(
+        &[WOODREADERS, REANIMATE],
+        "any; 0G Citanul Woodreaders; 0H Reanimate; 0B Swamp; libs Island*20",
     );
-    Driver::cast(&mut game, CardId(1));
-    let woodreaders = game.obj(0);
-    Driver::pick_object(&mut game, woodreaders);
-    Driver::pay(&mut game, &[2]);
-    pass_until(&mut game, stack_empty);
-    assert_eq!(game.card_zone(0), Some(Zone::Battlefield));
+    exec(&mut game, "play 1 t=0 pay=2 prio; settle_order");
+    check(&game, "zone 0=B");
     assert_eq!(draws(&game, 0), 0);
     assert!(completions(&game).next().is_none());
     assert_recoverable((&game).into());
@@ -300,18 +267,15 @@ fn a_spell_copy_of_evoked_mulldrifter_is_sacrificed() {
         },
         20,
     );
-    let original = cast_with_cost(&mut game, 0, Some(EVOKE_COST), &[2, 3, 4]);
-    cast_targeting_spell(&mut game, 1, original, &[5, 6]);
+    cast_with_cost(&mut game, 0, Some(EVOKE_COST), &[2, 3, 4]);
+    exec(&mut game, "cast 1; t s0; pay 5,6");
     pass_until(&mut game, |game| {
         top_is_trigger(game) && completions(game).next().is_some()
     });
     assert_recoverable((&game).into());
     pass_until(&mut game, stack_empty);
     assert_eq!(draws(&game, 0), 4);
-    assert_eq!(
-        game.card_zone(0),
-        Some(Zone::Graveyard { owner: PlayerId(0) })
-    );
+    check(&game, "zone 0=G0");
     assert!(
         game.state.rules.objects.values().all(|object| !game
             .state

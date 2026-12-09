@@ -8,33 +8,8 @@ use mtg_witness::record as records;
 const KROSAN_VERGE: &str = records!("d9a10971-f32b-4978-952d-fed0a5bc9e36");
 const LOTUSLIGHT_DANCERS: &str = records!("83c8f1ca-194e-4cb6-9d5f-029133c1edbc");
 
-fn grouped_board(raw: &str, companions: &[&str]) -> Board {
-    let mut catalog = mtg_witness::catalog_executes(companions);
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("grouped search did not lower: {result:?}");
-    };
-    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-    catalog.definitions.push(*definition);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::from_catalog(catalog, "grouped-search").seed(SEED)
-}
-
 fn search(game: &mut Game, candidates: &[u32], selected: Option<u32>) {
-    let request = loop {
-        let request = game.req();
-        if request.reason != Reason::Priority {
-            break request;
-        }
-        let pass = request
-            .pick_one(&Candidate::Action {
-                action: Action::Pass,
-            })
-            .unwrap();
-        game.reply(&request, pass);
-    };
+    let request = game.next_choice();
     assert_eq!(
         (request.player, &request.reason),
         (PlayerId(0), &Reason::SearchLibrary)
@@ -61,38 +36,15 @@ fn search(game: &mut Game, candidates: &[u32], selected: Option<u32>) {
     );
     assert_recoverable_pending(game);
     private_to(game, 0, library(game, 0).len());
-    let picks = selected
-        .into_iter()
-        .map(|id| {
-            request
-                .index(&Candidate::Object {
-                    object: game.obj(id),
-                })
-                .unwrap()
-        })
-        .collect();
-    game.reply(&request, Answer::Pick { picks: vec![picks] });
+    let pick = selected.map_or_else(|| "pickc -".to_owned(), |id| format!("pickc {id}"));
+    exec(game, &pick);
     assert_recoverable_pending(game);
 }
 
 fn finish(game: &mut Game) {
-    for _ in 0..16 {
-        let request = game.req();
-        assert_eq!(request.reason, Reason::Priority, "{request:?}");
-        if game.state.rules.stack.is_empty() {
-            assert_recoverable((&*game).into());
-            assert_eq!(shuffles(game, 0), 1);
-            assert_eq!(shuffles(game, 1), 0);
-            return;
-        }
-        let pass = request
-            .pick_one(&Candidate::Action {
-                action: Action::Pass,
-            })
-            .unwrap();
-        game.reply(&request, pass);
-    }
-    panic!("search did not finish");
+    exec(game, "settle");
+    assert_eq!(shuffles(game, 0), 1);
+    assert_eq!(shuffles(game, 1), 0);
 }
 
 /// The kernel offers only cards that still fit an open slot (CR 701.23b).
@@ -103,17 +55,10 @@ fn finish(game: &mut Game) {
 /// takes green, Typhoid Rats (black) is not offered and Storm Crow is.
 #[test]
 fn grouped_search_fills_each_quality_slot_with_a_distinct_card() {
-    let prepared = grouped_board(KROSAN_VERGE, &[])
-        .battlefield(0, "Krosan Verge")
-        .battlefield_n(0, "Forest", 2)
-        .library_card("Forest", 0)
-        .library_card("Forest", 0)
-        .library_card("Plains", 0)
-        .library_card("Mountain", 0)
-        .library_card("Forest", 1)
-        .empty_libraries()
-        .prepare();
-    let mut game = Game::new(prepared);
+    let mut game = setup(
+        &[KROSAN_VERGE],
+        "profile=grouped-search; empty; 0B Krosan Verge; 0B Forest*2; 0L Forest*2; 0L Plains; 0L Mountain; 1L Forest",
+    );
     let verge = game.obj(0);
     let request = game.req();
     let abilities: Vec<_> = request
@@ -130,53 +75,31 @@ fn grouped_search_fills_each_quality_slot_with_a_distinct_card() {
         panic!("{abilities:?}")
     };
     Driver::action(&mut game, activate.clone());
-    Driver::pay(&mut game, &[1, 2]);
+    exec(&mut game, "pay 1,2");
     search(&mut game, &[3, 4, 5], Some(3));
     // Two Forests never fill both slots.
     reject_forged_search_found(&game, &[3, 4]);
     search(&mut game, &[5], Some(5));
     finish(&mut game);
-    for card in [3, 5] {
-        let land = game.current(game.obj(card)).unwrap();
-        assert_eq!((land.zone, land.tapped), (Zone::Battlefield, true));
-    }
-    assert_eq!(library(&game, 0).len(), 2);
+    check(&game, "zone 3=B; tap 3=y; zone 5=B; tap 5=y; lib 0=2");
     assert!(library(&game, 0).contains(&CardId(4)));
 
-    let mut board = grouped_board(LOTUSLIGHT_DANCERS, &[]).hand(0, "Lotuslight Dancers");
-    for land in ["Swamp", "Forest", "Island", "Forest", "Forest"] {
-        board = board.battlefield(0, land);
-    }
-    let prepared = board
-        .library_card("Yargle and Multani", 0)
-        .library_card("Grizzly Bears", 0)
-        .library_card("Typhoid Rats", 0)
-        .library_card("Storm Crow", 0)
-        .library_card("Mountain", 0)
-        .library_card("Forest", 1)
-        .empty_libraries()
-        .prepare();
-    let mut game = Game::new(prepared);
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[1, 2, 3, 4, 5]);
+    let mut game = setup(
+        &[LOTUSLIGHT_DANCERS],
+        "profile=grouped-search; empty; 0H Lotuslight Dancers; 0B Swamp; 0B Forest; 0B Island; 0B Forest*2; 0L Yargle and Multani; 0L Grizzly Bears; 0L Typhoid Rats; 0L Storm Crow; 0L Mountain; 1L Forest",
+    );
+    exec(&mut game, "cast 0; pay 1,2,3,4,5");
     search(&mut game, &[6, 7, 8, 9], Some(6));
     search(&mut game, &[7, 8, 9], Some(7));
     search(&mut game, &[9], Some(9));
     finish(&mut game);
-    for card in [6, 7, 9] {
-        assert_eq!(
-            game.card_zone(card),
-            Some(Zone::Graveyard { owner: PlayerId(0) })
-        );
-    }
+    check(&game, "zone 6=G0; zone 7=G0; zone 9=G0");
     let mut rest = library(&game, 0);
     rest.sort();
     assert_eq!(rest, [CardId(8), CardId(10)]);
 }
 
 const MYRIAD_LANDSCAPE: &str = mtg_witness::record!("2549bc57-9ffb-4053-9f10-f2a5f792b845");
-const R7: &str = mtg_witness::CURRENT_MANIFEST;
-
 /// Myriad Landscape: "{2}, {T}, Sacrifice this land: Search your library for
 /// up to two basic land cards that share a land type, put them onto the
 /// battlefield tapped, then shuffle." After a first Forest only another
@@ -184,42 +107,13 @@ const R7: &str = mtg_witness::CURRENT_MANIFEST;
 /// pair does not restore. An Island first leaves no second land to offer.
 #[test]
 fn myriad_landscape_finds_basic_lands_that_share_a_land_type() {
-    let result = mtg_witness::compile(R7, MYRIAD_LANDSCAPE);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen Myriad Landscape witness failed: {result:?}");
-    };
-    assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-    let mut catalog = mtg_witness::catalog_executes(&[]);
-    catalog.definitions.push(*definition);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
     for first in [3, 4] {
-        let prepared = Board::from_catalog(catalog.clone(), "grouped-search")
-            .seed(SEED)
-            .battlefield(0, "Myriad Landscape")
-            .battlefield_n(0, "Plains", 2)
-            .library_card("Forest", 0)
-            .library_card("Island", 0)
-            .library_card("Forest", 0)
-            .library_card("Grizzly Bears", 0)
-            .library_card("Forest", 1)
-            .empty_libraries()
-            .prepare();
-        let mut game = Game::new(prepared);
-        let landscape = game.obj(0);
-        Driver::action(
-            &mut game,
-            Action::ActivateAbility {
-                object: landscape,
-                ability: ActivatedAbilityIdentity::Printed { index: 0 },
-            },
+        let mut game = setup(
+            &[MYRIAD_LANDSCAPE],
+            "profile=grouped-search; empty; 0B Myriad Landscape; 0B Plains*2; 0L Forest; 0L Island; 0L Forest; 0L Grizzly Bears; 1L Forest",
         );
-        Driver::pay(&mut game, &[1, 2]);
-        assert_eq!(
-            game.card_zone(0),
-            Some(Zone::Graveyard { owner: PlayerId(0) })
-        );
+        exec(&mut game, "act 0; pay 1,2");
+        check(&game, "zone 0=G0");
         search(&mut game, &[3, 4, 5], Some(first));
         let found: &[u32] = if first == 3 {
             reject_forged_search_found(&game, &[3, 4]);

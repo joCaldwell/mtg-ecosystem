@@ -4,7 +4,7 @@
 pub(super) use mtg_core::testkit::assert_restorable as checked;
 use mtg_core::testkit::*;
 pub(super) use mtg_witness::lower as lowered;
-use mtg_witness::record;
+use mtg_witness::{exec, record, setup};
 use std::collections::BTreeMap;
 
 const WEI_STRIKE_FORCE: &str = record!("002ad5fa-a20c-4d30-beef-401d89868d67");
@@ -13,15 +13,6 @@ const KRENKOS_ENFORCER: &str = record!("0d9787e3-f482-4a98-95af-0438ed09c96c");
 const DAUTHI_MERCENARY: &str = record!("1b57c480-e2c5-44cd-820f-e208041bfd18");
 const UNDERCITY_SHADE: &str = record!("28f3d535-9503-4d35-aeed-d3e59259f760");
 const FURTIVE_HOMUNCULUS: &str = record!("6b59ffa2-5c8b-4549-aa09-2f2a5cabc5af");
-
-const KEYWORD_SOURCES: &[&str] = &[
-    WEI_STRIKE_FORCE,
-    WHISPERING_SHADE,
-    KRENKOS_ENFORCER,
-    DAUTHI_MERCENARY,
-    UNDERCITY_SHADE,
-    FURTIVE_HOMUNCULUS,
-];
 
 /// A board at seat 0's first main phase. `cards` are
 /// (name, controller, zone) and every object is owned by its controller.
@@ -34,7 +25,7 @@ pub(super) fn game(sources: &[&str], cards: &[(&str, u8, Zone)]) -> Game {
 }
 
 /// Pass priority until a decision with `reason` is requested.
-pub(super) fn until(g: &mut Game, reason: &Reason<Rules>) -> Decision<Rules> {
+pub(crate) fn until(g: &mut Game, reason: &Reason<Rules>) -> Decision<Rules> {
     let d = g.pass_until(|_, d| {
         &d.reason == reason
             || !matches!(
@@ -48,20 +39,19 @@ pub(super) fn until(g: &mut Game, reason: &Reason<Rules>) -> Decision<Rules> {
 
 /// Seat 0 attacks seat 1 with the listed board ids; returns seat 1's
 /// blocker decision.
-pub(super) fn attack(g: &mut Game, attackers: &[u32]) -> Decision<Rules> {
-    let d = until(g, &Reason::Attackers);
+pub(crate) fn attack(g: &mut Game, attackers: &[u32]) -> Decision<Rules> {
     let attacks = attackers
         .iter()
-        .map(|&id| (g.obj(id), PlayerId(1)))
-        .collect();
-    g.reply(&d, d.attack(attacks));
-    let blockers = until(g, &Reason::Blockers);
-    assert_restorable(g);
-    blockers
+        .map(|id| format!("{id}->1"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let attacks = if attacks.is_empty() { "-" } else { &attacks };
+    exec(g, &format!("atk {attacks}; to Blockers; restore"));
+    g.req()
 }
 
 /// The attackers each offered blocker may block, by board id.
-pub(super) fn offered(g: &Game, d: &Decision<Rules>) -> BTreeMap<u32, Vec<u32>> {
+pub(crate) fn offered(g: &Game, d: &Decision<Rules>) -> BTreeMap<u32, Vec<u32>> {
     let Shape::Pick { slots, .. } = &d.shape else {
         panic!("blocks are picks")
     };
@@ -128,86 +118,56 @@ fn forged_block(d: &Decision<Rules>, blocks: Vec<(ObjectId, ObjectId)>) -> Answe
     }
 }
 
-use Zone::Battlefield as B;
-
-/// CR 702.14c: swampwalk is unblockable only while the defending player
-/// controls a Swamp.
 #[test]
-fn swampwalk_reads_the_defending_players_lands() {
-    for swamp in [false, true] {
-        let land = if swamp { "Swamp" } else { "Island" };
-        let mut g = game(
-            KEYWORD_SOURCES,
-            &[
-                ("Whispering Shade", 0, B),
-                ("Grizzly Bears", 1, B),
-                (land, 1, B),
-            ],
+fn evasion_controls_the_exact_blocker_slots() {
+    for (land, swamp) in [("Island", false), ("Swamp", true)] {
+        let mut g = setup(
+            &[WHISPERING_SHADE],
+            &format!("any; 0B Whispering Shade; 1B Grizzly Bears; 1B {land}"),
         );
         let d = attack(&mut g, &[0]);
-        let offered = offered(&g, &d);
         if swamp {
-            assert_eq!(offered[&1], Vec::<u32>::new());
+            assert!(offered(&g, &d)[&1].is_empty());
             refuses(&mut g, &d, &[(1, 0)]);
         } else {
-            assert_eq!(offered[&1], vec![0]);
+            assert_eq!(offered(&g, &d)[&1], [0]);
             accepts(&mut g, &d, &[(1, 0)]);
         }
     }
-}
 
-/// CR 702.31b, 702.28b: horsemanship restricts only its blockers; shadow
-/// restricts both directions.
-#[test]
-fn horsemanship_and_shadow_restrict_blockers() {
-    let mut g = game(
-        KEYWORD_SOURCES,
-        &[
-            ("Wei Strike Force", 0, B),
-            ("Dauthi Mercenary", 0, B),
-            ("Grizzly Bears", 0, B),
-            ("Grizzly Bears", 1, B),
-            ("Wei Strike Force", 1, B),
-            ("Dauthi Mercenary", 1, B),
-        ],
-    );
-    let d = attack(&mut g, &[0, 1, 2]);
-    let offered = offered(&g, &d);
-    assert_eq!(offered[&3], vec![2]);
-    assert_eq!(offered[&4], vec![0, 2]);
-    assert_eq!(offered[&5], vec![1]);
-    refuses(&mut g, &d, &[(3, 0)]);
-    refuses(&mut g, &d, &[(3, 1)]);
-    refuses(&mut g, &d, &[(5, 2)]);
-    accepts(&mut g, &d, &[(4, 0), (5, 1), (3, 2)]);
-}
-
-/// CR 702.36b, 702.13b, 702.118b: fear admits artifact or black blockers,
-/// intimidate artifact or color-sharing blockers, skulk no greater power.
-#[test]
-fn fear_intimidate_and_skulk_filter_blockers() {
-    let mut g = game(
-        KEYWORD_SOURCES,
-        &[
-            ("Undercity Shade", 0, B),
-            ("Krenko's Enforcer", 0, B),
-            ("Furtive Homunculus", 0, B),
-            ("Grizzly Bears", 1, B),
-            ("Royal Assassin", 1, B),
-            ("Darksteel Myr", 1, B),
-            ("Krenko's Enforcer", 1, B),
-            ("Colossal Dreadmaw", 1, B),
-        ],
-    );
-    let d = attack(&mut g, &[0, 1, 2]);
-    let offered = offered(&g, &d);
-    assert_eq!(offered[&3], vec![2]);
-    assert_eq!(offered[&4], vec![0, 2]);
-    assert_eq!(offered[&5], vec![0, 1, 2]);
-    assert_eq!(offered[&6], vec![1, 2]);
-    assert_eq!(offered[&7], Vec::<u32>::new());
-    refuses(&mut g, &d, &[(3, 0)]);
-    refuses(&mut g, &d, &[(4, 1)]);
-    refuses(&mut g, &d, &[(7, 2)]);
-    accepts(&mut g, &d, &[(4, 0), (6, 1), (3, 2)]);
+    for (cards, board, map, illegal, legal) in [
+        (
+            &[WEI_STRIKE_FORCE, DAUTHI_MERCENARY][..],
+            "any; 0B Wei Strike Force; 0B Dauthi Mercenary; 0B Grizzly Bears; \
+             1B Grizzly Bears; 1B Wei Strike Force; 1B Dauthi Mercenary",
+            &[(3, &[2][..]), (4, &[0, 2]), (5, &[1])][..],
+            [(3, 0), (3, 1), (5, 2)],
+            [(4, 0), (5, 1), (3, 2)],
+        ),
+        (
+            &[UNDERCITY_SHADE, KRENKOS_ENFORCER, FURTIVE_HOMUNCULUS][..],
+            "any; 0B Undercity Shade; 0B Krenko's Enforcer; 0B Furtive Homunculus; \
+             1B Grizzly Bears; 1B Royal Assassin; 1B Darksteel Myr; 1B Krenko's Enforcer; 1B Colossal Dreadmaw",
+            &[
+                (3, &[2][..]),
+                (4, &[0, 2]),
+                (5, &[0, 1, 2]),
+                (6, &[1, 2]),
+                (7, &[]),
+            ],
+            [(3, 0), (4, 1), (7, 2)],
+            [(4, 0), (6, 1), (3, 2)],
+        ),
+    ] {
+        let mut g = setup(cards, board);
+        let d = attack(&mut g, &[0, 1, 2]);
+        let slots = offered(&g, &d);
+        for &(blocker, attackers) in map {
+            assert_eq!(slots[&blocker], attackers);
+        }
+        for attempt in illegal {
+            refuses(&mut g, &d, &[attempt]);
+        }
+        accepts(&mut g, &d, &legal);
+    }
 }

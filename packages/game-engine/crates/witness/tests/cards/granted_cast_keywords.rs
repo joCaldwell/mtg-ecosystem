@@ -12,6 +12,7 @@
 use mtg_contracts::kir::Tiers;
 use mtg_core::testkit::*;
 use mtg_witness::record as r7;
+use mtg_witness::{check, exec, setup};
 
 /// "Cascade. Sliver spells you cast have cascade."
 const FIRST_SLIVER: &str = r7!("55e4d4b2-1bd8-4c29-a21a-c014a974b715");
@@ -46,10 +47,6 @@ const DARK_APOSTLE: &str = r7!("8a446307-d9ff-4854-90e6-9cdff5b77aa6");
 /// "Flash. When this creature enters, if you cast it, the next instant or
 /// sorcery spell you cast this turn has storm."
 const CRACKLING_SPELLSLINGER: &str = r7!("ed7ba558-5341-4c7b-a9c5-b382dee88a13");
-/// "Flying, vigilance. Ceaseless Tempest — Whenever Storm deals combat
-/// damage to a player, the next instant or sorcery spell you cast this turn
-/// has storm."
-const STORM_FORCE_OF_NATURE: &str = r7!("7c47876d-143f-4e4c-b151-90c099e452a1");
 /// "Counter target spell."
 const COUNTERSPELL: &str = r7!("cc187110-1148-4090-bbb8-e205694a39f5");
 /// "The next creature spell you cast this turn can't be countered. Draw a
@@ -73,7 +70,13 @@ const MODES: [TraceMode; 4] = [
     TraceMode::Detailed,
 ];
 
-fn board() -> Board {
+fn replay_modes(modes: &[TraceMode]) -> impl Iterator<Item = (TraceMode, u64)> + '_ {
+    modes
+        .iter()
+        .flat_map(|&mode| [1, u64::MAX].map(|quantum| (mode, quantum)))
+}
+
+fn game(board: &str, mode: TraceMode) -> Game {
     let grantors = [
         FIRST_SLIVER,
         IMOTI,
@@ -84,7 +87,6 @@ fn board() -> Board {
         YIDRIS,
         DARK_APOSTLE,
         CRACKLING_SPELLSLINGER,
-        STORM_FORCE_OF_NATURE,
         INSIST,
         OVERMASTER,
         MISTRISE_VILLAGE,
@@ -98,26 +100,14 @@ fn board() -> Board {
         COUNTERSPELL,
         RENDER_SILENT,
     ];
-    mtg_witness::board_defs(
-        grantors
-            .map(|raw| mtg_witness::lower_tiers(raw, Tiers::EXECUTES))
-            .into_iter()
-            .chain(other_cards.into_iter().map(mtg_witness::lower)),
+    for raw in grantors {
+        mtg_witness::lower_tiers(raw, Tiers::EXECUTES);
+    }
+    let records: Vec<_> = grantors.into_iter().chain(other_cards).collect();
+    setup(
+        &records,
+        &format!("any; seed=17; unstarted; trace={mode:?}; {board}; libs Island*12"),
     )
-    .seed([17; 32])
-}
-
-/// Cards are numbered in order: `(name, controller, in hand)`, above
-/// `library` on seat 0's library and Islands beneath.
-fn game(cards: &[(&str, u8, bool)], library: &[&str], mode: TraceMode) -> Game {
-    let mut b = board();
-    for &(name, seat, hand) in cards {
-        b = b.permanent_or_hand(name, seat, seat, hand);
-    }
-    for name in library {
-        b = b.library_card(name, 0);
-    }
-    b.libraries("Island", 12).game(mode)
 }
 
 /// The triggered abilities on the stack, bottom first: the grantor's card
@@ -200,51 +190,43 @@ fn settle(g: &mut Game, quantum: u64) {
 }
 
 fn bolt(g: &mut Game, card: u32, land: u32) {
-    g.play_spell(card)
-        .quantum(1)
-        .target_player(P1.0)
-        .pay(&[land])
-        .to_priority();
+    exec(g, &format!("play {card} t=p1 pay={land} prio"));
 }
 
 fn mind_spring(g: &mut Game, card: u32, x: i64, lands: &[u32]) {
     g.play_spell(card).quantum(1).x(x).pay(lands).to_priority();
 }
 
-/// 0 The First Sliver, 1 Muscle Sliver and 2 Grizzly Bears in hand, 3-6
-/// Forests; Lightning Bolt (7) tops the library. Muscle Sliver (mana value
-/// 2) has cascade from The First Sliver and finds the Bolt; Grizzly Bears
-/// is not a Sliver and has none.
+// Sliver subtype and first-spell ordinal are separate filters.
 #[test]
-fn the_first_sliver_gives_sliver_spells_cascade() {
-    for mode in MODES {
-        for quantum in [1, u64::MAX] {
-            let mut g = game(
-                &[
-                    ("The First Sliver", 0, false),
-                    ("Muscle Sliver", 0, true),
-                    ("Grizzly Bears", 0, true),
-                    ("Forest", 0, false),
-                    ("Forest", 0, false),
-                    ("Forest", 0, false),
-                    ("Forest", 0, false),
-                ],
-                &["Lightning Bolt"],
-                mode,
-            );
-            Driver::cast(&mut g, CardId(1));
-            Driver::pay(&mut g, &[3, 4]);
+fn subtype_and_first_spell_cascade_filters() {
+    for (board, first, later, expected) in [
+        (
+            "0B The First Sliver; 0H Muscle Sliver; 0H Grizzly Bears; 0B Forest*4; 0L Lightning Bolt",
+            "cast 1; pay 3,4",
+            "cast 2; pay 5,6",
+            "zone 1=B",
+        ),
+        (
+            "0B Maelstrom Nexus; 0H Grizzly Bears*2; 0B Forest*4; 0L Lightning Bolt",
+            "cast 1; pay 3,4",
+            "cast 2; pay 5,6",
+            "zone 1=B",
+        ),
+    ] {
+        for (mode, quantum) in replay_modes(&MODES) {
+            let mut g = game(board, mode);
+            exec(&mut g, first);
             at_priority(&mut g, quantum);
             assert_eq!(triggers(&g), [Some(CardId(0))]);
             settle(&mut g, quantum);
-            assert_eq!(g.card_zone(1).unwrap(), Zone::Battlefield);
+            check(&g, expected);
             assert_ne!(
-                g.card_zone(7).unwrap(),
-                Zone::Exile,
+                g.card_zone(7),
+                Some(Zone::Exile),
                 "the declined Bolt returns"
             );
-            Driver::cast(&mut g, CardId(2));
-            Driver::pay(&mut g, &[5, 6]);
+            exec(&mut g, later);
             at_priority(&mut g, quantum);
             assert_eq!(triggers(&g), []);
             settle(&mut g, quantum);
@@ -259,13 +241,11 @@ fn cast_keyword_grants_respect_controller_and_spell_filters() {
         ("The First Sliver", 1, "Muscle Sliver"),
         ("Prismari, the Inspiration", 0, "Grizzly Bears"),
     ] {
-        let mut g = board()
-            .battlefield(controller, grantor)
-            .hand(0, spell)
-            .battlefield_n(0, "Forest", 2)
-            .libraries("Island", 12)
-            .game(TraceMode::Detailed);
-        g.play_spell(1).pay(&[2, 3]).to_priority();
+        let mut g = game(
+            &format!("{controller}B {grantor}; 0H {spell}; 0B Forest*2"),
+            TraceMode::Detailed,
+        );
+        exec(&mut g, "play 1 pay=2,3 prio");
         at_priority(&mut g, u64::MAX);
         assert_eq!(triggers(&g), [], "{grantor} and {spell}");
     }
@@ -278,27 +258,21 @@ fn cast_keyword_grants_respect_controller_and_spell_filters() {
 /// one per grantor (CR 702.85c).
 #[test]
 fn imoti_reads_the_spells_mana_value_and_two_grantors_trigger_twice() {
-    for mode in MODES {
-        for quantum in [1, u64::MAX] {
-            let mut cards = vec![
-                ("Imoti, Celebrant of Bounty", 0, false),
-                ("Mind Spring", 0, true),
-                ("Mind Spring", 0, true),
-                ("Quandrix, the Proof", 0, false),
-            ];
-            cards.extend([("Island", 0, false); 11]);
-            let mut g = game(&cards, &[], mode);
-            mind_spring(&mut g, 1, 4, &[4, 5, 6, 7, 8, 9]);
-            at_priority(&mut g, quantum);
-            let mut stacked = triggers(&g);
-            stacked.sort();
-            assert_eq!(stacked, [Some(CardId(0)), Some(CardId(3))]);
-            settle(&mut g, quantum);
-            mind_spring(&mut g, 2, 3, &[10, 11, 12, 13, 14]);
-            at_priority(&mut g, quantum);
-            assert_eq!(triggers(&g), [Some(CardId(3))], "only Quandrix");
-            settle(&mut g, quantum);
-        }
+    for (mode, quantum) in replay_modes(&MODES) {
+        let mut g = game(
+            "0B Imoti, Celebrant of Bounty; 0H Mind Spring*2; 0B Quandrix, the Proof; 0B Island*11",
+            mode,
+        );
+        mind_spring(&mut g, 1, 4, &[4, 5, 6, 7, 8, 9]);
+        at_priority(&mut g, quantum);
+        let mut stacked = triggers(&g);
+        stacked.sort();
+        assert_eq!(stacked, [Some(CardId(0)), Some(CardId(3))]);
+        settle(&mut g, quantum);
+        mind_spring(&mut g, 2, 3, &[10, 11, 12, 13, 14]);
+        at_priority(&mut g, quantum);
+        assert_eq!(triggers(&g), [Some(CardId(3))], "only Quandrix");
+        settle(&mut g, quantum);
     }
 }
 
@@ -308,33 +282,24 @@ fn imoti_reads_the_spells_mana_value_and_two_grantors_trigger_twice() {
 /// 702.40a, 707.10).
 #[test]
 fn prismari_gives_instants_storm() {
-    for mode in MODES {
-        for quantum in [1, u64::MAX] {
-            let mut g = game(
-                &[
-                    ("Prismari, the Inspiration", 0, false),
-                    ("Lightning Bolt", 0, true),
-                    ("Lightning Bolt", 0, true),
-                    ("Mountain", 0, false),
-                    ("Mountain", 0, false),
-                ],
-                &[],
-                mode,
-            );
-            let start = [g.life(1), g.life(2)];
-            bolt(&mut g, 1, 3);
-            at_priority(&mut g, quantum);
-            assert_eq!(triggers(&g), [Some(CardId(0))]);
-            settle(&mut g, quantum);
-            bolt(&mut g, 2, 4);
-            at_priority(&mut g, quantum);
-            assert_eq!(triggers(&g), [Some(CardId(0))]);
-            settle(&mut g, quantum);
-            let [mut one, mut two] = start;
-            one.subtract(&6.into());
-            two.subtract(&3.into());
-            assert_eq!([g.life(1), g.life(2)], [one, two]);
-        }
+    for (mode, quantum) in replay_modes(&MODES) {
+        let mut g = game(
+            "0B Prismari, the Inspiration; 0H Lightning Bolt*2; 0B Mountain*2",
+            mode,
+        );
+        let start = [g.life(1), g.life(2)];
+        bolt(&mut g, 1, 3);
+        at_priority(&mut g, quantum);
+        assert_eq!(triggers(&g), [Some(CardId(0))]);
+        settle(&mut g, quantum);
+        bolt(&mut g, 2, 4);
+        at_priority(&mut g, quantum);
+        assert_eq!(triggers(&g), [Some(CardId(0))]);
+        settle(&mut g, quantum);
+        let [mut one, mut two] = start;
+        one.subtract(&6.into());
+        two.subtract(&3.into());
+        assert_eq!([g.life(1), g.life(2)], [one, two]);
     }
 }
 
@@ -343,36 +308,27 @@ fn prismari_gives_instants_storm() {
 #[test]
 fn a_granted_trigger_outlives_its_grantor() {
     let mut g = game(
-        &[
-            ("The First Sliver", 0, false),
-            ("Muscle Sliver", 0, true),
-            ("Unsummon", 0, true),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Island", 0, false),
-        ],
-        &["Lightning Bolt"],
+        "0B The First Sliver; 0H Muscle Sliver; 0H Unsummon; 0B Forest*2; 0B Island; 0L Lightning Bolt",
         TraceMode::Detailed,
     );
-    Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[3, 4]);
+    exec(&mut g, "cast 1; pay 3,4");
     at_priority(&mut g, u64::MAX);
     assert_eq!(triggers(&g), [Some(CardId(0))]);
     let sliver = g.obj(0);
-    Driver::cast(&mut g, CardId(2));
+    exec(&mut g, "cast 2");
     let d = Driver::request(&mut g, 1);
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
     g.reply(&d, d.targets(vec![sliver]));
-    Driver::pay(&mut g, &[5]);
+    exec(&mut g, "pay 5");
     for _ in 0..8 {
         if g.card_zone(0).unwrap() == (Zone::Hand { owner: P0 }) {
             break;
         }
         assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
-        Driver::pass(&mut g);
+        exec(&mut g, "pass");
     }
     assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
-    assert_eq!(g.card_zone(0).unwrap(), Zone::Hand { owner: P0 });
+    check(&g, "zone 0=H0");
     assert_eq!(triggers(&g), [Some(CardId(0))]);
     g.checked_recoverable();
     let d = loop {
@@ -380,14 +336,14 @@ fn a_granted_trigger_outlives_its_grantor() {
         if d.reason != Reason::Priority {
             break d;
         }
-        Driver::pass(&mut g);
+        exec(&mut g, "pass");
     };
     assert_eq!(
         (d.player, &d.reason),
         (P0, &Reason::OptionalEffect),
         "{d:?}"
     );
-    assert_eq!(g.card_zone(6).unwrap(), Zone::Exile);
+    check(&g, "zone 6=E");
     g.checked_recoverable();
 }
 
@@ -424,7 +380,7 @@ fn cascade_into(g: &mut Game, quantum: u64, card: u32) {
         if d.reason != Reason::Priority {
             break d;
         }
-        Driver::pass(g);
+        exec(g, "pass");
     };
     assert_eq!(
         (d.player, &d.reason),
@@ -443,41 +399,7 @@ fn cascade_into(g: &mut Game, quantum: u64, card: u32) {
         let a = d.entity_targets(vec![TargetEntity::Player { player: P1 }]);
         g.reply(&d, a);
     }
-    Driver::pay(g, &[]);
-}
-
-/// 0 Maelstrom Nexus, 1-2 Grizzly Bears in hand, 3-6 Forests; Lightning
-/// Bolt (7) tops the library. The first Bears cascades; the second, the
-/// second spell this turn, does not.
-#[test]
-fn maelstrom_nexus_gives_only_the_first_spell_each_turn_cascade() {
-    for mode in MODES {
-        for quantum in [1, u64::MAX] {
-            let mut g = game(
-                &[
-                    ("Maelstrom Nexus", 0, false),
-                    ("Grizzly Bears", 0, true),
-                    ("Grizzly Bears", 0, true),
-                    ("Forest", 0, false),
-                    ("Forest", 0, false),
-                    ("Forest", 0, false),
-                    ("Forest", 0, false),
-                ],
-                &["Lightning Bolt"],
-                mode,
-            );
-            Driver::cast(&mut g, CardId(1));
-            Driver::pay(&mut g, &[3, 4]);
-            at_priority(&mut g, quantum);
-            assert_eq!(triggers(&g), [Some(CardId(0))]);
-            settle(&mut g, quantum);
-            Driver::cast(&mut g, CardId(2));
-            Driver::pay(&mut g, &[5, 6]);
-            at_priority(&mut g, quantum);
-            assert_eq!(triggers(&g), []);
-            settle(&mut g, quantum);
-        }
-    }
+    exec(g, "pay -");
 }
 
 /// Maelstrom Nexus's own cast happens before it is on the battlefield and
@@ -493,20 +415,7 @@ fn spells_cast_before_the_nexus_count_toward_its_ordinal() {
     {
         for quantum in [1, u64::MAX] {
             let mut g = game(
-                &[
-                    ("Maelstrom Nexus", 0, true),
-                    ("Lightning Bolt", 0, true),
-                    ("Grizzly Bears", 0, true),
-                    ("Plains", 0, false),
-                    ("Island", 0, false),
-                    ("Swamp", 0, false),
-                    ("Mountain", 0, false),
-                    ("Forest", 0, false),
-                    ("Mountain", 0, false),
-                    ("Forest", 0, false),
-                    ("Forest", 0, false),
-                ],
-                &[],
+                "0H Maelstrom Nexus; 0H Lightning Bolt; 0H Grizzly Bears; 0B Plains; 0B Island; 0B Swamp; 0B Mountain; 0B Forest; 0B Mountain; 0B Forest*2",
                 mode,
             );
             if bolt_first {
@@ -515,14 +424,12 @@ fn spells_cast_before_the_nexus_count_toward_its_ordinal() {
                 assert_eq!(triggers(&g), []);
                 settle(&mut g, quantum);
             }
-            Driver::cast(&mut g, CardId(0));
-            Driver::pay(&mut g, &[3, 4, 5, 6, 7]);
+            exec(&mut g, "cast 0; pay 3,4,5,6,7");
             at_priority(&mut g, quantum);
             assert_eq!(triggers(&g), [], "the Nexus is not yet a grantor");
             settle(&mut g, quantum);
-            assert_eq!(g.card_zone(0).unwrap(), Zone::Battlefield);
-            Driver::cast(&mut g, CardId(2));
-            Driver::pay(&mut g, &[9, 10]);
+            check(&g, "zone 0=B");
+            exec(&mut g, "cast 2; pay 9,10");
             at_priority(&mut g, quantum);
             assert_eq!(triggers(&g), []);
             settle(&mut g, quantum);
@@ -535,31 +442,20 @@ fn spells_cast_before_the_nexus_count_toward_its_ordinal() {
 /// turn and cascades.
 #[test]
 fn the_nexus_ordinal_restarts_in_an_opponents_turn() {
-    for mode in MODES {
-        for quantum in [1, u64::MAX] {
-            let mut g = game(
-                &[
-                    ("Maelstrom Nexus", 0, false),
-                    ("Grizzly Bears", 0, true),
-                    ("Lightning Bolt", 0, true),
-                    ("Forest", 0, false),
-                    ("Forest", 0, false),
-                    ("Mountain", 0, false),
-                ],
-                &[],
-                mode,
-            );
-            Driver::cast(&mut g, CardId(1));
-            Driver::pay(&mut g, &[3, 4]);
-            at_priority(&mut g, quantum);
-            assert_eq!(triggers(&g), [Some(CardId(0))]);
-            settle(&mut g, quantum);
-            at(&mut g, P0, P1, TurnStep::Upkeep);
-            bolt(&mut g, 2, 5);
-            at_priority(&mut g, quantum);
-            assert_eq!(triggers(&g), [Some(CardId(0))]);
-            settle(&mut g, quantum);
-        }
+    for (mode, quantum) in replay_modes(&MODES) {
+        let mut g = game(
+            "0B Maelstrom Nexus; 0H Grizzly Bears; 0H Lightning Bolt; 0B Forest*2; 0B Mountain",
+            mode,
+        );
+        exec(&mut g, "cast 1; pay 3,4");
+        at_priority(&mut g, quantum);
+        assert_eq!(triggers(&g), [Some(CardId(0))]);
+        settle(&mut g, quantum);
+        at(&mut g, P0, P1, TurnStep::Upkeep);
+        bolt(&mut g, 2, 5);
+        at_priority(&mut g, quantum);
+        assert_eq!(triggers(&g), [Some(CardId(0))]);
+        settle(&mut g, quantum);
     }
 }
 
@@ -567,40 +463,22 @@ fn the_nexus_ordinal_restarts_in_an_opponents_turn() {
 /// The First Sliver on the stack cannot give itself another instance.
 #[test]
 fn printed_cascade_triggers_with_each_battlefield_grant() {
-    for (cards, spell, pay, expected, resolve) in [
+    for (board, script, expected, resolve) in [
         (
-            [
-                ("Maelstrom Nexus", 0, false),
-                ("Maelstrom Nexus", 0, false),
-                ("Bloodbraid Elf", 0, true),
-                ("Mountain", 0, false),
-                ("Mountain", 0, false),
-                ("Forest", 0, false),
-                ("Forest", 0, false),
-            ],
-            2,
-            &[3, 4, 5, 6][..],
+            "0B Maelstrom Nexus*2; 0H Bloodbraid Elf; 0B Mountain*2; 0B Forest*2",
+            "play 2 pay=3,4,5,6 prio",
             &[None, Some(CardId(0)), Some(CardId(1))][..],
             true,
         ),
         (
-            [
-                ("The First Sliver", 0, false),
-                ("The First Sliver", 0, true),
-                ("Plains", 0, false),
-                ("Island", 0, false),
-                ("Swamp", 0, false),
-                ("Mountain", 0, false),
-                ("Forest", 0, false),
-            ],
-            1,
-            &[2, 3, 4, 5, 6][..],
+            "0B The First Sliver; 0H The First Sliver; 0B Plains; 0B Island; 0B Swamp; 0B Mountain; 0B Forest",
+            "play 1 pay=2,3,4,5,6 prio",
             &[None, Some(CardId(0))][..],
             false,
         ),
     ] {
-        let mut g = game(&cards, &[], TraceMode::Detailed);
-        g.play_spell(spell).pay(pay).to_priority();
+        let mut g = game(board, TraceMode::Detailed);
+        exec(&mut g, script);
         let mut stacked = triggers(&g);
         stacked.sort();
         assert_eq!(stacked, expected);
@@ -617,36 +495,25 @@ fn printed_cascade_triggers_with_each_battlefield_grant() {
 /// the Bolt from exile, the second, which has none. The Bolt hits seat 1.
 #[test]
 fn wild_magic_sorcerer_gives_only_the_first_exile_cast_cascade() {
-    for mode in MODES {
-        for quantum in [1, u64::MAX] {
-            let mut g = game(
-                &[
-                    ("Wild-Magic Sorcerer", 0, false),
-                    ("Bloodbraid Elf", 0, true),
-                    ("Mountain", 0, false),
-                    ("Mountain", 0, false),
-                    ("Forest", 0, false),
-                    ("Forest", 0, false),
-                ],
-                &["Grizzly Bears", "Lightning Bolt"],
-                mode,
-            );
-            let mut expected = g.life(1);
-            expected.subtract(&3.into());
-            Driver::cast(&mut g, CardId(1));
-            Driver::pay(&mut g, &[2, 3, 4, 5]);
-            at_priority(&mut g, quantum);
-            assert_eq!(triggers(&g), [None]);
-            cascade_into(&mut g, quantum, 6);
-            at_priority(&mut g, quantum);
-            assert_eq!(triggers(&g), [Some(CardId(0))]);
-            cascade_into(&mut g, quantum, 7);
-            at_priority(&mut g, quantum);
-            assert_eq!(triggers(&g), []);
-            settle(&mut g, quantum);
-            assert_eq!(g.life(1), expected);
-            assert_eq!(g.card_zone(6).unwrap(), Zone::Battlefield);
-        }
+    for (mode, quantum) in replay_modes(&MODES) {
+        let mut g = game(
+            "0B Wild-Magic Sorcerer; 0H Bloodbraid Elf; 0B Mountain*2; 0B Forest*2; 0L Grizzly Bears; 0L Lightning Bolt",
+            mode,
+        );
+        let mut expected = g.life(1);
+        expected.subtract(&3.into());
+        exec(&mut g, "cast 1; pay 2,3,4,5");
+        at_priority(&mut g, quantum);
+        assert_eq!(triggers(&g), [None]);
+        cascade_into(&mut g, quantum, 6);
+        at_priority(&mut g, quantum);
+        assert_eq!(triggers(&g), [Some(CardId(0))]);
+        cascade_into(&mut g, quantum, 7);
+        at_priority(&mut g, quantum);
+        assert_eq!(triggers(&g), []);
+        settle(&mut g, quantum);
+        assert_eq!(g.life(1), expected);
+        check(&g, "zone 6=B");
     }
 }
 
@@ -658,52 +525,40 @@ fn wild_magic_sorcerer_gives_only_the_first_exile_cast_cascade() {
 #[test]
 fn a_grantor_sacrificed_as_a_cost_grants_nothing() {
     for (victim, expected) in [(0, vec![]), (2, vec![Some(CardId(0))])] {
-        for mode in MODES {
-            for quantum in [1, u64::MAX] {
-                let mut g = game(
-                    &[
-                        ("Imoti, Celebrant of Bounty", 0, false),
-                        ("Ashnod's Altar", 0, false),
-                        ("Grizzly Bears", 0, false),
-                        ("Mind Spring", 0, true),
-                        ("Island", 0, false),
-                        ("Island", 0, false),
-                        ("Island", 0, false),
-                        ("Island", 0, false),
-                    ],
-                    &[],
-                    mode,
-                );
-                Driver::cast(&mut g, CardId(3));
-                assert_eq!(Driver::request(&mut g, 1).reason, Reason::AnnounceX);
-                Driver::answer(&mut g, 1, Answer::Number { value: 4.into() });
-                let d = g.req();
-                let altar = g.obj(1);
-                let source = d
-                    .index(&Candidate::Action {
-                        action: Action::ActivateMana { object: altar },
-                    })
-                    .unwrap();
-                Driver::answer(
-                    &mut g,
-                    u64::MAX,
-                    Answer::Pay {
-                        pay: PayAnswer::Activate { source },
-                    },
-                );
-                assert_eq!(
-                    Driver::request(&mut g, quantum).reason,
-                    Reason::SacrificeCost
-                );
-                g.checked_recoverable();
-                let sacrificed = g.obj(victim);
-                Driver::pick_object(&mut g, sacrificed);
-                Driver::pay(&mut g, &[4, 5, 6, 7]);
-                at_priority(&mut g, quantum);
-                assert_eq!(triggers(&g), expected);
-                assert_eq!(g.card_zone(victim).unwrap(), Zone::Graveyard { owner: P0 });
-                settle(&mut g, quantum);
-            }
+        for (mode, quantum) in replay_modes(&MODES) {
+            let mut g = game(
+                "0B Imoti, Celebrant of Bounty; 0B Ashnod's Altar; 0B Grizzly Bears; 0H Mind Spring; 0B Island*4",
+                mode,
+            );
+            exec(&mut g, "cast 3");
+            assert_eq!(Driver::request(&mut g, 1).reason, Reason::AnnounceX);
+            Driver::answer(&mut g, 1, Answer::Number { value: 4.into() });
+            let d = g.req();
+            let altar = g.obj(1);
+            let source = d
+                .index(&Candidate::Action {
+                    action: Action::ActivateMana { object: altar },
+                })
+                .unwrap();
+            Driver::answer(
+                &mut g,
+                u64::MAX,
+                Answer::Pay {
+                    pay: PayAnswer::Activate { source },
+                },
+            );
+            assert_eq!(
+                Driver::request(&mut g, quantum).reason,
+                Reason::SacrificeCost
+            );
+            g.checked_recoverable();
+            let sacrificed = g.obj(victim);
+            Driver::pick_object(&mut g, sacrificed);
+            exec(&mut g, "pay 4,5,6,7");
+            at_priority(&mut g, quantum);
+            assert_eq!(triggers(&g), expected);
+            assert_eq!(g.card_zone(victim).unwrap(), Zone::Graveyard { owner: P0 });
+            settle(&mut g, quantum);
         }
     }
 }
@@ -745,45 +600,34 @@ fn yidris_gives_spells_from_hand_cascade_after_its_trigger_this_turn() {
             .contains(&Capability::CastTriggerV1)
     );
     for respond in [true, false] {
-        for mode in MODES {
-            for quantum in [1, u64::MAX] {
-                let mut g = game(
-                    &[
-                        ("Yidris, Maelstrom Wielder", 0, false),
-                        ("Grizzly Bears", 0, true),
-                        ("Lightning Bolt", 0, true),
-                        ("Forest", 0, false),
-                        ("Forest", 0, false),
-                        ("Mountain", 0, false),
-                    ],
-                    &["Lightning Bolt"],
-                    mode,
-                );
-                yidris_hits(&mut g, quantum);
-                if respond {
-                    bolt(&mut g, 2, 5);
-                    at_priority(&mut g, quantum);
-                    assert_eq!(triggers(&g), [None], "only Yidris's trigger");
-                }
-                settle(&mut g, quantum);
-                at(&mut g, P0, P0, TurnStep::PostcombatMain);
-                Driver::cast(&mut g, CardId(1));
-                Driver::pay(&mut g, &[3, 4]);
+        for (mode, quantum) in replay_modes(&MODES) {
+            let mut g = game(
+                "0B Yidris, Maelstrom Wielder; 0H Grizzly Bears; 0H Lightning Bolt; 0B Forest*2; 0B Mountain; 0L Lightning Bolt",
+                mode,
+            );
+            yidris_hits(&mut g, quantum);
+            if respond {
+                bolt(&mut g, 2, 5);
                 at_priority(&mut g, quantum);
-                assert_eq!(triggers(&g), [Some(CardId(0))]);
-                cascade_into(&mut g, quantum, 6);
+                assert_eq!(triggers(&g), [None], "only Yidris's trigger");
+            }
+            settle(&mut g, quantum);
+            at(&mut g, P0, P0, TurnStep::PostcombatMain);
+            exec(&mut g, "cast 1; pay 3,4");
+            at_priority(&mut g, quantum);
+            assert_eq!(triggers(&g), [Some(CardId(0))]);
+            cascade_into(&mut g, quantum, 6);
+            at_priority(&mut g, quantum);
+            assert_eq!(triggers(&g), [], "cast from exile");
+            settle(&mut g, quantum);
+            check(&g, "zone 1=B");
+            if !respond {
+                at(&mut g, P0, P1, TurnStep::Upkeep);
+                assert!(g.state.rules.effects.is_empty(), "the effect ended");
+                bolt(&mut g, 2, 5);
                 at_priority(&mut g, quantum);
-                assert_eq!(triggers(&g), [], "cast from exile");
+                assert_eq!(triggers(&g), []);
                 settle(&mut g, quantum);
-                assert_eq!(g.card_zone(1).unwrap(), Zone::Battlefield);
-                if !respond {
-                    at(&mut g, P0, P1, TurnStep::Upkeep);
-                    assert!(g.state.rules.effects.is_empty(), "the effect ended");
-                    bolt(&mut g, 2, 5);
-                    at_priority(&mut g, quantum);
-                    assert_eq!(triggers(&g), []);
-                    settle(&mut g, quantum);
-                }
             }
         }
     }
@@ -794,30 +638,20 @@ fn yidris_gives_spells_from_hand_cascade_after_its_trigger_this_turn() {
 /// from hand then has two cascade triggers (CR 702.85c).
 #[test]
 fn two_yidris_resolutions_give_two_cascades() {
-    for mode in MODES {
-        for quantum in [1, u64::MAX] {
-            let mut g = game(
-                &[
-                    ("Yidris, Maelstrom Wielder", 0, false),
-                    ("True Conviction", 0, false),
-                    ("Grizzly Bears", 0, true),
-                    ("Forest", 0, false),
-                    ("Forest", 0, false),
-                ],
-                &[],
-                mode,
-            );
-            yidris_hits(&mut g, quantum);
-            settle(&mut g, quantum);
-            yidris_hits(&mut g, quantum);
-            settle(&mut g, quantum);
-            at(&mut g, P0, P0, TurnStep::PostcombatMain);
-            Driver::cast(&mut g, CardId(2));
-            Driver::pay(&mut g, &[3, 4]);
-            at_priority(&mut g, quantum);
-            assert_eq!(triggers(&g), [Some(CardId(0)), Some(CardId(0))]);
-            settle(&mut g, quantum);
-        }
+    for (mode, quantum) in replay_modes(&MODES) {
+        let mut g = game(
+            "0B Yidris, Maelstrom Wielder; 0B True Conviction; 0H Grizzly Bears; 0B Forest*2",
+            mode,
+        );
+        yidris_hits(&mut g, quantum);
+        settle(&mut g, quantum);
+        yidris_hits(&mut g, quantum);
+        settle(&mut g, quantum);
+        at(&mut g, P0, P0, TurnStep::PostcombatMain);
+        exec(&mut g, "cast 2; pay 3,4");
+        at_priority(&mut g, quantum);
+        assert_eq!(triggers(&g), [Some(CardId(0)), Some(CardId(0))]);
+        settle(&mut g, quantum);
     }
 }
 
@@ -829,70 +663,59 @@ fn two_yidris_resolutions_give_two_cascades() {
 /// Effects tab shows the grant.
 #[test]
 fn yidris_leaving_keeps_the_grant_and_its_installer() {
-    for mode in MODES {
-        for quantum in [1, u64::MAX] {
-            let mut g = game(
-                &[
-                    ("Yidris, Maelstrom Wielder", 0, false),
-                    ("Grizzly Bears", 0, true),
-                    ("Unsummon", 0, true),
-                    ("Forest", 0, false),
-                    ("Forest", 0, false),
-                    ("Island", 0, false),
-                ],
-                &["Lightning Bolt"],
-                mode,
+    for (mode, quantum) in replay_modes(&MODES) {
+        let mut g = game(
+            "0B Yidris, Maelstrom Wielder; 0H Grizzly Bears; 0H Unsummon; 0B Forest*2; 0B Island; 0L Lightning Bolt",
+            mode,
+        );
+        yidris_hits(&mut g, quantum);
+        let announced = [P0, P1].map(|seat| {
+            let o = g.observe_seat(seat.0);
+            let triggered = o.view.stack[0].triggered.clone().unwrap();
+            triggered.source.unwrap().announced
+        });
+        settle(&mut g, quantum);
+        let yidris = g.obj(0);
+        exec(&mut g, "cast 2");
+        let d = Driver::request(&mut g, 1);
+        assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
+        g.reply(&d, d.targets(vec![yidris]));
+        exec(&mut g, "pay 5");
+        settle(&mut g, quantum);
+        check(&g, "zone 0=H0");
+        at(&mut g, P0, P0, TurnStep::PostcombatMain);
+        exec(&mut g, "cast 1; pay 3,4");
+        at_priority(&mut g, quantum);
+        assert_eq!(triggers(&g), [Some(CardId(0))]);
+        for (seat, handle) in [P0, P1].into_iter().zip(announced) {
+            let o = g.observe_seat(seat.0);
+            let triggered = o.view.stack[1].triggered.clone().unwrap();
+            assert!(
+                matches!(
+                    &triggered.ability,
+                    VisibleTriggerAbility::Granted {
+                        grant: mtg_core::GrantedAbilityId::Effect { change: 0, .. },
+                        installer: Some(installer),
+                    } if *installer == handle
+                ),
+                "{:?}",
+                triggered.ability
             );
-            yidris_hits(&mut g, quantum);
-            let announced = [P0, P1].map(|seat| {
-                let o = g.observe_seat(seat.0);
-                let triggered = o.view.stack[0].triggered.clone().unwrap();
-                triggered.source.unwrap().announced
-            });
-            settle(&mut g, quantum);
-            let yidris = g.obj(0);
-            Driver::cast(&mut g, CardId(2));
-            let d = Driver::request(&mut g, 1);
-            assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-            g.reply(&d, d.targets(vec![yidris]));
-            Driver::pay(&mut g, &[5]);
-            settle(&mut g, quantum);
-            assert_eq!(g.card_zone(0).unwrap(), Zone::Hand { owner: P0 });
-            at(&mut g, P0, P0, TurnStep::PostcombatMain);
-            Driver::cast(&mut g, CardId(1));
-            Driver::pay(&mut g, &[3, 4]);
-            at_priority(&mut g, quantum);
-            assert_eq!(triggers(&g), [Some(CardId(0))]);
-            for (seat, handle) in [P0, P1].into_iter().zip(announced) {
-                let o = g.observe_seat(seat.0);
-                let triggered = o.view.stack[1].triggered.clone().unwrap();
-                assert!(
-                    matches!(
-                        &triggered.ability,
-                        VisibleTriggerAbility::Granted {
-                            grant: mtg_core::GrantedAbilityId::Effect { change: 0, .. },
-                            installer: Some(installer),
-                        } if *installer == handle
-                    ),
-                    "{:?}",
-                    triggered.ability
-                );
-                assert!(
-                    o.view.effects.iter().any(|e| matches!(
-                        e,
-                        VisibleEffect::SpellRule {
-                            caster: P0,
-                            next: false,
-                            ..
-                        }
-                    )),
-                    "{:?}",
-                    o.view.effects
-                );
-            }
-            cascade_into(&mut g, quantum, 6);
-            settle(&mut g, quantum);
+            assert!(
+                o.view.effects.iter().any(|e| matches!(
+                    e,
+                    VisibleEffect::SpellRule {
+                        caster: P0,
+                        next: false,
+                        ..
+                    }
+                )),
+                "{:?}",
+                o.view.effects
+            );
         }
+        cascade_into(&mut g, quantum, 6);
+        settle(&mut g, quantum);
     }
 }
 
@@ -921,89 +744,54 @@ fn waiting_rules(g: &Game, seat: PlayerId) -> usize {
 ///   113.7a) and copies it twice; the copies have none (CR 707.10).
 #[test]
 fn the_next_spell_rule_waits_for_its_own_spell() {
-    for mode in [TraceMode::Off, TraceMode::Detailed] {
-        for quantum in [1, u64::MAX] {
-            let mut cards = vec![
-                ("Dark Apostle", 0, false),
-                ("Dark Apostle", 0, false),
-                ("Grizzly Bears", 0, true),
-                ("Lightning Bolt", 0, true),
-                ("Lightning Bolt", 0, true),
-            ];
-            cards.extend([("Mountain", 0, false); 8]);
-            cards.push(("Forest", 0, false));
-            let mut g = game(&cards, &["Lightning Bolt"], mode);
-            g.play_ability(0, 0).pay(&[5, 6, 7]).to_priority();
-            settle(&mut g, quantum);
-            assert_eq!(waiting_rules(&g, P1), 1);
-            Driver::cast(&mut g, CardId(3));
-            let d = Driver::request(&mut g, 1);
-            g.reply(
-                &d,
-                d.entity_targets(vec![TargetEntity::Player { player: P1 }]),
-            );
-            Driver::pay(&mut g, &[]);
-            assert!(g.state.rules.stack.is_empty(), "the cast was reversed");
-            assert_eq!(waiting_rules(&g, P1), 1);
-            g.play_ability(1, 0).pay(&[8, 9, 10]).to_priority();
-            settle(&mut g, quantum);
-            Driver::cast(&mut g, CardId(2));
-            Driver::pay(&mut g, &[11, 13]);
-            at_priority(&mut g, quantum);
-            assert_eq!(triggers(&g), []);
-            settle(&mut g, quantum);
-            assert_eq!(waiting_rules(&g, P0), 2);
-            bolt(&mut g, 3, 12);
-            at_priority(&mut g, quantum);
-            assert_eq!(triggers(&g), [Some(CardId(0)), Some(CardId(1))]);
-            assert_eq!(waiting_rules(&g, P1), 0);
-            settle(&mut g, quantum);
-            assert_eq!(waiting_rules(&g, P0), 0);
+    for (mode, quantum) in replay_modes(&[TraceMode::Off, TraceMode::Detailed]) {
+        let mut g = game(
+            "0B Dark Apostle*2; 0H Grizzly Bears; 0H Lightning Bolt*2; 0B Mountain*8; 0B Forest; 0L Lightning Bolt",
+            mode,
+        );
+        exec(&mut g, "use 0 pay=5,6,7 prio");
+        settle(&mut g, quantum);
+        assert_eq!(waiting_rules(&g, P1), 1);
+        exec(&mut g, "cast 3; t p1; pay -");
+        assert!(g.state.rules.stack.is_empty(), "the cast was reversed");
+        assert_eq!(waiting_rules(&g, P1), 1);
+        exec(&mut g, "use 1 pay=8,9,10 prio");
+        settle(&mut g, quantum);
+        exec(&mut g, "cast 2; pay 11,13");
+        at_priority(&mut g, quantum);
+        assert_eq!(triggers(&g), []);
+        settle(&mut g, quantum);
+        assert_eq!(waiting_rules(&g, P0), 2);
+        bolt(&mut g, 3, 12);
+        at_priority(&mut g, quantum);
+        assert_eq!(triggers(&g), [Some(CardId(0)), Some(CardId(1))]);
+        assert_eq!(waiting_rules(&g, P1), 0);
+        settle(&mut g, quantum);
+        assert_eq!(waiting_rules(&g, P0), 0);
 
-            let mut cards = vec![
-                ("Crackling Spellslinger", 0, true),
-                ("Lightning Bolt", 0, true),
-                ("Lightning Bolt", 0, true),
-            ];
-            cards.extend([("Mountain", 0, false); 7]);
-            cards.extend([
-                ("Counterspell", 1, true),
-                ("Island", 1, false),
-                ("Island", 1, false),
-            ]);
-            let mut g = game(&cards, &[], mode);
-            bolt(&mut g, 1, 3);
-            Driver::cast(&mut g, CardId(0));
-            Driver::pay(&mut g, &[4, 5, 6, 7, 8]);
-            settle(&mut g, quantum);
-            assert_eq!(g.life(1), Quantity::from(37));
-            assert_eq!(waiting_rules(&g, P1), 1, "the first Bolt was already cast");
-            bolt(&mut g, 2, 9);
-            at_priority(&mut g, quantum);
-            assert_eq!(triggers(&g), [Some(CardId(0))]);
-            assert_eq!(waiting_rules(&g, P1), 0);
-            Driver::pass(&mut g);
-            let bolt = g.state.rules.stack[0].id;
-            Driver::cast(&mut g, CardId(10));
-            let d = Driver::request(&mut g, 1);
-            let a = d.pick_one(&Candidate::Stack { stack: bolt }).unwrap();
-            g.reply(&d, a);
-            Driver::pay(&mut g, &[11, 12]);
-            settle(&mut g, quantum);
-            assert_eq!(
-                g.card_zone(2).unwrap(),
-                Zone::Graveyard { owner: P0 },
-                "countered"
-            );
-            assert_eq!(g.life(2), Quantity::from(34), "two storm copies");
-        }
+        let mut g = game(
+            "0H Crackling Spellslinger; 0H Lightning Bolt*2; 0B Mountain*7; 1H Counterspell; 1B Island*2",
+            mode,
+        );
+        bolt(&mut g, 1, 3);
+        exec(&mut g, "cast 0; pay 4,5,6,7,8");
+        settle(&mut g, quantum);
+        check(&g, "life 1=37");
+        assert_eq!(waiting_rules(&g, P1), 1, "the first Bolt was already cast");
+        bolt(&mut g, 2, 9);
+        at_priority(&mut g, quantum);
+        assert_eq!(triggers(&g), [Some(CardId(0))]);
+        assert_eq!(waiting_rules(&g, P1), 0);
+        exec(&mut g, "pass; cast 10; t s0; pay 11,12");
+        settle(&mut g, quantum);
+        check(&g, "zone 2=G0; life 2=34");
     }
 }
 
 /// Seat 1 answers the spell on top of the stack with `counter` (card
 /// `card`), paying `lands`, and the stack settles.
-fn counter_top(g: &mut Game, quantum: u64, card: u32, lands: &[u32]) {
-    let top = g.state.rules.stack.last().unwrap().id;
+fn counter_top(g: &mut Game, quantum: u64, card: u32, lands: &str) {
+    let index = g.state.rules.stack.len() - 1;
     assert!(
         g.observe_seat(P1.0)
             .view
@@ -1013,12 +801,7 @@ fn counter_top(g: &mut Game, quantum: u64, card: u32, lands: &[u32]) {
             .cant_be_countered,
         "every seat sees the protection"
     );
-    Driver::pass(g);
-    Driver::cast(g, CardId(card));
-    let d = Driver::request(g, 1);
-    let a = d.pick_one(&Candidate::Stack { stack: top }).unwrap();
-    g.reply(&d, a);
-    Driver::pay(g, lands);
+    exec(g, &format!("pass; cast {card}; t s{index}; pay {lands}"));
     settle(g, quantum);
 }
 
@@ -1034,83 +817,47 @@ fn counter_top(g: &mut Game, quantum: u64, card: u32, lands: &[u32]) {
 ///   Counterspell 4, Islands 5-6). The Bolt resolves under Counterspell.
 #[test]
 fn the_next_spell_cant_be_countered() {
-    for mode in [TraceMode::Off, TraceMode::Detailed] {
-        for quantum in [1, u64::MAX] {
-            let mut g = game(
-                &[
-                    ("Insist", 0, true),
-                    ("Grizzly Bears", 0, true),
-                    ("Forest", 0, false),
-                    ("Forest", 0, false),
-                    ("Forest", 0, false),
-                    ("Counterspell", 1, true),
-                    ("Island", 1, false),
-                    ("Island", 1, false),
-                ],
-                &[],
-                mode,
-            );
-            Driver::cast(&mut g, CardId(0));
-            Driver::pay(&mut g, &[2]);
+    for (mode, quantum) in replay_modes(&[TraceMode::Off, TraceMode::Detailed]) {
+        for (board, install, protected, counter, pay, expected) in [
+            (
+                "0H Insist; 0H Grizzly Bears; 0B Forest*3; 1H Counterspell; 1B Island*2",
+                "cast 0; pay 2",
+                "cast 1; pay 3,4",
+                5,
+                "6,7",
+                "zone 1=B; zone 5=G1",
+            ),
+            (
+                "0H Overmaster; 0H Lightning Bolt*2; 0B Mountain*3; 1H Render Silent; 1B Plains; 1B Island*2",
+                "cast 0; pay 3",
+                "cast 1; t p1; pay 4",
+                6,
+                "7,8,9",
+                "life 1=37",
+            ),
+            (
+                "0B Mistrise Village; 0B Island; 0H Lightning Bolt; 0B Mountain; 1H Counterspell; 1B Island*2",
+                "use 0 pay=1 prio",
+                "cast 2; t p1; pay 3",
+                4,
+                "5,6",
+                "life 1=37",
+            ),
+        ] {
+            let mut g = game(board, mode);
+            exec(&mut g, install);
             settle(&mut g, quantum);
             assert_eq!(waiting_rules(&g, P1), 1);
-            Driver::cast(&mut g, CardId(1));
-            Driver::pay(&mut g, &[3, 4]);
+            exec(&mut g, protected);
             at_priority(&mut g, quantum);
             assert_eq!(waiting_rules(&g, P1), 0);
-            counter_top(&mut g, quantum, 5, &[6, 7]);
-            assert!(matches!(g.card_zone(1).unwrap(), Zone::Battlefield));
-            assert_eq!(g.card_zone(5).unwrap(), Zone::Graveyard { owner: P1 });
-
-            let mut g = game(
-                &[
-                    ("Overmaster", 0, true),
-                    ("Lightning Bolt", 0, true),
-                    ("Lightning Bolt", 0, true),
-                    ("Mountain", 0, false),
-                    ("Mountain", 0, false),
-                    ("Mountain", 0, false),
-                    ("Render Silent", 1, true),
-                    ("Plains", 1, false),
-                    ("Island", 1, false),
-                    ("Island", 1, false),
-                ],
-                &[],
-                mode,
-            );
-            Driver::cast(&mut g, CardId(0));
-            Driver::pay(&mut g, &[3]);
-            settle(&mut g, quantum);
-            bolt(&mut g, 1, 4);
-            at_priority(&mut g, quantum);
-            counter_top(&mut g, quantum, 6, &[7, 8, 9]);
-            assert_eq!(g.life(1), Quantity::from(37), "the Bolt resolved");
-            let d = Driver::request(&mut g, quantum);
-            assert_eq!((d.reason.clone(), d.player), (Reason::Priority, P0));
-            let cast = Candidate::Action {
-                action: Action::Cast { card: g.obj(2) },
-            };
-            assert!(!d.candidates.contains(&cast), "Render Silent's rest");
-
-            let mut g = game(
-                &[
-                    ("Mistrise Village", 0, false),
-                    ("Island", 0, false),
-                    ("Lightning Bolt", 0, true),
-                    ("Mountain", 0, false),
-                    ("Counterspell", 1, true),
-                    ("Island", 1, false),
-                    ("Island", 1, false),
-                ],
-                &[],
-                mode,
-            );
-            g.play_ability(0, 0).pay(&[1]).to_priority();
-            settle(&mut g, quantum);
-            bolt(&mut g, 2, 3);
-            at_priority(&mut g, quantum);
-            counter_top(&mut g, quantum, 4, &[5, 6]);
-            assert_eq!(g.life(1), Quantity::from(37), "the Bolt resolved");
+            counter_top(&mut g, quantum, counter, pay);
+            check(&g, expected);
+            if counter == 6 {
+                let d = Driver::request(&mut g, quantum);
+                assert_eq!((&d.reason, d.player), (&Reason::Priority, P0));
+                check(&g, "can_cast 2=n");
+            }
         }
     }
 }
