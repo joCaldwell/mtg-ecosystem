@@ -1091,6 +1091,7 @@ fn read_history(
     let mut total = Quantity::zero();
     let mut by_player: [Quantity; 4] = Default::default();
     let mut defenders = BTreeSet::new();
+    let mut colors = BTreeSet::new();
     for record in records {
         if query.window == HistoryWindow::CommittedCast {
             if !matches!(record.id, HistoryId::Cast(id) if Some(id) == context.cast) {
@@ -1130,10 +1131,23 @@ fn read_history(
                     defenders.insert(player);
                 }
             }
+            // CR 105.1, 105.2c: the five colours, not colorless.
+            HistoryAggregate::Colors {} => {
+                let HistoryFact::Cast { cast } = &record.fact else {
+                    return Err("spent colours read a non-cast occurrence".into());
+                };
+                colors.extend(
+                    cast.spent
+                        .iter()
+                        .filter(|(color, paid)| **color != Color::C && **paid != Quantity::zero())
+                        .map(|(color, _)| *color),
+                );
+            }
         }
     }
     Ok(match query.aggregate {
         HistoryAggregate::DistinctDefenders {} => Quantity::from_u64(defenders.len() as u64),
+        HistoryAggregate::Colors {} => Quantity::from_u64(colors.len() as u64),
         HistoryAggregate::MaxPerPlayer { .. } => by_player.into_iter().max().unwrap_or_default(),
         _ => total,
     })

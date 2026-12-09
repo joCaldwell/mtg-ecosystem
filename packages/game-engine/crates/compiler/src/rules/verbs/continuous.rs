@@ -419,7 +419,6 @@ pub(super) fn modify(
     stated_as: Option<ast::EffectModifyCharacteristicsStatedAs>,
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     // CR 608.2d: a color chosen as the effect is applied is bound by a
     // decided choice around the effect, held while it is lowered.
     let vars = cx.vars;
@@ -482,23 +481,39 @@ pub(super) fn modify(
                 let ast::ResolvingCharacteristicModifierVariant::Modifier(m) = &**m;
                 let ast::ResolvingCharacteristicModifierVariantModifier {
                     modifier: Some(ast::LitBasePt::BasePt),
-                    value_scope: None,
+                    value_scope,
                     power,
                     toughness,
                 } = &**m
                 else {
                     return Err(step("modify-characteristics", "base_stat_shape"));
                 };
-                if power.is_none() && toughness.is_none() {
-                    return Err(step("modify-characteristics", "missing_base_stats"));
-                }
-                let mut stats = vec![];
-                push_base(
-                    &mut stats,
-                    power.as_deref().map(fixed_stat).transpose()?,
-                    toughness.as_deref().map(fixed_stat).transpose()?,
-                );
-                base = stats.pop();
+                base = match (power.as_deref(), toughness.as_deref()) {
+                    (None, None) => {
+                        return Err(step("modify-characteristics", "missing_base_stats"));
+                    }
+                    // CR 611.2d, 608.2h: "an X/X" sets both stats to one
+                    // sentence binding read once, the same for each object.
+                    (Some(power @ ast::Amount::X(_)), Some(ast::Amount::X(_))) => {
+                        let shared = pilot_amount(cx, power)?;
+                        Some(Change::SetPowerToughness {
+                            power: Some(shared.clone()),
+                            toughness: Some(shared),
+                        })
+                    }
+                    _ if value_scope.is_some() => {
+                        return Err(step("modify-characteristics", "base_stat_scope"));
+                    }
+                    (power, toughness) => {
+                        let mut stats = vec![];
+                        push_base(
+                            &mut stats,
+                            power.map(fixed_stat).transpose()?,
+                            toughness.map(fixed_stat).transpose()?,
+                        );
+                        stats.pop()
+                    }
+                };
             }
             M::Abilities(m) if keywords.is_none() && !m.abilities.is_empty() => {
                 keywords = Some(Change::AddKeywords {
@@ -511,6 +526,9 @@ pub(super) fn modify(
             }
             other => return Err(step("modify-characteristics", &variant(other))),
         }
+    }
+    if !cx.x_consumed {
+        uncounted(cx)?;
     }
     // CR 611.2e: admitted objects already exist on the battlefield. "Is"
     // or "has" tied to an entering step's result needs a different route.

@@ -4038,6 +4038,11 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Amount::History { .. } => Ok(()),
             // CR 102.3, 608.2h: the controller's live opponents.
             Amount::CountPlayers { players } if players.is_opponents_of_you() => Ok(()),
+            // CR 208.3, 113.7a: the source's own stat, last known once gone.
+            Amount::StatOf {
+                object: Ref::Source,
+                ..
+            } => Ok(()),
             _ => unaudited("resolution count"),
         }
     }
