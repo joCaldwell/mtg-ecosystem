@@ -35,7 +35,9 @@ Forge prompts/yields/dev mode, MTGO multiplayer layout.
   40, counters, designations, menu), yours first then opponents in turn order;
   chips don't move, take seat colour when viewing their board, and count waiting
   choices. Rail holds command zone (commander + tax badge) and library/graveyard/exile
-  piles (live totals are engine-owned, read-only). Centred reorderable battlefield
+  piles of the shown board (live totals are engine-owned, read-only; a click opens
+  a public pile's viewer). Creatures attacking you show as a front row on your
+  board; blockers drop on them. Centred reorderable battlefield
   rows split the board evenly whatever they hold (creatures front, others, lands
   back; the Rows setting's Auto puts others and lands side by side in a back row
   when three rows would hold unreadably small cards). Identical permanents group
