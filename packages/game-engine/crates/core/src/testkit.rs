@@ -739,6 +739,7 @@ impl GameTestkit for Game {
                 .map(|(aura, host)| (*aura, host.map(AttachmentHost::Object)))
                 .collect::<Vec<_>>(),
             false,
+            &[],
             None,
             &[],
             &[],

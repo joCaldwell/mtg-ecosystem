@@ -647,10 +647,23 @@ fn commit_moves(
         .map(|o| Ok((*o, rules_txn.move_zone(*o, &to)?)))
         .collect::<Result<_, String>>()?;
     let (batch, journal) = rules_txn.with_actual_journal(|txn| {
-        if let Destination::Battlefield { tapped, controller } = &to {
+        if let Destination::Battlefield {
+            tapped,
+            controller,
+            counters,
+        } = &to
+        {
             let Resolved::Present(player) = txn.measured_player(task, controller)? else {
                 return Err("battlefield move lost its controller".into());
             };
+            // CR 122.6: the counters the effect gives each entrant.
+            let counters = counters
+                .iter()
+                .map(|entry| match txn.evaluated_amount(task, &entry.amount)? {
+                    Resolved::Present(count) => Ok((entry.counter.clone(), count)),
+                    _ => Err("entry counter amount is unmeasured".to_string()),
+                })
+                .collect::<Result<Vec<_>, String>>()?;
             let entering = txn.search_entrants(&live, hosts, Some(player))?;
             if entering.is_empty() {
                 Ok(None)
@@ -660,6 +673,7 @@ fn commit_moves(
                     Some(player),
                     &entering,
                     *tapped,
+                    &counters,
                     Some(player),
                     paid,
                     revealed,

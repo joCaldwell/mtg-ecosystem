@@ -414,6 +414,7 @@ fn that_card_from_your_graveyard_enters_as_the_announced_target() {
                 to: kir::Destination::Battlefield {
                     controller: PlayerExpr::you(Context::Triggered),
                     tapped: false,
+                    counters: vec![],
                 },
             })
         );

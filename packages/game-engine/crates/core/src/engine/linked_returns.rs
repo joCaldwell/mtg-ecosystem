@@ -455,6 +455,7 @@ fn linked_return_step(txn: &mut RulesTxn, mut group: PendingReturn) -> Result<()
             None,
             &entering,
             false,
+            &[],
             None,
             &group.paid,
             &group.revealed,

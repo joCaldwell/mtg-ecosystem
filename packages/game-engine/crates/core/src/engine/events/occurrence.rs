@@ -1524,6 +1524,7 @@ fn apply_occurrence_leaf(
                 movement,
                 battlefield_entry::EntryModifiers {
                     tapped: entry.tapped,
+                    counters: entry.counters,
                     accepted: entry.accepted,
                     attached_to: entry.attached_to,
                     resolving_spell: authority.resolving_spell(*object),

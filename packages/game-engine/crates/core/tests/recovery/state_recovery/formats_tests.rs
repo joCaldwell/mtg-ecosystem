@@ -44,7 +44,7 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "7652f1556b2f505fa86e4d8298ae8b083e3815216622f00818acb785a4bb54dc",
+    "a2b6706b089e9557e02d84af8e51d32fbfd735a367c21f6e537af8e4ad050a7e",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
@@ -2500,6 +2500,7 @@ fn registered_exile_capture() -> Game {
                 to: Destination::Battlefield {
                     controller: PlayerExpr::OwnerOf { object },
                     tapped: false,
+                    counters: vec![],
                 },
             })),
         },
