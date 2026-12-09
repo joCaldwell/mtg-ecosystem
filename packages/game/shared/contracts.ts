@@ -54,7 +54,7 @@ export interface GameLaunchResult {
 /** Minimal native stop identity survives account deletion until acknowledgment.
  * It contains no account, deck, source, notes or seat credential. */
 export type GameStopTarget = Pick<GameRecord, "id" | "identity" | "server">;
-/** Each bot owns one native seat consumer. No credential is returned by status. */
+/** `consumers` is seats 1-3, which the native worker plays. No credential is returned by status. */
 export interface NativeGameStatus {
   identity: GameIdentity;
   consumers: readonly ["running" | "failed" | "stopped", "running" | "failed" | "stopped", "running" | "failed" | "stopped"];
@@ -98,7 +98,7 @@ export type GameDiagnosticEvent =
   | (GameStatusTiming & { source: "adapter"; game_id: string; stage: "ensure" | "status" | "stop" | "ensure_cleanup" | "child";
       cause: "aborted" | "identity_failure" | "state_unavailable" | "child_already_exited" | "private_file" | "status_decode"
         | "http_failure" | "schema_failure" | "transport_failure" | "adapter_failure" | "startup_protocol" | "startup_failure"
-        | "presentation_failure" | "bots_failure" | "token_mismatch" | "token_mismatch_exhausted"
+        | "presentation_failure" | "token_mismatch" | "token_mismatch_exhausted"
         | "cleanup_started" | "cleanup_succeeded" | "cleanup_failed" | "child_exit" | "child_exit_during_stop" | "child_error" | "status_timing";
       attempt?: 1 | 2 | 3 | 4;
       /** Optional closed private-file observations; absence retains older sinks. */

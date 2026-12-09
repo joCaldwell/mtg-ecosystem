@@ -358,7 +358,7 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
   await timed('build_bundle', async () => {
     const { build: bundle } = await import(pathToFileURL(join(source, 'packages/game-server/sdk/node_modules/esbuild/lib/main.js')).href);
     await bundle({
-      entryPoints: ['self-hosted-main', 'native-bot-worker'].map(name => join(source, `packages/game/server/${name}.ts`)),
+      entryPoints: [join(source, 'packages/game/server/self-hosted-main.ts')],
       absWorkingDir: source, outdir: join(root, 'app'), outExtension: { '.js': '.mjs' }, bundle: true, platform: 'node', format: 'esm', target: 'node26',
       external: ['@multiverse/game-server-sdk/presentation-producer'], legalComments: 'none', logLevel: 'warning',
     });

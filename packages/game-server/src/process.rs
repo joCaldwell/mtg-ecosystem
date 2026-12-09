@@ -23,6 +23,8 @@ pub struct SpawnConfig {
     pub directory: PathBuf,
     pub catalog: PathBuf,
     pub config: Option<PathBuf>,
+    /// Seats the worker plays itself (`policy::Seats`).
+    pub automation: crate::policy::Automation,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BridgeError {
@@ -332,7 +334,8 @@ impl WorkerProcess {
             .arg("--worker")
             .arg(&config.directory)
             .arg(&config.catalog)
-            .arg(&config.expected_identity.match_id);
+            .arg(&config.expected_identity.match_id)
+            .arg(config.automation.arg());
         if let Some(config) = config.config {
             command.arg(config);
         }

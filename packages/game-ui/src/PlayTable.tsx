@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue, type PlayTipAt } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
-import { attachmentTree, bandSeats, boardSeats, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
+import { attachmentTree, bandSeats, boardSeats, candidateSplit, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayCoinNotice, type PlayCoinOutcome } from './PlayCoinNotice.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView, preloadFaces } from './PlayCard.tsx';
@@ -358,11 +358,12 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   }, []);
   const fit = useMemo(() => {
     if (!box) return null;
-    const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards)));
-    if (model.stack?.cards.length) rows[0] = [...(rows[0] ?? []), fitLane(model.stack.cards)];
+    const split = candidateSplit(adapter);
+    const rows = (shownSeat?.seat.battlefield ?? model.battlefield).map((row) => row.map((lane) => fitLane(lane.cards, split)));
+    if (model.stack?.cards.length) rows[0] = [...(rows[0] ?? []), fitLane(model.stack.cards, split)];
     return fitCards({ ...box, rows, hand: model.hand.cards.length, opening, seats: seats.map(({ seat }) => ({ out: Boolean(seat.out) })),
       prompt: prompted ? promptHeight : 0, rowSetting: settings.rows ?? 'auto' });
-  }, [box, model, opening, seats, shownSeat, prompted, promptHeight, settings.rows]);
+  }, [box, model, adapter, opening, seats, shownSeat, prompted, promptHeight, settings.rows]);
   const sizing = (fit ? {
     '--game-card-w': `${fit.card}px`, '--game-hand-w': `${fit.hand}px`, '--game-hand-step': `${fit.handStep}px`,
   } : {}) as CSSProperties;
@@ -685,7 +686,8 @@ function LaneView({ lane, zone = 'battlefield', stack = false, gap = FIT.slotGap
   gap?: number | undefined;
 }) {
   const drop = useDrop(stack ? { zone } : { zone, lane: lane.id, ...(seat ? { seat } : {}) }, true);
-  const groups = groupCards(lane.cards);
+  const { adapter } = usePlay();
+  const groups = groupCards(lane.cards, candidateSplit(adapter));
   useSlide(drop.ref, groups.map(({ ids }) => ids[0]).join(' '));
   // Tapping part of a stack splits its slot (and untapping merges it),
   // replacing the focused card's node: focus follows the card to its new slot.

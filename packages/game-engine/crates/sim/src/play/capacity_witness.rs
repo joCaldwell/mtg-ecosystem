@@ -491,3 +491,45 @@ mod tests {
         });
     }
 }
+
+/// CR 903.3, 903.4: a legendary Vehicle is a commander, and its colour
+/// identity binds its deck; a legendary artifact that is no Vehicle is not.
+#[test]
+fn a_legendary_vehicle_commands_a_deck_of_its_colour_identity() {
+    let catalog = witness_catalog(&[
+        include_str!("../../../../tests/fixtures/cards/73b3682f-396a-4ebe-aaac-6ce3ee36283a.json"), // Weatherlight
+        include_str!("../../../../tests/fixtures/cards/de2440de-e948-4811-903c-0bbe376ff64d.json"), // Mox Opal
+        include_str!("../../../../tests/fixtures/cards/05d24b0c-904a-46b6-b42a-96a4d91a0dd4.json"), // Wastes
+        include_str!("../../../../tests/fixtures/cards/bc71ebf6-2056-41f7-be35-b2e5c34afa99.json"), // Plains
+    ]);
+    let vehicle: &[DeckRow] = &[
+        ("Weatherlight", DeckRole::Commander, 1),
+        ("Wastes", DeckRole::Main, 99),
+    ];
+    let coloured: &[DeckRow] = &[
+        ("Weatherlight", DeckRole::Commander, 1),
+        ("Wastes", DeckRole::Main, 98),
+        ("Plains", DeckRole::Main, 1),
+    ];
+    let artifact_commander: &[DeckRow] = &[
+        ("Mox Opal", DeckRole::Commander, 1),
+        ("Wastes", DeckRole::Main, 99),
+    ];
+    let (artifact, [vehicle, coloured, artifact_commander, _]) =
+        bulk_artifact(catalog, [vehicle, coloured, artifact_commander, vehicle]);
+    let issues = |rows: &[DynamicDeckEntry]| {
+        let inspection = mtg_core::inspect_dynamic_deck(&artifact, rows).unwrap();
+        assert!(inspection.deck_issues.is_empty());
+        inspection
+            .card_gaps
+            .into_iter()
+            .flat_map(|gap| gap.issues.into_iter().map(|issue| issue.code))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(issues(&vehicle), []);
+    assert!(issues(&coloured).contains(&mtg_core::CardGapCode::ColorIdentity));
+    assert_eq!(
+        issues(&artifact_commander),
+        [mtg_core::CardGapCode::UnsupportedCommanderType]
+    );
+}

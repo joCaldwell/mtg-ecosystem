@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Build, register and compare parser archive cuts.
 
-  build NAME              parse the locked Oracle snapshot with this checkout's
-                          parser into a new generated/archive-cuts/ file
+  build NAME [--oracle LOCKED --paper-evidence LOCKED]
+                          parse the registered (or the named locked) Oracle
+                          snapshot with this checkout's parser into a new
+                          generated/archive-cuts/ file
   register NAME --fixture ID... --sim SIM
                           verify a built cut on every row and install it as
                           the sole registration with re-extracted witnesses
@@ -88,10 +90,14 @@ def build(args):
     require(revision == git('rev-parse', 'HEAD')
             and not git('status', '--porcelain', '--untracked-files=all', '--', *PARSER_SOURCES),
             'parser sources changed during printed producer tests')
+    require(bool(args.oracle) == bool(args.paper_evidence), '--oracle and --paper-evidence go together')
+    # A new source is read only from the input store, by its locked name.
+    sources = ['--input', str(inputs.input_path(args.oracle)),
+               '--paper-evidence', str(inputs.input_path(args.paper_evidence))] if args.oracle else []
     output.parent.mkdir(parents=True, exist_ok=True)
     done = subprocess.run(
-        ['sh', 'scripts/engine-env.sh', 'node', 'scripts/archive-parser.ts',
-         '--output', str(output)],
+        ['sh', 'scripts/engine-env.sh', 'node', '--max-old-space-size=8192', 'scripts/archive-parser.ts',
+         *sources, '--output', str(output)],
         cwd=ROOT, capture_output=True, text=True, check=False)
     require(done.returncode == 0, f'archive writer failed: {done.stderr.strip()}')
     try:
@@ -142,6 +148,9 @@ def compile_inputs(entry, header, archive_file):
     for role, field in [('oracle', 'corpus'), ('paperEvidence', 'paperEvidence')]:
         source = header[field]
         require(Path(source['snapshotFile']).name == source['snapshotFile'], f'invalid {role} snapshot name')
+        pin = inputs.locked_inputs().get(source['snapshotFile'])
+        require(pin is not None and (pin.sha256, pin.size) == (source['sha256'], source['bytes']),
+                f'{role} snapshot {source["snapshotFile"]} is not a locked input')
         manifest[role].update(path=(Path(manifest[role]['path']).parent / source['snapshotFile']).as_posix(),
                               bytes=source['bytes'], sha256=source['sha256'])
     pins = entry['r6']
@@ -418,6 +427,8 @@ def main():
     built = commands.add_parser('build', help='write a new archive cut with this checkout\'s parser')
     built.add_argument('name')
     built.add_argument('--out', type=Path, help=f'output directory (default {BUILDS.relative_to(ROOT)})')
+    built.add_argument('--oracle', help='locked Oracle Cards snapshot name to read instead of the registered one')
+    built.add_argument('--paper-evidence', help='locked paper-printing evidence name to read with --oracle')
     registered = commands.add_parser('register', help='verify, lock and pin a built cut as the current cut')
     registered.add_argument('name')
     registered.add_argument('--archive', type=Path, help='built archive (default: the build output for NAME)')
