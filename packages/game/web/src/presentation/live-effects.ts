@@ -490,10 +490,10 @@ export function nounPhrase(pred: Pred, base: 'sources' | 'creatures' | 'spells' 
       case 'named': after.push(`named ${atom.name}`); break;
       case 'controlled_by': {
         // CR 102.2: "your opponents" are every other player in the game.
-        const opponents = atom.player.player === 'opponents_of';
-        const who = controllerOf(atom.player.player === 'opponents_of' ? atom.player.of : atom.player, { controller });
+        const player = atom.player;
+        const who = controllerOf(player.player === 'opponents_of' ? player.of : player, { controller });
         if (who === null) return null;
-        after.push(opponents ? `${who === names.viewer ? 'your' : `${names.player(who)}’s`} opponents control` : controls(who, names));
+        after.push(player.player === 'opponents_of' ? `${who === names.viewer ? 'your' : `${names.player(who)}’s`} opponents control` : controls(who, names));
         break;
       }
       default: return null;
