@@ -60,7 +60,7 @@ try {
         await exact.press("Enter");
         const costs = comparison.locator("summary").filter({ hasText: "Other cost symbols" });
         await costs.focus(); await costs.press("Enter");
-        await comparison.getByText(`${before.computed.mana.first_face.costs.generic_units} generic units · ${before.computed.mana.first_face.costs.snow_symbols} snow symbols`, { exact: true }).waitFor();
+        await comparison.getByText(`${before.computed.mana.first_face.costs.generic_units} generic units, ${before.computed.mana.first_face.costs.snow_symbols} snow symbols`, { exact: true }).waitFor();
         const coverage = comparison.locator("summary").filter({ hasText: /^Source coverage/ });
         await coverage.focus(); await coverage.press("Space");
         await comparison.getByText(/Across printed faces:/).waitFor();
