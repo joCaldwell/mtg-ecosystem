@@ -6,6 +6,7 @@ pub mod protocol;
 pub mod store;
 
 pub mod auth;
+pub mod policy;
 pub mod worker;
 
 pub mod broker;
