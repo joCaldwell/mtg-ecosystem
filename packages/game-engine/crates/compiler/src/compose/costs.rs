@@ -33,7 +33,7 @@ pub(super) fn chosen_objects(what: &ast::ObjectRef) -> Option<(&ast::ObjectFilte
 }
 
 /// "your graveyard" (CR 404.1), with no position or depth.
-pub(super) fn your_graveyard(zone: &ast::ZoneRef) -> bool {
+pub(crate) fn your_graveyard(zone: &ast::ZoneRef) -> bool {
     your_zone(zone, ast::Zone::Graveyard)
 }
 

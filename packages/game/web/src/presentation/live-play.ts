@@ -146,12 +146,12 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     { key: 'hand', short: 'Hand', label: 'Cards in hand', value: player.hand_count },
   ];
   const designations = (player: View['players'][number]) => player.monarch ? [{ key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' as const, active: true }] : [];
-  const seats: PlaySeat[] = ordered.map((player) => {
+  const seats: PlaySeat[] = ordered.map((player, i) => {
     const rows = lanes(player.player);
     return {
       id: seatHandle(player.player), name: name(player.player), ...commander(player.player), life: player.life, counters: badges(player), damage: [],
       designations: designations(player), cards: rows.flat().flatMap((lane) => lane.cards), battlefield: rows,
-      tone: tones.get(player.player)!, active: view.active === player.player,
+      tone: tones.get(player.player)!, active: view.active === player.player, ...(i < 5 ? { hint: String(i + 1) } : {}),
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
       ...(player.status === 'left' ? { out: { label: `${name(player.player)} left the game`, short: `Seat ${player.player + 1} · Out` } } : {}),
     };
@@ -198,7 +198,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     player: {
       id: seatHandle(view.viewer), name: name(view.viewer), ...commander(view.viewer), life: viewer?.life ?? '0', counters: viewer ? badges(viewer) : [],
       designations: viewer ? designations(viewer) : [], zones: [zone('command', 'Command', inZone('command', view.viewer))],
-      attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer,
+      attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer, hint: '0',
       ...(viewer ? { pool: livePool(viewer, names) } : {}),
     },
     // Pools are public (CR 106.4): each seat's chip shows what it holds.
