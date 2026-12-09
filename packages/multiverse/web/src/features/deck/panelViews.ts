@@ -6,6 +6,7 @@ export const PANEL_VIEWS = [
   { id: "checks", label: "Checks" },
   { id: "memories", label: "Memories" },
   { id: "history", label: "History" },
+  { id: "review", label: "Review" },
 ] as const;
 export type PanelView = typeof PANEL_VIEWS[number]["id"];
 export const panelViewLabel = (view: PanelView) => PANEL_VIEWS.find(item => item.id === view)!.label;

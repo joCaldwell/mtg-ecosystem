@@ -53,6 +53,8 @@
   margin-left: var(--s-1);
 }
 
+.cut { flex: none; color: var(--cut); font-weight: 600; }
+
 .purpose {
   display: block;
   overflow: hidden;

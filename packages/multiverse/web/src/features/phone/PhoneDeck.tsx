@@ -7,8 +7,9 @@ import { ColorIdentity, CardRef, DeckPlate } from "../../mtg/index.ts";
 import { useMemo } from "react";
 import { href, useScrollRestore } from "../../app/routes.ts";
 import { DECK_CATEGORY_LABELS } from "../../domain/deckCategory.ts";
+import { waitingDeckChanges } from "../../domain/changeReview.ts";
 import { fromOwner } from "../../domain/readOnlyDeck.ts";
-import { DeckProvider, ReadOnlyDeck, useDeck, useDeckView, DeckScrollHeading, useScrolledDeckHero, WaitingStrip } from "../deck/index.ts";
+import { DeckProvider, ReadOnlyDeck, useDeck, useDeckView, DeckScrollHeading, useScrolledDeckHero, DeckReviewAction } from "../deck/index.ts";
 import { Banner, ButtonLink, Chip, EmptyState, ErrorPanel, Icon, Loading } from "../../ui/index.ts";
 import styles from "./PhoneDeck.module.css";
 import { VISIBILITY_ICON, VISIBILITY_LABEL } from "../../domain/visibility.ts";
@@ -39,16 +40,18 @@ function Deck() {
   const deck = state!.deck;
   const commanders = state!.cards.filter(c => c.role === "commander" && !c.maybe);
   const edits = state!.document_edits.filter((e) => e.group_id == null || e.group_id === e.id).length;
+  const review = <DeckReviewAction count={waitingDeckChanges(state!).length} href={href({ page: "review", deckId: deck.id })} />;
   return (
     <ReadOnlyDeck
       model={model}
       useView={useDeckView}
       header={<>
-        <DeckScrollHeading deck={deck} shown={passed} />
+        <DeckScrollHeading deck={deck} shown={passed} review={review} />
         <div ref={hero}><header className={styles.head}>
           <div className={styles.navigation}>
             <a className={styles.back} href={href({ page: "decks" })}><Icon name="back" /> Decks</a>
             {deck.category === "archived" && <p className={styles.archiveNotice}>Read-only. Switch to Paper or Theorycrafted, or fork to edit.</p>}
+            {review}
           </div>
           <div className={styles.lead}>
             <DeckPlate cards={commanders} identity={deck.color_identity} priority="high" />
@@ -72,7 +75,6 @@ function Deck() {
           </Banner>
         )}
       </>}
-      notice={<WaitingStrip className={styles.waiting} />}
     />
   );
 }
