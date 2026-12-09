@@ -3988,7 +3988,7 @@ fn damage_settlement_shape(redirected: bool) -> String {
     let mut applications = vec![DamageApplication {
         qualification: None,
         damage,
-        effect: effect.clone(),
+        effect,
         before: 4.into(),
         after: 3.into(),
         prevented: 1.into(),
@@ -4023,7 +4023,7 @@ fn damage_settlement_shape(redirected: bool) -> String {
                     recipient: final_recipient,
                     original_amount: 4.into(),
                     amount: 3.into(),
-                    applied: applications.iter().map(|row| row.effect.clone()).collect(),
+                    applied: applications.iter().map(|row| row.effect).collect(),
                 }],
                 applications,
             }),

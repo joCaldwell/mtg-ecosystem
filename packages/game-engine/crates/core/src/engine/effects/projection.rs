@@ -138,7 +138,7 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
                 .chain(statics.iter().cloned())
             {
                 let candidate = DamageEffectCandidate {
-                    effect: key.clone(),
+                    effect: key,
                     damage: d.id,
                 };
                 if !handles.contains(&key) && txn.damage_application(tx, &candidate).is_ok() {
@@ -165,7 +165,7 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
                     .next_effect_handle
                     .checked_add(1)
                     .ok_or("effect handle limit")?;
-                k.effect_handles.push((key.clone(), handle));
+                k.effect_handles.push((*key, handle));
             }
         }
         for key in &damages {
@@ -746,7 +746,7 @@ fn resolve_damage_effect_pair(
         .effect_handles
         .iter()
         .find(|(_, h)| *h == handle)
-        .map(|(k, _)| k.clone())
+        .map(|(k, _)| *k)
         .ok_or("invalid effect handle")?;
     let tx = txn.pending_damage()?;
     let damage = k
