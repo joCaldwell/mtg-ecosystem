@@ -25,7 +25,10 @@ fn tuck_choice(g: &mut Game, target: u32) {
         .target_obj(target)
         .pay(&[1, 2, 3])
         .to_priority();
-    g.next_choice();
+    for _ in 0..4 {
+        Driver::pass(g);
+    }
+    assert!(matches!(g.req().reason, Reason::CommanderReturn { .. }));
 }
 fn reach_draw_choice(g: &mut Game) {
     for _ in 0..1000 {

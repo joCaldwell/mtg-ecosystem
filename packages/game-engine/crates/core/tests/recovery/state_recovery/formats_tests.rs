@@ -215,14 +215,32 @@ pub(super) fn cast_edict(prepared: Prepared) -> Game {
 
 pub(super) fn cast_edict_at(prepared: Prepared, targets: Vec<PlayerId>) -> Game {
     let mut game = Game::new(prepared);
-    let entities = targets
-        .into_iter()
-        .map(|player| TargetEntity::Player { player })
-        .collect();
-    game.play_spell(4)
-        .targets(entities)
-        .pay(&[2, 3])
-        .to_priority();
+    let d = game.req();
+    game.reply(&d, d.cast(CardId(4)));
+    let d = game.req();
+    game.reply(&d, d.player_targets(targets));
+    for land in [2, 3] {
+        let d = game.req();
+        game.reply(&d, d.activate_mana(game.obj(land)));
+    }
+    let d = game.req();
+    game.reply(
+        &d,
+        Answer::Pay {
+            pay: PayAnswer::Finish {
+                undo_on_failure: true,
+            },
+        },
+    );
+    let d = game.req();
+    game.reply(
+        &d,
+        Answer::Pay {
+            pay: PayAnswer::Spend {
+                unrestricted: BTreeMap::from([(Color::B, 1.into()), (Color::G, 1.into())]),
+            },
+        },
+    );
     for _ in 0..game.live_players().len() {
         Driver::pass(&mut game);
     }

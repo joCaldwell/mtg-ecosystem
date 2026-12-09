@@ -76,7 +76,9 @@ fn blockers(g: &mut Game, attackers: &[ObjectId]) -> Decision<Rules> {
 }
 
 fn attackers(g: &mut Game) -> Decision<Rules> {
-    g.pass_until(|_, r| r.reason == Reason::Attackers)
+    let d = g.next_choice();
+    assert_eq!(d.reason, Reason::Attackers, "{d:?}");
+    d
 }
 
 /// Whether `blocker` may block `attacker` in this declaration.

@@ -29,7 +29,10 @@ fn bounce(g: &mut Game) {
     Driver::pass(g); // P1 receives priority
     let cmdr = g.obj(0);
     g.play_spell(7).target_obj(cmdr).pay(&[6]).to_priority();
-    let d = g.next_choice();
+    for _ in 0..4 {
+        Driver::pass(g);
+    }
+    let d = g.req();
     assert!(matches!(
         d,
         Decision {

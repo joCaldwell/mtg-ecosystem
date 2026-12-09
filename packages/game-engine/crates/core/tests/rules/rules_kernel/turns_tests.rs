@@ -45,7 +45,15 @@ fn pass(game: &mut Game) {
 }
 
 fn until(game: &mut Game, number: u64, step: TurnStep) {
-    game.pass_until(|g, _| g.state.rules.turn.number == number && g.state.rules.turn.step == step);
+    let d = game.pass_until(|g, d| {
+        (g.state.rules.turn.number == number && g.state.rules.turn.step == step)
+            || !matches!(d.reason, Reason::Priority | Reason::Attackers)
+    });
+    assert_eq!(
+        (game.state.rules.turn.number, game.state.rules.turn.step),
+        (number, step),
+        "unexpected decision before target step: {d:?}"
+    );
 }
 
 fn play(game: &mut Game, card: u32) {

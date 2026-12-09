@@ -166,7 +166,13 @@ def collect_callables(lines: list[str]) -> list[tuple[int, str, str, str | None]
 
 
 def file_calls(
-    code: str, name: str, kind: str, owner: str | None, qualifiers: tuple[str, ...]
+    path: Path,
+    code: str,
+    name: str,
+    kind: str,
+    owner: str | None,
+    qualifiers: tuple[str, ...],
+    get_stripped,
 ) -> bool:
     esc = re.escape(name)
     qual_pat = "|".join(re.escape(q) for q in qualifiers)
@@ -175,10 +181,17 @@ def file_calls(
             return True
         if re.search(rf"\bmacro_rules!\s+{esc}\b", code):
             return False
-        if m := re.search(rf"\buse\s+[^;]*\b{esc}\s+as\s+(\w+)\s*;", code):
+        if m := re.search(rf"\buse\s+[^{{;]*\b(?:{qual_pat})::\s*{esc}\s+as\s+(\w+)\s*;", code):
             if re.search(rf"\b{re.escape(m.group(1))}\s*!", code):
                 return True
-        return bool(re.search(rf"\b{esc}\s*!", code))
+        imports_macro = bool(
+            re.search(
+                rf"\buse\s+[^{{;]*\b(?:{qual_pat})::(?:\*\s*;|{esc}\b|\{{[^}}]*\b{esc}\b[^}}]*\}})",
+                code,
+            )
+            or re.search(r"\buse\s+super::\*", code)
+        )
+        return imports_macro and bool(re.search(rf"\b{esc}\s*!", code))
 
     if kind == "method":
         owner_esc = re.escape(owner or "")
@@ -191,16 +204,27 @@ def file_calls(
         return bool(re.search(rf"\b{owner_esc}(?:::<[^>]*>)?::{esc}\s*(?:::<[^>]*>)?\s*\(", code))
 
     # Free function: only match calls qualified by the helper's module/crate, or
-    # unqualified calls in files that import from that helper (or `use super::*`)
-    # and do not shadow `name` with a local `fn name`.
+    # unqualified calls when the file explicitly imports `name` (or `*`) from that
+    # helper (or inherits `testkit::*` via `use super::*` without parent shadowing)
+    # and does not shadow `name` with a local `fn name`.
     if re.search(rf"\b(?:{qual_pat})::\s*{esc}\s*(?:::<[^>]*>)?\s*\(", code):
         return True
     if re.search(rf"\bfn\s+{esc}\b", code):
         return False
-    imports_helper = bool(re.search(rf"\b(?:{qual_pat})\b", code)) or (
-        "testkit" in qualifiers and bool(re.search(r"\buse\s+super::\*", code))
+    imports_item = bool(
+        re.search(
+            rf"\buse\s+[^{{;]*\b(?:{qual_pat})::(?:\*\s*;|{esc}\b|\{{[^}}]*\b{esc}\b[^}}]*\}})",
+            code,
+        )
     )
-    if not imports_helper:
+    if not imports_item and "testkit" in qualifiers and re.search(r"\buse\s+super::\*", code):
+        parent_candidates = [path.parent.with_suffix(".rs"), path.parent / "mod.rs"]
+        parent_shadows = any(
+            p.is_file() and re.search(rf"\bfn\s+{esc}\b", get_stripped(p))
+            for p in parent_candidates
+        )
+        imports_item = not parent_shadows
+    if not imports_item:
         return False
     return bool(re.search(rf"(?<![.\w:])\b{esc}\s*(?:::<[^>]*>)?\s*\(", code))
 
@@ -265,7 +289,7 @@ def main() -> int:
             callers = sum(
                 1
                 for path in candidate_files
-                if file_calls(get_stripped(path), name, kind, owner, qualifiers)
+                if file_calls(path, get_stripped(path), name, kind, owner, qualifiers, get_stripped)
             )
             if callers < MIN_CALLER_FILES:
                 label = (

@@ -27,7 +27,30 @@ fn grave(g: &Game, card: u32) -> ProposedEvent {
 }
 fn visionary_placement() -> Game {
     let mut g = game();
-    g.play_spell(4).pay(&[8, 9]).to_priority();
+    let d = g.req();
+    g.reply(&d, d.cast(CardId(4)));
+    for land in [8, 9] {
+        let d = g.req();
+        g.reply(&d, d.activate_mana(g.obj(land)));
+    }
+    let d = g.req();
+    g.reply(
+        &d,
+        Answer::Pay {
+            pay: PayAnswer::Finish {
+                undo_on_failure: false,
+            },
+        },
+    );
+    let d = g.req();
+    g.reply(
+        &d,
+        Answer::Pay {
+            pay: PayAnswer::Spend {
+                unrestricted: [(Color::G, 2.into())].into(),
+            },
+        },
+    );
     for _ in 0..4 {
         Driver::pass(&mut g);
     }

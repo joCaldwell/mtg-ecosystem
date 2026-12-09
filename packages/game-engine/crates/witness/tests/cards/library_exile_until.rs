@@ -46,18 +46,19 @@ fn board() -> Board {
 
 /// Pass priority until a choice other than priority is asked.
 fn next_choice(g: &mut Game) -> Decision<Rules> {
-    let d = g.pass_until(|g, d| {
+    for _ in 0..32 {
+        let d = Driver::request(g, 1);
         if d.reason != Reason::Priority {
-            return true;
+            assert_restorable(g);
+            return d;
         }
         assert!(
             !g.state.rules.stack.is_empty(),
             "stack emptied before a choice"
         );
-        false
-    });
-    assert_restorable(g);
-    d
+        g.reply(&d, d.pass());
+    }
+    panic!("no decision within 32 passes");
 }
 
 fn settle(g: &mut Game) {
