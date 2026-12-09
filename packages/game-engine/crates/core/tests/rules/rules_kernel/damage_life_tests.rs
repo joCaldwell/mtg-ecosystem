@@ -1,227 +1,129 @@
 use super::*;
 
-fn catalog() -> Catalog {
-    FixtureCatalog::Match.get().clone()
-}
 fn game() -> Game {
-    let mut catalog = catalog();
-    let config = ScenarioConfig::damage_life();
-    for (card, amount) in [(0, 1), (14, 3)] {
-        let definition = catalog
-            .definitions
-            .iter_mut()
-            .find(|d| d.oracle_id == config.cards[card].oracle_id)
-            .unwrap();
-        Driver::add_damage_activation(definition, amount.into());
+    let mut cat = FixtureCatalog::Match.get().clone();
+    let cfg = ScenarioConfig::damage_life();
+    for (card, amt) in [(0, 1), (14, 3)] {
+        let oid = &cfg.cards[card].oracle_id;
+        let defs = &mut cat.definitions;
+        let def = defs.iter_mut().find(|d| d.oracle_id == *oid).unwrap();
+        Driver::add_damage_activation(def, q(amt));
     }
-    Game::new(witness_scenario(catalog, config))
+    Game::new(witness_scenario(cat, cfg))
 }
-
-fn hit(g: &mut Game, source: u32, recipient: DamageRecipient) -> ProposedEvent {
-    let source = Driver::object(g, source);
-    let ability = (g.definition(source.card).unwrap().activated.len() - 1) as u32;
-    Driver::prepare_damage_activation(
-        g,
-        source,
-        ActivatedAbilityIdentity::Printed { index: ability },
-        recipient,
-    );
-    ProposedEvent::Damage {
-        group: Box::new(g.pending_damage().unwrap().clone()),
-    }
+fn prep_hit(g: &mut Game, source: u32, rcpt: DamageRecipient) {
+    let src = g.obj(source);
+    let index = (g.definition(src.card).unwrap().activated.len() - 1) as u32;
+    Driver::prepare_damage_activation(g, src, ActivatedAbilityIdentity::Printed { index }, rcpt);
 }
-
-fn leaf(proposed: ProposedEvent) -> EventGroup {
-    EventGroup::Occurrence { proposed }
-}
-
-#[test]
-fn damage_event_captures_consumed_source_and_actual_creature_marks() {
-    let mut g = game();
-    let target = g.object_id(CardId(15)).unwrap();
-    hit(&mut g, 0, DamageRecipient::Permanent { object: target });
-    let damage = g.pending_damage().unwrap().entries[0].clone();
-    let receipt = g.commit_prepared_damage().unwrap();
-    assert_eq!(
-        receipt.before.damage_sources.as_slice(),
-        std::slice::from_ref(&damage.source)
-    );
-    let before = receipt
-        .before
-        .objects
-        .iter()
-        .find(|fact| fact.object == target)
-        .unwrap();
-    assert_eq!(before.object, target);
-    assert_eq!(before.marked_damage, Quantity::zero());
-    let Some(EventFacts {
-        damage:
-            Some(DamageSettlement {
-                hits: actual,
-                results,
-                ..
-            }),
-        ..
-    }) = receipt.result(&[])
-    else {
-        panic!("missing typed damage outcome")
-    };
-    assert_eq!(
-        actual,
-        &[ActualDamage {
-            id: damage.id,
-            source: damage.source,
-            controller: damage.controller,
-            recipient: damage.recipient,
-            amount: damage.amount,
-        }]
-    );
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].recipient, damage.recipient);
-    assert_eq!(results[0].previous, Quantity::zero());
-    assert_eq!(results[0].current, 1.into());
-    assert_eq!(g.current(target).unwrap().marked_damage, 1.into());
-    assert_eq!(g.state.rules.players[1].life, 40.into());
-}
-
-#[test]
-fn ordered_life_events_measure_zero_then_recover_before_state_based_actions() {
-    let mut g = Game::new(witness_scenario(
-        catalog(),
-        ScenarioConfig::damage_life_low(),
-    ));
-    let receipt = g
-        .commit_batch(
-            BatchCause::Fixture,
-            EventGroup::Ordered {
-                children: vec![
-                    leaf(ProposedEvent::LoseLife {
-                        player: PlayerId(0),
-                        amount: 4.into(),
-                    }),
-                    leaf(ProposedEvent::GainLife {
-                        player: PlayerId(0),
-                        amount: 4.into(),
-                    }),
-                ],
-            },
-        )
-        .unwrap();
-    assert_eq!(
-        receipt.occurrences[1].before.players[0].life,
-        Quantity::zero()
-    );
-    assert!(
-        matches!(receipt.result(&[0]),Some(EventFacts { life: Some(LifeChange { current, .. }), .. }) if *current==Quantity::zero())
-    );
-    assert!(
-        matches!(receipt.result(&[1]),Some(EventFacts { life: Some(LifeChange { previous,current, .. }), .. }) if *previous==Quantity::zero() && *current==4.into())
-    );
-    assert_eq!(g.state.rules.players[0].life, 4.into());
-    assert!(g.is_live(PlayerId(0)));
-}
-
-#[test]
-fn invalid_damage_life_quantities_recipients_and_source_metadata_are_atomic() {
-    let mut g = game();
-    let recipient = DamageRecipient::Player {
-        player: PlayerId(1),
-    };
-    hit(&mut g, 0, recipient);
-    let bad_recipients = [
-        DamageRecipient::Player {
-            player: PlayerId(4),
-        },
-        DamageRecipient::Permanent {
-            object: g.object_id(CardId(1)).unwrap(),
-        },
-        DamageRecipient::Permanent {
-            object: ObjectId {
-                face: Default::default(),
-                card: CardId(15),
-                incarnation: 99,
-            },
-        },
-    ];
-    let mutations: [fn(&mut PreparedDamage); 10] = [
-        |damage| damage.amount = 0.into(),
-        |damage| damage.amount = (-1).into(),
-        |damage| damage.source.tapped = !damage.source.tapped,
-        |damage| damage.source.controller = PlayerId(1),
-        |damage| damage.source.owner = PlayerId(2),
-        |damage| damage.source.object.incarnation = 99,
-        |damage| damage.controller = PlayerId(4),
-        |damage| damage.source.zone = Zone::Hand { owner: PlayerId(0) },
-        |damage| damage.source.default_controller = PlayerId(1),
-        |damage| damage.source.object.card = CardId(999),
-    ];
-    for mutate in mutations {
-        let mut branch = g.fork();
-        mutate(prepared_member(&mut branch));
-        assert_unchanged(&mut branch, |g| g.commit_prepared_damage());
-    }
-    for recipient in bad_recipients {
-        let mut branch = g.fork();
-        prepared_member(&mut branch).recipient = recipient;
-        assert_unchanged(&mut branch, |g| g.commit_prepared_damage());
-    }
-
-    // Layered characteristics can legitimately change between preparation
-    // and commit. Replay authenticates power at the capture boundary.
-    let prepared = g.prepared.as_ref().clone();
-    let valid = g.snapshot().unwrap();
-    assert!(Game::restore(prepared.clone(), &valid).is_ok());
-    let mut forged = g.fork();
-    prepared_member(&mut forged).source.characteristics.power = Some(100.into());
-    let forged_snapshot = forged.snapshot().unwrap();
-    assert!(Game::restore(prepared, &forged_snapshot).is_err());
-
-    let mut initial = game();
-    for player in [PlayerId(0), PlayerId(4)] {
-        for amount in [0, -1] {
-            for event in [
-                ProposedEvent::GainLife {
-                    player,
-                    amount: amount.into(),
-                },
-                ProposedEvent::LoseLife {
-                    player,
-                    amount: amount.into(),
-                },
-            ] {
-                assert_unchanged(&mut initial, |g| {
-                    g.commit_batch(BatchCause::Fixture, leaf(event))
-                });
-            }
-        }
-    }
-    assert_unchanged(&mut initial, |g| {
-        g.commit_batch(
-            BatchCause::Fixture,
-            leaf(ProposedEvent::GainLife {
-                player: PlayerId(4),
-                amount: 1.into(),
-            }),
-        )
-    });
-}
-
-fn prepared_member(g: &mut Game) -> &mut PreparedDamage {
+fn member(g: &mut Game) -> &mut PreparedDamage {
     let Frame::SettleBatch { batch } = &mut g.state.rules.frame else {
-        panic!("missing damage transaction")
+        panic!()
     };
     &mut batch.damage_mut().unwrap().entries[0]
 }
 
-fn assert_unchanged(
-    g: &mut Game,
-    rejected: impl FnOnce(&mut Game) -> Result<CommittedBatch, String>,
-) {
-    let before = g.state.clone();
-    let trace = g.trace.clone();
-    let token = g.state_token.clone();
-    assert!(rejected(g).is_err());
-    assert_eq!(g.state, before);
-    assert_eq!(g.trace, trace);
-    assert!(Arc::ptr_eq(&token, &g.state_token));
+#[test]
+fn damage_and_life_events_preserve_facts_and_reject_invalid_mutations_atomically() {
+    let init = game();
+    let mut g = init.fork();
+    let target = g.obj(15);
+    prep_hit(&mut g, 0, DamageRecipient::Permanent { object: target });
+    let dmg = g.pending_damage().unwrap().entries[0].clone();
+    let r = g.commit_prepared_damage().unwrap();
+    assert_eq!(
+        r.before.damage_sources.as_slice(),
+        std::slice::from_ref(&dmg.source)
+    );
+    let objs = &r.before.objects;
+    let before = objs.iter().find(|f| f.object == target).unwrap();
+    let DamageSettlement { hits, results, .. } = r.result(&[]).unwrap().damage.as_ref().unwrap();
+    let want = ActualDamage {
+        id: dmg.id,
+        source: dmg.source,
+        controller: dmg.controller,
+        recipient: dmg.recipient,
+        amount: dmg.amount,
+    };
+    assert!(before.marked_damage == q(0) && hits == &[want] && results.len() == 1);
+    assert!(results[0].recipient == dmg.recipient && results[0].previous == q(0));
+    assert!(results[0].current == q(1) && g.current(target).unwrap().marked_damage == q(1));
+    assert_eq!(g.life(1), q(40));
+
+    let mut g = init.fork();
+    prep_hit(&mut g, 0, DamageRecipient::Player { player: p(1) });
+    let muts: [fn(&mut PreparedDamage); 10] = [
+        |d| d.amount = q(0),
+        |d| d.amount = q(-1),
+        |d| d.source.tapped = !d.source.tapped,
+        |d| d.source.controller = p(1),
+        |d| d.source.owner = p(2),
+        |d| d.source.object.incarnation = 99,
+        |d| d.controller = p(4),
+        |d| d.source.zone = hand(0),
+        |d| d.source.default_controller = p(1),
+        |d| d.source.object.card = c(999),
+    ];
+    for m in muts {
+        let mut br = g.fork();
+        m(member(&mut br));
+        assert_commit_err(&mut br, |g| g.commit_prepared_damage());
+    }
+    for rcpt in [
+        DamageRecipient::Player { player: p(4) },
+        DamageRecipient::Permanent { object: g.obj(1) },
+        DamageRecipient::Permanent {
+            object: oid(15, 99),
+        },
+    ] {
+        let mut br = g.fork();
+        member(&mut br).recipient = rcpt;
+        assert_commit_err(&mut br, |g| g.commit_prepared_damage());
+    }
+    assert!(restore(&g, &g.snapshot().unwrap()).is_ok());
+    let mut forged = g.fork();
+    member(&mut forged).source.characteristics.power = Some(q(100));
+    assert!(restore(&g, &forged.snapshot().unwrap()).is_err());
+
+    let mut life_g = init;
+    for (seat, amt) in [(0, 0), (0, -1), (4, 0), (4, -1), (4, 1)] {
+        let gain = ProposedEvent::GainLife {
+            player: p(seat),
+            amount: q(amt),
+        };
+        assert_commit_err(&mut life_g, |g| {
+            g.commit_batch(BatchCause::Fixture, leaf(gain))
+        });
+        if !(seat == 4 && amt == 1) {
+            let lose = ProposedEvent::LoseLife {
+                player: p(seat),
+                amount: q(amt),
+            };
+            assert_commit_err(&mut life_g, |g| {
+                g.commit_batch(BatchCause::Fixture, leaf(lose))
+            });
+        }
+    }
+}
+
+#[test]
+fn ordered_life_events_measure_zero_then_recover_before_state_based_actions() {
+    let cat = FixtureCatalog::Match.get().clone();
+    let mut g = Game::new(witness_scenario(cat, ScenarioConfig::damage_life_low()));
+    let occs = vec![
+        ProposedEvent::LoseLife {
+            player: p(0),
+            amount: q(4),
+        },
+        ProposedEvent::GainLife {
+            player: p(0),
+            amount: q(4),
+        },
+    ];
+    let r = commit_ord(&mut g, BatchCause::Fixture, occs);
+    let l0 = r.result(&[0]).unwrap().life.as_ref().unwrap();
+    let l1 = r.result(&[1]).unwrap().life.as_ref().unwrap();
+    assert!(r.occurrences[1].before.players[0].life == q(0) && l0.current == q(0));
+    assert!(l1.previous == q(0) && l1.current == q(4));
+    assert!(g.life(0) == q(4) && g.is_live(p(0)));
 }
