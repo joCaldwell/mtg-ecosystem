@@ -79,13 +79,12 @@ fn pick(g: &mut Game, seat: u8, reason: Reason<Rules>, candidates: &[Candidate<R
 /// damage dealt (CR 107.3a, 601.2b, 601.2f).
 #[test]
 fn blaze_announces_x_pays_it_and_deals_that_much_damage() {
-    let prepared = board(&[(BLAZE, Some(Tiers::EXECUTES))])
+    let mut g = mtg_witness::board_executes(&[BLAZE])
         .hand(0, "Blaze")
         .battlefield_n(0, "Mountain", 3)
         .battlefield(1, "Colossal Dreadmaw")
         .libraries("Island", 2)
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+        .game(TraceMode::Detailed);
     let before = g.life(1);
     Driver::cast(&mut g, CardId(0));
     let d = g.expect_decision(0, Reason::AnnounceX);
@@ -94,16 +93,12 @@ fn blaze_announces_x_pays_it_and_deals_that_much_damage() {
     let d = g.req();
     assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
     assert_restorable(&g);
-    let player = d
-        .candidates
-        .iter()
-        .position(|c| matches!(c, Candidate::Player { player } if *player == PlayerId(1)))
-        .unwrap();
     g.reply(
         &d,
-        Answer::Pick {
-            picks: vec![vec![u32::try_from(player).unwrap()]],
-        },
+        d.pick_one(&Candidate::Player {
+            player: PlayerId(1),
+        })
+        .unwrap(),
     );
     // CR 202.3e: X counts toward the mana value of the spell on the stack;
     // the total is locked as the mana window opens (CR 601.2f).
@@ -128,8 +123,7 @@ fn blaze_announces_x_pays_it_and_deals_that_much_damage() {
             .unwrap_err()
             .contains("casting origin")
     );
-    Driver::pay(&mut g, &[1, 2, 3]);
-    g.settle_and_recover();
+    g.finish_pay().pay(&[1, 2, 3]).resolve_checked();
     assert_eq!(g.life(1), plus(&before, -2));
     assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
 }

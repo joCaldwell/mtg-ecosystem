@@ -662,25 +662,8 @@ mod guard_tests {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
-    /// Every committed catalog's reviewed IR is bound to its manifest: each
-    /// row's pinned identity, the definition count and the committed digest.
-    #[test]
-    fn every_embedded_catalog_recompiles_from_source() {
-        for (path, _) in fixtures::FILES {
-            let path = Path::new(path);
-            if path.parent() == Some(Path::new("catalogs")) {
-                let catalog =
-                    embedded_catalog(path.file_stem().unwrap().to_str().unwrap()).unwrap();
-                assert!(!catalog.definitions.is_empty());
-                let disk = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../tests/fixtures")
-                    .join(path);
-                generate_catalog(&disk, false).unwrap();
-            }
-        }
-    }
-    /// Ported from the retired Node contract: every on-disk data manifest
-    /// regenerates its committed IR bytes and digest (check mode, no writes).
+    /// Every data manifest regenerates its committed IR bytes and digest.
+    /// The embedded manifest and source rows produce the same catalog.
     #[test]
     fn all_data_catalog_manifests_regenerate_their_committed_ir_and_digests() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/catalogs");
@@ -698,6 +681,9 @@ mod guard_tests {
         for path in manifests {
             let manifest: CatalogManifest = strict_read(&read_file(&path).unwrap()).unwrap();
             let report = generate_catalog(&path, false).unwrap();
+            let embedded = embedded_catalog(path.file_stem().unwrap().to_str().unwrap()).unwrap();
+            assert!(!embedded.definitions.is_empty());
+            assert_eq!(digest(&embedded).unwrap(), report["sha256"]);
             assert_eq!(report["definitions"], manifest.records.len());
             assert_eq!(report["schema_version"], manifest.schema_version);
             assert_eq!(report["schema_version"], CURRENT_IR_VERSION);

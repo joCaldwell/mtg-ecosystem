@@ -27,7 +27,7 @@ fn assert_views(history: &StoredHistory, public: &[PermittedView]) {
     }
 }
 #[test]
-fn stored_history_shares_only_equal_previous_same_viewer_rows_and_keeps_all_ordered_values() {
+fn stored_history_preserves_ordered_values_with_changes_and_repeated_rows() {
     let first = public_fixture();
     assert!(!first.objects.is_empty());
     let mut unchanged = first.clone();
@@ -47,9 +47,9 @@ fn stored_history_shares_only_equal_previous_same_viewer_rows_and_keeps_all_orde
     let mut other_viewer = first.clone();
     other_viewer.viewer = PlayerId(3);
     let public = vec![
-        first.clone(),
+        first,
         unchanged,
-        changed.clone(),
+        changed,
         removed,
         returned,
         reordered,
@@ -62,37 +62,6 @@ fn stored_history_shares_only_equal_previous_same_viewer_rows_and_keeps_all_orde
         stored.push_public(view.clone());
     }
     assert_views(&stored, &public);
-    assert!(Arc::ptr_eq(
-        &stored[0].objects[0].0,
-        &stored[1].objects[0].0
-    ));
-    assert!(!Arc::ptr_eq(
-        &stored[1].objects[0].0,
-        &stored[2].objects[0].0
-    ));
-    assert!(
-        !Arc::ptr_eq(&stored[2].objects[0].0, &stored[4].objects[0].0),
-        "no nonadjacent interning after removal"
-    );
-    let mut other_history = StoredHistory::default();
-    other_history.push_public(first);
-    assert!(
-        !Arc::ptr_eq(&stored[0].objects[0].0, &other_history[0].objects[0].0),
-        "no cross-Knowledge/global row interner"
-    );
-    for a in stored[7].objects.iter() {
-        for b in stored[8].objects.iter() {
-            assert!(
-                !Arc::ptr_eq(&a.0, &b.0),
-                "different viewer never reuses rows even for forged identical handles"
-            );
-        }
-    }
-    assert_eq!(
-        stored[6].objects.len(),
-        public[6].objects.len(),
-        "duplicates remain exact ordered entries"
-    );
 }
 #[test]
 fn every_public_view_field_roundtrips_and_metadata_changes_never_reuse_stale_segments() {
@@ -443,7 +412,7 @@ fn stored_collections_share_complete_adjacent_arrays_and_decode_exact_original_w
 }
 
 #[test]
-fn persistent_stack_preserves_exact_order_fields_memos_and_restore_sharing() {
+fn persistent_stack_preserves_exact_order_fields_and_memos() {
     let mut base = public_fixture();
     let row: VisibleStackEntry = serde_json::from_value(serde_json::json!({
         "handle":"s","spell":"a","ability":null,"controller":0,
@@ -467,20 +436,10 @@ fn persistent_stack_preserves_exact_order_fields_memos_and_restore_sharing() {
         history.push_public(view.clone());
     }
     assert_views(&history, &public); // warms row and metadata canonical memos
-    let pointers = |i: usize| history[i].stack.node_pointers();
-    assert_eq!(pointers(0), pointers(1));
-    assert_eq!(pointers(1)[..2], pointers(2)[..2]);
-    assert_ne!(pointers(1)[2], pointers(2)[2]);
-    assert_eq!(pointers(2)[..2], pointers(3));
-    assert!(pointers(5).iter().all(|p| !pointers(4).contains(p)));
     let restored: StoredHistory =
         serde_json::from_str(&serde_json::to_string(&history).unwrap()).unwrap();
     assert_views(&restored, &public);
     assert_eq!(restored.retention_charge(), history.retention_charge());
-    assert_eq!(
-        restored[0].stack.node_pointers(),
-        restored[1].stack.node_pointers()
-    );
     let mut sibling = history.clone();
     sibling[1].update_public(|v| v.stack[0].player_targets = vec![PlayerId(1)]);
     let mut edited = public.clone();

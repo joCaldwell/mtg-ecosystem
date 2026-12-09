@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { effectsPanel, effectsPanelAfter } from '../web/src/features/live/effects-panel.ts';
-import { effectMarksKey, effectsPanelKey, loadEffectMarks, loadEffectsPanel, loadCardMarks, loadRows, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveRows } from '../web/src/session/effects/table-display.ts';
+import { loadEffectMarks, loadEffectsPanel, loadCardMarks, loadRows, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveRows } from '../web/src/session/effects/table-display.ts';
 import { changeText, condition, effectMark, fallback, liveEffect, nounPhrase, requirement, type EffectNames, type VisibleEffect } from '../web/src/presentation/live-effects.ts';
 
 // Synthetic structural samples: handles and names are placeholders, not card
@@ -340,21 +340,27 @@ test('every replacement destination is said exactly or falls back', () => {
     assert.equal(dies(instead), 'Replacement from Source Card');
 });
 
-test('the Effects panel starts open and a close is kept per account in this browser only', () => {
-  const store = new Map<string, string>();
-  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
-  assert.equal(loadEffectsPanel('1', storage), true);
-  saveEffectsPanel('1', false, storage);
-  saveEffectsPanel(undefined, false, storage);
-  assert.equal(loadEffectsPanel('1', storage), false);
-  assert.equal(loadEffectsPanel('2', storage), true);
-  assert.equal(loadEffectsPanel(undefined, storage), true);
-  assert.deepEqual([...store.keys()], [effectsPanelKey('1')]);
-  saveEffectsPanel('1', true, storage);
-  assert.equal(loadEffectsPanel('1', storage), true);
+test('boolean display preferences persist per account and use defaults without storage', () => {
   const broken = { getItem: () => { throw Error('blocked'); }, setItem: () => { throw Error('blocked'); } };
-  assert.equal(loadEffectsPanel('1', broken), true);
-  assert.doesNotThrow(() => saveEffectsPanel('1', false, broken));
+  for (const [name, load, save, initial] of [
+    ['Effects panel', loadEffectsPanel, saveEffectsPanel, true],
+    ['effect marks', loadEffectMarks, saveEffectMarks, false],
+    ['card marks', loadCardMarks, saveCardMarks, true],
+  ] as const) {
+    const store = new Map<string, string>();
+    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
+    assert.equal(load('1', storage), initial, name);
+    save('1', !initial, storage);
+    save(undefined, !initial, storage);
+    assert.equal(load('1', storage), !initial, name);
+    assert.equal(load('2', storage), initial, name);
+    assert.equal(load(undefined, storage), initial, name);
+    assert.equal(store.size, 1, name);
+    save('1', initial, storage);
+    assert.equal(load('1', storage), initial, name);
+    assert.equal(load('1', broken), initial, name);
+    assert.doesNotThrow(() => save('1', !initial, broken), name);
+  }
 });
 
 test('the Effects panel is open only while there are effects, unless closed', () => {
@@ -412,21 +418,6 @@ test('each arm takes a mark from its shape: raises, lowers, locks, bans, shields
   assert.deepEqual(say(effect('regeneration_shield', { target: target('a') })).mark, { icon: 'shield', tone: 'accent' });
 });
 
-test('effect marks are off by default and kept per account in this browser only', () => {
-  const store = new Map<string, string>();
-  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
-  assert.equal(loadEffectMarks('1', storage), false);
-  saveEffectMarks('1', true, storage);
-  saveEffectMarks(undefined, true, storage);
-  assert.equal(loadEffectMarks('1', storage), true);
-  assert.equal(loadEffectMarks('2', storage), false);
-  assert.equal(loadEffectMarks(undefined, storage), false);
-  assert.deepEqual([...store.keys()], [effectMarksKey('1')]);
-  const broken = { getItem: () => { throw Error('blocked'); }, setItem: () => { throw Error('blocked'); } };
-  assert.equal(loadEffectMarks('1', broken), false);
-  assert.doesNotThrow(() => saveEffectMarks('1', true, broken));
-});
-
 test('battlefield rows are auto by default and kept per account', () => {
   const store = new Map<string, string>();
   const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
@@ -438,15 +429,4 @@ test('battlefield rows are auto by default and kept per account', () => {
   assert.equal(loadRows('1', storage), 3);
   saveRows('1', 'auto', storage);
   assert.equal(loadRows('1', storage), 'auto');
-});
-
-test('card marks show by default and the choice is kept per account', () => {
-  const store = new Map<string, string>();
-  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
-  assert.equal(loadCardMarks('1', storage), true);
-  saveCardMarks('1', false, storage);
-  assert.equal(loadCardMarks('1', storage), false);
-  assert.equal(loadCardMarks('2', storage), true);
-  saveCardMarks('1', true, storage);
-  assert.equal(loadCardMarks('1', storage), true);
 });

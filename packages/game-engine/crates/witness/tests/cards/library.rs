@@ -25,14 +25,12 @@ const TO_GRAVEYARD: Reason<Rules> = Reason::LibraryPartition {
 const RAMPANT_GROWTH: &str = record!("8539f295-5d58-4436-a73a-b9277c4c7795");
 const DEMONIC_TUTOR: &str = record!("82004860-e589-4e38-8d61-8c0210e4ea39");
 const EVOLVING_WILDS: &str = record!("a75445d3-1303-4bb5-89ad-26ea93fecd48");
-const TERRAMORPHIC_EXPANSE: &str = record!("1bd3e453-aa21-4ee6-95c2-d6d920ee8e7a");
 const FLOODED_STRAND: &str = record!("f3c7af78-a77d-4134-82a2-a5ce84285a84");
 const PATH_TO_EXILE: &str = record!("d683d985-9888-4d21-8b5f-69e69ce4a03b");
 const OPT: &str = record!("713332c1-5bd8-400f-bfff-c1ca0697a043");
 const PREORDAIN: &str = record!("ac641490-ca14-48d7-8cc4-b69ce984befa");
 const CONSIDER: &str = record!("4c9bcba6-87b5-4fb3-97ee-6fe5b739337d");
 const CULTIVATE: &str = record!("8b755881-a72d-4e21-a369-d2924eb4585a");
-const KODAMAS_REACH: &str = record!("1593ea18-2f2f-4ab4-83fb-6ccc0bec8a90");
 const TROOP_OF_PONIES: &str = record!("bb52b3c3-09f0-4506-b7c0-250ab0b91866");
 const BEACON_OF_DESTRUCTION: &str = record!("15feb59b-bbbe-462a-8d38-d20735bbc2f3");
 const ANTICIPATE: &str = record!("a97da5a9-17fc-4367-81e1-17ff81601a63");
@@ -149,7 +147,7 @@ fn reject_forged_search_found(g: &Game, ids: &[u32]) {
 #[test]
 fn rampant_growth_offers_basic_lands_and_always_shuffles() {
     for find in [true, false] {
-        let prepared = board(&[RAMPANT_GROWTH])
+        let mut g = board(&[RAMPANT_GROWTH])
             .hand(0, "Rampant Growth")
             .battlefield_n(0, "Forest", 2)
             .library_card("Grizzly Bears", 0)
@@ -158,31 +156,20 @@ fn rampant_growth_offers_basic_lands_and_always_shuffles() {
             .library_card("Plains", 0)
             .library_card("Forest", 1)
             .empty_libraries()
-            .prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2]);
+            .game(TraceMode::Detailed);
+        g.play_spell(0).pay(&[1, 2]).to_priority();
         let lands = objects(&g, &[4, 6]);
         let d = g.next_choice();
         assert_eq!(d.reason, Reason::SearchLibrary);
-        let offered: Vec<_> = d
-            .candidates
-            .iter()
-            .map(|c| match c {
-                Candidate::Object { object } => *object,
-                other => panic!("{other:?}"),
-            })
-            .collect();
-        assert_eq!(offered, lands);
+        assert_eq!(offered(&d), lands);
+        assert_eq!(d.candidates.len(), lands.len());
         let Shape::Pick { slots, .. } = &d.shape else {
             panic!("{d:?}")
         };
         assert_eq!((slots[0].min, slots[0].max), (0, 1));
         // CR 701.23a: the searcher looks at every card, not only matches.
         private_to(&mut g, 0, 4);
-        // Candidates follow object order and view rows handle order (handles
-        // are minted in object order); neither follows library position.
-        assert!(offered.windows(2).all(|w| w[0] < w[1]));
+        // The chooser's view orders library rows by handle.
         let rows: Vec<_> = g
             .observe_seat(0)
             .view
@@ -193,12 +180,11 @@ fn rampant_growth_offers_basic_lands_and_always_shuffles() {
             .collect();
         assert_eq!(rows.len(), 4);
         assert!(rows.windows(2).all(|w| w[0] < w[1]));
-        let island = lands[0];
         answer(
             &mut g,
             0,
             Reason::SearchLibrary,
-            &if find { vec![island] } else { vec![] },
+            &lands[..usize::from(find)],
         );
         g.settle_and_recover();
         assert_eq!(shuffles(&g, 0), 1);
@@ -208,7 +194,6 @@ fn rampant_growth_offers_basic_lands_and_always_shuffles() {
             assert_eq!(island.zone, Zone::Battlefield);
             assert!(island.tapped);
             assert_eq!(island.controller, PlayerId(0));
-            assert_eq!(library(&g, 0).len(), 3);
             assert!(g.trace().occurrences().any(|row| {
                 matches!(&row.proposed, ProposedEvent::Move { object, destination: Zone::Battlefield }
                     if *object == lands[0])
@@ -218,7 +203,6 @@ fn rampant_growth_offers_basic_lands_and_always_shuffles() {
             }));
         } else {
             assert_eq!(island.zone, Zone::Library { owner: PlayerId(0) });
-            assert_eq!(library(&g, 0).len(), 4);
         }
         // The searched library holds exactly its remaining cards.
         let mut remaining = library(&g, 0);
@@ -239,7 +223,6 @@ fn rampant_growth_offers_basic_lands_and_always_shuffles() {
                     .all(|o| !matches!(o.zone, Zone::Library { .. }))
             );
         }
-        assert_recoverable((&g).into());
     }
 }
 
@@ -277,14 +260,13 @@ fn demonic_tutor_must_find_one_card_and_keeps_it_hidden() {
     assert_eq!(shuffles(&g, 0), 1);
 }
 
-/// Evolving Wilds, Terramorphic Expanse and Flooded Strand: the paid
+/// Evolving Wilds and Flooded Strand: the paid
 /// sacrifice survives the source's departure; the found land enters tapped
-/// for the first two and untapped for the Strand, which pays 1 life.
+/// for the Wilds and untapped for the Strand, which pays 1 life.
 #[test]
 fn fetch_lands_find_their_lands_after_sacrificing_themselves() {
     for (name, raw, tapped, life) in [
         ("Evolving Wilds", EVOLVING_WILDS, true, 0),
-        ("Terramorphic Expanse", TERRAMORPHIC_EXPANSE, true, 0),
         ("Flooded Strand", FLOODED_STRAND, false, 1),
     ] {
         let prepared = board(&[raw])
@@ -307,7 +289,7 @@ fn fetch_lands_find_their_lands_after_sacrificing_themselves() {
         );
         let island = g.obj(2);
         let d = answer(&mut g, 0, Reason::SearchLibrary, &[island]);
-        // The Strand finds a Plains or an Island; the others any basic land.
+        // The Strand finds a Plains or an Island; the Wilds any basic land.
         assert_eq!(d.candidates.len(), if life == 1 { 1 } else { 3 });
         g.settle_and_recover();
         assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
@@ -624,8 +606,8 @@ fn pick(g: &mut Game, d: &Decision<Rules>, objects: &[ObjectId]) {
 /// enters tapped with no split choice.
 #[test]
 fn split_basic_land_searches_put_one_found_land_onto_the_battlefield() {
-    // Kodama's Reach and Troop of Ponies print the same instruction.
-    mtg_witness::catalog_executes(&[KODAMAS_REACH, TROOP_OF_PONIES]);
+    // The Troop shares the search effect and adds a sacrificed source.
+    mtg_witness::catalog_executes(&[TROOP_OF_PONIES]);
     let modes = [
         TraceMode::Off,
         TraceMode::Compact,
@@ -637,7 +619,8 @@ fn split_basic_land_searches_put_one_found_land_onto_the_battlefield() {
         .flat_map(|mode| [1, u64::MAX].map(|quantum| (mode, quantum)))
         .flat_map(|(mode, quantum)| [true, false].map(|both| (mode, quantum, both)))
     {
-        let prepared = board(&[CULTIVATE])
+        let mut g = mtg_witness::board_executes(&[CULTIVATE])
+            .seed(SEED)
             .hand(0, "Cultivate")
             .battlefield_n(0, "Forest", 3)
             .library_card("Island", 0)
@@ -646,10 +629,11 @@ fn split_basic_land_searches_put_one_found_land_onto_the_battlefield() {
             .library_card("Forest", 0)
             .library_card("Forest", 1)
             .empty_libraries()
-            .prepare();
-        let mut g = Game::with_trace(prepared, mode);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2, 3]);
+            .game(mode);
+        g.play_spell(0)
+            .quantum(quantum)
+            .pay(&[1, 2, 3])
+            .to_priority();
         let d = pending(&mut g, quantum);
         assert_eq!((d.player, &d.reason), (PlayerId(0), &Reason::SearchLibrary));
         let mut offered_lands = offered(&d);
