@@ -1550,7 +1550,7 @@ pub(super) fn entry_pred(filter: &Pred) -> bool {
 /// its filters may test keywords, fixed power, toughness or mana value,
 /// names, counters and the source's choice. They bind no other object than
 /// the source.
-fn declaration_pred_valid(filter: &Pred) -> bool {
+pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
         Atom::Type { .. }
         | Atom::NotType { .. }

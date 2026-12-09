@@ -39,8 +39,6 @@ export interface EffectNames {
   oracle(oracleId: string): string | null;
   /** An effect's source as the table shows it. */
   source(origin: Origin): PlayEffect['source'];
-  /** The battlefield's creatures, for an effect on every creature. */
-  creatures(): readonly string[];
   /** A handle's card on the table, for lighting. */
   card?(handle: string): string;
 }
@@ -162,9 +160,10 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
     case 'combat_prohibition': {
       const scope = effect.affects;
       if (scope.scope === 'target') return { text: capital(requirement(effect.restriction, false)), ...one(scope.target) };
-      const subject = scope.scope === 'creatures' ? 'Creatures' : 'Creatures without flying';
-      return { text: `${subject} ${requirement(effect.restriction, true)}`, affects: subject.toLowerCase(), table: true,
-        ...(scope.scope === 'creatures' ? { cards: names.creatures() } : {}) };
+      // CR 611.2c: a class is read at each declaration, so it lights no cards.
+      const noun = nounPhrase(scope.filter, 'creatures', names, effect.origin.controller);
+      if (noun === null) return { text: fallback('Combat restriction', source), affects: null, table: true };
+      return { text: `${capital(noun)} ${requirement(effect.restriction, true)}`, affects: noun, table: true };
     }
     case 'continuous': {
       const cards = effect.targets.flatMap((target) => target.current ? [target.current] : []);
@@ -462,7 +461,7 @@ const PLURAL: Record<CardKind, string> = {
 /** A plural noun phrase for a simple predicate ("green creatures", "instant
  * or sorcery spells"), or null for any atom it cannot say exactly. `base`
  * is the noun when no card type is named. */
-export function nounPhrase(pred: Pred, base: 'sources' | 'spells' | 'spell' | 'cards', names: EffectNames, controller: number): string | null {
+export function nounPhrase(pred: Pred, base: 'sources' | 'creatures' | 'spells' | 'spell' | 'cards', names: EffectNames, controller: number): string | null {
   const before: string[] = [], subtypes: string[] = [], after: string[] = [], kinds: CardKind[] = [];
   let either: readonly CardKind[] | null = null, token = false;
   for (const atom of pred) {
@@ -490,9 +489,11 @@ export function nounPhrase(pred: Pred, base: 'sources' | 'spells' | 'spell' | 'c
       case 'not_keyword': after.push(`without ${keyword(atom.keyword)}`); break;
       case 'named': after.push(`named ${atom.name}`); break;
       case 'controlled_by': {
-        const who = controllerOf(atom.player, { controller });
+        // CR 102.2: "your opponents" are every other player in the game.
+        const opponents = atom.player.player === 'opponents_of';
+        const who = controllerOf(atom.player.player === 'opponents_of' ? atom.player.of : atom.player, { controller });
         if (who === null) return null;
-        after.push(controls(who, names));
+        after.push(opponents ? `${who === names.viewer ? 'your' : `${names.player(who)}’s`} opponents control` : controls(who, names));
         break;
       }
       default: return null;
@@ -504,7 +505,7 @@ export function nounPhrase(pred: Pred, base: 'sources' | 'spells' | 'spell' | 'c
   const head = [...subtypes, ...(either !== null ? [alternatives(either)] : []), ...kinds];
   const last = kinds.at(-1);
   const noun = token ? [...head, 'tokens'].join(' ')
-    : base === 'sources' && last && either === null ? [...subtypes, ...kinds.slice(0, -1), PLURAL[last]].join(' ')
+    : (base === 'sources' || base === 'creatures') && last && either === null ? [...subtypes, ...kinds.slice(0, -1), PLURAL[last]].join(' ')
     : base === 'sources' && either !== null && !kinds.length && !subtypes.length ? alternatives(either.map((kind) => PLURAL[kind]))
     : [...head, base].join(' ');
   return [...before, noun, ...after].join(' ');

@@ -44,13 +44,14 @@ pub struct CounterPart {
 }
 
 /// CR 611.2c: a rules restriction can name one exact object or apply to a
-/// live class of creatures. It does not grant or remove an ability.
+/// live class of creatures. It does not grant or remove an ability. A
+/// class is every creature its filter takes at each declaration, "you"
+/// being the player who controlled the spell or ability (CR 109.5).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CombatProhibitionScope<T> {
     Target { target: T },
-    Creatures {},
-    CreaturesWithoutFlying {},
+    Matching { filter: Pred },
 }
 
 impl<T> CombatProhibitionScope<T> {
@@ -62,7 +63,7 @@ impl<T> CombatProhibitionScope<T> {
     pub fn admits_until(&self, until: &Until) -> bool {
         match self {
             Self::Target { .. } => matches!(until, Until::EndOfTurn | Until::ControllerNextTurn),
-            Self::Creatures {} | Self::CreaturesWithoutFlying {} => *until == Until::EndOfTurn,
+            Self::Matching { .. } => *until == Until::EndOfTurn,
         }
     }
 }

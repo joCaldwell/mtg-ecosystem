@@ -164,10 +164,9 @@ macro_rules! effect_field {
             CombatProhibitionScope::Target { target } => CombatProhibitionScope::Target {
                 target: target.convert(),
             },
-            CombatProhibitionScope::Creatures {} => CombatProhibitionScope::Creatures {},
-            CombatProhibitionScope::CreaturesWithoutFlying {} => {
-                CombatProhibitionScope::CreaturesWithoutFlying {}
-            }
+            CombatProhibitionScope::Matching { filter } => CombatProhibitionScope::Matching {
+                filter: filter.clone(),
+            },
         }
     };
 }

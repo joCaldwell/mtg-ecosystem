@@ -562,11 +562,15 @@ impl Walk<'_, '_> {
                 | R::AttackEachCombat
                 | R::AttackAsThoughNoDefender,
             ) => Ok(()),
-            (
-                CombatProhibitionScope::Creatures {}
-                | CombatProhibitionScope::CreaturesWithoutFlying {},
-                R::CantBlock,
-            ) => Ok(()),
+            // CR 611.2c, 109.5: a class read at each declaration, its "you"
+            // the saved controller; it names no source object.
+            (CombatProhibitionScope::Matching { filter }, R::CantBlock)
+                if !filter.0.is_empty()
+                    && super::super::statics::declaration_pred_valid(filter)
+                    && !names_object(filter) =>
+            {
+                Ok(())
+            }
             _ => unaudited("combat prohibition recipient or action"),
         }
     }
@@ -918,9 +922,14 @@ pub(super) fn prevention_capabilities(
 /// A resolved prevention outlives its stack object, so its damage-time
 /// source filter has no source identity to compare: an `Is`/`IsNot`
 /// reference at any depth is unaudited.
+/// Whether a filter reads its source object: names it, or reads the
+/// choice it made on entry.
 fn names_object(filter: &Pred) -> bool {
     filter.0.iter().any(|atom| match atom {
-        Atom::Is { .. } | Atom::IsNot { .. } => true,
+        Atom::Is { .. }
+        | Atom::IsNot { .. }
+        | Atom::SourceChosenColor {}
+        | Atom::SourceChosenCreatureType {} => true,
         Atom::AnyOf { alternatives } => alternatives.iter().any(names_object),
         _ => false,
     })
