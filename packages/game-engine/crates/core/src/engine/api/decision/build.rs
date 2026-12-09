@@ -503,6 +503,18 @@ fn beginning_candidates(
                     });
                 }
             }
+            // CR 707.9a: abilities copy exceptions added to its values.
+            for index in 0..txn.gained_abilities(obj).len() {
+                let ability = ActivatedAbilityIdentity::Gained {
+                    index: u32::try_from(index).map_err(|_| "gained ability index limit")?,
+                };
+                if txn.validate_activation(player, id, ability).is_ok() {
+                    actions.push(Action::ActivateAbility {
+                        object: id,
+                        ability,
+                    });
+                }
+            }
         }
         // CR 113.10a, 602.1: abilities a static grants this permanent.
         if priority && controlled {

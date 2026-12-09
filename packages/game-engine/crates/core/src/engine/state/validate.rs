@@ -195,7 +195,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     // CR 707.5: only a permanent whose own values enter as a copy is one,
     // and a copied key names a card face.
     for object in s.rules.objects.values() {
-        let Some(copy) = object.copy else {
+        let Some(copy) = &object.copy else {
             continue;
         };
         let own = txn.physical_definition(object.id.card)?;
@@ -205,7 +205,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                     .iter()
                     .any(|a| matches!(a.effect, StaticEffect::EnterAsCopy { .. }))
             })
-            || matches!(copy, CopiedValues::Card { key } if txn.face_definition(key).is_err())
+            || !copy.valid(txn)
         {
             return Err("snapshot has an impossible copy".into());
         }

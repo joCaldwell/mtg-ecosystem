@@ -433,6 +433,7 @@ fn combat_requirements(
     use CombatProhibitionScope as S;
     let mut requirements = txn.combat_statics(object, sources)?;
     let mut creature = None;
+    let mut values = None;
     for effect in &txn.state.rules.effects {
         let ResolvedEffectKind::CombatProhibition {
             affects,
@@ -459,10 +460,26 @@ fn combat_requirements(
         if is_creature
             && match affects {
                 S::Target { target } => *target == object,
-                S::Creatures {} => true,
-                S::CreaturesWithoutFlying {} => !txn
-                    .current_keywords_with_sources(object, sources)?
-                    .contains(&KeywordAbility::Flying),
+                // CR 611.2c, 109.5: the class is read now, "you" being the
+                // player who controlled the spell or ability.
+                S::Matching { filter } => {
+                    if values.is_none() {
+                        values = Some((
+                            txn.derived_characteristics_with_sources(object, sources)?,
+                            txn.current_keywords_with_sources(object, sources)?,
+                        ));
+                    }
+                    let Some((characteristics, keywords)) = values.as_ref() else {
+                        return Err("class values unread".into());
+                    };
+                    txn.declaration_predicate(
+                        filter,
+                        effects::Holder::resolved(effect.origin.controller),
+                        txn.current(object)?,
+                        characteristics,
+                        keywords,
+                    )
+                }
             }
         {
             requirements.push(*restriction);

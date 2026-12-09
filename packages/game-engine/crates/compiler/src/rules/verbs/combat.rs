@@ -46,29 +46,15 @@ fn restrict(
             what,
             TargetRequirement::Permanent,
         )?),
-        ast::ObjectRef::Each(_) | ast::ObjectRef::All(_) => {
-            let set = lower_board_set(what, cx.context)?;
-            match set.filter().map(|filter| filter.0.as_slice()) {
-                Some(
-                    [
-                        Atom::Type {
-                            kind: CardKind::Creature,
-                        },
-                    ],
-                ) => CombatProhibitionScope::Creatures {},
-                Some(
-                    [
-                        Atom::Type {
-                            kind: CardKind::Creature,
-                        },
-                        Atom::NotKeyword {
-                            keyword: KeywordAbility::Flying,
-                        },
-                    ],
-                ) => CombatProhibitionScope::CreaturesWithoutFlying {},
-                _ => return Err(operand("cant_recipient", "battlefield_filter")),
-            }
-        }
+        // CR 611.2c, 109.5: a class is read at each declaration with "you"
+        // as the spell or ability's controller, so it lowers as a combat
+        // filter does.
+        ast::ObjectRef::Each(set) => CombatProhibitionScope::Matching {
+            filter: lower_declaration_filter(&set.filter)?,
+        },
+        ast::ObjectRef::All(set) => CombatProhibitionScope::Matching {
+            filter: lower_declaration_filter(&set.filter)?,
+        },
         // CR 508.1a, 509.1a: only a creature is declared, so the source's
         // restriction binds whenever it is one.
         ast::ObjectRef::This(_)
