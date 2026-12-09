@@ -2493,7 +2493,8 @@ pub(super) fn granted(
                 spelling,
             )
         }
-        // A granted return keyword stays refused (CAP-92).
+        // CR 702.79a, 702.93a: only a printed persist or undying lowers; a
+        // grant stays refused.
         "persist" | "undying" => {
             return Err(unsupported(
                 "keyword",
