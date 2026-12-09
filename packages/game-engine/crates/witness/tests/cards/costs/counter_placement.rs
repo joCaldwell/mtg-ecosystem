@@ -1,366 +1,43 @@
-//! CR 118.11, 122.6, 601.2b/h, 602.2b, 614.16, 616.1, 701.68.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! CR 118.11, 122.6, 601.2b/h, 602.2b, 614.16, 616.1, 701.68: counter placement costs & replacements.
 use super::*;
-use mtg_contracts::kir::{CounterKind, StaticRule};
-use mtg_contracts::{QuantityModification, StaticEffect};
+use mtg_contracts::{
+    QuantityModification, StaticEffect,
+    kir::{CounterKind, StaticRule},
+};
 use mtg_core::HistoryFact;
-use mtg_witness::{check, exec, setup};
-use serde_json::{Value, json};
+use mtg_witness::{check, exec, reject_forged, setup};
+use serde_json::json;
 
-const DRUID: &str = mtg_witness::record!("cb814e16-acf7-41d5-a357-1323dcc369f3");
-const QUILL: &str = mtg_witness::record!("79cf9c52-56e0-4237-a595-ec07824e5eed");
-const STRIKE: &str = mtg_witness::record!("5ea1d89c-8650-4373-9835-e369587020ef");
-const HEX: &str = mtg_witness::record!("eda16b31-33db-4ad2-901a-80fbe6273733");
-const VIZIER: &str = mtg_witness::record!("79770e65-740a-44c7-bea2-a24e6a722c22");
-const BOLT: &str = mtg_witness::record!("c8e53740-c633-42f8-9e02-3434d6dc0b30");
-const SEASON: &str = mtg_witness::record!("01546b7d-a233-4176-8843-d732074dc5b6");
-
-fn activate(g: &mut Game, source: ObjectId, index: u32) {
-    Driver::action(
-        g,
-        Action::ActivateAbility {
-            object: source,
-            ability: ActivatedAbilityIdentity::Printed { index },
-        },
-    );
-}
+const DRUID: &str = record!("cb814e16-acf7-41d5-a357-1323dcc369f3");
+const QUILL: &str = record!("79cf9c52-56e0-4237-a595-ec07824e5eed");
+const STRIKE: &str = record!("5ea1d89c-8650-4373-9835-e369587020ef");
+const HEX: &str = record!("eda16b31-33db-4ad2-901a-80fbe6273733");
+const VIZIER: &str = record!("79770e65-740a-44c7-bea2-a24e6a722c22");
+const BOLT: &str = record!("c8e53740-c633-42f8-9e02-3434d6dc0b30");
+const SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
 
 fn placements(
     g: &Game,
-    object: ObjectId,
+    obj: ObjectId,
     kind: &CounterKind,
 ) -> Vec<(Quantity, Vec<PlayerId>, String)> {
-    g.state
-        .rules
-        .history
-        .records
-        .iter()
-        .filter_map(|row| {
-            let HistoryFact::CountersPlaced { change, route, .. } = &row.fact else {
-                return None;
-            };
-            (&change.counter == kind
-                && matches!(change.holder, CounterHolder::Permanent { object: holder, .. }
-            if object == holder))
-            .then(|| {
-                (
-                    change.delta(),
-                    change.placed_by.clone(),
-                    serde_json::to_value(route)
-                        .unwrap()
-                        .as_str()
-                        .unwrap()
-                        .to_owned(),
-                )
-            })
-        })
-        .collect()
+    g.state.rules.history.records.iter().filter_map(|r| {
+        let HistoryFact::CountersPlaced { change, route, .. } = &r.fact else { return None };
+        (&change.counter == kind && matches!(change.holder, CounterHolder::Permanent { object, .. } if object == obj))
+            .then(|| (change.delta(), change.placed_by.clone(), serde_json::to_value(route).unwrap().as_str().unwrap().to_owned()))
+    }).collect()
 }
 
-fn chosen(g: &mut Game, card: u32, amount: i64) {
-    let recipient = g.obj(card);
-    let d = g.expect_decision(
-        0,
-        Reason::ChosenObjectCost {
-            action: CostChoiceAction::PlaceCounters {
-                counter: CounterKind::MinusOneMinusOne,
-                amount: amount.into(),
-            },
-        },
-    );
-    assert_recoverable((&*g).into());
-    answer_candidate(g, &d, Candidate::Object { object: recipient });
-}
-
-fn order(g: &mut Game) {
-    let d = g.expect_decision(0, Reason::OrderCosts);
-    reject_forged_snapshot(g, |state| {
-        let frame = &mut state["frame"];
-        assert!(frame["order"]["order"].is_null());
-        frame["order"]["order"] = json!([0, 0]);
-    });
-    answer_candidate(g, &d, d.candidates[0].clone());
-}
-
-fn reject_forged_snapshot(g: &Game, mutate: impl FnOnce(&mut Value)) {
-    let mut snapshot: Snapshot = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-    let mut state = serde_json::to_value(&snapshot.state).unwrap();
-    mutate(&mut state);
-    snapshot.state = serde_json::from_value(state).unwrap();
-    snapshot.state_sha256 = mtg_contracts::digest(&snapshot.state).unwrap();
-    assert!(
-        Game::restore(
-            g.prepared.as_ref().clone(),
-            &mtg_contracts::canonical(&snapshot).unwrap()
-        )
-        .is_err()
-    );
-}
-
-#[test]
-fn druid_pays_at_zero_and_untaps_with_vizier() {
-    let mut g = setup(
-        &[DRUID, VIZIER],
-        "any; profile=r4-cost-witness; unstarted; 0B Devoted Druid; 0B Vizier of Remedies*2; libs Forest*2",
-    );
-    let druid = g.obj(0);
-    Driver::action(&mut g, Action::ActivateMana { object: druid });
-    g.expect_decision(0, Reason::Priority);
-    assert!(g.current(druid).unwrap().tapped);
-    activate(&mut g, druid, 0);
-    g.expect_decision(0, Reason::Priority);
-    assert!(g.state.rules.stack.last().unwrap().paid.is_some());
-    assert!(g.current(druid).unwrap().tapped);
-    assert!(placements(&g, druid, &CounterKind::MinusOneMinusOne).is_empty());
-    let cost = g
-        .trace()
-        .occurrences()
-        .find(|row| matches!(row.proposed, ProposedEvent::PayCounterCost { object, .. } if object == druid))
-        .unwrap();
-    assert!(cost.counter_changes.is_empty());
-    assert_eq!(cost.quantities[0].original, 1.into());
-    assert_eq!(cost.quantities[0].amount, 0.into());
-    assert_eq!(cost.quantities[0].applied.len(), 1);
-    g.settle_and_recover();
-    let druid = g.current(druid).unwrap();
-    assert_eq!(druid.zone, Zone::Battlefield);
-    assert!(!druid.tapped);
-    assert_eq!(
-        druid.counter_count(&CounterKind::MinusOneMinusOne),
-        0.into()
-    );
-    // A cost placement replaced to zero places nothing.
-    assert!(!crate::placed_on_creature(&g, 0));
-}
-
-#[test]
-fn quill_pays_blood_counts_blood_and_removes_blood_from_the_source() {
-    let mut g = setup(
-        &[QUILL],
-        "any; profile=r4-cost-witness; unstarted; 0B Bloodletter Quill; 0B Island; 0B Swamp; 0B Island; \
-     0B Swamp; libs Forest*2",
-    );
-    let quill = g.obj(0);
-    let blood = CounterKind::Named {
-        name: "blood".into(),
-    };
-    let before = g.life(0);
-    activate(&mut g, quill, 0);
-    exec(&mut g, "pay 1,2");
-    order(&mut g);
-    g.settle_and_recover();
-    assert_eq!(
-        placements(&g, quill, &blood),
-        [(1.into(), vec![PlayerId(0)], "cost".into())]
-    );
-    assert_eq!(g.life(0), plus(&before, -1));
-    check(&g, "hand 0=1");
-    reject_forged_snapshot(&g, |state| {
-        let row = state["history"]["records"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|row| row["fact"]["route"] == "cost")
-            .unwrap();
-        assert_eq!(row["fact"]["change"]["holder"]["object"], json!(quill));
-        row["fact"]["change"]["holder"]["object"] = json!(g.obj(1));
-    });
-    activate(&mut g, quill, 1);
-    exec(&mut g, "pay 3,4; settle");
-    assert_eq!(g.counters(quill, blood), 0.into());
-}
-
-fn announce(g: &mut Game, paid: bool) {
-    let d = g.expect_decision(0, Reason::AdditionalCosts);
-    assert!(matches!(
-        d.candidates.as_slice(),
-        [Candidate::AdditionalCost { .. }]
-    ));
-    let seen = crate::checked_decision_labels(g, &d);
-    assert!(
-        seen.decision_context.unwrap().candidates[0]
-            .text
-            .contains("you may blight")
-    );
-    g.reply(
-        &d,
-        Answer::Pick {
-            picks: vec![if paid { vec![0] } else { vec![] }],
-        },
-    );
-}
-
-fn strike_board(records: &[(&str, Option<Tiers>)]) -> Board {
-    board(records)
-        .hand(0, "Pyrrhic Strike")
-        .battlefield(0, "Plains")
-        .battlefield_n(0, "Forest", 2)
-        .battlefield(0, "Colossal Dreadmaw")
-        .battlefield(1, "Sol Ring")
-}
-
-fn strike_announce(g: &mut Game, mask: u8, expected: &[u8]) {
-    let d = g.expect_decision(0, Reason::ChooseModes);
-    assert!(
-        d.candidates
-            .iter()
-            .map(|c| match c {
-                Candidate::Modes { mask, .. } => *mask,
-                _ => panic!("{c:?}"),
-            })
-            .eq(expected.iter().copied())
-    );
-    let candidate = d
-        .candidates
-        .iter()
-        .find(|c| matches!(c, Candidate::Modes { mask: m, .. } if *m == mask))
-        .unwrap();
-    answer_candidate(g, &d, candidate.clone());
-    let d = g.req();
-    let targets = [5, 4]
-        .into_iter()
-        .enumerate()
-        .filter(|(index, _)| mask & (1 << index) != 0)
-        .map(|(_, card)| g.obj(card))
-        .collect();
-    g.reply(&d, d.targets(targets));
-    if mask == 3 {
-        g.expect_decision(0, Reason::Mana { source: None });
-        assert!(
-            mtg_core::mana_advice::payment_advice(&g.prepared.catalog, &g.observe_seat(0))
-                .is_none()
-        );
-    }
-    exec(g, "pay 1,2,3");
-}
-
-#[test]
-fn pyrrhic_strike_declines_or_pays_and_season_sees_the_modified_cost() {
-    for (mask, vizier, expected) in [(1, false, 0), (2, false, 0), (3, false, 2), (3, true, 2)] {
-        let mut b = strike_board(&[(STRIKE, None), (VIZIER, None), (SEASON, None)])
-            .battlefield(0, "Doubling Season");
-        if vizier {
-            b = b.battlefield(0, "Vizier of Remedies");
-        }
-        let mut g = b.libraries("Forest", 2).game(TraceMode::Detailed);
-        let dreadmaw = g.obj(4);
-        exec(&mut g, "cast 0");
-        announce(&mut g, mask == 3);
-        strike_announce(&mut g, mask, if mask == 3 { &[3] } else { &[1, 2] });
-        if mask == 3 {
-            chosen(&mut g, 4, 2);
-        }
-        g.expect_decision(0, Reason::Priority);
-        assert_eq!(
-            g.current(dreadmaw)
-                .unwrap()
-                .counter_count(&CounterKind::MinusOneMinusOne),
-            expected.into()
-        );
-        if mask == 3 {
-            let applications = &g.trace().occurrences().find(|row| {
-                matches!(row.proposed, ProposedEvent::PayCounterCost { object, .. } if object == dreadmaw)
-            }).unwrap().quantities;
-            if vizier {
-                assert_eq!(applications[0].original, 2.into());
-                assert_eq!(applications[0].amount, 2.into());
-                assert_eq!(applications[0].applied.len(), 2);
-            } else {
-                assert!(applications.is_empty());
-            }
-        }
-        g.settle_and_recover();
-        let result = placements(&g, dreadmaw, &CounterKind::MinusOneMinusOne);
-        if mask == 3 {
-            assert_eq!(result, [(2.into(), vec![PlayerId(0)], "cost".into())]);
-        } else {
-            assert!(result.is_empty());
-        }
-        for (bit, object, owner) in [(1, 5, 1), (2, 4, 0)] {
-            assert_eq!(
-                g.card_zone(object),
-                Some(if mask & bit != 0 {
-                    Zone::Graveyard {
-                        owner: PlayerId(owner),
-                    }
-                } else {
-                    Zone::Battlefield
-                })
-            );
-        }
-    }
-}
-
-#[test]
-fn if_the_cost_was_paid_reads_the_committed_cast_when_placement_is_zero() {
-    for paid in [false, true] {
-        let mut g = setup(
-            &[HEX, VIZIER],
-            "any; profile=r4-cost-witness; unstarted; 0H Requiting Hex; 0B Swamp; 0B Vizier of Remedies; \
-     1B Grizzly Bears; libs Forest*2",
-        );
-        let vizier = g.obj(2);
-        let bears = g.obj(3);
-        let before = g.life(0);
-        exec(&mut g, "cast 0");
-        announce(&mut g, paid);
-        Driver::pick_object(&mut g, bears);
-        exec(&mut g, "pay 1");
-        if paid {
-            chosen(&mut g, 2, 1);
-        }
-        g.settle_and_recover();
-        assert_eq!(g.life(0), plus(&before, if paid { 2 } else { 0 }));
-        check(&g, "zone 3=G1");
-        assert!(placements(&g, vizier, &CounterKind::MinusOneMinusOne).is_empty());
-    }
-}
-
-#[test]
-fn losing_the_last_counter_cost_recipient_reverses_the_cast_and_mana() {
-    let mut g = setup(
-        &[STRIKE],
-        "any; profile=r4-cost-witness; unstarted; 0H Pyrrhic Strike; 0B Plains; 0B Forest*2; \
-     1B Colossal Dreadmaw; 1B Sol Ring; 2>0B Llanowar Elves; libs Forest*2",
-    );
-    let elves = g.obj(6);
-    exec(&mut g, "cast 0");
-    announce(&mut g, true);
-    strike_announce(&mut g, 3, &[3]);
-    let offer = g.expect_decision(
-        0,
-        Reason::ChosenObjectCost {
-            action: CostChoiceAction::PlaceCounters {
-                counter: CounterKind::MinusOneMinusOne,
-                amount: 2.into(),
-            },
-        },
-    );
-    assert_eq!(offer.candidates, [Candidate::Object { object: elves }]);
-    g.concede(PlayerId(2)).unwrap();
-    g.expect_decision(0, Reason::Priority);
-    check(&g, "zone 0=H0; stack=0");
-    assert!(g.state.rules.players[0].mana.is_empty());
-    for card in 1..=3 {
-        assert!(!g.current(g.obj(card)).unwrap().tapped);
-    }
-    assert_recoverable((&g).into());
-}
-
-/// Checked stand-in for the creature placement part of Winding
-/// Constrictor. Its printed player-counter rule remains fenced.
+/// Checked stand-in for the creature placement part of Winding Constrictor.
 pub(crate) fn add_creature_counter_replacement(catalog: &mut Catalog) {
-    let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(VIZIER)
-    else {
-        panic!("Vizier failed to lower")
-    };
-    let mut replacement = definition.static_abilities[0].clone();
+    let def = mtg_witness::lower(VIZIER);
+    let mut repl = def.static_abilities[0].clone();
     let StaticEffect::Rule {
         rule: StaticRule::ModifyQuantity { change, .. },
         ..
-    } = &mut replacement.effect
+    } = &mut repl.effect
     else {
-        panic!("missing quantity rule")
+        panic!("qty rule")
     };
     *change = QuantityModification::Add { amount: 1.into() };
     let ring = catalog
@@ -368,67 +45,230 @@ pub(crate) fn add_creature_counter_replacement(catalog: &mut Catalog) {
         .iter_mut()
         .find(|d| d.name == "Sol Ring")
         .unwrap();
-    ring.static_abilities.push(replacement);
+    ring.static_abilities.push(repl);
     ring.source_labels = None;
     ring.capabilities = ring.requirements();
 }
 
 #[test]
-fn puncture_bolt_stops_at_zero_or_applies_in_the_affected_controllers_order() {
-    for add_first in [None, Some(false), Some(true)] {
-        let mut catalog = FixtureCatalog::Witness.get().clone();
-        if add_first.is_some() {
-            add_creature_counter_replacement(&mut catalog);
-        }
-        let mut g = Game::new(
-            board_with_catalog(&[(BOLT, None), (VIZIER, None)], catalog)
-                .hand(0, "Puncture Bolt")
-                .battlefield(0, "Mountain")
-                .battlefield(0, "Forest")
-                .battlefield(1, "Colossal Dreadmaw")
-                .battlefield(1, "Vizier of Remedies")
-                .battlefield(1, "Sol Ring")
-                .libraries("Forest", 2)
-                .prepare(),
+fn counter_cost_replacements_bloodletter_quill_and_requiting_hex() {
+    // Devoted Druid + Vizier*2: PayCounterCost replaced 1 -> 0, untaps, places nothing.
+    let mut g = setup(
+        &[DRUID, VIZIER],
+        "any; profile=r4-cost-witness; unstarted; 0B Devoted Druid; 0B Vizier of Remedies*2; libs Forest*2",
+    );
+    let druid = g.obj(0);
+    exec(
+        &mut g,
+        "mana 0; req; chk reason=0:Priority; chk tap 0=y; act 0; req; chk reason=0:Priority; chk tap 0=y",
+    );
+    assert!(
+        g.state.rules.stack.last().unwrap().paid.is_some()
+            && placements(&g, druid, &CounterKind::MinusOneMinusOne).is_empty()
+    );
+    let cost = g.trace().occurrences().find(|r| matches!(r.proposed, ProposedEvent::PayCounterCost { object, .. } if object == druid)).unwrap();
+    assert!(
+        cost.counter_changes.is_empty()
+            && cost.quantities[0].original == 1.into()
+            && cost.quantities[0].amount == 0.into()
+            && cost.quantities[0].applied.len() == 1
+    );
+    exec(&mut g, "settle; chk zone 0=B; chk tap 0=n; chk ctr 0:-1=0");
+    assert!(!crate::placed_on_creature(&g, 0));
+
+    // Bloodletter Quill: blood counter cost + forged order & history holder rejections + removal ability.
+    let mut g = setup(
+        &[QUILL],
+        "any; profile=r4-cost-witness; unstarted; 0B Bloodletter Quill; 0B Island; 0B Swamp; 0B Island; 0B Swamp; libs Forest*2",
+    );
+    let (quill, land1, blood) = (
+        g.obj(0),
+        g.obj(1),
+        CounterKind::Named {
+            name: "blood".into(),
+        },
+    );
+    exec(&mut g, "act 0; pay 1,2; req; chk reason=0:OrderCosts");
+    reject_forged(
+        &g,
+        |s| {
+            assert!(s["frame"]["order"]["order"].is_null());
+            s["frame"]["order"]["order"] = json!([0, 0]);
+        },
+        "",
+    );
+    exec(&mut g, "pick 0; settle; chk life 0=39; chk hand 0=1");
+    assert_eq!(
+        placements(&g, quill, &blood),
+        [(1.into(), vec![PlayerId(0)], "cost".into())]
+    );
+    reject_forged(
+        &g,
+        |s| {
+            let row = s["history"]["records"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|r| r["fact"]["route"] == "cost")
+                .unwrap();
+            assert_eq!(row["fact"]["change"]["holder"]["object"], json!(quill));
+            row["fact"]["change"]["holder"]["object"] = json!(land1);
+        },
+        "",
+    );
+    exec(&mut g, "act 0.1; pay 3,4; settle; chk ctr 0:blood=0");
+
+    // Requiting Hex + Vizier: "if the cost was paid" still triggers when Vizier reduces placement to 0.
+    for paid in [false, true] {
+        let mut g = setup(
+            &[HEX, VIZIER],
+            "any; profile=r4-cost-witness; unstarted; 0H Requiting Hex; 0B Swamp; 0B Vizier of Remedies; 1B Grizzly Bears; libs Forest*2",
         );
+        let vizier = g.obj(2);
+        exec(&mut g, "cast 0; req; chk reason=0:AdditionalCosts");
+        assert!(
+            crate::checked_decision_labels(&g, &g.next_test_decision())
+                .decision_context
+                .unwrap()
+                .candidates[0]
+                .text
+                .contains("you may blight")
+        );
+        exec(
+            &mut g,
+            if paid {
+                "add_cost 0; t 3; pay 1; req; chk reason=0:ChosenObjectCost; recover; pickc 2; settle"
+            } else {
+                "add_cost -; t 3; pay 1; settle"
+            },
+        );
+        check(
+            &g,
+            &format!("life 0={}; zone 3=G1", if paid { 42 } else { 40 }),
+        );
+        assert!(placements(&g, vizier, &CounterKind::MinusOneMinusOne).is_empty());
+    }
+}
+
+#[test]
+fn pyrrhic_strike_season_reversal_and_puncture_bolt_ordering() {
+    // Pyrrhic Strike: modes 1/2 (decline blight) vs mode 3 (pay blight 2) with Season + optional Vizier.
+    for (mask, vizier, mode_cmd, targets, want_zones) in [
+        (1u8, false, "mode 0", "t 5", "zone 5=G1; zone 4=B"),
+        (2, false, "mode 1", "t 4", "zone 5=B; zone 4=G0"),
+        (3, false, "mode 0,1", "t 5 | 4", "zone 5=G1; zone 4=G0"),
+        (3, true, "mode 0,1", "t 5 | 4", "zone 5=G1; zone 4=G0"),
+    ] {
+        let mut g = setup(
+            &[STRIKE, VIZIER, SEASON],
+            &format!(
+                "any; 0H Pyrrhic Strike; 0B Plains; 0B Forest*2; 0B Colossal Dreadmaw; 1B Sol Ring; 0B Doubling Season{}; libs Forest*2",
+                if vizier {
+                    "; 0B Vizier of Remedies"
+                } else {
+                    ""
+                }
+            ),
+        );
+        let dreadmaw = g.obj(4);
+        exec(
+            &mut g,
+            &format!(
+                "cast 0; chk reason=0:AdditionalCosts; add_cost {}; chk reason=0:ChooseModes; chk offer_count={}; {mode_cmd}; {targets}",
+                if mask == 3 { "0" } else { "-" },
+                if mask == 3 { 1 } else { 2 }
+            ),
+        );
+        if mask == 3 {
+            exec(&mut g, "req; chk reason=0:Mana");
+            assert!(
+                mtg_core::mana_advice::payment_advice(&g.prepared.catalog, &g.observe_seat(0))
+                    .is_none()
+            );
+            exec(
+                &mut g,
+                "pay 1..=3; req; chk reason=0:ChosenObjectCost; recover; pickc 4; req; chk reason=0:Priority; chk ctr 4:-1=2",
+            );
+            let apps = &g.trace().occurrences().find(|r| matches!(r.proposed, ProposedEvent::PayCounterCost { object, .. } if object == dreadmaw)).unwrap().quantities;
+            if vizier {
+                assert!(
+                    apps[0].original == 2.into()
+                        && apps[0].amount == 2.into()
+                        && apps[0].applied.len() == 2
+                );
+            } else {
+                assert!(apps.is_empty());
+            }
+        } else {
+            exec(
+                &mut g,
+                "pay 1..=3; req; chk reason=0:Priority; chk ctr 4:-1=0",
+            );
+        }
+        exec(&mut g, "settle");
+        check(&g, want_zones);
+        let placed = placements(&g, dreadmaw, &CounterKind::MinusOneMinusOne);
+        if mask == 3 {
+            assert_eq!(placed, [(2.into(), vec![PlayerId(0)], "cost".into())]);
+        } else {
+            assert!(placed.is_empty());
+        }
+    }
+
+    // Losing last counter-cost recipient reverses cast and untaps mana.
+    let mut g = setup(
+        &[STRIKE],
+        "any; profile=r4-cost-witness; unstarted; 0H Pyrrhic Strike; 0B Plains; 0B Forest*2; 1B Colossal Dreadmaw; 1B Sol Ring; 2>0B Llanowar Elves; libs Forest*2",
+    );
+    exec(
+        &mut g,
+        "cast 0; add_cost 0; mode 0,1; t 5 | 4; pay 1..=3; req; chk reason=0:ChosenObjectCost; chk offer_objs=6; concede 2; req; chk reason=0:Priority; chk zone 0=H0; chk stack=0; chk mana 0=-; chk tap 1=n; chk tap 2=n; chk tap 3=n; recover",
+    );
+
+    // Puncture Bolt: stops at 0 vs affected controller's replacement order (add first -> 1, subtract first -> 0).
+    for add_first in [None, Some(false), Some(true)] {
+        let mut cat = mtg_witness::catalog(&[BOLT, VIZIER]);
+        if add_first.is_some() {
+            add_creature_counter_replacement(&mut cat);
+        }
+        let mut g = Board::from_catalog(cat, "r4-cost-witness")
+            .hand(0, "Puncture Bolt")
+            .battlefield(0, "Mountain")
+            .battlefield(0, "Forest")
+            .battlefield(1, "Colossal Dreadmaw")
+            .battlefield(1, "Vizier of Remedies")
+            .battlefield(1, "Sol Ring")
+            .libraries("Forest", 2)
+            .game(TraceMode::Detailed);
         let creature = g.obj(3);
-        exec(&mut g, "cast 0");
-        Driver::pick_object(&mut g, creature);
-        exec(&mut g, "pay 1,2");
-        if let Some(add_first) = add_first {
-            let d = loop {
-                let d = Driver::request(&mut g, 1);
-                if d.reason != Reason::Priority {
-                    break d;
-                }
-                Driver::pass(&mut g);
-            };
-            assert_eq!(d.player, PlayerId(1));
+        exec(&mut g, "cast 0; t 3; pay 1,2");
+        if let Some(af) = add_first {
+            let d = g.next_choice();
             assert_eq!(
-                d.reason,
-                Reason::Replacement {
-                    affected: Some(TargetEntity::Object { object: creature })
-                }
+                (d.player, &d.reason),
+                (
+                    PlayerId(1),
+                    &Reason::Replacement {
+                        affected: Some(TargetEntity::Object { object: creature })
+                    }
+                )
             );
             assert_recoverable((&g).into());
-            let object = g.obj(if add_first { 5 } else { 4 });
-            answer_candidate(
-                &mut g,
+            let obj = g.obj(if af { 5 } else { 4 });
+            g.reply(
                 &d,
-                Candidate::Replacement {
-                    choice: ReplacementOption::Source { object },
-                },
+                d.pick_one(&Candidate::Replacement {
+                    choice: ReplacementOption::Source { object: obj },
+                })
+                .unwrap(),
             );
         }
-        g.settle_and_recover();
-        let change = placements(&g, creature, &CounterKind::MinusOneMinusOne);
+        exec(&mut g, "settle");
+        let ch = placements(&g, creature, &CounterKind::MinusOneMinusOne);
         if add_first == Some(true) {
-            assert_eq!(
-                change,
-                [(1.into(), vec![PlayerId(0)], "instruction".into())]
-            );
+            assert_eq!(ch, [(1.into(), vec![PlayerId(0)], "instruction".into())]);
         } else {
-            assert!(change.is_empty());
+            assert!(ch.is_empty());
         }
     }
 }

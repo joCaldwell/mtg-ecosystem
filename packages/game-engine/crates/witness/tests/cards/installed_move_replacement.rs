@@ -1,5 +1,4 @@
-//! CR 400.7, 514.2, 614.4–6, 616.1, 700.4 and 903.9a.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! CR 400.7, 514.2, 614.4–6, 616.1, 700.4, 903.9a: installed die-exile move replacements, blink, commander, sacrifice.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -12,19 +11,20 @@ const MAYHEM_DEVIL: &str = record!("4709f11c-aef8-45ac-b2bf-e640c568dfac");
 const BLOOD_ARTIST: &str = record!("310f141c-7f37-4729-aed6-dd9c09db448d");
 
 fn replacement(g: &Game) -> VisibleEffect {
-    let rows = g
+    let rows: Vec<_> = g
         .observe_seat(0)
         .view
         .effects
         .into_iter()
-        .filter(|row| matches!(row, VisibleEffect::MoveReplacement { .. }))
-        .collect::<Vec<_>>();
-    let [row] = rows.try_into().expect("one installed move replacement");
+        .filter(|r| matches!(r, VisibleEffect::MoveReplacement { .. }))
+        .collect();
+    let [row] = rows.try_into().expect("one move replacement");
     row
 }
 
 #[test]
-fn lethal_creatures_and_zero_loyalty_planeswalkers_are_exiled() {
+fn installed_move_replacements_exile_lethal_commander_sacrifice_and_track_incarnation() {
+    // Lethal creature (Magma Spray) & zero-loyalty planeswalker (Scorching Dragonfire) are exiled with exact handle provenance.
     for (cards, board, script, name) in [
         (
             &[MAGMA_SPRAY][..],
@@ -33,9 +33,9 @@ fn lethal_creatures_and_zero_loyalty_planeswalkers_are_exiled() {
             "Grizzly Bears",
         ),
         (
-            &[DRAGONFIRE, JACE][..],
+            &[DRAGONFIRE, JACE],
             "any; 0H Scorching Dragonfire; 1B Jace Beleren; 0B Mountain*2",
-            "play 0 t=1 pay=2,3 check",
+            "play 0 t=1 pay=2..=3 check",
             "Jace Beleren",
         ),
     ] {
@@ -45,10 +45,10 @@ fn lethal_creatures_and_zero_loyalty_planeswalkers_are_exiled() {
             .view
             .objects
             .into_iter()
-            .find(|row| {
-                row.names
+            .find(|r| {
+                r.names
                     .as_ref()
-                    .is_some_and(|names| names.iter().any(|n| n == name))
+                    .is_some_and(|n| n.iter().any(|s| s == name))
             })
             .unwrap()
             .handle;
@@ -57,11 +57,14 @@ fn lethal_creatures_and_zero_loyalty_planeswalkers_are_exiled() {
         let VisibleEffect::MoveReplacement { target, origin, .. } = replacement(&g) else {
             unreachable!()
         };
-        assert_eq!(target.announced, announced);
-        assert_eq!(target.current, None);
-        assert_eq!(origin.source.current, None);
+        assert!(
+            target.announced == announced
+                && target.current.is_none()
+                && origin.source.current.is_none()
+        );
     }
 
+    // Commander exiled by Magma Spray prompts CommanderReturn with destination Exile -> returns to Command zone.
     let mut g = setup(
         &[MAGMA_SPRAY],
         "any; 0H Magma Spray; 1B! Isamaru, Hound of Konda; 0B Mountain",
@@ -78,13 +81,12 @@ fn lethal_creatures_and_zero_loyalty_planeswalkers_are_exiled() {
             ..
         }
     ));
-    check(&g, "zone 1=E");
-    exec(&mut g, "recover; flag cmd; req; recover");
-    check(&g, "zone 1=C1");
-}
+    exec(
+        &mut g,
+        "chk zone 1=E; recover; flag cmd; req; recover; chk zone 1=C1",
+    );
 
-#[test]
-fn installed_move_replacement_stays_with_the_original_incarnation_after_blink() {
+    // Blink breaks link: replacement remembers old incarnation (current=None).
     let mut g = setup(
         &[MAGMA_SPRAY, FLICKER],
         "any; 0H Magma Spray; 0H Ghostly Flicker; 0B Colossal Dreadmaw; 0B Sol Ring; 0B Mountain; 0B Island*3",
@@ -94,38 +96,31 @@ fn installed_move_replacement_stays_with_the_original_incarnation_after_blink() 
     let VisibleEffect::MoveReplacement { target: live, .. } = replacement(&g) else {
         unreachable!()
     };
-    exec(&mut g, "cast 1; t 2,3; pay 5,6,7; settle");
-    check(&g, "zone 2=B");
-    assert_ne!(g.obj(2), old);
+    exec(&mut g, "cast 1; t 2,3; pay 5..=7; settle; chk zone 2=B");
     assert!(
-        matches!(replacement(&g), VisibleEffect::MoveReplacement { target, .. }
-        if target.announced == live.announced && target.current.is_none())
+        g.obj(2) != old
+            && matches!(replacement(&g), VisibleEffect::MoveReplacement { target, .. } if target.announced == live.announced && target.current.is_none())
     );
-}
 
-#[test]
-fn installed_move_replacement_redirects_sacrifice_cost_without_a_death_trigger() {
+    // Sacrifice cost redirected to exile: Mayhem Devil triggers, Blood Artist does not.
     let mut g = setup(
         &[MAGMA_SPRAY, LIFES_LEGACY, MAYHEM_DEVIL, BLOOD_ARTIST],
-        "any; 0H Magma Spray; 0H Life's Legacy; 0B Colossal Dreadmaw; 0B Mayhem Devil; \
-         0B Blood Artist; 0B Mountain; 0B Forest*2; libs Island*10",
+        "any; 0H Magma Spray; 0H Life's Legacy; 0B Colossal Dreadmaw; 0B Mayhem Devil; 0B Blood Artist; 0B Mountain; 0B Forest*2; libs Island*10",
     );
-    exec(&mut g, "play 0 t=2 pay=5; cast 1; pay 6,7");
-    g.expect_decision(0, Reason::SacrificeCost);
-    exec(&mut g, "recover; pickc 2; req");
-    assert!(matches!(g.req().reason, Reason::Targets { .. }));
-    check(&g, "zone 2=E");
-    exec(&mut g, "recover; t p1; settle");
-    let collected: Vec<_> = g
+    exec(
+        &mut g,
+        "play 0 t=2 pay=5; cast 1; pay 6..=7; req; chk reason=0:SacrificeCost; recover; pickc 2; req; chk reason=Targets; chk zone 2=E; recover; t p1; settle",
+    );
+    let trigs: Vec<_> = g
         .trace()
         .diagnostics()
-        .filter_map(|event| match event {
+        .filter_map(|e| match e {
             Event::TriggerCollected { source, .. } => *source,
             _ => None,
         })
         .collect();
-    assert_eq!(collected, [g.obj(3)]);
     assert!(
-        matches!(replacement(&g), VisibleEffect::MoveReplacement { target, .. } if target.current.is_none())
+        trigs == [g.obj(3)]
+            && matches!(replacement(&g), VisibleEffect::MoveReplacement { target, .. } if target.current.is_none())
     );
 }

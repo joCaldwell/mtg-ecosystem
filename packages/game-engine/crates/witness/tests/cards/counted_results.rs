@@ -1,260 +1,158 @@
-//! "That many" after a discard counts the cards that instruction actually
-//! discarded (CR 608.2c): the count is the immediately preceding
-//! instruction's result, never a later or guessed one. A bare
-//! mandatory sacrifice followed by "If you do" gates the rest on whether a
-//! permanent was sacrificed (CR 608.2c, 701.21a), and "the chosen cards"
-//! names the declared targets (CR 115.1, 608.2b). Witnessed from frozen R7-2
-//! source; every resolution replays in all trace modes at quanta 1 and
-//! u64::MAX.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::Tiers;
+//! CR 101.4, 115.1, 608.2b-c, 701.21a: counted results ("that many"), "if you do", APNAP discard/sacrifice groups.
+use mtg_contracts::{
+    FunctioningZone, StaticAbility,
+    kir::{Destination, ReplacementRule, Scope, StaticEffect, StaticRule, Tiers, ZoneExpr},
+};
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, setup};
-
-use mtg_witness::record as r7;
+use mtg_witness::{exec, record as r7, reject_forged, run_cases, setup};
 
 const TOLARIAN_WINDS: &str = r7!("686cce6e-18ec-45b0-8d2e-74fa353a905e");
 const HEARTWARMING_REDEMPTION: &str = r7!("011af4c1-e8ed-44bf-b7b5-dfdc18524cd0");
 const VICTIMIZE: &str = r7!("240e85d3-e495-4877-8609-4b4056c402f7");
 const DARK_DEAL: &str = r7!("c527eb80-ccac-40b8-8377-c31121613128");
-
 const VITO: &str = r7!("7336a541-3ae9-4ab2-acb8-f574c0a5b3a9");
 const AWAKEN: &str = r7!("06fa6719-aa4f-4857-8029-e42d01232645");
 const DOUBLING_SEASON: &str = r7!("01546b7d-a233-4176-8843-d732074dc5b6");
 const PLAGUECRAFTER: &str = r7!("2e3ee458-fa3f-4452-ab95-5a7fb5a0483b");
 
-const P0: PlayerId = PlayerId(0);
-const P1: PlayerId = PlayerId(1);
-const START: i64 = 20;
-
-fn board_with(definitions: impl IntoIterator<Item = Definition>) -> Board {
-    Board::from_catalog(mtg_witness::catalog_defs(definitions), "counted-results")
-        .seed([23; 32])
-        .life(PlayerId(0), START.into())
-        .life(PlayerId(1), START.into())
-}
-
-/// Resolve to an empty stack, answering each sacrifice with `sacrifice`;
-/// replay is proven at the empty stack and at a pending decision
-/// (`assert_recoverable_pending`; every decision under `MTG_RECOVERY=full`).
-fn resolve(g: &mut Game, sacrifice: &[ObjectId]) {
-    for _ in 0..32 {
-        let d = g.req();
-        let answer = match &d.reason {
-            Reason::Priority if g.state.rules.stack.is_empty() => {
-                assert_restorable(g);
-                assert_recoverable((&*g).into());
-                return;
-            }
-            Reason::Priority => default_answer(&d),
-            Reason::Sacrifice => d.pick_objects(sacrifice.to_vec()),
-            reason => panic!("unexpected decision {reason:?}"),
-        };
-        assert_recoverable_pending(g);
-        g.reply(&d, answer);
-    }
-    panic!("no empty-stack priority");
-}
-
-/// Tolarian Winds: "Discard all the cards in your hand, then draw that many
-/// cards." The draw counts the cards actually discarded: three cards give
-/// three draws, and an otherwise empty hand draws none.
-fn tolarian_winds_draws_as_many_cards_as_it_discarded() {
-    for (hand, expected) in [
+#[test]
+fn tolarian_winds_and_victimize_counted_and_conditional_results() {
+    run_cases(&[
         (
-            "; 0H Grizzly Bears*3",
+            "tolarian winds draws count discarded",
+            &[TOLARIAN_WINDS],
+            "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Tolarian Winds; 0B Island*2; 0H Grizzly Bears*3; libs Swamp*6",
+            "cast 0; pay 1,2; settle",
             "hand 0=3; zone 3=G0; zone 4=G0; zone 5=G0",
         ),
-        ("", "hand 0=0"),
-    ] {
-        let mut g = setup(
-            &[TOLARIAN_WINDS],
-            &format!(
-                "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Tolarian Winds; 0B Island*2{hand}; libs Swamp*6"
-            ),
-        );
-        exec(&mut g, "cast 0; pay 1,2");
-        resolve(&mut g, &[]);
-        check(&g, expected);
-    }
-}
-
-/// A sacrifice returns just the two announced creatures tapped (CR 701.21a).
-fn victimize_returns_its_targets_only_if_a_creature_was_sacrificed() {
-    for (fodder, expected) in [
         (
-            "; 0B Grizzly Bears",
-            "zone 4=B; tap 4=y; zone 5=B; tap 5=y; zone 7=G0",
+            "tolarian winds empty hand draws zero",
+            &[TOLARIAN_WINDS],
+            "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Tolarian Winds; 0B Island*2; libs Swamp*6",
+            "cast 0; pay 1,2; settle",
+            "hand 0=0",
         ),
-        ("", "zone 4=G0; zone 5=G0"),
-    ] {
-        let mut g = setup(
+        (
+            "victimize returns targets when creature sacrificed",
             &[VICTIMIZE],
-            &format!(
-                "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Victimize; 0B Swamp*3; 0G Grizzly Bears*3{fodder}; libs Swamp*3"
-            ),
-        );
-        exec(&mut g, "cast 0; pickc 4,5; pay 1,2,3");
-        let sacrifice = (!fodder.is_empty()).then(|| g.obj(7));
-        resolve(&mut g, sacrifice.as_slice());
-        check(&g, expected);
-        check(&g, "zone 6=G0");
-    }
+            "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Victimize; 0B Swamp*3; 0G Grizzly Bears*3; 0B Grizzly Bears; libs Swamp*3",
+            "cast 0; t 4,5; pay 1..=3; choice; pickc 7; settle",
+            "zone 4=B; tap 4=y; zone 5=B; tap 5=y; zone 6=G0; zone 7=G0",
+        ),
+        (
+            "victimize returns nothing without sacrifice fodder",
+            &[VICTIMIZE],
+            "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Victimize; 0B Swamp*3; 0G Grizzly Bears*3; libs Swamp*3",
+            "cast 0; t 4,5; pay 1..=3; settle",
+            "zone 4=G0; zone 5=G0; zone 6=G0",
+        ),
+    ]);
 }
 
-/// Heartwarming Redemption gains one life after drawing into an empty
-/// hand. Vito's targeted trigger carries that amount through recovery.
 #[test]
-fn vito_reads_the_life_gain_occurrence_at_resolution() {
+fn vito_awaken_dark_deal_and_plaguecrafter_group_results() {
+    // Vito reads Heartwarming Redemption's life-gain witness amount through recovery.
     let mut g = setup(
         &[VITO, HEARTWARMING_REDEMPTION],
         "seed=23; life 0=20; life 1=20; profile=counted-results; unstarted; 0B Vito, Thorn of the Dusk Rose; 0H Heartwarming Redemption; 0B Mountain*2; 0B Plains*2; libs Swamp*6",
     );
-    exec(&mut g, "cast 1; pay 2,3,4,5");
-    exec(&mut g, "pass 4");
-    let d = Driver::request(&mut g, 1);
-    assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    assert_recoverable((&g).into());
-    let answer = d.player_targets(vec![P1]);
-    g.reply(&d, answer);
-    let d = Driver::request(&mut g, 1);
-    assert_eq!(d.reason, Reason::Priority);
-    assert!(matches!(&g.top().unwrap().kind, StackKind::Triggered {
-        witness: TriggerEventWitness::LifeGained { amount, .. }, ..
-    } if *amount == 1.into()));
-    assert_recoverable((&g).into());
+    exec(
+        &mut g,
+        "cast 1; pay 2..=5; pass 4; req; chk reason=Targets; recover; t p1; req; chk reason=Priority; recover",
+    );
+    assert!(
+        matches!(&g.top().unwrap().kind, StackKind::Triggered { witness: TriggerEventWitness::LifeGained { amount, .. }, .. } if *amount == 1.into())
+    );
+    exec(&mut g, "settle; chk life 0=21; chk life 1=19");
 
-    resolve(&mut g, &[]);
-    check(&g, "life 0=21; life 1=19");
-}
-
-fn group_discard_board(board: Board, name: &str, lands: u32, hands: [u32; 4]) -> Board {
-    let mut board = board.hand(0, name);
-    board = board.battlefield_n(0, "Swamp", lands as usize);
-    for (seat, count) in (0..4).zip(hands) {
-        for _ in 0..count {
-            board = board.hand(seat, "Grizzly Bears");
-        }
-    }
-    board.libraries("Swamp", 8)
-}
-
-fn awaken_counts_each_members_discards_before_creating_their_tokens() {
+    // Awaken the Erstwhile + Doubling Season: discard batch before create-tokens batch.
     let mut g = setup(
         &[AWAKEN, DOUBLING_SEASON],
         "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Awaken the Erstwhile; 0B Swamp*5; 0H Grizzly Bears*2; 1H Grizzly Bears*3; 3H Grizzly Bears; 1B Doubling Season; libs Swamp*8",
     );
-    exec(&mut g, "cast 0; pay 1,2,3,4,5");
-    resolve(&mut g, &[]);
-
-    for (seat, count) in (0..4).zip([2, 6, 0, 1]) {
-        let player = PlayerId(seat);
-        assert_eq!(g.hand_cards(player.0).len(), 0);
-        let tokens = g.state.rules.objects.values().filter(|o| {
-            o.zone == Zone::Battlefield
-                && o.controller == player
-                && g.state.rules.cards[&o.id.card].owner == player
-                && g.state.rules.tokens.contains_key(&o.id.card)
-        });
-        assert_eq!(tokens.count(), count, "seat {seat}");
-    }
-    let action_batches = g
+    exec(
+        &mut g,
+        "cast 0; pay 1..=5; settle; chk hand 0=0; chk hand 1=0; chk hand 2=0; chk hand 3=0; chk tok 0=2; chk tok 1=6; chk tok 2=0; chk tok 3=1",
+    );
+    let batches: Vec<_> = g
         .trace()
         .batches()
-        .filter_map(|batch| {
-            let discards = batch
+        .filter_map(|b| {
+            let d = b
                 .occurrences
                 .iter()
-                .filter(|row| matches!(row.proposed, ProposedEvent::DiscardCard { .. }))
+                .filter(|r| matches!(r.proposed, ProposedEvent::DiscardCard { .. }))
                 .count();
-            let creates = batch
+            let c = b
                 .occurrences
                 .iter()
-                .filter(|row| matches!(row.proposed, ProposedEvent::CreateTokens { .. }))
+                .filter(|r| matches!(r.proposed, ProposedEvent::CreateTokens { .. }))
                 .count();
-            (discards + creates != 0).then_some((discards, creates))
+            (d + c != 0).then_some((d, c))
         })
-        .collect::<Vec<_>>();
-    assert_eq!(action_batches, [(6, 0), (0, 3)]);
-}
+        .collect();
+    assert_eq!(batches, [(6, 0), (0, 3)]);
 
-fn dark_deal_draws_for_each_member_in_apnap_order() {
+    // Dark Deal: checkpoint after discard batch, forged member receipt rejections, concede branch, APNAP draw order.
     let mut g = setup(
         &[DARK_DEAL],
         "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Dark Deal; 0B Swamp*3; 0H Grizzly Bears*3; 1H Grizzly Bears*2; 3H Grizzly Bears*4; libs Swamp*8",
     );
-    exec(&mut g, "cast 0; pay 1,2,3");
-    exec(&mut g, "pass 4");
-    let checkpoint = (0..64)
-        .find_map(|_| {
-            assert!(matches!(
-                g.advance(Budget::new(1)),
-                Advance::Suspended { .. }
-            ));
-            if !(0..4).all(|seat| g.hand_cards(seat).is_empty()) {
-                return None;
+    exec(&mut g, "cast 0; pay 1..=3; pass 4");
+    for _ in 0..64 {
+        assert!(matches!(
+            g.advance(Budget::new(1)),
+            Advance::Suspended { .. }
+        ));
+        if (0..4).all(|s| g.hand_cards(s).is_empty()) {
+            let snap: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+            if snap["state"]["frames"][1]["task"]["stage"]["results"][0][1]["amount"].is_string() {
+                break;
             }
-            let snapshot: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-            snapshot["state"]["frames"][1]["task"]["stage"]["results"][0][1]["amount"]
-                .is_string()
-                .then_some(snapshot)
-        })
-        .expect("no checkpoint after the discard batch");
-    assert_recoverable((&g).into());
-    for (remove_result, expected) in [
-        (false, "invalid member discard receipts"),
-        (true, "missing member discard result"),
-    ] {
-        let mut forged = checkpoint.clone();
-        let results = forged["state"]["frames"][1]["task"]["stage"]["results"]
-            .as_array_mut()
-            .unwrap();
-        if remove_result {
-            results.remove(0);
-        } else {
-            results[0][1]["amount"] = serde_json::to_value(Quantity::from(4)).unwrap();
         }
-        forged["state_sha256"] = digest(&forged["state"]).unwrap().into();
-        let error = Game::restore(g.prepared.as_ref().clone(), &forged.to_string())
-            .err()
-            .expect("forged member count restored");
-        assert!(error.contains(expected), "{error}");
     }
-
-    let mut departed = g.fork();
-    exec(&mut departed, "concede 1");
-    resolve(&mut departed, &[]);
-    check(&departed, "hand 1=0; hand 3=3");
-    resolve(&mut g, &[]);
-
-    check(&g, "hand 0=2; hand 1=1; hand 2=0; hand 3=3");
-    let draws = g
+    assert_recoverable((&g).into());
+    reject_forged(
+        &g,
+        |s| {
+            s["frames"][1]["task"]["stage"]["results"][0][1]["amount"] =
+                serde_json::to_value(Quantity::from(4)).unwrap()
+        },
+        "invalid member discard receipts",
+    );
+    reject_forged(
+        &g,
+        |s| {
+            s["frames"][1]["task"]["stage"]["results"]
+                .as_array_mut()
+                .unwrap()
+                .remove(0);
+        },
+        "missing member discard result",
+    );
+    let mut dep = g.fork();
+    exec(&mut dep, "concede 1; settle; chk hand 1=0; chk hand 3=3");
+    exec(
+        &mut g,
+        "settle; chk hand 0=2; chk hand 1=1; chk hand 2=0; chk hand 3=3",
+    );
+    let draws: Vec<_> = g
         .trace()
         .batches()
-        .filter_map(|batch| match batch.cause {
+        .filter_map(|b| match b.cause {
             BatchCause::InstructionDraw { player, .. }
-                if batch
-                    .occurrences
+                if b.occurrences
                     .iter()
-                    .any(|row| matches!(row.proposed, ProposedEvent::DrawAttempt { .. })) =>
+                    .any(|r| matches!(r.proposed, ProposedEvent::DrawAttempt { .. })) =>
             {
                 Some(player.0)
             }
             _ => None,
         })
-        .collect::<Vec<_>>();
+        .collect();
     assert_eq!(draws, [0, 0, 1, 3, 3, 3]);
-}
 
-/// Plaguecrafter (CR 701.21a, 101.4): the player who controls the
-/// planeswalker can sacrifice it, including under a destination redirect.
-/// A player who controls only an artifact must instead discard.
-fn plaguecrafter_reports_the_actual_sacrificing_players() {
-    use mtg_contracts::kir::{
-        Destination, ReplacementRule, Scope, StaticEffect, StaticRule, ZoneExpr,
-    };
-    use mtg_contracts::{FunctioningZone, StaticAbility};
-
+    // Plaguecrafter with exile-redirected Jace: P0 & P1 sacrifice, P2 & P3 discard.
     let mut jace = mtg_witness::lower_tiers(super::planeswalker::JACE, Tiers::EXECUTES);
     jace.source_labels = None;
     jace.static_abilities.push(StaticAbility {
@@ -272,50 +170,29 @@ fn plaguecrafter_reports_the_actual_sacrificing_players() {
         },
     });
     jace.capabilities = jace.requirements();
-    let prepared = group_discard_board(
-        board_with([
+    let mut b = Board::from_catalog(
+        mtg_witness::catalog_defs([
             mtg_witness::lower_tiers(PLAGUECRAFTER, Tiers::EXECUTES),
             jace,
         ]),
-        "Plaguecrafter",
-        3,
-        [1, 1, 1, 1],
+        "counted-results",
     )
-    .card("Jace Beleren", 2, 1, Zone::Battlefield)
-    .battlefield(2, "Sol Ring")
-    .prepare();
-    let mut g = Game::new(prepared);
-    exec(&mut g, "cast 0; pay 1,2,3; pass 8");
-    for (seat, card) in [(P0, 0), (P1, 40)] {
-        let object = g.obj(card);
-        let pick = Driver::request(&mut g, 1);
-        assert_eq!(pick.player, seat);
-        assert!(matches!(pick.reason, Reason::ForcedSacrifice { .. }));
-        assert_eq!(pick.objects_offered(), [object]);
-        check(&g, "zone 0=B");
-        Driver::pick_object(&mut g, object);
+    .seed([23; 32])
+    .life(PlayerId(0), 20.into())
+    .life(PlayerId(1), 20.into())
+    .hand(0, "Plaguecrafter")
+    .battlefield_n(0, "Swamp", 3);
+    for s in 0..4 {
+        b = b.hand(s, "Grizzly Bears");
     }
-    for (seat, card) in [(PlayerId(2), 6), (PlayerId(3), 7)] {
-        let pick = Driver::request(&mut g, 1);
-        assert_eq!((pick.player, pick.reason), (seat, Reason::ResolveDiscard));
-        check(&g, "zone 0=G0; zone 40=E; zone 41=B");
-        assert_recoverable_pending(&g);
-        let object = g.obj(card);
-        Driver::pick_object(&mut g, object);
-    }
-    resolve(&mut g, &[]);
-    check(&g, "hand 0=1; hand 1=1; hand 2=0; hand 3=0");
-}
-
-#[test]
-fn discard_result_drives_the_draw_or_token_count() {
-    tolarian_winds_draws_as_many_cards_as_it_discarded();
-    dark_deal_draws_for_each_member_in_apnap_order();
-    awaken_counts_each_members_discards_before_creating_their_tokens();
-}
-
-#[test]
-fn actual_sacrifices_gate_later_effects() {
-    victimize_returns_its_targets_only_if_a_creature_was_sacrificed();
-    plaguecrafter_reports_the_actual_sacrificing_players();
+    let mut g = Game::new(
+        b.libraries("Swamp", 8)
+            .card("Jace Beleren", 2, 1, Zone::Battlefield)
+            .battlefield(2, "Sol Ring")
+            .prepare(),
+    );
+    exec(
+        &mut g,
+        "cast 0; pay 1..=3; pass 8; req; chk offer_objs=0; chk zone 0=B; pickc 0; req; chk offer_objs=40; chk zone 0=B; pickc 40; req; chk reason=2:ResolveDiscard; chk zone 0=G0; chk zone 40=E; chk zone 41=B; pickc 6; req; chk reason=3:ResolveDiscard; pickc 7; settle; chk hand 0=1; chk hand 1=1; chk hand 2=0; chk hand 3=0",
+    );
 }

@@ -115,17 +115,6 @@ impl Game {
         assert_restorable(self);
         d
     }
-    /// Actions offered at the pending `Reason::Priority` decision.
-    #[track_caller]
-    pub fn priority_actions(&mut self) -> Vec<Action<Rules>> {
-        let d = self.req();
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        let pick = |c| match c {
-            Candidate::Action { action } => Some(action),
-            _ => None,
-        };
-        d.candidates.into_iter().filter_map(pick).collect()
-    }
     /// Answer the pending `Reason::OptionalEffect` decision with Accept or Decline.
     #[track_caller]
     pub fn answer_optional(&mut self, accept: bool) {
@@ -215,31 +204,12 @@ impl Game {
     pub fn resolve_with(&mut self, answer: impl FnMut(&Game, &Decision<Rules>) -> Answer) {
         self.resolve_quantum(u64::MAX, answer);
     }
-    /// Pass priority and empty attacks until the first decision of the next turn.
-    #[track_caller]
-    pub fn next_turn(&mut self) -> Decision<Rules> {
-        let turn = self.state.rules.turn.number;
-        for _ in 0..100 {
-            let d = self.req();
-            if self.state.rules.turn.number > turn {
-                return d;
-            }
-            let answer = match d.reason {
-                Reason::Priority => d.pass(),
-                Reason::Attackers => d.attack(vec![]),
-                ref reason => panic!("unexpected turn boundary {reason:?}"),
-            };
-            self.reply(&d, answer);
-        }
-        panic!("next_turn did not reach the next turn within 100 decisions")
-    }
 }
 
 /// Composable CR 601.2 / 602.2 cast and activation announcement, payment, and resolution driver.
 pub struct ActionDriver<'a> {
     game: &'a mut Game,
     start: Option<(u32, Option<u32>)>,
-    x: Option<i64>,
     targets: Vec<TargetEntity>,
     lands: Option<&'a [u32]>,
     quantum: u64,
@@ -250,16 +220,10 @@ impl<'a> ActionDriver<'a> {
         Self {
             game,
             start,
-            x: None,
             targets: Vec::new(),
             lands: None,
             quantum: u64::MAX,
         }
-    }
-    /// Announce `value` when prompted for `Reason::AnnounceX`.
-    pub fn x(mut self, value: i64) -> Self {
-        self.x = Some(value);
-        self
     }
     /// Submit `targets` when prompted for `Reason::Targets`.
     pub fn targets(mut self, targets: Vec<TargetEntity>) -> Self {
@@ -331,16 +295,9 @@ impl<'a> ActionDriver<'a> {
             let r = Driver::request(self.game, self.quantum);
             let response = match (&r.reason, &r.shape) {
                 (Reason::Priority, _) => {
-                    assert!(self.x.is_none(), "configured .x(...) was never requested");
                     assert!(self.targets.is_empty() || targeted, "targets not requested");
                     assert!(self.lands.is_none_or(|l| paid == l.len() + 1), "unpaid");
                     return;
-                }
-                (Reason::AnnounceX, _) if stage == 0 => {
-                    stage = 1;
-                    Answer::Number {
-                        value: self.x.take().expect("AnnounceX without .x(...)").into(),
-                    }
                 }
                 (Reason::Targets { .. }, _) if stage <= 1 => {
                     stage = 2;
@@ -348,7 +305,6 @@ impl<'a> ActionDriver<'a> {
                     r.entity_targets(self.targets.clone())
                 }
                 (Reason::Mana { .. }, Shape::Pay { cost, .. }) if stage <= 3 => {
-                    assert!(self.x.is_none(), "Mana before configured .x(...)");
                     assert!(self.targets.is_empty() || targeted, "Mana before targets");
                     stage = 3;
                     self.mana_step(&r, cost, &mut paid)

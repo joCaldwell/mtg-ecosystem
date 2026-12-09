@@ -1,453 +1,312 @@
-//! CR 601.2b/h, 602.2b, 605.3, 106.12a, 734.1: pay an announced
-//! counter count during a mana activation and read the settled cost.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! CR 106.12a, 118.3, 601.2b/h, 602.2b, 605.3, 734.1: chosen counter removal cost in mana abilities.
 use super::*;
 use mtg_contracts::kir::CounterKind;
 use serde_json::{Value, json};
 
-const FOUNTAIN: &str = mtg_witness::record!("0799df10-b489-4f79-bf98-7a0c500b46a1");
-const WHITE_KNIGHT: &str = mtg_witness::record!("ddb021df-ae4a-4ac1-8353-d0b375761714");
-const RASPUTIN: &str = mtg_witness::record!("c16fd2b9-9147-43bc-aa08-6d1bddf1d3e8");
+const FOUNTAIN: &str = record!("0799df10-b489-4f79-bf98-7a0c500b46a1");
+const WHITE_KNIGHT: &str = record!("ddb021df-ae4a-4ac1-8353-d0b375761714");
+const RASPUTIN: &str = record!("c16fd2b9-9147-43bc-aa08-6d1bddf1d3e8");
 
-fn dream() -> CounterKind {
-    CounterKind::Named {
-        name: "dream".into(),
-    }
+fn named(s: &str) -> CounterKind {
+    CounterKind::Named { name: s.into() }
 }
 
-fn rasputin_entry() -> Game {
-    let mut game = setup(
+fn fountain(count: i64, aura: bool, floating_w: bool) -> Game {
+    let mut g = setup(
+        &[FOUNTAIN, WHITE_KNIGHT, WILD_GROWTH],
+        &format!(
+            "any; profile=mana-production; 0H Fountain of Cho; 0H White Knight; 0H Wild Growth; 0B Forest{}; 0L Plains*12; 1L Island*12; 2L Swamp*12; 3L Mountain*12",
+            if floating_w { "; 0B Plains" } else { "" }
+        ),
+    );
+    exec(
+        &mut g,
+        "land 0; req; chk tap 0=y; chk ctr 0:storage=0; to_main 0",
+    );
+    for n in 1..=count {
+        exec(&mut g, &format!("use 0; chk ctr 0:storage={n}; to_main 0"));
+    }
+    if aura {
+        exec(&mut g, "play 2 t=0 pay=3");
+    }
+    check(&g, "mana 0=-; tap 0=n");
+    if floating_w {
+        exec(&mut g, "mana 4; req; chk reason=Priority; chk mana 0=W:1");
+    }
+    g
+}
+
+fn check_counter_prompt(
+    g: &mut Game,
+    counter: &str,
+    min: i64,
+    max: i64,
+    oracle: &str,
+    text: &str,
+) -> Decision<Rules> {
+    exec(g, "mana 0");
+    let d = Driver::request(g, 1);
+    assert_eq!(
+        (d.player, &d.reason),
+        (
+            PlayerId(0),
+            &Reason::CounterRemovalCost {
+                source: g.obj(0),
+                counter: named(counter)
+            }
+        )
+    );
+    assert_eq!(
+        d.shape,
+        Shape::Number {
+            min: min.into(),
+            max: Some(max.into())
+        }
+    );
+    let own = g.observe_seat(0);
+    let proj = own.decision.as_ref().unwrap();
+    let Reason::CounterRemovalCost { source, .. } = &proj.reason else {
+        panic!("projected")
+    };
+    let ctx = own
+        .decision_context
+        .as_ref()
+        .unwrap()
+        .source
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        (
+            ctx.object.as_ref(),
+            ctx.oracle_id.as_str(),
+            ctx.text.as_str()
+        ),
+        (Some(source), oracle, text)
+    );
+    assert!(
+        (1..4).all(|s| g.observe_seat(s).decision.is_none()
+            && g.observe_seat(s).decision_context.is_none())
+    );
+    d
+}
+
+#[test]
+fn rasputin_offers_and_pays_one_to_its_dream_counter_balance() {
+    let mut g = setup(
         &[RASPUTIN],
         "any; profile=mana-production; 0H Rasputin, the Oneiromancer; 0B Plains; 0B Island; 0B Mountain; 0L Plains*12; 1L Island*12; 2L Swamp*12; 3L Mountain*12",
     );
-    exec(&mut game, "play 0 pay=1,2,3 prio");
-    pass_round(&mut game);
-    assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
-    assert!(matches!(
-        &game.state.rules.stack[..],
-        [entry] if matches!(entry.kind, StackKind::Triggered { .. })
-    ));
-    game
-}
-
-/// CR 302.6: wait until seat zero's next turn before testing either tap cost.
-fn rasputin_ready() -> Game {
-    let mut game = rasputin_entry();
-    pass_round(&mut game);
-    assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
-    let turn = game.turn().number;
-    advance_round(&mut game, turn);
-    game
-}
-
-/// CR 118.3, 601.2b/h, 602.2b, 605.3b: announce a payable count and
-/// produce exactly the mana that the settled counter cost buys.
-#[test]
-fn rasputin_offers_and_pays_one_to_its_dream_counter_balance() {
-    let mut game = rasputin_ready();
-    let source = game.obj(0);
-    activate_mana(&mut game, Q, 0);
-    let decision = Driver::request(&mut game, 1);
-    assert_eq!(decision.player, P0);
-    assert_eq!(
-        decision.reason,
-        Reason::CounterRemovalCost {
-            source,
-            counter: dream()
-        }
+    exec(
+        &mut g,
+        "play 0 pay=1..=3 prio; pass 4; req; chk stack=1; settle_stack; to_main 0",
     );
-    let Shape::Number {
-        min,
-        max: Some(max),
-    } = &decision.shape
-    else {
-        panic!("expected a bounded counter removal decision: {decision:?}");
-    };
-    let (min, max) = (
-        i64::from(min.to_u32().unwrap()),
-        i64::from(max.to_u32().unwrap()),
+    let d = check_counter_prompt(
+        &mut g,
+        "dream",
+        1,
+        3,
+        "c16fd2b9-9147-43bc-aa08-6d1bddf1d3e8",
+        "{T}, Remove one or more dream counters from ~: Add that much {C}.",
     );
-    assert_eq!((min, max), (1, 3));
-
-    game = restore_snapshot(&game, &game.snapshot().unwrap());
-    assert_eq!(Driver::request(&mut game, 1), decision);
-    let own = game.observe_seat(P0.0);
-    let projected = own.decision.unwrap();
-    assert_eq!(projected.shape, decision.shape);
-    let context = own.decision_context.unwrap().source.unwrap();
-    let Reason::CounterRemovalCost {
-        source: visible_source,
-        ..
-    } = projected.reason
-    else {
-        panic!("expected the payer's projected counter removal decision");
-    };
-    assert_eq!(context.object, Some(visible_source));
-    assert_eq!(context.oracle_id, "c16fd2b9-9147-43bc-aa08-6d1bddf1d3e8");
-    assert_eq!(
-        context.text,
-        "{T}, Remove one or more dream counters from ~: Add that much {C}."
-    );
-    for player in [PlayerId(1), PlayerId(2), PlayerId(3)] {
-        let other = game.observe_seat(player.0);
-        assert!(other.decision.is_none());
-        assert!(other.decision_context.is_none());
-    }
-    assert_recoverable_pending(&game);
-
-    for value in [min - 1, max + 1] {
+    let g = restore_snapshot(&g, &g.snapshot().unwrap());
+    assert_eq!(Driver::request(&mut g.fork(), 1), d);
+    assert_recoverable_pending(&g);
+    for bad in [0, 4] {
         assert!(
-            game.respond(
-                P0,
-                decision.id,
-                Answer::Number {
-                    value: value.into()
-                }
-            )
-            .is_err()
+            g.fork()
+                .respond(PlayerId(0), d.id, Answer::Number { value: bad.into() })
+                .is_err()
         );
     }
-    for count in min..=max {
-        let mut paid = game.fork();
-        answer(&mut paid, &decision, count);
-        let offer = order(&mut paid);
-        pick_order(&mut paid, &offer, 0);
-        assert_eq!(Driver::request(&mut paid, Q).reason, Reason::Priority);
-        let rasputin = paid.current(source).unwrap();
-        assert!(rasputin.tapped);
-        assert_eq!(rasputin.counter_count(&dream()), (max - count).into());
-        assert_eq!(mana(&paid, Color::C), count.into());
-        assert_recoverable((&paid).into());
-
-        if count == max {
-            let turn = paid.turn().number;
-            advance_round(&mut paid, turn);
-            let rasputin = paid.current(source).unwrap();
-            assert!(!rasputin.tapped);
-            assert_eq!(rasputin.counter_count(&dream()), 0.into());
-            let priority = Driver::request(&mut paid, Q);
-            assert!(!priority.candidates.contains(&Candidate::Action {
-                action: Action::ActivateMana { object: source },
-            }));
+    for count in 1..=3 {
+        let mut paid = g.fork();
+        exec(
+            &mut paid,
+            &format!(
+                "num {count}; req; chk reason=OrderCosts; chk offer_count=2; pick 0; req; chk reason=Priority; chk tap 0=y; chk ctr 0:dream={}; chk mana 0=C:{count}; recover",
+                3 - count
+            ),
+        );
+        if count == 3 {
+            exec(
+                &mut paid,
+                "to_main 0; chk tap 0=n; chk ctr 0:dream=0; chk can_mana 0=n",
+            );
+            let prio = paid.req();
             assert!(
-                paid.respond(P0, priority.id, priority.activate_mana(source))
+                paid.respond(PlayerId(0), prio.id, prio.activate_mana(paid.obj(0)))
                     .is_err()
             );
         }
     }
 }
 
-fn storage() -> CounterKind {
-    CounterKind::Named {
-        name: "storage".into(),
-    }
-}
-
-fn fountain(count: i64, aura: bool, floating_white: bool) -> Game {
-    let extra = if floating_white { "; 0B Plains" } else { "" };
-    let mut game = setup(
-        &[FOUNTAIN, WHITE_KNIGHT, WILD_GROWTH],
-        &format!(
-            "any; profile=mana-production; 0H Fountain of Cho; 0H White Knight; 0H Wild Growth; 0B Forest{extra}; 0L Plains*12; 1L Island*12; 2L Swamp*12; 3L Mountain*12"
-        ),
-    );
-    exec(&mut game, "land 0; req");
-    check(&game, "tap 0=y; ctr 0:storage=0");
-    let turn = game.turn().number;
-    advance_round(&mut game, turn);
-    for n in 1..=count {
-        exec(&mut game, "use 0");
-        check(&game, &format!("ctr 0:storage={n}"));
-        let turn = game.turn().number;
-        advance_round(&mut game, turn);
-    }
-    if aura {
-        put_aura_on_land(&mut game, 2, 0, &[3]);
-    }
-    assert_eq!(mana(&game, Color::W), 0.into());
-    assert_eq!(mana(&game, Color::G), 0.into());
-    check(&game, "tap 0=n");
-    if floating_white {
-        activate_mana(&mut game, Q, 4);
-        assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
-        assert_eq!(mana(&game, Color::W), 1.into());
-    }
-    game
-}
-
-fn announce(game: &mut Game, max: i64) -> Decision<Rules> {
-    activate_mana(game, Q, 0);
-    let number = Driver::request(game, 1);
-    assert_eq!(number.player, P0);
-    assert_eq!(
-        number.reason,
-        Reason::CounterRemovalCost {
-            source: game.obj(0),
-            counter: storage(),
-        }
-    );
-    assert_eq!(
-        number.shape,
-        Shape::Number {
-            min: 0.into(),
-            max: Some(max.into())
-        }
-    );
-    let own = game.observe_seat(P0.0);
-    let context = own.decision_context.unwrap().source.unwrap();
-    let Reason::CounterRemovalCost { source, .. } = own.decision.unwrap().reason else {
-        panic!("projected reason must name the source");
-    };
-    assert_eq!(context.object, Some(source));
-    assert_eq!(context.oracle_id, "0799df10-b489-4f79-bf98-7a0c500b46a1");
-    assert_eq!(
-        context.text,
-        "{T}, Remove any number of storage counters from this land: Add {W} for each storage counter removed this way."
-    );
-    assert!(
-        mtg_core::mana_advice::payment_advice(&game.prepared.catalog, &game.observe_seat(P0.0))
-            .is_none()
-    );
-    for player in [PlayerId(1), PlayerId(2), PlayerId(3)] {
-        let other = game.observe_seat(player.0);
-        assert!(other.decision.is_none());
-        assert!(other.decision_context.is_none());
-    }
-    number
-}
-
-fn answer(game: &mut Game, number: &Decision<Rules>, count: i64) {
-    game.respond(
-        number.player,
-        number.id,
-        Answer::Number {
-            value: count.into(),
-        },
-    )
-    .unwrap();
-}
-
-fn order(game: &mut Game) -> Decision<Rules> {
-    let order = Driver::request(game, 1);
-    assert_eq!(order.reason, Reason::OrderCosts);
-    assert_eq!(order.candidates.len(), 2);
-    order
-}
-
-fn pick_order(game: &mut Game, offer: &Decision<Rules>, index: usize) {
-    game.respond(
-        offer.player,
-        offer.id,
-        offer.pick_one(&offer.candidates[index]).unwrap(),
-    )
-    .unwrap();
-}
-
-fn reject(game: &Game, mutate: impl FnOnce(&mut Value)) {
-    let mut saved: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    mutate(&mut saved["state"]);
-    let state: State = serde_json::from_value(saved["state"].clone()).unwrap();
-    saved["state_sha256"] = json!(mtg_contracts::digest(&state).unwrap());
-    assert!(
-        Game::restore(
-            game.prepared.as_ref().clone(),
-            &mtg_contracts::canonical(&saved).unwrap()
-        )
-        .is_err()
-    );
-}
-
 #[test]
-fn fountain_zero_and_positive_mana_at_priority() {
-    for (balance, count) in [(0, 0), (2, 1)] {
-        let mut game = fountain(balance, true, false);
-        let land = game.obj(0);
-        let start = game.trace().occurrences().count();
-        let turn = game.turn().number;
-        let number = announce(&mut game, balance);
-        assert_eq!(game.quote_mana_counter_removal(P0).unwrap(), None);
-        for (id, value) in [
-            (number.id + 1, 0),
-            (number.id, -1),
-            (number.id, balance + 1),
-        ] {
+fn fountain_zero_positive_policy_and_white_knight_reversal() {
+    use mtg_sim::policy::{Policy, PolicyMemory};
+    const F_ID: &str = "0799df10-b489-4f79-bf98-7a0c500b46a1";
+    const F_TXT: &str = "{T}, Remove any number of storage counters from this land: Add {W} for each storage counter removed this way.";
+
+    // Zero vs positive storage counter removal at priority + trace counter_changes.
+    for (bal, count) in [(0, 0), (2, 1)] {
+        let mut g = fountain(bal, true, false);
+        let start = g.trace().occurrences().count();
+        let turn = g.turn().number;
+        let d = check_counter_prompt(&mut g, "storage", 0, bal, F_ID, F_TXT);
+        assert!(
+            mtg_core::mana_advice::payment_advice(&g.prepared.catalog, &g.observe_seat(0))
+                .is_none()
+        );
+        assert_eq!(g.quote_mana_counter_removal(PlayerId(0)).unwrap(), None);
+        for (id, v) in [(d.id + 1, 0), (d.id, -1), (d.id, bal + 1)] {
             assert!(
-                game.respond(
-                    P0,
-                    id,
-                    Answer::Number {
-                        value: value.into()
-                    }
-                )
-                .is_err()
+                g.respond(PlayerId(0), id, Answer::Number { value: v.into() })
+                    .is_err()
             );
         }
-        answer(&mut game, &number, count);
-        if count > 0 {
-            let offer = order(&mut game);
-            pick_order(&mut game, &offer, 0);
-        }
-        assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
-        assert_eq!((game.turn().number, game.active_player()), (turn, Some(P0)));
-        assert!(game.current(land).unwrap().tapped);
-        assert_eq!(
-            game.current(land).unwrap().counter_count(&storage()),
-            (balance - count).into()
+        exec(
+            &mut g,
+            &format!(
+                "num {count}; {}req; chk reason=Priority; chk tap 0=y; chk ctr 0:storage={}",
+                if count > 0 {
+                    "req; chk reason=OrderCosts; pick 0; "
+                } else {
+                    ""
+                },
+                bal - count
+            ),
         );
-        assert_eq!(mana(&game, Color::W), count.into());
-        assert_eq!(mana(&game, Color::G), i64::from(count > 0).into());
-        let changes: Vec<_> = game
+        assert_eq!(
+            (g.turn().number, g.active_player()),
+            (turn, Some(PlayerId(0)))
+        );
+        check(
+            &g,
+            if count > 0 {
+                "mana 0=W:1,G:1"
+            } else {
+                "mana 0=-"
+            },
+        );
+        let changes: Vec<_> = g
             .trace()
             .occurrences()
             .skip(start)
-            .flat_map(|row| &row.counter_changes)
+            .flat_map(|r| &r.counter_changes)
             .collect();
         assert_eq!(changes.len(), usize::from(count > 0));
-        if let [change] = changes.as_slice() {
-            assert_eq!(change.counter, storage());
-            assert_eq!(change.previous, balance.into());
-            assert_eq!(change.current, (balance - count).into());
-            assert!(change.placed_by.is_empty());
-        }
-        if count > 0 {
-            assert_recoverable((&game).into());
+        if let [ch] = changes.as_slice() {
+            assert!(
+                ch.counter == named("storage")
+                    && ch.previous == bal.into()
+                    && ch.current == (bal - count).into()
+                    && ch.placed_by.is_empty()
+            );
+            assert_recoverable((&g).into());
         }
     }
-}
 
-#[test]
-fn fountain_policy_uses_the_enclosing_payable_deficit() {
-    use mtg_sim::policy::{Policy, PolicyMemory};
-
-    for (balance, white, paying, quote, expected) in [
+    // PolicyMemory uses enclosing payable deficit.
+    for (bal, w, paying, quote, want) in [
         (3, false, false, None, 0),
         (3, true, true, Some(1), 1),
         (1, false, true, Some(2), 1),
         (0, false, true, Some(2), 0),
     ] {
-        let mut game = fountain(balance, false, white);
+        let mut g = fountain(bal, false, w);
         if paying {
-            exec(&mut game, "cast 1");
-            assert!(matches!(
-                Driver::request(&mut game, Q).shape,
-                Shape::Pay { .. }
-            ));
+            exec(&mut g, "cast 1; req; chk reason=Pay");
         }
-        announce(&mut game, balance);
+        check_counter_prompt(&mut g, "storage", 0, bal, F_ID, F_TXT);
         assert_eq!(
-            game.quote_mana_counter_removal(P0).unwrap(),
+            g.quote_mana_counter_removal(PlayerId(0)).unwrap(),
             quote.map(Into::into)
         );
-        let answer = PolicyMemory::default()
-            .choose_with_game(
-                &game.prepared.catalog,
-                Policy::Develop,
-                &game.observe_seat(P0.0),
-                &game,
-            )
+        let ans = PolicyMemory::default()
+            .choose_with_game(&g.prepared.catalog, Policy::Develop, &g.observe_seat(0), &g)
             .unwrap();
-        assert!(matches!(answer, Answer::Number { value } if value == expected.into()));
+        assert!(matches!(ans, Answer::Number { value } if value == want.into()));
     }
-}
 
-#[test]
-fn fountain_white_knight_payment_restores_and_reverses() {
-    let mut game = fountain(2, true, false);
-    let land = game.obj(0);
-    let turn = game.turn().number;
-    let old_history = game.state.rules.history.clone();
-    exec(&mut game, "cast 1");
-    let payment = Driver::request(&mut game, Q);
-    assert!(matches!(payment.shape, Shape::Pay { .. }));
+    // White Knight payment: snapshot restore, 3 forged rejections, zero-count receipt, underpaid reversal vs exact pay.
+    let mut g = fountain(2, true, false);
+    let (turn, old_hist) = (g.turn().number, g.state.rules.history.clone());
+    exec(&mut g, "cast 1; req; chk reason=Pay");
     assert!(
-        mtg_core::mana_advice::payment_advice(&game.prepared.catalog, &game.observe_seat(P0.0))
-            .is_none()
+        mtg_core::mana_advice::payment_advice(&g.prepared.catalog, &g.observe_seat(0)).is_none()
     );
-    let number = announce(&mut game, 2);
-    assert_eq!(game.quote_mana_counter_removal(P0).unwrap(), Some(2.into()));
-    game = restore_snapshot(&game, &game.snapshot().unwrap());
-    assert_eq!(game.quote_mana_counter_removal(P0).unwrap(), Some(2.into()));
-    reject(&game, |state| {
-        state["frame"]["activation"]["stage"] = json!("payment")
-    });
-    let mut zero = game.fork();
-    answer(&mut zero, &number, 0);
-    assert!(matches!(
-        Driver::request(&mut zero, 1).shape,
-        Shape::Pay { .. }
-    ));
-    let zero_state: Value = serde_json::from_str(&zero.snapshot().unwrap()).unwrap();
-    let receipt = &zero_state["state"]["frame"]["cast"]["mana_activations"][0];
+    check_counter_prompt(&mut g, "storage", 0, 2, F_ID, F_TXT);
     assert_eq!(
-        receipt["counter_removal"],
-        json!({"count": "0", "event": null})
+        g.quote_mana_counter_removal(PlayerId(0)).unwrap(),
+        Some(2.into())
     );
-    assert_eq!(receipt["cost_events"].as_array().unwrap().len(), 1);
-    assert_eq!(receipt["credits"], json!([]));
-    exec(&mut zero, "pay -");
-    assert_eq!(Driver::request(&mut zero, Q).reason, Reason::Priority);
-    assert_eq!(zero.state.rules.history, old_history);
-    assert!(!zero.current(land).unwrap().tapped);
+    g = restore_snapshot(&g, &g.snapshot().unwrap());
     assert_eq!(
-        zero.current(land).unwrap().counter_count(&storage()),
-        2.into()
+        g.quote_mana_counter_removal(PlayerId(0)).unwrap(),
+        Some(2.into())
     );
-    let mut underpaid = game.fork();
-    for (idx, (branch, count)) in [(&mut underpaid, 1), (&mut game, 2)]
-        .into_iter()
-        .enumerate()
-    {
-        answer(branch, &number, count);
-        let offer = order(branch);
+    reject_forged(
+        &g,
+        |s| s["frame"]["activation"]["stage"] = json!("payment"),
+        "",
+    );
+
+    let mut zero = g.fork();
+    exec(&mut zero, "num 0; req; chk reason=Pay");
+    let snap: Value = serde_json::from_str(&zero.snapshot().unwrap()).unwrap();
+    let rec = &snap["state"]["frame"]["cast"]["mana_activations"][0];
+    assert!(
+        rec["counter_removal"] == json!({"count": "0", "event": null})
+            && rec["cost_events"].as_array().unwrap().len() == 1
+            && rec["credits"] == json!([])
+    );
+    exec(
+        &mut zero,
+        "pay -; req; chk reason=Priority; chk tap 0=n; chk ctr 0:storage=2",
+    );
+    assert_eq!(zero.state.rules.history, old_hist);
+
+    let mut underpaid = g.fork();
+    for (idx, (br, cnt)) in [(&mut underpaid, 1), (&mut g, 2)].into_iter().enumerate() {
+        exec(br, &format!("num {cnt}; req; chk reason=OrderCosts"));
         if idx == 0 {
-            reject(branch, |state| {
-                state["frame"]["activation"]["order"]["counter_count"] = json!("0");
-            });
+            reject_forged(
+                br,
+                |s| s["frame"]["activation"]["order"]["counter_count"] = json!("0"),
+                "",
+            );
         }
-        pick_order(branch, &offer, 0);
-        assert!(matches!(
-            Driver::request(branch, 1).shape,
-            Shape::Pay { .. }
-        ));
-        assert_eq!(mana(branch, Color::W), count.into());
-        assert_eq!(mana(branch, Color::G), 1.into());
+        exec(
+            br,
+            &format!("pick 0; req; chk reason=Pay; chk mana 0=W:{cnt},G:1"),
+        );
         if idx == 0 {
-            reject(branch, |state| {
-                state["frame"]["cast"]["mana_activations"][0]["counter_removal"]["count"] =
-                    json!("3");
-            });
+            reject_forged(
+                br,
+                |s| {
+                    s["frame"]["cast"]["mana_activations"][0]["counter_removal"]["count"] =
+                        json!("3")
+                },
+                "",
+            );
         }
-        exec(branch, "pay -");
-        assert_eq!(Driver::request(branch, Q).reason, Reason::Priority);
+        exec(br, "pay -; req; chk reason=Priority");
         assert_eq!(
-            (branch.turn().number, branch.active_player()),
-            (turn, Some(P0))
+            (br.turn().number, br.active_player()),
+            (turn, Some(PlayerId(0)))
         );
     }
-    check(&game, "stack=1");
-    pass_round(&mut game);
-    assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
-    assert_eq!(game.current(game.obj(1)).unwrap().zone, Zone::Battlefield);
-    assert_eq!(
-        game.current(land).unwrap().counter_count(&storage()),
-        0.into()
+    exec(
+        &mut g,
+        "chk stack=1; pass 4; req; chk zone 1=B; chk ctr 0:storage=0; chk mana 0=G:1",
     );
-    assert_eq!(mana(&game, Color::W), 0.into());
-    assert_eq!(mana(&game, Color::G), 1.into());
-
-    assert!(underpaid.state.rules.stack.is_empty());
-    assert_eq!(
-        underpaid.current(underpaid.obj(1)).unwrap().zone,
-        Zone::Hand { owner: P0 }
+    check(
+        &underpaid,
+        "stack=0; zone 1=H0; tap 0=n; ctr 0:storage=2; mana 0=-",
     );
-    assert!(!underpaid.current(land).unwrap().tapped);
-    assert_eq!(
-        underpaid.current(land).unwrap().counter_count(&storage()),
-        2.into()
+    assert!(
+        underpaid.state.rules.history == old_hist
+            && underpaid.state.rules.pending_triggers.is_empty()
     );
-    assert_eq!(mana(&underpaid, Color::W), 0.into());
-    assert_eq!(mana(&underpaid, Color::G), 0.into());
-    assert_eq!(underpaid.state.rules.history, old_history);
-    assert!(underpaid.state.rules.pending_triggers.is_empty());
     assert_recoverable((&underpaid).into());
 }

@@ -1,5 +1,4 @@
-//! Control Auras in layer 2, dependencies, and timestamp loops (CR 613.1b, 613.7m, 613.8, 704.5m).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! CR 613.1b, 613.7m, 613.8, 704.5m: control Auras, later grant override, dependencies, and same-timestamp loops.
 use super::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -8,58 +7,46 @@ const CONFISCATE: &str = record!("d599a38c-7719-443e-bb59-55bd43a8fee6");
 const MOON: &str = record!("339a7418-9a29-4eae-a3c2-ea590d175936");
 
 #[test]
-fn mind_control_lasts_until_departure_or_illegal_attachment() {
-    for (raw, response, mana, ending) in [
+fn control_auras_overrides_dependencies_and_same_timestamp_loops() {
+    for (rec, resp, mana, step, end) in [
         (
             DISENCHANT,
             "Disenchant",
             "0B Plains*2",
+            "play 2 t=0 pay=8..=9 check",
             "zone 0=G0; ctrl 1=1",
         ),
         (
             MOON,
             "Imprisoned in the Moon",
             "0B Island*3",
+            "play 2 t=1 pay=8..=10 check",
             "zone 0=G0; ctrl 1=1; kind 1=Land",
         ),
     ] {
         let mut g = setup(
-            &[MIND_CONTROL, raw],
+            &[MIND_CONTROL, rec],
             &format!(
-                "0H Mind Control; 1B Grizzly Bears; 0H {response}; 0B Island*5; {mana}; libs Forest*6"
+                "0H Mind Control; 1B Grizzly Bears; 0H {resp}; 0B Island*5; {mana}; libs Forest*6"
             ),
         );
-        exec(&mut g, "play 0 t=1 pay=3,4,5,6,7 check");
-        check(&g, "ctrl 1=0");
         exec(
             &mut g,
-            if raw == MOON {
-                "play 2 t=1 pay=8,9,10 check"
-            } else {
-                "play 2 t=0 pay=8,9 check"
-            },
+            &format!("play 0 t=1 pay=3..=7 check; chk ctrl 1=0; {step}"),
         );
-        check(&g, ending);
+        check(&g, end);
     }
-}
 
-#[test]
-fn a_later_resolved_grant_overrides_mind_control_until_cleanup() {
     let mut g = setup(
         &[MIND_CONTROL, ACT_OF_TREASON],
         "0H Mind Control; 2B Grizzly Bears; 1H Act of Treason; 1B Mountain*3; 0B Island*5; libs Forest*6",
     );
-    exec(&mut g, "play 0 t=1 pay=6,7,8,9,10 check");
-    check(&g, "ctrl 1=0");
-    exec(&mut g, "to_main 1; play 2 t=1 pay=3,4,5 check");
-    check(&g, "ctrl 1=1");
-    exec(&mut g, "next_turn; recover");
-    check(&g, "ctrl 1=0");
-}
+    exec(
+        &mut g,
+        "play 0 t=1 pay=6..=10 check; chk ctrl 1=0; to_main 1; play 2 t=1 pay=3..=5 check; chk ctrl 1=1; next_turn; recover; chk ctrl 1=0",
+    );
 
-#[test]
-fn control_aura_dependencies_and_same_timestamp_loops() {
-    for (board, links, expected) in [
+    for (board, links, want) in [
         (
             "0B Mind Control; 2B Grizzly Bears; 1B Confiscate",
             [(0, 1), (2, 0)],
@@ -80,16 +67,14 @@ fn control_aura_dependencies_and_same_timestamp_loops() {
             &[MIND_CONTROL, CONFISCATE],
             &format!("unstarted; {board}; libs Forest*6"),
         );
-        // These Auras start attached at the same timestamp, before the first rules step.
         for (aura, host) in links {
-            let host = g.obj(host);
+            let h = g.obj(host);
             let o = g.state.rules.objects.get_mut(&CardId(aura)).unwrap();
-            o.attached_to = Some(AttachmentHost::Object(host));
-            o.attachment_timestamp = Some(1);
+            (o.attached_to, o.attachment_timestamp) = (Some(AttachmentHost::Object(h)), Some(1));
         }
         g.reconcile_controllers().unwrap();
         g.req();
         g.validate_state().unwrap();
-        check(&g, expected);
+        check(&g, want);
     }
 }

@@ -1,5 +1,4 @@
-//! Printed alternative costs, locked conditions and taxes (CR 118.9, 119.4, 601.2b/h, 903.3d).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! CR 118.9, 119.4, 601.2b/h, 903.3d: printed alternative costs, locked conditions, and taxes.
 use super::*;
 use mtg_witness::{check, exec, setup};
 
@@ -16,42 +15,42 @@ const DAZE: &str = record!("70486bee-6ee7-41ea-b834-8caf4699302b");
 
 fn announce(g: &mut Game, offer: Option<i64>, take: bool, private: bool) {
     let key = mtg_contracts::PRINTED_ALTERNATIVE_COST;
-    let oracle_id = &g.definition(CardId(0)).unwrap().oracle_id;
-    let seat = g.observe_seat(0);
-    let card = seat
+    let oid = &g.definition(CardId(0)).unwrap().oracle_id;
+    let o = g.observe_seat(0);
+    let card = o
         .view
         .objects
         .iter()
-        .find(|row| row.oracle_id == *oracle_id && row.zone == (Zone::Hand { owner: PlayerId(0) }))
-        .unwrap();
-    let quote = g
-        .quote_alternative_cast_cost(PlayerId(0), &card.handle)
+        .find(|r| r.oracle_id == *oid && r.zone == Zone::Hand { owner: PlayerId(0) })
         .unwrap();
     assert_eq!(
-        quote,
+        g.quote_alternative_cast_cost(PlayerId(0), &card.handle)
+            .unwrap(),
         offer.map(|tax| (
             key.into(),
             ManaCost {
                 generic: tax.into(),
-                colored: vec![],
+                colored: vec![]
             }
         ))
     );
-
     exec(g, "cast 0");
     if offer.is_some() {
-        let d = g.expect_decision(0, Reason::AdditionalCosts);
-        assert!(
-            matches!(d.candidates.as_slice(), [Candidate::AdditionalCost { id, .. }] if id == key),
-            "{d:?}"
+        exec(
+            g,
+            &format!(
+                "chk reason=0:AdditionalCosts; chk offer_cost={key}; add_cost {}",
+                if take { key } else { "-" }
+            ),
         );
-        exec(g, if take { "add_cost 0" } else { "add_cost -" });
     } else {
         let d = g.req();
         if private {
-            assert_eq!(d.reason, Reason::AdditionalCosts);
-            assert!(d.candidates.is_empty(), "{d:?}");
-            assert!(g.observe_seat(1).decision.is_none());
+            assert!(
+                d.reason == Reason::AdditionalCosts
+                    && d.candidates.is_empty()
+                    && g.observe_seat(1).decision.is_none()
+            );
         } else {
             assert_ne!(d.reason, Reason::AdditionalCosts);
         }
@@ -59,11 +58,11 @@ fn announce(g: &mut Game, offer: Option<i64>, take: bool, private: bool) {
     }
 }
 
-fn locked_mana_value(g: &Game) {
-    let entry = g.state.rules.stack.last().unwrap();
-    assert_eq!(entry.source.unwrap().card, CardId(0));
+fn check_mv(g: &Game) {
+    let e = g.state.rules.stack.last().unwrap();
+    assert_eq!(e.source.unwrap().card, CardId(0));
     assert_eq!(
-        g.stack_mana_value(entry).unwrap(),
+        g.stack_mana_value(e).unwrap(),
         g.definition(CardId(0))
             .unwrap()
             .characteristics
@@ -71,31 +70,23 @@ fn locked_mana_value(g: &Game) {
     );
 }
 
-fn return_commander(g: &mut Game) {
-    if matches!(g.req().reason, Reason::CommanderReturn { .. }) {
-        exec(g, "flag cmd");
-    }
-}
-
 #[test]
-fn commander_alternative_follows_control_and_locks_at_announcement() {
+fn commander_and_printed_alternative_costs_with_conditions_and_taxes() {
     mtg_witness::lower_tiers(FIERCE, Tiers::EXECUTES);
-    let specs = [
-        ("own", "0B!", "", Some(0), ""),
-        ("tax", "0B!", "; 1B Thorn of Amethyst", Some(1), ""),
-        ("command zone", "0C!", "", None, ""),
-        ("lent", "0>1B!", "", None, ""),
-        ("ordinary", "0B", "", None, ""),
-        ("decline then bounce", "0B!", "", Some(0), "bounce"),
-        ("decline then sacrifice", "0B!", "", Some(0), "sacrifice"),
-        ("borrowed, owner concedes", "2>0B!", "", Some(0), "concede"),
-    ];
-    for (label, commander, extra, offer, after) in specs {
+    for (cmd, extra, offer, after) in [
+        ("0B!", "", Some(0), ""),
+        ("0B!", "; 1B Thorn of Amethyst", Some(1), ""),
+        ("0C!", "", None, ""),
+        ("0>1B!", "", None, ""),
+        ("0B", "", None, ""),
+        ("0B!", "", Some(0), "bounce"),
+        ("0B!", "", Some(0), "sacrifice"),
+        ("2>0B!", "", Some(0), "concede"),
+    ] {
         let mut g = setup(
             &[FIERCE, THORN, TOWER],
             &format!(
-                "any; seed=59; 0H Fierce Guardianship; 0H Lightning Bolt; 0B Mountain*2; \
-                      0B Island*4; 0H Unsummon; 0B Phyrexian Tower; {commander} Isamaru, Hound of Konda{extra}; libs Island*3"
+                "any; seed=59; 0H Fierce Guardianship; 0H Lightning Bolt; 0B Mountain*2; 0B Island*4; 0H Unsummon; 0B Phyrexian Tower; {cmd} Isamaru, Hound of Konda{extra}; libs Island*3"
             ),
         );
         let tax = offer == Some(1);
@@ -117,58 +108,42 @@ fn commander_alternative_follows_control_and_locks_at_announcement() {
             continue;
         }
         exec(&mut g, "t s0");
-        locked_mana_value(&g);
+        check_mv(&g);
         let isamaru = g.obj(10);
         match after {
             "concede" => {
                 exec(&mut g, "concede 2; req; restore");
-                assert!(g.current(isamaru).is_err(), "{label}");
+                assert!(g.current(isamaru).is_err());
                 exec(&mut g, "finish_undo");
             }
-            "bounce" => exec(&mut g, "pay 4,5,6"),
+            "bounce" => exec(&mut g, "pay 4..=6"),
             "sacrifice" => {
-                exec(&mut g, "mana 9");
-                let d = g.req();
-                answer_candidate(
+                exec(
                     &mut g,
-                    &d,
-                    Candidate::ManaAbility {
-                        ability: mtg_core::ManaAbilityIdentity::Printed { index: 1 },
-                    },
+                    "mana 9; pick 1; req; chk reason=0:SacrificeCost; chk has_offer=10; pickc 10",
                 );
-                let d = g.expect_decision(0, Reason::SacrificeCost);
-                assert!(d.objects_offered().contains(&isamaru));
-                exec(&mut g, "pickc 10");
-                return_commander(&mut g);
+                if matches!(g.req().reason, Reason::CommanderReturn { .. }) {
+                    exec(&mut g, "flag cmd");
+                }
                 exec(&mut g, "restore; pay 4");
             }
             _ => exec(&mut g, if tax { "pay 4" } else { "finish_undo" }),
         }
-        return_commander(&mut g);
+        if matches!(g.req().reason, Reason::CommanderReturn { .. }) {
+            exec(&mut g, "flag cmd");
+        }
         exec(&mut g, "restore");
         assert_recoverable_pending(&g);
         if after == "bounce" {
-            exec(&mut g, "play 8 t=10 pay=7 prio");
-            while g.current(isamaru).is_ok() {
-                let d = g.req();
-                if matches!(d.reason, Reason::CommanderReturn { .. }) {
-                    exec(&mut g, "flag cmd");
-                } else {
-                    assert_eq!(d.reason, Reason::Priority, "{label}");
-                    Driver::pass(&mut g);
-                }
-            }
-            exec(&mut g, "restore");
+            exec(
+                &mut g,
+                "play 8 t=10 pay=7 prio; to_choice; flag cmd; restore",
+            );
         }
-        exec(&mut g, "settle");
-        check(&g, "life 1=40");
+        exec(&mut g, "settle; chk life 1=40");
     }
-}
 
-#[test]
-fn printed_alternatives_apply_land_life_and_object_requirements() {
-    // Spell, board, lead-in, target, tax, payment, outcome.
-    for (raw, board, lead, target, offer, pay, ending) in [
+    for (raw, board, lead, tgt, offer, pay, ending) in [
         (
             MOGG,
             "0H Mogg Salvage; 1B Sol Ring; 0B Mountain; 1B Island",
@@ -312,29 +287,32 @@ fn printed_alternatives_apply_land_life_and_object_requirements() {
             &format!("any; seed=59; {board}; libs Island*3"),
         );
         exec(&mut g, lead);
-        let private = matches!(raw, ABOLISH | FORCE) && offer.is_none();
-        announce(&mut g, offer, true, private);
+        announce(
+            &mut g,
+            offer,
+            true,
+            matches!(raw, ABOLISH | FORCE) && offer.is_none(),
+        );
         if offer.is_none() {
             continue;
         }
-        exec(&mut g, target);
-        locked_mana_value(&g);
+        exec(&mut g, tgt);
+        check_mv(&g);
         if offer == Some(1) {
-            exec(&mut g, "mana 4");
-            assert!(matches!(g.req().reason, Reason::ManaColor { .. }));
-            exec(&mut g, "pick 0; finish_undo; restore");
+            exec(
+                &mut g,
+                "mana 4; req; chk reason=ManaColor; pick 0; finish_undo; restore",
+            );
         } else {
-            let (payment, resolution) = pay
+            let (p, res) = pay
                 .split_once("; choice")
                 .or_else(|| pay.split_once("; settle"))
-                .map_or((pay, ""), |(payment, _)| {
-                    (payment, &pay[payment.len() + 2..])
-                });
-            exec(&mut g, payment);
+                .map_or((pay, ""), |(p, _)| (p, &pay[p.len() + 2..]));
+            exec(&mut g, p);
             g.req();
             assert_restorable(&g);
             assert_recoverable_pending(&g);
-            exec(&mut g, resolution);
+            exec(&mut g, res);
         }
         check(&g, ending);
     }

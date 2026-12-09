@@ -1,180 +1,144 @@
-//! Complete source-lowered Locke Cole: ordinary draw then mandatory private
-//! controller discard, with one frozen invocation controller throughout.
+//! Source-lowered Locke Cole: draw before private controller discard and hidden commander draw replacement.
 use super::*;
 use mtg_witness::{check, exec, record, setup};
+
 const ISAMARU: &str = "cfb756dd-6fe1-430a-8f04-8b10cac62a86";
 const LOCKE: &str = record!("bdcb7aed-3595-4c7e-b9da-543e92de919a");
 
 fn game(commander: bool) -> Game {
-    let commander = if commander {
-        "; 0L! Isamaru, Hound of Konda"
-    } else {
-        ""
-    };
-    let game = setup(
+    let g = setup(
         &[LOCKE],
         &format!(
-            "any; profile=damage-controller-discard-domain-witness; unstarted; 2>0B Locke Cole; 0H Swamp; 1H Forest{commander}; libs Swamp*3"
+            "any; profile=damage-controller-discard-domain-witness; unstarted; 2>0B Locke Cole; 0H Swamp; 1H Forest{}; libs Swamp*3",
+            if commander {
+                "; 0L! Isamaru, Hound of Konda"
+            } else {
+                ""
+            }
         ),
     );
+    let def = g.definition(CardId(0)).unwrap();
     assert!(
-        game.definition(CardId(0))
-            .unwrap()
-            .capabilities
+        def.capabilities
             .contains(&Capability::DamageControllerDiscardV1)
     );
-    if let Some(existing) = FixtureCatalog::Witness
+    if let Some(ex) = FixtureCatalog::Witness
         .get()
-        .definition_by_oracle_id(&game.definition(CardId(0)).unwrap().oracle_id)
+        .definition_by_oracle_id(&def.oracle_id)
     {
-        assert_eq!(existing, game.definition(CardId(0)).unwrap());
+        assert_eq!(ex, def);
     }
-    game
+    g
 }
+
 pub(super) fn settle(g: &mut Game) -> Decision<Rules> {
     for _ in 0..500 {
         match g.advance(Budget::new(1)) {
             Advance::AwaitingDecision(r) => return r,
             Advance::Suspended { .. } => (),
-            other => panic!("step witness at {:?}: {other:?}", g.state.rules.frame),
+            o => panic!("step witness at {:?}: {o:?}", g.state.rules.frame),
         }
     }
     panic!("step witness budget")
 }
+
 pub(super) fn answer(g: &mut Game, response: Answer) {
     let r = settle(g);
     g.reply(&r, response);
 }
-fn placed(g: &mut Game) {
-    exec(g, "atk 0->1");
-    g.pass_until(|game, d| !game.state.rules.stack.is_empty() && d.reason == Reason::Priority);
-}
 
-fn begin_resolution(g: &mut Game) -> Decision<Rules> {
+fn to_resolution(g: &mut Game) -> Decision<Rules> {
+    exec(g, "atk 0->1");
+    g.pass_until(|g, d| !g.state.rules.stack.is_empty() && d.reason == Reason::Priority);
     exec(g, &format!("pass {}", g.live_players().len()));
     settle(g)
 }
 
-fn discard(g: &mut Game) -> Decision<Rules> {
-    placed(g);
-    let r = begin_resolution(g);
-    assert!(matches!(
-        r,
-        Decision {player:PlayerId(0),reason:Reason::ResolveDiscard,..} if r.required_count()==1
-    ));
-    r
-}
-fn finish(g: &mut Game) {
-    let _ = settle(g);
-    assert!(g.state.rules.stack.is_empty());
-}
-fn finish_discard_instruction(g: &mut Game) {
-    for _ in 0..8 {
-        let _ = g.advance(Budget::new(1));
-        if matches!(g.state.rules.frame, Frame::Resolve { ref frame } if frame.cursor == 2) {
-            return;
-        }
-    }
-    panic!("discard did not reach its instruction boundary");
-}
-
 #[test]
-fn damage_controller_discard_draws_before_private_controller_choice() {
+fn damage_controller_discard_draws_before_private_choice_and_commander_replacement() {
     let mut g = game(false);
-    let r = discard(&mut g);
-    assert_eq!(g.state.rules.libraries[&PlayerId(0)].len(), 2);
-    // Complete source includes lifelink: its actual two combat damage
-    // gains two life before the triggered draw/discard program resolves.
-    check(&g, "life 0=42; life 1=38");
-    assert_eq!(g.hand_cards(0).len(), 2);
-    assert_eq!(g.hand_cards(1).len(), 1);
+    let r = to_resolution(&mut g);
     assert!(
-        matches!(g.state.rules.frames.first(),Some(Frame::Resolve {frame}) if frame.cursor==1 && matches!(frame.outcomes.as_slice(),[InstructionOutcome::Drawn {player:PlayerId(0),failed:false,movement:Some(_)}]))
+        matches!(r, Decision { player: PlayerId(0), reason: Reason::ResolveDiscard, .. } if r.required_count() == 1)
+    );
+    check(&g, "life 0=42; life 1=38; hand 0=2; hand 1=1; lib 0=2");
+    assert!(
+        matches!(g.state.rules.frames.first(), Some(Frame::Resolve { frame }) if frame.cursor == 1 && matches!(frame.outcomes.as_slice(), [InstructionOutcome::Drawn { player: PlayerId(0), failed: false, movement: Some(_) }]))
     );
 
     let own = g.observe_seat(0).decision.unwrap();
-    let found @ Decision {
-        reason: Reason::ResolveDiscard,
-        ..
-    } = &own
-    else {
-        panic!("controller discard");
-    };
-    let candidates = found.objects_offered();
-    assert_eq!(candidates.len(), 2);
-    assert!(g.observe_seat(1).decision.is_none());
-    let chosen = candidates
+    assert!(matches!(own.reason, Reason::ResolveDiscard) && g.observe_seat(1).decision.is_none());
+    let cands = own.objects_offered();
+    assert!(
+        cands.len() == 2
+            && cands.iter().all(|h| g
+                .current(g.resolve_handle(PlayerId(0), h).unwrap())
+                .unwrap()
+                .zone
+                == Zone::Hand { owner: PlayerId(0) })
+    );
+    let chosen = cands
         .iter()
         .find(|h| g.resolve_handle(PlayerId(0), h).unwrap().card == CardId(1))
         .unwrap()
         .clone();
-    for h in candidates {
-        let object = g.resolve_handle(PlayerId(0), &h).unwrap();
-        assert_eq!(
-            g.current(object).unwrap().zone,
-            Zone::Hand { owner: PlayerId(0) }
-        );
-    }
-    let object = g.object_id(CardId(1)).unwrap();
-    let foreign = g.object_id(CardId(2)).unwrap();
-    let state = g.state.clone();
-    let trace = g.trace.clone();
-    for (player, decision, card) in [
-        (PlayerId(1), r.id, object),
-        (PlayerId(0), r.id.wrapping_add(1), object),
+    let (obj, foreign) = (
+        g.object_id(CardId(1)).unwrap(),
+        g.object_id(CardId(2)).unwrap(),
+    );
+    let (state, trace) = (g.state.clone(), g.trace.clone());
+    for (p, id, card) in [
+        (PlayerId(1), r.id, obj),
+        (PlayerId(0), r.id.wrapping_add(1), obj),
         (PlayerId(0), r.id, foreign),
     ] {
         assert!(
-            g.respond(
-                player,
-                decision,
-                g.next_test_decision().pick_objects(vec![card])
-            )
-            .is_err()
+            g.respond(p, id, g.next_test_decision().pick_objects(vec![card]))
+                .is_err()
         );
     }
-    let foreign_handle = g.handle_for(PlayerId(1), foreign).unwrap();
+    let foreign_h = g.handle_for(PlayerId(1), foreign).unwrap();
     assert!(matches!(
         g.check_player_response(
             PlayerId(0),
             own.id.clone(),
-            g.next_test_viewer_decision()
-                .pick_objects(vec![foreign_handle]),
+            g.next_test_viewer_decision().pick_objects(vec![foreign_h]),
             Budget::unlimited()
         ),
         QueryResult::Rejected(_)
     ));
-    assert_eq!(g.state, state);
-    assert_eq!(g.trace, trace);
+    assert!(g.state == state && g.trace == trace);
     let QueryResult::Complete(QueryValue::Validated(receipt)) = g.check_player_response(
         PlayerId(0),
         own.id.clone(),
         g.next_test_viewer_decision().pick_objects(vec![chosen]),
         Budget::unlimited(),
     ) else {
-        panic!("valid controller discard");
+        panic!("valid discard")
     };
     g.submit(receipt).unwrap();
-
-    finish_discard_instruction(&mut g);
-    assert_eq!(
-        g.state.rules.objects[&CardId(1)].zone,
-        Zone::Graveyard { owner: PlayerId(0) }
-    );
-
-    finish(&mut g);
-    assert_eq!(g.hand_cards(0).len(), 1);
-    assert_eq!(g.hand_cards(1).len(), 1);
+    for _ in 0..8 {
+        let _ = g.advance(Budget::new(1));
+        if matches!(g.state.rules.frame, Frame::Resolve { ref frame } if frame.cursor == 2) {
+            break;
+        }
+    }
+    assert!(matches!(g.state.rules.frame, Frame::Resolve { ref frame } if frame.cursor == 2));
+    check(&g, "zone 1=G0");
+    let _ = settle(&mut g);
+    check(&g, "stack=0; hand 0=1; hand 1=1");
     assert!(g.is_live(PlayerId(0)));
-}
-#[test]
-fn damage_controller_discard_hidden_commander_draw_replacement_resumes_at_discard() {
-    for to_command in [false, true] {
+
+    // Hidden commander draw replacement resumes cleanly at ResolveDiscard for both CommandZone and Destination.
+    for to_cmd in [false, true] {
         let mut g = game(true);
-        placed(&mut g);
-        let return_revision = g.next_test_decision().id;
+        exec(&mut g, "atk 0->1");
+        g.pass_until(|g, d| !g.state.rules.stack.is_empty() && d.reason == Reason::Priority);
+        let rev = g.next_test_decision().id;
+        let n = g.live_players().len();
+        exec(&mut g, &format!("pass {n}"));
         assert!(matches!(
-            begin_resolution(&mut g),
+            settle(&mut g),
             Decision {
                 player: PlayerId(0),
                 reason: Reason::CommanderReturn {
@@ -191,27 +155,22 @@ fn damage_controller_discard_hidden_commander_draw_replacement_resumes_at_discar
                 ..
             })
         ));
-        for viewer in 0..4 {
-            assert!(
-                !g.observe_seat(viewer)
-                    .view
-                    .objects
-                    .iter()
-                    .any(|o| o.oracle_id == ISAMARU)
-            );
-        }
+        assert!((0..4).all(|v| {
+            g.observe_seat(v)
+                .view
+                .objects
+                .iter()
+                .all(|o| o.oracle_id != ISAMARU)
+        }));
         let next = g.state.rules.libraries[&PlayerId(0)][1];
-
-        {
-            let selected_answer = g.next_test_decision().select(Candidate::Flag {
-                flag: if to_command {
-                    Flag::CommandZone
-                } else {
-                    Flag::Destination
-                },
-            });
-            answer(&mut g, selected_answer)
-        };
+        let ans = g.next_test_decision().select(Candidate::Flag {
+            flag: if to_cmd {
+                Flag::CommandZone
+            } else {
+                Flag::Destination
+            },
+        });
+        answer(&mut g, ans);
         assert!(matches!(
             settle(&mut g),
             Decision {
@@ -221,35 +180,34 @@ fn damage_controller_discard_hidden_commander_draw_replacement_resumes_at_discar
             }
         ));
         assert!(
-            matches!(g.state.rules.frames.first(),Some(Frame::Resolve {frame}) if frame.cursor==1)
+            matches!(g.state.rules.frames.first(), Some(Frame::Resolve { frame }) if frame.cursor == 1)
         );
-        assert_eq!(g.state.rules.libraries[&PlayerId(0)].first(), Some(&next));
-        assert_eq!(g.state.rules.libraries[&PlayerId(0)].len(), 3);
-        assert_eq!(g.hand_cards(0).len(), if to_command { 1 } else { 2 });
-
-        let object = g.object_id(CardId(1)).unwrap();
-        {
-            let selected_answer = g.next_test_decision().pick_objects(vec![object]);
-            answer(&mut g, selected_answer)
-        };
-        finish(&mut g);
-        assert_eq!(
-            g.state.rules.objects[&CardId(3)].zone,
-            if to_command {
-                Zone::Command { owner: PlayerId(0) }
-            } else {
-                Zone::Hand { owner: PlayerId(0) }
-            }
+        assert!(
+            g.state.rules.libraries[&PlayerId(0)].first() == Some(&next)
+                && g.state.rules.libraries[&PlayerId(0)].len() == 3
+                && g.hand_cards(0).len() == if to_cmd { 1 } else { 2 }
         );
-        assert_eq!(g.state.rules.libraries[&PlayerId(0)].first(), Some(&next));
-        assert_eq!(g.hand_cards(0).len(), usize::from(!to_command));
-        assert_eq!(
-            g.replay_journal()
-                .decisions
-                .iter()
-                .filter(|i| i.decision_id == return_revision)
-                .count(),
-            1
+        let ans = g
+            .next_test_decision()
+            .pick_objects(vec![g.object_id(CardId(1)).unwrap()]);
+        answer(&mut g, ans);
+        let _ = settle(&mut g);
+        check(
+            &g,
+            &format!(
+                "stack=0; zone 3={}; hand 0={}",
+                if to_cmd { "C0" } else { "H0" },
+                usize::from(!to_cmd)
+            ),
+        );
+        assert!(
+            g.state.rules.libraries[&PlayerId(0)].first() == Some(&next)
+                && g.replay_journal()
+                    .decisions
+                    .iter()
+                    .filter(|i| i.decision_id == rev)
+                    .count()
+                    == 1
         );
     }
 }
