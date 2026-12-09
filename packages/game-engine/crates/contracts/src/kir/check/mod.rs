@@ -2601,6 +2601,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                                 );
                             }
                         }
+                        // CR 707.9b: no resolving copy lowers a changed
+                        // characteristic yet.
+                        CopyException::Types { .. } | CopyException::Keywords { .. } => {
+                            return unaudited("copy exception: characteristics of a resolved copy");
+                        }
                     }
                 }
                 Ok(())

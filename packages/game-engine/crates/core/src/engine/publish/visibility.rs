@@ -271,6 +271,7 @@ struct ObjectCore {
     activation_ban: Option<mtg_contracts::kir::ActivationBan>,
     token: Option<VisibleToken>,
     copied_oracle_id: Option<String>,
+    copy_exceptions: Vec<mtg_contracts::kir::CopyException>,
     gained: Vec<mtg_view::VisibleGainedAbility>,
     mana_ability_used: Option<bool>,
     characteristics: Characteristics,
@@ -1441,6 +1442,7 @@ fn project_visible_object<H: Clone + Ord, E>(
             keywords: vec![],
             granted_abilities: vec![],
             gained_abilities: vec![],
+            copy_exceptions: vec![],
             restrictions: vec![],
             activation_ban: None,
             attachments: vec![],
@@ -1493,6 +1495,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         activation_ban,
         token,
         copied_oracle_id,
+        copy_exceptions,
         gained,
         mana_ability_used,
         characteristics,
@@ -1552,6 +1555,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         // `oracle_id` and `faces`.
         copied_oracle_id: copied_oracle_id.filter(|_| identified),
         gained_abilities: gained.into_iter().filter(|_| identified).collect(),
+        copy_exceptions: copy_exceptions.into_iter().filter(|_| identified).collect(),
         mana_ability_used,
         plus_one_counters: object.plus_one_counters.clone(),
         loyalty_counters: object.loyalty_counters.clone(),
@@ -1651,7 +1655,19 @@ fn object_core(
             .get(&object.id.card)
             .and_then(|copy| copy.spec.copied_oracle_id().map(str::to_owned))
     };
+    let copy_exceptions = match txn.effective_copy(object) {
+        Some(CopiedValues::Card { changes, .. }) => changes.clone(),
+        Some(CopiedValues::FaceDown) => vec![],
+        None => txn
+            .state
+            .rules
+            .tokens
+            .get(&object.id.card)
+            .map(|token| token.spec.copy_exceptions().to_vec())
+            .unwrap_or_default(),
+    };
     Ok(ObjectCore {
+        copy_exceptions,
         names: txn
             .object_names(object)?
             .into_iter()

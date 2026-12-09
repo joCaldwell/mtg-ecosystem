@@ -57,6 +57,30 @@ impl EntryChoiceSpec {
     }
 }
 
+/// CR 707.9e, 707.9f, 122.6: counters an entry copy enters with when the
+/// copy, read without them, has card type `if_type`. They join the
+/// entrant's one placement of each kind.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EntryCopyCounter {
+    pub entry: EntryCounter,
+    pub if_type: CardKind,
+}
+
+impl EntryCopyCounter {
+    /// A fixed positive count of an admitted kind; an additional loyalty
+    /// counter joins a planeswalker's printed loyalty (CR 306.5b).
+    pub fn valid(&self) -> bool {
+        self.entry
+            .amount
+            .as_fixed()
+            .is_some_and(|value| *value >= Quantity::from(1))
+            && (self.entry.counter.admitted()
+                || (self.entry.counter == CounterKind::Loyalty
+                    && self.if_type == CardKind::Planeswalker))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum StaticEffect {
@@ -66,9 +90,21 @@ pub enum StaticEffect {
     /// CR 707.5, 614.1c: as this permanent enters, its controller has it
     /// enter as a copy of a permanent matching `choices` on the battlefield
     /// as it was before the entry; with `optional`, they may decline.
+    /// `exceptions` modify the copied values (CR 707.9b). When a copy is
+    /// chosen it enters `tapped` and with `counters` (CR 707.9e), and with a
+    /// `duration` the copy ends then (CR 611.2a, 514.2); none of these is
+    /// copiable.
     EnterAsCopy {
         choices: Pred,
         optional: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        exceptions: Vec<CopyException>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<EntryCopyCounter>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        tapped: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration: Option<crate::Duration>,
     },
     /// CR 614.1d, 614.12: the entrant matching this scope enters tapped.
     /// A self-entry condition reads the common prior battlefield.
@@ -2070,8 +2106,15 @@ impl crate::StaticAbility {
             }
             StaticEffect::ChooseOnEntry { .. } if on_battlefield => Ok(()),
             StaticEffect::ChooseOnEntry { .. } => invalid("entry-choice"),
-            StaticEffect::EnterAsCopy { choices, .. }
-                if on_battlefield && declaration_pred_valid(choices) =>
+            StaticEffect::EnterAsCopy {
+                choices,
+                exceptions,
+                counters,
+                ..
+            } if on_battlefield
+                && declaration_pred_valid(choices)
+                && exceptions.iter().all(CopyException::valid_change)
+                && counters.iter().all(EntryCopyCounter::valid) =>
             {
                 Ok(())
             }

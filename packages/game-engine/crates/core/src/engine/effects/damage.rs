@@ -835,6 +835,35 @@ fn apply_effect_event(
             txn.rules_mut()
                 .effects
                 .retain(|e| e.survives_cleanup(owner, turn));
+            // CR 514.2, 611.2a: a copy its own entry rule made "until end
+            // of turn" ends now. The rule is read from the permanent's own
+            // values, never the copied ones, which carry no duration (CR
+            // 707.2), so whatever copies such a permanent keeps its copy.
+            let mut ended = vec![];
+            for object in txn.state.rules.objects.values() {
+                if object.copy.is_some()
+                    && txn
+                        .physical_definition(object.id.card)?
+                        .face(object.id.face)
+                        .and_then(battlefield_entry::own_entry_copy)
+                        .is_some_and(|rule| {
+                            matches!(
+                                rule,
+                                StaticEffect::EnterAsCopy {
+                                    duration: Some(mtg_contracts::Duration::UntilEndOfTurn),
+                                    ..
+                                }
+                            )
+                        })
+                {
+                    ended.push(object.id.card);
+                }
+            }
+            for card in ended {
+                if let Some(object) = txn.rules_mut().objects.get_mut(&card) {
+                    object.copy = None;
+                }
+            }
             let previous = txn
                 .rules_mut()
                 .objects

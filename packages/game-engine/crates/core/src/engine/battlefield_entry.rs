@@ -416,6 +416,17 @@ pub(super) fn entry_definition<'a>(
     )
 }
 
+/// CR 707.5, 614.1c: the "enters as a copy" rule on `own`, the values a
+/// permanent has before it becomes a copy. A copy came from this rule, so
+/// how long it lasts is read here too, never from the copied values, which
+/// carry no duration (CR 707.2, 611.2a).
+pub(in crate::engine) fn own_entry_copy(own: &Definition) -> Option<&StaticEffect> {
+    own.static_abilities
+        .iter()
+        .map(|ability| &ability.effect)
+        .find(|effect| matches!(effect, StaticEffect::EnterAsCopy { .. }))
+}
+
 fn apply_entry_replacements(
     txn: &RulesTxn,
     previous: ObjectId,
@@ -424,16 +435,17 @@ fn apply_entry_replacements(
     token: Option<&tokens::TokenIdentity>,
 ) -> Result<Vec<replacement::QuantityApplication>, RuleError> {
     let mut definition = entry_definition(txn, entrant, token)?;
+    let mut counters = BTreeMap::<mtg_contracts::kir::CounterKind, Quantity>::new();
     // CR 616.1c, 707.5: entering as a copy is applied before any other
     // entry replacement, and the copied values bring their own (CR 707.6).
-    if let Some((choices, optional)) =
-        definition
-            .static_abilities
-            .iter()
-            .find_map(|ability| match &ability.effect {
-                StaticEffect::EnterAsCopy { choices, optional } => Some((choices, *optional)),
-                _ => None,
-            })
+    if let Some(StaticEffect::EnterAsCopy {
+        choices,
+        optional,
+        exceptions,
+        counters: extra,
+        tapped,
+        ..
+    }) = own_entry_copy(definition)
         && !txn
             .prospective_entry(entrant, token)?
             .printed_abilities_lost
@@ -441,32 +453,59 @@ fn apply_entry_replacements(
         let candidates = txn.entry_candidates(entrant, choices)?;
         if !candidates.is_empty()
             && let Some(original) =
-                txn.entry_copy(previous, entrant.controller, candidates, optional)?
+                txn.entry_copy(previous, entrant.controller, candidates, *optional)?
         {
-            entrant.copy = Some(CopiedValues::of(txn, original)?);
+            // CR 707.9a-b: the exceptions are part of the copied values.
+            let mut values = CopiedValues::of(txn, original)?;
+            values.change(exceptions);
+            entrant.copy = Some(values);
             definition = entry_definition(txn, entrant, token)?;
+            // CR 707.9f: "if it's a creature" reads the copy as the other
+            // exceptions leave it. CR 707.9e: these counters aren't
+            // copiable; they join the entrant's own (CR 122.6).
+            let copied = txn
+                .copied_definition(entrant.id, false, entrant.copy.as_ref())?
+                .characteristics()?;
+            for row in extra {
+                if copied.has_type(row.if_type) {
+                    let amount = row
+                        .entry
+                        .amount
+                        .as_fixed()
+                        .ok_or("entry-copy counters are a fixed count")?;
+                    counters
+                        .entry(row.entry.counter.clone())
+                        .or_default()
+                        .add(amount);
+                }
+            }
+            entrant.tapped |= *tapped;
             if !entrant.tapped {
                 entrant.tapped = replacement::copy_enters_tapped(txn, entrant, token)?;
             }
         }
     }
     let mut applied = vec![];
-    // CR 306.5b: existing intrinsic loyalty placement uses the face's
-    // printed starting loyalty.
+    // CR 306.5b, 122.6: existing intrinsic loyalty placement uses the
+    // face's printed starting loyalty, and loyalty its copy effect adds
+    // joins that one placement.
     if let Some(loyalty) = &definition.characteristics.loyalty {
+        let mut loyalty = loyalty.clone();
+        if let Some(extra) = counters.remove(&mtg_contracts::kir::CounterKind::Loyalty) {
+            loyalty.add(&extra);
+        }
         let placed = txn.entry_counters(
             previous,
             entrant,
             token,
             &mtg_contracts::kir::CounterKind::Loyalty,
-            loyalty,
+            &loyalty,
         )?;
         entrant.loyalty_counters = placed.amount.clone();
         applied.push(placed);
     }
     // CR 122.6, 614.1c: the effect's counters join the entrant's own in
     // one placement per kind, whether or not the entrant has entry statics.
-    let mut counters = BTreeMap::<mtg_contracts::kir::CounterKind, Quantity>::new();
     for (kind, count) in modifiers.counters {
         counters.entry(kind.clone()).or_default().add(count);
     }

@@ -390,6 +390,9 @@ fn copy_effect(
                     gained.push(ability);
                 }
             }
+            CopyException::Types { .. } | CopyException::Keywords { .. } => {
+                return Err("a resolved copy changes no characteristics".into());
+            }
         }
     }
     Ok(Some(ResolvedEffectKind::Copy {
