@@ -1,7 +1,7 @@
 // CR 610.3: "exile ... until [an event]" creates linked one-shot effects.
 // The return is not a triggered ability, uses the object's previous zone, and
 // must not exile anything if the return event has already occurred (610.3a/b).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, ObjectRef, PlayerRef, Sentence, ZoneRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseCount, parseCounterSpec, parseObjectRef, parsePlayerRef } from "./refs.ts";
@@ -75,7 +75,7 @@ export function parseExileUntil(c: Cursor, what: ObjectRef[], from?: ZoneRef): E
   return c.attempt(c => {
     if (!what.length || c.word("until") === null) return null;
     const until = c.attempt(c => {
-      // CR 725.2: the change of designation is an event, not a state test.
+      // CR 726.2: the change of designation is an event, not a state test.
       const who = parsePlayerRef(c);
       return who?.player === "an-opponent" && c.words("becomes", "the", "monarch")
         ? { event: "becomes-monarch" as const, who } : null;

@@ -2,7 +2,7 @@
 // CR 701.55a: that player chooses one option, then all actions in the chosen
 // option are performed; 701.55b-d: an impossible option may be chosen, and
 // several facing players do this one at a time in APNAP order.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, PlayerRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 

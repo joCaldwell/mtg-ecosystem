@@ -6,7 +6,7 @@
 // like "create a tapped and attacking token" / "onto the battlefield tapped
 // and attacking that player" (CR 122.6, 508.4, 608.2c); it is not a later
 // instruction and not a lasting replacement for other objects.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, ObjectRef, Sentence } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseBattlefieldEntryDetails } from "./entry.ts";

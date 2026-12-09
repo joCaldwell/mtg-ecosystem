@@ -3,7 +3,7 @@
 // CR 603.4 (intervening conditions), 702.33d–g (kicked and linked costs),
 // 601.2i (casting events), 400.7d (originating spell), 508.1/508.4/509.1
 // (declared combat actions), 608.2i (history), 700.4 (dies), and 119:
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 import type { Amount, CombatDefender, Comparison, Condition, Cost, CounterSpec, GroupConstraint, ObjectFilter, ObjectRef, PhaseName, PlayerRef, ZoneRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";

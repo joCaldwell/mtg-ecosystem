@@ -3,7 +3,7 @@
 //! condition false and never starts again. One created while its condition
 //! is false waits, applying nothing, until the end of its resolution.
 //! CR 109.5, 400.7, 608.2b, 611.2b, 613.7, 702.26d.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{Amount, Change, Context, Node, PlayerExpr, SetExpr, Until, Verb};
 

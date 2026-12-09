@@ -2076,7 +2076,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.amount(right)
             }
             Cond::Exists { set } => self.set(set),
-            // CR 725.3: "you" or a domain; [`super::check_cond`] admits the
+            // CR 726.3: "you" or a domain; [`super::check_cond`] admits the
             // players, and the holder is read from the game state.
             Cond::Designated { .. } => Ok(()),
             // CR 118.12: [`super::check_cond`] asks the scope for the step.
@@ -4533,7 +4533,7 @@ impl ResolutionScope for Walk<'_, '_> {
         }
     }
 
-    /// CR 400.7, 608.2h, 712.8a: an announced object, read as it is now or,
+    /// CR 400.7, 608.2h, 712.6a: an announced object, read as it is now or,
     /// once an earlier instruction moved it, as it last existed; the core
     /// reader reads exactly this (`engine::condition`).
     fn object(&self, object: &Ref, filter: &Pred) -> Result<(), KirError> {

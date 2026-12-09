@@ -1,5 +1,5 @@
-//! CR 505.4, 603.3, 704.5s, 714: current-cut Sagas and their chapter invocations.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! CR 505.4, 603.3, 704.5s, 715: current-cut Sagas and their chapter invocations.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_compiler::CompileResult;
 use mtg_contracts::kir::{CounterKind, CounterPart, Node, Tiers, definition_tiers};
 use mtg_core::testkit::*;

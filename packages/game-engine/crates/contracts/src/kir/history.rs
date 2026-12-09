@@ -1,6 +1,6 @@
 //! CR 500, 601.2i, 603.2, 603.4, 608.2h: read settled occurrences at a
 //! named time. Event filters read the appearance belonging to the occurrence.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]

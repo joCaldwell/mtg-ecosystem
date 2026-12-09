@@ -1,7 +1,7 @@
 // Filters on a creature's base power / toughness: its values after
 // characteristic-defining abilities and setting effects only, ignoring
 // modifying effects and counters (CR 208.4b, 613.4a-b).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Comparison, ObjectFilter, PropertyConstraint } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

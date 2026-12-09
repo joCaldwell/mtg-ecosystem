@@ -1,6 +1,6 @@
 //! CR 400.7d, 603.4, 607.2i, 702.33d–e, 702.74a, 707.2, 707.10:
 //! an own-entry intervening condition reads the spell that made that entry.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::entry_x::permanent_spell_copier;
 use history_query::{CompletedSpell, HistoryFact};
 use mtg_contracts::kir::{ExecutionTier, definition_tiers};

@@ -1,5 +1,5 @@
 //! Checked predefined artifact tokens (CR 111.4, 111.10a–c,f,g).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::Amount;
 use std::sync::LazyLock;

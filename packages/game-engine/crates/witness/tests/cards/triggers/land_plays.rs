@@ -2,7 +2,7 @@
 //! effect puts onto the battlefield isn't played. Glossary "Play" 2: playing
 //! a card is playing it as a land or casting it, and a cast copy of a card
 //! is not a card (CR 108.2, 707.12).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 const HORN_OF_GREED: &str = record!("b8181d53-1954-4f46-8670-8696440208e8");

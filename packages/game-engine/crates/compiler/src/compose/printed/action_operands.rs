@@ -7,7 +7,7 @@
 //! Computed operands still use the account's reference proof and their
 //! verb's typed amount lowering.
 //!
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 use super::{ast, contains_path, rules_text};
 use crate::{

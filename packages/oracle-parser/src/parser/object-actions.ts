@@ -1,7 +1,7 @@
 // Rules-defined actions on existing objects. In particular, transformation
 // and phasing do not exile/return the object, and attaching does not transfer
 // control. CR 701.3, 701.27–28, 702.26:
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, ObjectRef, PlayerRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseObjectRef, parsePlayerRef } from "./refs.ts";

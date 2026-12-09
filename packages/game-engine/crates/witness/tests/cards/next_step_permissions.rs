@@ -6,7 +6,7 @@
 //! turn, the turn continues and the step still begins; CR 800.4m: if they
 //! leave before it, the permission ends where that turn would have begun.
 //! Every game here seats four live players, the testkit's real seat count.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Tiers, Until, definition_tiers};
 use mtg_contracts::{BeginningStep, Definition};
 use mtg_core::testkit::*;

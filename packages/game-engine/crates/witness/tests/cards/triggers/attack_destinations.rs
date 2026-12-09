@@ -1,6 +1,6 @@
 //! CR 508.3a–e and 508.5: a declaration commits creature, destination and
 //! defending seat, with different multiplicities for different triggers.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 const JACE: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");

@@ -5,7 +5,7 @@
 // player tied for it qualifies, as with "the creature with the greatest
 // power" (attribute-extremum); the printed tie clause adds nothing (CR 107.1,
 // 119.1).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Comparison, ObjectFilter, PlayerFilter, PlayerRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

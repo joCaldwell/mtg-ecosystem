@@ -2,7 +2,7 @@
 // common": a comparison of how many of the stated objects are each color.
 // An object counts toward every color it is (CR 105.2); colorless objects
 // count toward none. No tie policy is assumed when the text states none.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Color, Condition, ObjectRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { COLORS } from "../vocab.ts";

@@ -2,7 +2,7 @@
 
 Kind: Architecture.
 
-Rules baseline: frozen [2026-09-25 Comprehensive Rules](https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt), SHA-256 `8d860e451f20f38865b725b42d82feb714c725373dd8f3b32b8652b3eeb070ca`. Card names identify witnesses, never mechanics; profiles select data.
+Rules baseline: frozen [2026-11-06 Comprehensive Rules](https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt), SHA-256 `524f5195a1e5f54bb13c735edf399ac717a4458e2713f398d1a3e6877186b829`. Card names identify witnesses, never mechanics; profiles select data.
 
 ## Pipeline
 

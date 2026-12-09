@@ -4,7 +4,7 @@
 //! attackers are declared (CR 508.1c). "You" is the static's controller and
 //! "another" excludes the static's own permanent. Each board is checked for
 //! state validity, a snapshot round trip and journal recovery.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {

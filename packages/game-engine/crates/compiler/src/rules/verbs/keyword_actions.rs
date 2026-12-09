@@ -1,5 +1,5 @@
 //! Resolving keyword actions (CR 701.14, 701.16, 701.34, 701.36).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 pub(super) fn lower(

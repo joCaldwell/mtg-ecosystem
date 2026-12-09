@@ -370,7 +370,7 @@ impl RulesTxn {
     }
     // Characteristics supply intrinsic behavior; reminder text never supplies
     // runtime code. CR 305.6 / 113.6 / 605.3b, pinned official rules:
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     /// Colors the object's mana ability can produce. In `commander-mana-v1`
     /// this describes production only, not current activatability: a tapped
     /// or summoning-sick source still reports its symbols. Use the mana

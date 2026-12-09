@@ -227,7 +227,7 @@ fn frozen_temporal_operands_carry_their_exact_window_and_fields() {
     assert!(turn_facts::spell_cast(&paid, kir::HistoryWindow::CastInProgress).is_none());
 }
 
-/// CR 603.2 and 725.3: a source attack can read the monarch at match time.
+/// CR 603.2 and 726.3: a source attack can read the monarch at match time.
 /// The opponent attack in Emberwilde Captain and cast events keep their
 /// located gate rejections.
 #[test]
@@ -3286,7 +3286,7 @@ fn resolving_conditions_lower_through_the_shared_lowerer() {
 
 #[test]
 fn designation_reads_admit_one_holder_test_and_reject_each_and_unread_designations() {
-    // CR 725.3: "if you're the monarch" on Throne Warden's trigger, Dawnglade
+    // CR 726.3: "if you're the monarch" on Throne Warden's trigger, Dawnglade
     // Regent's static and Court of Embereth's resolution, each edited in its
     // player and designation. "each ..." would need a per-player read, and
     // only the monarch has a holder the engine reads.

@@ -14,7 +14,7 @@
 //! single-object producer.
 //! CR 608.2c: a quantity mention reads the event or the actual of the
 //! producing instruction named by the block account.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 /// An unqualified mention of a card, with no characteristic or relation.

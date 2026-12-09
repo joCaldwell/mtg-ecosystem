@@ -3,7 +3,7 @@ use super::*;
 
 /// CR 701.21a: one designated permanent, or a choice among the
 /// qualifying permanents each instructed player controls.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     sacrifice: &ast::EffectSacrifice,

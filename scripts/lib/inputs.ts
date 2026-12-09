@@ -19,6 +19,13 @@ export function lockedInput(snapshot: { snapshotFile: string; sha256: string; by
   return pin?.sha256 === snapshot.sha256 && pin.bytes === snapshot.bytes;
 }
 
+/** The SHA-256 of a locked input, by name. */
+export function lockedSha256(name: string): string {
+  const pin = JSON.parse(readFileSync(new URL("../../inputs.lock.json", import.meta.url), "utf8")).inputs[name];
+  if (!pin) throw new Error(`${name} is not a locked input`);
+  return pin.sha256;
+}
+
 export interface WriterPins {
   oracle: { path: string; sha256: string; bytes: number };
   paperEvidence: { path: string; sha256: string; bytes: number };

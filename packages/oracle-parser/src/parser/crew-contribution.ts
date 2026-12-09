@@ -1,7 +1,7 @@
 // What a creature contributes when it is tapped to pay a crew or saddle cost
 // or to station a permanent. CR 702.122a–b (crew), 702.171a/c (saddle),
 // 702.184a/c (station), 609.4 ("as though" applies only to that payment).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectRef, StaticEffect } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseObjectRef } from "./refs.ts";

@@ -2,7 +2,7 @@
 // discarded this way", "the highest life total among your opponents". The
 // result is one number; ties are irrelevant and quantities of different
 // players are never summed (CR 107.1, 119.1, 608.2h).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, ObjectFilter, PerPlayerCount, PlayerRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

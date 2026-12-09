@@ -1,6 +1,6 @@
 //! Exact printed control programs and their recovery boundaries.
 //! CR 101.4, 115.3, 121.2c, 205.3m, 608.2b–e, 700.2d.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_observe::action::{Composer, STOP, Step};
 use mtg_sim::policy::{Policy, Strategy};

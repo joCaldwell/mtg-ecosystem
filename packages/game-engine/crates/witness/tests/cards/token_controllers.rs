@@ -5,7 +5,7 @@
 //! (CR 608.2h). Each board runs at quanta 1 and u64::MAX, and every
 //! resolved board is checked for state validity, a snapshot round trip and
 //! journal recovery.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {

@@ -1,7 +1,7 @@
 //! Damage recipients and sources (CR 120.2b, 120.3, 608.2h).
 use super::*;
 
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     damage: &ast::EffectDamage,

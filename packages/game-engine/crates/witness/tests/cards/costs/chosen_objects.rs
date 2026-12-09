@@ -1,6 +1,6 @@
 //! Chosen costs from current-cut. CR 302.6, 400.2, 601.2c/g-h, 602.2b,
 //! 701.9, 701.13 and 701.26.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 macro_rules! record {

@@ -8,7 +8,7 @@
 //! and the printed instance trigger separately (CR 702.85c). A trigger that
 //! has triggered is independent of its grantor (CR 113.7a). Pinned CR
 //! 113.7a, 113.10, 202.3e, 601.2i, 611.3a, 702.40a, 702.85a, 702.85c:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
@@ -1016,7 +1016,7 @@ fn activate(g: &mut Game, card: u32, index: u32, lands: &[u32]) {
 /// trigger. Rows:
 /// - Dark Apostle (0, 1; Grizzly Bears 2, Bolts 3-4 in hand, Mountains
 ///   5-12, Forest 13). A Bolt whose cast is reversed for want of mana
-///   leaves the rule waiting (CR 733.1); Grizzly Bears doesn't match
+///   leaves the rule waiting (CR 734.1); Grizzly Bears doesn't match
 ///   "noncreature" and leaves both rules; the next Bolt spends both and
 ///   has two cascades (CR 702.85c); the Bolt after it has none.
 /// - Crackling Spellslinger (0; Bolts 1-2 in hand, Mountains 3-9; seat 1's

@@ -141,7 +141,7 @@ test("D0 lists an evidence-only change with a valid preimage outside the witness
   }).join(""));
   await writeFile(file, jsonl([JSON.stringify(header), ...rows]));
   assert.deepEqual((await verify(file)).changedRows, [{ sourceIndex: row.sourceIndex, oracleIdentity: row.oracleIdentity,
-    name: row.source.name, before: row.status, after: row.status }]);
+    name: row.source.name, before: row.status, after: row.status, change: "parse" }]);
 });
 
 test("D0 requires compact printed bytes in writer order even when both hashes agree", async t => {
@@ -201,7 +201,7 @@ test("D0 checks the predecessor file length and both pinned digests", async t =>
     /predecessor file bytes differ from the pin/);
 });
 
-test("a grammar cut lists each changed row and recounts its header", async t => {
+test("a cut lists each changed row and header field and recounts its header", async t => {
   const file = join(await temporary(t), "candidate.jsonl");
   const printedSuffix = candidate[1].slice(printedStart);
   const original = JSON.parse(candidate[1].slice(0, printedStart) + "}");
@@ -216,8 +216,12 @@ test("a grammar cut lists each changed row and recounts its header", async t => 
   await writeFile(file, jsonl([JSON.stringify(recounted), ...rows]));
   const result = await verify(file);
   assert.deepEqual(result.changedRows, [{ sourceIndex: 0, oracleIdentity: legacy.oracleIdentity, name: "Élan",
-    before: "parsed", after: "unsupported" }]);
+    before: "parsed", after: "unsupported", change: "parse" }]);
   assert.deepEqual((await verify(fixture("candidate"))).changedRows, []);
+  const newRules = { edition: "2099-01-01", sha256: "f".repeat(64) };
+  await writeFile(file, jsonl([JSON.stringify({ ...header, rules: { ...header.rules, ...newRules } }), ...candidate.slice(1)]));
+  assert.deepEqual((await verifyR7Archive(file, newRules, pin, predecessor)).headerChanges,
+    [{ field: "rules", before: rules, after: newRules }]);
   const changedSource = JSON.parse(changedRow);
   changedSource.source.name = "Elan";
   changedSource.sourceSha256 = sha256(JSON.stringify(changedSource.source));

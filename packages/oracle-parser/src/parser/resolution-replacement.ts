@@ -3,7 +3,7 @@
 // replacement effect (CR 614.1a) for the spell's move to the graveyard as
 // the final part of its resolution (CR 608.2n). A spell that is countered or
 // otherwise leaves the stack is not affected.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, ObjectRef, Sentence } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";

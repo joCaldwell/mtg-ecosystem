@@ -97,7 +97,7 @@ impl RulesTxn {
 
     /// The damage transaction committed: perform the remaining riders, or,
     /// if the payer or the payment it suspended departed meanwhile, keep the
-    /// legal activation and return to the retained frame (CR 733.1, 800.4a).
+    /// legal activation and return to the retained frame (CR 734.1, 800.4a).
     #[inline]
     pub(in crate::engine) fn resume_mana_riders(
         &mut self,
@@ -136,7 +136,7 @@ impl RulesTxn {
         resume_mana(self, resume, receipts)
     }
 
-    /// CR 733.1: reverse every receipt, newest first, and report true; or,
+    /// CR 734.1: reverse every receipt, newest first, and report true; or,
     /// when one of them is kept, reverse none and report false.
     #[inline]
     pub(in crate::engine) fn undo_mana_receipts(
@@ -672,7 +672,7 @@ fn undo_mana_receipts(
     Ok(true)
 }
 
-/// CR 733.1: the inverse must recover the exact pre-cost rules. IDs and
+/// CR 734.1: the inverse must recover the exact pre-cost rules. IDs and
 /// charged journal space remain allocated when an action is reversed.
 pub(super) fn has_exact_cost_inverse(
     prior: &RulesTxn,
@@ -767,7 +767,7 @@ fn apply_mana_reversal(
         payer.mana.entry(*color).or_default().add(amount);
     }
 
-    // CR 400.7, 733.1: a reversal can untap only the paid incarnation.
+    // CR 400.7, 734.1: a reversal can untap only the paid incarnation.
     let mut members = Vec::new();
     for tap in &r.written_taps {
         if tap.object != r.source.object
@@ -812,7 +812,7 @@ fn apply_mana_reversal(
                 if source_must_be_tapped {
                     restored.tapped = r.source.tapped;
                 }
-                // CR 733: exact restoration bypasses placement/replacement.
+                // CR 734: exact restoration bypasses placement/replacement.
                 restored.plus_one_counters = r.source.plus_one_counters.clone();
                 restored.counters = r.source.counters.clone();
                 restore_source = Some(restored);
@@ -836,7 +836,7 @@ fn apply_mana_reversal(
         rules.objects.insert(restored.id.card, restored);
     }
     if let Some((successor, destination)) = sacrifice {
-        // CR 733.1/800.4c: restore the exact source row, then derive
+        // CR 734.1/800.4c: restore the exact source row, then derive
         // control from surviving exact-incarnation effects.
         txn.remove_graveyard_member(successor, destination)?;
         txn.rules_mut()
@@ -864,7 +864,7 @@ fn apply_mana_reversal(
         }
     }
     // A reversed cost's triggers never triggered, so their once-each-turn
-    // uses are released with them (CR 733.1). Undo synthesizes nothing.
+    // uses are released with them (CR 734.1). Undo synthesizes nothing.
     let released = txn
         .state
         .rules

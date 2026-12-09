@@ -19,8 +19,8 @@
 //! compiles to it) are told apart only by the id; closing it would record
 //! the task's path and iterations on the entry.
 //!
-//! Pinned Comprehensive Rules 2026-09-25:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! Pinned Comprehensive Rules 2026-11-06:
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_view::{Ballot, Vote};
 use random_outcomes::CapturedSource;

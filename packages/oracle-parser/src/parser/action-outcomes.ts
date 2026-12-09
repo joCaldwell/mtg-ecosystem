@@ -1,7 +1,7 @@
 // Explicit named-action outcome predicates. A failed/declined move and a
 // search that found no cards must remain distinguishable from choosing to pay
 // a resolution cost (CR118.12, 608.2c/i, 609.3):
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 // Risen Reef can put a nonland or a declined land into hand:
 // https://magic.wizards.com/en/news/feature/core-set-2020-release-notes-2019-06-25
 // Inscribed Tablet's earlier land selection is mandatory if one is found:

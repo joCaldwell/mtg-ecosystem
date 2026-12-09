@@ -13,7 +13,7 @@
 //! (CR 800.4a). One controller's simultaneous grants that would decide a
 //! controller are refused (CR 613.7m).
 //!
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::ability_layers::first_layer;
 use super::super::*;
 use mtg_contracts::kir::{Layer, Scope};

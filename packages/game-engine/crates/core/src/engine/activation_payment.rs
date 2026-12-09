@@ -1,5 +1,5 @@
 //! CR 601.2h, 602.2b, 605.3: check and settle spell and activation payments.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use history_query::{HistoryId, HistoryLedger};
 use payments::{AnnouncementCompleted, AnnouncementPayment};

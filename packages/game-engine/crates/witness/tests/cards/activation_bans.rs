@@ -2,7 +2,7 @@
 //! activated abilities of the permanents it affects. The ban reads current
 //! characteristics, control and attachment, covers granted and intrinsic
 //! mana abilities, and applies on the battlefield only (CR 109.2).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{ActivationBan, Tiers, definition_tiers};
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice, plan_for};
 use mtg_core::testkit::*;

@@ -1,7 +1,7 @@
 // Prevention shields are continuous effects with explicit expiry, when
 // given (CR 615.1, 615.3, 615.7, 615.11). A static prevention ability does not
 // gain an invented "this turn" lifetime.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Comparison, Condition, DamagePrevention, DamageSourceChoice, Duration, Effect, ObjectFilter, ObjectRef, PlayerRef, PreventionQuantity, Sentence, StaticEffect } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import type { EffectContext } from "./effects.ts";

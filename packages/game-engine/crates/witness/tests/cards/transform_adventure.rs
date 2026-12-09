@@ -1,6 +1,6 @@
 //! Transforming double-faced cards (CR 202.3b, 400.7, 701.27, 712.2,
-//! 712.8, 712.14, 712.18) and adventurers (CR 715).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! 712.6, 712.11, 712.15) and adventurers (CR 716).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -111,7 +111,7 @@ fn transform_activation_turns_the_same_permanent_over_once_then_it_attacks() {
         mtg_contracts::kir::definition_tiers(&printed).unwrap(),
         mtg_contracts::kir::Tiers::EXECUTES
     );
-    // CR 202.3b, 712.8e: no mana cost, but the front face's mana value.
+    // CR 202.3b, 712.6d: no mana cost, but the front face's mana value.
     let back = printed.back_face.as_ref().unwrap();
     assert_eq!(back.name, "Ulvenwald Abomination");
     assert!(back.characteristics.mana_cost.colored.is_empty());
@@ -167,14 +167,14 @@ fn transform_activation_turns_the_same_permanent_over_once_then_it_attacks() {
     assert_eq!(game.state.rules.stack.len(), 1);
     assert_eq!(game.current(captive).unwrap().transforms, 1);
     // The remaining activation is still the front face's ability
-    // (CR 113.7a) and its transform is ignored (CR 701.27f).
+    // (CR 113.7a) and its transform is ignored (CR 701.27g).
     assert_recoverable((&game).into());
     let restored = restore(&game);
     assert_eq!(restored.state_digest(), game.state_digest());
     settle_stack(&mut game);
     assert_eq!(game.state.rules.stack.len(), 0);
 
-    // CR 712.18: the same object with its back face up.
+    // CR 712.15: the same object with its back face up.
     assert_eq!(Driver::object(&game, 0), captive);
     let transformed = game.current(captive).unwrap();
     assert_eq!(transformed.transforms, 1);
@@ -215,7 +215,7 @@ fn transform_activation_turns_the_same_permanent_over_once_then_it_attacks() {
     expected.subtract(&4.into());
     assert_eq!(game.state.rules.players[1].life, expected);
 
-    // CR 400.7, 712.14: a zone change makes a new front-face object.
+    // CR 400.7, 712.11: a zone change makes a new front-face object.
     Driver::cast(&mut game, CardId(15));
     Driver::pick_object(&mut game, captive);
     Driver::pay(&mut game, &[16, 17]);
@@ -317,7 +317,7 @@ fn adventure_resolves_to_exile_and_its_creature_is_cast_from_exile() {
     assert!(can(&decision, Action::Cast { card }));
     assert!(can(&decision, Action::CastBackFace { card }));
     assert!(!can(&decision, Action::PlayLand { object: card }));
-    // The adventurer in hand is hidden from the opponent (CR 712.7 analog
+    // The adventurer in hand is hidden from the opponent (CR 712.5 analog
     // for a hidden zone: no name or face is published).
     assert!(row(&view(&game, 1), &printed.oracle_id).is_none());
     assert_eq!(
@@ -353,7 +353,7 @@ fn adventure_resolves_to_exile_and_its_creature_is_cast_from_exile() {
         source.text,
         "Return target nonland permanent an opponent controls to its owner's hand."
     );
-    // CR 715.3b: on the stack only the Adventure's characteristics exist.
+    // CR 716.3b: on the stack only the Adventure's characteristics exist.
     for observed in [&owner, &opponent] {
         let spell = row(observed, &printed.oracle_id).unwrap();
         assert_eq!(spell.zone, Zone::Stack);
@@ -363,7 +363,7 @@ fn adventure_resolves_to_exile_and_its_creature_is_cast_from_exile() {
         let c = spell.characteristics.as_ref().unwrap();
         assert_eq!(c.kind, CardKind::Instant);
         assert_eq!(c.printed_mana_value(), 2.into());
-        // CR 715.3b, 201.2: only the Adventure's name.
+        // CR 716.3b, 201.2: only the Adventure's name.
         assert_eq!(spell.names, Some(vec!["Petty Theft".to_owned()]));
     }
     Driver::pick_object(&mut game, bears);
@@ -375,7 +375,7 @@ fn adventure_resolves_to_exile_and_its_creature_is_cast_from_exile() {
         Zone::Hand { owner: PlayerId(1) }
     );
 
-    // CR 715.3d: exiled with permission; the opponent sees it on an adventure.
+    // CR 716.3d: exiled with permission; the opponent sees it on an adventure.
     let exiled = Driver::object(&game, 0);
     let object = game.current(exiled).unwrap();
     assert_eq!(object.zone, Zone::Exile);
@@ -390,7 +390,7 @@ fn adventure_resolves_to_exile_and_its_creature_is_cast_from_exile() {
             .unwrap();
         assert!(faces.on_adventure);
         assert_eq!(faces.active_face, Some(CardFace::Front));
-        // CR 715.4: outside the stack, only the normal name.
+        // CR 716.4: outside the stack, only the normal name.
         assert_eq!(
             row(&observed, &printed.oracle_id).unwrap().names,
             Some(vec!["Brazen Borrower".to_owned()])
@@ -508,7 +508,7 @@ fn delayed_trigger_keeps_the_face_that_created_it() {
     assert_eq!(game.current(pigeons).unwrap().zone, Zone::Battlefield);
     assert_eq!(game.state.rules.resolution_triggers.len(), 1);
     // Private fixture action: no admitted ability transforms this test-only
-    // card. Turn it over before the delayed trigger fires (CR 712.18).
+    // card. Turn it over before the delayed trigger fires (CR 712.15).
     game.state
         .rules
         .objects

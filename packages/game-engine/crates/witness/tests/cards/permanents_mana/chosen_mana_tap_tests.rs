@@ -1,6 +1,6 @@
-//! CR 302.6, 601.2h, 605.3b, 733.1: the tap symbol and the written tap
+//! CR 302.6, 601.2h, 605.3b, 734.1: the tap symbol and the written tap
 //! cost pay together, with exact-incarnation reversal on a failed payment.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_compiler::CompileResult;
 use mtg_contracts::{Capability, ChosenCostAction};

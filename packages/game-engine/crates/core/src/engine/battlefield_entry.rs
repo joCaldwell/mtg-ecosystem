@@ -1,5 +1,5 @@
 //! CR 119.4, 614.1c and 614.12.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use events::EntryOverride;
 
@@ -89,7 +89,7 @@ impl RulesTxn {
     /// CR 614.12: evaluate just this entrant on the common prior battlefield.
     /// The fork contains the intended incarnation, face, controller, status
     /// and modifications so far. No ID, history or knowledge is committed.
-    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(super) fn prospective_entry(
         &self,
@@ -551,7 +551,7 @@ fn apply_entry_replacements(
     Ok(applied)
 }
 /// The entrant's own entry statics: its entry choice and the counters it
-/// enters with (CR 614.1c, 614.12, 714.3a).
+/// enters with (CR 614.1c, 614.12, 715.3a).
 fn own_entry_statics(
     txn: &RulesTxn,
     previous: ObjectId,
@@ -610,7 +610,7 @@ fn own_entry_statics(
         entrant.entry_selection =
             Some(txn.entry_value(previous, entrant.controller, shown, choice)?);
     }
-    // CR 122.6, 614.1c, 714.3a: these counters are part of the entry,
+    // CR 122.6, 614.1c, 715.3a: these counters are part of the entry,
     // one contained placement per kind.
     for ability in &definition.static_abilities {
         let (kind, count) = match &ability.effect {

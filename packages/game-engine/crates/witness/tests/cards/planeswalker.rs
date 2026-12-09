@@ -1,5 +1,5 @@
 //! CR 306.5b, 606.3–4, 508.1b, 120.3c and 704.5i–j.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::evasion::{checked, game, until};
 use mtg_core::testkit::*;
 

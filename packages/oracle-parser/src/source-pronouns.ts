@@ -27,7 +27,7 @@
 // no singular object is mentioned between the self-reference and the pronoun,
 // and the line prints no neuter pronoun of its own (which would then denote
 // something else: "…equal to its power to him"). Otherwise it becomes "~".
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Edit } from "./printed/schema.ts";
 import { CARD_TYPES, OBJECT_CLASSES, canonicalSubtypeName } from "./vocab.ts";
 

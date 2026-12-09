@@ -2,7 +2,7 @@
 // creature card directly above it", "... with three or more creature cards
 // above it". CR 404.2: cards are put on top of a graveyard and its order is
 // kept, so what is above a card is determined, never chosen.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Comparison, Condition, ObjectFilter } from "../ast.ts";
 import type { ConditionGrammar } from "./conditions.ts";
 import type { Cursor } from "./cursor.ts";

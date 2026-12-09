@@ -18,7 +18,7 @@ function parseTriggerSubject(c: Cursor): TriggerSubject | null {
   return c.attempt((c): TriggerSubject | null => {
     // An attachment reference identifies the object attached to this source;
     // it is not the set of all equipped/enchanted creatures (CR 301.5, 303.4).
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     if (c.isWord("equipped", "enchanted")) {
       const what = parseObjectRef(c);
       return what && { what };
@@ -70,7 +70,7 @@ function parsePhase(c: Cursor): PhaseName | null {
       return "precombat-main";
     // CR505.1b distinguishes the second main phase from additional
     // postcombat main phases granted by effects (505.1a).
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     if (c.words("second", "main", "phase")) return "second-main";
     if (c.words("postcombat", "main", "phase")) return "postcombat-main";
     if (c.words("main", "phase")) return "main";
@@ -743,7 +743,7 @@ function parseSubjectEvents(c: Cursor, subject: ObjectRef, subjectStart?: number
 }
 
 /** CR 603.1, 603.2c: preserve distinct event alternatives and their qualifiers.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 function parseObjectEvent(c: Cursor, subject: ObjectRef): Trigger | null {
   return c.attempt((c): Trigger | null => {
 
@@ -752,7 +752,7 @@ function parseObjectEvent(c: Cursor, subject: ObjectRef): Trigger | null {
     if (c.word("enters", "enter") !== null) {
       c.words("the", "battlefield");
       const untapped = c.word("untapped") !== null;
-      // "enters tapped" / "enters transformed": the entry event itself (CR 603.6a, 712.14a).
+      // "enters tapped" / "enters transformed": the entry event itself (CR 603.6a, 712.11a).
       const tapped = !untapped && c.word("tapped") !== null;
       const transformed = !untapped && !tapped && c.word("transformed") !== null;
       let controller: PlayerRef | undefined;
@@ -880,7 +880,7 @@ function parseObjectEvent(c: Cursor, subject: ObjectRef): Trigger | null {
     if (c.words("becomes", "tapped") || c.words("become", "tapped")) return { trigger: "becomes-tapped", what: subject };
     if (c.words("becomes", "untapped") || c.words("become", "untapped")) return { trigger: "becomes-untapped", what: subject };
     // Class designation changes are transitions, not battlefield entry or
-    // level-counter changes (CR716.2a/b/d).
+    // level-counter changes (CR717.2a/b/d).
     if (c.words("becomes", "level")) {
       const level = c.number();
       return level !== null && Number.isSafeInteger(level) && level >= 1
@@ -1074,7 +1074,7 @@ export function parseTrigger(c: Cursor): Trigger | null {
 
 /** Instructions on the ability, not resolution actions or event ordinals.
  * "Do this only once" uses the different action-history rule in CR 603.2h.
- * CR 603.1: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * CR 603.1: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export function parseTriggerLimit(c: Cursor): TriggerLimit | null {
   return c.attempt(c => {
     if (!c.words("this", "ability", "triggers", "only")) return null;

@@ -1,7 +1,7 @@
 //! Genuine archived sources in private witness configurations, not pod/pool
 //! admission. All rules changes below use accepted decisions or concessions.
 //! Pinned CR506.4b,608.2b,609.3,701.26b,702.11b/18a:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 fn prepared(rows: &[(&str, u8, bool)]) -> Prepared {

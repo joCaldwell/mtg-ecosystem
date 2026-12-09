@@ -1,7 +1,7 @@
 // Cards identified by their position in a graveyard. CR 404.1–404.2: cards
 // are put on top of their owner's graveyard and the pile's order is kept, so
 // "the top creature card of your graveyard" is determined, never chosen.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, ObjectFilter, ObjectRef, ZoneRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 

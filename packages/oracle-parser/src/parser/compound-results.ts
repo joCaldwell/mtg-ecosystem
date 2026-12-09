@@ -4,7 +4,7 @@ import { parseBattlefieldEntryDetails } from "./entry.ts";
 import { isPluralPlayerRef, parseObjectRef } from "./refs.ts";
 import { settleScopedContinuation } from "./for-each.ts";
 
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 /** The mill repeats on the same player only if both cards from that
  * iteration share a color (CR 105.2, 608.2c, 701.17a). */
@@ -29,7 +29,7 @@ export function foldMillRepetition(c: Cursor, previous: Sentence): boolean {
 
 type SentenceParser = (c: Cursor, ctx: { modalOptions: never[] }) => Sentence[] | null;
 
-/** CR 603.7a–c, 614.1a, 712.21c, 730.3c: capture the card successors
+/** CR 603.7a–c, 614.1a, 713.8c, 731.3c: capture the card successors
  * of each replacement separately, including all melded or merged components.
  * https://magic.wizards.com/en/news/feature/kaldheim-release-notes-2021-01-22 */
 export function parseExileReturnReplacement(c: Cursor, parse: SentenceParser): Sentence | null {

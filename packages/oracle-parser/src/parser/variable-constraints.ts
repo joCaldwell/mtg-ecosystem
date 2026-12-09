@@ -2,7 +2,7 @@
 // [amount]." CR 107.3a/d/f: the controller chooses X while casting,
 // activating, taking the special action, or resolving; these sentences limit
 // that choice and are never instructions of the resolving ability.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { VariableConstraint } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseAmount } from "./refs.ts";

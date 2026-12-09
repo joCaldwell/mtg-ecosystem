@@ -3,7 +3,7 @@
 // meaning"; flavor words in particular are free text tailored to one ability
 // ("Avalanche!", "Nitro-9", "In You, All Things Are Possible"), so the label
 // is kept verbatim and never interpreted.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Sentence } from "../ast.ts";
 import { markedLineSpan, type Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";

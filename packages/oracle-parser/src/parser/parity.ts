@@ -2,7 +2,7 @@
 // "with even mana values": whether a number characteristic is odd or even,
 // as printed or as the linked "choose odd or even" value (CR 607.2d). Zero is
 // even; an object without a mana cost has mana value 0 (CR 202.3a).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectFilter } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

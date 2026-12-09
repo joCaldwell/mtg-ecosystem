@@ -1,6 +1,6 @@
-//! CR 702.29a/e-f, 602.2a-b, 701.9a (2026-09-25): fixed mana, discard
+//! CR 702.29a/e-f, 602.2a-b, 701.9a (2026-11-06): fixed mana, discard
 //! this hand source, draw or search. Cycling observers/modifiers are unaudited.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 fn cycling_cost(a: &ActivatedAbility) -> bool {

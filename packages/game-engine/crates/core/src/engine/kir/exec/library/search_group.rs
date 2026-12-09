@@ -1,6 +1,6 @@
 //! Constraints on one hidden library search (CR 201.2b, 205.3i, 701.23a–b,
 //! h).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::query::ObjectFacts;
 

@@ -1,5 +1,5 @@
 //! CR 400.7j, 508.1m, 601.2i, 603.12, 608.2h and 903.8.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 macro_rules! r7 {

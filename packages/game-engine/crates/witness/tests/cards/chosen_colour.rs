@@ -17,7 +17,7 @@
 //! CAP-61 cell 3: Painter's Servant adds the chosen color to cards in every
 //! zone, spells and permanents (CR 105.3, 611.3a, 613.1e); a later setter
 //! replaces the result (CR 613.7).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{
     Change, ChangeOp, ColorsValue, StaticEffect, Tiers, ValueKind, definition_tiers,
 };

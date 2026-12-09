@@ -1,7 +1,7 @@
 // CR 707.12, 707.12a, 112.2a: copying a card (not a spell or ability on the
 // stack) creates the copy in the zone the card is in; the copy can then be
 // cast from there. A copy that isn't cast ceases to exist (704.5e).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Effect, ObjectRef, PlayerRef, Sentence } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseAmount, parseObjectRef } from "./refs.ts";

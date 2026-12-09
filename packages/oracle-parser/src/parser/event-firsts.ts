@@ -2,7 +2,7 @@
 // turn": the event that triggered the ability is the first such event of the
 // period (an intervening-if clause, CR 603.4). The event is described with
 // the trigger vocabulary; its object is the printed reference.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Condition, CounterSpec, ObjectRef, Trigger } from "../ast.ts";
 import type { ConditionGrammar } from "./conditions.ts";
 import type { Cursor } from "./cursor.ts";

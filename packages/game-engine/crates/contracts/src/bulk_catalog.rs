@@ -149,7 +149,7 @@ impl BulkCardFacts {
         let conspiracy = type_line
             .split_whitespace()
             .any(|term| term == "Conspiracy");
-        // CR 712.8a, 715.4 and 903.3: a double-faced card's front face, or an
+        // CR 712.6a, 716.4 and 903.3: a double-faced card's front face, or an
         // adventurer's normal characteristics, determine command eligibility.
         let front = &source["card_faces"][0];
         let modal_front = matches!(
@@ -180,7 +180,7 @@ impl BulkCardFacts {
         // CR 205.3m, 702.73, 702.124h/m and 903.3. Scryfall's keywords
         // also marks "Partner with" as Partner. The exact standalone Oracle
         // keyword line is the authority for these supported single-face forms.
-        // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+        // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
         let (types, subtypes) = type_line.split_once(" — ").unwrap_or((type_line, ""));
         let single_face = !type_line.contains(" // ") && source["card_faces"].is_null();
         let legendary =

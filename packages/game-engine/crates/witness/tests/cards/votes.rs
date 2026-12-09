@@ -5,7 +5,7 @@
 //! proceeding in turn order (CR 101.4b, 800.4a); each ballot is public as it
 //! is cast. Every board is checked for state validity, an exact snapshot
 //! round trip and journal recovery.
-//! Pinned CR: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! Pinned CR: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::Capability;
 use mtg_contracts::kir::ValueKind;
 use mtg_core::testkit::*;

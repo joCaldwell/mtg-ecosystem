@@ -4,7 +4,7 @@
 //! sequence reads that set (CR 608.2c), and "they each get" reads the
 //! announced group's members that are still legal (CR 608.2b). A captured
 //! object that leaves is a new object the effect never affects (CR 400.7).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 macro_rules! fixture {

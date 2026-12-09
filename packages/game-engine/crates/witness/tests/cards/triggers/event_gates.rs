@@ -3,7 +3,7 @@
 //! never checked again. An intervening "if" is checked at both times
 //! (CR 603.4). The gate reads the state just after its event (CR 603.10),
 //! the state an intervening "if" on that event reads first.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 const RAVENING_WARG: &str = record!("8060d231-7477-441d-b249-8e75aa1d7791");

@@ -5,7 +5,7 @@ use mtg_contracts::kir::AddedPhase;
 /// CR 500.8, 505.1a: whole combat or main phases added directly after the
 /// current phase, or after the current main phase. Another anchor, an added
 /// beginning phase or upkeep, or a count other than one is refused by name.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     step_ast: &ast::EffectAddPhases,

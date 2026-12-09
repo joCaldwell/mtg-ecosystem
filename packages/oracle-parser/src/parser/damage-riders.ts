@@ -1,6 +1,6 @@
 // "The damage can't be prevented" as a rider on the damage instruction it
 // follows (CR 608.2c, 615.12), never a turn-long rule about other damage.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, Sentence } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

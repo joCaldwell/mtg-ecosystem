@@ -73,7 +73,7 @@ fn finish_spell(txn: &mut RulesTxn, id: StackId, resolved: bool) -> Result<(), R
             .ok_or("missing resolving spell")?;
         // CR 608.3a: a resolving permanent spell becomes a permanent;
         // targetless spells do not fail the targeted-spell legality test.
-        // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+        // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
         let program = txn.program_for(stack)?;
         let destination = if resolved && program.resolution == SpellResolution::Permanent {
             Zone::Battlefield

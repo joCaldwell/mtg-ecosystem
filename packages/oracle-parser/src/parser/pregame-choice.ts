@@ -3,7 +3,7 @@
  * chosen color." (The Prismatic Piper, Faceless One). CR 903.4b: the choice
  * is made before the game begins; CR 607.2p links it to the
  * characteristic-defining ability printed in the same paragraph.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
  */
 import type { StaticEffect } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";

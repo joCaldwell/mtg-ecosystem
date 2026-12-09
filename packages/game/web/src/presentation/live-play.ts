@@ -254,10 +254,10 @@ function counters(object: VisibleObject): PlayBadge[] {
 }
 
 /** The face core names active, matched to producer faces only by that exact
- * name (CR 712.8); never guessed from text or array order. With no face pair,
+ * name (CR 712.6); never guessed from text or array order. With no face pair,
  * a several-faced card shows the one face named exactly as one of the
  * object's names: a copy of a spell cast as its card's second part has only
- * that face (CR 707.10, 715.3c). An object core names as a copy of a
+ * that face (CR 707.10, 716.3c). An object core names as a copy of a
  * printed card (`copied_oracle_id`, CR 707.2) is drawn as that card, with the
  * face core names (CR 707.8a); any other token has no image. */
 export function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<string, Printed>, images: CardImages): PlayFace {

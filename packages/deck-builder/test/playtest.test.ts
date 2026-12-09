@@ -388,7 +388,7 @@ test("a token copy enters untapped with no counters (CR 707.2)", () => {
   const original = t.view.session.frame.objects[ring];
   assert.deepEqual([original.tapped, { ...original.counters }], [true, { p1p1: 3 }]);
 });
-// Dummy opponents (docs/play-table.md; CR 2026-09-25).
+// Dummy opponents (docs/play-table.md; CR 2026-11-06).
 /** Puts cards from the library straight onto the battlefield. */
 const field = (t: ReturnType<typeof table>, ...cards: string[]) => cards.map((card) => {
   const id = [...ids(t).hand, ...ids(t).library].find((x) => oracle(t, x) === card)!;
@@ -545,7 +545,7 @@ test("control and tokens for opponents: owners never change, and tokens leaving 
   assert.equal(reload(t).frame.objects[mine], undefined);
 });
 
-test("monarch and initiative move by hand between any players, one holder each (CR 725.3, 726.3)", () => {
+test("monarch and initiative move by hand between any players, one holder each (CR 726.3, 727.3)", () => {
   const t = table([], 3);
   t.act({ type: "designation", name: "monarch", value: true });
   t.act({ type: "designation", name: "monarch", value: true, seat: 3 });

@@ -1,7 +1,7 @@
 //! CR 202.3e, 601.2i, 700.6, 702.37c, 708.5: match a committed cast
 //! using its stack appearance and announced mana value. CR 603.2c, 707.10:
 //! a copy of a spell is matched once per copy, and never as a cast.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::{canonical, digest, strict_read};
 use mtg_core::{HistoryId, Snapshot};

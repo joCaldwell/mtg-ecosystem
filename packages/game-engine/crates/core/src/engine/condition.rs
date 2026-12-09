@@ -4,7 +4,7 @@
 //! condition, read as the activation begins), 604.1 and 611.3a (a static
 //! ability's condition), 608.2h (current information, else last-known
 //! information about an object that left its zone). Pinned rules:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
 //! The evaluator owns the condition's structure (`Not`, `All`, `AnyPlayer`,
 //! `Compare`) and the leaves that aren't amounts. Each site reads its
@@ -646,8 +646,8 @@ impl Walk<'_, '_, '_> {
                     _ => None,
                 }
             }
-            // CR 725.3: whether a player in `players` holds the designation
-            // now; with no holder, nobody does (CR 725.1).
+            // CR 726.3: whether a player in `players` holds the designation
+            // now; with no holder, nobody does (CR 726.1).
             (
                 CondCtx::Static { source, .. },
                 Cond::Designated {
@@ -745,7 +745,7 @@ impl Walk<'_, '_, '_> {
             // CR 608.2h: the bound target incarnation (never its successor,
             // CR 400.7), read as it is now while it exists, otherwise from
             // the facts the step that moved it recorded just before the
-            // move. A card in a graveyard has its front face (CR 712.8a). An
+            // move. A card in a graveyard has its front face (CR 712.6a). An
             // illegal or unchosen target is unsatisfied (CR 608.2b).
             (
                 CondCtx::Resolution { .. },

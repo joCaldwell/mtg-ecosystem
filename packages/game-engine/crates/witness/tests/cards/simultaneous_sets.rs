@@ -2,7 +2,7 @@
 //! acts on them as one set, in one event. Announced parts are one
 //! `Targets`, filters of one zone one `Matching`, and parts of different
 //! shapes one `Union`.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {

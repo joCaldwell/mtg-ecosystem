@@ -1,5 +1,5 @@
-//! CR 400.6, 614.5–6, 616.1, 701.8, 702.27a, 715.3d.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! CR 400.6, 614.5–6, 616.1, 701.8, 702.27a, 716.3d.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {

@@ -2,7 +2,7 @@
 // units of mana actually spent (CR 601.2f/h, 609.4b), optionally only those
 // produced by a source matching a description (CR 106.3), never the spell's
 // mana cost or mana value.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseFilter, parseObjectRef } from "./refs.ts";

@@ -1,5 +1,5 @@
-//! Finite land-type OR search. CR 205.3i, 305.6, 701.23b (2026-09-25):
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! Finite land-type OR search. CR 205.3i, 305.6, 701.23b (2026-11-06):
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 #[derive(

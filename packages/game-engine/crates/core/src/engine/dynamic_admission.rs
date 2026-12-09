@@ -1,5 +1,5 @@
 //! Pure gap inspection and finite four-seat headless admission.
-//! CR 702.124 and 903.3–.5: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! CR 702.124 and 903.3–.5: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::match_admission::{commander_eligible, deck_color_violations, physical_match_rosters};
 use super::*;
 use crate::profile_data::parse_commander_bans;

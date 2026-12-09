@@ -250,7 +250,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 let Instruction::Kernel { node, .. } = instruction;
                 // CR 115.1d, 608.2b: choosing zero doesn't stop the spell
                 // or ability. Only its independently targeted leaves do nothing.
-                // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+                // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
                 // CR 115.3, 608.2b: a group leaf whose object was not
                 // chosen, or is now an illegal target, does nothing.
                 let skipped_leaf = program.target_group().is_some()

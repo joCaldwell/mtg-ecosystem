@@ -2,7 +2,7 @@
 // your graveyard from the battlefield this turn", "card returned to your hand
 // this way". CR 400.7: an object that changes zones becomes a new object, so
 // the enclosing filter describes it as that move happened (608.2h–i).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectRelation, ZoneRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

@@ -1,6 +1,6 @@
 //! Semantic history from committed occurrences, independent of the trace.
 //! CR 400.7d, 500.7, 506.1, 601.2i, 603.4, 608.2h, 903.8.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::engine::publish::stored_history::StoredRow;
 use actuals::CounterPlacementRoute;
