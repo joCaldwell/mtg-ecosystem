@@ -17,12 +17,10 @@ export interface GroupHeaderProps {
   status?: GroupStatus;
   /** How far outside the target; negative means under. */
   delta?: number;
-  /** The count if everything pending were accepted. Only passed while reviewing. */
-  projected?: number;
   /** What the group costs (contract §4.4). Drawn over the rows' price column. */
   cost?: GroupCost;
   /** While a filter hides rows: the copies still shown. The header then reads
-   *  "2 of 14" (of the projected count while reviewing) and leaves out the
+   *  "2 of 14" and leaves out the
    *  target and cost, which describe the rows that are hidden. */
   matched?: number;
 }
@@ -48,7 +46,7 @@ function StatusSign({ status, delta, target }: { status: GroupStatus; delta: num
   );
 }
 
-export function GroupHeader({ board = false, title, count, primaryCount, secondaryCount, target, status = "untargeted", delta = 0, projected, cost, matched }: GroupHeaderProps) {
+export function GroupHeader({ board = false, title, count, primaryCount, secondaryCount, target, status = "untargeted", delta = 0, cost, matched }: GroupHeaderProps) {
   // A total of nothing priced would read as "free".
   const total = matched == null && cost?.priced ? cost : null;
   return (
@@ -56,18 +54,12 @@ export function GroupHeader({ board = false, title, count, primaryCount, seconda
       <span className={styles.title}>{title}</span>
       <span className={styles.spacer} />
       {count != null && matched != null && (
-        <span className={styles.count}>{matched} of {projected ?? count}</span>
+        <span className={styles.count}>{matched} of {count}</span>
       )}
       {count != null && matched == null && (
         <span className={`${styles.count} ${styles[status]}`} title={[describe(status, delta, target), primaryCount == null ? null : `${primaryCount} primary + ${secondaryCount ?? 0} secondary`].filter(Boolean).join("; ")}>
           <StatusSign status={status} delta={delta} target={target} />
           {count}
-          {projected != null && (
-            <span className={styles.projected} title="After the pending changes">
-              {" → "}
-              {projected}
-            </span>
-          )}
           {target ? ` / ${target}` : ""}
         </span>
       )}

@@ -15,10 +15,9 @@
   min-width: 0;
 }
 
-.parts > :not(:first-child)::before {
-  content: "·";
-  margin-right: var(--s-3);
-  color: var(--faint);
+/* A meta line takes commas, never middle dots (DESIGN.md). */
+.parts > :not(:last-child)::after {
+  content: ",";
 }
 
 /* Review's "2 of 3": where this proposal sits in the queue, kept apart. */

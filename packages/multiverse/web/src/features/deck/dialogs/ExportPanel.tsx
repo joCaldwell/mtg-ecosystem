@@ -14,7 +14,7 @@ export function ExportPanel() {
   const [categories, setCategories] = useState(!matches.active);
   // When every match is on the maybe list, a filtered export without it would
   // be empty, so it opens with the maybe list included.
-  const [includeMaybe, setIncludeMaybe] = useState(() => matches.active && matches.addIds.size === 0 && matches.cardIds.size > 0
+  const [includeMaybe, setIncludeMaybe] = useState(() => matches.active && matches.cardIds.size > 0
     && [...matches.cardIds].every(id => cards.some(c => c.oracle_id === id && c.maybe)));
   const [copyError, setCopyError] = useState<string | null>(null);
   // Copy confirms itself on the button ("Copied") for about two seconds,

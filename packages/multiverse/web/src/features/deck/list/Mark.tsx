@@ -1,13 +1,12 @@
 import styles from "./Mark.module.css";
 
-export type MarkKind = "memory" | "decision";
+export type MarkKind = "memory";
 
 // What each marker says: a row's marker is named with it, and the legend
 // under the list prints it beside the same shape. Its native hover label is
 // that name and nothing more (owner rule, 2026-10-29).
 export const MARK_LABEL: Record<MarkKind, string> = {
   memory: "Memory linked",
-  decision: "Decided before",
 };
 
 /** A small marker on a card row. Shape as well as colour tells them apart.

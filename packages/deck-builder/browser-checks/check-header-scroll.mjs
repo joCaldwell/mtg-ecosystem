@@ -167,14 +167,6 @@ try {
       await find.fill('');
       await frames(page, 5);
       assert.deepEqual(await position(), before, 'clearing find must restore header, rows and list');
-      await open(`/deck/${info.decks.najeela}/review`);
-      for (let i = 0; i < 5; i++) { await page.keyboard.press('j'); await frames(page, 2); }
-      const reviewVisible = await page.evaluate(() => {
-        const list = document.querySelector('[data-deck-list]');
-        const box = list.getBoundingClientRect();
-        return [...list.querySelectorAll('[data-current="true"]')].some(el => { const r = el.getBoundingClientRect(); return r.top >= box.top && r.bottom <= box.bottom; });
-      });
-      assert.ok(reviewVisible, 'keyboard review must land a current row inside the list');
       await open(`/deck/${info.decks.najeela}`);
       box = await page.locator('[data-deck-list]').boundingBox();
       await page.mouse.move(box.x + box.width - 5, box.y + 30);
@@ -186,7 +178,7 @@ try {
       await page.mouse.up();
       await frames(page, 5);
       assert.ok((await position()).list > 184, 'native scrollbar drag scrolls through the header into the list');
-      console.log('Regressions passed: panel-only scroll, card opening/aria-current, find and clear restoration, keyboard review, native scrollbar drag.');
+      console.log('Regressions passed: panel-only scroll, card opening/aria-current, find and clear restoration, native scrollbar drag.');
     }
     await context.close();
   }

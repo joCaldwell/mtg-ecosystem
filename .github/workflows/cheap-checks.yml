@@ -11,10 +11,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Docs ceilings
         run: python3 scripts/check-docs.py
       - name: Test ceiling
         run: python3 scripts/check-test-budget.py
+      - name: Test share (tests at most 25% of added code)
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/check-test-share.py "$(git merge-base HEAD origin/${{ github.base_ref }})"
       - name: Rust formatting
         # rustup installs the rust-toolchain.toml channel with rustfmt.
         run: cargo fmt --all --check

@@ -37,9 +37,9 @@ export function CardDecisionRow({ decision }: { decision: CardDecision }) {
         </div>
       )}
       <div className={styles.meta}>
-        {decision.author_display ?? decision.author} · {ago(decision.ts)}
-        {decision.undone && " · undone"}
-        {decision.from_deck != null && ` · in ${decision.from_deck}`}
+        {decision.author_display ?? decision.author}, {ago(decision.ts)}
+        {decision.undone && ", undone"}
+        {decision.from_deck != null && `, in ${decision.from_deck}`}
       </div>
     </div>
   );

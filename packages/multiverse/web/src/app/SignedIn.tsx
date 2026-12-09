@@ -12,6 +12,7 @@ const chunks = {
   decks: () => import("../features/decks/index.ts"),
   browse: () => import("../features/browse/index.ts"),
   inbox: () => import("../features/inbox/index.ts"),
+  review: () => import("../features/review/index.ts"),
   memories: () => import("../features/memories/index.ts"),
   activity: () => import("../features/activity/index.ts"),
   phone: () => import("../features/phone/index.ts"),
@@ -30,6 +31,7 @@ const chunks = {
 const DeckPage = lazy(() => chunks.deck().then(m => ({ default: m.DeckPage })));
 const BrowsePage = lazy(() => chunks.browse().then(m => ({ default: m.BrowsePage })));
 const DecksPage = lazy(() => chunks.decks().then(m => ({ default: m.DecksPage })));
+const ReviewPage = lazy(() => chunks.review().then(m => ({ default: m.ReviewPage })));
 const InboxPage = lazy(() => chunks.inbox().then(m => ({ default: m.InboxPage })));
 const MemoriesPage = lazy(() => chunks.memories().then(m => ({ default: m.MemoriesPage })));
 const ActivityPage = lazy(() => chunks.activity().then(m => ({ default: m.ActivityPage })));
@@ -52,7 +54,7 @@ const LiveGamePage = lazy(() => chunks.live_game().then(m => ({ default: m.LiveG
 // App.tsx loads this module while the session is checked; start the first
 // screen's code with it rather than after the shell renders.
 const FIRST_SCREEN: Partial<Record<Route["page"], keyof typeof chunks>> = {
-  home: "home", play: "play", "live-game": "live_game", "server-connect": "servers", servers: "servers", playtest: "playtest", deck: "deck", decks: "decks", browse: "browse",
+  home: "home", play: "play", "live-game": "live_game", "server-connect": "servers", servers: "servers", playtest: "playtest", deck: "deck", review: "review", decks: "decks", browse: "browse",
   inbox: "inbox", memories: "memories", activity: "activity", settings: "settings", moderation: "safety", design: "styleguide",
   playgroups: "playgroups", playgroup: "playgroups", shared: "shared", user: "profile",
 };
@@ -73,7 +75,9 @@ function screen(route: Route): ReactNode {
     case "playtest":
       return <DesktopPlaytest deckId={route.deckId} key={route.deckId} />;
     case "deck":
-      return <DeckPage deckId={route.deckId} review={route.review} key={route.deckId} />;
+      return <DeckPage deckId={route.deckId} key={route.deckId} />;
+    case "review":
+      return <ReviewPage deckId={route.deckId} key={route.deckId} />;
     case "decks":
     case "privacy":
     case "terms":
