@@ -114,8 +114,8 @@ const LAND_SUBTYPES: &[&str] = &[
     "Urza’s",
 ];
 /// CR 205.3g artifact types.
-const ARTIFACT_SUBTYPES: &str = "Attraction Blood Bobblehead Book Clue Communicator Contraption Equipment
-Food Fortification Gold Heartwood Incubator Infinity Junk Lander Map Mutagen Powerstone Spacecraft
+const ARTIFACT_SUBTYPES: &str = "Attraction Blood Bobblehead Book Clue Communicator Contraption
+Equipment Food Fortification Gold Heartwood Incubator Infinity Junk Lander Map Mutagen Powerstone Spacecraft
 Stone Treasure Vehicle Vibranium";
 /// CR 205.3h enchantment types.
 const ENCHANTMENT_SUBTYPES: &str =
