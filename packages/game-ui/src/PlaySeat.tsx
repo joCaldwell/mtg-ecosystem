@@ -98,7 +98,7 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
     onClick={() => setLife(Number(seat.life) + delta, handle)}><PlayIcon name={delta < 0 ? 'minus' : 'plus'} /></button>;
   const marks = outcome || refused || shown.length > 0 || active.length > 0 || poolHeld(seat.pool);
   // The commander follows the name, quieter; the line ellipsizes as one.
-  const named = <>{seat.name}{seat.acting && <span className={styles.acting}>Acting</span>}{seat.commander && <span className={styles.commander} data-play-commander=""> · {seat.commander}</span>}</>;
+  const named = <>{seat.name}{seat.acting && <span className={styles.acting}>Acting</span>}{seat.commander && <span className={styles.commander} data-play-commander="">{seat.commander}</span>}</>;
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
     data-lit={lit || undefined} data-attacked={attackers > 0 || undefined} data-show={onShow ? '' : undefined}
     data-shown={showing || undefined} data-self={self || undefined} data-candidate={candidate ? '' : undefined} data-choices={choices > 0 || undefined} data-acting={seat.acting || undefined} data-tight={tight || undefined} aria-current={seat.active || undefined} {...drop.state} {...drop.handlers}
@@ -133,9 +133,9 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
       <div className={styles.top}>
         {onShow ? <button type="button" className={styles.name} aria-pressed={showing}
           aria-label={self ? `Show your board` : `Show ${seat.name}'s board`}
-          title={[seat.commander && `${seat.name} · ${seat.commander}`, seat.hint ? `Show board (${seat.hint})` : 'Show board'].filter(Boolean).join('\n')}
+          title={[seat.commander && `${seat.name} (${seat.commander})`, seat.hint ? `Show board (${seat.hint})` : 'Show board'].filter(Boolean).join('\n')}
           onClick={onShow} data-active={seat.active || undefined}>{named}</button>
-          : <span className={styles.name} title={seat.commander && `${seat.name} · ${seat.commander}`} data-active={seat.active || undefined}>{named}</span>}
+          : <span className={styles.name} title={seat.commander && `${seat.name} (${seat.commander})`} data-active={seat.active || undefined}>{named}</span>}
         {attackers > 0 && <span className={styles.hidden}>{attackers} attacking</span>}
         {candidate && <button type="button" className={styles.choose} title={candidate.label} aria-pressed={candidate.picked ?? false}
           aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{candidate.label}</button>}

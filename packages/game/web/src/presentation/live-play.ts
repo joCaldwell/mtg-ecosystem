@@ -98,7 +98,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const c = object.characteristics;
     const faces = object.faces;
     const facts = [
-      faces?.active_face === 'back' ? `Active face: Back · ${faces.back_name}` : null,
+      faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
       faces?.on_adventure ? 'On an adventure' : null,
       c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
         ? `Now: ${[c.kind, ...(c.additional_types ?? [])].join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null,
@@ -162,7 +162,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       designations: designations(player), cards: rows.flat().flatMap((lane) => lane.cards), battlefield: rows,
       tone: tones.get(player.player)!, active: view.active === player.player, ...(i < 5 ? { hint: String(i + 1) } : {}),
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
-      ...(player.status === 'left' ? { out: { label: `${name(player.player)} left the game`, short: `Seat ${player.player + 1} · Out` } } : {}),
+      ...(player.status === 'left' ? { out: { label: `${name(player.player)} left the game`, short: `Seat ${player.player + 1}, out` } } : {}),
     };
   });
   const named = (handle: string) => faceOf(byHandle.get(handle), printed, images).name;
@@ -354,7 +354,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const modes = entry.chosen_modes ?? (mask == null ? null : [...Array(8).keys()].filter((bit) => mask & (1 << bit)));
   const facts = [
     entry.spell_copy ? 'Copy' : null,
-    modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(' · ') : 'None'}` : null,
+    modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(', ') : 'None'}` : null,
     entry.x != null ? `X = ${entry.x}` : null,
     entry.flashback ? 'Cast for its flashback cost' : null,
     entry.cant_be_countered ? "Can't be countered" : null,

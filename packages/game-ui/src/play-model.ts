@@ -198,7 +198,7 @@ export interface PlaySeat {
    * commander damage it adds; or why combat damage would be refused. */
   readonly incoming?: PlayIncoming | null;
   /** Set once the player has left the game: the seat shrinks to a pill
-   * showing `short` (such as "Opp 3 · Out T9"); `label` is its spoken
+   * showing `short` (such as "Opp 3, out T9"); `label` is its spoken
    * name. The pill opens the seat's final totals. */
   readonly out?: { readonly label: string; readonly short: string } | null;
   /** This player takes the current turn. */
