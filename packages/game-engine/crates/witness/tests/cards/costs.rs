@@ -362,7 +362,7 @@ fn tolarian_geyser_reads_whether_its_kicker_was_paid() {
 #[test]
 fn think_twice_flashes_back_from_the_graveyard_into_exile() {
     let prepared = board(&[(THINK_TWICE, Some(Tiers::EXECUTES)), (GUTTERSNIPE, None)])
-        .card("Think Twice", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+        .graveyard(0, "Think Twice")
         .card(
             "Lightning Bolt",
             0,
@@ -768,9 +768,9 @@ fn treasure_cruise_partial_delve_survives_restore() {
         .permanent_or_hand("Treasure Cruise", 0, 0, true)
         .permanent_or_hand("Island", 0, 0, false)
         .permanent_or_hand("Forest", 0, 0, false)
-        .card("Island", 1, 1, Zone::Graveyard { owner: PlayerId(1) });
+        .graveyard(1, "Island");
     for _ in 0..6 {
-        setup = setup.card("Forest", 0, 0, Zone::Graveyard { owner: PlayerId(0) });
+        setup = setup.graveyard(0, "Forest");
     }
     let mut game = Game::new(setup.libraries("Island", 4).prepare());
     let catalog = game.prepared.clone();

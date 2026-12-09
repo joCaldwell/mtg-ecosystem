@@ -166,20 +166,7 @@ fn settle(g: &mut Game) {
 }
 
 fn next_turn(g: &mut Game) {
-    let turn = g.state.rules.turn.number;
-    for _ in 0..100 {
-        let r = Driver::request(g, u64::MAX);
-        if g.state.rules.turn.number > turn {
-            return;
-        }
-        let answer = match r.reason {
-            Reason::Priority => default_answer(&r),
-            Reason::Attackers => r.attack(vec![]),
-            ref reason => panic!("unexpected turn boundary {reason:?}"),
-        };
-        g.respond(r.player, r.id, answer).unwrap();
-    }
-    panic!("cleanup did not finish");
+    g.next_turn();
 }
 
 /// CR 608.2d: the colour is named as the ability resolves, after every

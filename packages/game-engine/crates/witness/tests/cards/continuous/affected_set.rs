@@ -18,8 +18,7 @@ const SYNCHRONIZED_STRIKE: &str = fixture!("59d9070c-dc60-420e-aa0e-32cfb97dfe88
 const BROADCAST_TAKEOVER: &str = fixture!("e0d221da-16cd-4399-830f-eecc9a0912eb");
 
 fn pt(g: &Game, object: ObjectId) -> (Quantity, Quantity) {
-    let c = g.characteristics(object).unwrap();
-    (c.power.unwrap(), c.toughness.unwrap())
+    g.pt(object)
 }
 
 /// The captured sets of the resolved continuous effects, each sorted.

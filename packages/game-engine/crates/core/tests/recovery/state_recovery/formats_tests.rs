@@ -1946,8 +1946,7 @@ fn loyalty_activation() -> String {
 /// out with a host that has since left, which names no host.
 fn phase_out_shapes() -> [String; 2] {
     let mut game = Game::with_trace(
-        Board::new(FixtureCatalog::Witness.get().clone(), "formats-phase-out")
-            .step(TurnStep::PrecombatMain)
+        Board::witness("formats-phase-out")
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .libraries("Forest", 3)
             .prepare(),

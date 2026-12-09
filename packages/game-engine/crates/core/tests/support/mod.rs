@@ -204,10 +204,9 @@ pub fn pass_default(req: &Decision<Viewer>) -> Answer {
     }
 }
 
-/// Assert replaying `game`'s journal from `prepared` produces the same state digest.
-pub fn replay_equal(game: &Game, prepared: &Prepared) {
-    let replay =
-        Game::replay_with_trace(prepared.clone(), &game.replay_journal(), TraceMode::Off).unwrap();
+/// Assert replaying `game`'s journal from `prepared` with `mode` matches `game`'s state digest.
+pub fn replay_equal(game: &Game, prepared: &Prepared, mode: TraceMode) {
+    let replay = Game::replay_with_trace(prepared.clone(), &game.replay_journal(), mode).unwrap();
     assert_eq!(replay.state_digest().unwrap(), game.state_digest().unwrap());
 }
 

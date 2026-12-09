@@ -258,21 +258,8 @@ fn scar_annihilates_with_plus_one_counters_and_bounds_their_removal_cost() {
 }
 
 fn next_turn(g: &mut Game) {
-    let turn = g.state.rules.turn.number;
-    for _ in 0..100 {
-        let r = Driver::request(g, u64::MAX);
-        if g.state.rules.turn.number > turn {
-            checked(g);
-            return;
-        }
-        let answer = match r.reason {
-            Reason::Priority => default_answer(&r),
-            Reason::Attackers => r.attack(vec![]),
-            ref reason => panic!("unexpected turn boundary {reason:?}"),
-        };
-        g.respond(r.player, r.id, answer).unwrap();
-    }
-    panic!("cleanup did not finish");
+    g.next_turn();
+    checked(g);
 }
 
 /// Daring Fiendbonder: "{1}{B}, Exile this card from your graveyard: Put an

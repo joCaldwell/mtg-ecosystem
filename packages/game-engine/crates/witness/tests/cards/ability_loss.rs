@@ -170,8 +170,7 @@ fn keywords(g: &Game, id: ObjectId) -> Vec<KeywordAbility> {
 }
 
 fn pt(g: &Game, id: ObjectId) -> (Quantity, Quantity) {
-    let c = g.characteristics(id).unwrap();
-    (c.power.unwrap(), c.toughness.unwrap())
+    g.pt(id)
 }
 
 fn q(value: i64) -> Quantity {

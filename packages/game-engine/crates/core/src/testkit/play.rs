@@ -47,12 +47,13 @@ impl Game {
             owner: PlayerId(seat),
         };
         let objs = &self.state.rules.objects;
-        let mut cards: Vec<_> = objs
+        let mut ids: Vec<_> = objs
             .values()
-            .filter_map(|o| (o.zone == want).then_some(o.id))
+            .filter(|o| o.zone == want)
+            .map(|o| o.id)
             .collect();
-        cards.sort();
-        cards
+        ids.sort();
+        ids
     }
     /// Derived `(power, toughness)` of `object`.
     #[track_caller]
@@ -67,28 +68,21 @@ impl Game {
     }
     /// Non-zero unrestricted mana currently in `seat`'s mana pool.
     pub fn mana_pool(&self, seat: u8) -> BTreeMap<Color, Quantity> {
-        self.state.rules.players[usize::from(seat)]
-            .mana
-            .iter()
-            .filter(|(_, n)| **n > Quantity::zero())
-            .map(|(c, n)| (*c, n.clone()))
+        let pool = &self.state.rules.players[usize::from(seat)].mana;
+        pool.iter()
+            .filter_map(|(c, n)| (*n > Quantity::zero()).then_some((*c, n.clone())))
             .collect()
     }
     /// Sorted battlefield token `ObjectId`s controlled by `seat`, optionally filtered by name.
     pub fn tokens(&self, seat: u8, name: Option<&str>) -> Vec<ObjectId> {
         let r = &self.state.rules;
-        let mut ids: Vec<_> = r
-            .objects
-            .values()
-            .filter_map(|o| {
-                let keep = o.zone == Zone::Battlefield
-                    && o.controller == PlayerId(seat)
-                    && r.tokens.contains_key(&o.id.card)
-                    && name
-                        .is_none_or(|w| self.copiable_definition(o.id).is_ok_and(|d| d.name == w));
-                keep.then_some(o.id)
-            })
-            .collect();
+        let keep = |o: &&Object| {
+            o.zone == Zone::Battlefield
+                && o.controller == PlayerId(seat)
+                && r.tokens.contains_key(&o.id.card)
+                && name.is_none_or(|w| self.copiable_definition(o.id).is_ok_and(|d| d.name == w))
+        };
+        let mut ids: Vec<_> = r.objects.values().filter(keep).map(|o| o.id).collect();
         ids.sort();
         ids
     }
@@ -154,11 +148,11 @@ impl Game {
     }
     /// Start a fluent cast-and-payment driver for `CardId(card)`.
     pub fn play_spell(&mut self, card: u32) -> ActionDriver<'_> {
-        ActionDriver::new(self, Some(StartAction::Cast(card)))
+        ActionDriver::new(self, Some((card, None)))
     }
     /// Start a fluent activation-and-payment driver for printed ability `index` on `CardId(card)`.
     pub fn play_ability(&mut self, card: u32, index: u32) -> ActionDriver<'_> {
-        ActionDriver::new(self, Some(StartAction::Activate(card, index)))
+        ActionDriver::new(self, Some((card, Some(index))))
     }
     /// Finish targets, mana payment, and optional resolution for an already-announced action.
     pub fn finish_pay(&mut self) -> ActionDriver<'_> {
@@ -179,22 +173,43 @@ impl Game {
         }
         panic!("pass_until did not reach stop condition within 256 decisions")
     }
-    /// Pass priority until the next non-priority decision.
+    /// Pass priority with a one-unit advance budget until the next non-priority decision.
     #[track_caller]
     pub fn next_choice(&mut self) -> Decision<Rules> {
-        self.pass_until(|_, d| d.reason != Reason::Priority)
+        for _ in 0..64 {
+            let d = Driver::request(self, 1);
+            if d.reason != Reason::Priority {
+                return d;
+            }
+            self.reply(&d, d.pass());
+        }
+        panic!("no non-priority decision within 64 priority passes")
     }
-    fn stack_empty(&self) -> bool {
-        let r = &self.state.rules;
-        r.stack.is_empty() && r.pending_triggers.is_empty()
+    #[track_caller]
+    fn resolve_quantum(&mut self, q: u64, mut f: impl FnMut(&Game, &Decision<Rules>) -> Answer) {
+        for _ in 0..64 {
+            let d = Driver::request(self, q);
+            let r = &self.state.rules;
+            if d.reason == Reason::Priority && r.stack.is_empty() && r.pending_triggers.is_empty() {
+                return;
+            }
+            let reply = if d.reason == Reason::Priority {
+                d.pass()
+            } else {
+                assert_restorable(self);
+                f(self, &d)
+            };
+            self.reply(&d, reply);
+        }
+        panic!("stack did not resolve within 64 decisions")
     }
-    /// Pass priority and order triggers until stack and pending triggers empty, then check restore.
+    /// Pass priority only (quantum 1) until stack and pending triggers empty, then check restore.
     #[track_caller]
     pub fn settle_stack(&mut self) {
-        self.pass_until(|g, d| d.reason == Reason::Priority && g.stack_empty());
+        self.resolve_quantum(1, |_, d| panic!("expected Priority, got {d:?}"));
         assert_restorable(self);
     }
-    /// Settle the stack and prove journal replay recovery.
+    /// Settle priority-only stack and prove journal replay recovery.
     #[track_caller]
     pub fn settle_and_recover(&mut self) {
         self.settle_stack();
@@ -202,33 +217,26 @@ impl Game {
     }
     /// Resolve the stack, passing priority and answering non-priority decisions via `answer`.
     #[track_caller]
-    pub fn resolve_with(&mut self, mut answer: impl FnMut(&Game, &Decision<Rules>) -> Answer) {
-        for _ in 0..64 {
-            let d = self.req();
-            if d.reason == Reason::Priority && self.stack_empty() {
-                return;
-            }
-            let reply = if d.reason == Reason::Priority {
-                default_answer(&d)
-            } else {
-                assert_restorable(self);
-                answer(self, &d)
-            };
-            self.reply(&d, reply);
-        }
-        panic!("stack did not resolve within 64 decisions")
+    pub fn resolve_with(&mut self, answer: impl FnMut(&Game, &Decision<Rules>) -> Answer) {
+        self.resolve_quantum(u64::MAX, answer);
     }
-    /// Pass routine decisions until empty-stack precombat main on the next turn.
+    /// Pass priority and empty attacks until the first decision of the next turn.
     #[track_caller]
     pub fn next_turn(&mut self) -> Decision<Rules> {
-        let next = self.state.rules.turn.number + 1;
-        self.pass_until(|g, d| {
-            let r = &g.state.rules;
-            d.reason == Reason::Priority
-                && r.turn.number == next
-                && r.turn.step == TurnStep::PrecombatMain
-                && r.stack.is_empty()
-        })
+        let turn = self.state.rules.turn.number;
+        for _ in 0..100 {
+            let d = self.req();
+            if self.state.rules.turn.number > turn {
+                return d;
+            }
+            let answer = match d.reason {
+                Reason::Priority => d.pass(),
+                Reason::Attackers => d.attack(vec![]),
+                ref reason => panic!("unexpected turn boundary {reason:?}"),
+            };
+            self.reply(&d, answer);
+        }
+        panic!("next_turn did not reach the next turn within 100 decisions")
     }
     /// Advance to `Reason::Attackers`, submit `attacks`, and advance to `Reason::Blockers`.
     #[track_caller]
@@ -239,15 +247,10 @@ impl Game {
     }
 }
 
-enum StartAction {
-    Cast(u32),
-    Activate(u32, u32),
-}
-
 /// Composable CR 601.2 / 602.2 cast and activation announcement, payment, and resolution driver.
 pub struct ActionDriver<'a> {
     game: &'a mut Game,
-    start: Option<StartAction>,
+    start: Option<(u32, Option<u32>)>,
     x: Option<i64>,
     targets: Vec<TargetEntity>,
     lands: Option<&'a [u32]>,
@@ -255,7 +258,7 @@ pub struct ActionDriver<'a> {
 }
 
 impl<'a> ActionDriver<'a> {
-    fn new(game: &'a mut Game, start: Option<StartAction>) -> Self {
+    fn new(game: &'a mut Game, start: Option<(u32, Option<u32>)>) -> Self {
         Self {
             game,
             start,
@@ -282,8 +285,9 @@ impl<'a> ActionDriver<'a> {
     }
     /// Target a single player `seat`.
     pub fn target_player(mut self, seat: u8) -> Self {
-        let player = PlayerId(seat);
-        self.targets.push(TargetEntity::Player { player });
+        self.targets.push(TargetEntity::Player {
+            player: PlayerId(seat),
+        });
         self
     }
     /// Pay mana by activating these exact land `CardId`s instead of auto-tapping.
@@ -301,63 +305,75 @@ impl<'a> ActionDriver<'a> {
     pub fn to_priority(mut self) {
         self.drive_to_priority();
     }
-    /// Drive announcement, payment, and priority passes until the stack is empty.
+    /// Drive announcement, payment, and priority-only passes until the stack is empty.
     #[track_caller]
     pub fn resolve(mut self) {
-        self.drive_resolve();
+        self.drive_to_priority();
+        self.game
+            .resolve_quantum(self.quantum, |_, d| panic!("expected Priority, got {d:?}"));
     }
     /// Resolve to an empty stack and check snapshot restorability and replay recovery.
     #[track_caller]
     pub fn resolve_checked(mut self) {
-        self.drive_resolve();
+        self.drive_to_priority();
+        self.game
+            .resolve_quantum(self.quantum, |_, d| panic!("expected Priority, got {d:?}"));
         self.game.checked_recoverable();
     }
 
     #[track_caller]
     fn drive_to_priority(&mut self) {
-        if let Some(start) = self.start.take() {
+        if let Some((card, ability)) = self.start.take() {
             let d = Driver::request(self.game, self.quantum);
-            let answer = match start {
-                StartAction::Cast(card) => d.cast(CardId(card)),
-                StartAction::Activate(card, index) => {
-                    let object = self.game.obj(card);
-                    let ability = ActivatedAbilityIdentity::Printed { index };
-                    d.pick_one(&Candidate::Action {
-                        action: Action::ActivateAbility { object, ability },
+            let answer = match ability {
+                None => d.cast(CardId(card)),
+                Some(index) => d
+                    .pick_one(&Candidate::Action {
+                        action: Action::ActivateAbility {
+                            object: self.game.obj(card),
+                            ability: ActivatedAbilityIdentity::Printed { index },
+                        },
                     })
-                    .unwrap()
-                }
+                    .unwrap(),
             };
             self.game.reply(&d, answer);
         }
-        let mut paid = 0usize;
+        let (mut paid, mut targeted) = (0usize, false);
         for _ in 0..64 {
             let r = Driver::request(self.game, self.quantum);
             let response = match (&r.reason, &r.shape) {
-                (Reason::Priority, _) => return,
+                (Reason::Priority, _) => {
+                    assert!(self.x.is_none(), "configured .x(...) was never requested");
+                    assert!(self.targets.is_empty() || targeted, "targets not requested");
+                    assert!(self.lands.is_none_or(|l| paid == l.len()), "unused lands");
+                    return;
+                }
                 (Reason::AnnounceX, _) => Answer::Number {
-                    value: self.x.expect("AnnounceX requested without .x(...)").into(),
+                    value: self.x.take().expect("AnnounceX without .x(...)").into(),
                 },
-                (Reason::Targets { .. }, _) => r.entity_targets(self.targets.clone()),
+                (Reason::Targets { .. }, _) => {
+                    targeted = true;
+                    r.entity_targets(self.targets.clone())
+                }
                 (Reason::Mana { .. }, Shape::Pay { cost, .. }) => {
                     self.mana_step(&r, cost, &mut paid)
                 }
                 (Reason::SpendMana { .. }, Shape::Pay { cost, pool, .. }) => {
                     let rem = self.game.payment_pool(r.player, cost).unwrap();
-                    let unrestricted = pool
-                        .unrestricted
-                        .iter()
-                        .filter_map(|(c, amt)| {
-                            let mut spent = amt.clone();
-                            spent.subtract(&rem.get(c).cloned().unwrap_or_default());
-                            (spent > Quantity::zero()).then_some((*c, spent))
-                        })
-                        .collect();
+                    let spend = |(c, a): (&Color, &Quantity)| {
+                        let mut s = a.clone();
+                        s.subtract(&rem.get(c).cloned().unwrap_or_default());
+                        (s > Quantity::zero()).then_some((*c, s))
+                    };
+                    let unrestricted = pool.unrestricted.iter().filter_map(spend).collect();
                     Answer::Pay {
                         pay: PayAnswer::Spend { unrestricted },
                     }
                 }
-                (Reason::OrderTriggers, _) => default_answer(&r),
+                (Reason::OrderTriggers, _) => {
+                    assert_restorable(self.game);
+                    default_answer(&r)
+                }
                 _ => panic!("unexpected decision in ActionDriver: {r:?}"),
             };
             self.game.reply(&r, response);
@@ -381,36 +397,22 @@ impl<'a> ActionDriver<'a> {
         if self.game.payment_pool(r.player, cost).is_ok() {
             return finish(false);
         }
+        let is_land = |o| {
+            self.game
+                .characteristics(o)
+                .is_ok_and(|c| c.kind == CardKind::Land)
+        };
         let land = r
             .candidates
             .iter()
             .filter_map(|c| match c {
                 Candidate::Action {
                     action: Action::ActivateMana { object },
-                } if self
-                    .game
-                    .characteristics(*object)
-                    .is_ok_and(|ch| ch.kind == CardKind::Land) =>
-                {
-                    Some(*object)
-                }
+                } if is_land(*object) => Some(*object),
                 _ => None,
             })
             .min_by_key(|id| id.card)
             .expect("no untapped land available to auto-pay");
         r.activate_mana(land)
-    }
-
-    #[track_caller]
-    fn drive_resolve(&mut self) {
-        self.drive_to_priority();
-        for _ in 0..64 {
-            let d = Driver::request(self.game, self.quantum);
-            if d.reason == Reason::Priority && self.game.stack_empty() {
-                return;
-            }
-            self.game.reply(&d, default_answer(&d));
-        }
-        panic!("ActionDriver::resolve did not empty stack within 64 decisions")
     }
 }

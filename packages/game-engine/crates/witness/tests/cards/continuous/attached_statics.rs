@@ -46,16 +46,9 @@ fn equip(g: &mut Game, gear: ObjectId, creature: ObjectId) {
 
 /// Activate `gear`'s printed Equip ability `index` targeting `creature`.
 pub(super) fn equip_with(g: &mut Game, gear: ObjectId, index: u32, creature: ObjectId) {
-    Driver::action(
-        g,
-        Action::ActivateAbility {
-            object: gear,
-            ability: ActivatedAbilityIdentity::Printed { index },
-        },
-    );
-    let r = Driver::request(g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![creature]))
-        .unwrap();
+    g.activate(gear.card.0, index);
+    let r = g.req();
+    g.reply(&r, r.targets(vec![creature]));
     g.finish_pay().resolve();
     checked(g);
 }

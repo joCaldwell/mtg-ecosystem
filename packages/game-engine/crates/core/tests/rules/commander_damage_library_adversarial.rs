@@ -279,6 +279,6 @@ fn declined_tuck_has_hidden_draw_replacement_then_exactly_one_draw_and_recast() 
             Quantity::from(if to_command { 2 } else { 0 })
         );
         assert_eq!(library_order(&branch, owner), vec![CardId(10), CardId(11)]);
-        replay_equal(&branch, &prepared);
+        replay_equal(&branch, &prepared, TraceMode::Detailed);
     }
 }

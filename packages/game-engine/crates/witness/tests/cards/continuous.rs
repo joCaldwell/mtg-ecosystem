@@ -255,20 +255,7 @@ fn lane4_land_allowance_preserves_main_phase_limits_and_expires() {
 }
 
 fn next_turn(g: &mut Game) {
-    let turn = g.state.rules.turn.number;
-    for _ in 0..100 {
-        let r = Driver::request(g, u64::MAX);
-        if g.state.rules.turn.number > turn {
-            return;
-        }
-        let answer = match r.reason {
-            Reason::Priority => default_answer(&r),
-            Reason::Attackers => r.attack(vec![]),
-            ref reason => panic!("unexpected turn boundary {reason:?}"),
-        };
-        g.respond(r.player, r.id, answer).unwrap();
-    }
-    panic!("cleanup did not finish");
+    g.next_turn();
 }
 
 // CR 302.6, 514.2, 613.7b, 800.4a: cleanup exposes the older grant, and the

@@ -141,14 +141,7 @@ fn pending_death_watches_register_through_complete_prevention() {
         .permanent_or_hand("Swamp", 0, 0, false),
     ));
     let juggernaut = Driver::object(&g, 1);
-    let blacksmith = Driver::object(&g, 0);
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: blacksmith,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
+    g.activate(0, 0);
     let d = Driver::request(&mut g, u64::MAX);
     g.respond(
         d.player,

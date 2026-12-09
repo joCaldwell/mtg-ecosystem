@@ -28,7 +28,11 @@ fn evoke_candidate(d: &Decision<Rules>) -> bool {
 }
 
 fn resolve_all(g: &mut Game) {
-    g.settle_and_recover();
+    g.resolve_with(|_, d| {
+        assert_eq!(d.reason, Reason::OrderTriggers, "{d:?}");
+        default_answer(d)
+    });
+    g.checked_recoverable();
 }
 
 /// Mulldrifter: "When this creature enters, draw two cards. Evoke {2}{U}."
@@ -271,7 +275,7 @@ fn a_graveyard_ability_returns_its_own_card_once() {
         (FIREWING_PHOENIX, "Firewing Phoenix", "Mountain", 4, hand),
     ] {
         let mut fixture = board(&[(record, Some(Tiers::EXECUTES))])
-            .card(name, 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+            .graveyard(0, name)
             .permanent_or_hand(name, 0, 0, false);
         for _ in 0..2 * lands {
             fixture = fixture.permanent_or_hand(land, 0, 0, false);
@@ -327,7 +331,7 @@ fn a_graveyard_trigger_returns_its_own_card() {
     ] {
         let mut g = Game::with_trace(
             board(&[(record, Some(Tiers::EXECUTES))])
-                .card(name, 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+                .graveyard(0, name)
                 .permanent_or_hand(name, 0, 0, false)
                 .permanent_or_hand("Swamp", 0, 0, true)
                 .libraries("Island", 8)
@@ -480,7 +484,7 @@ fn flame_jab_retraces_from_the_graveyard_by_discarding_a_land() {
     let game = |land: bool| {
         Game::with_trace(
             board(&[(FLAME_JAB, Some(Tiers::EXECUTES))])
-                .card("Flame Jab", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+                .graveyard(0, "Flame Jab")
                 .permanent_or_hand("Mountain", 0, 0, false)
                 .permanent_or_hand("Lightning Bolt", 0, 0, true)
                 .permanent_or_hand(if land { "Forest" } else { "Lightning Bolt" }, 0, 0, true)
@@ -699,7 +703,7 @@ fn simulator_plans_graveyard_casts_and_dash_only_from_the_engine_quote() {
                 fixture = fixture.permanent_or_hand(land, 0, 0, false);
             }
             for _ in 0..5 {
-                fixture = fixture.card("Swamp", 0, 0, Zone::Graveyard { owner: PlayerId(0) });
+                fixture = fixture.graveyard(0, "Swamp");
             }
             if statue {
                 fixture = fixture.permanent_or_hand("God-Pharaoh's Statue", 1, 1, false);

@@ -57,7 +57,17 @@ fn play(game: &mut Game, card: u32) {
 }
 
 fn cast_bears(game: &mut Game) {
-    game.play_spell(2).pay(&[0, 1]).to_priority();
+    let d = game.req();
+    game.reply(&d, d.cast(CardId(2)));
+    assert!(matches!(
+        game.req(),
+        Decision {
+            player: PlayerId(0),
+            reason: Reason::Mana { .. },
+            ..
+        }
+    ));
+    game.finish_pay().pay(&[0, 1]).to_priority();
     assert_eq!(game.state.rules.stack.len(), 1);
     assert!(game.state.rules.stack[0].targets.is_empty());
     assert!(game.state.rules.stack[0].paid.is_some());

@@ -49,11 +49,10 @@ fn compiled(cards: &[&str], executes_only: bool) -> Vec<Definition> {
     cards
         .iter()
         .map(|raw| {
-            if executes_only {
-                mtg_witness::lower_tiers(raw, Tiers::EXECUTES)
-            } else {
-                mtg_witness::lower(raw)
-            }
+            let def = mtg_witness::lower(raw);
+            let tiers = definition_tiers(&def).unwrap();
+            assert!(!executes_only || tiers == Tiers::EXECUTES);
+            def
         })
         .collect()
 }

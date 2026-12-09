@@ -69,17 +69,9 @@ fn resolve(g: &mut Game) {
 
 /// The battlefield tokens `player` controls named `name`.
 fn tokens(g: &Game, player: PlayerId, name: &str) -> Vec<Object> {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| {
-            o.zone == Zone::Battlefield
-                && o.controller == player
-                && g.state.rules.tokens.contains_key(&o.id.card)
-                && g.copiable_definition(o.id).is_ok_and(|d| d.name == name)
-        })
-        .cloned()
+    g.tokens(player.0, Some(name))
+        .into_iter()
+        .map(|id| g.current(id).unwrap().clone())
         .collect()
 }
 

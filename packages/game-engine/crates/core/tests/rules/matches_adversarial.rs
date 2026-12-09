@@ -148,7 +148,7 @@ fn seed_shuffle_budget_partition_and_private_setup_views_are_deterministic() {
     assert_eq!(a.state_digest().unwrap(), b.state_digest().unwrap());
     assert_eq!(request(&a).0, PlayerId(2));
     assert_restore(&a, &p);
-    replay_equal(&a, &p);
+    replay_equal(&a, &p, TraceMode::Off);
     for seat in 0..4 {
         let view = observe(&a, PlayerId(seat));
         assert_eq!(
@@ -317,8 +317,8 @@ fn multiplayer_free_paid_mulligans_and_explicit_bottom_order_survive_restore() {
             .select(Candidate::Flag { flag: Flag::Keep });
         input_match(&mut b, selected_answer)
     };
-    replay_equal(&a, &p);
-    replay_equal(&b, &p);
+    replay_equal(&a, &p, TraceMode::Off);
+    replay_equal(&b, &p, TraceMode::Off);
 }
 
 #[test]
@@ -355,5 +355,5 @@ fn setup_restore_rejects_rehashed_random_order_and_declaration_forgery() {
         );
     }
     assert_restore(&g, &p);
-    replay_equal(&g, &p);
+    replay_equal(&g, &p, TraceMode::Off);
 }
