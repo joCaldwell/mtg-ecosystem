@@ -30,7 +30,7 @@ export function PowerPanel() {
         <Button size="sm" disabled={readOnly} onClick={() => setEditing("target")}>Set target</Button>
       </Row>
     </Stack>
-    {!!power.game_changers.cards.length && <Stack gap={2}><Eyebrow as="h3">Game Changers in this list</Eyebrow>{power.game_changers.cards.map(c => <CardRef key={c.oracle_id} name={c.name} />)}</Stack>}
+    <GameChangers cards={power.game_changers.cards} />
     {editing && !readOnly && <PowerEditor kind={editing} power={power} revision={deck.revision} onClose={() => setEditing(null)} />}
   </>;
   return <>
@@ -60,7 +60,7 @@ export function PowerPanel() {
     {a?.notes && <Stack gap={3}><Eyebrow as="h3">Assessment reasoning</Eyebrow><RichText text={a.notes} /></Stack>}
     {t?.notes && <Stack gap={3}><Eyebrow as="h3">Target preferences</Eyebrow><RichText text={t.notes} /></Stack>}
     {!!power.game_changers.unknown_cards && <Text as="p" size="sm" tone="warn">{power.game_changers.unknown_cards} card(s) have no Game Changer metadata. Refresh card data in Settings to complete the count.</Text>}
-    {!!power.game_changers.cards.length && <Stack gap={2}><Eyebrow as="h3">Game Changers in this list</Eyebrow>{power.game_changers.cards.map(c => <CardRef key={c.oracle_id} name={c.name} />)}</Stack>}
+    <GameChangers cards={power.game_changers.cards} />
     {(t || a) && <details className={styles.details}><summary>Why these brackets?</summary><Stack gap={6}>
       {t && <PowerMapping title="Target" mapping={t.mapping} />}
       {a && <PowerMapping title={a.stale ? "Previous assessment" : "Current assessment"} mapping={a.mapping} />}
@@ -83,4 +83,13 @@ export function PowerPanel() {
 
 function evidenceLabel(evidence: string): string {
   return evidence === "list" ? "list analysis" : evidence === "goldfish" ? "goldfishing" : "actual games";
+}
+
+/** The list's Game Changers as one sentence of card names. */
+function GameChangers({ cards }: { cards: ReadonlyArray<{ oracle_id: string; name: string }> }) {
+  if (!cards.length) return null;
+  return <Stack gap={2}>
+    <Eyebrow as="h3">Game Changers in this list ({cards.length})</Eyebrow>
+    <Text as="p" tone="soft">{cards.map((c, i) => <span key={c.oracle_id}>{i > 0 && ", "}<CardRef name={c.name} /></span>)}</Text>
+  </Stack>;
 }

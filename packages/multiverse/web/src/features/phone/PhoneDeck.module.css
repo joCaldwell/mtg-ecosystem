@@ -50,7 +50,7 @@
   text-underline-offset: 3px;
 }
 
-.waiting { margin: 0 calc(var(--s-6) * -1); }
+.waiting[data-waiting-strip] { padding-inline: var(--s-5); }
 
 .commanders button {
   --commander-hit-pad: calc((var(--tap) - 1em * var(--leading)) / 2 + var(--s-1) / 2);
