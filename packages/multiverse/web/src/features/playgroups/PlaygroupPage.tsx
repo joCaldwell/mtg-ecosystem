@@ -3,7 +3,7 @@ import { api, errorWords, type FeedItem, type Playgroup } from "../../api/client
 import { useQuery } from "../../api/useQuery.ts";
 import { useInbox } from "../../app/Inbox.tsx";
 import { useIsPhone } from "../../app/breakpoints.ts";
-import { href, navigate } from "../../app/routes.ts";
+import { APP_TITLE, href, navigate } from "../../app/routes.ts";
 import { ago } from "../../domain/time.ts";
 import { DeckCard, DeckGrid, DeckPlate } from "../../mtg/index.ts";
 import { Button, ButtonLink, ConfirmDialog, EmptyState, ErrorLine, ErrorPanel, Loading, Menu, type MenuItem, Page, Stack, Tabs, Text, TextArea, useToast } from "../../ui/index.ts";
@@ -41,7 +41,7 @@ function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
   const [tab, setTab] = useState("feed");
   const [open, setOpen] = useState<Open>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null);
-  useEffect(() => { document.title = `${group.name} · Multiverse`; return () => { document.title = "Multiverse"; }; }, [group.name]);
+  useEffect(() => { document.title = `${group.name} · ${APP_TITLE}`; return () => { document.title = APP_TITLE; }; }, [group.name]);
 
   const heir = group.members.find(m => !m.owner)?.handle;
   async function act(run: () => Promise<unknown>, done: string, after?: () => void) {
@@ -91,6 +91,7 @@ function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
           ? <EmptyState icon="decks" title="No playgroup decks yet" />
           : <DeckGrid>{group.decks.map(d => <DeckCard key={d.slug} name={d.name} href={href({ page: "shared", slug: d.slug })}
             art={d.commander_art} identity={d.color_identity} commanders={d.commander_art.map(c => c.name).join(" + ") || <Text tone="faint">No commander yet</Text>}>
+            {d.card_count !== 100 && <span data-wide>{d.card_count} of 100</span>}
             <span data-end>{d.owner}</span>
           </DeckCard>)}</DeckGrid>}
       </div>
@@ -99,7 +100,8 @@ function Group({ group, reload }: { group: Playgroup; reload: () => void }) {
         <ul className={styles.members}>{group.members.map(m => <li key={m.handle} className={styles.member}>
           <Avatar art={m.avatar} online={m.online} />
           <a className={styles.person} href={href({ page: "user", handle: m.handle })}>{m.you ? "you" : m.handle}</a>
-          {(m.owner || m.online) && <span className={styles.small}>{m.owner ? "owner" : "online"}</span>}
+          {m.owner && <span className={styles.small}>owner</span>}
+          {m.online && <span className={styles.small}>online</span>}
           {group.is_owner && !m.you && <Menu icon="more" label={`More for ${m.handle}`} variant="ghost" size="sm" align="end"
             items={[{ id: "remove", label: "Remove from playgroup…", tone: "cut", onSelect: () => setOpen({ remove: m.handle }) }]} />}
         </li>)}</ul>

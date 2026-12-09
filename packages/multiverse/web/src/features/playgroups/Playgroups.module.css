@@ -32,8 +32,7 @@
 .side h2 { margin: 0 0 var(--s-4); font-size: var(--text-md); font-weight: 600; }
 .tabs { margin-block-end: var(--s-4); }
 
-.feed { list-style: none; margin: 0; padding: 0; }
-.feed { max-inline-size: 46rem; }
+.feed { list-style: none; margin: 0; padding: 0; max-inline-size: 46rem; }
 .item {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -52,13 +51,12 @@
 .deckRow { display: flex; gap: var(--s-3); margin-block-start: var(--s-2); }
 .deckLink { display: grid; gap: var(--s-1); inline-size: 10rem; color: inherit; text-decoration: none; }
 .deckLink:hover .deckName { text-decoration: underline; }
-.deckArt { display: block; aspect-ratio: 626 / 300; border-radius: var(--r-md); overflow: clip; background: var(--surface); }
+.deckArt { display: block; aspect-ratio: var(--art-aspect); border-radius: var(--r-md); overflow: clip; background: var(--surface); }
 .deckArt > span { inline-size: 100%; block-size: 100%; }
 .deckName { font-weight: 600; font-size: var(--text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .deckMeta { font-size: var(--text-xs); color: var(--faint); }
 
 .composer { display: grid; gap: var(--s-2); max-inline-size: 46rem; margin-block-end: var(--s-5); padding-block-end: var(--s-5); border-block-end: 1px solid var(--line); }
-.composer + .feed > .item:first-child { padding-block-start: 0; }
 .composerRow { display: flex; align-items: end; gap: var(--s-3); }
 .composerRow > textarea { flex: 1; }
 
@@ -119,6 +117,9 @@
 @media (max-width: 899px) {
   .body { grid-template-columns: minmax(0, 1fr); gap: var(--s-6); }
   .side { order: -1; }
+  /* A phone keeps members to a few wrapped lines above the feed. */
+  .members { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-6); }
+  .person { flex: none; }
 }
 @media (min-width: 720px) and (max-width: 1099px) { .hero { grid-template-columns: minmax(0, 320px) minmax(0, 1fr); } }
 @media (max-width: 719px) {

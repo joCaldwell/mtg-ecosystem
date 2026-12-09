@@ -33,29 +33,19 @@
   margin-block-end: var(--s-6);
 }
 .deckName { display: grid; gap: var(--s-2); justify-items: start; min-inline-size: 0; }
-.deckName h2 {
-  margin: 0;
-  font-family: var(--font-heading);
-  font-size: var(--text-display);
-  font-weight: var(--weight-heading);
-  letter-spacing: var(--tracking-heading);
-  line-height: var(--leading-display);
-  overflow-wrap: anywhere;
-}
+.deckName h2 { margin: 0; font-size: var(--text-2xl); font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
 .deckName p { margin: 0; color: var(--text-soft); font-size: var(--text-lg); }
 .deckDetails { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); }
 .metadata { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--s-3); color: var(--text-soft); }
 
-@media (max-width: 959px) {
-  .setup { gap: var(--s-7); }
-  .hero { grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: var(--s-6); }
-}
+@media (max-width: 959px) { .setup { gap: var(--s-7); } }
+@media (max-width: 1099px) { .hero { grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: var(--s-6); } }
 
 @media (max-width: 719px) {
   .selector { grid-template-columns: minmax(0, 1fr); inline-size: 100%; }
   .selector > :last-child { inline-size: 100%; }
   .hero { grid-template-columns: minmax(0, 1fr); }
-  .deckName h2 { font-size: var(--text-2xl); }
+  .deckName h2 { font-size: var(--text-xl); }
   .setup :is(button, a) { min-block-size: var(--tap); }
 }
 
