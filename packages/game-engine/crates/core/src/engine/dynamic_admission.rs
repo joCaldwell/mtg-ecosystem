@@ -152,10 +152,21 @@ pub enum CommanderPairing {
     Partner,
     DoctorsCompanion,
 }
-fn pairing(first: &BulkCardFacts, second: &BulkCardFacts) -> Option<CommanderPairing> {
-    if !first.legendary_creature || !second.legendary_creature {
-        return None;
+/// CR 903.3, 702.124a: two commanders need a pairing; a pair of commander
+/// cards with none is refused, and one with a non-commander is left to the
+/// role check.
+fn commander_pair(
+    first: &BulkCardFacts,
+    second: &BulkCardFacts,
+) -> Result<Option<CommanderPairing>, DeckGapCode> {
+    match pairing(first, second) {
+        None if first.commander && second.commander => Err(DeckGapCode::InvalidCommanderPair),
+        paired => Ok(paired),
     }
+}
+
+/// The partner and Doctor facts already require legendary creatures.
+fn pairing(first: &BulkCardFacts, second: &BulkCardFacts) -> Option<CommanderPairing> {
     if first.partner && second.partner {
         return Some(CommanderPairing::Partner);
     }
@@ -250,12 +261,9 @@ fn inspect(
         .collect::<Option<Vec<_>>>()
     {
         let allowed_pair = if let [first, second] = records.as_slice() {
-            report.commander_pairing = pairing(&first.facts, &second.facts);
-            if report.commander_pairing.is_none()
-                && first.facts.legendary_creature
-                && second.facts.legendary_creature
-            {
-                report.deck_issues.push(DeckGapCode::InvalidCommanderPair);
+            match commander_pair(&first.facts, &second.facts) {
+                Ok(paired) => report.commander_pairing = paired,
+                Err(code) => report.deck_issues.push(code),
             }
             report.commander_pairing.is_some()
         } else {
@@ -263,7 +271,7 @@ fn inspect(
         };
         if allowed_pair
             && records.iter().all(|row| {
-                row.facts.legendary_creature
+                row.facts.commander
                     && !policy.banned_ids.contains(&row.oracle_id)
                     && row.facts.commander_legality == CommanderLegality::Legal
                     && !row.facts.conspiracy
@@ -364,7 +372,7 @@ fn inspect_index_row(row: &BulkIndexRow, role: DeckRole, issues: &mut Vec<CardGa
     if row.facts.ante || row.facts.conspiracy {
         issues.push(CardGapIssue::new(CardGapCode::FinitePoolExclusion));
     }
-    if role == DeckRole::Commander && !row.facts.legendary_creature {
+    if role == DeckRole::Commander && !row.facts.commander {
         issues.push(CardGapIssue::new(CardGapCode::UnsupportedCommanderType));
     }
 }
@@ -377,9 +385,7 @@ fn inspect_definition(
     names: &BTreeMap<&str, BTreeSet<&str>>,
     issues: &mut Vec<CardGapIssue>,
 ) {
-    if role == DeckRole::Commander
-        && !commander_eligible(&d.characteristics, CommanderEligibility::LegendaryCreature)
-    {
+    if role == DeckRole::Commander && !commander_eligible(&d.characteristics) {
         issues.push(CardGapIssue::new(CardGapCode::UnsupportedCommanderType));
     }
     if !d.characteristics.basic {

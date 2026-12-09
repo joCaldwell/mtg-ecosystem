@@ -8,18 +8,12 @@ use std::collections::BTreeSet;
 #[serde(deny_unknown_fields)]
 pub struct CommanderPolicy {
     pub color_identity: ColorIdentityPolicy,
-    pub eligibility: CommanderEligibility,
     pub banned_list: String,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ColorIdentityPolicy {
     CommanderSubset,
-}
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CommanderEligibility {
-    LegendaryCreature,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
