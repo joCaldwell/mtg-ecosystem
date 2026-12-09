@@ -7,6 +7,7 @@ import { PlayCounterPanel } from './PlayCounters.tsx';
 import { FIT } from './play-fit.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
+import { PlayManaChips, poolHeld } from './PlayMana.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
 import styles from './PlaySeat.module.css';
 
@@ -95,7 +96,7 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   function openMenu(element: HTMLElement, x: number, y: number) { setPanel(null); setMenu({ x, y, element }); }
   const step = (delta: 1 | -1) => setLife && <button type="button" className={styles.step} aria-label={`${seat.name} ${delta < 0 ? 'loses' : 'gains'} one life`}
     onClick={() => setLife(Number(seat.life) + delta, handle)}><PlayIcon name={delta < 0 ? 'minus' : 'plus'} /></button>;
-  const marks = outcome || refused || shown.length > 0 || active.length > 0;
+  const marks = outcome || refused || shown.length > 0 || active.length > 0 || poolHeld(seat.pool);
   // The commander follows the name, quieter; the line ellipsizes as one.
   const named = <>{seat.name}{seat.acting && <span className={styles.acting}>Acting</span>}{seat.commander && <span className={styles.commander} data-play-commander=""> · {seat.commander}</span>}</>;
   return <section ref={drop.ref} className={styles.seat} style={tone} aria-label={seat.name} data-play-seat={seat.id} data-play-keep=""
@@ -159,6 +160,7 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
         {/* An icon stands for its counter's name, which stays its label. */}
         {shown.map((badge) => <PlayBadgeView key={badge.key} badge={badge.icon ? { ...badge, short: '' } : badge} className={styles.counter} hover={self}
           onAdjust={self && adapter.adjustPlayer ? (delta) => adapter.adjustPlayer!(badge.key, delta, handle) : undefined} />)}
+        <PlayManaChips pool={seat.pool} owner={seat.name} />
         {active.map((d) => self ? <button key={d.key} type="button" className={styles.designation} aria-pressed="true"
           title={d.label} aria-label={d.label} disabled={!adapter.toggleDesignation} onClick={() => adapter.toggleDesignation?.(d.key, handle)}>
           {d.icon && <PlayIcon name={d.icon} />}

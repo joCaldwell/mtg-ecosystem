@@ -3882,7 +3882,7 @@ fn move_replacement(
 
 /// The domain is physical cards and tokens. An explicit battlefield origin
 /// further restricts it to permanents (CR 108.2, 110.1, 111.1, 707.10).
-fn move_subject(filter: &ast::ObjectFilter, battlefield: bool) -> Option<Pred> {
+pub(crate) fn move_subject(filter: &ast::ObjectFilter, battlefield: bool) -> Option<Pred> {
     use ast::ObjectFilterCls as Class;
     if present_fields(filter)
         .into_iter()

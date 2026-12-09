@@ -2,7 +2,7 @@ import { GameSession } from "../app/session.ts";
 import type { GameRecord } from "../../../shared/contracts.ts";
 import type { GameBrowserHost } from "./host.ts";
 import { useEffect, useState } from "react";
-import { refusalMessage } from "./admission.ts";
+import { admissionMessage, refusalMessage } from "./admission.ts";
 import styles from "./LiveGamePage.module.css";
 
 type Grant = { gameId: string; attempt: number; file?: File; error?: string };
@@ -14,8 +14,8 @@ function savedStatus(game: GameRecord): string {
   if (game.pause === "human_timeout") return "The game stopped after the human decision time limit.";
   if (game.pause === "lifetime_exceeded") return "The game stopped after the game time limit.";
   if (game.pause === "owner_ended") return "You ended this game.";
-  if (game.state === "interrupted") return "";
-  return "Resume this game from Saved games.";
+  if (game.state === "paused" && game.pause === "native_unavailable" && game.absent_since != null) return "Waiting for its server.";
+  return "";
 }
 /** The route selects the match endpoint; imported bytes can never choose it.
  * Seat capabilities live only in this mounted grant/File and session memory. */
@@ -24,6 +24,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
   const { Button, ButtonLink, ErrorLine, ErrorPanel, Loading, ConfirmDialog } = host.ui;
   const [attempt, setAttempt] = useState(0);
   const [ending, setEnding] = useState<{ busy: boolean; error?: string } | null>(null);
+  const [resuming, setResuming] = useState<{ busy: boolean; error?: string } | null>(null);
   const [grant, setGrant] = useState<Grant | null>(null);
   const [saved, setSaved] = useState<Saved | null>(null);
   useEffect(() => host.startRequestBudget?.(), [gameId, host.startRequestBudget]);
@@ -85,6 +86,16 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
   const endable = !!game && game.state !== "completed" && game.state !== "interrupted";
   const denied = record?.denied === true;
   const retry = () => setAttempt(value => value + 1);
+  // Same as Resume on the Play page; a fresh attempt then reopens the table.
+  async function resume() {
+    setResuming({ busy: true });
+    try {
+      const result = await api.resumeGame(gameId);
+      if (result.admission.state === "supported" && result.admission.launch_ready && result.game?.state === "active") { setResuming(null); retry(); return; }
+      if (result.game) setSaved({ gameId, attempt, game: result.game });
+      setResuming({ busy: false, error: admissionMessage(result.admission) });
+    } catch (error) { setResuming({ busy: false, error: refusalMessage(error) ?? "Couldn't reach your game. Check your connection and try again." }); }
+  }
   async function end() {
     setEnding({ busy: true });
     try {
@@ -98,7 +109,12 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
   return <div className={styles.page}>
     {current?.file ? <h1 className={styles.hidden}>Game</h1>
       : <header className={styles.header}><h1>Game</h1><ButtonLink href={host.backHref}>Back to Play</ButtonLink></header>}
-    {inactive && <section className={current?.file ? styles.notice : styles.summary} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p>{!current?.file && endable && <Button onClick={() => setEnding({ busy: false })}>End game</Button>}</section>}
+    {inactive && <section className={current?.file ? styles.notice : styles.summary} aria-labelledby="saved-game-status"><h2 id="saved-game-status">{game.state === "completed" ? "Game complete" : game.state === "provisioning" ? "Preparing game" : game.state === "paused" ? "Game paused" : "Game interrupted"}</h2><p className={styles.stateDetail} role="status">{savedStatus(game)}</p>
+      {(game.state === "paused" || !current?.file && endable) && <div className={styles.actions}>
+        {game.state === "paused" && <Button variant="primary" disabled={resuming?.busy === true} onClick={() => void resume()}>{resuming?.busy ? "Resuming…" : "Resume"}</Button>}
+        {!current?.file && endable && <Button disabled={resuming?.busy === true} onClick={() => setEnding({ busy: false })}>End game</Button>}
+      </div>}
+      {resuming?.error && <ErrorLine>{resuming.error}</ErrorLine>}</section>}
     {record?.error && (!denied || current?.file || inactive) && <div className={styles.notice}>
       <ErrorPanel title={denied ? "This game is no longer available" : "Lost touch with this game"}>{denied ? "It may have been removed from your account." : "Trying again every few seconds."}</ErrorPanel>
     </div>}

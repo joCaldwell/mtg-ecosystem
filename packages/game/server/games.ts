@@ -29,6 +29,12 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   let closed = false, timer: ReturnType<typeof setInterval> | undefined, ticking: Promise<void> | undefined;
   const inflight = new Map<string, Promise<GameRecord>>();
   const owned = new Map<string, GameRecord>();
+  // Consecutive failed ensure/status calls per game on a host that stayed
+  // connected. A live game rides out a few; a longer outage pauses it as
+  // absence, which the next good sweep resumes, until too many in a row make
+  // it a fault that waits for Resume.
+  const failures = new Map<string, number>();
+  const TOLERATED = 3, RETRIED = 12;
   const sql = <T>(work: () => T) => ports.sql(work);
   function capture(actor: Actor, deckId: number, revision: number): GameDeck | Extract<GameAdmission, { state: "stale_revision" }> {
     const body = ports.captureOwnedDeck(actor, deckId, revision);
@@ -149,6 +155,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     // Recovery must retain unacknowledged stop ownership before every state
     // branch, including already paused/completed/interrupted records.
     if (!record.consumers_stopped) owned.set(record.id, record);
+    let supervising = false;
     try {
       if (!sameIdentity(record.identity, native.identity)) { diagnostic({ source: "coordinator", game_id: record.id, stage: "ensure", phase: "operation", cause: "identity_failure" }); owned.set(record.id, record); await pause(native, record, "identity_mismatch"); return record; }
       if (record.state === "paused" || record.state === "completed" || record.state === "interrupted") {
@@ -162,8 +169,10 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       // consumers. A concurrent account deletion must observe this false flag
       // and atomically retain its minimal native stop identity.
       if (!await save(record)) { owned.delete(record.id); return record; }
+      supervising = true;
       await call(signal => native.ensure(structuredClone(record), signal), timeout, { game_id: record.id, stage: "ensure", phase: "operation" });
       const status = await call(signal => native.status(structuredClone(record), signal), timeout, { game_id: record.id, stage: "status", phase: "operation" });
+      supervising = false; failures.delete(record.id);
       const validStatus = statusValid(status, !!record.server);
       if (!validStatus || !sameIdentity(record.identity, status.identity)) {
         diagnostic({ source: "coordinator", game_id: record.id, stage: "status", phase: "operation", cause: validStatus ? "identity_failure" : "status_invalid" });
@@ -185,10 +194,16 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       record.state = "active"; record.pause = null;
       if (!await save(record)) { await call(signal => native.stop(record, "owner_deleted", signal), timeout, { game_id: record.id, stage: "stop", phase: "owner_deleted" }); owned.delete(record.id); }
     } catch {
+      const lost = !!record.server && adapterFor(record) !== native;
+      const failed = supervising && !lost ? (failures.get(record.id) ?? 0) + 1 : 0;
+      if (failed) failures.set(record.id, failed);
+      // A slow or failed call to a host that is still there leaves a live game running.
+      if (failed && failed < TOLERATED && record.state === "active") return record;
       if (record.state !== "completed" && record.state !== "interrupted") {
         record.state = "paused"; record.pause = "native_unavailable";
-        // Losing the server mid-operation is absence, not a fault.
-        if (record.server && adapterFor(record) !== native) record.absent_since ??= Math.min(now(), record.updated_at);
+        // Losing the server mid-operation is absence, not a fault; so is a
+        // short outage of one still connected.
+        if (lost || failed && failed < RETRIED) record.absent_since ??= Math.min(now(), record.updated_at);
         await save(record);
       }
       // Do not release the consumer lease on failed stop; next sweep retries.
@@ -227,7 +242,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
           return saved ? JSON.parse(saved.record_json) as GameRecord : null;
         })();
         if (row && restartActor && !closed && row.state === "paused" && row.pause !== "human_timeout" && row.pause !== "lifetime_exceeded") {
-          endAbsence(row); row.state = "provisioning"; row.pause = null; row.consumers_stopped = false;
+          failures.delete(row.id); endAbsence(row); row.state = "provisioning"; row.pause = null; row.consumers_stopped = false;
           if (!writeRecord(row)) throw new ServiceError("This game is no longer available.", 404);
         }
         return row;
@@ -443,7 +458,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     // One queue per adapter: games on one host run in turn, but a server that
     // never answers cannot stall supervision of the site's or anyone else's.
     const queues = new Map<string, GameRecord[]>();
-    for (const record of records) if ((!["completed", "paused", "interrupted"].includes(record.state)) || !record.consumers_stopped || owned.has(record.id) || record.server && removed.has(record.server) && !ended(record)) {
+    // A game paused for absence comes back when its host answers again.
+    for (const record of records) if ((!["completed", "paused", "interrupted"].includes(record.state)) || record.pause === "native_unavailable" && record.absent_since != null || !record.consumers_stopped || owned.has(record.id) || record.server && removed.has(record.server) && !ended(record)) {
       const key = record.server ?? "", queue = queues.get(key);
       if (queue) queue.push(record); else queues.set(key, [record]);
     }

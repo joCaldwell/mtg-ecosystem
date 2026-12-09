@@ -18,10 +18,14 @@ test('live table preserves exact totals, private hand image rules, and own-origi
   changed.state.observation.view.players[0]!.life = '9007199254740993';
   changed.state.observation.view.players[1]!.poison_counters = '9007199254740993';
   changed.state.observation.view.players[0]!.mana = { G: '9007199254740993' };
+  changed.state.observation.view.players[1]!.restricted_mana = [{ color: 'R', amount: '2',
+    restriction: { permit: [{ purchase: 'spell', filter: [{ atom: 'type', kind: 'creature' }] }] } }] as never;
   changed.lifecycle = { status: 'faulted' };
   const table = livePlayModel(changed, metadata)!;
   assert.equal(table.player.life, '9007199254740993');
-  assert.equal(table.player.counters.find(b => b.key === 'mana-G')?.value, '9007199254740993');
+  assert.equal(table.player.pool?.mana.G, '9007199254740993');
+  const restricted = table.opponents?.[0]?.pool?.restricted?.[0];
+  assert.ok(restricted?.color === 'R' && restricted.amount === '2' && /creature spells/.test(restricted.label));
   assert.equal(table.opponents?.[0]?.counters.find(b => b.key === 'poison')?.value, '9007199254740993');
   assert.ok(table.hand.cards.length > 0 && table.hand.cards.every(c => !c.face.image));
   assert.ok(table.player.zones[0]!.cards[0]?.face.image);
