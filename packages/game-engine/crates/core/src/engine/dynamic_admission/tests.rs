@@ -19,11 +19,11 @@ fn dynamic_pairing_requires_the_exact_pregame_keyword_and_doctor_types() {
     );
     let second = facts(creature, "Partner", &["Partner"]);
     assert_eq!(pairing(&partner, &second), Some(CommanderPairing::Partner));
-    // CR 903.3, 702.124a: a Vehicle commander pairs with no one yet.
+    // CR 903.3, 702.124h: a Vehicle commander with partner pairs too.
     let vehicle = facts("Legendary Artifact — Vehicle", "Partner", &["Partner"]);
     assert_eq!(
         commander_pair(&partner, &vehicle),
-        Err(DeckGapCode::InvalidCommanderPair)
+        Ok(Some(CommanderPairing::Partner))
     );
     for text in [
         "Partner with Fixture",

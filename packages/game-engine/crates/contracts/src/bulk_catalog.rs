@@ -214,7 +214,8 @@ impl BulkCardFacts {
                     | "Doctor's companion (You can have two commanders if the other is the Doctor.)"
             )
         });
-        let partner = legendary_creature
+        // CR 702.124h: partner pairs any two commanders (CR 903.3).
+        let partner = commander
             && oracle_text.lines().any(|line| {
                 matches!(
                     line,

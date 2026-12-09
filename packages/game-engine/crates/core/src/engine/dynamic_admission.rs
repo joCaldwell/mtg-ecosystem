@@ -165,7 +165,8 @@ fn commander_pair(
     }
 }
 
-/// The partner and Doctor facts already require legendary creatures.
+/// The partner fact already requires a commander (CR 702.124h) and the
+/// Doctor facts legendary creatures (CR 702.124m).
 fn pairing(first: &BulkCardFacts, second: &BulkCardFacts) -> Option<CommanderPairing> {
     if first.partner && second.partner {
         return Some(CommanderPairing::Partner);
