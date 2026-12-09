@@ -26,7 +26,7 @@ export function tokenSummary(token: Pick<DeckToken, "kind" | "type_line" | "powe
   if (token.kind === "emblem") return "Emblem";
   const type = token.type_line.replace(/(^|\/\/ )Token /g, "$1").trim() || token.type_line;
   const pt = token.power != null && token.toughness != null ? `${token.power}/${token.toughness}` : "";
-  return [pt, type].filter(Boolean).join(" · ");
+  return [pt, type].filter(Boolean).join(", ");
 }
 
 /** While a filter is active, a token shows when a card that makes it does. */

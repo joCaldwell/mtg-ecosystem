@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-pub(super) fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Failure> {
+pub(crate) fn keyword(grant: &ast::GainedAbility) -> Result<KeywordAbility, Failure> {
     let keyword = bare_keyword(grant, None)?;
     serde::Deserialize::deserialize(
         serde::de::value::StrDeserializer::<serde::de::value::Error>::new(keyword),

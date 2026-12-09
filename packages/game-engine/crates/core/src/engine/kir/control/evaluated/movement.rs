@@ -195,6 +195,15 @@ fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<
         SetExpr::One {
             object: Ref::Target { slot },
         } => return graveyard_target(*slot as usize),
+        // CR 113.6m, 400.7: an ability that functions from its card's
+        // graveyard moves that card only while it is the same object there.
+        SetExpr::One {
+            object: Ref::Source,
+        } => txn
+            .entry(txn.kernel_root()?.stack_id)?
+            .source_facts
+            .as_ref()
+            .is_some_and(|fact| matches!(fact.zone, Zone::Graveyard { .. })),
         SetExpr::Targets { slots } => {
             let Some(slot) = slots.first() else {
                 return Ok(false);

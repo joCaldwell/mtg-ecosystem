@@ -405,7 +405,7 @@ fn current_keywords_with_sources(
     let mut keywords = if present && txn.printed_abilities_lost_with_sources(object, sources)? {
         vec![]
     } else {
-        txn.copiable_definition(object)?.keywords.clone()
+        txn.copiable_keywords(object)?
     };
     if !present {
         return Ok(keywords);

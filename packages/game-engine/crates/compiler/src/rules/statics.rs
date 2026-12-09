@@ -1177,9 +1177,11 @@ fn zoned_scope(what: &ast::ObjectRef) -> Result<Option<Scope>, Failure> {
     }))
 }
 
-/// CR 707.5, 614.1c: "you may have this enter as a copy of [a permanent]".
-/// Copy exceptions, extra entry instructions and durations are refused by
-/// field until they lower.
+/// CR 707.5, 614.1c: "you may have this enter as a copy of [a permanent]",
+/// with its exceptions (CR 707.9): added card types, removed supertypes and
+/// gained keywords modify the copied values; entering tapped and the entry
+/// counters ride on the entry. Every other exception, and a copy that
+/// lasts only for a duration, is refused by name.
 fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
     let ast::StaticEffectEntryCopy {
         what,
@@ -1192,16 +1194,6 @@ fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
     } = x;
     if !crate::references::names_source(what) {
         return Err(gap("entry-copy:source"));
-    }
-    for (present, field) in [
-        (changes.is_some(), "changes"),
-        (entry_exceptions.is_some(), "entryExceptions"),
-        (entry.is_some(), "entry"),
-        (duration.is_some(), "duration"),
-    ] {
-        if present {
-            return Err(gap(&format!("entry-copy:{field}")));
-        }
     }
     let ast::StaticEffectEntryCopyModel::Choose(choose) = &**model else {
         return Err(gap("entry-copy:reference"));
@@ -1223,9 +1215,109 @@ fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
     if !admits_no_aura(&choices) {
         return Err(gap("entry-copy:aura"));
     }
+    if duration.is_some() {
+        return Err(gap("entry-copy:duration"));
+    }
     Ok(StaticEffect::EnterAsCopy {
         choices,
         optional: optional.is_some(),
+        exceptions: changes
+            .iter()
+            .flatten()
+            .map(copy_change)
+            .collect::<Result<_, _>>()?,
+        counters: entry_exceptions
+            .iter()
+            .flatten()
+            .map(entry_copy_counter)
+            .collect::<Result<_, _>>()?,
+        tapped: entry.is_some(),
+    })
+}
+
+/// CR 707.9b, 707.9d: a copy exception that adds card types "in addition
+/// to its other types", removes supertypes, or gains keywords.
+fn copy_change(change: &ast::CopyCharacteristicChange) -> Result<kir::CopyException, Failure> {
+    match change {
+        ast::CopyCharacteristicChange::Types(change) => {
+            let ast::TypeChange {
+                card_types,
+                subtypes: None,
+                chosen_subtype: None,
+                supertypes,
+            } = &*change.types
+            else {
+                return Err(gap("entry-copy:subtypes"));
+            };
+            let add = match card_types.as_deref() {
+                None => vec![],
+                Some(ast::TypeChangeCardTypes {
+                    operation: ast::TypeChangeCardTypesOperation::Add,
+                    types,
+                }) => types
+                    .iter()
+                    .map(|kind| crate::operands::card_kind(kind, "entry-copy:type"))
+                    .collect::<Result<_, _>>()?,
+                Some(_) => return Err(gap("entry-copy:set-types")),
+            };
+            let remove_supertypes = match supertypes.as_deref() {
+                None => vec![],
+                Some(ast::TypeChangeSupertypes {
+                    operation: ast::TypeChangeSupertypesOperation::Remove,
+                    types,
+                }) => types
+                    .iter()
+                    .map(|name| {
+                        crate::operands::spelled(name)
+                            .ok_or_else(|| gap(&format!("entry-copy:supertype:{name}")))
+                    })
+                    .collect::<Result<_, _>>()?,
+                Some(_) => return Err(gap("entry-copy:add-supertypes")),
+            };
+            Ok(kir::CopyException::Types {
+                add,
+                remove_supertypes,
+            })
+        }
+        ast::CopyCharacteristicChange::Abilities(change) => Ok(kir::CopyException::Keywords {
+            keywords: change
+                .abilities
+                .iter()
+                .map(|ability| {
+                    crate::rules::gained_keyword(ability).map_err(|_| gap("entry-copy:ability"))
+                })
+                .collect::<Result<_, _>>()?,
+        }),
+        ast::CopyCharacteristicChange::Colors(_) => Err(gap("entry-copy:colors")),
+        ast::CopyCharacteristicChange::PowerToughness(_) => Err(gap("entry-copy:power-toughness")),
+        ast::CopyCharacteristicChange::Name(_) => Err(gap("entry-copy:name")),
+    }
+}
+
+/// CR 707.9e, 707.9f, 122.6: "it enters with N additional [kind] counters
+/// on it if it's a [type]".
+fn entry_copy_counter(
+    item: &ast::StaticEffectEntryCopyEntryExceptionsItem,
+) -> Result<kir::EntryCopyCounter, Failure> {
+    use ast::StaticEffectEntryCopyEntryExceptionsItemEntrantType as Entrant;
+    let if_type = match item.entrant_type {
+        Some(Entrant::Creature) => CardKind::Creature,
+        Some(Entrant::Planeswalker) => CardKind::Planeswalker,
+        None => return Err(gap("entry-copy:counter-entrant")),
+    };
+    let count = crate::operands::fixed_count(&item.count)
+        .filter(|count| *count > 0)
+        .ok_or_else(|| gap("entry-copy:counter-count"))?;
+    let counter = match item.counter.r#type.as_str() {
+        "loyalty" => kir::CounterKind::Loyalty,
+        name => crate::operands::object_counter_kind(name)?,
+    };
+    Ok(kir::EntryCopyCounter {
+        entry: kir::EntryCounter {
+            counter,
+            amount: kir::Amount::fixed(i64::from(count)),
+        },
+        if_type,
     })
 }
 

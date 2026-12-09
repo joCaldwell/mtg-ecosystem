@@ -3,7 +3,7 @@
 // keeps <main> and the sidebar where they are and swaps only these, so an
 // iPad rotating across 1100 px does not remount the page.
 import { useEffect, useState } from "react";
-import { Badge, Button, Dialog } from "../ui/index.ts";
+import { Button, Dialog } from "../ui/index.ts";
 import { href, type Route } from "./routes.ts";
 import { useInbox } from "./Inbox.tsx";
 import { Sidebar } from "./Sidebar.tsx";
@@ -31,7 +31,7 @@ export function TabletBar({ route }: { route: Route }) {
       <span className={styles.location}>{route.page === "deck"
         ? <Button size="touch" onClick={() => window.dispatchEvent(new Event("deck-details"))} aria-haspopup="dialog">Deck details</Button>
         : names[route.page]}</span>
-      <a className={styles.inboxLink} href={href({ page: "inbox" })} aria-current={route.page === "inbox" ? "page" : undefined}>Inbox {waiting > 0 && <><Badge tone="agent" className={styles.inboxBadge}>{waiting}</Badge><span className="visually-hidden"> waiting</span></>}</a>
+      <a className={styles.inboxLink} href={href({ page: "inbox" })} aria-current={route.page === "inbox" ? "page" : undefined}>Inbox{waiting > 0 && <> <span className={styles.inboxCount}>{waiting}</span><span className="visually-hidden"> waiting</span></>}</a>
     </header>
     {open && <Dialog title="Navigation" placement="drawer" onClose={() => setOpen(false)}><Sidebar route={route} brand={false} /></Dialog>}
   </>;

@@ -244,7 +244,7 @@ fn validate_characteristic_identity(
     if face_down && (transforms > 0 || definition.face_down.is_none()) {
         return Err("captured face-down facts for a card that cannot be face down".into());
     }
-    let face = txn.copiable_values(view)?.current()?;
+    let values = txn.copiable_values(view)?;
     let mut base =
         if copy.is_none() && definition.layout == FaceLayout::Split && zone != Zone::Stack {
             if source.face != CardFace::Front {
@@ -252,7 +252,8 @@ fn validate_characteristic_identity(
             }
             definition.card_characteristics().into_owned()
         } else {
-            face.characteristics.clone()
+            // CR 707.9b: the copy exceptions are copiable values.
+            values.characteristics()?.into_owned()
         };
     // CR 208.3: on the battlefield only a creature has power and toughness;
     // elsewhere an object has its printed values.
@@ -554,8 +555,15 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
         }
         // CR 712.15: the face the damage source had when its facts were
         // captured.
-        let source_definition = txn.fact_definition(&d.source)?;
-        let expected_keywords = source_definition.keywords.as_slice();
+        let source_keywords = txn
+            .copiable_values(CopiableView::Fact {
+                source: d.source.object,
+                transforms: d.source.transforms,
+                face_down: d.source.face_down,
+                copy: d.source.copy.as_ref(),
+            })?
+            .keywords()?;
+        let expected_keywords = &*source_keywords;
         let battlefield_creature = d.source.zone == Zone::Battlefield
             && d.source.characteristics.has_type(CardKind::Creature);
         // CR 113.10, 305.7: an admitted static or resolved effect can

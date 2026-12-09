@@ -382,16 +382,73 @@ impl ActivatedAbility {
         }
     }
 
-    /// CR 702.84a: this is exactly an unearth ability.
-    pub fn is_unearth(&self) -> bool {
-        let Some(cost) = self.cost.mana_only() else {
-            return false;
-        };
-        let block = self.program.instructions.first().map(|i| match i {
-            Instruction::Kernel { source_block, .. } => *source_block,
-        });
-        block.is_some_and(|block| *self == Self::unearth(block, cost.clone()))
+    /// CR 113.6m, 400.7: a graveyard ability paying only mana whose effect
+    /// moves this card out of its graveyard, optionally ("you may"), and
+    /// reads nothing of it afterward but the delayed exile of the object it
+    /// became (CR 702.84a's unearth). The card stays in the graveyard until
+    /// the ability resolves.
+    pub fn moves_own_graveyard_card(&self) -> bool {
+        self.functioning_zone == FunctioningZone::Graveyard
+            && self.cost.mana_only().is_some()
+            && self.modal.is_none()
+            && self.program.targets.is_empty()
+            && match self.program.instructions.as_slice() {
+                [Instruction::Kernel { node, .. }] => moves_own_card(node),
+                [
+                    Instruction::Kernel { node: first, .. },
+                    Instruction::Kernel {
+                        node:
+                            kir::Node::Delayed {
+                                capture_from: Some(0),
+                                ..
+                            },
+                        ..
+                    },
+                ] => moves_source(first),
+                _ => false,
+            }
     }
+}
+
+impl TriggeredAbility {
+    /// CR 113.6m, 603.3a, 400.7: a trigger whose effect only moves this card
+    /// out of its graveyard, optionally ("you may"), functions from that
+    /// graveyard unless its event put the card there or reads it leaving the
+    /// battlefield. Its condition reads nothing of the card.
+    pub fn moves_own_graveyard_card(&self) -> bool {
+        let TriggerCondition::Event {
+            pattern,
+            intervening_if,
+            match_if,
+            ..
+        } = &self.condition;
+        self.functioning_zone == FunctioningZone::Graveyard
+            && pattern.functioning_zone() == Some(FunctioningZone::Battlefield)
+            && !pattern.looks_back()
+            && intervening_if.is_none()
+            && match_if.is_none()
+            && self.chapter.is_none()
+            && self.modal.is_none()
+            && self.program.targets.is_empty()
+            && matches!(self.program.instructions.as_slice(), [Instruction::Kernel { node, .. }] if moves_own_card(node))
+    }
+}
+
+/// CR 400.7: the move of this ability's own card, optionally ("you may").
+fn moves_own_card(node: &kir::Node) -> bool {
+    moves_source(node) || matches!(node, kir::Node::Optional { node, .. } if moves_source(node))
+}
+
+fn moves_source(node: &kir::Node) -> bool {
+    matches!(
+        node,
+        kir::Node::Do(kir::Verb::Move {
+            what: kir::SetExpr::One {
+                object: kir::Ref::Source
+            },
+            ..
+        })
+    )
 }
 
 impl TriggeredAbility {

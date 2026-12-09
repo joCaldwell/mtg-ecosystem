@@ -57,3 +57,33 @@ export function draftedPairs(pairing: TablePairing, draft: TableDraft): { slot: 
 export function subjectSlots(pairing: TablePairing, handle: string): PairSlot[] {
   return pairing.slots.filter((slot) => slot.subject.handle === handle);
 }
+
+/** A drag of subjects onto `handle`, as the playtester attacks by dropping
+ * creatures on a seat: each dragged subject is paired with its partner on
+ * that handle: one with room keeps what it was paired with too, otherwise
+ * it moves there. A null handle (dropped back on the viewer's board) unpairs them.
+ * Subjects core does not let pair there are skipped. Null when nothing
+ * changes, so a drop target lights only when the drop would do something. */
+export function dropTablePairs(request: Decision, pairing: TablePairing, draft: TableDraft, ids: readonly string[], handle: string | null): TableDraft | null {
+  let next: TableDraft = pairing.slots.map((slot) => draft[slot.slot] ?? []);
+  let changed = false;
+  for (const id of ids) {
+    const slot = subjectSlots(pairing, id)[0];
+    const at = slot && next[slot.slot];
+    if (!slot || !at) continue;
+    const cleared = next.map((picks, i) => i === slot.slot ? [] : picks);
+    if (handle === null) {
+      if (at.length) { next = cleared; changed = true; }
+      continue;
+    }
+    if (at.some((i) => slot.allowed.find((e) => e.index === i)?.handle === handle)) continue;
+    // A subject with room (a creature that may block several attackers)
+    // adds the end; one without moves to it.
+    const added = slot.allowed.find((e) => e.handle === handle && at.length < slot.max && admitsTablePick(request, next, { slot: slot.slot, index: e.index }));
+    const end = added ?? slot.allowed.find((e) => e.handle === handle && admitsTablePick(request, cleared, { slot: slot.slot, index: e.index }));
+    if (!end) continue;
+    next = (added ? next : cleared).map((picks, i) => i === slot.slot ? [...(added ? at : []), end.index] : picks);
+    changed = true;
+  }
+  return changed ? next : null;
+}

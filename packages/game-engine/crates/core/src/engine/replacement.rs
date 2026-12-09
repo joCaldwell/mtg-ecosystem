@@ -204,10 +204,14 @@ pub enum ReplacementChoice {
     },
     /// CR 707.5, 614.1c: which permanent the entrant enters as a copy of,
     /// among `candidates` (the matching permanents on the battlefield before
-    /// the entry); with `optional`, none.
+    /// the entry); with `optional`, none. `copying`: the original whose
+    /// copied "enters as a copy" rule asks, once the entrant is a copy of it
+    /// (CR 614.12); none for the entrant's own rule.
     EntryCopy {
         candidates: Vec<ObjectId>,
         optional: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        copying: Option<ObjectId>,
     },
     Move {
         offer: MoveOffer,
@@ -405,8 +409,9 @@ impl RulesTxn {
         chooser: PlayerId,
         candidates: Vec<ObjectId>,
         optional: bool,
+        copying: Option<ObjectId>,
     ) -> Result<Option<ObjectId>, RuleError> {
-        entry_copy(self, holder, chooser, candidates, optional)
+        entry_copy(self, holder, chooser, candidates, optional, copying)
     }
 
     #[inline]
@@ -733,6 +738,7 @@ fn entry_copy(
     chooser: PlayerId,
     candidates: Vec<ObjectId>,
     optional: bool,
+    copying: Option<ObjectId>,
 ) -> Result<Option<ObjectId>, RuleError> {
     let request = OrderRequest {
         chooser,
@@ -741,6 +747,7 @@ fn entry_copy(
         choice: ReplacementChoice::EntryCopy {
             candidates,
             optional,
+            copying,
         },
     };
     let ReplacementAnswer::EntryCopy { original } = txn.replacement_answer(request)? else {
@@ -926,6 +933,7 @@ fn order_answer(request: &OrderRequest, input: &PendingInput) -> Result<OrderAns
     if let ReplacementChoice::EntryCopy {
         candidates,
         optional,
+        ..
     } = &request.choice
     {
         let original = match input.objects()?.as_slice() {
@@ -1257,6 +1265,7 @@ fn validate_replacement_order(txn: &RulesTxn) -> Result<(), String> {
                 ReplacementChoice::EntryCopy {
                     candidates,
                     optional,
+                    ..
                 },
                 ReplacementAnswer::EntryCopy { original },
             ) => original.map_or(*optional, |object| candidates.contains(&object)),

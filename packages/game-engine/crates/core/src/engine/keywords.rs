@@ -132,8 +132,7 @@ fn has_color(source: &Characteristics) -> bool {
 }
 fn printed_protection_from_everything(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
     Ok(txn
-        .copiable_definition(object)?
-        .keywords
+        .copiable_keywords(object)?
         .contains(&KeywordAbility::ProtectionFromEverything)
         && !txn.printed_abilities_lost(object)?)
 }

@@ -4,6 +4,7 @@
   min-height: 100dvh;
 }
 
+/* Lineless glass over the content, as everywhere text sits on art. */
 .bar {
   position: sticky;
   top: 0;
@@ -12,43 +13,48 @@
   align-items: center;
   gap: var(--s-4);
   height: var(--phone-bar-h);
-  padding: 0 var(--s-4);
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
+  padding: 0 var(--s-4) 0 var(--s-2);
+  background: var(--glass-solid);
+  backdrop-filter: var(--glass-filter);
 }
 
 .brand {
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   width: var(--tap);
   height: var(--tap);
+  color: var(--sel);
 }
-
-.brand { color: var(--text); }
 .mark { --brand-mark-h: var(--brand-mark-rail); }
 
-.nav {
-  display: flex;
-  gap: var(--s-2);
-}
+.title { flex: 1; min-width: 0; overflow: hidden; font-size: var(--text-lg); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 
-.nav a {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-3);
-  min-height: var(--tap);
-  padding: 0 var(--s-3);
-  border-radius: var(--r-md);
-  color: var(--muted);
-}
-
-.nav a[aria-current="page"] {
-  background: var(--raised);
-  color: var(--text);
-}
+.inbox { display: inline-flex; align-items: center; min-height: var(--tap); color: var(--muted); font-size: var(--text-sm); }
+.inbox[aria-current="page"] { color: var(--text); }
+.count { margin-left: var(--s-2); color: var(--sel); font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .main {
   flex: 1;
   min-width: 0;
+  padding-bottom: calc(var(--phone-tabs-h) + env(safe-area-inset-bottom));
 }
+
+/* The sections, along the bottom; the current one carries an ivory bar. */
+.tabs {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: var(--z-sticky);
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  height: calc(var(--phone-tabs-h) + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--glass-solid);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: 0 -1px 0 var(--line);
+}
+.tabs a { position: relative; display: grid; place-items: center; color: var(--muted); font-size: var(--text-xs); }
+.tabs a[aria-current="page"] { color: var(--text); }
+.tabs a[aria-current="page"]::before { content: ""; position: absolute; top: 0; left: 30%; right: 30%; height: 2px; background: var(--sel); }

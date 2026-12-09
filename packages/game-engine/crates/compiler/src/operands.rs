@@ -558,6 +558,8 @@ pub(crate) struct Scope {
     pub(crate) captured_result: Option<u32>,
     /// CR 603.7c: the enclosing event role captured by this delayed ability.
     pub(crate) captured_event_object: Option<kir::EventObjectRole>,
+    /// CR 113.6m: the ability functions from its card's graveyard.
+    pub(crate) graveyard_source: bool,
 }
 
 /// CR 603.2: the roles a trigger's lowered event pattern supplies to its

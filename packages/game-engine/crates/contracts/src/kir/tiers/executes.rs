@@ -1104,16 +1104,37 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             false,
         );
     }
-    // CR 702.84a: unearth is a sorcery-speed graveyard ability of a
-    // permanent card paying one fixed mana cost.
+    // CR 113.6m, 110.4: a graveyard ability paying one fixed mana cost
+    // moves its own card; only a permanent card enters the battlefield
+    // (CR 702.84a's unearth among them).
     if a.functioning_zone == FunctioningZone::Graveyard
         && let Some(cost) = a.cost.mana_only()
     {
-        if !a.is_unearth()
-            || !matches!(
-                d.characteristics.kind,
-                CardKind::Creature | CardKind::Artifact | CardKind::Enchantment
-            )
+        let to_hand = a
+            .program
+            .instructions
+            .iter()
+            .any(|Instruction::Kernel { node, .. }| {
+                node.any_verb(&mut |verb| {
+                    matches!(
+                        verb,
+                        kir::Verb::Move {
+                            to: kir::Destination::OwnerHand,
+                            ..
+                        }
+                    )
+                })
+            });
+        if !a.moves_own_graveyard_card()
+            || (!to_hand
+                && !matches!(
+                    d.characteristics.kind,
+                    CardKind::Land
+                        | CardKind::Creature
+                        | CardKind::Artifact
+                        | CardKind::Enchantment
+                        | CardKind::Planeswalker
+                ))
             || cost.generic.is_negative()
             || cost.colored.contains(&Color::C)
             || (cost.generic == Quantity::zero() && cost.colored.is_empty())
@@ -1354,7 +1375,13 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
             }
         }
     }
-    let zone = pattern.functioning_zone().expect("checked event zone");
+    // CR 113.6m: the event names the zone, unless the effect moves the
+    // card out of its graveyard.
+    let zone = if a.moves_own_graveyard_card() {
+        FunctioningZone::Graveyard
+    } else {
+        pattern.functioning_zone().expect("checked event zone")
+    };
     let source_kind = match zone {
         // CR 702.85a, 305.9: any spell, never a land.
         FunctioningZone::Stack => kind != CardKind::Land,

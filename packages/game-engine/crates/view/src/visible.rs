@@ -326,6 +326,11 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     /// `ActivatedAbilityIdentity::Gained` indexes this list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gained_abilities: Vec<VisibleGainedAbility>,
+    /// CR 707.9b: how the copy exceptions change the printed card
+    /// `copied_oracle_id` names: card types added, supertypes removed and
+    /// keywords added. Shown with `copied_oracle_id`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copy_exceptions: Vec<mtg_contracts::kir::CopyException>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restrictions: Vec<CreatureRestriction>,
     /// CR 602.5, 605.1a: the activated abilities of this battlefield
@@ -408,6 +413,7 @@ impl<H, E> VisibleObject<H, E> {
                 .map(|a| a.map_handles(&mut convert, &mut effect))
                 .collect(),
             gained_abilities: self.gained_abilities,
+            copy_exceptions: self.copy_exceptions,
             restrictions: self.restrictions,
             activation_ban: self.activation_ban,
             token: self.token,

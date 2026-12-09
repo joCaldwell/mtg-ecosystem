@@ -19228,6 +19228,33 @@
       "archive_line": 39368
     },
     {
+      "file": "cards/340bbe8b-e987-4c3e-ab4e-9dee63e57d4f.json",
+      "oracle_id": "340bbe8b-e987-4c3e-ab4e-9dee63e57d4f",
+      "record_sha256": "b644a1a134b3132fccfd8041e81fd750f1dc332294123b0eeed8c667c480ae3a",
+      "source_sha256": "c7107df0c6d3c9f0964a4a3dd2c4272c4423bb2258201660e6223d3b326a7036",
+      "ast_sha256": "a2a2a298a9a1c0e393c90e35d9b3c749bae16f5945b9a86089f38c42ffd23d19",
+      "archive": "archive-manifest-r7-candidate-2c17d2041d2f0e113f6deeda45d7509cee4cbdb5766439d22d047faa55dc1d42.json",
+      "archive_line": 7899
+    },
+    {
+      "file": "cards/4001b868-ada1-43f4-92e2-27ab0e80c913.json",
+      "oracle_id": "4001b868-ada1-43f4-92e2-27ab0e80c913",
+      "record_sha256": "d3f1429276b1b96ffb3520c5a4a751e3b7f1bc2b8619a588fdba3dac524e52c9",
+      "source_sha256": "af5e05440666f9b23fbde905490bba706f9f132ae90927fefeceb7bd8a42f58d",
+      "ast_sha256": "f80da7b8d3e3b64529d8f313f2c395302ff29438aca3a237f8e44b848ff255b7",
+      "archive": "archive-manifest-r7-candidate-2c17d2041d2f0e113f6deeda45d7509cee4cbdb5766439d22d047faa55dc1d42.json",
+      "archive_line": 9802
+    },
+    {
+      "file": "cards/8dcb35e5-ae44-455f-86e3-4a77d496ff34.json",
+      "oracle_id": "8dcb35e5-ae44-455f-86e3-4a77d496ff34",
+      "record_sha256": "cd6ad7d772c59ba31db879e4a81949784b5a8af84fcf4897f4ad3fb073e557b8",
+      "source_sha256": "3bb907bbac8e4c6f817a3d826ee1a1207042cbedd3d36824744f6ae1974f57b1",
+      "ast_sha256": "c9e9bfbd65afb2ae3ff49cc90239c3e6a55f1f1dd0a10cf4d4c0b12441405a09",
+      "archive": "archive-manifest-r7-candidate-2c17d2041d2f0e113f6deeda45d7509cee4cbdb5766439d22d047faa55dc1d42.json",
+      "archive_line": 21749
+    },
+    {
       "file": "cards/608293f1-34aa-4e55-8389-73f975858de6.json",
       "oracle_id": "608293f1-34aa-4e55-8389-73f975858de6",
       "record_sha256": "4686e33634b1875955a2644fa94ea601dd75320fe147dd6ee8bda21fa2b01277",
@@ -19280,6 +19307,42 @@
       "ast_sha256": "b33b66b8e4bb9d70e168da4e21e15880cea4ae2b5f52d6de5e5357b6bde100a5",
       "archive": "archive-manifest-r7-candidate-2c17d2041d2f0e113f6deeda45d7509cee4cbdb5766439d22d047faa55dc1d42.json",
       "archive_line": 15575
+    },
+    {
+      "file": "cards/0a8e5c48-885d-4ea8-9c68-a3e9213d4289.json",
+      "oracle_id": "0a8e5c48-885d-4ea8-9c68-a3e9213d4289",
+      "record_sha256": "4c4cb187e881373128c0341bbfab97c831012d83259d33ff38606d98e5399959",
+      "source_sha256": "b554c51153b8f35721d9989418bb35e8669029dba8426c55c59d445f8355469a",
+      "ast_sha256": "631191759bf1ff219dbc19780c11017bebb197774e3d79092c786b81b8947c34",
+      "archive": "archive-manifest-r7-candidate-2c17d2041d2f0e113f6deeda45d7509cee4cbdb5766439d22d047faa55dc1d42.json",
+      "archive_line": 1642
+    },
+    {
+      "file": "cards/326d9b5c-ac04-45b5-9a8c-a9be7d8cca1b.json",
+      "oracle_id": "326d9b5c-ac04-45b5-9a8c-a9be7d8cca1b",
+      "record_sha256": "76c240037c9e686bcfcfa83f910ac99af7607cb5b3b4fb446319cad7bf8a16e3",
+      "source_sha256": "7cfdb011b4747d09ba3f041e3419d33b845b74b8c4d68cf14875fbe84af8035c",
+      "ast_sha256": "b98c36849cf63b7e024e06009d99a1649b3d5776f0df696240d90a2e638c8ed7",
+      "archive": "archive-manifest-r7-candidate-2c17d2041d2f0e113f6deeda45d7509cee4cbdb5766439d22d047faa55dc1d42.json",
+      "archive_line": 7648
+    },
+    {
+      "file": "cards/0ef760f4-bbec-4735-8d60-fc24d973452a.json",
+      "oracle_id": "0ef760f4-bbec-4735-8d60-fc24d973452a",
+      "record_sha256": "f29f21f95f22b628785b38af7fb2d8e7460372f7931d54696e25658677e7d76e",
+      "source_sha256": "d5c28d789aa4744fa3c340f7b6ee3328156165772795c826159def4a45e71c8c",
+      "ast_sha256": "2e7292058e7469bc8532e90b0e8fd5ddd216025ca6ca85f75541799d4ec55c35",
+      "archive": "archive-manifest-r7-candidate-2c17d2041d2f0e113f6deeda45d7509cee4cbdb5766439d22d047faa55dc1d42.json",
+      "archive_line": 2294
+    },
+    {
+      "file": "cards/e97f9c2b-b41e-4f36-9245-77c0ac125647.json",
+      "oracle_id": "e97f9c2b-b41e-4f36-9245-77c0ac125647",
+      "record_sha256": "6badd6f2b289ff36ec2c1d2bdb0cb7152fcebdd1e32ba836aaa6b29cd6794c85",
+      "source_sha256": "006dc7e745cd7ce5984560e803b4802315cf4676241f4ce16a18a9ef557d5396",
+      "ast_sha256": "b78d9e92144e4d724de24004d17c7a79e87042e1fa121dcdfdc531a26c6603e3",
+      "archive": "archive-manifest-r7-candidate-2c17d2041d2f0e113f6deeda45d7509cee4cbdb5766439d22d047faa55dc1d42.json",
+      "archive_line": 35877
     }
   ]
 }

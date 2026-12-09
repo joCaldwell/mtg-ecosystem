@@ -1,7 +1,7 @@
+/* A section head in sentence case: no capitals, no tracking. */
 .eyebrow {
-  color: var(--faint);
-  font-size: var(--text-xs);
+  color: var(--text);
+  font-size: var(--text-lg);
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  line-height: var(--leading);
 }

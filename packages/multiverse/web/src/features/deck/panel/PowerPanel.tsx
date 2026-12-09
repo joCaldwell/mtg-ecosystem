@@ -34,15 +34,15 @@ export function PowerPanel() {
       <Row justify="between"><Eyebrow as="h2">Deck power</Eyebrow><Button size="sm" reach disabled={readOnly} onClick={() => setEditing("assessment")}>{a ? "Reassess" : "Assess deck"}</Button></Row>
       <div className={styles.summary}>
         <Stack gap={2}><Text size="xs" tone="muted">Current assessment</Text><Text size="xl" tone={a?.stale ? "warn" : "soft"}>{a ? bracketLabel(a.mapping) : "Not assessed"}</Text>
-          {a && <Text size="xs" tone="muted"><Byline agent={!a.owner_touched}>{a.author_display ?? a.author}</Byline> · {ago(a.created_at)}</Text>}
+          {a && <Text size="xs" tone="muted"><Byline agent={!a.owner_touched}>{a.author_display ?? a.author}</Byline>, {ago(a.created_at)}</Text>}
         </Stack>
         <Stack gap={2}><Text size="xs" tone="muted">Target</Text><Text size="xl">{t ? bracketLabel(t.mapping) : "Not set"}</Text>
           <Button size="sm" reach disabled={readOnly} onClick={() => setEditing("target")}>{t ? "Edit target" : "Set target"}</Button>
-          {t && <Text size="xs" tone="muted"><Byline agent={t.author_via !== "ui"}>{t.author_display ?? t.author}</Byline> · {ago(t.updated_at)}</Text>}
+          {t && <Text size="xs" tone="muted"><Byline agent={t.author_via !== "ui"}>{t.author_display ?? t.author}</Byline>, {ago(t.updated_at)}</Text>}
         </Stack>
       </div>
       {a?.stale && <Text as="p" tone="warn" role="status">Cards changed after this assessment. Review it before comparing it with the target.</Text>}
-      {a && <Text size="sm" tone="muted">{a.confidence === "tentative" ? "Tentative" : "Supported by evidence"} · {a.evidence === "list" ? "list analysis" : a.evidence === "goldfish" ? "goldfishing" : "actual games"}</Text>}
+      {a && <Text size="sm" tone="muted">{a.confidence === "tentative" ? "Tentative" : "Supported by evidence"}, from {a.evidence === "list" ? "list analysis" : a.evidence === "goldfish" ? "goldfishing" : "actual games"}</Text>}
     </Stack>
     <table className={styles.compare}>
       <caption className={styles.caption}>Power profile comparison</caption>

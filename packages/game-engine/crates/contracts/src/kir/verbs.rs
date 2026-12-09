@@ -413,6 +413,50 @@ pub enum CopyException {
     /// CR 707.9a: "except it has this ability": the copy also has the
     /// printed activated ability that made it.
     ThisAbility {},
+    /// CR 707.9b, 707.9d: the copy also has the card types in `add` ("in
+    /// addition to its other types", so a type-defining ability is still
+    /// copied) and lacks the supertypes in `remove_supertypes`.
+    Types {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        add: Vec<CardKind>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove_supertypes: Vec<Supertype>,
+    },
+    /// CR 707.9a: the copy also has these keyword abilities.
+    Keywords { keywords: Vec<KeywordAbility> },
+}
+
+impl CopyException {
+    /// Whether this exception changes characteristics (CR 707.9b) that a
+    /// copy of these values keeps, with each list nonempty and each
+    /// keyword one the engine applies; `ThisAbility` is resolved by its
+    /// executor.
+    pub fn valid_change(&self) -> bool {
+        match self {
+            Self::ThisAbility {} => false,
+            Self::Types {
+                add,
+                remove_supertypes,
+            } => {
+                (!add.is_empty() || !remove_supertypes.is_empty())
+                    && add
+                        .iter()
+                        .all(|kind| !matches!(kind, CardKind::Instant | CardKind::Sorcery))
+            }
+            Self::Keywords { keywords } => crate::supported_temporary_keywords(keywords),
+        }
+    }
+}
+
+/// CR 205.4a: a supertype a copy exception removes.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Supertype {
+    Legendary,
+    Basic,
+    Snow,
 }
 
 /// CR 105.3, 105.4: the colors a [`Change::Colors`] sets or adds.

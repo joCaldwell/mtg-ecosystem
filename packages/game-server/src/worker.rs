@@ -1874,11 +1874,11 @@ mod tests {
     #[test]
     fn automated_seats_answer_through_the_command_path_and_fall_back_to_scripted() {
         use crate::policy::{Automation, PolicyInput, Scripted, SeatPolicy, Seats, Threaded};
-        struct Slow;
+        struct Slow(Scripted);
         impl SeatPolicy for Slow {
             fn decide(&mut self, input: &PolicyInput<'_>) -> Result<Answer, String> {
                 std::thread::sleep(Duration::from_millis(30));
-                Scripted.decide(input)
+                self.0.decide(input)
             }
         }
         struct Broken;
@@ -1894,9 +1894,14 @@ mod tests {
         };
         worker.set_automation(
             Seats::scripted(automation)
-                .with_policy(1, Box::new(Threaded::spawn(Slow)), Duration::from_millis(2))
+                .with_policy(
+                    1,
+                    Box::new(Threaded::spawn(Slow(Scripted::default()))),
+                    Duration::from_millis(2),
+                )
                 .with_policy(2, Box::new(Broken), Duration::from_millis(50)),
         );
+        let mut human = Scripted::default();
         let mut status = worker.step(Instant::now(), Worker::advance).unwrap();
         for id in 0..60 {
             while matches!(status, ExecutionStatus::Running) {
@@ -1913,7 +1918,7 @@ mod tests {
                 seed: 0,
                 deadline: Instant::now(),
             };
-            let answer = Scripted.decide(&input).unwrap();
+            let answer = human.decide(&input).unwrap();
             let request = request(&worker, 0, id, CommandBody::Decision { token, answer });
             assert!(matches!(
                 worker.submit(0, request, Instant::now()).unwrap(),
@@ -1921,6 +1926,21 @@ mod tests {
             ));
             status = ExecutionStatus::Running;
         }
+        // The scripted seat plays: lands reach its battlefield.
+        assert!(
+            observe(&worker.game, 3)
+                .unwrap()
+                .view
+                .objects
+                .iter()
+                .any(|o| {
+                    o.controller == PlayerId(3)
+                        && o.zone == mtg_core::Zone::Battlefield
+                        && o.characteristics
+                            .as_ref()
+                            .is_some_and(|c| c.kind == mtg_contracts::CardKind::Land)
+                })
+        );
         // Automated answers are ordinary durable records.
         let head = worker.head.clone();
         drop(worker);

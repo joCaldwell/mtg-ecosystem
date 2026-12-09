@@ -10,6 +10,7 @@ import { TokenRow } from "../../../mtg/index.ts";
 import { useDeckList } from "../DeckListStore.tsx";
 import { useDeckUi } from "../DeckUi.tsx";
 import { GroupHeader } from "./GroupHeader.tsx";
+import { useReaderFold } from "./GroupBlock.tsx";
 import styles from "./TokenList.module.css";
 
 // Short lists stay together in one column, as a group does; longer ones flow on.
@@ -20,6 +21,7 @@ export function TokenList({ filter }: { filter?: DeckFilterMatches }) {
   const ui = useDeckUi();
   const filtering = !!filter?.active;
   const shown = filterTokens(tokens, filter);
+  const fold = useReaderFold(shown, filtering);
   if (filtering && shown.length === 0) return null;
 
   const line = !status.ready ? "Token list not available yet." : tokens.length === 0 ? "No related tokens or emblems found." : null;
@@ -30,7 +32,7 @@ export function TokenList({ filter }: { filter?: DeckFilterMatches }) {
         <div className={shown.length > LONG_LIST ? `${styles.tokens} ${styles.long}` : styles.tokens}>
         {line
           ? <p className={styles.line}>{line}</p>
-          : shown.map((t) => {
+          : fold.rows.map((t) => {
               const open = !!ui.openCard?.token && ui.openCard.oracleId === t.oracle_id;
               return (
                 <TokenRow
@@ -44,6 +46,7 @@ export function TokenList({ filter }: { filter?: DeckFilterMatches }) {
             })}
         </div>
       </div>
+      {fold.more}
     </section>
   );
 }

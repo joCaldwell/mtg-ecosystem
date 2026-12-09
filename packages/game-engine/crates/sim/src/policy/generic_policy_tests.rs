@@ -42,6 +42,7 @@ mod board {
             keywords: d.keywords.clone(),
             granted_abilities: vec![],
             gained_abilities: vec![],
+            copy_exceptions: vec![],
             restrictions: vec![],
             activation_ban: None,
             token: None,

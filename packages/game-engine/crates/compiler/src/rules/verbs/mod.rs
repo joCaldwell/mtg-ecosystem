@@ -25,6 +25,7 @@ mod referent;
 mod retarget;
 pub(crate) use continuous::change_op;
 pub(crate) use exile::exile_until_cast;
+pub(crate) use gain_abilities::keyword as gained_keyword;
 pub(crate) use install::{cast_keyword_name, cast_keyword_operands};
 mod for_each;
 mod gain_abilities;
@@ -80,6 +81,9 @@ pub(crate) struct StepCx<'a> {
     pub result_from: Option<usize>,
     pub captured_result: Option<u32>,
     pub captured_event_object: Option<kir::EventObjectRole>,
+    /// CR 113.6m: the ability functions from its card's graveyard, so its
+    /// own move "from your graveyard" lowers.
+    pub graveyard_source: bool,
     /// The ability's bound-variable ids.
     pub vars: &'a VarIds,
 }
@@ -887,6 +891,7 @@ pub(crate) fn append_spell_effects(
                 result_from: None,
                 captured_result: scope.captured_result,
                 captured_event_object: scope.captured_event_object,
+                graveyard_source: scope.graveyard_source,
                 vars,
             },
             sentence,
@@ -924,6 +929,7 @@ pub(crate) fn append_spell_effects(
                 result_from: None,
                 captured_result: scope.captured_result,
                 captured_event_object: scope.captured_event_object,
+                graveyard_source: scope.graveyard_source,
                 vars,
             };
             if let Some((range, subjects)) = &member_sequence
@@ -1944,6 +1950,7 @@ mod tests {
             result_from: None,
             captured_result: None,
             captured_event_object: None,
+            graveyard_source: false,
             vars: &crate::compose::vars::VarIds::default(),
         };
         let player = PlayerExpr::target(0);

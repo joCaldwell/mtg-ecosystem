@@ -225,7 +225,10 @@ pub(crate) fn triggered_effects(
             effects,
             block,
             &mut BTreeMap::new(),
-            trigger_scope(condition),
+            Scope {
+                graveyard_source: crate::compose::moves_own_card_from_graveyard(effects),
+                ..trigger_scope(condition)
+            },
             Context::Triggered,
             vars,
         )?;
