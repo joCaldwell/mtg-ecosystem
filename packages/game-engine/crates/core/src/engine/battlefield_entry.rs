@@ -45,8 +45,10 @@ pub(in crate::engine) enum EntryChoice {
 }
 
 #[derive(Default)]
-pub(super) struct EntryModifiers {
+pub(super) struct EntryModifiers<'a> {
     pub(super) tapped: bool,
+    /// CR 122.6: counters the effect gives the entrant.
+    pub(super) counters: &'a [(mtg_contracts::kir::CounterKind, Quantity)],
     pub(super) accepted: Option<bool>,
     pub(super) attached_to: Option<AttachmentHost>,
     pub(super) resolving_spell: Option<StackId>,
@@ -462,6 +464,43 @@ fn apply_entry_replacements(
         entrant.loyalty_counters = placed.amount.clone();
         applied.push(placed);
     }
+    // CR 122.6, 614.1c: the effect's counters join the entrant's own in
+    // one placement per kind, whether or not the entrant has entry statics.
+    let mut counters = BTreeMap::<mtg_contracts::kir::CounterKind, Quantity>::new();
+    for (kind, count) in modifiers.counters {
+        counters.entry(kind.clone()).or_default().add(count);
+    }
+    own_entry_statics(
+        txn,
+        previous,
+        entrant,
+        definition,
+        modifiers,
+        token,
+        &mut counters,
+    )?;
+    for (kind, count) in counters {
+        let placed = txn.entry_counters(previous, entrant, token, &kind, &count)?;
+        entrant.add_counters(
+            &kind,
+            &placed.amount,
+            entrant.keyword_timestamp.ok_or("missing entry timestamp")?,
+        );
+        applied.push(placed);
+    }
+    Ok(applied)
+}
+/// The entrant's own entry statics: its entry choice and the counters it
+/// enters with (CR 614.1c, 614.12, 714.3a).
+fn own_entry_statics(
+    txn: &RulesTxn,
+    previous: ObjectId,
+    entrant: &mut Object,
+    definition: &Definition,
+    modifiers: &EntryModifiers,
+    token: Option<&tokens::TokenIdentity>,
+    counters: &mut BTreeMap<mtg_contracts::kir::CounterKind, Quantity>,
+) -> Result<(), RuleError> {
     if !definition.characteristics.has_subtype("Saga")
         && !definition.static_abilities.iter().any(|ability| {
             matches!(
@@ -475,11 +514,11 @@ fn apply_entry_replacements(
             )
         })
     {
-        return Ok(applied);
+        return Ok(());
     }
     let prospective = txn.prospective_entry(entrant, token)?;
     if prospective.printed_abilities_lost {
-        return Ok(applied);
+        return Ok(());
     }
     if !modifiers.tapped
         && let Some(choice) = RulesTxn::printed_entry_choice(definition)
@@ -513,7 +552,6 @@ fn apply_entry_replacements(
     }
     // CR 122.6, 614.1c, 714.3a: these counters are part of the entry,
     // one contained placement per kind.
-    let mut counters = BTreeMap::<mtg_contracts::kir::CounterKind, Quantity>::new();
     for ability in &definition.static_abilities {
         let (kind, count) = match &ability.effect {
             StaticEffect::EntersWithCounters { kind, count, per } => {
@@ -575,16 +613,7 @@ fn apply_entry_replacements(
             .or_default()
             .add(&1.into());
     }
-    for (kind, count) in counters {
-        let placed = txn.entry_counters(previous, entrant, token, &kind, &count)?;
-        entrant.add_counters(
-            &kind,
-            &placed.amount,
-            entrant.keyword_timestamp.ok_or("missing entry timestamp")?,
-        );
-        applied.push(placed);
-    }
-    Ok(applied)
+    Ok(())
 }
 fn entry_counters(
     txn: &RulesTxn,

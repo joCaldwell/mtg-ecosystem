@@ -522,6 +522,74 @@ fn keyword_counter_timestamps_order_against_ability_loss() {
     );
 }
 
+const EVIL_REAWAKENED: &str = record!("264f944b-386b-4378-9764-4a8bde246809");
+const UNBREAKABLE_BOND: &str = record!("36cfdbd6-f971-4ee5-aa1b-fa3ddad5b4b1");
+/// "This creature enters with a +1/+1 counter on it for each Zombie card in
+/// your graveyard."
+const DIREGRAF_COLOSSUS: &str = record!("fd62ad01-601f-4250-bc2a-8ef3982e45c4");
+
+/// Evil Reawakened: "Return target creature card from your graveyard to the
+/// battlefield with two additional +1/+1 counters on it." Unbreakable Bond:
+/// "... with a lifelink counter on it." The effect's counters are placed as
+/// the creature enters (CR 122.6, 614.1c), in one sum with a counter the
+/// creature gives itself; Diregraf Colossus entering from its graveyard
+/// counts itself as a Zombie card there.
+#[test]
+fn a_returned_creature_enters_with_the_effects_counters() {
+    let lifelink = CounterKind::Keyword {
+        keyword: KeywordAbility::Lifelink,
+    };
+    for (spell, name, creature, kind, count) in [
+        (
+            "Evil Reawakened",
+            "Grizzly Bears",
+            None,
+            CounterKind::PlusOnePlusOne,
+            2,
+        ),
+        (
+            "Evil Reawakened",
+            "Diregraf Colossus",
+            Some(DIREGRAF_COLOSSUS),
+            CounterKind::PlusOnePlusOne,
+            3,
+        ),
+        ("Unbreakable Bond", "Grizzly Bears", None, lifelink, 1),
+    ] {
+        let raw = if spell == "Evil Reawakened" {
+            EVIL_REAWAKENED
+        } else {
+            UNBREAKABLE_BOND
+        };
+        let mut cards = vec![(raw, Some(Tiers::EXECUTES))];
+        cards.extend(creature.map(|raw| (raw, None)));
+        let mut scenario = board(&cards)
+            .card(name, 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+            .permanent_or_hand(spell, 0, 0, true);
+        for _ in 0..5 {
+            scenario = scenario.permanent_or_hand("Swamp", 0, 0, false);
+        }
+        let mut g = Game::with_trace(
+            scenario.libraries("Island", 4).prepare(),
+            TraceMode::Detailed,
+        );
+        let object = Driver::object(&g, 0);
+        Driver::cast(&mut g, CardId(1));
+        let d = targets(&mut g, 0);
+        answer(&mut g, &d, &[Candidate::Object { object }]);
+        Driver::pay(&mut g, &[2, 3, 4, 5, 6]);
+        settle(&mut g);
+        assert_eq!(zone(&g, 0), Zone::Battlefield, "{spell} on {name}");
+        assert_eq!(
+            g.current(Driver::object(&g, 0))
+                .unwrap()
+                .counter_count(&kind),
+            Quantity::from(count),
+            "{spell} on {name}"
+        );
+    }
+}
+
 #[path = "counter_placements.rs"]
 mod counter_placements;
 

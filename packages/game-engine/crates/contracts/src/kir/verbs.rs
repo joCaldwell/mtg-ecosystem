@@ -43,6 +43,14 @@ pub struct CounterPart {
     pub amount: Amount,
 }
 
+/// CR 122.6: `amount` counters of `counter` an entering object is given.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EntryCounter {
+    pub counter: CounterKind,
+    pub amount: Amount,
+}
+
 /// CR 611.2c: a rules restriction can name one exact object or apply to a
 /// live class of creatures. It does not grant or remove an ability.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -153,6 +161,10 @@ pub enum Destination {
         controller: PlayerExpr,
         #[serde(default, skip_serializing_if = "is_false")]
         tapped: bool,
+        /// CR 122.6, 614.1c: counters the entrant is given as it enters,
+        /// placed with its own entry counters.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<EntryCounter>,
     },
     /// CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.
     BattlefieldWithEffects {

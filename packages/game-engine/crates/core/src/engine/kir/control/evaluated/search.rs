@@ -628,6 +628,7 @@ fn settle_found_cards(
             Some(player),
             &entering,
             tapped,
+            &[],
             None,
             &answers.paid,
             &answers.revealed,

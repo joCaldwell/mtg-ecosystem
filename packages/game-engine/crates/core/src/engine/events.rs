@@ -495,18 +495,20 @@ enum FactKey {
 // Ephemeral proof from validating a complete root group against the prior
 // state. Raw occurrence application receives no authority.
 #[derive(Clone, Copy, Default)]
-pub(super) struct EntryOverride {
+pub(super) struct EntryOverride<'a> {
     pub(super) tapped: bool,
     pub(super) controller: Option<PlayerId>,
     pub(super) attached_to: Option<AttachmentHost>,
     /// CR 614.12: the entry choice was made (life paid or card revealed)
     /// or declined.
     pub(super) accepted: Option<bool>,
+    /// CR 122.6: counters the effect gives the entrant.
+    pub(super) counters: &'a [(mtg_contracts::kir::CounterKind, Quantity)],
 }
 
-type EntryOverrides<'a> = &'a [(ObjectId, EntryOverride)];
+type EntryOverrides<'a> = &'a [(ObjectId, EntryOverride<'a>)];
 
-fn entry_override(entries: EntryOverrides<'_>, entrant: ObjectId) -> EntryOverride {
+fn entry_override<'a>(entries: EntryOverrides<'a>, entrant: ObjectId) -> EntryOverride<'a> {
     entries
         .iter()
         .find_map(|(object, entry)| (*object == entrant).then_some(*entry))
