@@ -510,6 +510,7 @@ fn destination(
         return Ok(kir::Destination::Battlefield {
             controller: player.clone(),
             tapped,
+            counters: vec![],
         });
     }
     if tapped {
