@@ -539,6 +539,10 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         if (key.startsWith(DAMAGE_KEY)) act({ type: "commander-damage", seat, id: key.slice(DAMAGE_KEY.length), delta });
         else act({ type: "player-counter", name: key as PlayerCounterKey, delta, ...(seat ? { seat } : {}) });
       },
+      adjustMana(delta, handle?: string) {
+        const seat = seatNumber(handle);
+        if (seat !== null) act({ type: "mana", delta, ...(seat ? { seat } : {}) });
+      },
       toggleDesignation(key: string, handle?: string) {
         const seat = seatNumber(handle);
         if (seat === null || (key !== "monarch" && key !== "initiative")) return;

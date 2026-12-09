@@ -854,6 +854,49 @@ fn validate_trigger_branch(
                     })
                 && death_controller.is_none()
         }
+        // CR 116.2a, 305.4: the owner played a nontoken card from a zone
+        // other than the battlefield onto it.
+        TriggerEventWitness::LandPlayed {
+            player,
+            movement,
+            controller_at_match,
+            land,
+            ..
+        } => {
+            let entered = match land {
+                Some(facts) => txn.valid_entry_subject(facts, Some(movement))?,
+                None => {
+                    movement.previous.card == movement.successor.card
+                        && movement.previous.incarnation.checked_add(1)
+                            == Some(movement.successor.incarnation)
+                }
+            };
+            entered
+                && *controller_at_match == controller
+                && txn.state.rules.original_seating.contains(player)
+                && !txn.state.rules.tokens.contains_key(&movement.previous.card)
+                && txn
+                    .state
+                    .rules
+                    .cards
+                    .get(&movement.previous.card)
+                    .is_some_and(|card| card.owner == *player)
+                && movement.from != Zone::Battlefield
+                && movement.destination == Zone::Battlefield
+                && matches!(pattern, EventPattern::LandPlayed { player: expected, land: pred, from, not_from }
+                if player_in(expected, Some(*player), controller)
+                    && cast_zone_holds(*from, *not_from, movement.from, controller)
+                    && match land {
+                        Some(facts) => pred.reads_characteristics()
+                            && facts.owner == *player
+                            && holds(pred, Some(&frozen(facts)), controller,
+                                facts.object, &identity(facts.object)),
+                        None => !pred.reads_characteristics()
+                            && identity_holds(pred, movement.successor,
+                                &identity(movement.successor)),
+                    })
+                && death_controller.is_none()
+        }
         TriggerEventWitness::BlockedCreature {
             blocker,
             attacker,
@@ -1047,7 +1090,7 @@ fn validate_trigger_branch(
                         cast.comparison_types.is_empty()
                             && matches!(pattern, EventPattern::Cast { caster, spell, targets_source, target, from, not_from }
                         if player_in(caster, Some(cast.caster), controller)
-                            && cast_zone_holds(*from, *not_from, cast, controller)
+                            && cast_zone_holds(*from, *not_from, cast.cast_from, controller)
                             && (!*targets_source || cast.targets.contains(&source))
                             && (target.is_empty() || cast.target_facts.iter().any(|f| {
                                 f.zone == Zone::Battlefield
@@ -1348,6 +1391,10 @@ fn check_trigger_occurrence(
                     }))
         }
         (TriggerOccurrenceId::Batch(id), TriggerEventWitness::ZoneChange { member, .. }) => {
+            member.occurrence == *id && id.batch < txn.state.rules.next_batch_id
+        }
+        // CR 116.2a: the played land's entry move.
+        (TriggerOccurrenceId::Batch(id), TriggerEventWitness::LandPlayed { member, .. }) => {
             member.occurrence == *id && id.batch < txn.state.rules.next_batch_id
         }
         (TriggerOccurrenceId::Batch(id), TriggerEventWitness::Grouped { members, .. }) => {

@@ -190,6 +190,20 @@ pub enum EventPattern {
     /// CR 701.21a: a player sacrifices a permanent, matched on the
     /// battlefield immediately before the event (CR 603.10a).
     Sacrifices { player: PlayerExpr, object: Pred },
+    /// CR 116.2a, 305.4: a player plays a land; a land put onto the
+    /// battlefield by an effect isn't played. `land` is matched on the
+    /// permanent the land became (CR 603.6a); `from` and `not_from` read the
+    /// zone it was played from, "your" zones against the ability's
+    /// controller. (D) At most one of `from` and `not_from` is set.
+    LandPlayed {
+        player: PlayerExpr,
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        land: Pred,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<HistoryZone>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        not_from: Option<HistoryZone>,
+    },
     /// CR 701.9a: a player discards a card. `card` is matched on the
     /// discarded card in the zone it was put into (CR 603.10); with `cycled`
     /// only a card discarded to pay its own cycling or typecycling cost
@@ -342,6 +356,7 @@ impl EventPattern {
             | Self::GainsLife { .. }
             | Self::Sacrifices { .. }
             | Self::Discards { .. }
+            | Self::LandPlayed { .. }
             | Self::LeavesBattlefield { .. } => false,
         }
     }
@@ -384,6 +399,7 @@ impl EventPattern {
             Self::GainsLife { .. } => "gains_life",
             Self::Sacrifices { .. } => "sacrifices",
             Self::Discards { .. } => "discards",
+            Self::LandPlayed { .. } => "land_played",
             Self::LeavesBattlefield { .. } => "leaves_battlefield",
             Self::Blocks { .. } => "blocks",
             Self::BecomesBlocked { .. } => "becomes_blocked",
@@ -550,7 +566,10 @@ impl EventPattern {
             Role::ActivePlayer => matches!(event, Self::StepBegins { .. }),
             Role::ControllerOfEventObject if at_match => matches!(event, Self::Enters { .. }),
             _ if at_match => false,
-            Role::Caster => matches!(event, Self::Cast { .. } | Self::Copy { .. }),
+            Role::Caster => matches!(
+                event,
+                Self::Cast { .. } | Self::Copy { .. } | Self::LandPlayed { .. }
+            ),
             Role::ActivatingPlayer => event.taps_for_mana(),
             Role::DamagedPlayer => matches!(
                 event,
@@ -658,6 +677,7 @@ impl EventPattern {
             | Self::BecomesTarget { object, .. }
             | Self::Sacrifices { object, .. }
             | Self::Discards { card: object, .. }
+            | Self::LandPlayed { land: object, .. }
             | Self::LeavesBattlefield { object, .. }
             | Self::IsDealtDamage { object, .. } => Some(object),
             Self::Blocks { blocker }
@@ -991,8 +1011,13 @@ fn check_event_branches(
                 "competing damage recipient selectors".into(),
             ));
         }
-        // CR 601.2a: one zone match, or its negation.
+        // CR 601.2a, 305.4: one zone match, or its negation.
         EventPattern::Cast {
+            from: Some(_),
+            not_from: Some(_),
+            ..
+        }
+        | EventPattern::LandPlayed {
             from: Some(_),
             not_from: Some(_),
             ..
@@ -1065,7 +1090,8 @@ fn check_event_branches(
         | EventPattern::AttackDeclaration { player, .. }
         | EventPattern::GainsLife { player, .. }
         | EventPattern::Sacrifices { player, .. }
-        | EventPattern::Discards { player, .. } => &[player],
+        | EventPattern::Discards { player, .. }
+        | EventPattern::LandPlayed { player, .. } => &[player],
         EventPattern::BecomesTarget { by, .. } => &[by],
         EventPattern::CountersPlaced {
             placer: Some(placer),

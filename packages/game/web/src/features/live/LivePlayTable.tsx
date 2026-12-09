@@ -707,7 +707,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         : undefined })),
   } : null;
   const owner = view.turn_owner === view.viewer ? null : seatOf(view.turn_owner);
-  // First-strike damage shows in a combat only once core reaches it (CR 510.4);
+  // A combat has first-strike damage only once core reaches it (CR 510.4);
   // a turn can have several combats (CR 500.8), so this keys by combat.
   const combats = view.turn.schedule.begun.filter((p) => p.phase === 'combat').length;
   const combatKey = `${view.turn.number}:${combats}`;

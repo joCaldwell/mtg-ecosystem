@@ -1,5 +1,7 @@
 /* The table's top bar: neutral light, never blue. The host fills the start
    (a way back), the centre (the turn) and the end (icon buttons). The
+   centre holds the midline: its sides are equal while the end fits, and
+   lead and trail grow outward from its edges, so nothing in it moves. The
    current step is a lifted grey tile and the primary button is the seat
    chips' white; the active seat's colour marks both on another seat's turn. */
 .bar {
@@ -23,8 +25,15 @@
   border-block-end: 1px solid var(--game-line);
   background: var(--game-background);
 }
-.start, .end, .center { display: flex; align-items: center; min-width: 0; }
-.end { justify-content: flex-end; gap: 4px; }
+.side, .start, .lead, .trail, .end, .center { display: flex; align-items: center; min-width: 0; }
+.side { align-self: stretch; gap: var(--game-space-4); }
+/* Short of room, the start gives way first, down to its way back, then the
+   lead, clipped at its outer edge. */
+.start { flex: 0 100 auto; align-self: stretch; min-width: 4.75rem; margin-inline-start: -6px; padding-inline-start: 6px; overflow: hidden; }
+.lead { flex: 0 1 auto; align-self: stretch; margin-inline-start: auto; padding-inline-start: 4px; justify-content: flex-end; gap: 6px; overflow: hidden; }
+.lead > * { justify-content: flex-end; }
+.trail { flex: 1 1 auto; gap: 6px; }
+.end { flex: none; margin-inline-start: auto; justify-content: flex-end; gap: 4px; }
 .center { gap: 6px; }
 
 /* No blue in the bar or its menus: focus is a light ring. */
@@ -98,9 +107,21 @@
 }
 .label b { color: var(--game-text); font-weight: 650; }
 .rule { flex: none; width: 1px; height: 20px; margin-inline: 4px; background: var(--game-line); }
-.track { display: flex; align-items: center; gap: 4px; }
+/* The track is one cell: the steps, and over them any open step's parts as a
+   tray. Each tray sits in its widest form's room, from its start, so parts
+   keep their places as the tray opens or one is added. */
+.track, .trayBox { display: grid; align-items: center; }
+.track > *, .trayBox > * { grid-area: 1 / 1; }
+.track { justify-items: center; }
+.trayBox { justify-items: start; }
+.trackRow { display: flex; align-items: center; gap: 4px; }
+.track[data-open] .trackRow, .trayRoom { visibility: hidden; }
 /* Expanded parts of one step, such as combat's, share a quiet tray. */
 .substeps { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 9px; background: rgb(255 255 255 / .04); }
+/* A label over its room: itself in bold, and any wider label it can take. */
+.stepText { display: inline-grid; justify-items: center; }
+.stepText > * { grid-area: 1 / 1; }
+.stepRoom { visibility: hidden; font-weight: 600; }
 .step {
   position: relative;
   display: inline-flex;
@@ -464,12 +485,15 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   .step { padding-inline: 7px; }
   .step .keys { display: none; }
 }
-/* Narrower windows keep the current step and the primary button. */
+/* Narrower windows keep the current step, in a fixed room, and the primary button. */
 @media (max-width: 75rem) {
+  .track { width: 6.75rem; }
+  .trayBox { justify-items: center; }
+  .trayRoom { display: none; }
   .step:not([aria-current]) { display: none; }
   .substeps:not(:has([aria-current])) { display: none; }
 }
 @media (max-width: 52rem) {
-  .title, .label, .center > .rule { display: none; }
+  .title, .label, .lead > .rule, .trail > .rule, .center > .rule { display: none; }
   .bar { column-gap: 6px; padding-inline: var(--game-space-2); }
 }

@@ -129,6 +129,10 @@ test("counters stop at zero, and a mixed batch is one undo step", () => {
   assert.deepEqual({ ...t.view.session.frame.objects[a].counters }, {});
   t.act({ type: "player-counter", name: "poison", delta: -1 });
   assert.deepEqual(t.view.session.frame.player.counters, {});
+  // Floating mana steps by colour, kept apart from counters.
+  t.act({ type: "mana", delta: { R: 2, G: 1 } });
+  t.act({ type: "mana", delta: { R: -1, G: -3 } });
+  assert.deepEqual(t.view.session.frame.player.mana, { R: 1 });
   // A hotkey over a mixed selection: each target gets its own kind.
   const steps = t.view.session.past.length;
   t.act({ type: "batch", actions: [
