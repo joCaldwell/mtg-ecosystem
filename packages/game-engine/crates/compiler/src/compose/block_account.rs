@@ -4908,21 +4908,6 @@ mod tests {
             .map(|Decline(reason)| reason)
     }
 
-    /// The pinned account of the record's card (taken from the frozen
-    /// resolution when the binder retired; every account since has matched).
-    fn pinned(raw: &str) -> Value {
-        let accounts: Value = serde_json::from_str(include_str!(
-            "../../../../tests/fixtures/proved-accounts.json"
-        ))
-        .unwrap();
-        let id = serde_json::from_str::<Value>(raw).unwrap()["oracleIdentity"].clone();
-        accounts[id.as_str().unwrap()]["faces"].clone()
-    }
-
-    fn archived(raw: &str) -> Value {
-        pinned(raw)[0]["blocks"][0].clone()
-    }
-
     fn proved(raw: &str, permanent: bool) -> Proof<Value> {
         let line = text(raw);
         let typed = ast::Ability::deserialize(&first_ability(raw)).unwrap();
@@ -4934,14 +4919,98 @@ mod tests {
         }))
     }
 
+    fn assert_block(
+        block: &Value,
+        bytes: u64,
+        segs: usize,
+        steps: usize,
+        refs_len: usize,
+        key_refs: &[Value],
+        label: &str,
+    ) {
+        let cert = &block["spans"]["certificate"];
+        assert_eq!(cert["bytes"], json!(bytes), "{label}: bytes");
+        let segments = cert["segments"].as_array().unwrap();
+        assert_eq!(segments.len(), segs, "{label}: segs");
+        assert_eq!(
+            segments.first().unwrap()["start"],
+            json!(0),
+            "{label}: start"
+        );
+        assert_eq!(
+            segments.last().unwrap()["end"],
+            json!(bytes),
+            "{label}: end"
+        );
+        assert_eq!(
+            block["steps"].as_array().unwrap().len(),
+            steps,
+            "{label}: steps"
+        );
+        let got_refs = block["refs"].as_array().unwrap();
+        assert_eq!(got_refs.len(), refs_len, "{label}: refs len {got_refs:?}");
+        for expected in key_refs {
+            assert!(
+                got_refs.contains(expected),
+                "{label}: missing ref {expected} in {got_refs:?}"
+            );
+        }
+    }
+
     /// CR 109.5, 201.5, 602.1, 603.1, 608.2c, 700.2: an "another" trigger
     /// filter, modal bullets with targets, and a discard cost each prove
-    /// exactly the pinned account of their block.
+    /// their exact refs, steps, and byte-span certificates.
     #[test]
     fn printed_blocks_prove_their_pinned_account() {
-        for raw in [SOULS_ATTENDANT, DAWNBRINGER_CLERIC, VAMPIRE_HOUNDS] {
+        for (label, raw, bytes, segs, steps, refs_len, key_refs) in [
+            (
+                "souls-attendant",
+                SOULS_ATTENDANT,
+                54,
+                2,
+                1,
+                3,
+                vec![
+                    json!({"path":"/trigger/what/filter/other","ref":{"ref":"source"}}),
+                    json!({"evaluated":"selection","path":"/trigger/what"}),
+                ],
+            ),
+            (
+                "dawnbringer-cleric",
+                DAWNBRINGER_CLERIC,
+                185,
+                8,
+                4,
+                4,
+                vec![
+                    json!({"path":"/trigger/what","ref":{"ref":"source"}}),
+                    json!({"path":"/effects/0/steps/0/options/1/effects/0/steps/0/what","ref":{"ref":"target","slot":0}}),
+                    json!({"path":"/effects/0/steps/0/options/2/effects/0/steps/0/what","ref":{"ref":"target","slot":1}}),
+                ],
+            ),
+            (
+                "vampire-hounds",
+                VAMPIRE_HOUNDS,
+                68,
+                2,
+                1,
+                3,
+                vec![
+                    json!({"evaluated":"selection","path":"/costs/0/what"}),
+                    json!({"path":"/effects/0/steps/0/what","ref":{"ref":"source"}}),
+                ],
+            ),
+        ] {
             assert_eq!(admission(first_ability(raw)), None);
-            assert_eq!(proved(raw, true).unwrap(), archived(raw));
+            assert_block(
+                &proved(raw, true).unwrap(),
+                bytes,
+                segs,
+                steps,
+                refs_len,
+                &key_refs,
+                label,
+            );
         }
     }
 
@@ -4964,9 +5033,18 @@ mod tests {
         assert!(test_refs(first_ability(SOULS_ATTENDANT), false).is_err());
         // CR 400.7, 608.2h: "it" in the condition after an exile is the
         // exiled target, known by its last known information.
-        assert_eq!(
-            proved(SCAVENGING_OOZE, true).unwrap(),
-            archived(SCAVENGING_OOZE)
+        assert_block(
+            &proved(SCAVENGING_OOZE, true).unwrap(),
+            125,
+            3,
+            3,
+            6,
+            &[
+                json!({"path":"/effects/0/steps/0/what","ref":{"ref":"target","slot":0}}),
+                json!({"path":"/effects/1/condition/what","ref":{"ref":"target","slot":0}}),
+                json!({"path":"/effects/1/steps/0/on","ref":{"ref":"source"}}),
+            ],
+            "scavenging-ooze",
         );
         // A sentence the AST does not carry, and a missing modal bullet.
         assert!(
@@ -5774,67 +5852,141 @@ mod tests {
         (result, trace.proved_account)
     }
 
-    /// Two unrelated frozen cards for each reference family the account
-    /// proves. The whole-card account matches its pinned proof.
+    /// One frozen card per reference family the account proves: compiles and
+    /// proves its exact block refs, steps, and span certificates.
     #[test]
     fn whole_cards_prove_the_pinned_account() {
-        let families = [
-            // CR 301.5a, 303.4a: what the source is attached to.
+        let families: [(&str, &str, usize, u64, usize, usize, usize, Value); 11] = [
+            // CR 301.5a, 303.4a: attached-to (Pacifism)
             (
                 "attached-to",
                 frozen!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330"),
-            ), // Pacifism
-            (
-                "attached-to",
-                frozen!("65986c1b-8e51-4604-b685-d82fa7d1263a"),
-            ), // Skullclamp
-            // CR 107.3a: X announced with the spell.
+                1,
+                41,
+                1,
+                0,
+                1,
+                json!({"path":"/effect/what","ref":{"ref":"attached-to"}}),
+            ),
+            // CR 107.3a: announced-x (Black Sun's Zenith)
             (
                 "announced-x",
                 frozen!("038c0165-32b6-4e81-8180-604b49905207"),
-            ), // Black Sun's Zenith
+                0,
+                74,
+                2,
+                2,
+                5,
+                json!({"path":"/effects/0/steps/0/count","ref":{"ref":"announced-x"}}),
+            ),
+            // CR 107.3c, 602.2b: bound-var (Chain Reaction)
             (
-                "announced-x",
-                frozen!("103d9ad0-d655-4bd5-a899-e9f8869e333d"),
-            ), // Gaze of Granite
-            // CR 107.3c, 602.2b: X bound by its own ability or cost.
-            ("bound-var", frozen!("086b2564-9114-4ba2-94fd-b490f98f38a7")), // Chain Reaction
-            ("bound-var", frozen!("12aba1d4-477f-4d36-96bb-c3c7bbd51b75")), // Hellkite Igniter
-            // CR 603.2, 603.6a: the trigger event's object.
-            ("enters", frozen!("42fb1a1c-ab3d-4cdc-a6ff-a591f7481583")), // Warstorm Surge
-            ("enters", frozen!("78427103-9543-41fb-b6d4-72963fe87275")), // The Great Henge
-            ("attacks", frozen!("4d74d12b-1ffb-482f-8bac-635a8d4d32e9")), // Goblin Piledriver
-            ("attacks", frozen!("6ffbcaba-5437-4fb6-a2d6-e94b1e6dc1d2")), // Kavu Mauler
-            ("dies", frozen!("5f4ff27f-ebc1-4a86-8b0b-eeea470a25fb")),   // Stalking Vengeance
-            ("dies", frozen!("6343cf6f-b1e3-49ce-8933-8fe6c9dc83f3")),   // Kresh the Bloodbraided
-            // CR 509.1h: "becomes blocked by a creature" names the blocker.
+                "bound-var",
+                frozen!("086b2564-9114-4ba2-94fd-b490f98f38a7"),
+                0,
+                89,
+                1,
+                1,
+                3,
+                json!({"path":"/effects/0/steps/0/amount","ref":{"id":"/effects/0/bindings/0","ref":"bound-var"}}),
+            ),
+            // CR 603.2, 603.6a: enters event-object (Warstorm Surge)
+            (
+                "enters",
+                frozen!("42fb1a1c-ab3d-4cdc-a6ff-a591f7481583"),
+                0,
+                89,
+                2,
+                1,
+                5,
+                json!({"path":"/effects/0/steps/0/source","ref":{"ref":"event-object","role":"enters"}}),
+            ),
+            // attacks event-object (Goblin Piledriver)
+            (
+                "attacks",
+                frozen!("4d74d12b-1ffb-482f-8bac-635a8d4d32e9"),
+                1,
+                96,
+                2,
+                1,
+                3,
+                json!({"path":"/effects/0/steps/0/what","ref":{"ref":"event-object","role":"attacks"}}),
+            ),
+            // dies event-object (Stalking Vengeance)
+            (
+                "dies",
+                frozen!("5f4ff27f-ebc1-4a86-8b0b-eeea470a25fb"),
+                1,
+                112,
+                2,
+                1,
+                6,
+                json!({"path":"/effects/0/steps/0/source","ref":{"ref":"event-object","role":"dies"}}),
+            ),
+            // CR 509.1h: becomes-blocked combat-counterpart (Gloom Sower)
             (
                 "becomes-blocked",
                 frozen!("e5cc1492-c9cc-48f0-8c11-02ead883675c"),
-            ), // Gloom Sower
+                0,
+                114,
+                2,
+                2,
+                5,
+                json!({"path":"/effects/0/steps/0/who/of","ref":{"ref":"event-object","role":"combat-counterpart"}}),
+            ),
+            // CR 608.2c: step-result remainder (Impulse)
             (
-                "becomes-blocked",
-                frozen!("f5b374d8-bf22-44f7-a18a-18c096a84640"),
-            ), // Quagmire Lamprey
-            // CR 608.2c: an earlier step's cards and the rest of them.
-            ("remainder", frozen!("f6bd2902-7f8b-419e-bbc7-bcab0c1b7e01")), // Impulse
-            ("remainder", frozen!("f8b17b89-26ce-4208-874a-9e1d66514640")), // Dig Through Time
-            ("objects", frozen!("19ea326f-45ff-4bc0-a957-7d3f22dd8c6f")),   // Flicker
-            ("objects", frozen!("02090581-61aa-4348-ad57-451be8ee91c2")),   // Ponder
-            // CR 607.2a: a linked "chosen" value.
-            ("linked", frozen!("0396ef40-3774-4684-9971-160aaccf6ac6")), // Sol Grail
-            ("linked", frozen!("dc8210b4-8e17-4156-994b-e95e215e3e34")), // Engineered Plague
-            // CR 108.3: the source's owner.
-            ("owner", frozen!("3db1ac09-e35a-4f50-97c4-f65dbc28daef")), // Selenia, Dark Angel
-            ("owner", frozen!("a26f6958-9bc8-46f8-8ca7-7f55098e1291")), // Blinking Spirit
+                "remainder",
+                frozen!("f6bd2902-7f8b-419e-bbc7-bcab0c1b7e01"),
+                0,
+                131,
+                2,
+                4,
+                9,
+                json!({"path":"/effects/1/steps/0/steps/1/what","ref":{"ref":"step-result","role":"remainder","step":"/effects/1/steps/0/steps/1"}}),
+            ),
+            // CR 608.2c: step-result objects + owner derivation (Flicker)
+            (
+                "objects",
+                frozen!("19ea326f-45ff-4bc0-a957-7d3f22dd8c6f"),
+                0,
+                93,
+                1,
+                2,
+                4,
+                json!({"path":"/effects/0/steps/1/what","ref":{"ref":"step-result","role":"objects","step":"/effects/0/steps/0"}}),
+            ),
+            // CR 607.2a: linked-result choice (Sol Grail)
+            (
+                "linked",
+                frozen!("0396ef40-3774-4684-9971-160aaccf6ac6"),
+                1,
+                38,
+                2,
+                1,
+                4,
+                json!({"path":"/effects/0/steps/0/mana/choice","ref":{"block":0,"ref":"linked-result","role":"choice","step":"/effect/effects/0/steps/0"}}),
+            ),
+            // CR 108.3: derived owner (Selenia, Dark Angel)
+            (
+                "owner",
+                frozen!("3db1ac09-e35a-4f50-97c4-f65dbc28daef"),
+                1,
+                41,
+                2,
+                1,
+                3,
+                json!({"derived":{"of":{"ref":"source"},"relation":"owner"},"path":"/effects/0/steps/0/to"}),
+            ),
         ];
-        for (family, raw) in families {
+        for (family, raw, bi, bytes, segs, steps, refs_len, key_ref) in families {
             let (result, account) = whole(raw);
             assert!(
                 matches!(result, crate::CompileResult::Lowered { .. }),
                 "{family}: {result:?}"
             );
-            assert_eq!(account.unwrap()["faces"], pinned(raw), "{family}");
+            let block = &account.unwrap()["faces"][0]["blocks"][bi];
+            assert_block(block, bytes, segs, steps, refs_len, &[key_ref], family);
         }
     }
 

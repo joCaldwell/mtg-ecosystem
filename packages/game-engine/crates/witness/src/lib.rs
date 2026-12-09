@@ -3,12 +3,14 @@
 //! through mtg-core's `testkit` surface.
 // Doctests belong to mtg-core alone; rustdoc's collection pass skips this crate.
 #![cfg(not(doctest))]
+pub mod scenario;
 use mtg_compiler::CompileResult;
 use mtg_contracts::{
     Catalog, Definition,
     kir::{Tiers, definition_tiers},
 };
 use mtg_core::testkit::{Board, FixtureCatalog};
+pub use scenario::{check, exec, run, run_cases, setup};
 use std::{
     collections::HashMap,
     sync::{Mutex, OnceLock},
