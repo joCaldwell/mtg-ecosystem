@@ -135,12 +135,39 @@ fn modal_spells_triggers_activations_conditional_and_validation() {
         d.capabilities = d.requirements();
         d.validate()
     };
-    let mana = vec![CostTerm::Mana { cost: ManaCost { generic: 1.into(), colored: vec![] } }];
-    let sac = CostTerm::Object { cost: ObjectCost::Source { action: ChosenCostAction::Sacrifice } };
-    let ch = CostTerm::Object { cost: ObjectCost::Chosen(ChosenObjectCost { action: ChosenCostAction::Sacrifice, count: 1, filter: Pred::default(), another: true, minimum_power: None }) };
+    let mana = vec![CostTerm::Mana {
+        cost: ManaCost {
+            generic: 1.into(),
+            colored: vec![],
+        },
+    }];
+    let sac = CostTerm::Object {
+        cost: ObjectCost::Source {
+            action: ChosenCostAction::Sacrifice,
+        },
+    };
+    let ch = CostTerm::Object {
+        cost: ObjectCost::Chosen(ChosenObjectCost {
+            action: ChosenCostAction::Sacrifice,
+            count: 1,
+            filter: Pred::default(),
+            another: true,
+            minimum_power: None,
+        }),
+    };
     assert!(as_act(mana.clone(), FunctioningZone::Battlefield).is_ok());
     assert!(as_act(mana, FunctioningZone::Hand).is_err());
-    assert!(as_act(vec![CostTerm::TapSource, CostTerm::PayLife { amount: 1.into() }, sac.clone()], FunctioningZone::Battlefield).is_ok());
+    assert!(
+        as_act(
+            vec![
+                CostTerm::TapSource,
+                CostTerm::PayLife { amount: 1.into() },
+                sac.clone()
+            ],
+            FunctioningZone::Battlefield
+        )
+        .is_ok()
+    );
     assert!(as_act(vec![sac.clone(), sac.clone()], FunctioningZone::Battlefield).is_err());
     assert!(as_act(vec![sac, ch], FunctioningZone::Battlefield).is_err());
 }

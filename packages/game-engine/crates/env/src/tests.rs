@@ -1,6 +1,6 @@
 use super::*;
 use mtg_core::*;
-use mtg_observe::action::{Composer, Step, FINISH_KEEP, FINISH_UNDO, MAXIMUM, STOP};
+use mtg_observe::action::{Composer, FINISH_KEEP, FINISH_UNDO, MAXIMUM, STOP, Step};
 use mtg_observe::{encode, number_bound};
 use mtg_sim::play::observe;
 use mtg_sim::policy::{Policy, PolicyMemory};
@@ -14,7 +14,10 @@ fn dec(a: Advance) -> Decision<Rules> {
 
 #[test]
 fn equal_permitted_history_in_distinct_sampled_worlds() {
-    let (s, u) = (Source::load("commander-foundations-v1", &[], None).unwrap(), Budget::unlimited());
+    let (s, u) = (
+        Source::load("commander-foundations-v1", &[], None).unwrap(),
+        Budget::unlimited(),
+    );
     let (cat, mut pos, pass) = (
         s.catalog(),
         0,

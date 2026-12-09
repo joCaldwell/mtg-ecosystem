@@ -5,7 +5,10 @@ use mtg_contracts::{
     CardKind, Catalog, Color::*, ColorHybridSymbol, HybridPayment::*, ManaCost, ManaProduction,
 };
 use mtg_core::mana_advice::{first_announcement, plan_for, plan_with_reservations};
-use mtg_core::{GrantedAbilityId, ManaAbilityIdentity, ObjectHandle, PlayerId, VisibleGrantedAbility, VisibleToken, Zone};
+use mtg_core::{
+    GrantedAbilityId, ManaAbilityIdentity, ObjectHandle, PlayerId, VisibleGrantedAbility,
+    VisibleToken, Zone,
+};
 
 macro_rules! c {
     ($id:literal) => {
@@ -25,7 +28,10 @@ fn land(c: &Catalog, name: &str, ctrl: u8) -> mtg_core::VisibleObject {
     o
 }
 fn mc(colored: &[mtg_contracts::Color]) -> ManaCost {
-    ManaCost { generic: 0.into(), colored: colored.to_vec() }
+    ManaCost {
+        generic: 0.into(),
+        colored: colored.to_vec(),
+    }
 }
 
 #[test]
@@ -37,13 +43,22 @@ fn granted_hybrid_counted_and_conditional_mana_planning() {
     else {
         panic!()
     };
-    let Change::GrantAbility { ability } = &changes[0] else { panic!() };
+    let Change::GrantAbility { ability } = &changes[0] else {
+        panic!()
+    };
     let ab = ability.clone();
     insert_mana_fixture(&mut c, rite_def);
     let mut v = empty_policy_view();
     let rite = land(&c, "Cryptolith Rite", 3);
-    let grant = GrantedAbilityId::Static { grantor: rite.handle.clone(), static_ability: 0, change: 0 };
-    let granted = vec![VisibleGrantedAbility { id: grant.clone(), ability: ab }];
+    let grant = GrantedAbilityId::Static {
+        grantor: rite.handle.clone(),
+        static_ability: 0,
+        change: 0,
+    };
+    let granted = vec![VisibleGrantedAbility {
+        id: grant.clone(),
+        ability: ab,
+    }];
     let mut forest = land(&c, "Forest", 3);
     forest.granted_abilities = granted.clone();
     v.objects.extend([forest, rite]);
@@ -65,22 +80,31 @@ fn granted_hybrid_counted_and_conditional_mana_planning() {
     assert_eq!(plan_for(&c, &v, &blue, None).unwrap()[0].ability, want_g);
 
     let mut hv = empty_policy_view();
-    let pair = ColorHybridSymbol { colors: [Mana(W), Mana(U)] };
+    let pair = ColorHybridSymbol {
+        colors: [Mana(W), Mana(U)],
+    };
     let mut tried = 0;
     let found = first_announcement(&hv, &[pair; 3], |ch| {
         tried += 1;
         (ch[0] == Mana(W) && ch[2] == Mana(U)).then_some(())
     });
     assert!(found.unwrap().0 == [Mana(W), Mana(W), Mana(U)] && tried == 2);
-    let phyr = ColorHybridSymbol { colors: [Mana(G), PayTwoLife] };
+    let phyr = ColorHybridSymbol {
+        colors: [Mana(G), PayTwoLife],
+    };
     hv.players[3].life = 3.into();
     tried = 0;
-    let miss = first_announcement(&hv, &[phyr; 2], |_| { tried += 1; None::<()> });
+    let miss = first_announcement(&hv, &[phyr; 2], |_| {
+        tried += 1;
+        None::<()>
+    });
     assert!(miss.is_none() && tried == 3);
 
     let mut cradle = lower(c!("7c427c3d-ecd8-45ef-bebd-8f10f4a311db"));
     if let ManaProduction::Repeated { count, .. } = &mut cradle.mana_abilities[0].production
-        && let Amount::Count { set: SetExpr::Matching { filter, .. } } = count.as_mut()
+        && let Amount::Count {
+            set: SetExpr::Matching { filter, .. },
+        } = count.as_mut()
     {
         filter.0.push(mtg_contracts::kir::Atom::Untapped);
     }
@@ -89,7 +113,11 @@ fn granted_hybrid_counted_and_conditional_mana_planning() {
 
     let mut v = empty_policy_view();
     let mut isl = land(&c, "Island", 3);
-    isl.characteristics.as_mut().unwrap().additional_types.push(CardKind::Creature);
+    isl.characteristics
+        .as_mut()
+        .unwrap()
+        .additional_types
+        .push(CardKind::Creature);
     let mut cr = land(&c, "Forest", 3);
     let ch = cr.characteristics.as_mut().unwrap();
     (ch.kind, ch.subtypes) = (CardKind::Creature, vec![]);

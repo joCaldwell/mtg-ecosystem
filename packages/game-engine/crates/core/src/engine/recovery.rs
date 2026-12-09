@@ -58,19 +58,29 @@ mod tests {
     use super::*;
 
     fn prep(cfg: ScenarioConfig) -> Prepared {
-        Prepared::admit(Catalog::read(include_str!("../../../../tests/fixtures/expected-ir.json")).unwrap(), cfg).unwrap()
+        Prepared::admit(
+            Catalog::read(include_str!("../../../../tests/fixtures/expected-ir.json")).unwrap(),
+            cfg,
+        )
+        .unwrap()
     }
 
     #[test]
     fn sequence_verification_departures_and_forged_snapshots() {
         let p = prep(ScenarioConfig::combat_interactions());
-        let (mut g, mut v) = (Game::with_trace(p.clone(), TraceMode::Detailed), SnapshotVerifier::new(p.clone(), TraceMode::Detailed));
+        let (mut g, mut v) = (
+            Game::with_trace(p.clone(), TraceMode::Detailed),
+            SnapshotVerifier::new(p.clone(), TraceMode::Detailed),
+        );
         let (mut fin, mut auto, mut dec) = (false, false, false);
         for i in 0..400 {
             let j = g.snapshot().unwrap();
             let rec = v.verify(&j).unwrap();
-            assert!(rec.state == g.state && rec.trace == g.trace
-                && v.verified_digest() == Some(g.state_digest().unwrap().as_str()));
+            assert!(
+                rec.state == g.state
+                    && rec.trace == g.trace
+                    && v.verified_digest() == Some(g.state_digest().unwrap().as_str())
+            );
             if i % 23 == 0 {
                 let s = Game::restore(p.clone(), &j).unwrap();
                 assert!(rec.state == s.state && rec.trace == s.trace);
@@ -79,7 +89,9 @@ mod tests {
                 Advance::AwaitingDecision(r) => {
                     dec = true;
                     let a = match r.reason {
-                        Reason::Priority => Answer::Pick { picks: vec![vec![0]] },
+                        Reason::Priority => Answer::Pick {
+                            picks: vec![vec![0]],
+                        },
                         Reason::Attackers => r.attack(vec![]),
                         _ => panic!(),
                     };
@@ -98,11 +110,17 @@ mod tests {
         assert!(fin && auto && dec);
 
         let p = prep(ScenarioConfig::land_return());
-        let (mut g, mut v) = (Game::new(p.clone()), SnapshotVerifier::new(p.clone(), TraceMode::Detailed));
+        let (mut g, mut v) = (
+            Game::new(p.clone()),
+            SnapshotVerifier::new(p.clone(), TraceMode::Detailed),
+        );
         for pl in [PlayerId(1), PlayerId(2)] {
             g.concede(pl).unwrap();
             let j = g.snapshot().unwrap();
-            assert_eq!(v.verify(&j).unwrap().state, Game::restore(p.clone(), &j).unwrap().state);
+            assert_eq!(
+                v.verify(&j).unwrap().state,
+                Game::restore(p.clone(), &j).unwrap().state
+            );
         }
         for _ in 0..2 {
             g.advance(Budget::new(1));
@@ -110,32 +128,57 @@ mod tests {
         }
         g.concede(PlayerId(3)).unwrap();
         v.verify(&g.snapshot().unwrap()).unwrap();
-        assert_eq!(g.advance(Budget::new(1)), Advance::Finished { winner: PlayerId(0) });
+        assert_eq!(
+            g.advance(Budget::new(1)),
+            Advance::Finished {
+                winner: PlayerId(0)
+            }
+        );
         v.verify(&g.snapshot().unwrap()).unwrap();
 
         let p = prep(ScenarioConfig::combat_game());
-        let (mut g, mut v) = (Game::new(p.clone()), SnapshotVerifier::new(p, TraceMode::Detailed));
+        let (mut g, mut v) = (
+            Game::new(p.clone()),
+            SnapshotVerifier::new(p, TraceMode::Detailed),
+        );
         let init = g.snapshot().unwrap();
         let mut rec = v.verify(&init).unwrap();
-        let pass = Answer::Pick { picks: vec![vec![0]] };
-        assert!(rec.submit(g.check_response(PlayerId(0), 0, pass.clone()).unwrap()).is_err());
+        let pass = Answer::Pick {
+            picks: vec![vec![0]],
+        };
+        assert!(
+            rec.submit(g.check_response(PlayerId(0), 0, pass.clone()).unwrap())
+                .is_err()
+        );
         let forge = |raw: &str, f: fn(&mut Snapshot)| {
             let mut s: Snapshot = strict_read(raw).unwrap();
             f(&mut s);
             s.state_sha256 = digest(&s.state).unwrap();
             canonical(&s).unwrap()
         };
-        assert!(v.verify(&forge(&init, |s| s.state.rules.turn.lands_played = 1)).is_err());
+        assert!(
+            v.verify(&forge(&init, |s| s.state.rules.turn.lands_played = 1))
+                .is_err()
+        );
         assert_eq!(v.verify(&init).unwrap().state, g.state);
         g.respond(PlayerId(0), 0, pass.clone()).unwrap();
         let acc = g.snapshot().unwrap();
         v.verify(&acc).unwrap();
-        let Advance::AwaitingDecision(req) = g.advance(Budget::unlimited()) else { panic!() };
+        let Advance::AwaitingDecision(req) = g.advance(Budget::unlimited()) else {
+            panic!()
+        };
         g.respond(req.player, req.id, pass.clone()).unwrap();
         let valid = g.snapshot().unwrap();
-        assert!(v.verify(&forge(&valid, |s| s.state.rules.turn.lands_played = 1)).is_err());
+        assert!(
+            v.verify(&forge(&valid, |s| s.state.rules.turn.lands_played = 1))
+                .is_err()
+        );
         assert_eq!(v.verify(&acc).unwrap().state.audit.journal.len(), 1);
-        let bad_ans = forge(&valid, |s| s.state.audit.journal[0].answer = Answer::Pick { picks: vec![vec![u32::MAX]] });
+        let bad_ans = forge(&valid, |s| {
+            s.state.audit.journal[0].answer = Answer::Pick {
+                picks: vec![vec![u32::MAX]],
+            }
+        });
         assert!(v.verify(&bad_ans).is_err() && v.verify(&init).is_err());
         let mut bm: Snapshot = strict_read(&valid).unwrap();
         bm.trace.mode = TraceMode::Off;
