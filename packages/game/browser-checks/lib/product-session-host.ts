@@ -16,11 +16,9 @@ const close = () => closing ??= (async () => {
     const root = join(directory, game.id);
     if (!existsSync(root)) continue;
     execFileSync(executable, ["lifecycle-join", root], { timeout: 15_000, stdio: "ignore" });
-    for (const seat of [1, 2, 3]) if (existsSync(join(root, `bot-${seat}`, "lease")))
-      execFileSync("flock", ["--nonblock", join(root, `bot-${seat}`, "lease"), "true"], { timeout: 2_000, stdio: "ignore" });
     privateTree(root);
   }
-  process.send?.({ stopped: true, games: games.length, leases: games.length * 3 });
+  process.send?.({ stopped: true, games: games.length, leases: games.length });
   process.disconnect?.();
 })();
 process.once("message", async (options: { directory: string; dist: string; inputs: Inputs; humanThinkTimeMs?: number; stressRaisedLimits?: boolean }) => {

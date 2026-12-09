@@ -147,7 +147,6 @@ console.log("  Games 0 of 2 running");
 // Diagnostics are closed, credential-free causes; failures are worth a line.
 const quietCauses = new Set(["cleanup_started", "cleanup_succeeded", "child_exit_during_stop", "status_timing"]);
 const adapter = createNativeLifecycle({ executable, identity, directory: join(data, "games"), humanOrigin,
-  ...(packagedRoot ? { botWorker: join(packagedRoot, "app", "native-bot-worker.mjs") } : {}),
   diagnostic: event => { if (event.source === "adapter" && !quietCauses.has(event.cause)) console.log(`Game ${event.game_id.slice(0, 8)}: ${event.stage} ${event.cause.replaceAll("_", " ")}`); } });
 let told = "";
 function update(required: boolean, release: ServerRelease | null) {
