@@ -73,36 +73,32 @@ export function CardControls({ card, part = "all" }: { card: DeckCard; part?: "a
       ),
     ],
   ];
-  // Where the card is played from, apart from what it is there to do.
-  const place = <div className={styles.place}>
-    {showBoard && <Segmented
-      label="Board"
-      className={styles.board}
-      options={roles.map(role => ({ value: role, label: BOARDS[role] }))}
-      value={card.role}
-      onChange={role => void patch({ role })}
-    />}
-    {showQuantity && <div className={styles.copies}><span>Copies</span><CopiesControl key={card.oracle_id} card={card} /></div>}
-  </div>;
+  // The board comes first and needs no label: moving a card to the command
+  // zone is the edit a new deck needs. Copies is an ordinary row.
+  const board = showBoard && <Segmented
+    label="Board"
+    className={styles.board}
+    options={roles.map(role => ({ value: role, label: BOARDS[role] }))}
+    value={card.role}
+    onChange={role => void patch({ role })}
+  />;
+  const copies: Array<[string, ReactNode]> = showQuantity ? [["Copies", <CopiesControl key={card.oracle_id} card={card} />]] : [];
 
   if (deck.category === "archived") return (
     <div className={`${styles.form} ${styles.readOnly}`}>
+      {showBoard && <div role="group" aria-label="Board">{BOARDS[card.role]}</div>}
       <KeyValue className={styles.kv} items={[
         ["Primary slot", slots.find(s => s.id === card.slot_id)?.name ?? "Unfiled"],
         ["Secondary slots", slots.filter(s => card.secondary_slot_ids.includes(s.id)).map(s => s.name).join(", ") || "None"],
         ["Tags", tags.filter(t => card.tag_ids.includes(t.id)).map(t => t.name).join(", ") || "None"],
+        ["Copies", card.quantity],
       ]} />
-      <div className={styles.place}>
-        {showBoard && <div role="group" aria-label="Board">{BOARDS[card.role]}</div>}
-        <div className={styles.copies}><span>Copies</span><span>{card.quantity}</span></div>
-      </div>
     </div>
   );
-  const shown = part === "slots" ? rows.slice(0, 2) : part === "rest" ? rows.slice(2) : rows;
+  const shown = part === "slots" ? rows.slice(0, 2) : part === "rest" ? [...copies, ...rows.slice(2)] : [...copies, ...rows];
   return (
     <div className={styles.form}>
-      {/* The board comes first: moving a card to the command zone is the edit a new deck needs. */}
-      {part !== "slots" && (showBoard || showQuantity) && place}
+      {part !== "slots" && board}
       <KeyValue items={shown} className={styles.kv} />
     </div>
   );

@@ -12,23 +12,11 @@
   gap: var(--s-4);
 }
 
-.place {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-4);
-  padding-top: var(--s-6);
-  border-top: 1px solid var(--line);
-}
-.copies { display: flex; flex: none; align-items: center; max-width: 100%; gap: var(--s-3); color: var(--text-soft); }
-.copies:has([aria-invalid="true"]) { align-items: start; }
-.copies > :last-child { color: var(--text); }
-
 .kv dt,
 .kv dd {
   display: flex;
   align-items: center;
-  min-height: var(--h-md);
+  min-height: var(--h-button);
 }
 
 .kv dt {
