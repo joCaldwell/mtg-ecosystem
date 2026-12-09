@@ -1,30 +1,28 @@
 {
   "schemaVersion": 1,
   "inputs": {
-    "oracle-source-f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738.json": {
-      "sha256": "f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738",
-      "bytes": 203323272,
-      "origin": "Frozen Scryfall Oracle Cards snapshot used by the phase-1 corpus",
-      "captured": "2026-10-11",
-      "usedBy": "Parser archive writer and registered compile manifests",
-      "legacyPath": "generated/oracle-source-f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738.json"
+    "oracle-source-6d478a565f622ff23d8373e31914fe5bcc141b521d5a2f4d23fcdfee90aa20f4.json": {
+      "sha256": "6d478a565f622ff23d8373e31914fe5bcc141b521d5a2f4d23fcdfee90aa20f4",
+      "bytes": 211835178,
+      "origin": "https://data.scryfall.io/oracle-cards/oracle-cards-20261208220203.jsonl.gz, framed as a JSON array by scripts/ingest-scryfall.ts",
+      "captured": "2026-12-08",
+      "updatedAt": "2026-12-08T22:02:03.481+00:00",
+      "usedBy": "Parser archive writer and registered compile manifests"
     },
-    "paper-printing-evidence-d3a68c4ae14b1349a9d7b9972a19ca8176db06133020b690eb7348d0d972c699.json": {
-      "sha256": "d3a68c4ae14b1349a9d7b9972a19ca8176db06133020b690eb7348d0d972c699",
-      "bytes": 8216961,
-      "origin": "Paper-printing evidence built from default-cards-20261010.jsonl",
-      "captured": "2026-10-10",
-      "usedBy": "Paper scope, parser archive writer and registered compile manifests",
-      "legacyPath": "generated/paper-printing-evidence-d3a68c4ae14b1349a9d7b9972a19ca8176db06133020b690eb7348d0d972c699.json"
+    "default-cards-20261208.jsonl": {
+      "sha256": "7f5c3c5a980aee53c97237ed2a2e3b02930012b323bf30f20682e22f3678467a",
+      "bytes": 657582673,
+      "origin": "https://data.scryfall.io/default-cards/default-cards-20261208220741.jsonl.gz",
+      "captured": "2026-12-08",
+      "updatedAt": "2026-12-08T22:07:41.536+00:00",
+      "usedBy": "Exact upstream input for the frozen paper-printing evidence"
     },
-    "default-cards-20261010.jsonl": {
-      "sha256": "108eef9560a4b2e5fb3e480403cd1cc00824cc80f419fe3436f70665dda171b2",
-      "bytes": 634060108,
-      "origin": "https://data.scryfall.io/default-cards/default-cards-20261010210604.jsonl.gz",
-      "captured": "2026-10-10",
-      "updatedAt": "2026-10-10T21:06:04.155+00:00",
-      "usedBy": "Exact upstream input for the frozen paper-printing evidence",
-      "legacyPath": ".scryfall-cache/default-cards-20261010.jsonl"
+    "paper-printing-evidence-a10e91a0bfd29425e616c93182c4614f5b29bbbbfe1fb70c25bc7b34ff5e9e71.json": {
+      "sha256": "a10e91a0bfd29425e616c93182c4614f5b29bbbbfe1fb70c25bc7b34ff5e9e71",
+      "bytes": 8383244,
+      "origin": "Paper-printing evidence built from default-cards-20261208.jsonl by scripts/build-paper-evidence.ts --locked",
+      "captured": "2026-12-08",
+      "usedBy": "Paper scope, parser archive writer and registered compile manifests"
     },
     "ComprehensiveRules-20260925.txt": {
       "sha256": "8d860e451f20f38865b725b42d82feb714c725373dd8f3b32b8652b3eeb070ca",
@@ -34,11 +32,11 @@
       "usedBy": "R7 archive writer and rules citations",
       "legacyPath": "generated/stage2-sweep4/pinned-cr.txt"
     },
-    "oracle-ast-cap21-cross-zone-targets.jsonl": {
-      "sha256": "1aac48776b02746a5988725fc6e58d1a76424fe55f7547d19ce02b42c7082905",
-      "bytes": 422884124,
-      "origin": "Frozen parser cut with header SHA-256 99ce9872e732e59fd854adf378ff36a106ae192a872a003ae0aa418336c43a72",
-      "captured": "2026-12-04",
+    "oracle-ast-str22-scryfall-20261208.jsonl": {
+      "sha256": "6b827adffe8bba8aac393fbb3420b1974a0cefe53d7dd94874ae6a5ec9206426",
+      "bytes": 434578218,
+      "origin": "Frozen parser cut with header SHA-256 6aa10f03fa310e7acc1b32d89c9d46faf5bae879635bf9291fb2324a6919562c",
+      "captured": "2026-12-08",
       "usedBy": "Registered archive admission, witnesses and cut comparisons"
     },
     "poolb-decks.sweep5.json": {

@@ -112,6 +112,7 @@ async fn serve(
             directory: item.worker_directory.clone(),
             catalog: registry.match_path(&item.match_id)?.join("catalog.json"),
             config: None,
+            automation: mtg_server::policy::Automation::default(),
         };
         match mtg_server::process::WorkerProcess::spawn(config.clone(), Duration::from_secs(120))
             .await
@@ -180,8 +181,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("client-config-schema") if args.len()==1=>{println!("{}",serde_json::to_string(&mtg_server::protocol::client_config_schema())?);Ok(())},
         Some("native-info") if args.len()==1=>native_info(),
         Some("bootstrap-schema") if args.len()==1=>{println!("{}",serde_json::to_string(&mtg_server::protocol::bootstrap_schema())?);Ok(())},
-        Some("--worker") if (4..=5).contains(&args.len())=>{
-            mtg_server::ipc::run_child(Path::new(&args[1]),Path::new(&args[2]),args[3].to_str().ok_or("invalid match ID")?,args.get(4).map(Path::new))?;Ok(())
+        Some("--worker") if (5..=6).contains(&args.len())=>{
+            let automation=mtg_server::policy::Automation::parse(args[4].to_str().ok_or("invalid automation")?)?;
+            mtg_server::ipc::run_child(Path::new(&args[1]),Path::new(&args[2]),args[3].to_str().ok_or("invalid match ID")?,automation,args.get(5).map(Path::new))?;Ok(())
         }
         Some("create") if args.len()==6=>{
             let id=args[2].to_str().ok_or("invalid match ID")?;

@@ -20,13 +20,13 @@ const lstat = fs.lstatSync, readFile = fs.readFileSync;
 function fixture(sink?: GameDiagnosticSink) {
   const directory = fs.mkdtempSync(join(tmpdir(), "native-status-files-"));
   const state = { session: "session-" + "1".repeat(32), stopping: false, child: { exitCode: null as number | null, signalCode: null as string | null },
-    origin: "http://127.0.0.1:18741", bots: { status: () => ["running", "running", "running"] as const } };
+    origin: "http://127.0.0.1:18741", live: true };
   fs.mkdirSync(join(directory, state.session), { mode: 0o700 });
   const seat = join(directory, state.session, "seat-0.json"), status = join(directory, "status.json");
   fs.writeFileSync(seat, JSON.stringify({ protocol_version: 2, bootstrap_version: 1, match_id: game.id, viewer: 0,
     engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, catalog_sha256: identity.catalog_sha256,
     server_origin: state.origin, capability: "c".repeat(64) }), { mode: 0o600 });
-  const setStatus = (human_decision_token: string | null) => fs.writeFileSync(status, JSON.stringify({ version: 1, human_waiting_since: null, human_decision_token, human_clock_expired: false }), { mode: 0o600 });
+  const setStatus = (human_decision_token: string | null) => fs.writeFileSync(status, JSON.stringify({ version: 1, human_waiting_since: null, human_decision_token, human_clock_expired: false, stalled: false }), { mode: 0o600 });
   setStatus(null);
   const events: GameDiagnosticEvent[] = [];
   const input = { identity, state,

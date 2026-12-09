@@ -46,7 +46,7 @@ The game coordinator already drives the native host through `NativeGameAdapter`
 (`packages/game/shared/contracts.ts`): admit, ensure, status, stop, the human-seat
 proxy and bootstrap. Phase 1 adds a remote adapter on the site that performs those
 operations over the server's connection, while the downloaded server performs them
-locally with the existing lifecycle and bot supervision. The browser client, table
+locally with the existing lifecycle, whose worker plays the automated seats. The browser client, table
 and native proxy route stay unchanged; the native human origin stays loopback on
 the host machine. Server records and keys belong to the deck-builder backend
 (migrations, account deletion); keys are a new additive token format.
@@ -130,7 +130,7 @@ update apart from every server run from that install, whatever its `--data`.
    game against three automated seats on his own machine from production.
 2. **Friends.** Invite links, two to four human seats with automated seats filling
    the rest, lobby and join page, per-seat think-time and leave handling.
-3. **Windows and macOS.** Replace systemd worker isolation and `flock` leases with
+3. **Windows and macOS.** Replace systemd worker isolation and `flock` locks with
    a portable equivalent of the same limits; signed builds.
 4. **Our own servers.** The same download on our machines, listed in the picker.
 

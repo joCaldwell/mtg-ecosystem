@@ -65,8 +65,8 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
   const log = openSync(join(directory, "host.log"), "wx", 0o600);
   const child = fork(fileURLToPath(new URL("./lib/product-session-host.ts", import.meta.url)), [], { stdio: ["ignore", log, log, "ipc"] });
   closeSync(log);
-  let stopped = false, joinedLeases = 0;
-  child.on("message", (value: any) => { if (value.stopped) { stopped = true; joinedLeases = value.leases; } });
+  let stopped = false, joinedUnits = 0;
+  child.on("message", (value: any) => { if (value.stopped) { stopped = true; joinedUnits = value.leases; } });
   const readiness = bounded(new Promise<Ready>((done, fail) => {
     child.once("error", () => fail(Error("fixture_process")));
     child.once("exit", () => fail(Error("fixture_early_exit")));
@@ -602,21 +602,19 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
       execFile(file, args, { signal, timeout, killSignal: "SIGKILL" }, error => error ? fail(Error("owned_join")) : done());
     });
     const ending = await finishOwnedChild(child, async signal => {
-      let leases = 0;
+      let joined = 0;
       const root = join(directory, "private");
       for (const entry of existsSync(root) ? readdirSync(root, { withFileTypes: true }) : []) {
         if (!entry.isDirectory() || !/^[a-f0-9]{32}$/.test(entry.name)) continue;
         const owned = join(root, entry.name);
-        await command(join(inputs.nativeRoot, "mtg-server"), ["lifecycle-join", owned], signal, 15_000);
-        for (const seat of [1, 2, 3]) if (existsSync(join(owned, `bot-${seat}`, "lease"))) {
-          await command("flock", ["--nonblock", join(owned, `bot-${seat}`, "lease"), "true"], signal, 2_000); leases++;
-        }
+        // The native unit's worker plays seats 1-3; joining it joins them.
+        await command(join(inputs.nativeRoot, "mtg-server"), ["lifecycle-join", owned], signal, 15_000); joined++;
       }
-      return leases;
+      return joined;
     });
-    const cleanup = stopped && ending.complete && ending.leases === (launched ? 3 : 0);
-    joinedLeases = ending.leases;
-    if (!cleanup) failure ||= "owned_leases_not_joined";
+    const cleanup = stopped && ending.complete && ending.leases === (launched ? 1 : 0);
+    joinedUnits = ending.leases;
+    if (!cleanup) failure ||= "owned_units_not_joined";
     try { await audit.drain(5_000); } catch { failure ||= "observer_drain_deadline"; }
     const final = audit.verdict(failure || submissionFailure, submissions.attempts === journalBeforeSend && submissions.attempts === originalContexts
       && submissions.attempts === completeResponses && sent.size === accepted.size && sent.size === consumed.size && submissions.resolutions === sent.size,
@@ -647,7 +645,7 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
       natural_game_verified: natural && final.passed, natural_pause_ui_observed: naturalPauseUiObserved,
       natural_pause_cause_visible: naturalPauseCauseVisible, natural_pause_command_controls: naturalPauseControls,
       natural_bound_ms: naturalLimitMs, natural_human_command_bound: natural ? 2_000 : 0,
-      natural_unsupported: naturalUnsupported, rules_win: (outcome as RulesResult | null)?.outcome === "win", rules_draw: (outcome as RulesResult | null)?.outcome === "draw", cleanup_complete: cleanup, joined_bot_leases: joinedLeases, observer_shutdown_cancellations: audit.expectedCancellations,
+      natural_unsupported: naturalUnsupported, rules_win: (outcome as RulesResult | null)?.outcome === "win", rules_draw: (outcome as RulesResult | null)?.outcome === "draw", cleanup_complete: cleanup, joined_native_units: joinedUnits, observer_shutdown_cancellations: audit.expectedCancellations,
       owned_child_exited: ending.exited, owned_child_escalated: ending.escalated, owned_ipc_disconnected: ending.ipcDisconnected };
     Object.assign(receipt, { game_record_reads: recordReads, game_record_completed: recordCompleted, game_record_paused: recordState === "paused", game_record_interrupted: recordState === "interrupted",
       game_record_win: (recordOutcome as RecordedOutcome | null)?.kind === "win", game_record_draw: (recordOutcome as RecordedOutcome | null)?.kind === "draw", visible_outcome_matches: uiOutcomeMatches,
