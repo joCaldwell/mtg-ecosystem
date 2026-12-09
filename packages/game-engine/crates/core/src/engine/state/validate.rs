@@ -209,6 +209,34 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         {
             return Err("snapshot has an impossible copy".into());
         }
+        // CR 514.2, 611.2a: an end-of-turn entry copy ends in this turn's
+        // cleanup, and only a timed rule leaves no copy behind it.
+        if let Some(CopyEnd { then }) = &object.copy_ends
+            && (object.battlefield_entry_turn != Some(s.rules.turn.number)
+                || then.as_ref().is_some_and(|then| !then.valid(txn))
+                || then.is_none()
+                    && !own
+                        .face(object.id.face)
+                        .and_then(battlefield_entry::own_entry_copy)
+                        .is_some_and(|rule| {
+                            matches!(
+                                rule,
+                                StaticEffect::EnterAsCopy {
+                                    duration: Some(_),
+                                    ..
+                                }
+                            )
+                        }))
+        {
+            return Err("snapshot has an impossible copy end".into());
+        }
+    }
+    if s.rules
+        .objects
+        .values()
+        .any(|o| o.copy.is_none() && o.copy_ends.is_some())
+    {
+        return Err("snapshot has an impossible copy end".into());
     }
     // CR 715.3d: only an adventurer card exiled as a resolving Adventure
     // carries its controller's permission to play it.

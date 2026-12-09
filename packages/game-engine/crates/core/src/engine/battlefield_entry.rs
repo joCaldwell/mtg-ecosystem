@@ -337,6 +337,7 @@ fn new_zone_object(
         zone,
         face_down,
         copy: None,
+        copy_ends: None,
         tapped: modifiers.tapped,
         attached_to: modifiers.attached_to,
         attachment_timestamp: timestamp.filter(|_| modifiers.attached_to.is_some()),
@@ -417,9 +418,7 @@ pub(super) fn entry_definition<'a>(
 }
 
 /// CR 707.5, 614.1c: the "enters as a copy" rule on `own`, the values a
-/// permanent has before it becomes a copy. A copy came from this rule, so
-/// how long it lasts is read here too, never from the copied values, which
-/// carry no duration (CR 707.2, 611.2a).
+/// permanent has before it becomes a copy.
 pub(in crate::engine) fn own_entry_copy(own: &Definition) -> Option<&StaticEffect> {
     own.static_abilities
         .iter()
@@ -440,7 +439,11 @@ fn apply_entry_replacements(
     // entry replacement, and the copied values bring their own (CR 707.6).
     // CR 614.12: a copied "enters as a copy" rule then applies in turn; a
     // face whose rule already applied doesn't apply again (CR 614.5).
+    // CR 611.2a, 613.7: a layer lasts as long as the rule that made it
+    // says, never as its copied values say (CR 707.2); when the timed
+    // layers end in cleanup, the latest untimed one is in effect.
     let mut rule = own_entry_copy(definition);
+    let mut untimed = None;
     let mut applied_keys = std::collections::BTreeSet::new();
     let mut copying = None;
     let mut last = None;
@@ -450,6 +453,7 @@ fn apply_entry_replacements(
         exceptions,
         counters: extra,
         tapped,
+        duration,
     }) = rule
         && !txn
             .prospective_entry(entrant, token)?
@@ -469,6 +473,15 @@ fn apply_entry_replacements(
         let key = match &values {
             CopiedValues::Card { key, .. } => Some(*key),
             CopiedValues::FaceDown { .. } => None,
+        };
+        entrant.copy_ends = match duration {
+            None => {
+                untimed = Some(values.clone());
+                None
+            }
+            Some(mtg_contracts::Duration::UntilEndOfTurn) => Some(CopyEnd {
+                then: untimed.clone(),
+            }),
         };
         entrant.copy = Some(values);
         copying = Some(original);

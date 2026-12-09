@@ -182,6 +182,9 @@ pub struct ObjectBefore {
     /// CR 707.2, 603.10a: `Object::copy` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy: Option<CopiedValues>,
+    /// CR 733.1: `Object::copy_ends` as last known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_ends: Option<CopyEnd>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyword_timestamp: Option<u64>,
     /// `Object::keyword_rank` as last known.
@@ -265,6 +268,7 @@ impl ObjectBefore {
             transforms,
             face_down,
             copy,
+            copy_ends,
             keyword_timestamp,
             keyword_rank,
             battlefield_entry_turn,
@@ -314,6 +318,7 @@ impl ObjectBefore {
             adventure_player,
             face_down,
             copy,
+            copy_ends,
             marked_damage,
             deathtouch_damage,
             exile_on_leave,

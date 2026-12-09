@@ -123,6 +123,11 @@ pub struct Object {
     /// copy of, fixed for as long as it stays on the battlefield.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy: Option<CopiedValues>,
+    /// CR 611.2a, 514.2: `copy` ends in the next cleanup step. Any future
+    /// CR 707.4 "becomes a copy" writer of `copy` sets or clears this too
+    /// (CR 613.7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_ends: Option<CopyEnd>,
     pub marked_damage: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,
@@ -521,6 +526,7 @@ mod tests {
             adventure_player: None,
             face_down: false,
             copy: None,
+            copy_ends: None,
             marked_damage: Quantity::zero(),
             deathtouch_damage: false,
             exile_on_leave: false,
@@ -536,7 +542,7 @@ mod tests {
 
     /// CR 733.1: a captured row restores every stored object field exactly,
     /// including loyalty and its use, attachment, phasing, an Adventure
-    /// permission, transforms and face-down status.
+    /// permission, transforms, face-down status and a copy's end.
     #[test]
     fn captured_rows_restore_the_complete_object() {
         let mut o = permanent(4, 1);
@@ -549,6 +555,8 @@ mod tests {
         o.adventure_player = Some(PlayerId(2));
         o.transforms = 3;
         o.face_down = true;
+        o.copy = Some(CopiedValues::FaceDown { changes: vec![] });
+        o.copy_ends = Some(CopyEnd { then: None });
         o.keyword_timestamp = Some(5);
         o.keyword_rank = 1;
         o.control_upkeeps = Some(2);
@@ -565,6 +573,7 @@ mod tests {
             transforms: o.transforms,
             face_down: o.face_down,
             copy: o.copy.clone(),
+            copy_ends: o.copy_ends.clone(),
             keyword_timestamp: o.keyword_timestamp,
             keyword_rank: o.keyword_rank,
             battlefield_entry_turn: o.battlefield_entry_turn,
