@@ -53,15 +53,20 @@ pub(crate) fn cast_trigger(cast: &ast::TriggerCast) -> Result<EventPattern, Fail
 }
 
 /// CR 116.2a, 305.4: the event of a reviewed `plays` trigger. The played
-/// object is matched as the permanent it became, so its printed filter is
-/// an entering-object filter; a class ("a card") is not a land's.
+/// land is matched as the permanent it became, so its printed filter is an
+/// entering-object filter. Glossary "Play" 2: playing "a card" is playing
+/// it as a land or casting it, so that class is either event; a copy of a
+/// card that is cast is a spell and not a card (CR 108.2, 707.12).
 pub(crate) fn plays_trigger(plays: &ast::TriggerPlays) -> Result<EventPattern, Failure> {
     let field = |field| trigger_field("plays", field);
-    let land = match plays.what.as_ref() {
-        ast::TriggerCastWhat::ObjectFilter(what) if what.cls.is_none() => {
-            lower_event_filter(&cast_object(what))?
-        }
-        _ => return Err(field("what")),
+    let ast::TriggerCastWhat::ObjectFilter(what) = plays.what.as_ref() else {
+        return Err(field("what"));
+    };
+    let what = cast_object(what);
+    let card = match what.cls {
+        None => false,
+        Some(ast::ObjectFilterCls::Card) if present_fields(&what) == ["cls"] => true,
+        Some(_) => return Err(field("what")),
     };
     // CR 305.4: "your" zones are the ability controller's.
     let zone = |zone: &Option<Box<ast::ZoneRef>>, name| {
@@ -76,11 +81,30 @@ pub(crate) fn plays_trigger(plays: &ast::TriggerPlays) -> Result<EventPattern, F
     if from.is_some() && not_from.is_some() {
         return Err(field("notFrom"));
     }
-    Ok(EventPattern::LandPlayed {
-        player: event_caster(&plays.who)?,
-        land,
-        from,
-        not_from,
+    let player = event_caster(&plays.who)?;
+    if !card {
+        return Ok(EventPattern::LandPlayed {
+            player,
+            land: lower_event_filter(&what)?,
+            from,
+            not_from,
+        });
+    }
+    Ok(EventPattern::AnyOf {
+        first: Box::new(EventPattern::LandPlayed {
+            player: player.clone(),
+            land: Pred::default(),
+            from,
+            not_from,
+        }),
+        second: Box::new(EventPattern::Cast {
+            caster: player,
+            spell: Pred(vec![Atom::NotToken]),
+            targets_source: false,
+            target: Pred::default(),
+            from,
+            not_from,
+        }),
     })
 }
 
