@@ -113,7 +113,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         rows={rows} onRowsChange={(next) => { setRows(next); saveRows(account, next); }}
         cardMarks={cardMarks} onCardMarksChange={(next) => { setCardMarks(next); saveCardMarks(account, next); }}
         textCards={textCards} onTextCardsChange={(next) => { setTextCards(next); saveTextCards(account, next); }}
-        advise={interactive ? session.paymentAdvice : undefined} back={back} menuNote={menuNote}
+        advise={interactive ? session.paymentAdvice : undefined} pilot={interactive ? session.autopilot : undefined} back={back} menuNote={menuNote}
         menu={snapshot.connection === 'idle' ? [] : [{ kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop }]} /></div>
     : diagnostics
       // The operator's harness keeps the session's own terms.

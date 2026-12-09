@@ -7,7 +7,9 @@ import type { SeatResume } from '../generated/resume.js';
 import type { PaymentAdviceRequest } from '../generated/payment_advice_request.js';
 import type { PaymentAdviceResponse } from '../generated/payment_advice.js';
 import type { SeatBootstrap } from '../generated/bootstrap.js';
-import { command, commandIdentifier, counter, execution, manifest, stream, submission, resume, bootstrap, paymentAdviceRequest, paymentAdviceResponse, ProtocolError } from './validation.ts';
+import type { AutopilotRequest } from '../generated/autopilot_request.js';
+import type { AutopilotResult } from '../generated/autopilot.js';
+import { autopilotRequest, autopilotResult, command, commandIdentifier, counter, execution, manifest, stream, submission, resume, bootstrap, paymentAdviceRequest, paymentAdviceResponse, ProtocolError } from './validation.ts';
 import { strictJSON } from './strict-json.ts';
 import { requestJSON } from './transport.ts';
 import { presentationDescriptor, presentationArtifact } from './public.ts';
@@ -26,6 +28,8 @@ export type { SeatResume, ResumeState } from '../generated/resume.js';
 export type { PaymentAdviceRequest } from '../generated/payment_advice_request.js';
 export type { PaymentAdviceResponse, PaymentActivation } from '../generated/payment_advice.js';
 export type { SeatBootstrap } from '../generated/bootstrap.js';
+export type { AutopilotRequest, PassStops } from '../generated/autopilot_request.js';
+export type { AutopilotResult } from '../generated/autopilot.js';
 
 
 /** Parse only an explicitly imported single-seat file; never persist or log it. */
@@ -143,6 +147,14 @@ export class GameClient {
       throw new ProtocolError('Payment advice has a different revision or token');
     }
     return result;
+  }
+  /** Replace the seat's priority stops the host passes with, and start
+   * auto-pay of the named payment decision (game-server/src/autopilot.rs). */
+  async autopilot(request: AutopilotRequest, options: { signal?: AbortSignal } = {}): Promise<AutopilotResult> {
+    const body = JSON.stringify(request);
+    if (new TextEncoder().encode(body).byteLength > 4096) throw new ProtocolError('Autopilot request exceeds limit');
+    autopilotRequest(strictJSON(body));
+    return autopilotResult(await this.#request('set_autopilot', body, options.signal));
   }
   /** Durable execution disposition for this authenticated seat's command ID. */
   async execution(id: string, options: { signal?: AbortSignal } = {}): Promise<CommandExecution> {
