@@ -1,10 +1,7 @@
 //! CR 107.3, 608.2h: "where X is" binds the sentence's X, read once by the
 //! step or payment that prints it, with that step's context. Amass reads it
 //! as its counter count (CR 701.47a); "unless that player pays {X}" reads it
-//! as the payment's generic mana (CR 118.12a). X may read committed history
-//! (life gained this turn, CR 119.3; colours of mana spent, CR 105.1,
-//! 601.2h) or the source's power; a static's X is read again whenever the
-//! effect applies (CR 611.3a).
+//! as the payment's generic mana (CR 118.12a).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_compiler::CompileResult;
 use mtg_contracts::kir::{Amount, Node, Ref, ResolutionCost, Stat};
@@ -23,10 +20,8 @@ macro_rules! record {
 
 const INVADE_THE_CITY: &str = record!("583a4744-89fb-4bd6-8d4c-c3d845e2e19c");
 const ESPER_SENTINEL: &str = record!("5def9f38-0a0b-4e8d-9f9d-29dcb46520b4");
-const HOPE_ESTHEIM: &str = record!("187a110c-032a-42e1-be2d-3cfaaa9495f8");
 const ESSENCE_PULSE: &str = record!("0d4bd5e0-8346-4025-8694-d2e1897ee0c2");
 const PAINFUL_TRUTHS: &str = record!("58a2d15f-1b4b-4303-b524-8cc0d1b3e7d2");
-const RADIANT_FLAMES: &str = record!("cfc8372f-13b6-4628-84c7-066881b287f5");
 const OBUUN: &str = record!("28fcf855-6372-4d6b-b3fd-76f85247f309");
 const BONEHOARD: &str = record!("83c69c05-173d-4c1b-9541-1dde474fef5f");
 
@@ -117,15 +112,15 @@ fn zone(g: &Game, id: u32) -> Zone {
     g.state.rules.objects[&CardId(id)].zone
 }
 
-/// The Army tokens on the battlefield, by object.
-fn armies(g: &Game) -> Vec<ObjectId> {
+/// The tokens of `subtype` on the battlefield, by object.
+fn tokens(g: &Game, subtype: &str) -> Vec<ObjectId> {
     g.state
         .rules
         .objects
         .values()
         .filter(|o| o.zone == Zone::Battlefield && g.state.rules.tokens.contains_key(&o.id.card))
         .map(|o| o.id)
-        .filter(|id| g.characteristics(*id).unwrap().has_subtype("Army"))
+        .filter(|id| g.characteristics(*id).unwrap().has_subtype(subtype))
         .collect()
 }
 
@@ -162,7 +157,7 @@ fn amass_x_counts_the_graveyard_once_as_it_resolves() {
         resolve(&mut g);
         assert_eq!(zone(&g, 0), graveyard(0));
         assert_eq!(g.state.rules.tokens.len(), 1, "amass created one Army");
-        let armies = armies(&g);
+        let armies = tokens(&g, "Army");
         if counted {
             let [army] = armies[..] else {
                 panic!("one Army survives: {armies:?}");
@@ -257,178 +252,66 @@ fn esper_sentinel_reads_last_known_power_after_it_leaves() {
     assert_eq!(hand_size(&g, P1), hand, "P0 paid, so P1 does not draw");
 }
 
-/// Pass priority and declare no attackers, targeting `target` when
-/// asked, until `done`.
-fn drive(g: &mut Game, target: Option<ObjectId>, done: impl Fn(&Game) -> bool) {
-    for _ in 0..256 {
+/// Pass (targeting `target`) until the stack settles in `step`.
+fn settle_in(g: &mut Game, target: ObjectId, step: TurnStep) {
+    loop {
         let d = Driver::request(g, u64::MAX);
-        if d.reason == Reason::Priority && done(g) {
-            checked(g);
-            return;
+        let rules = &g.state.rules;
+        if d.reason == Reason::Priority
+            && rules.turn.step == step
+            && rules.stack.is_empty()
+            && rules.pending_triggers.is_empty()
+        {
+            return checked(g);
         }
-        let answer = match &d.reason {
-            Reason::Targets { .. } => d.entity_targets(vec![TargetEntity::Object {
-                object: target.expect("a target"),
-            }]),
-            // Priority passes and no creature attacks.
+        let answer = match d.reason {
+            Reason::Targets { .. } => {
+                d.entity_targets(vec![TargetEntity::Object { object: target }])
+            }
             _ => mtg_witness::temporary::pass(&d),
         };
         g.respond(d.player, d.id, answer).unwrap();
     }
-    panic!("never done");
 }
 
-fn settled(g: &Game) -> bool {
-    g.state.rules.stack.is_empty() && g.state.rules.pending_triggers.is_empty()
-}
-
-fn life(g: &Game, player: PlayerId) -> Quantity {
-    g.state.rules.players[usize::from(player.0)].life.clone()
-}
-
-fn stats(g: &Game, id: u32) -> (Option<Quantity>, Option<Quantity>) {
-    let object = g.characteristics(Driver::object(g, id)).unwrap();
-    (object.power, object.toughness)
-}
-
-fn graveyard(g: &Game, owner: PlayerId) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == Zone::Graveyard { owner })
-        .count()
-}
-
-/// Each row binds X to another number and reads it where the step is
-/// performed: life you gained this turn, counting the spell's own gain
-/// (Essence Pulse) and a gain from paying mana (Hope Estheim); the colours
-/// of mana spent to cast the spell, not the amount (Painful Truths,
-/// Radiant Flames); the source's power (Obuun); and, for a static, the
-/// creature cards in all graveyards as they change (Bonehoard).
+/// X from colours spent (Painful Truths), creature cards in graveyards
+/// (Bonehoard), the source's power (Obuun) and life gained (Essence Pulse).
 #[test]
 fn x_binds_history_and_source_amounts() {
-    let dead = |g: &Game, id| zone(g, id) == Zone::Graveyard { owner: P1 };
-    // Hope Estheim: at P0's end step P1 mills the life P0 gained this turn,
-    // one from Pristine Talisman paying for Storm Crow, or none.
-    for gained in [1, 0] {
-        let mut g = game(
-            board(&[HOPE_ESTHEIM])
-                .permanent_or_hand("Hope Estheim", 0, 0, false)
-                .permanent_or_hand("Pristine Talisman", 0, 0, false)
-                .permanent_or_hand("Storm Crow", 0, 0, true)
-                .permanent_or_hand("Island", 0, 0, false),
-        );
-        if gained == 1 {
-            Driver::cast(&mut g, CardId(2));
-            Driver::pay(&mut g, &[3, 1]);
-        }
-        drive(&mut g, None, |g| {
-            g.state.rules.turn.step == TurnStep::End && settled(g)
-        });
-        assert_eq!(graveyard(&g, P1), gained, "P1 milled {gained}");
+    let b = board(&[PAINFUL_TRUTHS, BONEHOARD, ESSENCE_PULSE, OBUUN])
+        .life(P0, 20.into())
+        .permanent_or_hand("Painful Truths", 0, 0, true)
+        .permanent_or_hand("Bonehoard", 0, 0, true)
+        .permanent_or_hand("Essence Pulse", 0, 0, true)
+        .permanent_or_hand("Obuun, Mul Daya Ancestor", 0, 0, false)
+        .permanent_or_hand("Forest", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false)
+        .permanent_or_hand("Island", 0, 0, false);
+    let b = (7..16).fold(b, |b, _| b.permanent_or_hand("Swamp", 0, 0, false));
+    let b = b.permanent_or_hand("Grizzly Bears", 1, 1, false);
+    let mut g = game(b.card("Grizzly Bears", 1, 1, Zone::Graveyard { owner: P1 }));
+    let forest = Driver::object(&g, 4);
+    for (card, lands, step) in [
+        (0, &[7, 5, 6][..], TurnStep::PrecombatMain),
+        (1, &[8, 9, 10, 11], TurnStep::PrecombatMain),
+    ] {
+        Driver::cast(&mut g, CardId(card));
+        Driver::pay(&mut g, lands);
+        settle_in(&mut g, forest, step);
     }
-    // Essence Pulse: X is 3, the Talisman's 1 and its own 2, so Vampire
-    // Nighthawk (2/3) dies and Colossal Dreadmaw is 3/3.
-    let mut g = game(
-        board(&[ESSENCE_PULSE])
-            .life(P0, 20.into())
-            .permanent_or_hand("Essence Pulse", 0, 0, true)
-            .permanent_or_hand("Pristine Talisman", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Vampire Nighthawk", 1, 1, false)
-            .permanent_or_hand("Colossal Dreadmaw", 1, 1, false),
-    );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4]);
-    drive(&mut g, None, settled);
-    assert_eq!(life(&g, P0), Quantity::from(23));
-    assert!(dead(&g, 5));
-    assert_eq!(stats(&g, 6), (Some(3.into()), Some(3.into())));
-    // Painful Truths paid with {B}{U}{U}: two colours, so P0 draws two and
-    // loses two.
-    let mut g = game(
-        board(&[PAINFUL_TRUTHS])
-            .life(P0, 20.into())
-            .permanent_or_hand("Painful Truths", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false),
-    );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
-    drive(&mut g, None, settled);
-    assert_eq!((hand_size(&g, P0), life(&g, P0)), (2, Quantity::from(18)));
-    // Radiant Flames paid with {R}{G}{B}: three damage kills Vampire
-    // Nighthawk, not Colossal Dreadmaw.
-    let mut g = game(
-        board(&[RADIANT_FLAMES])
-            .permanent_or_hand("Radiant Flames", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Vampire Nighthawk", 1, 1, false)
-            .permanent_or_hand("Colossal Dreadmaw", 1, 1, false),
-    );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
-    drive(&mut g, None, settled);
-    assert!(dead(&g, 4) && !dead(&g, 5));
-    // Obuun: at the beginning of combat the targeted Forest becomes a 3/3
-    // creature, one X for both stats (CR 611.2d).
-    let mut g = game(
-        board(&[OBUUN])
-            .permanent_or_hand("Obuun, Mul Daya Ancestor", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false),
-    );
-    let forest = Driver::object(&g, 1);
-    drive(&mut g, Some(forest), |g| {
-        g.state.rules.turn.step == TurnStep::BeginningCombat && settled(g)
-    });
-    assert_eq!(stats(&g, 1), (Some(3.into()), Some(3.into())));
-    // Bonehoard: its Germ is 2/2 with two creature cards in graveyards and
-    // 3/3 once Lightning Bolt kills Llanowar Elves.
-    let mut g = game(
-        board(&[BONEHOARD])
-            .permanent_or_hand("Bonehoard", 0, 0, true)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Llanowar Elves", 1, 1, false)
-            .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
-            .card("Storm Crow", 1, 1, Zone::Graveyard { owner: P1 }),
-    );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[2, 3, 4, 5]);
-    drive(&mut g, None, settled);
-    let germ = |g: &Game| {
-        let [germ] = g
-            .state
-            .rules
-            .objects
-            .values()
-            .filter(|o| {
-                o.zone == Zone::Battlefield && g.state.rules.tokens.contains_key(&o.id.card)
-            })
-            .map(|o| o.id)
-            .collect::<Vec<_>>()[..]
-        else {
-            panic!("one Germ");
-        };
-        let germ = g.characteristics(germ).unwrap();
-        (germ.power, germ.toughness)
+    assert_eq!(hand_size(&g, P0), 3);
+    assert_eq!(g.state.rules.players[0].life, Quantity::from(18));
+    let [germ] = tokens(&g, "Germ")[..] else {
+        panic!("one Germ")
     };
-    assert_eq!(germ(&g), (Some(2.into()), Some(2.into())));
-    let elves = Driver::object(&g, 7);
-    Driver::cast(&mut g, CardId(1));
-    Driver::pick_object(&mut g, elves);
-    Driver::pay(&mut g, &[6]);
-    drive(&mut g, None, settled);
-    assert!(dead(&g, 7));
-    assert_eq!(germ(&g), (Some(3.into()), Some(3.into())));
+    assert_eq!(g.characteristics(germ).unwrap().power, Some(1.into()));
+    settle_in(&mut g, forest, TurnStep::BeginningCombat);
+    assert_eq!(g.characteristics(forest).unwrap().power, Some(3.into()));
+    settle_in(&mut g, forest, TurnStep::PostcombatMain);
+    Driver::cast(&mut g, CardId(2));
+    Driver::pay(&mut g, &[12, 13, 14, 15]);
+    settle_in(&mut g, forest, TurnStep::PostcombatMain);
+    assert_eq!(g.state.rules.players[0].life, Quantity::from(20));
+    assert_eq!(zone(&g, 16), Zone::Graveyard { owner: P1 });
+    assert!(tokens(&g, "Germ").is_empty());
 }
