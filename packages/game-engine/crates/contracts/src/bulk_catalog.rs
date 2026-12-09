@@ -123,7 +123,8 @@ pub struct BulkCardFacts {
     pub commander_legality: CommanderLegality,
     pub conspiracy: bool,
     pub ante: bool,
-    pub legendary_creature: bool,
+    /// CR 903.3: this card may be designated a commander.
+    pub commander: bool,
     pub time_lord_doctor: bool,
     pub doctors_companion: bool,
     pub partner: bool,
@@ -182,9 +183,19 @@ impl BulkCardFacts {
         // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
         let (types, subtypes) = type_line.split_once(" — ").unwrap_or((type_line, ""));
         let single_face = !type_line.contains(" // ") && source["card_faces"].is_null();
-        let legendary_creature = (single_face || modal_front)
-            && types.split_whitespace().any(|t| t == "Legendary")
-            && types.split_whitespace().any(|t| t == "Creature");
+        let legendary =
+            (single_face || modal_front) && types.split_whitespace().any(|t| t == "Legendary");
+        let legendary_creature = legendary && types.split_whitespace().any(|t| t == "Creature");
+        // CR 903.3: a legendary creature card, Vehicle card, or Spacecraft
+        // card with a power/toughness box.
+        let printed = if modal_front { front } else { source };
+        let subtype = |name: &str| subtypes.split_whitespace().any(|t| t == name);
+        let commander = legendary_creature
+            || legendary
+                && (subtype("Vehicle")
+                    || subtype("Spacecraft")
+                        && printed["power"].is_string()
+                        && printed["toughness"].is_string());
         let changeling = source["keywords"]
             .as_array()
             .is_some_and(|keywords| keywords.iter().any(|keyword| keyword == "Changeling"));
@@ -203,7 +214,8 @@ impl BulkCardFacts {
                     | "Doctor's companion (You can have two commanders if the other is the Doctor.)"
             )
         });
-        let partner = legendary_creature
+        // CR 702.124h: partner pairs any two commanders (CR 903.3).
+        let partner = commander
             && oracle_text.lines().any(|line| {
                 matches!(
                     line,
@@ -223,7 +235,7 @@ impl BulkCardFacts {
             commander_legality,
             conspiracy,
             ante,
-            legendary_creature,
+            commander,
             time_lord_doctor,
             doctors_companion,
             partner,
