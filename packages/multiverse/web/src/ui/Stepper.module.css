@@ -2,7 +2,7 @@
    on the input and buttons cannot add to the outline. */
 .stepper {
   display: inline-flex;
-  height: var(--h-md);
+  height: var(--h-button);
   max-width: 100%;
   border-radius: var(--r-md);
   background: var(--surface);
@@ -23,9 +23,8 @@
   width: var(--stepper-input-w);
   min-width: 0;
   height: auto;
-  /* Mono digits ride high in their line box (DESIGN.md, Type), by a different
-     amount per platform: a small nudge, not a fit to one font. */
-  padding: var(--s-2) var(--s-5) 0;
+  padding: 0 var(--s-2);
+  text-align: center;
   border: 0;
   background: none;
 }
@@ -38,13 +37,18 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: var(--h-md);
-  border-left: 1px solid var(--line-strong);
+  width: var(--h-sm);
   color: var(--text-soft);
   transition: background var(--fast), color var(--fast);
 }
 
+.arrow:first-child {
+  border-right: 1px solid var(--line-strong);
+  border-radius: var(--r-md) 0 0 var(--r-md);
+}
+
 .arrow:last-child {
+  border-left: 1px solid var(--line-strong);
   border-radius: 0 var(--r-md) var(--r-md) 0;
 }
 
