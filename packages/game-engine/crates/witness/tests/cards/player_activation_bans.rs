@@ -1,154 +1,39 @@
-//! CR 602.5, 101.2: a rule that forbids players to begin to activate
-//! abilities. Grand Abolisher's "During your turn, your opponents can't ...
-//! activate abilities of artifacts, creatures, or enchantments" is a static
-//! rule over permanents by their current types (CR 109.2), mana abilities
-//! included (CR 605.1a): no list offers a banned source, a payment neither
-//! offers nor plans one, and a forged activation is refused. Abeyance's
-//! "that player can't activate abilities that aren't mana abilities" is the
-//! same rule installed for one player until end of turn (CR 611.2c, 514.2),
-//! in every zone, loyalty abilities included. An ability already on the
-//! stack, a triggered ability and a special action are untouched (CR 602.5,
-//! 603.2, 116.2b).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{ActivationBan, Atom, PlayerAction, Pred, Tiers};
+//! Player activation bans (Grand Abolisher static, Abeyance EOT): priority offers, validation,
+//! payment sources, planner, published view, and expiration.
+//! CR 101.2, 109.2, 305.6, 514.2, 602.5, 603.2, 605.1a/3a, 606.3, 611.2c.
+use mtg_contracts::kir::{ActivationBan, Atom, PlayerAction, Pred};
 use mtg_core::mana_advice::plan_for;
 use mtg_core::testkit::*;
-use mtg_witness::record;
-use std::sync::OnceLock;
+use mtg_witness::{check, exec, record, setup};
 
-/// The rule sources, each executable.
-const RULES: [&str; 4] = [
-    record!("c749f23c-40c0-4159-b84c-a70cbb062c14"), // Grand Abolisher
-    record!("6300de53-6e71-4f0e-87e1-b0acd25c59a8"), // Abeyance
-    record!("503094aa-6f8f-42c1-ad5a-9305934e5f0c"), // Myrel, Shield of Argive
-    record!("0c4bc9ea-a5fd-4f44-96a1-5448eee228c4"), // Collector Ouphe
-];
+const GRAND_ABOLISHER: &str = record!("c749f23c-40c0-4159-b84c-a70cbb062c14");
+const ABEYANCE: &str = record!("6300de53-6e71-4f0e-87e1-b0acd25c59a8");
+const INDATHA_CRYSTAL: &str = record!("3617c4ec-dc70-4fa8-94f3-fbc48abcaeea");
+const GREED: &str = record!("1ff62220-be95-4901-b8d8-812b9a1a1b0a");
+const LIQUIMETAL_COATING: &str = record!("f4bdc551-c2eb-4a34-a3e3-b4a017c925af");
+const DREGSCAPE_ZOMBIE: &str = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
 
-/// Neighbours that only need to lower.
-const OTHERS: [&str; 7] = [
-    record!("3617c4ec-dc70-4fa8-94f3-fbc48abcaeea"), // Indatha Crystal
-    record!("1ff62220-be95-4901-b8d8-812b9a1a1b0a"), // Greed
-    record!("f4bdc551-c2eb-4a34-a3e3-b4a017c925af"), // Liquimetal Coating
-    record!("be9d1346-4416-4ade-ae84-7a4121e0bd12"), // Dregscape Zombie
-    record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba"), // Jace Beleren
-    record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894"), // Thelonite Hermit
-    record!("b1544f21-7e98-461b-aed5-e748b0168c52"), // Swords to Plowshares
-];
-
-const P0: PlayerId = PlayerId(0);
-const P1: PlayerId = PlayerId(1);
-const P2: PlayerId = PlayerId(2);
-
-fn catalog() -> Catalog {
-    static CATALOG: OnceLock<Catalog> = OnceLock::new();
-    CATALOG
-        .get_or_init(|| {
-            let defs = RULES
-                .into_iter()
-                .map(|raw| mtg_witness::lower_tiers(raw, Tiers::EXECUTES))
-                .chain(OTHERS.into_iter().map(mtg_witness::lower));
-            mtg_witness::catalog_defs(defs)
-        })
-        .clone()
-}
-
-#[derive(Clone, Copy)]
-enum At {
-    Hand,
-    Battlefield,
-    Graveyard,
-}
-use At::*;
-
-/// Seat 0's main phase in a four-seat game. Each entry is (name,
-/// controller, where); object ids follow the order.
-fn game(cards: &[(&str, u8, At)]) -> Game {
-    let mut board = Board::from_catalog(catalog(), "player-activation-bans");
-    for &(name, seat, at) in cards {
-        board = match at {
-            Hand => board.hand(seat, name),
-            Battlefield => board.battlefield(seat, name),
-            Graveyard => board.graveyard(seat, name),
-        };
-    }
-    let mut g = board.libraries("Island", 8).game(TraceMode::Detailed);
-    g.req();
-    checked(&g);
-    g
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable_pending(g);
-}
-
-/// The next priority decision, which belongs to `seat`.
-fn priority(g: &mut Game, seat: PlayerId) -> Decision<Rules> {
-    let d = g.req();
-    assert_eq!((d.reason.clone(), d.player), (Reason::Priority, seat));
-    d
-}
-
-/// The actions `seat`'s priority offers. Each one offered can be picked.
-fn actions(g: &mut Game, seat: PlayerId) -> Vec<Action<Rules>> {
-    let d = priority(g, seat);
-    checked(g);
-    d.candidates
-        .into_iter()
-        .filter_map(|c| match c {
-            Candidate::Action { action } => Some(action),
-            _ => None,
-        })
-        .collect()
-}
-
-fn mana(object: ObjectId) -> Action<Rules> {
-    Action::ActivateMana { object }
-}
-
-fn printed(index: u32) -> ActivatedAbilityIdentity<ObjectId, mtg_core::EffectKey> {
-    ActivatedAbilityIdentity::Printed { index }
-}
-
-fn ability(object: ObjectId, index: u32) -> Action<Rules> {
-    Action::ActivateAbility {
-        object,
-        ability: printed(index),
-    }
-}
-
-/// Cycling from hand: Indatha Crystal's only activated ability that is not
-/// a mana ability.
-fn cycling(crystal: ObjectId) -> Action<Rules> {
-    ability(crystal, 0)
-}
-
-/// The published ban on each battlefield `name` that `controller`
-/// controls, read by `viewer`.
-fn published(
-    g: &Game,
-    viewer: PlayerId,
-    name: &str,
-    controller: PlayerId,
-) -> Vec<Option<ActivationBan>> {
-    g.observe_seat(viewer.0)
+fn published(g: &Game, viewer: u8, name: &str, ctrl: u8) -> Vec<Option<ActivationBan>> {
+    let mut out: Vec<_> = g
+        .observe_seat(viewer)
         .view
         .objects
         .iter()
         .filter(|o| {
             o.zone == Zone::Battlefield
-                && o.controller == controller
+                && o.controller == PlayerId(ctrl)
                 && o.names
                     .as_ref()
-                    .is_some_and(|names| names.iter().any(|n| n == name))
+                    .is_some_and(|ns| ns.iter().any(|n| n == name))
         })
         .map(|o| o.activation_ban)
-        .collect()
+        .collect();
+    out.sort();
+    out
 }
 
-/// Each seat's player rules, read by seat 0.
 fn restrictions(g: &Game) -> Vec<Vec<PlayerAction>> {
-    g.observe_seat(P0.0)
+    g.observe_seat(0)
         .view
         .players
         .iter()
@@ -156,22 +41,20 @@ fn restrictions(g: &Game) -> Vec<Vec<PlayerAction>> {
         .collect()
 }
 
-/// The planner's plan for `generic` from `seat`'s view, as source names.
-fn planned(g: &Game, seat: PlayerId, generic: u64) -> Option<Vec<String>> {
-    let o = g.observe_seat(seat.0);
-    let cost = mtg_contracts::ManaCost {
+fn planned(g: &Game, seat: u8, generic: u64) -> Option<Vec<String>> {
+    let o = g.observe_seat(seat);
+    let cost = ManaCost {
         generic: Quantity::from_u64(generic),
         colored: vec![],
     };
-    let plan = plan_for(&g.prepared.catalog, &o.view, &cost, None)?;
-    let mut names: Vec<String> = plan
+    let mut names: Vec<_> = plan_for(&g.prepared.catalog, &o.view, &cost, None)?
         .iter()
-        .map(|step| {
+        .map(|s| {
             o.view
                 .objects
                 .iter()
-                .find(|object| object.handle == step.source)
-                .and_then(|object| object.names.as_ref()?.first().cloned())
+                .find(|x| x.handle == s.source)
+                .and_then(|x| x.names.as_ref()?.first().cloned())
                 .unwrap()
         })
         .collect();
@@ -179,16 +62,15 @@ fn planned(g: &Game, seat: PlayerId, generic: u64) -> Option<Vec<String>> {
     Some(names)
 }
 
-/// The sources a payment decision offers.
 fn payment_sources(d: &Decision<Rules>) -> Vec<ObjectId> {
     let Shape::Pay {
         step: PayStep::Produce { sources },
         ..
     } = &d.shape
     else {
-        panic!("expected a payment, got {:?}", d.shape);
+        panic!()
     };
-    sources
+    let mut out: Vec<_> = sources
         .iter()
         .filter_map(|&i| match &d.candidates[i as usize] {
             Candidate::Action {
@@ -196,341 +78,190 @@ fn payment_sources(d: &Decision<Rules>) -> Vec<ObjectId> {
             } => Some(*object),
             _ => None,
         })
-        .collect()
+        .collect();
+    out.sort();
+    out
 }
 
-/// Pass priority, declaring no attackers or blockers, until `holder` holds
-/// priority on an empty stack in `owner`'s `step`.
-fn at(g: &mut Game, holder: PlayerId, owner: PlayerId, step: TurnStep) {
-    for _ in 0..512 {
-        let d = g.req();
-        if d.reason == Reason::Priority
-            && d.player == holder
-            && g.state.rules.turn_owner == owner
-            && g.state.rules.turn.step == step
-            && g.state.rules.stack.is_empty()
-        {
-            checked(g);
-            return;
-        }
-        let answer = match d.reason {
-            Reason::Priority => default_answer(&d),
-            Reason::Attackers => d.attack(vec![]),
-            Reason::Blockers => d.block(vec![]),
-            ref reason => panic!("unexpected decision {reason:?}"),
-        };
-        g.reply(&d, answer);
-    }
-    panic!("never reached {owner:?} {step:?}");
+fn at(g: &mut Game, holder: u8, owner: u8, step: TurnStep) {
+    g.pass_until(|game, d| {
+        d.reason == Reason::Priority
+            && d.player == PlayerId(holder)
+            && game.state.rules.turn_owner == PlayerId(owner)
+            && game.state.rules.turn.step == step
+            && game.state.rules.stack.is_empty()
+    });
+    assert_restorable(g);
+    assert_recoverable_pending(g);
 }
 
-/// Pass priority until the stack is empty.
-fn settle(g: &mut Game) {
-    for _ in 0..64 {
-        let d = g.req();
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            checked(g);
-            return;
-        }
-        Driver::pass(g);
-    }
-    panic!("the stack never emptied");
-}
-
-fn abolisher_ban() -> PlayerAction {
+/// CR 109.2, 305.6, 514.2, 602.5, 603.2, 605.3a, 606.3: Grand Abolisher (coated land, resolution
+/// payment, planner, published bans, removal) and Abeyance (non-mana across zones until EOT).
+#[test]
+fn grand_abolisher_and_abeyance_activation_bans() {
     let of = |kind| Pred(vec![Atom::Type { kind }]);
-    PlayerAction::Activate {
-        abilities: ActivationBan::All,
-        sources: Some(Pred(vec![Atom::AnyOf {
-            alternatives: vec![
-                of(CardKind::Artifact),
-                of(CardKind::Creature),
-                of(CardKind::Enchantment),
-            ],
-        }])),
-    }
-}
-
-fn abolisher_rules() -> Vec<PlayerAction> {
-    vec![
+    let abol_rules = vec![
         PlayerAction::Cast {
             spells: Pred(vec![]),
         },
-        abolisher_ban(),
-    ]
-}
+        PlayerAction::Activate {
+            abilities: ActivationBan::All,
+            sources: Some(Pred(vec![Atom::AnyOf {
+                alternatives: vec![
+                    of(CardKind::Artifact),
+                    of(CardKind::Creature),
+                    of(CardKind::Enchantment),
+                ],
+            }])),
+        },
+    ];
+    let p0 = ActivatedAbilityIdentity::Printed { index: 0 };
 
-const ABEYANCE_BAN: PlayerAction = PlayerAction::Activate {
-    abilities: ActivationBan::NonMana,
-    sources: None,
-};
-
-/// Grand Abolisher, in seat 0's turn. Seat 0 activates freely, its own Sol
-/// Ring and Liquimetal Coating included; the Coating makes seat 1's first
-/// Forest an artifact. Seat 1 is then offered neither Sol Ring's nor
-/// Llanowar Elves' mana ability, nor Greed's or Kamahl's ability, nor the
-/// coated Forest's intrinsic mana ability (CR 305.6), and each forged
-/// activation is refused. It is offered its other Forest, its Swamp, and
-/// cycling Indatha Crystal from hand: an artifact card in hand is not an
-/// artifact permanent (CR 109.2). Paying for the cycling offers only the two
-/// lands, and the planner plans from them alone. Each seat sees the rule on seats 1 to 3, and the ban
-/// on seat 1's permanents only. The planner leaves Sol Ring out. Swords to
-/// Plowshares exiles Grand Abolisher, and the ban ends at once.
-#[test]
-fn grand_abolisher_stops_opponents_activating_in_your_turn() {
-    let mut g = game(&[
-        ("Grand Abolisher", 0, Battlefield),
-        ("Sol Ring", 0, Battlefield),
-        ("Liquimetal Coating", 0, Battlefield),
-        ("Swords to Plowshares", 0, Hand),
-        ("Plains", 0, Battlefield),
-        ("Sol Ring", 1, Battlefield),
-        ("Llanowar Elves", 1, Battlefield),
-        ("Greed", 1, Battlefield),
-        ("Kamahl, Pit Fighter", 1, Battlefield),
-        ("Forest", 1, Battlefield),
-        ("Forest", 1, Battlefield),
-        ("Swamp", 1, Battlefield),
-        ("Indatha Crystal", 1, Hand),
-    ]);
-    let [abolisher, own_ring, coating] = [0, 1, 2].map(|i| g.obj(i));
-    let [ring, elves, greed, kamahl, coated, forest, swamp, crystal] =
-        [5, 6, 7, 8, 9, 10, 11, 12].map(|i| g.obj(i));
-
-    let offered = actions(&mut g, P0);
-    assert!(offered.contains(&mana(own_ring)));
-    assert!(offered.contains(&ability(coating, 0)));
-    g.play_ability(2, 0).target_obj(coated).to_priority();
-    settle(&mut g);
-    assert!(
-        g.characteristics(coated)
-            .unwrap()
-            .has_type(CardKind::Artifact)
+    let mut g = setup(
+        &[GRAND_ABOLISHER, LIQUIMETAL_COATING, GREED, INDATHA_CRYSTAL],
+        "any; 0B Grand Abolisher; 0B Sol Ring; 0B Liquimetal Coating; 0H Murder; 0B Swamp*3; \
+         1B Sol Ring; 1B Llanowar Elves; 1B Greed; 1B Kamahl, Pit Fighter; 1B Forest*2; 1B Swamp; 1H Indatha Crystal; libs Island*8",
     );
+    let [ring, elves, greed, kamahl, coated, forest, swamp, crystal] =
+        [7, 8, 9, 10, 11, 12, 13, 14].map(|i| g.obj(i));
+    check(&g, "can_mana 1=y; can_act 2=y");
+    exec(&mut g, "use 2 t=11 check");
+    check(&g, "has_type 11=Artifact");
     assert_eq!(
         restrictions(&g),
-        [
-            vec![],
-            abolisher_rules(),
-            abolisher_rules(),
-            abolisher_rules()
-        ]
+        [vec![], abol_rules.clone(), abol_rules.clone(), abol_rules]
     );
 
-    Driver::pass(&mut g);
-    let offered = actions(&mut g, P1);
-    for banned in [
-        mana(ring),
-        mana(elves),
-        mana(coated),
-        ability(greed, 0),
-        ability(kamahl, 0),
-    ] {
-        assert!(!offered.contains(&banned), "{banned:?}");
-    }
-    for free in [mana(forest), mana(swamp), cycling(crystal)] {
-        assert!(offered.contains(&free), "{free:?}");
-    }
-    for source in [ring, elves, coated] {
-        assert!(g.validate_mana_activation(P1, source).is_err());
-    }
-    assert!(g.validate_activation(P1, greed, printed(0)).is_err());
-    assert!(g.validate_activation(P1, kamahl, printed(0)).is_err());
-    assert!(g.validate_mana_activation(P1, forest).is_ok());
-    assert!(g.validate_activation(P1, crystal, printed(0)).is_ok());
-
-    for viewer in [P0, P1] {
+    exec(&mut g, "pass");
+    check(
+        &g,
+        "can_mana 7=n; can_mana 8=n; can_mana 11=n; can_act 9=n; can_act 10=n; can_mana 12=y; can_mana 13=y; can_act 14=y",
+    );
+    assert!(
+        [ring, elves, coated]
+            .iter()
+            .all(|&s| g.validate_mana_activation(PlayerId(1), s).is_err())
+    );
+    assert!(
+        g.validate_activation(PlayerId(1), greed, p0).is_err()
+            && g.validate_activation(PlayerId(1), kamahl, p0).is_err()
+    );
+    assert!(
+        g.validate_mana_activation(PlayerId(1), forest).is_ok()
+            && g.validate_activation(PlayerId(1), crystal, p0).is_ok()
+    );
+    for v in [0, 1] {
+        assert_eq!(published(&g, v, "Sol Ring", 1), [Some(ActivationBan::All)]);
         assert_eq!(
-            published(&g, viewer, "Sol Ring", P1),
-            [Some(ActivationBan::All)]
+            (
+                published(&g, v, "Sol Ring", 0),
+                published(&g, v, "Grand Abolisher", 0)
+            ),
+            (vec![None], vec![None])
         );
-        assert_eq!(published(&g, viewer, "Sol Ring", P0), [None]);
-        assert_eq!(published(&g, viewer, "Grand Abolisher", P0), [None]);
-        let mut forests = published(&g, viewer, "Forest", P1);
-        forests.sort();
-        assert_eq!(forests, [None, Some(ActivationBan::All)]);
+        assert_eq!(
+            published(&g, v, "Forest", 1),
+            [None, Some(ActivationBan::All)]
+        );
     }
     assert_eq!(
-        planned(&g, P1, 2),
-        Some(vec!["Forest".into(), "Swamp".into()])
+        (planned(&g, 1, 2), planned(&g, 1, 3)),
+        (Some(vec!["Forest".into(), "Swamp".into()]), None)
     );
-    assert_eq!(planned(&g, P1, 3), None, "Sol Ring makes no mana");
 
-    Driver::action(&mut g, cycling(crystal));
-    let d = g.req();
-    assert_eq!(d.player, P1);
-    let mut sources = payment_sources(&d);
-    sources.sort();
+    exec(&mut g, "act 14");
     let mut lands = vec![forest, swamp];
     lands.sort();
-    assert_eq!(sources, lands);
-    checked(&g);
-    Driver::pay(&mut g, &[10, 11]);
-    assert_eq!(g.zone(g.obj(12)), Some(Zone::Graveyard { owner: P1 }));
-    settle(&mut g);
-
-    // Seat 0 holds priority again once the stack is empty.
-    g.play_spell(3).target_obj(abolisher).resolve();
-    checked(&g);
-    assert_eq!(g.zone(g.obj(0)), Some(Zone::Exile));
-    assert_eq!(restrictions(&g), vec![vec![]; 4]);
-    assert_eq!(published(&g, P1, "Sol Ring", P1), [None]);
-    Driver::pass(&mut g);
-    let offered = actions(&mut g, P1);
-    for free in [mana(ring), mana(elves), mana(coated), ability(kamahl, 0)] {
-        assert!(offered.contains(&free), "{free:?}");
-    }
-    assert_recoverable((&g).into());
-}
-
-/// CR 605.3a, 608.2h: Wooden Sphere's trigger asks seat 1 to pay {1} while
-/// it resolves, in seat 0's turn. The trigger itself is not an activation
-/// (CR 603.2), so it triggers; its payment offers seat 1's Forest, never
-/// Sol Ring or Llanowar Elves, and the planner plans from the Forest alone.
-/// Live payment advice reads only a spell's own cast (CR 601.2g), which seat
-/// 1 cannot begin in this turn.
-#[test]
-fn a_resolution_payment_in_your_turn_offers_no_banned_source() {
-    let mut g = game(&[
-        ("Grand Abolisher", 0, Battlefield),
-        ("Grizzly Bears", 0, Hand),
-        ("Forest", 0, Battlefield),
-        ("Forest", 0, Battlefield),
-        ("Wooden Sphere", 1, Battlefield),
-        ("Sol Ring", 1, Battlefield),
-        ("Llanowar Elves", 1, Battlefield),
-        ("Forest", 1, Battlefield),
-    ]);
-    let forest = g.obj(7);
-    g.play_spell(1).pay(&[2, 3]).to_priority();
-    let d = loop {
-        let d = g.req();
-        if d.reason != Reason::Priority {
-            break d;
-        }
-        Driver::pass(&mut g);
-    };
-    assert_eq!(
-        (d.player, &d.reason),
-        (P1, &Reason::OptionalEffect),
-        "{d:?}"
+    assert_eq!(payment_sources(&g.req()), lands);
+    exec(
+        &mut g,
+        "restore; pay 12,13; settle; play 3 t=0 pay=4,5,6 check",
     );
-    let accept = d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap();
-    g.reply(&d, accept);
-    let d = g.req();
-    assert_eq!(d.player, P1);
-    assert_eq!(payment_sources(&d), [forest]);
-    checked(&g);
-    assert_eq!(planned(&g, P1, 1), Some(vec!["Forest".into()]));
-    Driver::pay(&mut g, &[7]);
-    settle(&mut g);
-    assert_eq!(g.state.rules.players[1].life, Quantity::from(41));
-    assert_recoverable((&g).into());
-}
+    assert!(
+        restrictions(&g).iter().all(Vec::is_empty) && published(&g, 1, "Sol Ring", 1) == [None]
+    );
+    exec(&mut g, "pass");
+    check(
+        &g,
+        "zone 14=G1; zone 0=G0; can_mana 7=y; can_mana 8=y; can_mana 11=y; can_act 10=y",
+    );
 
-/// Abeyance cast at seat 1 in seat 1's upkeep. In seat 1's main phase seat
-/// 1 is offered no non-mana ability: not Kamahl's, not Jace Beleren's
-/// loyalty ability (CR 606.3), not cycling from hand nor unearth from the
-/// graveyard; each forged activation is refused. Its mana abilities stay:
-/// Sol Ring, Llanowar Elves and its lands, and Elves adds {G}. Only seat 1's
-/// view carries the rule and only its permanents the ban. Seat 2 is still
-/// offered its own Kamahl. In seat 2's turn seat 1 is free again.
-#[test]
-fn abeyance_stops_its_target_activating_until_end_of_turn() {
-    for abeyance in [false, true] {
-        let mut g = game(&[
-            ("Abeyance", 0, Hand),
-            ("Plains", 0, Battlefield),
-            ("Plains", 0, Battlefield),
-            ("Jace Beleren", 1, Battlefield),
-            ("Indatha Crystal", 1, Hand),
-            ("Dregscape Zombie", 1, Graveyard),
-            ("Kamahl, Pit Fighter", 1, Battlefield),
-            ("Sol Ring", 1, Battlefield),
-            ("Llanowar Elves", 1, Battlefield),
-            ("Swamp", 1, Battlefield),
-            ("Forest", 1, Battlefield),
-            ("Kamahl, Pit Fighter", 2, Battlefield),
-        ]);
-        let [
-            jace,
-            crystal,
-            zombie,
-            kamahl,
-            ring,
-            elves,
-            swamp,
-            forest,
-            theirs,
-        ] = [3, 4, 5, 6, 7, 8, 9, 10, 11].map(|i| g.obj(i));
-        at(&mut g, P0, P1, TurnStep::Upkeep);
-        if abeyance {
-            g.play_spell(0).target_player(P1.0).to_priority();
-            settle(&mut g);
-            assert_eq!(g.zone(g.obj(0)), Some(Zone::Graveyard { owner: P0 }));
+    // Wooden Sphere resolution payment under Grand Abolisher offers only uncoated Forest.
+    let mut g = setup(
+        &[GRAND_ABOLISHER],
+        "0B Grand Abolisher; 0H Grizzly Bears; 0B Forest*2; 1B Wooden Sphere; 1B Sol Ring; 1B Llanowar Elves; 1B Forest; libs Island*8",
+    );
+    let forest = g.obj(7);
+    exec(&mut g, "play 1 pay=2,3 prio; choice");
+    assert!(g.req().player == PlayerId(1) && g.req().reason == Reason::OptionalEffect);
+    exec(&mut g, "flag accept");
+    assert!(
+        payment_sources(&g.req()) == [forest] && planned(&g, 1, 1) == Some(vec!["Forest".into()])
+    );
+    exec(&mut g, "restore; pay 7; settle");
+    check(&g, "life 1=41");
+
+    // Abeyance: non-mana ban across battlefield, loyalty, hand cycling, GY unearth; expires at P2 upkeep.
+    const ABEYANCE_BAN: PlayerAction = PlayerAction::Activate {
+        abilities: ActivationBan::NonMana,
+        sources: None,
+    };
+    for abey in [false, true] {
+        let mut g = setup(
+            &[
+                ABEYANCE,
+                super::planeswalker::JACE,
+                INDATHA_CRYSTAL,
+                DREGSCAPE_ZOMBIE,
+            ],
+            "any; 0H Abeyance; 0B Plains*2; 1B Jace Beleren; 1H Indatha Crystal; 1G Dregscape Zombie; \
+             1B Kamahl, Pit Fighter; 1B Sol Ring; 1B Llanowar Elves; 1B Swamp; 1B Forest; 2B Kamahl, Pit Fighter; libs Island*8",
+        );
+        let banned = [3, 4, 5, 6].map(|i| g.obj(i));
+        at(&mut g, 0, 1, TurnStep::Upkeep);
+        if abey {
+            exec(&mut g, "play 0 t=p1 pay=1,2 check");
         }
-        at(&mut g, P1, P1, TurnStep::PrecombatMain);
-        let rules = restrictions(&g);
-        assert_eq!(rules[1].contains(&ABEYANCE_BAN), abeyance);
-        for seat in [0, 2, 3] {
-            assert_eq!(rules[seat], [], "seat {seat}");
-        }
+        at(&mut g, 1, 1, TurnStep::PrecombatMain);
+        let rs = restrictions(&g);
+        assert!(
+            rs[1].contains(&ABEYANCE_BAN) == abey
+                && rs[0].is_empty()
+                && rs[2].is_empty()
+                && rs[3].is_empty()
+        );
         for name in ["Kamahl, Pit Fighter", "Sol Ring", "Forest"] {
             assert_eq!(
-                published(&g, P2, name, P1),
-                [abeyance.then_some(ActivationBan::NonMana)],
-                "{name}"
+                published(&g, 2, name, 1),
+                [abey.then_some(ActivationBan::NonMana)]
             );
         }
-        assert_eq!(published(&g, P2, "Kamahl, Pit Fighter", P2), [None]);
-
-        let offered = actions(&mut g, P1);
-        for banned in [
-            ability(jace, 0),
-            cycling(crystal),
-            ability(zombie, 0),
-            ability(kamahl, 0),
-        ] {
-            assert_eq!(offered.contains(&banned), !abeyance, "{banned:?}");
-        }
-        for free in [mana(ring), mana(elves), mana(swamp), mana(forest)] {
-            assert!(offered.contains(&free), "{free:?}");
-        }
-        for (source, index) in [(jace, 0), (crystal, 0), (zombie, 0), (kamahl, 0)] {
-            assert_eq!(
-                g.validate_activation(P1, source, printed(index)).is_err(),
-                abeyance,
-                "{source:?}"
-            );
-        }
-        let plan = planned(&g, P1, 5).unwrap();
-        assert!(plan.iter().any(|name| name == "Sol Ring"), "{plan:?}");
-        assert!(plan.iter().any(|name| name == "Llanowar Elves"), "{plan:?}");
-        if !abeyance {
-            continue;
-        }
-        Driver::action(&mut g, mana(elves));
-        let d = priority(&mut g, P1);
-        assert_eq!(
-            g.state.rules.players[1]
-                .mana
-                .get(&Color::G)
-                .cloned()
-                .unwrap_or_default(),
-            Quantity::from(1)
+        assert_eq!(published(&g, 2, "Kamahl, Pit Fighter", 2), [None]);
+        let y = if abey { "n" } else { "y" };
+        check(
+            &g,
+            &format!(
+                "can_act 3={y}; can_act 4={y}; can_act 5={y}; can_act 6={y}; can_mana 7=y; can_mana 8=y; can_mana 9=y; can_mana 10=y"
+            ),
         );
-        checked(&g);
-        g.respond(d.player, d.id, default_answer(&d)).unwrap();
-        assert!(actions(&mut g, P2).contains(&ability(theirs, 0)));
-        Driver::pass(&mut g);
-
-        at(&mut g, P1, P2, TurnStep::Upkeep);
-        assert_eq!(restrictions(&g), vec![vec![]; 4]);
-        let offered = actions(&mut g, P1);
-        assert!(offered.contains(&ability(kamahl, 0)));
-        assert!(offered.contains(&cycling(crystal)));
-        assert_eq!(published(&g, P1, "Sol Ring", P1), [None]);
-        assert_recoverable((&g).into());
+        assert!(
+            banned
+                .iter()
+                .all(|&s| g.validate_activation(PlayerId(1), s, p0).is_err() == abey)
+        );
+        let plan = planned(&g, 1, 5).unwrap();
+        assert!(plan.iter().any(|n| n == "Sol Ring") && plan.iter().any(|n| n == "Llanowar Elves"));
+        if abey {
+            exec(&mut g, "mana 8; req; restore");
+            check(&g, "mana 1=G:1");
+            exec(&mut g, "pass");
+            check(&g, "can_act 11=y");
+            at(&mut g, 1, 2, TurnStep::Upkeep);
+            assert!(
+                restrictions(&g).iter().all(Vec::is_empty)
+                    && published(&g, 1, "Sol Ring", 1) == [None]
+            );
+            check(&g, "can_act 6=y; can_act 4=y");
+        }
     }
 }

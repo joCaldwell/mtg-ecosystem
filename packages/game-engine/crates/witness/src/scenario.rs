@@ -498,6 +498,18 @@ fn advance_auto(
 }
 
 #[track_caller]
+fn activate_printed(g: &mut Game, card: u32, index: u32) {
+    let ability = ActivatedAbilityIdentity::Printed { index };
+    Driver::action(
+        g,
+        Action::ActivateAbility {
+            object: g.obj(card),
+            ability,
+        },
+    );
+}
+
+#[track_caller]
 fn run_driver_cmd(g: &mut Game, is_ability: bool, args: &str) {
     let mut tokens = args.split_whitespace();
     let head = tokens.next().expect("missing card id in play/use");
@@ -528,7 +540,7 @@ fn run_driver_cmd(g: &mut Game, is_ability: bool, args: &str) {
     }
     let mut driver = if let Some(v) = x {
         match abil {
-            Some(idx) => g.activate(card, idx),
+            Some(idx) => activate_printed(g, card, idx),
             None => Driver::cast(g, CardId(card)),
         }
         let d = g.expect_decision(g.next_test_decision().player.0, Reason::AnnounceX);
@@ -536,7 +548,10 @@ fn run_driver_cmd(g: &mut Game, is_ability: bool, args: &str) {
         g.finish_pay()
     } else {
         match abil {
-            Some(idx) => g.play_ability(card, idx),
+            Some(idx) => {
+                activate_printed(g, card, idx);
+                g.finish_pay()
+            }
             None => g.play_spell(card),
         }
     };
@@ -626,7 +641,7 @@ fn run_cmd(g: &mut Game, raw: &str) {
                 Some((c, i)) => (resolve_card(g, c).0, parse_u32(i)),
                 None => (resolve_card(g, rest).0, 0),
             };
-            g.activate(c, i);
+            activate_printed(g, c, i);
         }
         "mana" => {
             let obj = resolve_obj(g, rest);
@@ -954,7 +969,19 @@ fn run_cmd(g: &mut Game, raw: &str) {
         }
         "chk" => check_one(g, rest),
         "settle" => g.settle_and_recover(),
-        "settle_stack" => g.settle_stack(),
+        "settle_stack" => {
+            for _ in 0..64 {
+                let d = Driver::request(g, 1);
+                let idle =
+                    g.state.rules.stack.is_empty() && g.state.rules.pending_triggers.is_empty();
+                if d.reason == Reason::Priority && idle {
+                    return assert_restorable(g);
+                }
+                assert_eq!(d.reason, Reason::Priority, "expected Priority, got {d:?}");
+                g.reply(&d, d.pass());
+            }
+            panic!("stack did not resolve within 64 decisions");
+        }
         "settle_order" => {
             g.resolve_with(|_, d| match d.reason {
                 Reason::OrderTriggers => Answer::Order {
@@ -1188,7 +1215,12 @@ fn check_one(g: &Game, raw: &str) {
                     want.insert(parse_color(c), Quantity::from(parse_i64(n)));
                 }
             }
-            assert_eq!(g.mana_pool(parse_u8(arg)), want, "{raw}");
+            let pool: BTreeMap<Color, Quantity> = g.state.rules.players[usize::from(parse_u8(arg))]
+                .mana
+                .iter()
+                .filter_map(|(c, n)| (*n > Quantity::zero()).then_some((*c, n.clone())))
+                .collect();
+            assert_eq!(pool, want, "{raw}");
         }
         "mana_abils" => {
             let want: Vec<Color> = if rhs == "-" {

@@ -1,285 +1,133 @@
-//! CR 101.4, 603.10a, 701.21a and 903.9a.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! Filtered APNAP forced sacrifice: suspend before batch move, commander return, death/sacrifice
+//! triggers, and per-opponent greatest-power comparison. CR 101.4, 603.10a, 701.21a, 903.9a.
 use super::*;
+use mtg_witness::{check, exec, record, setup};
 
-const TRIBUTE: &str = mtg_witness::record!("ba0fc2ca-7084-454a-9d4e-5cbca945a7ca");
+const TRIBUTE: &str = record!("ba0fc2ca-7084-454a-9d4e-5cbca945a7ca");
+const SHARUUM: &str = record!("037e7fc9-3aa6-484c-a2c8-43009e45f1d8");
+const BARTER: &str = record!("9167998d-5cac-47d7-99f2-f38122f7b8e7");
+const KORVOLD: &str = record!("9ae669dd-7e60-4649-b96e-35da28be641a");
+const CRACKLING_DOOM: &str = record!("ee81f37b-2a81-46d7-8d2f-9091123846c4");
 
-fn compile(raw: &str) -> mtg_compiler::CompileResult {
-    mtg_witness::compile(mtg_witness::CURRENT_MANIFEST, raw)
-}
-
-fn add(catalog: &mut Catalog, raw: &str) {
-    let result = compile(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("complete sacrifice source must lower: {result:?}");
-    };
-    if catalog
-        .definition_by_oracle_id(&definition.oracle_id)
-        .is_none()
-    {
-        catalog.definitions.push(*definition);
-    }
-}
-
+/// CR 101.4, 603.10a, 701.21a, 903.9a: Tribute to the Wild (APNAP suspend + commander return),
+/// Barter in Blood (fixed count 2 + simultaneous Highborn/Korvold triggers), and Crackling Doom
+/// (per-opponent greatest power).
 #[test]
-fn filtered_sacrifice_apnap_suspends_before_any_move() {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    add(&mut catalog, TRIBUTE);
-    add(
-        &mut catalog,
-        mtg_witness::record!("f90fe86c-5cca-483b-93c2-6e856fa01c88"),
+fn apnap_filtered_fixed_count_and_greatest_power_sacrifices() {
+    // Tribute to the Wild: P1 chooses artifact (Myr), P3 chooses borrowed commander Sharuum while
+    // Myr is still on battlefield, restore preserves pending state, P2 returns Sharuum to Command.
+    let mut g = setup(
+        &[TRIBUTE, SHARUUM],
+        "any; 0H Tribute to the Wild; 0B Forest*2; 1B Darksteel Myr; 1B Grizzly Bears; 2>3B! Sharuum the Hegemon",
     );
-    add(
-        &mut catalog,
-        mtg_witness::record!("037e7fc9-3aa6-484c-a2c8-43009e45f1d8"),
-    );
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let prepared = Board::from_catalog(catalog, "filtered-sacrifice-apnap")
-        .hand(0, "Tribute to the Wild")
-        .battlefield_n(0, "Forest", 2)
-        .battlefield(1, "Darksteel Myr")
-        .battlefield(1, "Grizzly Bears")
-        .permanent_or_hand("Sharuum the Hegemon", 2, 3, false)
-        .commander(CardId(5))
-        .libraries("Forest", 4)
-        .prepare();
-    let mut game = Game::new(prepared.clone());
-    cast_and_pass(&mut game, &[1, 2], Color::G);
-    let first = game.req();
-    let first_object = game.obj(3);
+    exec(&mut g, "play 0 pay=1,2 prio; pass 4");
+    let first = g.req();
+    let myr = g.obj(3);
     assert_eq!(first.player, PlayerId(1));
     assert!(matches!(&first.reason, Reason::ForcedSacrifice { previous } if previous.is_empty()));
-    assert_eq!(first.objects_offered(), vec![first_object]);
-    Driver::answer(&mut game, u64::MAX, first.pick_object(first_object));
-    let second = game.req();
-    let second_object = game.obj(5);
+    assert_eq!(first.objects_offered(), [myr]);
+    exec(&mut g, "pickc 3");
+    let second = g.req();
+    let sharuum = g.obj(5);
     assert_eq!(second.player, PlayerId(3));
     assert!(
-        matches!(&second.reason, Reason::ForcedSacrifice { previous } if previous == &vec![(PlayerId(1), first_object)])
+        matches!(&second.reason, Reason::ForcedSacrifice { previous } if previous == &[(PlayerId(1), myr)])
     );
-    assert_eq!(second.objects_offered(), vec![second_object]);
-    assert_eq!(game.current(first_object).unwrap().zone, Zone::Battlefield);
-    let mut restored = Game::restore(prepared, &game.snapshot().unwrap()).unwrap();
+    assert_eq!(second.objects_offered(), [sharuum]);
+    check(&g, "zone 3=B");
+    let mut restored = restore_snapshot(&g, &g.snapshot().unwrap());
     assert_eq!(restored.req(), second);
-    Driver::answer(&mut restored, u64::MAX, second.pick_object(second_object));
-    let command = restored.req();
-    assert_eq!(command.player, PlayerId(2));
-    assert!(matches!(command.reason, Reason::CommanderReturn { .. }));
-    for (card, owner) in [(3, 1), (5, 2)] {
-        let current = restored.obj(card);
-        assert_eq!(
-            restored.current(current).unwrap().zone,
-            Zone::Graveyard {
-                owner: PlayerId(owner)
-            }
-        );
-    }
-    Driver::answer(
-        &mut restored,
-        u64::MAX,
-        command.select(Candidate::Flag {
-            flag: Flag::CommandZone,
-        }),
-    );
-    restored.req();
-    assert!(matches!(
-        restored.current(restored.obj(5)).unwrap().zone,
-        Zone::Command { .. }
-    ));
-}
+    exec(&mut restored, "pickc 5");
+    let cmd = restored.req();
+    assert_eq!(cmd.player, PlayerId(2));
+    assert!(matches!(cmd.reason, Reason::CommanderReturn { .. }));
+    check(&restored, "zone 3=G1; zone 5=G2");
+    exec(&mut restored, "flag cmd; req");
+    check(&restored, "zone 5=C2");
 
-fn cast_and_pass(game: &mut Game, lands: &[u32], color: Color) {
-    let mana_sources = lands.iter().map(|&land| (land, color)).collect::<Vec<_>>();
-    cast_and_pass_with_mana(game, &mana_sources);
-}
-
-fn cast_and_pass_with_mana(game: &mut Game, mana_sources: &[(u32, Color)]) {
-    let cast = game.req().cast(CardId(0));
-    Driver::answer(game, u64::MAX, cast);
-    pay_and_pass(game, mana_sources);
-}
-
-fn pay_and_pass(game: &mut Game, mana_sources: &[(u32, Color)]) {
-    let mut mana = BTreeMap::<Color, Quantity>::new();
-    for &(land, color) in mana_sources {
-        mana.entry(color).or_default().add(&1.into());
-        let object = game.obj(land);
-        let activate = game.req().activate_mana(object);
-        Driver::answer(game, u64::MAX, activate);
-    }
-    Driver::answer(
-        game,
-        u64::MAX,
-        Answer::Pay {
-            pay: PayAnswer::Finish {
-                undo_on_failure: false,
-            },
-        },
+    // Barter in Blood: P0 (1), P1 (2 of 4), P3 (1) choose before any move; Highborn & Korvold get 4 triggers.
+    let mut g = setup(
+        &[BARTER, KORVOLD],
+        "any; 0H Barter in Blood; 0B Swamp*4; 0B Grizzly Bears; 1B Kalastria Highborn; \
+         1B Vampire Nighthawk; 1B Grizzly Bears; 3B Grizzly Bears; 1B Korvold, Fae-Cursed King",
     );
-    Driver::answer(
-        game,
-        u64::MAX,
-        Answer::Pay {
-            pay: PayAnswer::Spend { unrestricted: mana },
-        },
+    exec(&mut g, "play 0 pay=1,2,3,4 prio; pass 4");
+    let a = g.req();
+    let first = g.obj(5);
+    assert_eq!(
+        (a.player, a.required_count(), a.objects_offered()),
+        (PlayerId(0), 1, vec![first])
     );
-    for _ in 0..4 {
-        Driver::answer(
-            game,
-            u64::MAX,
-            Answer::Pick {
-                picks: vec![vec![0]],
-            },
-        );
-    }
-}
-
-#[test]
-fn each_player_chooses_their_fixed_count_before_the_batch() {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    add(
-        &mut catalog,
-        mtg_witness::record!("9167998d-5cac-47d7-99f2-f38122f7b8e7"),
+    exec(&mut g, "pickc 5");
+    let b = g.req();
+    let offers = [6, 7, 8, 10].map(|c| g.obj(c));
+    assert_eq!(
+        (b.player, b.required_count(), b.objects_offered()),
+        (PlayerId(1), 2, offers.to_vec())
     );
-    add(
-        &mut catalog,
-        mtg_witness::record!("9ae669dd-7e60-4649-b96e-35da28be641a"),
-    );
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut board =
-        Board::from_catalog(catalog, "apnap-fixed-sacrifice").hand(0, "Barter in Blood");
-    board = board.battlefield_n(0, "Swamp", 4);
-    for (name, player) in [
-        ("Grizzly Bears", 0),
-        ("Kalastria Highborn", 1),
-        ("Vampire Nighthawk", 1),
-        ("Grizzly Bears", 1),
-        ("Grizzly Bears", 3),
-        ("Korvold, Fae-Cursed King", 1),
-    ] {
-        board = board.battlefield(player, name);
-    }
-    let prepared = board.libraries("Forest", 4).prepare();
-    let mut game = Game::new(prepared.clone());
-    cast_and_pass(&mut game, &[1, 2, 3, 4], Color::B);
-    let a = game.req();
-    assert_eq!(a.player, PlayerId(0));
-    assert_eq!(a.required_count(), 1);
-    let first = game.obj(5);
-    assert_eq!(a.objects_offered(), vec![first]);
-    Driver::answer(&mut game, u64::MAX, a.pick_object(first));
-    let b = game.req();
-    assert_eq!(b.player, PlayerId(1));
-    assert_eq!(b.required_count(), 2);
-    let offers = [6, 7, 8, 10].map(|card| game.obj(card));
-    assert_eq!(b.objects_offered(), offers);
-    Driver::answer(&mut game, u64::MAX, b.pick_objects(offers[..2].to_vec()));
-    let c = game.req();
-    let last = game.obj(9);
-    assert_eq!(c.player, PlayerId(3));
-    assert_eq!(c.objects_offered(), vec![last]);
-    let previous = [
+    exec(&mut g, "pickc 6,7");
+    let c = g.req();
+    let last = g.obj(9);
+    let prev = [
         (PlayerId(0), first),
         (PlayerId(1), offers[0]),
         (PlayerId(1), offers[1]),
     ];
-    assert!(
-        matches!(&c.reason, Reason::ForcedSacrifice { previous: earlier } if earlier == &previous)
-    );
-    assert_recoverable((&game).into());
-    let mut restored = Game::restore(prepared, &game.snapshot().unwrap()).unwrap();
+    assert_eq!((c.player, c.objects_offered()), (PlayerId(3), vec![last]));
+    assert!(matches!(&c.reason, Reason::ForcedSacrifice { previous } if previous == &prev));
+    exec(&mut g, "recover");
+    let mut restored = restore_snapshot(&g, &g.snapshot().unwrap());
     assert_eq!(restored.req(), c);
-    for (_, object) in previous {
-        assert_eq!(restored.current(object).unwrap().zone, Zone::Battlefield);
-    }
-    Driver::answer(&mut restored, u64::MAX, c.pick_object(last));
-    // CR 603.10a: the Highborn sees both deaths, and Korvold sees both sacrifices.
-    let triggers = restored.req();
+    check(&restored, "zone 5=B; zone 6=B; zone 7=B");
+    exec(&mut restored, "pickc 9");
+    let trigs = restored.req();
     assert_eq!(
-        (triggers.player, &triggers.reason),
-        (PlayerId(1), &Reason::OrderTriggers)
+        (trigs.player, &trigs.reason, trigs.required_count()),
+        (PlayerId(1), &Reason::OrderTriggers, 4)
     );
-    assert_eq!(triggers.required_count(), 4);
-    let mut witnessed = restored
+    let mut witnessed: Vec<_> = restored
         .state
         .rules
         .pending_triggers
         .iter()
-        .map(|trigger| match &trigger.witness {
-            TriggerEventWitness::ZoneChange {
-                change: movement, ..
-            } => (trigger.source.unwrap().card, movement.previous),
-            TriggerEventWitness::Sacrificed { object, .. } => {
-                (trigger.source.unwrap().card, object.object)
+        .map(|t| match &t.witness {
+            TriggerEventWitness::ZoneChange { change, .. } => {
+                (t.source.unwrap().card, change.previous)
             }
-            other => panic!("unexpected sacrifice-batch trigger {other:?}"),
+            TriggerEventWitness::Sacrificed { object, .. } => {
+                (t.source.unwrap().card, object.object)
+            }
+            other => panic!("unexpected {other:?}"),
         })
-        .collect::<Vec<_>>();
+        .collect();
     witnessed.sort();
     assert_eq!(
         witnessed,
-        vec![
+        [
             (CardId(6), offers[0]),
             (CardId(6), offers[1]),
             (CardId(10), offers[0]),
-            (CardId(10), offers[1]),
+            (CardId(10), offers[1])
         ]
     );
-    for (player, object) in previous.into_iter().chain([(PlayerId(3), last)]) {
-        let current = restored.obj(object.card.0);
-        assert_eq!(
-            restored.current(current).unwrap().zone,
-            Zone::Graveyard { owner: player }
-        );
-    }
-    assert_eq!(restored.current(offers[2]).unwrap().zone, Zone::Battlefield);
-}
-
-/// CR 101.4, 701.21a: compare each opponent's own creatures, then move
-/// the chosen creatures together after both opponents have chosen.
-#[test]
-fn crackling_doom_reads_each_opponents_greatest_power() {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    add(
-        &mut catalog,
-        mtg_witness::record!("ee81f37b-2a81-46d7-8d2f-9091123846c4"),
+    check(
+        &restored,
+        "zone 5=G0; zone 6=G1; zone 7=G1; zone 8=B; zone 9=G3",
     );
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let prepared = Board::from_catalog(catalog, "member-greatest-power")
-        .hand(0, "Crackling Doom")
-        .battlefield(0, "Mountain")
-        .battlefield(0, "Plains")
-        .battlefield(0, "Swamp")
-        .battlefield(1, "Grizzly Bears")
-        .battlefield(1, "Llanowar Elves")
-        .battlefield(2, "Llanowar Elves")
-        .battlefield(3, "Sol Ring")
-        .libraries("Forest", 4)
-        .prepare();
-    let mut game = Game::new(prepared);
-    cast_and_pass_with_mana(&mut game, &[(1, Color::R), (2, Color::W), (3, Color::B)]);
-    let [bear, elf] = [4, 6].map(|id| game.obj(id));
-    let first = Driver::request(&mut game, 1);
-    assert_eq!(first.player, PlayerId(1));
-    assert_eq!(first.objects_offered(), [bear]);
-    Driver::answer(&mut game, 1, first.pick_object(bear));
-    let second = Driver::request(&mut game, 1);
-    assert_eq!(second.player, PlayerId(2));
-    assert_eq!(second.objects_offered(), [elf]);
-    assert_eq!(game.zone(bear), Some(Zone::Battlefield));
-    assert_recoverable((&game).into());
-    Driver::answer(&mut game, 1, second.pick_object(elf));
-    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
-    for (card, owner) in [(4, PlayerId(1)), (6, PlayerId(2))] {
-        assert_eq!(game.zone(game.obj(card)), Some(Zone::Graveyard { owner }));
-    }
-    for card in [5, 7] {
-        assert_eq!(game.zone(game.obj(card)), Some(Zone::Battlefield));
-    }
+
+    // Crackling Doom: each opponent compares own greatest power; P3 (Sol Ring only) skipped.
+    let mut g = setup(
+        &[CRACKLING_DOOM],
+        "any; 0H Crackling Doom; 0B Mountain; 0B Plains; 0B Swamp; 1B Grizzly Bears; 1B Llanowar Elves; 2B Llanowar Elves; 3B Sol Ring",
+    );
+    exec(&mut g, "play 0 pay=1,2,3 prio; pass 4");
+    let (bear, elf) = (g.obj(4), g.obj(6));
+    let d1 = g.req();
+    assert_eq!((d1.player, d1.objects_offered()), (PlayerId(1), vec![bear]));
+    exec(&mut g, "pickc 4");
+    let d2 = g.req();
+    assert_eq!((d2.player, d2.objects_offered()), (PlayerId(2), vec![elf]));
+    check(&g, "zone 4=B");
+    exec(&mut g, "recover; pickc 6; req");
+    check(&g, "zone 4=G1; zone 6=G2; zone 5=B; zone 7=B");
 }

@@ -1,7 +1,6 @@
 //! Composable game queries, action drivers, and turn/combat stepping for white-box tests.
 use super::*;
 use mtg_contracts::kir::CounterKind;
-use std::collections::BTreeMap;
 
 /// Return `base` offset by `delta` without mutating `base`.
 pub fn plus(base: &Quantity, delta: i64) -> Quantity {
@@ -63,13 +62,6 @@ impl Game {
     pub fn counters(&self, object: ObjectId, kind: CounterKind) -> Quantity {
         self.current(object).unwrap().counter_count(&kind)
     }
-    /// Non-zero unrestricted mana currently in `seat`'s mana pool.
-    pub fn mana_pool(&self, seat: u8) -> BTreeMap<Color, Quantity> {
-        let pool = &self.state.rules.players[usize::from(seat)].mana;
-        pool.iter()
-            .filter_map(|(c, n)| (*n > Quantity::zero()).then_some((*c, n.clone())))
-            .collect()
-    }
     /// Sorted battlefield token `ObjectId`s controlled by `seat`, optionally filtered by name.
     pub fn tokens(&self, seat: u8, name: Option<&str>) -> Vec<ObjectId> {
         let r = &self.state.rules;
@@ -123,20 +115,9 @@ impl Game {
         let flag = if accept { Flag::Accept } else { Flag::Decline };
         self.reply(&d, d.pick_one(&Candidate::Flag { flag }).unwrap());
     }
-    /// Activate printed ability `index` on `CardId(card)` at priority.
-    #[track_caller]
-    pub fn activate(&mut self, card: u32, index: u32) {
-        let object = self.obj(card);
-        let ability = ActivatedAbilityIdentity::Printed { index };
-        Driver::action(self, Action::ActivateAbility { object, ability });
-    }
     /// Start a fluent cast-and-payment driver for `CardId(card)`.
     pub fn play_spell(&mut self, card: u32) -> ActionDriver<'_> {
-        ActionDriver::new(self, Some((card, None)))
-    }
-    /// Start a fluent activation-and-payment driver for printed ability `index` on `CardId(card)`.
-    pub fn play_ability(&mut self, card: u32, index: u32) -> ActionDriver<'_> {
-        ActionDriver::new(self, Some((card, Some(index))))
+        ActionDriver::new(self, Some(card))
     }
     /// Finish targets, mana payment, and optional resolution for an already-announced action.
     pub fn finish_pay(&mut self) -> ActionDriver<'_> {
@@ -187,9 +168,8 @@ impl Game {
         }
         panic!("stack did not resolve within 64 decisions")
     }
-    /// Pass priority only (quantum 1) until stack and pending triggers empty, then check restore.
     #[track_caller]
-    pub fn settle_stack(&mut self) {
+    fn settle_stack(&mut self) {
         self.resolve_quantum(1, |_, d| panic!("expected Priority, got {d:?}"));
         assert_restorable(self);
     }
@@ -209,14 +189,14 @@ impl Game {
 /// Composable CR 601.2 / 602.2 cast and activation announcement, payment, and resolution driver.
 pub struct ActionDriver<'a> {
     game: &'a mut Game,
-    start: Option<(u32, Option<u32>)>,
+    start: Option<u32>,
     targets: Vec<TargetEntity>,
     lands: Option<&'a [u32]>,
     quantum: u64,
 }
 
 impl<'a> ActionDriver<'a> {
-    fn new(game: &'a mut Game, start: Option<(u32, Option<u32>)>) -> Self {
+    fn new(game: &'a mut Game, start: Option<u32>) -> Self {
         Self {
             game,
             start,
@@ -233,13 +213,6 @@ impl<'a> ActionDriver<'a> {
     /// Target a single permanent/object `object`.
     pub fn target_obj(mut self, object: ObjectId) -> Self {
         self.targets.push(TargetEntity::Object { object });
-        self
-    }
-    /// Target a single player `seat`.
-    pub fn target_player(mut self, seat: u8) -> Self {
-        self.targets.push(TargetEntity::Player {
-            player: PlayerId(seat),
-        });
         self
     }
     /// Pay mana by activating these exact land `CardId`s instead of auto-tapping.
@@ -275,19 +248,9 @@ impl<'a> ActionDriver<'a> {
 
     #[track_caller]
     fn drive_to_priority(&mut self) {
-        if let Some((card, ability)) = self.start.take() {
+        if let Some(card) = self.start.take() {
             let d = Driver::request(self.game, self.quantum);
-            let answer = match ability {
-                None => d.cast(CardId(card)),
-                Some(index) => d
-                    .pick_one(&Candidate::Action {
-                        action: Action::ActivateAbility {
-                            object: self.game.obj(card),
-                            ability: ActivatedAbilityIdentity::Printed { index },
-                        },
-                    })
-                    .unwrap(),
-            };
+            let answer = d.cast(CardId(card));
             self.game.reply(&d, answer);
         }
         let (mut stage, mut paid, mut targeted) = (0u8, 0usize, false);

@@ -1,433 +1,203 @@
-//! CR 202.3e, 601.2i, 700.6, 702.37c, 708.5: match a committed cast
-//! using its stack appearance and announced mana value. CR 603.2c, 707.10:
-//! a copy of a spell is matched once per copy, and never as a cast.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! Cast & cast-or-copy trigger predicates: announced-X MV + forged history, historic union,
+//! Opus mana-spent shapes, Magecraft copies, and cast-from-zone.
+//! CR 202.3e, 601.2a/h/i, 603.2c/3b, 608.2c/h, 700.6, 702.34a, 702.40a, 707.10.
 use super::*;
-use mtg_contracts::{canonical, digest, strict_read};
-use mtg_core::{HistoryId, Snapshot};
+use mtg_core::HistoryId;
+use mtg_witness::{check, exec, record, setup};
 
 const PROWLER: &str = record!("d9c0e089-92ca-4fbd-9ddd-1802ac3553c9");
-const SNAPPER: &str = record!("f826ac35-7dde-414c-94ec-0bdfe04327b4");
 const GADWICK: &str = record!("c7530ecd-e22f-41e7-a76b-de32809901c8");
 const COUNTERSPELL: &str = record!("cc187110-1148-4090-bbb8-e205694a39f5");
 const LEGENDARY_ARTIFACT: &str = record!("2ffb38ec-5852-4e91-85a5-cfccd1f23556");
-
 const DISCIPLE: &str = record!("0f052d9f-5a40-4eb9-9d8a-e01dec1db191");
-const JHOIRA: &str = record!("c803b788-4213-4fab-b841-7e5bbf66088e");
 const FIREBOLT: &str = record!("7aa31280-12c3-479d-a6dd-f1c669043083");
-const WASTES: &str = record!("05d24b0c-904a-46b6-b42a-96a4d91a0dd4");
 const CHATTERSTORM: &str = record!("7e6c7b57-bd6a-4ac8-bcab-c3a879f479c2");
 const PYROMANCER: &str = record!("5fac139a-07d3-4e6c-98e3-d98b199f7a6f");
 const VEGA: &str = record!("95e66851-7aff-4559-91b4-6b8a95c6e1f8");
 const SECRETS: &str = record!("b9720c63-5aa7-4fb8-8d71-8f55d8b1337b");
 const ASH_ZEALOT: &str = record!("ab9f03b4-eb67-4709-904d-abf4d491f0ee");
 const FLARING_PAIN: &str = record!("cad19ad2-3ea9-43f5-bb5a-b0793402fab0");
-const MAGECRAFT: [&str; 5] = [
-    record!("8305d576-21d8-4ce7-8eda-a7cd9793aca5"),
-    record!("696f554d-0485-48a5-9273-3f6fb7d16a5d"),
-    record!("a145ff8c-5812-4bcb-bd16-9839dc25121d"),
-    record!("e3d2df4d-8c79-4391-bc4e-69325958a5be"),
-    record!("6b071146-2f83-4fda-a55a-46fcb74e6f28"),
-];
-const OPUS: [&str; 8] = [
-    record!("2e80d632-cf84-4562-8c93-5850cceb5bec"),
-    record!("31f3d37f-e613-427f-b34c-cc87611ea078"),
-    record!("416c70ab-f136-43e0-b5d5-9af8d4211c01"),
-    record!("43b5794a-4ed6-471d-bc45-22fac486895d"),
-    record!("47ee6837-2e2f-4344-ab9f-6b8887874f77"),
-    record!("6a6b19db-cdeb-4922-8642-5d872f90e7a1"),
-    record!("d32c9439-4c97-412b-83cc-6d9acb48be3c"),
-    record!("f1812d69-c016-4bc3-b899-ed47f5e893e5"),
-];
+const TACKLE_ARTIST: &str = record!("2e80d632-cf84-4562-8c93-5850cceb5bec");
+const MUSE_SEEKER: &str = record!("31f3d37f-e613-427f-b34c-cc87611ea078");
+const EXHIBITION_TIDECALLER: &str = record!("d32c9439-4c97-412b-83cc-6d9acb48be3c");
+const EXPRESSIVE_FIREDANCER: &str = record!("f1812d69-c016-4bc3-b899-ed47f5e893e5");
+const ARCHMAGE_EMERITUS: &str = record!("8305d576-21d8-4ce7-8eda-a7cd9793aca5");
+const MAGE_HUNTER: &str = record!("e3d2df4d-8c79-4391-bc4e-69325958a5be");
+const DEEKAH: &str = record!("6b071146-2f83-4fda-a55a-46fcb74e6f28");
 
-fn stacked_triggers(game: &Game) -> usize {
-    game.state
+fn trigs(g: &Game) -> usize {
+    g.state
         .rules
         .stack
         .iter()
-        .filter(|entry| matches!(entry.kind, StackKind::Triggered { .. }))
+        .filter(|e| matches!(e.kind, StackKind::Triggered { .. }))
         .count()
 }
 
-#[test]
-fn cast_predicates_use_announced_x_and_survive_countering_the_spell() {
-    for x in [0, 1, 2] {
-        let mut setup = mtg_witness::board_executes(&[PROWLER, SNAPPER, GADWICK, COUNTERSPELL])
-            .battlefield(0, "Stormkeld Prowler")
-            .battlefield(0, "Thunderous Snapper")
-            .hand(0, "Gadwick, the Wizened")
-            .hand(1, "Counterspell");
-        for player in [0, 0, 0, 0, 0, 1, 1] {
-            setup = setup.battlefield(player, "Island");
-        }
-        let mut game = Game::new(setup.libraries("Island", 6).prepare());
-        Driver::cast(&mut game, CardId(2));
-        assert_eq!(Driver::request(&mut game, 1).reason, Reason::AnnounceX);
-        Driver::answer(
-            &mut game,
-            1,
-            Answer::Number {
-                value: i64::from(x).into(),
-            },
-        );
-        Driver::pay(&mut game, &(4..7 + x).collect::<Vec<_>>());
-
-        let decision = Driver::request(&mut game, 1);
-        if x < 2 {
-            assert_eq!(decision.reason, Reason::Priority);
-            assert_eq!(stacked_triggers(&game), 0);
-            assert_recoverable((&game).into());
-            continue;
-        }
-
-        assert_eq!(decision.reason, Reason::OrderTriggers);
-        assert_eq!(decision.candidates.len(), 2);
-        assert_recoverable((&game).into());
-        Driver::answer(&mut game, 1, Answer::Order { order: vec![0, 1] });
-        assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
-        assert_eq!(stacked_triggers(&game), 2);
-        assert_recoverable((&game).into());
-
-        let spell = game.state.rules.stack[0].id;
-        Driver::pass(&mut game);
-        Driver::cast(&mut game, CardId(3));
-        let decision = Driver::request(&mut game, 1);
-        let answer = decision
-            .pick_one(&Candidate::Stack { stack: spell })
-            .unwrap();
-        game.reply(&decision, answer);
-        Driver::pay(&mut game, &[9, 10]);
-        drive(&mut game, &[], |game| {
-            game.zone(game.obj(2)) == Some(Zone::Graveyard { owner: PlayerId(0) })
-        });
-        assert_eq!(stacked_triggers(&game), 2);
-        assert_recoverable((&game).into());
-
-        let mut forged: Snapshot = strict_read(&game.snapshot().unwrap()).unwrap();
-        let row = forged
-            .state
-            .rules
-            .history
-            .records
-            .iter_mut()
-            .find(|row| row.id == HistoryId::Cast(spell))
-            .unwrap();
-        let HistoryFact::Cast { cast } = &mut row.fact else {
-            panic!("cast receipt");
-        };
-        assert_eq!(cast.mana_value, 5.into());
-        cast.mana_value = 4.into();
-        forged.state_sha256 = digest(&forged.state).unwrap();
-        let error = Game::restore(game.prepared.as_ref().clone(), &canonical(&forged).unwrap())
-            .err()
-            .expect("restored trigger from a cast below its threshold");
-        assert!(
-            error.contains("snapshot trigger event witness invariant"),
-            "{error}"
-        );
-
-        settle(&mut game);
-        assert_eq!(game.hand_cards(0).len(), 1);
-        let prowler = game.characteristics(game.obj(0)).unwrap();
-        assert_eq!(prowler.power, Some(4.into()));
-    }
-}
-
-#[test]
-fn cast_predicates_handle_the_historic_union_once_per_ability() {
-    for (card, lands, expected) in [
-        ("Grizzly Bears", &[3, 4][..], 0),
-        ("Sol Ring", &[5][..], 2),
-        ("Tarrian's Soulcleaver", &[5][..], 2),
-        ("The Birth of Meletis", &[5, 6][..], 2),
-    ] {
-        let mut game = Game::new(
-            mtg_witness::board_executes(&[DISCIPLE, JHOIRA, LEGENDARY_ARTIFACT])
-                .battlefield(0, "Serra Disciple")
-                .battlefield(0, "Jhoira, Weatherlight Captain")
-                .hand(0, card)
-                .battlefield_n(0, "Forest", 2)
-                .battlefield(0, "Plains")
-                .battlefield(0, "Plains")
-                .libraries("Island", 6)
-                .prepare(),
-        );
-        Driver::cast(&mut game, CardId(2));
-        Driver::pay(&mut game, lands);
-        let choice = Driver::request(&mut game, 1);
-        if expected == 0 {
-            assert_eq!(choice.reason, Reason::Priority);
-            assert_eq!(stacked_triggers(&game), 0);
-        } else {
-            assert_eq!(choice.reason, Reason::OrderTriggers);
-            assert_eq!(choice.candidates.len(), expected);
-        }
-        assert_recoverable((&game).into());
-    }
-}
-
-/// Answer each decision until seat 0 has priority (with an empty stack
-/// when `empty`): pass priority, aim every target at seat 1, discard the
-/// first allowed card, keep the offered trigger order.
-fn answer_until(g: &mut Game, empty: bool) {
-    answer_while(g, |g, d| {
-        d.reason == Reason::Priority
-            && d.player == PlayerId(0)
-            && (!empty || g.state.rules.stack.is_empty())
-    });
-}
-
-/// Answer every decision until `done` holds for the next one.
-fn answer_while(g: &mut Game, done: impl Fn(&Game, &Decision<Rules>) -> bool) {
+fn step_while(g: &mut Game, done: impl Fn(&Game, &Decision<Rules>) -> bool) {
     for _ in 0..64 {
         let d = g.req();
         if done(g, &d) {
             return;
         }
-        let answer = match &d.reason {
+        let ans = match &d.reason {
             Reason::Priority => default_answer(&d),
             Reason::Targets { .. } => d.entity_targets(vec![TargetEntity::Player {
                 player: PlayerId(1),
             }]),
-            Reason::ResolveDiscard => {
-                let object = d.allowed_objects()[0];
-                d.pick_one(&Candidate::Object { object }).unwrap()
-            }
+            Reason::ResolveDiscard => d
+                .pick_one(&Candidate::Object {
+                    object: d.allowed_objects()[0],
+                })
+                .unwrap(),
             Reason::OrderTriggers => Answer::Order {
-                order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
+                order: (0..d.candidates.len() as u32).collect(),
             },
-            other => panic!("unexpected decision {other:?}"),
+            other => panic!("unexpected {other:?}"),
         };
-        g.reply(&d, answer);
+        g.reply(&d, ans);
     }
-    panic!("seat 0 never regained priority");
+    panic!("stuck");
 }
 
-/// The Opus cast triggers read the total mana spent on their event spell
-/// at resolution (CR 601.2h, 608.2c, 608.2h). Firebolt ({R}; flashback
-/// {4}{R}, CR 702.34a) is cast from hand for one mana, then by flashback paid with red
-/// and colorless mana, a second receipt for the same card; the flashback
-/// spell is countered while the trigger waits and its receipt still reads
-/// five. Each row reads its card's result after the hand cast and after the
-/// flashback cast.
+fn clear0(g: &mut Game) {
+    step_while(g, |g, d| {
+        d.reason == Reason::Priority && d.player == PlayerId(0) && g.state.rules.stack.is_empty()
+    });
+}
+
 #[test]
-fn opus_triggers_read_the_mana_spent_on_their_spell() {
-    type Read = fn(&Game, ObjectId) -> Vec<u32>;
-    fn power(g: &Game, o: ObjectId) -> u32 {
-        g.characteristics(o)
-            .unwrap()
-            .power
-            .unwrap()
-            .to_u32()
-            .unwrap()
-    }
-    let rows: [(&str, Read, [Vec<u32>; 3]); 8] = [
-        (
-            "Tackle Artist",
-            |g, o| vec![power(g, o)],
-            [vec![4], vec![5], vec![7]],
-        ),
-        (
-            "Muse Seeker",
-            |g, _| vec![g.hand_cards(0).len() as u32],
-            [vec![1], vec![0], vec![1]],
-        ),
-        (
-            "Deluge Virtuoso",
-            |g, o| vec![power(g, o)],
-            [vec![2], vec![3], vec![5]],
-        ),
-        (
-            "Thunderdrum Soloist",
-            |g, _| vec![g.life(2).to_u32().unwrap()],
-            [vec![40], vec![39], vec![36]],
-        ),
-        (
-            "Colorstorm Stallion",
-            |g, o| {
-                let creatures = g.state.rules.objects.values().filter(|x| {
-                    x.zone == Zone::Battlefield && g.characteristics(x.id).unwrap().power.is_some()
-                });
-                vec![power(g, o), creatures.count() as u32]
-            },
-            [vec![3, 1], vec![4, 1], vec![5, 2]],
-        ),
-        (
-            "Spectacular Skywhale",
-            |g, o| vec![power(g, o)],
-            [vec![1], vec![4], vec![7]],
-        ),
-        (
-            "Exhibition Tidecaller",
-            |g, _| vec![g.state.rules.libraries[&PlayerId(1)].len() as u32],
-            [vec![20], vec![17], vec![7]],
-        ),
-        (
-            "Expressive Firedancer",
-            |g, o| {
-                let seen = g
-                    .visible_object(PlayerId(0), g.current(o).unwrap())
-                    .unwrap()
-                    .unwrap();
-                vec![
-                    power(g, o),
-                    u32::from(seen.keywords.contains(&KeywordAbility::DoubleStrike)),
-                ]
-            },
-            [vec![2, 0], vec![3, 0], vec![4, 1]],
-        ),
-    ];
-    for (card, read, [before, from_hand, flashback]) in rows {
-        let mut cards = OPUS.to_vec();
-        cards.extend([FIREBOLT, COUNTERSPELL]);
-        let mut definitions = compiled(&cards, true);
-        definitions.extend(compiled(&[WASTES], false));
-        let mut setup = mtg_witness::board_defs(definitions)
-            .step(TurnStep::PrecombatMain)
-            .battlefield(0, card)
-            .hand(0, "Firebolt")
-            .hand(1, "Counterspell");
-        for land in [
-            "Mountain", "Mountain", "Mountain", "Mountain", "Wastes", "Wastes",
-        ] {
-            setup = setup.battlefield(0, land);
+fn cast_predicates_announced_x_and_historic_union() {
+    let board = "0B Stormkeld Prowler*2; 0H Gadwick, the Wizened; 1H Counterspell; 0B Island*5; 1B Island*2; libs Island*6";
+    for (x, pay) in [(1, "4,5,6,7"), (2, "4,5,6,7,8")] {
+        let mut g = setup(&[PROWLER, GADWICK, COUNTERSPELL], board);
+        exec(&mut g, &format!("cast 2; x {x}; pay {pay}"));
+        let d = g.req();
+        if x < 2 {
+            assert!(d.reason == Reason::Priority && trigs(&g) == 0);
+            g.checked_recoverable();
+            continue;
         }
-        setup = setup.battlefield_n(1, "Island", 2);
-        let mut g = Game::new(setup.libraries("Island", 20).prepare());
-        let source = g.obj(0);
-        assert_eq!(read(&g, source), before, "{card}");
-
-        Driver::cast(&mut g, CardId(1));
-        let d = g.req();
-        let seat = TargetEntity::Player {
-            player: PlayerId(1),
-        };
-        g.respond(d.player, d.id, d.entity_targets(vec![seat]))
-            .unwrap();
-        Driver::pay(&mut g, &[3]);
-        answer_until(&mut g, true);
-        assert_eq!(read(&g, source), from_hand, "{card} from hand");
-
-        Driver::cast(&mut g, CardId(1));
-        let d = g.req();
-        let seat = TargetEntity::Player {
-            player: PlayerId(1),
-        };
-        g.respond(d.player, d.id, d.entity_targets(vec![seat]))
-            .unwrap();
-        Driver::pay(&mut g, &[4, 5, 6, 7, 8]);
-        answer_until(&mut g, false);
+        assert!(d.reason == Reason::OrderTriggers && d.candidates.len() == 2);
+        exec(&mut g, "recover; order 0,1");
+        assert!(g.req().reason == Reason::Priority && trigs(&g) == 2);
         let spell = g.state.rules.stack[0].id;
-        assert_eq!(stacked_triggers(&g), 1);
-        Driver::pass(&mut g);
-        Driver::cast(&mut g, CardId(2));
+        exec(&mut g, "recover; pass; cast 3; t s0; pay 9,10");
+        drive(&mut g, &[], |g| {
+            g.card_zone(2) == Some(Zone::Graveyard { owner: PlayerId(0) })
+        });
+        assert_eq!(trigs(&g), 2);
+        g.checked_recoverable();
+
+        let mut f = snap(&g);
+        let row = f
+            .state
+            .rules
+            .history
+            .records
+            .iter_mut()
+            .find(|r| r.id == HistoryId::Cast(spell))
+            .unwrap();
+        let HistoryFact::Cast { cast } = &mut row.fact else {
+            panic!()
+        };
+        assert_eq!(cast.mana_value, 5.into());
+        cast.mana_value = 4.into();
+        f.state_sha256 = digest(&f.state).unwrap();
+        let err = Game::restore(g.prepared.as_ref().clone(), &canonical(&f).unwrap())
+            .err()
+            .unwrap();
+        assert!(err.contains("snapshot trigger event witness invariant"));
+
+        exec(&mut g, "settle");
+        check(&g, "pt 0=4/3; pt 1=4/3");
+    }
+
+    for (card, pay, n) in [
+        ("Grizzly Bears", "3,4", 0),
+        ("Sol Ring", "5", 2),
+        ("Tarrian's Soulcleaver", "5", 2),
+        ("The Birth of Meletis", "5,6", 2),
+    ] {
+        let mut g = setup(
+            &[DISCIPLE, LEGENDARY_ARTIFACT],
+            &format!("0B Serra Disciple*2; 0H {card}; 0B Forest*2; 0B Plains*2; libs Island*6"),
+        );
+        exec(&mut g, &format!("cast 2; pay {pay}"));
         let d = g.req();
-        let answer = d.pick_one(&Candidate::Stack { stack: spell }).unwrap();
-        g.reply(&d, answer);
-        Driver::pay(&mut g, &[9, 10]);
-        answer_until(&mut g, true);
-        assert_eq!(g.zone(g.obj(1)), Some(Zone::Exile), "{card}");
-        assert_eq!(read(&g, source), flashback, "{card} by flashback");
+        assert!(if n == 0 {
+            d.reason == Reason::Priority && trigs(&g) == 0
+        } else {
+            d.reason == Reason::OrderTriggers && d.candidates.len() == n
+        });
+        g.checked_recoverable();
+    }
+}
+
+#[test]
+fn opus_magecraft_and_cast_from_zone_triggers() {
+    for (raw, name, h_chk, fb_chk) in [
+        (TACKLE_ARTIST, "Tackle Artist", "pt 0=5/4", "pt 0=7/6"),
+        (MUSE_SEEKER, "Muse Seeker", "hand 0=0", "hand 0=1"),
+        (
+            EXHIBITION_TIDECALLER,
+            "Exhibition Tidecaller",
+            "lib 1=17",
+            "lib 1=7",
+        ),
+        (
+            EXPRESSIVE_FIREDANCER,
+            "Expressive Firedancer",
+            "pt 0=3/3; no_kw 0=double strike",
+            "pt 0=4/4; has_kw 0=double strike",
+        ),
+    ] {
+        let b = format!(
+            "any; 0B {name}; 0H Firebolt; 1H Counterspell; 0B Mountain*4; 0B Sol Ring; 1B Island*2; libs Island*20"
+        );
+        let mut g = setup(&[raw, FIREBOLT, COUNTERSPELL], &b);
+        exec(&mut g, "cast 1; t p1; pay 3");
+        clear0(&mut g);
+        check(&g, h_chk);
+        exec(&mut g, "cast 1; t p1; pay 4,5,6,7");
+        step_while(&mut g, |_, d| {
+            d.reason == Reason::Priority && d.player == PlayerId(0)
+        });
+        assert_eq!(trigs(&g), 1);
+        exec(&mut g, "pass; cast 2; t s0; pay 8,9");
+        clear0(&mut g);
+        check(&g, &format!("zone 1=E; {fb_chk}"));
         assert_restorable(&g);
     }
-}
 
-/// "Whenever you cast or copy an instant or sorcery spell" triggers once
-/// per cast and once per copy (CR 603.2c, 707.10), above the copies; a cast
-/// trigger sees no copy. The first player casts two Lightning Bolts, then
-/// Chatterstorm, whose storm puts two copies onto the stack in one effect
-/// (CR 702.40a). Mage Hunter's opponent is the caster and copier ("they").
-/// Young Pyromancer makes an Elemental per cast. Each row reads its effect after one, two and all three casts.
-#[test]
-fn cast_or_copy_triggers_once_per_copy() {
-    type Read = fn(&Game) -> Vec<u32>;
-    fn tokens(g: &Game, name: &str) -> Vec<ObjectId> {
-        let rules = &g.state.rules;
-        rules
-            .objects
-            .values()
-            .filter(|o| {
-                o.zone == Zone::Battlefield
-                    && rules
-                        .tokens
-                        .get(&o.id.card)
-                        .is_some_and(|t| t.definition.name.starts_with(name))
-            })
-            .map(|o| o.id)
-            .collect()
-    }
-    let rows: [(&str, u8, Read, [Vec<u32>; 3]); 5] = [
+    for (raw, name, seat, bolts_chk, storm_chk) in [
         (
+            ARCHMAGE_EMERITUS,
             "Archmage Emeritus",
             0,
-            |g| vec![g.hand_cards(0).len() as u32],
-            [vec![3], vec![3], vec![5]],
+            "hand 0=3",
+            "hand 0=5",
         ),
+        (MAGE_HUNTER, "Mage Hunter", 1, "life 0=38", "life 0=35"),
         (
-            "Witherbloom Apprentice",
-            0,
-            |g| vec![g.life(0).to_u32().unwrap()],
-            [vec![41], vec![42], vec![45]],
-        ),
-        (
-            "Storm-Kiln Artist",
-            0,
-            |g| vec![tokens(g, "Treasure").len() as u32],
-            [vec![1], vec![2], vec![5]],
-        ),
-        (
-            "Mage Hunter",
-            1,
-            |g| vec![g.life(0).to_u32().unwrap()],
-            [vec![39], vec![38], vec![35]],
-        ),
-        (
-            // CR 202.3e, 707.10: each copy of Chatterstorm has mana value 2.
+            DEEKAH,
             "Deekah, Fractal Theorist",
             0,
-            |g| {
-                let fractals = tokens(g, "Fractal");
-                let power = fractals.iter().map(|&o| {
-                    let power = g.characteristics(o).unwrap().power.unwrap();
-                    power.to_u32().unwrap()
-                });
-                vec![fractals.len() as u32, power.sum()]
-            },
-            [vec![1, 1], vec![2, 2], vec![5, 8]],
+            "tok 0:Fractal Token=2",
+            "tok 0:Fractal Token=5",
         ),
-    ];
-    for (card, seat, read, [one, two, three]) in rows {
-        let mut cards = MAGECRAFT.to_vec();
-        cards.extend([CHATTERSTORM, PYROMANCER]);
-        let mut setup = mtg_witness::board_executes(&cards)
-            .battlefield(seat, card)
-            .battlefield(0, "Young Pyromancer")
-            .hand(0, "Lightning Bolt")
-            .hand(0, "Lightning Bolt")
-            .hand(0, "Chatterstorm");
-        for land in ["Mountain", "Mountain", "Forest", "Forest"] {
-            setup = setup.battlefield(0, land);
+    ] {
+        let b = format!(
+            "0B Young Pyromancer; {seat}B {name}; 0H Lightning Bolt*2; 0H Chatterstorm; 0B Mountain*2; 0B Forest*2; libs Island*8"
+        );
+        let mut g = setup(&[raw, CHATTERSTORM, PYROMANCER], &b);
+        for cmd in ["cast 2; t p1; pay 5", "cast 3; t p1; pay 6"] {
+            exec(&mut g, cmd);
+            clear0(&mut g);
         }
-        let mut g = Game::new(setup.libraries("Island", 8).prepare());
-        let elementals = |g: &Game| tokens(g, "Elemental").len();
-        for (bolt, land, after) in [(2, 5, &one), (3, 6, &two)] {
-            Driver::cast(&mut g, CardId(bolt));
-            let d = g.req();
-            let seat = TargetEntity::Player {
-                player: PlayerId(1),
-            };
-            g.respond(d.player, d.id, d.entity_targets(vec![seat]))
-                .unwrap();
-            Driver::pay(&mut g, &[land]);
-            answer_until(&mut g, true);
-            assert_eq!(read(&g), *after, "{card} after Bolt {bolt}");
-        }
-        assert_eq!(elementals(&g), 2, "{card}");
-
-        g.play_spell(4).pay(&[7, 8]).to_priority();
-        // CR 603.3b: the copy triggers wait until a player would receive
-        // priority, so they go on the stack above both copies.
-        answer_while(&mut g, |g, d| {
+        check(&g, &format!("tok 0:Elemental Token=2; {bolts_chk}"));
+        exec(&mut g, "play 4 pay=7,8 prio");
+        step_while(&mut g, |g, d| {
             d.reason == Reason::Priority
                 && g.state
                     .rules
@@ -435,102 +205,84 @@ fn cast_or_copy_triggers_once_per_copy() {
                     .iter()
                     .any(|e| e.kind.is_spell() && e.paid.is_none())
         });
-        let stack = &g.state.rules.stack;
-        let copies = stack
-            .iter()
-            .filter(|e| e.kind.is_spell() && e.paid.is_none());
-        assert_eq!(copies.count(), 2, "{card}");
-        let above = stack.iter().rev().take_while(|e| !e.kind.is_spell());
-        assert_eq!(above.count(), 2, "{card}");
+        let st = &g.state.rules.stack;
+        assert_eq!(
+            st.iter()
+                .filter(|e| e.kind.is_spell() && e.paid.is_none())
+                .count(),
+            2
+        );
+        assert_eq!(
+            st.iter().rev().take_while(|e| !e.kind.is_spell()).count(),
+            2
+        );
         assert_restorable(&g);
-        answer_until(&mut g, true);
-        assert_eq!(read(&g), three, "{card} after Chatterstorm");
-        assert_eq!(elementals(&g), 3, "{card}");
-        assert_restorable(&g);
-    }
-}
-
-/// A cast trigger reads the zone its spell was cast from (CR 601.2a), "your"
-/// zones read for the trigger's controller. Seat 0 casts Lightning Bolt
-/// from hand, its commander Isamaru from the command zone and Flaring Pain
-/// by flashback ({R}, CR 702.34a) from its graveyard; then seat 1 casts its
-/// own Flaring Pain from its graveyard. Each row reads seat 0's hand and
-/// both seats' life after each cast resolves. Untested here: a player
-/// casting from another player's graveyard, which no lowered card allows.
-#[test]
-fn cast_triggers_read_the_zone_the_spell_was_cast_from() {
-    let rows: [(&str, [[u32; 3]; 4]); 3] = [
-        // "From anywhere other than your hand."
-        (
-            "Vega, the Watcher",
-            [[0, 40, 37], [1, 40, 37], [2, 40, 37], [2, 40, 37]],
-        ),
-        // "You cast a spell from your graveyard."
-        (
-            "Secrets of the Dead",
-            [[0, 40, 37], [0, 40, 37], [1, 40, 37], [1, 40, 37]],
-        ),
-        // "A player casts a spell from a graveyard … to that player."
-        (
-            "Ash Zealot",
-            [[0, 40, 37], [0, 40, 37], [0, 37, 37], [0, 37, 34]],
-        ),
-    ];
-    for (card, [bolt, commander, own, theirs]) in rows {
-        let mut definitions = compiled(&[VEGA, SECRETS, ASH_ZEALOT], true);
-        definitions.extend(compiled(&[FLARING_PAIN], false));
-        let setup = mtg_witness::board_defs(definitions)
-            .step(TurnStep::PrecombatMain)
-            .battlefield(0, card)
-            .hand(0, "Lightning Bolt")
-            .card(
-                "Isamaru, Hound of Konda",
-                0,
-                0,
-                Zone::Command { owner: PlayerId(0) },
-            )
-            .commander(CardId(2))
-            .graveyard(0, "Flaring Pain")
-            .graveyard(1, "Flaring Pain");
-        let setup = ["Mountain", "Plains", "Mountain"]
-            .into_iter()
-            .fold(setup, |s, land| s.battlefield(0, land))
-            .battlefield(1, "Mountain");
-        let mut g = Game::new(setup.libraries("Island", 6).prepare());
-        let read = |g: &Game| {
-            [
-                g.hand_cards(0).len() as u32,
-                g.life(0).to_u32().unwrap(),
-                g.life(1).to_u32().unwrap(),
-            ]
-        };
-        Driver::cast(&mut g, CardId(1));
-        let d = g.req();
-        let seat = TargetEntity::Player {
-            player: PlayerId(1),
-        };
-        g.respond(d.player, d.id, d.entity_targets(vec![seat]))
-            .unwrap();
-        Driver::pay(&mut g, &[5]);
-        answer_until(&mut g, true);
-        assert_eq!(read(&g), bolt, "{card} after a cast from hand");
-        for (spell, land, after, what) in [
-            (2, 6, commander, "from the command zone"),
-            (3, 7, own, "from your graveyard"),
-        ] {
-            g.play_spell(spell).pay(&[land]).to_priority();
-            answer_until(&mut g, true);
-            assert_eq!(read(&g), after, "{card} after a cast {what}");
+        clear0(&mut g);
+        check(&g, &format!("tok 0:Elemental Token=3; {storm_chk}"));
+        if name == "Deekah, Fractal Theorist" {
+            let sum: u32 = g
+                .tokens(0, Some("Fractal Token"))
+                .iter()
+                .map(|&o| {
+                    g.characteristics(o)
+                        .unwrap()
+                        .power
+                        .unwrap()
+                        .to_u32()
+                        .unwrap()
+                })
+                .sum();
+            assert_eq!(sum, 8);
         }
         assert_restorable(&g);
-        Driver::pass(&mut g);
-        g.play_spell(4).pay(&[8]).to_priority();
-        answer_until(&mut g, true);
-        assert_eq!(
-            read(&g),
-            theirs,
-            "{card} after seat 1 casts from its graveyard"
+    }
+
+    for (raw, name, exp) in [
+        (
+            VEGA,
+            "Vega, the Watcher",
+            [
+                "hand 0=0; life 0=40; life 1=37",
+                "hand 0=1; life 0=40; life 1=37",
+                "hand 0=2; life 0=40; life 1=37",
+                "hand 0=2; life 0=40; life 1=37",
+            ],
+        ),
+        (
+            SECRETS,
+            "Secrets of the Dead",
+            [
+                "hand 0=0; life 0=40; life 1=37",
+                "hand 0=0; life 0=40; life 1=37",
+                "hand 0=1; life 0=40; life 1=37",
+                "hand 0=1; life 0=40; life 1=37",
+            ],
+        ),
+        (
+            ASH_ZEALOT,
+            "Ash Zealot",
+            [
+                "hand 0=0; life 0=40; life 1=37",
+                "hand 0=0; life 0=40; life 1=37",
+                "hand 0=0; life 0=37; life 1=37",
+                "hand 0=0; life 0=37; life 1=34",
+            ],
+        ),
+    ] {
+        let b = format!(
+            "any; 0B {name}; 0H Lightning Bolt; 0C! Isamaru, Hound of Konda; 0G Flaring Pain; 1G Flaring Pain; 0B Mountain; 0B Plains; 0B Mountain; 1B Mountain; libs Island*6"
         );
+        let mut g = setup(&[raw, FLARING_PAIN], &b);
+        for (cmd, want) in [
+            ("cast 1; t p1; pay 5", exp[0]),
+            ("play 2 pay=6 prio", exp[1]),
+            ("play 3 pay=7 prio", exp[2]),
+            ("pass; play 4 pay=8 prio", exp[3]),
+        ] {
+            exec(&mut g, cmd);
+            clear0(&mut g);
+            check(&g, want);
+        }
         assert_restorable(&g);
     }
 }

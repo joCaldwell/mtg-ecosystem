@@ -141,18 +141,6 @@ impl Board {
         self
     }
 
-    /// Place `name` in `seat`'s graveyard.
-    pub fn graveyard(self, seat: u8, name: &str) -> Self {
-        self.card(
-            name,
-            seat,
-            seat,
-            Zone::Graveyard {
-                owner: PlayerId(seat),
-            },
-        )
-    }
-
     /// Place `name` in `owner`'s hand when `hand` is true, else battlefield.
     pub fn permanent_or_hand(self, name: &str, owner: u8, controller: u8, hand: bool) -> Self {
         self.card(

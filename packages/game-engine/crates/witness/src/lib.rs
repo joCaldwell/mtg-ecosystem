@@ -33,7 +33,7 @@ macro_rules! record {
 }
 
 /// Compile a frozen witness row under `manifest`, memoized per test process.
-pub fn compile(manifest: &str, raw: &str) -> CompileResult {
+fn compile(manifest: &str, raw: &str) -> CompileResult {
     type Cache = Mutex<HashMap<(String, String), CompileResult>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
@@ -48,7 +48,7 @@ pub fn compile(manifest: &str, raw: &str) -> CompileResult {
 }
 
 /// Compile a fixture row under the newest registered header that pins its exact bytes.
-pub fn compile_pinned(raw: &str) -> CompileResult {
+fn compile_pinned(raw: &str) -> CompileResult {
     type Cache = Mutex<HashMap<String, CompileResult>>;
     static PINNED_CACHE: OnceLock<Cache> = OnceLock::new();
     let cache = PINNED_CACHE.get_or_init(Default::default);
@@ -130,16 +130,4 @@ pub fn catalog_executes(raws: &[&str]) -> Catalog {
 #[track_caller]
 pub fn board_defs(definitions: impl IntoIterator<Item = Definition>) -> Board {
     Board::from_catalog(catalog_defs(definitions), "witness")
-}
-
-/// Start a precombat-main witness `Board` adding lowered frozen `raws`.
-#[track_caller]
-pub fn board(raws: &[&str]) -> Board {
-    Board::from_catalog(catalog(raws), "witness")
-}
-
-/// Start a precombat-main witness `Board` adding `Tiers::EXECUTES` frozen `raws`.
-#[track_caller]
-pub fn board_executes(raws: &[&str]) -> Board {
-    Board::from_catalog(catalog_executes(raws), "witness")
 }

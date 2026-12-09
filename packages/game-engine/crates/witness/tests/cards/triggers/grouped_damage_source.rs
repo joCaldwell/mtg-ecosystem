@@ -1,20 +1,14 @@
-//! CR 120.9, 400.7, 510.2, 603.2c, 608.2h: the dealer's incarnation
-//! distinguishes its damage group and determines whose life total changes.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! Source-keyed grouped damage triggers: summed damage to dealer's current/LKI controller (Visions
+//! of Brutality with steal & blink), disagreeing-appearance forgery rejection, and Guilty Conscience.
+//! CR 120.9, 400.7, 510.2, 603.2c, 608.2h.
 use super::*;
-use mtg_core::{ActivatedAbilityIdentity, TriggerEventWitness};
+use mtg_witness::{check, exec, record, setup};
 
 const VISIONS: &str = record!("66553485-4e9d-4049-9e80-3ac903f8127a");
 const GUILTY: &str = record!("a1439ace-5880-4fb8-a321-ec8063e7ed0e");
 const DEMON: &str = record!("2572add6-c0b1-44bd-8713-1e94e3fe69d6");
 const ANGER: &str = record!("97913c3c-eec0-4510-921a-d70c022f7961");
 const BLINK: &str = record!("a3ec6b5d-08ec-4ae0-b1db-c4b87a1849c7");
-
-fn check_life(g: &Game, expected: [i64; 4]) {
-    for (seat, life) in expected.into_iter().enumerate() {
-        assert_eq!(g.state.rules.players[seat].life, life.into(), "seat {seat}");
-    }
-}
 
 fn group(entry: &StackInstance) -> Vec<(ObjectId, Quantity)> {
     let StackKind::Triggered {
@@ -26,143 +20,99 @@ fn group(entry: &StackInstance) -> Vec<(ObjectId, Quantity)> {
         ..
     } = &entry.kind
     else {
-        panic!("expected a source-keyed group");
+        panic!("expected source-keyed group");
     };
     members
         .iter()
-        .map(|member| {
-            let TriggerEventWitness::DamageDealt { damage, .. } = &member.witness else {
-                panic!("expected a damage member");
-            };
-            (damage.source.object, damage.amount.clone())
+        .map(|m| match &m.witness {
+            TriggerEventWitness::DamageDealt { damage, .. } => {
+                (damage.source.object, damage.amount.clone())
+            }
+            other => panic!("expected damage member: {other:?}"),
         })
         .collect()
 }
 
-fn cast_on(g: &mut Game, card: u32, object: ObjectId, lands: &[u32]) {
-    g.play_spell(card)
-        .target_obj(object)
-        .pay(lands)
-        .to_priority();
-    let spell = g.top().unwrap().id;
-    drive(g, &[], |g| {
-        g.state.rules.stack.iter().all(|entry| entry.id != spell)
-    });
-}
-
-/// Change only the second hit's appearance while preserving its source ID
-/// and the first member's binding. The invariant itself rejects the forgery.
-fn reject_disagreeing_appearances(g: &Game) {
-    let mut forged = g.fork();
-    let mut state = serde_json::to_value(&g.state).unwrap();
-    let member = &mut state["stack"][0]["kind"]["witness"]["members"][1]["witness"];
-    let power = &mut member["match_source"]["characteristics"]["power"];
-    assert_eq!(power.as_str(), Some("7"));
-    *power = "9".into();
-    forged.state = serde_json::from_value(state).unwrap();
-    assert!(
-        forged
-            .validate_trigger_state()
-            .unwrap_err()
-            .contains("inconsistent grouped damage source facts")
-    );
-}
-
 #[test]
-fn visions_reads_the_current_or_last_controller_of_one_summed_damage_group() {
+fn grouped_damage_source_visions_and_guilty_conscience() {
+    // Visions of Brutality: Demon deals 1 to itself + 4 seats -> one 5-member group; Blind with Anger
+    // steals Demon to P1 (+ optional Momentary Blink returning Demon to P0): P1 loses 5 (current or LKI).
     for blink in [false, true] {
-        let prepared = mtg_witness::board_defs(compiled(&[VISIONS, DEMON, ANGER, BLINK], false))
-            .step(TurnStep::PrecombatMain)
-            .battlefield(0, "Pestilence Demon")
-            .hand(0, "Visions of Brutality")
-            .battlefield_n(0, "Swamp", 3)
-            .hand(1, "Blind with Anger")
-            .battlefield_n(1, "Mountain", 4)
-            .hand(1, "Momentary Blink")
-            .battlefield(1, "Plains")
-            .battlefield(1, "Plains")
-            .libraries("Island", 6)
-            .prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+        let mut g = setup(
+            &[VISIONS, DEMON, ANGER, BLINK],
+            "any; 0B Pestilence Demon; 0H Visions of Brutality; 0B Swamp*3; \
+             1H Blind with Anger; 1B Mountain*4; 1H Momentary Blink; 1B Plains*2; libs Island*6",
+        );
         let demon = g.obj(0);
-        cast_on(&mut g, 1, demon, &[2, 3]);
+        exec(&mut g, "play 1 t=0 pay=2,3 check");
         let aura = g.obj(1);
-        assert_eq!(
-            g.current(aura).unwrap().attached_to,
-            Some(AttachmentHost::Object(demon))
-        );
-        Driver::action(
-            &mut g,
-            Action::ActivateAbility {
-                object: demon,
-                ability: ActivatedAbilityIdentity::Printed { index: 0 },
-            },
-        );
-        Driver::pay(&mut g, &[4]);
+        check(&g, "attach 1=0");
+        exec(&mut g, "use 0 pay=4 prio");
         drive(&mut g, &[], triggered);
         let [entry] = g.state.rules.stack.as_slice() else {
-            panic!("damage to the Demon and four seats is one group");
+            panic!("one summed group")
         };
-        assert_eq!(entry.source, Some(aura));
-        assert_eq!(group(entry), vec![(demon, 1.into()); 5]);
-        check_life(&g, [39, 39, 39, 39]);
-        reject_disagreeing_appearances(&g);
-        assert_recoverable((&g).into());
+        assert_eq!(
+            (entry.source, group(entry)),
+            (Some(aura), vec![(demon, 1.into()); 5])
+        );
+        check(&g, "life 0=39; life 1=39; life 2=39; life 3=39");
 
-        Driver::pass(&mut g);
-        cast_on(&mut g, 5, demon, &[6, 7, 8, 9]);
-        assert_eq!(g.current(demon).unwrap().controller, PlayerId(1));
+        // Disagreeing member match_source appearance fails trigger validation.
+        let mut forged = g.fork();
+        let mut st = serde_json::to_value(&g.state).unwrap();
+        let p = &mut st["stack"][0]["kind"]["witness"]["members"][1]["witness"]["match_source"]["characteristics"]
+            ["power"];
+        assert_eq!(p.as_str(), Some("7"));
+        *p = "9".into();
+        forged.state = serde_json::from_value(st).unwrap();
+        assert!(
+            forged
+                .validate_trigger_state()
+                .unwrap_err()
+                .contains("inconsistent grouped damage source facts")
+        );
+
+        exec(&mut g, "recover; pass; play 5 t=0 pay=6,7,8,9 prio");
+        let spell = g.top().unwrap().id;
+        drive(&mut g, &[], |g| {
+            g.state.rules.stack.iter().all(|e| e.id != spell)
+        });
+        check(&g, "ctrl 0=1");
         if blink {
-            Driver::pass(&mut g);
-            cast_on(&mut g, 10, demon, &[11, 12]);
-            let returned = g.obj(0);
-            assert_ne!(returned, demon);
-            let returned = g.current(returned).unwrap();
-            assert_eq!(returned.zone, Zone::Battlefield);
-            assert_eq!(returned.controller, PlayerId(0));
+            exec(&mut g, "pass; play 10 t=0 pay=11,12 prio");
+            let sp = g.top().unwrap().id;
+            drive(&mut g, &[], |g| {
+                g.state.rules.stack.iter().all(|e| e.id != sp)
+            });
+            assert_ne!(g.obj(0), demon);
             assert!(g.current(aura).is_err());
+            check(&g, "zone 0=B; ctrl 0=0");
         }
-        assert_eq!(g.state.rules.stack.len(), 1);
-        assert_recoverable((&g).into());
+        check(&g, "stack=1");
+        exec(&mut g, "recover");
         g = restore_snapshot(&g, &g.snapshot().unwrap());
-        settle(&mut g);
-        check_life(&g, [39, 34, 39, 39]);
+        exec(&mut g, "settle");
+        check(&g, "life 0=39; life 1=34; life 2=39; life 3=39");
     }
-}
 
-#[test]
-fn guilty_conscience_deals_the_summed_damage_to_its_groups_dealer() {
-    let prepared = mtg_witness::board_defs(compiled(&[GUILTY, DEMON], false))
-        .step(TurnStep::PrecombatMain)
-        .battlefield(0, "Pestilence Demon")
-        .hand(0, "Guilty Conscience")
-        .battlefield(0, "Plains")
-        .battlefield(0, "Swamp")
-        .libraries("Island", 6)
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let demon = g.obj(0);
-    cast_on(&mut g, 1, demon, &[2]);
-    let aura = g.obj(1);
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: demon,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
+    // Guilty Conscience: summed 5 damage dealt back to Demon (1+5=6... triggers again for 5 -> kills 7/6 Demon).
+    let mut g = setup(
+        &[GUILTY, DEMON],
+        "any; 0B Pestilence Demon; 0H Guilty Conscience; 0B Plains; 0B Swamp; libs Island*6",
     );
-    Driver::pay(&mut g, &[3]);
+    let demon = g.obj(0);
+    exec(&mut g, "play 1 t=0 pay=2 check");
+    let aura = g.obj(1);
+    exec(&mut g, "use 0 pay=3 prio");
     drive(&mut g, &[], triggered);
     let [entry] = g.state.rules.stack.as_slice() else {
-        panic!("expected one Guilty Conscience trigger");
+        panic!("one Guilty Conscience trigger")
     };
-    assert_eq!(entry.source, Some(aura));
-    assert_eq!(group(entry), vec![(demon, 1.into()); 5]);
-    assert_recoverable((&g).into());
-    settle(&mut g);
     assert_eq!(
-        g.zone(g.obj(0)),
-        Some(Zone::Graveyard { owner: PlayerId(0) })
+        (entry.source, group(entry)),
+        (Some(aura), vec![(demon, 1.into()); 5])
     );
-    check_life(&g, [39, 39, 39, 39]);
+    exec(&mut g, "recover; settle");
+    check(&g, "zone 0=G0; life 0=39; life 1=39; life 2=39; life 3=39");
 }

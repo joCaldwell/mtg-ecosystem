@@ -13,7 +13,7 @@ const UNDERCITY_SHADE: &str = record!("28f3d535-9503-4d35-aeed-d3e59259f760");
 const FURTIVE_HOMUNCULUS: &str = record!("6b59ffa2-5c8b-4549-aa09-2f2a5cabc5af");
 
 pub(super) fn game(sources: &[&str], cards: &[(&str, u8, Zone)]) -> Game {
-    let mut b = mtg_witness::board(sources);
+    let mut b = Board::from_catalog(mtg_witness::catalog(sources), "witness");
     for &(name, seat, zone) in cards {
         b = b.card(name, seat, seat, zone);
     }
