@@ -677,7 +677,7 @@ fn access(
             let keys = BTreeSet::from([FactKey::Object(object.card)]);
             (keys.clone(), keys)
         }
-        ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseSpellCopy { object } => {
+        ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseCopy { object } => {
             // A token put on a library (Time Ebb) ceases from that library.
             let mut keys = BTreeSet::from([FactKey::Object(object.card)]);
             if matches!(

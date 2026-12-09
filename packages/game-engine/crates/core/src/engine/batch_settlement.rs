@@ -154,7 +154,7 @@ impl PendingBatch {
             | ProposedEvent::DestroyPermanent { object }
             | ProposedEvent::StateBasedGraveyard { object, .. }
             | ProposedEvent::CeaseToken { object }
-            | ProposedEvent::CeaseSpellCopy { object }
+            | ProposedEvent::CeaseCopy { object }
             | ProposedEvent::Attach { object, .. } => Some(*object),
             _ => None,
         }
@@ -238,7 +238,7 @@ impl PendingBatch {
                             ..
                         }
                         | ProposedEvent::CeaseToken { .. }
-                        | ProposedEvent::CeaseSpellCopy { .. }
+                        | ProposedEvent::CeaseCopy { .. }
                         | ProposedEvent::Attach { target: None, .. }
                         | ProposedEvent::Lose { .. }
                         | ProposedEvent::RemoveCounters { .. } => {}
@@ -572,7 +572,7 @@ fn revalidate_pending_batch(txn: &mut RulesTxn) -> Result<(), String> {
                 aura_sbas.contains(&event) || legend_moves.contains(object)
             }
             ProposedEvent::Attach { .. } => aura_sbas.contains(&event),
-            ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseSpellCopy { object } => txn
+            ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseCopy { object } => txn
                 .current(*object)
                 .is_ok_and(|o| txn.cessation(o).as_ref() == Some(&event)),
             ProposedEvent::Lose { player, .. } => txn.is_live(*player),

@@ -1185,7 +1185,7 @@ fn compose_face(
             let label = source_block(block)?;
             // CR 607.2a: a block that reads the face's linked exile, and the
             // one block whose exile it reads.
-            let _reading = linked_exile::reading(linked_exile::reader(&typed_blocks, block)?);
+            let _reading = linked_exile::reading(&typed_blocks, block)?;
             let producer = linked_exile::producer(&typed_blocks, block);
             let line = &result.lines[block].text;
             resolution.spans(block, line, &typed_blocks[block])?;
