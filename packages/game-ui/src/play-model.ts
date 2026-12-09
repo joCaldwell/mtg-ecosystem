@@ -614,15 +614,33 @@ function cardGroup(cards: readonly PlayCard[]): PlayCardGroup {
     attacks: [...attacks.values()].sort((a, b) => a.attack.tone - b.attack.tone) };
 }
 
+/** What else must match for equal stack keys to group, such as the host's
+ * offer for each card. */
+export type PlayStackSplit = (card: PlayCard) => string;
+
+/** Splits stacks by the host's advertised offer for each card, so a chosen
+ * copy (an attacker, a target) leaves its stack and the next copy stays
+ * choosable on its own. Quiet offers (a land that only taps for mana) split
+ * nothing: tapped and untapped copies still share a slot. Undefined when the
+ * host offers nothing. */
+export function candidateSplit(adapter: Pick<PlayAdapter, 'candidate'>): PlayStackSplit | undefined {
+  const offer = adapter.candidate?.bind(adapter);
+  return offer && ((card) => {
+    const candidate = offer(card.id);
+    return candidate && !candidate.quiet ? JSON.stringify(candidate) : '';
+  });
+}
+
 /** A lane's cards with equal stack keys gathered, in order of each stack's
  * first card. Tapping does not split a stack (see `tappedParts`). */
-export function groupCards(cards: readonly PlayCard[]): PlayCardGroup[] {
+export function groupCards(cards: readonly PlayCard[], split?: PlayStackSplit): PlayCardGroup[] {
   const groups: PlayCard[][] = [], byKey = new Map<string, PlayCard[]>();
   for (const card of cards) {
-    const existing = card.stackKey ? byKey.get(card.stackKey) : undefined;
+    const key = card.stackKey && split ? JSON.stringify([card.stackKey, split(card)]) : card.stackKey;
+    const existing = key ? byKey.get(key) : undefined;
     if (existing) { existing.push(card); continue; }
     const group = [card];
-    if (card.stackKey) byKey.set(card.stackKey, group);
+    if (key) byKey.set(key, group);
     groups.push(group);
   }
   return groups.map(cardGroup);
@@ -685,8 +703,8 @@ export function candidateCount(cards: readonly PlayCard[], adapter: Pick<PlayAda
 }
 
 /** A lane's cards as the fit counts them. */
-export function fitLane(cards: readonly PlayCard[]): FitLane {
-  const groups = groupCards(cards);
+export function fitLane(cards: readonly PlayCard[], split?: PlayStackSplit): FitLane {
+  const groups = groupCards(cards, split);
   return {
     slots: groups.length,
     // A stack with any card tapped is as wide as a tapped card.
