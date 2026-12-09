@@ -391,6 +391,8 @@ const NAMED: &[&str] = &[
     "crew",
     "bushido",
     "afterlife",
+    "persist",
+    "undying",
     "soulshift",
     "exalted",
     "myriad",
@@ -1856,6 +1858,8 @@ const TRIGGERED: &[(&str, bool)] = &[
     ("cascade", false),
     ("bushido", true),
     ("afterlife", true),
+    ("persist", false),
+    ("undying", false),
     ("soulshift", true),
     ("exalted", false),
     ("dethrone", false),
@@ -2489,6 +2493,14 @@ pub(super) fn granted(
                 spelling,
             )
         }
+        // CR 702.79a, 702.93a: only a printed persist or undying lowers; a
+        // grant stays refused.
+        "persist" | "undying" => {
+            return Err(unsupported(
+                "keyword",
+                format!("keyword:{}:granted", keyword.keyword),
+            ));
+        }
         _ if is_triggered(keyword) => {
             let spelling = match amount(keyword) {
                 Some(n) => format!("{} {n}", keyword.keyword),
@@ -2672,6 +2684,7 @@ pub(super) fn triggered(
     if let Some(trigger) = cast_keyword_trigger(&keyword.keyword, permanent, block) {
         return Ok(trigger);
     }
+    let mut intervening = None;
     let pattern = match keyword.keyword.as_str() {
         // CR 702.101a–b: one white or black mana per trigger, followed by
         // simultaneous loss and gain from the amount actually lost.
@@ -2766,6 +2779,48 @@ pub(super) fn triggered(
                         },
                     },
                     tapped: false,
+                }),
+                block,
+            ));
+            EventPattern::Dies {
+                object: Pred::source(),
+            }
+        }
+        // CR 702.79a, 702.93a: "When this permanent is put into a graveyard
+        // from the battlefield, if it had no -1/-1 [+1/+1] counters on it,
+        // return it to the battlefield under its owner's control with a
+        // -1/-1 [+1/+1] counter on it." The counts are read as it died
+        // (CR 603.4, 603.10a).
+        "persist" | "undying" if permanent => {
+            let counter = if keyword.keyword == "persist" {
+                kir::CounterKind::MinusOneMinusOne
+            } else {
+                kir::CounterKind::PlusOnePlusOne
+            };
+            intervening = Some(kir::Cond::Compare {
+                left: kir::Amount::CountersOn {
+                    object: Ref::EventObject {
+                        role: kir::EventObjectRole::Died,
+                    },
+                    counter: Some(counter.clone()),
+                },
+                cmp: kir::Cmp::Exactly,
+                right: kir::Amount::fixed(0),
+            });
+            let card = Ref::EventObject {
+                role: kir::EventObjectRole::ZoneChangeSuccessor,
+            };
+            program.instructions.push(kernel(
+                Node::Do(Verb::Move {
+                    what: SetExpr::One { object: card },
+                    to: kir::Destination::Battlefield {
+                        controller: PlayerExpr::OwnerOf { object: card },
+                        tapped: false,
+                        counters: vec![kir::EntryCounter {
+                            counter,
+                            amount: kir::Amount::fixed(1),
+                        }],
+                    },
                 }),
                 block,
             ));
@@ -3002,7 +3057,10 @@ pub(super) fn triggered(
         // CR 702.116a: the reviewed whole ability (tokens copy the card).
         _ => return Err(source()),
     };
-    Ok(trigger_on(pattern, program))
+    let mut ability = trigger_on(pattern, program);
+    let TriggerCondition::Event { intervening_if, .. } = &mut ability.condition;
+    *intervening_if = intervening;
+    Ok(ability)
 }
 
 #[cfg(test)]
