@@ -52,6 +52,38 @@ pub(crate) fn cast_trigger(cast: &ast::TriggerCast) -> Result<EventPattern, Fail
     })
 }
 
+/// CR 116.2a, 305.4: the event of a reviewed `plays` trigger. The played
+/// object is matched as the permanent it became, so its printed filter is
+/// an entering-object filter; a class ("a card") is not a land's.
+pub(crate) fn plays_trigger(plays: &ast::TriggerPlays) -> Result<EventPattern, Failure> {
+    let field = |field| trigger_field("plays", field);
+    let land = match plays.what.as_ref() {
+        ast::TriggerCastWhat::ObjectFilter(what) if what.cls.is_none() => {
+            lower_event_filter(&cast_object(what))?
+        }
+        _ => return Err(field("what")),
+    };
+    // CR 305.4: "your" zones are the ability controller's.
+    let zone = |zone: &Option<Box<ast::ZoneRef>>, name| {
+        zone.as_deref()
+            .map(|zone| cast_origin(zone).ok_or_else(|| field(name)))
+            .transpose()
+    };
+    let (from, not_from) = (
+        zone(&plays.from, "from")?,
+        zone(&plays.not_from, "notFrom")?,
+    );
+    if from.is_some() && not_from.is_some() {
+        return Err(field("notFrom"));
+    }
+    Ok(EventPattern::LandPlayed {
+        player: event_caster(&plays.who)?,
+        land,
+        from,
+        not_from,
+    })
+}
+
 /// CR 601.2a: the zone a spell is cast from, as printed. "Your" zones
 /// are the zones of the player the reader passes; an owner the vocabulary
 /// can't say, a library, or a position within a zone has none.
@@ -80,8 +112,8 @@ pub(crate) fn copy_trigger(copy: &ast::TriggerCopy) -> Result<EventPattern, Fail
     })
 }
 
-/// CR 601.2, 707.10: "you", "a player" or "an opponent" who casts or copies
-/// the spell.
+/// CR 601.2, 707.10, 305.1: "you", "a player" or "an opponent" who casts
+/// or copies the spell, or plays the land.
 fn event_caster(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
     if selector(who) == Some(true) {
         return Err(unsupported("trigger.who", "unsupported caster qualifier"));
