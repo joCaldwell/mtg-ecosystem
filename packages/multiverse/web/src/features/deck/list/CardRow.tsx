@@ -85,7 +85,7 @@ export function CardRow({ card, quantity = 1, mark, bold, filterMatch, purpose }
         {purpose && <span className={styles.purpose}>{purpose}</span>}
       </span>
       {!!mark?.memories && <span className={styles.marks}><Mark kind="memory" /></span>}
-      <span className={styles.cost} title="Inspect card · ? on a focused row" onClick={(e) => { e.stopPropagation(); inspect(card); }}>
+      <span className={styles.cost} title="Inspect card (? on a focused row)" onClick={(e) => { e.stopPropagation(); inspect(card); }}>
         <ManaCost cost={card.mana_cost} />
       </span>
       <span className={styles.price}><Price currency={card.currency} cents={card.cents} column /></span>

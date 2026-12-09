@@ -42,7 +42,7 @@ export function BannerPicker({ onPick, onClose }: { onPick: (banner: PickedBanne
             {current.printings!.map(p => <li key={p.id}>
               <button type="button" className={styles.option} aria-pressed={p.id === chosen} onClick={() => setChosen(p.id)}>
                 <img src={p.image_art_crop} alt="" loading="lazy" decoding="async" />
-                <span className={styles.caption}>Art by {p.artist}<span>{p.set_name} · {p.released_at.slice(0, 4)}</span></span>
+                <span className={styles.caption}>Art by {p.artist}<span>{p.set_name}, {p.released_at.slice(0, 4)}</span></span>
               </button>
             </li>)}
           </ul>}
