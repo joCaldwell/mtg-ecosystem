@@ -23,11 +23,12 @@
 .release {
   flex-shrink: 0;
   padding: var(--game-space-1) var(--game-space-3);
-  border: 1px solid var(--game-control-line);
+  border: 1px solid transparent;
   border-radius: var(--game-radius);
-  background: transparent;
+  background: rgb(255 255 255 / .04);
+  box-shadow: var(--game-edge);
   color: var(--game-text);
   font-size: var(--game-text-small);
   cursor: pointer;
 }
-.release:hover { border-color: var(--game-accent); }
+.release:hover { background: rgb(255 255 255 / .08); }

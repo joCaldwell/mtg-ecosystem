@@ -93,7 +93,7 @@ export function useTableMenu() {
  * ARIA menu), with toggles, switches and one-of-a-set rows besides
  * commands. Commands close it; toggles and choices keep it open so the
  * change shows, except Enter on a toggle (APG). The `settings` variant sets
- * rows under small-caps headings with each control at the row's end. */
+ * rows under sentence-case headings with each control at the row's end. */
 export function TableMenu({ label, items, open, anchor, enter, list: shared, onClose, align = 'end', placement = 'below',
   variant, narrow, className, note, restore, manual }: {
   label: string;

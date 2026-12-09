@@ -259,6 +259,6 @@ export function openingSummary(turn: LogTurn): string {
   const mulligans = yours.filter((line) => line.entry?.kind === "mulligan").length;
   const kept = [...yours].reverse().find((line) => line.entry?.kind === "keep")?.entry?.value;
   const m = mulligans ? plural(mulligans, "mulligan") : "";
-  if (kept != null) return m ? `Kept ${kept} · ${m}` : `Kept ${kept}`;
+  if (kept != null) return m ? `Kept ${kept}, ${m}` : `Kept ${kept}`;
   return m || (turn.lines.at(-1)?.text ?? "");
 }

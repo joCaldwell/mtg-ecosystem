@@ -140,7 +140,7 @@ export function LibraryLook({ looked, staged, card, playing, height, onStage, on
       data-dragging={dragging === id || undefined} data-over={over?.place === place && over.before === id || undefined}
       onKeyDown={(e) => placeKey(e, id)} onClick={() => { setChosen(id); setMenu(false); }}
       onDragOver={dragOver(place, id)} onDrop={drop(place, id)} {...dragProps(id)}>
-      <span className={styles.position} aria-hidden="true">{index + 1}{mark && <span className={styles.mark}>{` · ${mark}`}</span>}</span>
+      <span className={styles.position} aria-hidden="true">{index + 1}{mark && <span className={styles.mark}>{mark}</span>}</span>
       <span className={styles.card} onPointerEnter={(e) => play.hover(shown, e.currentTarget)} onPointerLeave={() => play.hover(null, null)}>
         <PlayFaceView face={shown.face} textOnly={play.settings.textCards || !shown.face.image} />
       </span>
