@@ -65,7 +65,7 @@ export function PlayEffectLines({ effects, className }: { effects: readonly Play
       <PlayEffectArt image={effect.source.image} />
       <span className={styles.body}>
         <span className={styles.text}>{effect.text}{effect.pending && <span className={styles.pending}>Pending</span>}</span>
-        <span className={styles.sub}>{effect.source.name} · {effect.duration}</span>
+        <span className={styles.sub}>{effect.source.name}, {effect.duration}</span>
       </span>
     </li>)}
   </ul>;

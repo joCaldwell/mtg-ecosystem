@@ -623,7 +623,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const choosing = setup.players.filter((p) => p.player !== view.viewer && !p.kept).map((p) => seatName(p.player));
     const kept = mine?.kept ? `You kept ${ordered.hand.cards.length}` : null;
     const wait = choosing.length ? `Waiting for ${listNames(choosing)}` : 'Starting the game';
-    return { title: 'Opening hands', note: [kept, wait].filter(Boolean).join(' · '), aside: mine && !mine.kept ? mine.mulligans_taken : 0, actions: [], busy: false };
+    return { title: 'Opening hands', note: [kept, wait].filter(Boolean).join(', '), aside: mine && !mine.kept ? mine.mulligans_taken : 0, actions: [], busy: false };
   }
 
   /** Declaring attackers or blockers: click a creature, then what it attacks
@@ -668,7 +668,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       ...(preview ? { title: `Auto-pay: ${preview}` } : {}),
       onSelect: () => { const next = startAutoPay(offeredAdvice, asked, view, revision); if (next) { setNote(null); setRun(next); } } }] : [];
     const stopped = note && note.stack === payStack ? note.text : null;
-    const line = `${costText(shape.cost)} · pool ${poolText(shape.pool)}`;
+    const line = `${costText(shape.cost)}; pool ${poolText(shape.pool)}`;
     if (!sources) return { title, note: line, about: instruction, alert: stopped, actions: auto,
       primary: auto.length ? 'auto' : null, busy: false,
       form: <LiveDecision draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} /> };
@@ -687,7 +687,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   function runRow(running: AutoPayRun): Row {
     const nameOf = (handle: string) => cardAt(handle)?.face.name ?? 'a source';
     const at = running.plan[running.done];
-    const note = at ? `${running.done + 1} of ${running.plan.length} · ${nameOf(at.source)}${at.color ? ` (${at.color})` : ''}` : 'Finishing';
+    const note = at ? `${running.done + 1} of ${running.plan.length}, ${nameOf(at.source)}${at.color ? ` (${at.color})` : ''}` : 'Finishing';
     return { title: 'Auto-paying', note, actions: [{ id: 'stop', label: 'Stop auto-pay', onSelect: () => stopRun(running, 'Auto-pay stopped.') }], busy: false };
   }
   function instruction(): string | null {
@@ -713,7 +713,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const holding = !!yieldPrimary && (waiting || !draft || !binding || (priorityAsked && (passing || !current)));
   const primary: LivePrimary = holding ? yieldPrimary! : waiting ? (actingSeat
       ? { kind: 'status', busy: true, seat: actingSeat.tone ?? 1, title: declaring ? undefined : `${actingSeat.name} has priority`,
-        text: <><b>{actingSeat.name}</b>{actingSeat.commander && ` · ${actingSeat.commander}`} is {declaring ? 'declaring attackers' : 'deciding'}</> }
+        text: <><b>{actingSeat.name}</b>{actingSeat.commander && ` (${actingSeat.commander})`} is {declaring ? 'declaring attackers' : 'deciding'}</> }
       : { kind: 'status', busy: true, text: waitingTitle(view) })
     : !draft || !binding ? { kind: 'status', busy: true, text: 'Checking your choice', title: 'Checking the saved choice and table identity before showing controls.' }
     : run ? { kind: 'status', busy: true, text: 'Auto-paying' }
@@ -817,7 +817,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onSubmit={(n) => { setPairs(dropPairs(splitting.ids.slice(-n), splitting.seat)); setSplitting(null); }} onClose={() => setSplitting(null)} />,
     overlayAnchor: splitting.seat, overlayPlacement: 'popover' as const, onOverlayDismiss: () => setSplitting(null),
   } : viewed ? {
-    overlay: <LivePileView label={viewed.seat ? `${chipNames.get(viewed.seat) ?? 'Seat'} · ${viewed.label}` : viewed.label}
+    overlay: <LivePileView label={viewed.seat ? `${chipNames.get(viewed.seat) ?? 'Seat'}, ${viewed.label}` : viewed.label}
       cards={pileCards.get(viewed.id) ?? NO_CARDS} onClose={() => setViewing(null)} />,
     overlayAnchor: viewed.id, overlayPlacement: 'pile' as const, onOverlayDismiss: () => setViewing(null),
   } : {};
@@ -1102,10 +1102,10 @@ interface PassEntry {
 }
 function passEntry(why: PassWhy, moment: ReturnType<typeof priorityMoment>, card: PlayCard | undefined, image: string | null | undefined, owner: string): PassEntry {
   const top = moment.top;
-  const named = top ? sourceName(card?.face.name) ?? 'Stack object' : `${owner} · ${stepName(moment.step)}`;
+  const named = top ? sourceName(card?.face.name) ?? 'Stack object' : `${owner}, ${stepName(moment.step)}`;
   const base = { turn: moment.turn, image: top ? image ?? null : null, times: 0 };
   if (why.kind === 'rule') return { ...base, id: `rule:${JSON.stringify(why.rule.key)}`, name: why.rule.name,
-    sub: `Always pass · ${WHOSE_WORDS[why.rule.whose]}`, rule: why.rule.key };
+    sub: `Always pass, ${WHOSE_WORDS[why.rule.whose]}`, rule: why.rule.key };
   const id = top ? `object:${top.id}` : `step:${moment.turn}:${moment.step}`;
   if (why.kind === 'yield') return { ...base, id, name: named, sub: yieldLabel(why.yield).replace(/^Passing until/, 'Until') };
   if (why.kind === 'own') return { ...base, id, name: named, sub: 'Yours' };

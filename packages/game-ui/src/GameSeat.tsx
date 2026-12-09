@@ -9,7 +9,7 @@ export function GameSeat({ seat, hasPriority, selected, onInspect }: {
 }) {
   return <article className={styles.seat} data-viewer={seat.isViewer || undefined} data-priority={hasPriority || undefined}>
     <div className={styles.seatTop}>
-      <h2>{seat.label}{seat.isViewer && <span> · You</span>}</h2>
+      <h2>{seat.label}{seat.isViewer && <span> (you)</span>}</h2>
       <span className={styles.life}>{seat.life ?? '—'}<small>life</small></span>
     </div>
     <div className={styles.seatDetails}>
@@ -20,7 +20,7 @@ export function GameSeat({ seat, hasPriority, selected, onInspect }: {
           {cardName(commander)}
         </button>)}
       </div>}
-      <p>Hand <b>{seat.handCount ?? '—'}</b><span aria-hidden="true"> · </span>Library <b>{seat.libraryCount ?? '—'}</b></p>
+      <p>Hand <b>{seat.handCount ?? '—'}</b>, Library <b>{seat.libraryCount ?? '—'}</b></p>
     </div>
   </article>;
 }

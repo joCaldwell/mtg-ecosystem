@@ -53,9 +53,7 @@
 .head { display: flex; align-items: center; justify-content: space-between; block-size: 1.125rem; }
 .caption {
   color: var(--game-muted);
-  font: 650 .625rem/1 var(--game-sans);
-  letter-spacing: .08em;
-  text-transform: uppercase;
+  font: 600 var(--game-text-small)/1 var(--game-sans);
 }
 .empty {
   padding: .1875rem .375rem;
