@@ -2044,8 +2044,6 @@ impl TriggeredAbility {
         modal_programs(&self.program, self.modal.as_ref())
     }
 }
-/// CR 113.10a: the quoted abilities one resolving grant step gives, in
-/// change order.
 /// CR 113.10a, 611.2a: an ability a resolving instruction grants: a quoted
 /// one of a continuous change, or the cast trigger a spell rule gives.
 #[derive(Clone, Copy, Debug)]
@@ -2069,6 +2067,8 @@ pub fn grant_step_abilities(verb: &kir::Verb) -> impl Iterator<Item = StepAbilit
     };
     step_grants(verb).map(StepAbility::Granted).chain(trigger)
 }
+/// CR 113.10a: the quoted abilities one resolving grant step gives, in
+/// change order.
 pub fn step_grants(verb: &kir::Verb) -> impl Iterator<Item = &kir::GrantedAbility> {
     let changes = match verb {
         kir::Verb::Continuous { changes, .. } => changes.as_slice(),
