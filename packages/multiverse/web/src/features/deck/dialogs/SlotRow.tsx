@@ -141,7 +141,7 @@ export function SlotRow({ slot, nameId, busy, onSave, onValidation, onRevert, on
         <td className={styles.count}>
           <Text>{slot.count}</Text>
           <Text tone="muted" size="sm" className={styles.status}>
-            primary · {slot.secondary_count} secondary
+            primary, {slot.secondary_count} secondary
           </Text>
           {slot.status === "under" || slot.status === "over" ? (
             <Text tone="warn" size="sm" className={styles.status}>

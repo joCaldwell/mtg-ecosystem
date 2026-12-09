@@ -4,7 +4,7 @@ import { useInbox } from "../../../app/Inbox.tsx";
 import { bracketLabel, powerRows } from "../../../domain/power.ts";
 import { ago } from "../../../domain/time.ts";
 import { CardRef, RichText } from "../../../mtg/index.ts";
-import { Button, Byline, EmptyState, Eyebrow, Row, Stack, Text } from "../../../ui/index.ts";
+import { Button, Byline, Eyebrow, Row, Stack, Text } from "../../../ui/index.ts";
 import { DocumentEditCard } from "../../decisions/index.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
 import { PowerEditor } from "./PowerEditor.tsx";
@@ -22,10 +22,14 @@ export function PowerPanel() {
   const t = power.target;
   // Nothing to compare yet: one line and the two ways to start.
   if (!a && !t && !state.document_edits.some(e => e.kind === "power_target")) return <>
-    <EmptyState icon="activity" title="This deck has no power assessment yet" action={<>
-      <Button variant="primary" disabled={readOnly} onClick={() => setEditing("assessment")}>Assess deck</Button>
-      <Button variant="ghost" disabled={readOnly} onClick={() => setEditing("target")}>Set target</Button>
-    </>} />
+    <Stack gap={4}>
+      <Eyebrow as="h2">Deck power</Eyebrow>
+      <Text as="p" tone="soft">Not assessed, and no target set.</Text>
+      <Row gap={3}>
+        <Button variant="primary" size="sm" disabled={readOnly} onClick={() => setEditing("assessment")}>Assess deck</Button>
+        <Button size="sm" disabled={readOnly} onClick={() => setEditing("target")}>Set target</Button>
+      </Row>
+    </Stack>
     {!!power.game_changers.cards.length && <Stack gap={2}><Eyebrow as="h3">Game Changers in this list</Eyebrow>{power.game_changers.cards.map(c => <CardRef key={c.oracle_id} name={c.name} />)}</Stack>}
     {editing && !readOnly && <PowerEditor kind={editing} power={power} revision={deck.revision} onClose={() => setEditing(null)} />}
   </>;
@@ -42,7 +46,7 @@ export function PowerPanel() {
         </Stack>
       </div>
       {a?.stale && <Text as="p" tone="warn" role="status">Cards changed after this assessment. Review it before comparing it with the target.</Text>}
-      {a && <Text size="sm" tone="muted">{a.confidence === "tentative" ? "Tentative" : "Supported by evidence"}, from {a.evidence === "list" ? "list analysis" : a.evidence === "goldfish" ? "goldfishing" : "actual games"}</Text>}
+      {a && <Text size="sm" tone="muted">{a.confidence === "tentative" ? "Tentative" : "Supported by evidence"}, from {evidenceLabel(a.evidence)}</Text>}
     </Stack>
     <table className={styles.compare}>
       <caption className={styles.caption}>Power profile comparison</caption>
@@ -65,7 +69,7 @@ export function PowerPanel() {
     {state.document_edits.filter(e => e.kind === "power_target").map(edit => <DocumentEditCard key={edit.id} edit={edit} onRuled={r => { apply(r); inbox.apply(r.inbox); }} />)}
     {power.history.length > 1 && <details className={styles.details}><summary>Previous assessments</summary><Stack gap={5}>
       {power.history.slice(1).map(old => <Stack key={old.id} gap={2}>
-        <Text size="sm" tone="muted"><Byline agent={!old.owner_touched}>{old.author_display ?? old.author}</Byline> · {bracketLabel(old.mapping)} · {old.confidence} · {old.evidence} · {ago(old.created_at)}</Text>
+        <Text size="sm" tone="muted"><Byline agent={!old.owner_touched}>{old.author_display ?? old.author}</Byline>, {bracketLabel(old.mapping)}, {old.confidence === "tentative" ? "tentative" : "supported"}, from {evidenceLabel(old.evidence)}, {ago(old.created_at)}</Text>
         <details><summary>View this assessment</summary><Stack gap={2}>{powerRows({ ...power, assessment: old }).map(row => <Text key={row.field} size="sm" tone="muted">{row.field}: {row.current}</Text>)}</Stack></details>
         <RichText text={old.notes} />
       </Stack>)}
@@ -75,4 +79,8 @@ export function PowerPanel() {
     </Stack>
     {editing && !readOnly && <PowerEditor kind={editing} power={power} revision={deck.revision} onClose={() => setEditing(null)} />}
   </>;
+}
+
+function evidenceLabel(evidence: string): string {
+  return evidence === "list" ? "list analysis" : evidence === "goldfish" ? "goldfishing" : "actual games";
 }

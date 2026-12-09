@@ -23,7 +23,7 @@ interface Receipt {
   logIds: number[];
   kept: number;
   skipped: number;
-  proposals: Array<{ id: number; who: string; agent: boolean; kept: ChangePhrase[]; skipped: ChangePhrase[] }>;
+  proposals: Array<{ id: number; title: string; kept: ChangePhrase[]; skipped: ChangePhrase[] }>;
   /** The agents among the proposers: they read the decisions and reasons. */
   agents: string[];
 }
@@ -82,8 +82,7 @@ export function ChangeReview({ heading = "h1" }: { heading?: "h1" | "h2" }) {
       proposals: proposals.flatMap((p) => {
         const mine = decided.filter((c) => c.proposalId === p.id);
         if (!mine.length) return [];
-        const who = proposer(p);
-        return [{ id: p.id, who: who.name, agent: who.agent,
+        return [{ id: p.id, title: proposalTitle(p),
           kept: phrasesOf(mine.filter((c) => verdicts.get(c.key) === "keep")),
           skipped: phrasesOf(mine.filter((c) => verdicts.get(c.key) === "skip")) }];
       }),
@@ -239,7 +238,7 @@ function ReceiptView({ receipt, busy, onUndo }: { receipt: Receipt; busy: boolea
       {receipt.proposals.map((p) => (
         <div key={p.id} className={styles.receipt}>
           <p>
-            <Byline agent={p.agent}><b>{p.who}</b></Byline>’s changes <span className={styles.quiet}>kept {p.kept.length}, skipped {p.skipped.length}</span>
+            <b><InlineText text={p.title} /></b> <span className={styles.quiet}>kept {p.kept.length}, skipped {p.skipped.length}</span>
             <br />
             <span className={styles.phrases}>
               {p.kept.map((ph, i) => <span key={i}>{i > 0 && ", "}<Phrase p={ph} /></span>)}
@@ -268,6 +267,13 @@ function phraseWords(p: ChangePhrase): string {
   if (p.add && p.cut) return `${p.add} for ${p.cut}`;
   if (p.add) return `adding ${p.add}`;
   return `${p.maybe ? "moving" : "cutting"} ${p.cut}${p.maybe ? " to Maybe" : ""}`;
+}
+
+/** A proposal's name in the receipt: its summary's first sentence. */
+function proposalTitle(p: Proposal): string {
+  const first = p.summary.trim().split(/(?<=[.!?])\s/)[0] ?? "";
+  if (!first) return `Changes from ${proposer(p).name}`;
+  return first.length > 90 ? `${first.slice(0, 89).trimEnd()}…` : first;
 }
 
 function applied(r: Receipt, deck: string): string {

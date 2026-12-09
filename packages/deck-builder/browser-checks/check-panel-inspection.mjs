@@ -125,7 +125,7 @@ try {
     if (await page.getByRole("dialog").count() === 0) await page.getByRole("button", { name: "Deck details", exact: true }).click();
     const sheet = page.getByRole("dialog", { name: "Deck details", exact: true }); await sheet.waitFor();
     const back = panel.getByRole("button", { name: "Back to Brief", exact: true }); await back.focus(); await back.press("Escape"); await settle(page, watch);
-    await page.getByRole("dialog", { name: "Deck details · Brief", exact: true }).waitFor(); assert.equal(await draft.inputValue(), "Unsaved shared popup draft");
+    await page.getByRole("dialog", { name: "Brief", exact: true }).waitFor(); assert.equal(await draft.inputValue(), "Unsaved shared popup draft");
     await scrollUntilVisible(page, trigger, { width, height: 1024 }); await trigger.click(); await settle(page, watch);
   }
   await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click(); await settle(page, watch); assert.equal(await page.getByRole("dialog").count(), 0);
