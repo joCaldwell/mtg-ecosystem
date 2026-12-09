@@ -1,7 +1,7 @@
 // Quantities and relations defined by what a keyword did to this object's
 // own spell or entry: kicker payments (CR 702.33, 400.7d) and devoured
 // permanents (CR 702.82b). Only an already identified object can be asked.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, CounterSpec, ObjectRef, ObjectRelation } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

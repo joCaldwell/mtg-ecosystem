@@ -1,9 +1,9 @@
 // A station symbol and every ability in its striation comprise one static
 // ability gated on the source's charge counters, not several unconditional
-// printed abilities (CR 721.2). The Oracle text prints each symbol as
+// printed abilities (CR 722.2). The Oracle text prints each symbol as
 // "N+ | <first ability>"; later lines up to the next symbol belong to the
 // same striation, and nothing printed above the symbols does (721.4).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Ability, ParsedLine, StaticEffect } from '../ast.ts';
 import { finalizeCharacteristicDefinitions } from './characteristic-origin.ts';
 
@@ -21,7 +21,7 @@ function isPermanentAbility(ability: Ability): boolean {
 }
 
 /** Oracle text carries no frame boxes. The striation holding the printed
- * power/toughness box (CR 721.2b) is the one the station reminder names:
+ * power/toughness box (CR 722.2b) is the one the station reminder names:
  * "It's an artifact creature at N+." Without the reminder that fact is not
  * in the text at all, so it must be present for the card to be certified.
  * Returns the named threshold, null for a reminder that names none, and
@@ -54,7 +54,7 @@ export function parseStationCard(lines: readonly string[], parseBlocks: BlockPar
   const fail = (error: string): ParsedLine[] => [...results, { text: lines.slice(first).join('\n'), ok: false, error }];
   const headers = lines.flatMap((line, index) => index >= first && STATION_ROW.test(line) ? [index] : []);
   const thresholds = headers.map(index => Number(STATION_ROW.exec(lines[index])![1]));
-  // CR 721.1: one or two station symbols, each with a higher number.
+  // CR 722.1: one or two station symbols, each with a higher number.
   if (headers.length > 2 || thresholds.some((value, index) => !Number.isSafeInteger(value) || value < 1 ||
       (index > 0 && value <= thresholds[index - 1])))
     return fail('unsupported or unordered station symbols');

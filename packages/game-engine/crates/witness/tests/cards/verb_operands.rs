@@ -1,6 +1,6 @@
 //! current-cut witnesses. CR 107.1b, 111.2, 120.2, 121.2, 608.2b/h,
 //! 611.2c, 613.1f, 613.7b, 701.26, 800.4a.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 

@@ -557,7 +557,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       },
     } : {}),
   };
-  /** Day and night belong to the game, not a player (CR 731.1). */
+  /** Day and night belong to the game, not a player (CR 732.1). */
   function setDayNight(value: DayNight) {
     if (playing) later((lf) => (lf.day_night ?? "neither") === value ? null : { type: "day-night", value });
   }

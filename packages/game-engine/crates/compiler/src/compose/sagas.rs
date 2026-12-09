@@ -1,5 +1,5 @@
-//! CR 714.2b-c: every printed Roman numeral denotes its own triggered ability.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! CR 715.2b-c: every printed Roman numeral denotes its own triggered ability.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 pub(super) fn chapters(

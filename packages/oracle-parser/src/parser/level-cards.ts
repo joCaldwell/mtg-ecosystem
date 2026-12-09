@@ -1,6 +1,6 @@
 // A LEVEL symbol, its P/T box, and every ability in that striation comprise
 // one static ability, not several unconditional printed abilities (CR 711).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 // Noncreature levelers omit P/T, as confirmed by the official MB2 notes:
 // https://magic.wizards.com/en/news/feature/mystery-booster-2-release-notes
 import type { Ability, ParsedLine, StaticEffect } from '../ast.ts';
@@ -95,7 +95,7 @@ function permanentPrefix(results: ParsedLine[]): ParsedLine[] {
 /** The bar's costs and children are printed abilities at every Class level;
  * the current designation controls activation and application (716.2/3).
  * Tokenization uses the original global line index, including cost targets.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export function parseClassCard(lines: readonly string[], parseBlocks: BlockParser,
   tokenize: (text: string, lineIndex: number) => Token[]): ParsedLine[] | null {
   const headers: { index: number; tokens: Token[]; colon: number }[] = [];

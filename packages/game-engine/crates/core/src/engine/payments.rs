@@ -177,7 +177,7 @@ impl RulesTxn {
     // CR 601.2h, 702.51: this ability taps a creature as spell payment.
     // Improvise (CR 702.126) taps artifacts and pays generic mana only.
     // The permanent's own tap abilities and summoning sickness are irrelevant.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     fn tap_payment_candidates(
         &self,
@@ -205,7 +205,7 @@ impl RulesTxn {
 
     // CR 601.2g-h and 702.66a-b: choose cards after the mana ability window
     // and keep the locked total intact. Exile only when payment commits.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(super) fn delve_decision(&self, cast: &Casting) -> Result<Option<Decision<Rules>>, String> {
         delve_decision(self, cast)
@@ -226,7 +226,7 @@ impl RulesTxn {
     // CR 601.2h / 118.3: the payer chooses which available mana pays generic
     // costs. A complete selection must satisfy every colored symbol and pay
     // exactly the total cost. Never silently spend a different color.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[cfg(any(test, feature = "testkit"))]
     #[inline]
     pub(crate) fn selected_payment_pool(
@@ -290,7 +290,7 @@ impl RulesTxn {
 
     // CR 601.2i: announce the cast once all payments settle. The caller
     // resumes either priority or the resolving frame that permitted the cast.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(super) fn finish_paid_cast(
         &mut self,

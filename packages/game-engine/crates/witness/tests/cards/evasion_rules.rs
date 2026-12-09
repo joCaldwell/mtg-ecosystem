@@ -1,6 +1,6 @@
 //! Static block and attack restrictions from exact current-cut source.
 //! Pinned CR 508.1b-d, 509.1b, 613.11, 702.111b:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::evasion::{accepts, attack, checked, game, lowered, offered, refuses, until};
 use mtg_core::testkit::*;
 use std::collections::BTreeMap;

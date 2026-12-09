@@ -9,7 +9,7 @@
 //! generates: a basic land type set on a land source removes them (CR 305.7),
 //! except for the effect doing so (an effect never depends on itself).
 //!
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::ability_layers::{StaticKey, first_layer};
 use super::super::condition::CondCtx;
 use super::super::*;

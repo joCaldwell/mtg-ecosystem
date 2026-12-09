@@ -39,7 +39,7 @@
 //! battlefield" are one event, matched on the prior battlefield.
 //! CR 508.3a: an attacking creature is matched as it is declared.
 //! CR 201.5: "this" and the card's name are the source; "other" excludes it.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 /// CR 603.2: the trigger forms the typed rows read, and the fields each
@@ -363,7 +363,7 @@ pub(super) fn pattern(
         let (event, gate) = gated(card, event)?;
         return Ok((event, Some(gate)));
     }
-    // CR 714.2b: a Saga's final chapter is not an event these rows read.
+    // CR 715.2b: a Saga's final chapter is not an event these rows read.
     if let T::FinalChapterAbility(_) = trigger {
         return Err(unsupported(
             "compose.block",
@@ -1312,7 +1312,7 @@ fn gate_reject(detail: &str) -> Failure {
 ///   event (CR 603.10a);
 /// - `cast`: a cast event (CR 601.2i);
 /// - `designation`, `source_state` and `predicate`: a player designation
-///   such as the monarch (CR 725), the source's own status, counters or
+///   such as the monarch (CR 726), the source's own status, counters or
 ///   zone, or any other condition the reader can't read at this event.
 fn gated(
     card: &Card<'_>,

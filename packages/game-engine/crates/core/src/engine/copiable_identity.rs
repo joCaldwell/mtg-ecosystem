@@ -1,15 +1,15 @@
-//! CR 400.7 and 707.2 (2026-09-25): every incarnation's copiable values are
+//! CR 400.7 and 707.2 (2026-11-06): every incarnation's copiable values are
 //! its immutable physical (or generated token) definition and, for two-part
-//! cards, the face chosen for that incarnation (CR 712.8a,f, 715.3b) or the
-//! face a transforming permanent currently has up (CR 712.8d-e, 712.18).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! cards, the face chosen for that incarnation (CR 712.6a,e, 716.3b) or the
+//! face a transforming permanent currently has up (CR 712.6c-d, 712.15).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 /// What a copiable-values read is about (CR 707.2). Every view answers the
 /// face-down, transform and two-face questions in `copiable_values`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum CopiableView<'a> {
-    /// A present incarnation: the face it has up now (CR 712.18), or its
+    /// A present incarnation: the face it has up now (CR 712.15), or its
     /// face-down characteristics (CR 708.2).
     Live(ObjectId),
     /// Captured facts (CR 608.2h): the incarnation, how many times it had
@@ -21,7 +21,7 @@ pub(crate) enum CopiableView<'a> {
         copy: Option<&'a CopiedValues>,
     },
     /// A stack item: a spell's object, or the face an ability came from
-    /// (CR 113.7a, 712.18).
+    /// (CR 113.7a, 712.15).
     Stack(&'a StackInstance),
     /// The spell a copy is made from (CR 707.10, 707.10g): its incarnation,
     /// and whether it was cast face down.
@@ -114,7 +114,7 @@ impl CopiedValues {
 }
 
 impl ValuesKey {
-    /// The face these values are printed on (CR 712.18).
+    /// The face these values are printed on (CR 712.15).
     #[inline]
     pub(crate) fn face(self) -> CardFace {
         self.face
@@ -293,7 +293,7 @@ impl RulesTxn {
         kind_activated(self, kind, source)
     }
 
-    /// CR 113.7a, 712.18: an activated or triggered ability on the stack is
+    /// CR 113.7a, 712.15: an activated or triggered ability on the stack is
     /// the ability of the face it was activated or triggered from, even after
     /// its source transforms; a spell has the characteristics of its object.
     #[inline]
@@ -375,7 +375,7 @@ impl RulesTxn {
 
     /// The physical card (or generated token) that represents an object,
     /// whatever its copiable values: whether it can transform
-    /// (CR 701.27c, 712.8), the hidden card of a face-down object (CR 708.8),
+    /// (CR 701.27d, 712.6), the hidden card of a face-down object (CR 708.8),
     /// layout gates, and invariants that a saved id names a card face.
     #[inline]
     pub(crate) fn physical_definition(&self, card: CardId) -> Result<&Definition, String> {
@@ -600,14 +600,14 @@ fn copiable_definition(
 ///   stack, where it has the cast half's. Fuse and Aftermath are rejected
 ///   when the card compiles, so no fused spell has both. Rooms (CR 709.5)
 ///   compile nowhere yet; supporting them must read their lock state here.
-/// - CR 712.8a, 715.4: any other two-part card outside the battlefield and
+/// - CR 712.6a, 716.4: any other two-part card outside the battlefield and
 ///   stack has only its front face's (or normal) name, including an
 ///   adventurer exiled on an adventure.
-/// - CR 712.8d-e, 715.3b-c: on the stack or battlefield, the face that is
+/// - CR 712.6c-d, 716.3b-c: on the stack or battlefield, the face that is
 ///   up; an Adventure spell, and a copy of one, has the Adventure's name.
 /// - Meld and flip layouts are rejected at ingest.
 ///
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn object_names<'txn>(txn: &'txn RulesTxn, object: &Object) -> Result<Vec<&'txn str>, String> {
     if object.face_down || object.hideaway.is_some() {
         return Ok(vec![]);
@@ -636,7 +636,7 @@ fn copiable_characteristics<'txn>(
     object: &Object,
 ) -> Result<std::borrow::Cow<'txn, Characteristics>, String> {
     let definition = txn.copiable_definition(object.id)?;
-    // CR 202.3b, 712.8e: a copy of a transforming card's back face has mana
+    // CR 202.3b, 712.6d: a copy of a transforming card's back face has mana
     // value 0; only that back face carries its front face's mana value.
     if !object.face_down
         && matches!(txn.effective_copy(object), Some(CopiedValues::Card { .. }))

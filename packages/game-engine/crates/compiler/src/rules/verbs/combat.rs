@@ -1,5 +1,5 @@
 //! CR 611.2a,c, 508.1c, 509.1b: temporary combat restrictions.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{CombatProhibitionScope, CombatRequirement};
 

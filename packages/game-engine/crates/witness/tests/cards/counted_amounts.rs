@@ -7,7 +7,7 @@
 //! sacrifice costs by color (CR 105.2, 701.21a) and entry counters counted
 //! as the permanent enters (CR 614.1c, 614.12). Each board is checked for
 //! state validity, a snapshot round trip and journal replay.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{CounterKind, SetExpr, StaticEffect, Verb, ZoneExpr};
 use mtg_core::testkit::*;
 

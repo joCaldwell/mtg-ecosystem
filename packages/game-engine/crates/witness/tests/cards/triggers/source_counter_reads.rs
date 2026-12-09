@@ -1,7 +1,7 @@
 //! CR 122.1, 603.3a, 603.4, 608.2c, 608.2h, 614.1: a resolving "if" reads
 //! its own triggered source's counters at that point of the resolution:
 //! live on the battlefield, as it last existed once it left or phased out.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::CounterKind;
 

@@ -2,7 +2,7 @@
 //! announcement (CR 113.6, 602.2b, 601.2h) and draw for the ability's
 //! controller on resolution, with a discard in the draw/discard programs
 //! (CR 113.8, 121.2, 701.9, 608.2c).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 /// Paid source-tap draw-one, or one or two draws followed by one discard.

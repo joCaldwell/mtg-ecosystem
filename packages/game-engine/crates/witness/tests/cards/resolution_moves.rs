@@ -8,7 +8,7 @@
 //! Every decision is checked for state validity and an exact snapshot round
 //! trip; every finished resolution replays from its journal.
 //! Pinned CR 110.2, 115.10, 400.7, 402.3, 404.2, 608.2c-d, 614.1c, 903.9b:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 

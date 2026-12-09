@@ -1,5 +1,5 @@
 //! Prospective permanent and player counter placements. CR 101.4, 122.6, 601.2d, 608.2b, 704.4.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //! Freeze instruction allocations, then place all surviving amounts in one
 //! batch. Resolving effects and bound payments share placement settlement.
 use super::*;

@@ -3,8 +3,8 @@
 //! body. What each player saw is remembered as knowledge of where those
 //! cards are, in the seat that saw them.
 //!
-//! Pinned Comprehensive Rules 2026-09-25:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! Pinned Comprehensive Rules 2026-11-06:
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::InspectSource;
 

@@ -9,7 +9,7 @@ impl RulesTxn {
     // CR 603.2c/603.10/701.26a: observe the source after a committed tap.
     // Entry tapped, an attempted tap of a tapped object, and mana reversal
     // have no tap occurrence. The player who caused the tap is irrelevant.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(super) fn source_tap_witness(
         &self,
@@ -40,7 +40,7 @@ impl RulesTxn {
     // pre-event lookback for dies and post-event observers for enters. An
     // atomic simultaneous group shares one observer view, including sources
     // that die together. LeaveGame/exile/replaced command moves are not dies.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(crate) fn collect_triggers(
         &mut self,
@@ -54,7 +54,7 @@ impl RulesTxn {
 
     // CR 601.2i/603.2g/603.3: only the complete successful casting path calls
     // this, after every cost and the real SpellCast event, before priority/SBAs.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     /// CR 115.9b, 601.2c: the cast spell's announced targets that are
     /// permanents still on the battlefield, in announcement order.
     #[inline]
@@ -244,7 +244,7 @@ fn collect_triggers(
             // own exact attacker/defender. Taps, combat flags and entry
             // attacking never fabricate occurrences. Capture pre-event
             // attacker facts, not mutable later combat membership.
-            // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+            // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
             ProposedEvent::DeclareAttackers { .. } => {
                 let active = before
                     .state

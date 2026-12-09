@@ -271,18 +271,18 @@ impl<O> VisiblePlayer<O> {
     }
 }
 /// The printed parts of a double-faced, adventurer or split card. Available
-/// only when the viewer can identify the card (CR 712.6-7).
+/// only when the viewer can identify the card (CR 712.4-5).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VisibleFaces {
     pub layout: FaceLayout,
     pub front_name: String,
-    /// The back face, inset Adventure or right split half (CR 709.3, 715.2).
+    /// The back face, inset Adventure or right split half (CR 709.3, 716.2).
     pub back_name: String,
     /// The selected face. A split card off the stack has both printed
-    /// names and no single active half (CR 709.3b–4, 712.8, 715.3b).
+    /// names and no single active half (CR 709.3b–4, 712.6, 716.3b).
     pub active_face: Option<CardFace>,
-    /// CR 715.3d: exiled as a resolving Adventure; its controller may play it.
+    /// CR 716.3d: exiled as a resolving Adventure; its controller may play it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub on_adventure: bool,
 }

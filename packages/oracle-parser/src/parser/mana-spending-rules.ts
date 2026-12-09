@@ -1,7 +1,7 @@
 // Static rules about how mana may be spent. CR 609.4b: spending mana "as
 // though it were mana of any color/type" affects only how a cost may be
 // paid; it changes neither the cost nor the mana actually spent.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Color, ManaSpendingUse, ObjectRef, PlayerRef, StaticEffect } from "../ast.ts";
 import { CARD_TYPES, COLORS } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";

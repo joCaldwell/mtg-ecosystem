@@ -7,7 +7,7 @@
 //! Mountains (3-9), with a Forest (10) in hand; seat 1 controls Levitation
 //! (11) and Pegasus Refuge (12). Seat 0 also controls Thespian's Stage
 //! (13) and four Islands (14-17), with Relm's Sketching (18) in hand.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::Definition;
 use mtg_core::testkit::*;
 

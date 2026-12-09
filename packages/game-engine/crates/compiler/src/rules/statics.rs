@@ -1,5 +1,5 @@
 //! Static source lowering (CR 604, 611.3, 613, 118.7 and 601.2f).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{
     ActivationBan, ActivationProhibition, Allowance, Change, CombatRequirement, Cond,
@@ -974,7 +974,7 @@ pub(super) fn activate_prohibition(
 /// statics just after the event (CR 603.10). A printed static with no
 /// cause reaches look-back triggers and targets chosen before costs
 /// (CR 603.10a, 601.2c, 601.2h), and is refused.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn additional_triggers(
     effect: &ast::StaticEffectAdditionalTriggers,
     site: &StaticSite<'_>,
@@ -3889,7 +3889,7 @@ fn damage_replacement(r: &ast::ReplacementInstruction) -> Result<StaticAbility, 
 /// instead." Every field of the archived event is accounted for; any other
 /// event shape, recipient, counter kind or change
 /// rejects by name.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn quantity_replacement(r: &ast::ReplacementInstruction) -> Result<StaticAbility, Failure> {
     use ast::ReplacementEventCreateTokenCause as Cause;
     let (verb, quantity, cause) = match &*r.event {
@@ -4009,7 +4009,7 @@ fn quantity_replacement(r: &ast::ReplacementInstruction) -> Result<StaticAbility
 
 /// CR 106.12a–b: the activator pays the permanent's own {T} cost. This
 /// replacement watches each such activation by the static's controller.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn mana_replacement(
     r: &ast::ReplacementInstruction,
     event: &ast::ReplacementEventTapForMana,

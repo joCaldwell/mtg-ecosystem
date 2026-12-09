@@ -1,7 +1,7 @@
 // Negated relative clauses on a described object: "that isn't a Demon",
 // "that aren't legendary", "that aren't of the chosen type". Only negations
 // that the conjunctive filter can state exactly are accepted (CR 205).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectFilter } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

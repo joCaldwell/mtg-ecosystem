@@ -1,6 +1,6 @@
 //! Token recipe and copiable-value creation, token identity, and cessation.
 //! CR 111.1–4, 111.7–8, 122.6, 603.6a, 614.1 and 707.2.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::{CreatureToken, PredefinedToken, kir::TokenSpec};
 
@@ -279,7 +279,7 @@ fn token_copy_view(
 /// CR 111.1, 113.7a: whether a program of the values that created a token
 /// (its origin's key) satisfies `holds`. A copied ability runs the copied
 /// card's program, so the creator's own card, face, zone and face-down
-/// status never change the answer (CR 707.2, 708.2a, 712.18).
+/// status never change the answer (CR 707.2, 708.2a, 712.15).
 fn creator_program_holds(
     txn: &RulesTxn,
     origin: Option<&TokenOrigin>,

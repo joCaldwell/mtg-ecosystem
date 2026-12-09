@@ -1,5 +1,5 @@
 //! CR 611.2a,c, 613.1b,e-f, 613.4b: resolved battlefield effects.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{Change, ChangeOp, CopyException, SubtypeFamily, Until};
 

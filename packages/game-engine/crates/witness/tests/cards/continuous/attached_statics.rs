@@ -3,7 +3,7 @@
 //! now, and an effect's "it" the block account resolves to the source applies
 //! to the source. CR 301.5a/c, 303.4b, 604.1, 608.2c, 609.4, 611.3a,
 //! 700.7, 702.3b, 704.5m-n.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 macro_rules! fixture {

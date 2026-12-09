@@ -1,5 +1,5 @@
 //! Paid cast observers with subtype alternatives. CR 205.3, 601.2i and 603.3a.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 /// A printed subtype's spelling; CR 205.3i lists "Urza's" and

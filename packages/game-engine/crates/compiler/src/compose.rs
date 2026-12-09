@@ -11,8 +11,8 @@
 //! reference is not consumed. Nothing here reads a card
 //! name, an Oracle identity or a profile.
 //!
-//! CR 113.1-113.3, 602.1, 603.1, 608.2 (pinned 2026-09-25).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! CR 113.1-113.3, 602.1, 603.1, 608.2 (pinned 2026-11-06).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use vars::VarIds;
 
@@ -1103,7 +1103,7 @@ fn compose_card(
             .collect();
         keywords::printed(&card.source, &keywords)?;
         match card.layout {
-            // CR 202.3b, 712.8e: the back face's mana value uses the front
+            // CR 202.3b, 712.6d: the back face's mana value uses the front
             // face's mana cost.
             FaceLayout::Transforming => {
                 back.characteristics.front_face_mana_value =

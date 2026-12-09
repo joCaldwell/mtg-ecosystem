@@ -1,6 +1,6 @@
 //! Face-down spells and permanents: morph and megamorph (CR 702.37, 708,
 //! 116.2b). Witnesses are exact Archive current-cut records.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -538,7 +538,7 @@ fn a_reversed_face_down_cast_returns_the_card_unrevealed() {
     let before = view(&game, 1);
     let card = Driver::object(&game, 0);
     Driver::action(&mut game, Action::CastFaceDown { card });
-    // Two Forests cannot pay {3}: the attempt is reversed (CR 733.1).
+    // Two Forests cannot pay {3}: the attempt is reversed (CR 734.1).
     Driver::pay(&mut game, &[1, 2]);
     assert!(game.state.rules.stack.is_empty());
     let object = game.current(Driver::object(&game, 0)).unwrap();

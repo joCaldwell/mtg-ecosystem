@@ -1,5 +1,5 @@
 //! CR 400.7, 514.2, 614.4–6, 616.1, 700.4 and 903.9a.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 use mtg_witness::equipped::{cast, pay_to_priority};
 

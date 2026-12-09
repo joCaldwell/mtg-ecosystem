@@ -3,7 +3,7 @@
 //! so a permanent stays tapped only when untapping it would break a limit:
 //! the player picks one at a time until no further pick fits. Every limit
 //! is "at most N", so any pick that fits still extends to a full set.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 /// One limit: the candidates it counts and how many of them may untap.

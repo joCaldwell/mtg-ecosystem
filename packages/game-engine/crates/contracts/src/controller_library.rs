@@ -1,5 +1,5 @@
 //! Controller-only ordinary library choices. CR 109.5,608.2c,701.22/701.25.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 // Match the archive producer's spelled-number vocabulary and canonical decimal text.
 pub fn matches_fixed_amount(text: &str, amount: i64) -> bool {

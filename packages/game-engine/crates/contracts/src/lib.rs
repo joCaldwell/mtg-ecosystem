@@ -70,8 +70,8 @@ fn current_ir_version_schema(_: &mut SchemaGenerator) -> Schema {
     json_schema!({"type":"integer", "const":CURRENT_IR_VERSION})
 }
 
-pub const RULES_EDITION: &str = "2026-09-25";
-pub const RULES_SHA256: &str = "8d860e451f20f38865b725b42d82feb714c725373dd8f3b32b8652b3eeb070ca";
+pub const RULES_EDITION: &str = "2026-11-06";
+pub const RULES_SHA256: &str = "524f5195a1e5f54bb13c735edf399ac717a4458e2713f398d1a3e6877186b829";
 pub const SCENARIO_PROFILE: &str = "land-return-departure-scenario-v2";
 
 mod quantity;
@@ -224,7 +224,7 @@ pub struct Characteristics {
     pub toughness: Option<Quantity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loyalty: Option<Quantity>,
-    /// CR 202.3b, 712.8e: the back face of a nonmodal double-faced card has
+    /// CR 202.3b, 712.6d: the back face of a nonmodal double-faced card has
     /// no mana cost, but its mana value is calculated from its front face's
     /// mana cost. Present only on such a back face.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -328,7 +328,7 @@ impl Characteristics {
 
 /// Rule-bearing subtype boundaries from CR 205.3g–k, 301.5–7, 303.4/7,
 /// 709.5, 714–720. Other subtype labels do not themselves supply abilities.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 const UNSUPPORTED_RULES_SUBTYPES: &[&str] = &[
     "Saga",
     "Class",
@@ -441,7 +441,7 @@ pub enum Capability {
     ModalDoubleFacedV1,
     /// CR 712.2, 701.27: a nonmodal double-faced card that transforms.
     TransformingDoubleFacedV1,
-    /// CR 715: an adventurer card and its Adventure spell.
+    /// CR 716: an adventurer card and its Adventure spell.
     AdventurerV1,
     /// CR 709.3–4: one split half on the stack, combined elsewhere.
     SplitV1,
@@ -1340,7 +1340,7 @@ impl SpellProgram {
 /// printed order with only its own target occurrences. Distinct selections
 /// use a bitmask. Repeating selections use one-based ordinals of sorted
 /// mode lists. Spells, activated and triggered abilities share the declaration.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModalSpell {
@@ -1735,9 +1735,9 @@ impl ManaAbility {
 pub enum ManaActivationRestriction {
     OnceEachTurn,
 }
-/// CR 602.5b-d (2026-09-25): restrictions on an individual printed stack
+/// CR 602.5b-d (2026-11-06): restrictions on an individual printed stack
 /// activation. Sorcery timing uses the program's existing timing field.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ActivationRestriction {
@@ -1821,12 +1821,12 @@ pub enum ActivationKeyword {
     Equip,
     Cycling,
 }
-/// CR 601.2f, 602.2b (2026-09-25): one printed change to an ability's own
+/// CR 601.2f, 602.2b (2026-11-06): one printed change to an ability's own
 /// activation cost. `multiplier` ("for each ...") and `condition` ("if ...")
 /// are read from the source as a static ability reads them, once, as the
 /// total cost is determined; increases apply before reductions, and generic
 /// mana is never reduced below zero (CR 118.7d).
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ActivationCostChange {
@@ -1996,7 +1996,7 @@ impl TapStatus {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TriggeredAbility {
-    /// CR 714.2d, 714.4: the printed chapter of this ability.
+    /// CR 715.2d, 715.4: the printed chapter of this ability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chapter: Option<u32>,
     pub functioning_zone: FunctioningZone,
@@ -2128,7 +2128,7 @@ pub enum KeywordAbility {
     Lifelink,
     Deathtouch,
     // CR 702.80, 702.90: these keywords determine the results of damage.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     Wither,
     Infect,
     Indestructible,
@@ -2150,7 +2150,7 @@ pub enum KeywordAbility {
     ProtectionFromGreen,
     ProtectionFromEachColor,
     // CR 702.16j: intrinsic battlefield protection from every source.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     ProtectionFromEverything,
     // CR 702.13, 702.28, 702.31, 702.36, 702.118: evasion abilities that
     // restrict which creatures can block (and, for shadow, be blocked by).
@@ -2248,7 +2248,7 @@ impl<'de> Deserialize<'de> for KeywordAbility {
         }
     }
 }
-/// CR 712.8a,d-f and 715.4: a two-part card has its front (or normal)
+/// CR 712.6a,c-e and 716.4: a two-part card has its front (or normal)
 /// characteristics until its back face (or Adventure) is chosen for the
 /// stack or battlefield, or the permanent transforms.
 #[derive(
@@ -2273,8 +2273,8 @@ impl CardFace {
     }
 }
 
-/// How the two printed parts of one physical card relate (CR 712, 715).
-/// <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
+/// How the two printed parts of one physical card relate (CR 712, 716).
+/// <https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt>
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -2283,12 +2283,12 @@ pub enum FaceLayout {
     /// One printed face.
     #[default]
     Single,
-    /// CR 712.3, 712.11b, 712.12: either face may be cast or played.
+    /// CR 712.3, 712.8b, 712.9: either face may be cast or played.
     ModalDoubleFaced,
-    /// CR 712.2, 712.11, 712.14: cast and enters front face up; the
+    /// CR 712.2, 712.8, 712.11: cast and enters front face up; the
     /// permanent turns over only when it transforms (CR 701.27).
     Transforming,
-    /// CR 715.3: cast normally or as its Adventure (the back part).
+    /// CR 716.3: cast normally or as its Adventure (the back part).
     Adventurer,
     /// CR 709.3–4: two spell halves on one card.
     Split,
@@ -2333,7 +2333,7 @@ impl FaceDownCast {
 
 /// CR 103.6: an action a card lets its owner take with it from their
 /// opening hand after the mulligans, before the first turn.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OpeningHandAction {
@@ -2426,7 +2426,7 @@ impl Definition {
     /// CR 107.3m: an ability that triggers when this permanent enters reads
     /// the X of the spell that became it as it resolved. Any other entry,
     /// and every other triggered ability, has no announced X.
-    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     pub fn entry_trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
         self.announces_x()
             && ability.functioning_zone == FunctioningZone::Battlefield
@@ -2455,7 +2455,7 @@ impl Definition {
     }
 
     /// The parts a player may choose to cast or play from a zone other than
-    /// the battlefield (CR 702.146a, 709.3a, 712.11b, 712.12, 715.3).
+    /// the battlefield (CR 702.146a, 709.3a, 712.8b, 712.9, 716.3).
     /// The permission check establishes the origin for the chosen face.
     pub fn faces(&self) -> impl Iterator<Item = CardFace> {
         let back = matches!(
@@ -2500,7 +2500,7 @@ impl Definition {
         std::borrow::Cow::Owned(both)
     }
 
-    /// CR 712.9: only a nonmodal double-faced card's permanent transforms.
+    /// CR 712.7: only a nonmodal double-faced card's permanent transforms.
     pub fn transforms(&self) -> bool {
         self.layout == FaceLayout::Transforming && self.back_face.is_some()
     }

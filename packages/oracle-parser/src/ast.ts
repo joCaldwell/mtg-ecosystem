@@ -41,7 +41,7 @@ export type Ability =
   /** CR 702.186b: "∞ — [Ability]" means "As long as this permanent is
    * harnessed, it has [Ability]" (harnessed: CR 701.64b). */
   | { kind: "infinity"; ability: Ability }
-  /** CR 702.159a, 717.5: an Attraction's visit ability. It triggers whenever
+  /** CR 702.159a, 718.5: an Attraction's visit ability. It triggers whenever
    * its controller rolls to visit their Attractions (701.52, a turn-based
    * action of their precombat main phase) and the result equals a number lit
    * up on this Attraction; `effects` is its resolution text. Lit-up numbers
@@ -69,7 +69,7 @@ export type Ability =
    * to it, printed as one paragraph with the static ability first. "This
    * way" in each trigger refers only to this static ability's action. */
   | { kind: "linked-triggers"; static: StaticAbility; triggers: TriggeredAbility[] }
-  /** CR 716.2: one printed level bar represents both an activation and a
+  /** CR 717.2: one printed level bar represents both an activation and a
    * static grant. The activation pays these costs, requires current Class
    * designation level-1 and sorcery timing, and sets the designation to
    * level on resolution. The source has the nested abilities on battlefield
@@ -78,7 +78,7 @@ export type Ability =
    * and a designation persists even if the permanent ceases to be a Class.
    * Class designations have no interaction with level counters. */
   | { kind: "class-level-bar"; level: number; costs: Cost[]; abilities: Ability[] }
-  /** CR719.3a: at the beginning of your end step, if condition AND this
+  /** CR720.3a: at the beginning of your end step, if condition AND this
    * permanent is not solved, it becomes solved. Both clauses are checked
    * when the ability would trigger and again on resolution (603.4).
    * Solved is a designation, not an ability or a copiable value; it persists
@@ -511,7 +511,7 @@ export type Trigger = {
    * it gets the saddled designation (702.171b); plotted: this card in exile
    * becomes a plotted card (702.170a/c). */
   | { trigger: "becomes-status"; what: ObjectRef; status: "monstrous" | "renowned" | "crewed" | "saddled" | "plotted" }
-  /** CR 716.2: transition to this exact Class designation, not entering
+  /** CR 717.2: transition to this exact Class designation, not entering
    * the battlefield, obtaining level counters, or merely having the level. */
   | { trigger: "becomes-class-level"; what: ObjectRef; level: number }
   | { trigger: "activate"; who: PlayerRef; what: ObjectFilter }
@@ -548,7 +548,7 @@ export type Trigger = {
   | { trigger: "phase"; phase: PhaseName; whose: TurnOwner | PlayerRef; firstEachTurn?: never }
   /** The first upkeep that actually begins in the turn (CR 500.11, 503.1). */
   | { trigger: "phase"; phase: "upkeep"; whose: { player: "enchanted-player" }; firstEachTurn: true }
-  /** CR 731.1a: "day becomes night" / "night becomes day" — the game loses
+  /** CR 732.1a: "day becomes night" / "night becomes day" — the game loses
    * the other designation and gains `to`. Becoming day or night from
    * neither is not this event. */
   | { trigger: "day-night-changes"; to: "day" | "night" }
@@ -610,7 +610,7 @@ export type Trigger = {
   | { trigger: "puts-sticker"; who: PlayerRef; sticker: StickerKind; on: ObjectRef }
   /** CR 119.4: the player pays life, as a cost or by an effect. */
   | { trigger: "pays-life"; who: PlayerRef }
-  /** CR 714.2e: the Saga's chapter ability with its final chapter number
+  /** CR 715.2e: the Saga's chapter ability with its final chapter number
    * triggers (put on the stack) or resolves. */
   | { trigger: "final-chapter-ability"; of: ObjectRef; event: "triggers" | "resolves" }
   /** The upkeep cost of `what`'s own cumulative upkeep (CR 702.24a) or echo
@@ -852,7 +852,7 @@ export type Effect = EffectBase &
            * its other steps skipped. CR 500.10a: add nothing when the
            * current turn is not the effect controller's. */
           | { phase: "beginning"; count: Amount; onlyStep: "upkeep"; who: { player: "you" }; requiresControllerTurn: true })[] }
-    /** Intrinsic special procedures of CR724.1/2. Both exile the stack and
+    /** Intrinsic special procedures of CR725.1/2. Both exile the stack and
      * terminate normal resolution; ending combat is ineffective outside
      * combat, whereas ending the turn proceeds to a cleanup step. */
     | { effect: "end-turn" | "end-combat" }
@@ -939,7 +939,7 @@ export type Effect = EffectBase &
     /** CR 701.60a: the creature becomes suspected; "no longer suspected" ends
      * that designation (suspected is a designation, 701.60b). */
     | { effect: "suspect" | "unsuspect"; what: ObjectRef }
-    /** CR 722.3a-b: the permanent gains or loses the prepared designation.
+    /** CR 723.3a-b: the permanent gains or loses the prepared designation.
      * Only a permanent with a prepare spell that isn't already prepared can
      * gain it; gaining it creates the castable copy in exile (722.3c). */
     | { effect: "prepare" | "unprepare"; what: ObjectRef }
@@ -949,7 +949,7 @@ export type Effect = EffectBase &
      * [this permanent]" (701.64a) makes a permanent that isn't harnessed
      * harnessed; the designation lasts until it leaves the battlefield. */
     | { effect: "become-status"; what: ObjectRef; status: "plotted" | "foretold" | "saddled" | "harnessed" }
-    /** CR 731.1: the game gains the day or night designation. */
+    /** CR 732.1: the game gains the day or night designation. */
     | { effect: "set-day-night"; to: "day" | "night" }
     /** CR 701.3: attachment legality is checked when the action occurs;
      * this instruction does not itself change control of either object. */
@@ -1046,7 +1046,7 @@ export type Effect = EffectBase &
          * attacks as it enters (CR 701.36a, 508.4, 614.1c). */
         token?: { tapped?: true; attacking?: true } }
     /** Designations and player-level keyword actions with no further
-     * parameters: CR 725.2 (become the monarch), 726.2 (take the initiative),
+     * parameters: CR 726.2 (become the monarch), 727.2 (take the initiative),
      * 701.54a (the Ring tempts), 701.48a, 701.61a, 701.51b, 701.31b (planeswalk). */
     | { effect: "become-monarch" | "take-initiative" | "ring-tempts" | "learn" | "forage" | "open-attraction" | "planeswalk"; who: PlayerRef }
     /** CR 701.56a: the player makes a fresh selection on each repetition. */
@@ -1153,7 +1153,7 @@ export type Effect = EffectBase &
      * return, not a delayed triggered ability or a duration on ordinary exile.
      * If the return event already occurred within the CR 610.3a/b window,
      * nothing moves. Returned battlefield objects default to owner control.
-     * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+     * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
     | { effect: "exile-until"; what: ObjectRef[]; from?: ZoneRef; who?: PlayerRef;
         until: { event: "leaves-battlefield"; what: ObjectRef } | { event: "becomes-monarch"; who: PlayerRef };
         return: { to: "previous-zone"; battlefieldController: "owner" } }
@@ -1397,7 +1397,7 @@ export type Effect = EffectBase &
     | { effect: "end-effect-action"; who: PlayerRef; costs: Cost[]; ends: "open-ended-effects-of-this-resolution" }
     /** Created on resolution for its stated duration (CR 611.2a). */
     | { effect: "player-rule"; rule: PlayerRule }
-    /** CR 723.1, 723.3, 723.5: `who` controls `controlled` during that
+    /** CR 724.1, 724.3, 724.5: `who` controls `controlled` during that
      * player's next turn: the next turn that player actually takes (a skipped
      * turn postpones it, 723.1b), the whole turn. `who` makes every choice and
      * decision `controlled` would make; only control of the player changes,
@@ -1483,7 +1483,7 @@ export type ExchangeValue =
 /** Modifies the same battlefield-entry event. Counters and attachments are
  * already present as it enters; these are never later put-counter/attach
  * instructions. CR 122.6, 303.4f–h, 508.4.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export interface BattlefieldEntryModifiers {
   counters?: { counter: CounterSpec; count: Amount; additional?: true; entrantType?: "creature" }[];
   /** CR 508.4 chooses a legal defending player, planeswalker, or battle for
@@ -1492,7 +1492,7 @@ export interface BattlefieldEntryModifiers {
   /** CR 509.4: enters blocking the named attacking creature. */
   blocking?: ObjectRef;
   attachedTo?: PlayerRef | ObjectRef;
-  /** CR 712.14a: a double-faced card put onto the battlefield "transformed"
+  /** CR 712.11a: a double-faced card put onto the battlefield "transformed"
    * or "converted" enters with its back face up. */
   face?: "transformed" | "converted";
   /** CR 708.2–708.3: put onto the battlefield face down, turned face down
@@ -1572,7 +1572,7 @@ export interface ProhibitionSource {
  * created during resolution (CR 101.2, 601.3, 602.1c, 611.2c, 615.12).
  * Ability-source queries are not choices of a source. Absent activation who
  * means any player. Playing a card includes land play and casting (701.18b).
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export type GameProhibition = { when?: ProhibitionWindow } & (
   | { prohibition: "cast" | "play"; who: PlayerRef; what: ObjectRef; from?: ProhibitionSource }
   | { prohibition: "activate"; who?: PlayerRef; abilities: ObjectRef }
@@ -1745,7 +1745,7 @@ export interface GrantedKeywordCost {
  * It affects only attachment state-based actions, not targeting or permission
  * for new attachments. Other instances of protection still apply normally.
  * References here belong to the granting effect's scope, not the permanent
- * that receives the keyword. https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * that receives the keyword. https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export type ProtectionAttachmentException =
   | { exception: "source-aura"; aura: ObjectRef }
   | { exception: "auras" }
@@ -1850,7 +1850,7 @@ export type ResolvingCharacteristicModifier =
   | { modifier: "lose-abilities"; removal: AbilityRemoval };
 
 /** "phase-in"/"phase-out" (CR 702.26), "transform" (CR 701.27; also blocks
- * converting, 701.28f), "be-turned-face-up" (CR 708) and "become-suspected"
+ * converting, 701.28g), "be-turned-face-up" (CR 708) and "become-suspected"
  * (CR 701.60) are status-change prohibitions. "be-sacrificed" (CR 701.21a,
  * 101.2): no player can sacrifice the permanent, whether an effect instructs
  * it or a cost asks for it; such a cost can't be paid with it. */
@@ -2131,7 +2131,7 @@ export type StaticEffect =
    * Earlier abilities and the uppermost P/T in source metadata stay intact.
    * Noncreature levelers can omit the P/T box (official MB2 release notes). */
   | { static: "level-band"; range: { min: number; max?: number }; basePT?: { power: number; toughness: number }; abilities: Ability[] }
-  /** CR 721.2a-b: one printed station symbol {N+} and its striation are a
+  /** CR 722.2a-b: one printed station symbol {N+} and its striation are a
    * static ability. While the source has `threshold` or more charge counters
    * it has these abilities. `creature` marks the striation holding the
    * printed power/toughness box: the source is then also a creature, in
@@ -2160,7 +2160,7 @@ export type StaticEffect =
   | { static: "as-turned-face-up"; what: ObjectRef; effects: Sentence[]; alsoEnters?: true }
   /** "As this permanent transforms into ~, …": applied while the permanent
    * transforms into the face bearing this text, like a replacement choice
-   * (CR 701.27a, 701.27e, 614.1c), not as a trigger. */
+   * (CR 701.27a, 701.27f, 614.1c), not as a trigger. */
   | { static: "as-transforms"; what: ObjectRef; into: { face: "source-face" }; effects: Sentence[] }
   /** Optional payment/reveal before entry, with a declined-payment entry
    * modification. This is one replacement choice, not a tap instruction.
@@ -2352,7 +2352,7 @@ export type StaticEffect =
    * enters-tapped replacement effects (CR 616.1); it never untaps a
    * permanent that is already on the battlefield. */
   | { static: "enters-untapped"; what: ObjectRef }
-  /** CR 722.3a/c: the permanent has the prepared designation as it enters
+  /** CR 723.3a/c: the permanent has the prepared designation as it enters
    * (if it has a prepare spell); this modifies the entry event and is never
    * a later "becomes prepared" instruction. */
   | { static: "enters-prepared"; what: ObjectRef }
@@ -2492,7 +2492,7 @@ export interface CostModification {
  * includes playing a land or casting a spell, subject to the usual rules.
  * An alternative cost replaces only the mana cost: additional costs,
  * increases, and reductions still apply (CR 118.9d, 601.2f).
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export interface CardPlayInstruction {
   who: PlayerRef;
   action: "cast" | "play";
@@ -2521,7 +2521,7 @@ export interface CardPlayInstruction {
    * (CR 702.152a blitz, 702.140a mutate, 702.103a bestow, 702.185a warp). */
   usingKeyword?: "blitz" | "mutate" | "bestow" | "warp";
   /** "Cast it … as an Adventure": the adventurer card can be cast this way
-   * only as an Adventure, with its alternative characteristics (CR 715.3,
+   * only as an Adventure, with its alternative characteristics (CR 716.3,
    * 715.3a–b). */
   asAdventure?: true;
   /** "The next [spell] you cast this turn can be cast …": the permission
@@ -2605,7 +2605,7 @@ export interface LandPlayAllowance {
  * events, not triggered events or ordinary resolution-time conditions.
  * A singular object selector matches each applicable object; its grammatical
  * count is not a restriction on the size of a simultaneous zone-change batch.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export type ReplacementEvent =
   | { event: "move-zone"; what: ObjectRef; from?: ZoneRef | "anywhere"; to?: ZoneRef;
       /** CR 109.4, 614.1: checked before the move, including objects
@@ -2944,11 +2944,11 @@ export type Condition =
   | { condition: "not-your-turn" }
   /** The active player is one of the stated players (CR 102.1). */
   | { condition: "turn-of"; who: PlayerRef }
-  /** Monarch (CR 725) and the initiative (726) have at most one holder; any
+  /** Monarch (CR 726) and the initiative (727) have at most one holder; any
    * number of players can have the city's blessing (702.131c). `a-player`
    * asks whether any player currently holds the designation. */
   | { condition: "designation"; who: PlayerRef; designation: PlayerDesignation }
-  /** CR 731.1: a designation of the game itself; "neither" holds until it
+  /** CR 732.1: a designation of the game itself; "neither" holds until it
    * first becomes day or night. */
   | { condition: "day-night"; state: "day" | "night" | "neither" }
   /** CR 309.7: this player has completed at least one dungeon this game. */
@@ -3048,7 +3048,7 @@ export type Duration =
 /** CR 502.3 and 611.2: an untap-step restriction is not a prohibition on
  * untapping at other times. Controller ownership is evaluated separately
  * for each affected permanent, rather than picking one shared controller.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export interface UntapStepWindow {
   occurrence: "each" | "next";
   owner: PlayerRef | "each-affected-objects-controller";
@@ -3061,7 +3061,7 @@ export interface UntapStepWindow {
  * a newly exposed top card cannot be looked at until the current casting,
  * activation, or special-action procedure has finished. It imposes no such
  * restriction on a separate face-down-object query in the same permission.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export interface LookPermission {
   who: PlayerRef;
   what: ObjectRef[];
@@ -3099,7 +3099,7 @@ export type ValueChoice =
   | { category: "creature-type"; excluding?: string[] }
   | { category: "basic-land-type" | "land-type" }
   /** An integer (CR 107.1). `minimum`/`maximum` are inclusive bounds:
-   * "between 0 and 13" (as in read ahead's "between one and …", CR 714.3b),
+   * "between 0 and 13" (as in read ahead's "between one and …", CR 715.3b),
    * "greater than 0" (minimum 1). */
   | { category: "number"; minimum?: number; maximum?: number }
   /** "Choose odd or even": one of the two values of a number's parity. */
@@ -3156,9 +3156,9 @@ export type PlayerRef =
   /** Definite contextual reference, not a new player choice. Its original
    * event/choice role must be established before execution. */
   | { player: "the-player" }
-  /** CR 725.1: the player who currently has the monarch designation. */
+  /** CR 726.1: the player who currently has the monarch designation. */
   | { player: "the-monarch" }
-  /** CR 726.1: the current holder of the initiative, if there is one. */
+  /** CR 727.1: the current holder of the initiative, if there is one. */
   | { player: "the-initiative-holder" }
   /** The player whose turn it is (CR 102.1), selected separately each turn. */
   | { player: "active-player" }
@@ -3409,10 +3409,10 @@ export type ObjectRelation = {
    * object an ability of `source` linked to this one put onto the
    * battlefield, while it remains that object (CR 400.7, 607.1, 607.2a). */
   | { relation: "linked-entry"; source: ObjectRef }
-  /** CR 603.7c, 712.21c, 730.3c: capture all card successors of this
+  /** CR 603.7c, 713.8c, 731.3c: capture all card successors of this
    * replacement application’s exile when its delayed trigger is created. */
   | { relation: "replacement-exile-results" }
-  /** CR 400.7j, 609.3, 701.23b, 712.21c, 730.3c: all card successors of
+  /** CR 400.7j, 609.3, 701.23b, 713.8c, 731.3c: all card successors of
    * the exiled creature and the found card, with their identities fixed. */
   | { relation: "exile-and-search-results"; from: "preceding-sentence" }
   /** CR 701.23h: the cards found by each searching participant's combined
@@ -3573,7 +3573,7 @@ export interface ObjectFilter {
   kicked?: true;
   /** Symbols printed in the object's mana cost, e.g. ["X"] (CR 107.3, 202.1). */
   manaCostContains?: string[];
-  /** CR 715.1: the card has an Adventure ("a creature spell that has an Adventure"). */
+  /** CR 716.1: the card has an Adventure ("a creature spell that has an Adventure"). */
   adventure?: true;
   control?: "you" | "opponent" | "not-you" | "that-player";
   /** A specifically referenced controller, including a targeted player. */

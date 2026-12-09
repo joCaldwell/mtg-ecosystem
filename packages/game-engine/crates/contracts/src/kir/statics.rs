@@ -1,5 +1,5 @@
 //! Live continuous effects and rule changes (CR 604, 611.3, 613).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use std::borrow::Cow;
 
@@ -356,7 +356,7 @@ pub enum PlayerAction {
 // no later proposal choice (X, a mode, a cost) changes it. Two cast
 // choices would change these values and both are refused today: bestow
 // (an Aura enchantment, not a creature, CR 702.103b) and prototype (its
-// colour, CR 718.3b). Admitting either, or a characteristic change that
+// colour, CR 719.3b). Admitting either, or a characteristic change that
 // reaches a spell off the battlefield (CR 601.3e), first moves the read
 // after that choice (CR 601.3a, 601.2e). A split spell is its cast half
 // (CR 709.3b); fuse, whose spell has both halves' characteristics (CR
@@ -1784,7 +1784,7 @@ fn layer_free_condition(condition: &Cond) -> bool {
         Cond::Among { player, players } => {
             *player == PlayerExpr::active() && player_is_bound(players)
         }
-        // CR 725.3: a player's designation is not a layered characteristic.
+        // CR 726.3: a player's designation is not a layered characteristic.
         Cond::Designated { players, .. } => player_is_bound(players),
         Cond::Not { condition } => layer_free_condition(condition),
         Cond::All { conditions } => conditions.iter().all(layer_free_condition),

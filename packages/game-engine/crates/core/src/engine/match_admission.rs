@@ -1,5 +1,5 @@
 //! Finite legal-deck construction, separate from injected scenario admission.
-//! CR903.3–.7: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! CR903.3–.7: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use std::fmt;
 include!(concat!(env!("OUT_DIR"), "/catalog_sizes.rs"));

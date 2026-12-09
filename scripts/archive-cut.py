@@ -157,6 +157,10 @@ def compile_inputs(entry, header, archive_file):
     manifest['oracle']['canonicalRecordsSha256'] = pins['canonical_records_sha256']
     manifest['scope'] = header['scope']
     manifest['rules'] = {field: header['rules'][field] for field in ('edition', 'sha256')}
+    # The compiler reads the rules text the cut was written with.
+    rules = [name for name, pin in inputs.locked_inputs().items() if pin.sha256 == header['rules']['sha256']]
+    require(len(rules) == 1, 'the archive rules are not exactly one locked input')
+    manifest['r6']['rulesPath'] = (Path(manifest['r6']['rulesPath']).parent / rules[0]).as_posix()
     manifest['reader'] = {'revision': entry['parser_revision'], 'sourceSha256': entry['parser_source_sha256']}
     manifest['archive'] = {'file': archive_file, 'schemaVersion': header['schemaVersion'], 'bytes': pins['file_bytes'],
                            'sha256': entry['file_sha256'], 'headerSha256': entry['manifest_sha256']}

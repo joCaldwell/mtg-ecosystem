@@ -1,6 +1,6 @@
 // Copy replacements happen before entry. Copiable exceptions and entry
 // state have different lifetimes (CR614.12,707.2,707.5,707.9a–g).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Color, CopyCharacteristicChange, EntryCopy, GainedAbility, ObjectRef, StaticEffect, SubtypeFamily, TypeChange } from '../ast.ts';
 import { CARD_TYPES, COLORS, SUPERTYPES, canonicalSubtypeName } from '../vocab.ts';
 import type { Cursor } from './cursor.ts';

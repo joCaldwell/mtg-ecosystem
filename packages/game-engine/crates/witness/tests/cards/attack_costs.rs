@@ -5,7 +5,7 @@
 //! an unpaid declaration returns the game to the declaration (CR 508.1,
 //! 733.1). Witnessed from pinned Oracle text; every decision replays in all
 //! trace modes at quanta 1 and u64::MAX.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{StaticEffect, StaticRule, Tiers, definition_tiers};
 use mtg_contracts::{Definition, ManaCost};
 use mtg_core::testkit::*;
@@ -189,7 +189,7 @@ fn each_attacker_pays_the_tax_to_attack_its_controller() {
     }
 }
 
-/// CR 508.1, 733.1: a declaration whose cost can't be paid is illegal; the
+/// CR 508.1, 734.1: a declaration whose cost can't be paid is illegal; the
 /// game returns to the declaration, the activated mana is undone, and a free
 /// declaration (attacking nobody taxed) is then made.
 #[test]

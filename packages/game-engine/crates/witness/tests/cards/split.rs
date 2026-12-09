@@ -1,5 +1,5 @@
 //! Split spells from the current-cut archive. CR 709.3–5, 702.102, 702.127.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 use mtg_sim::policy::{Policy, Strategy};
 

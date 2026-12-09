@@ -9,7 +9,7 @@
 //! in every zone, loyalty abilities included. An ability already on the
 //! stack, a triggered ability and a special action are untouched (CR 602.5,
 //! 603.2, 116.2b).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{ActivationBan, Atom, PlayerAction, Pred, Tiers, definition_tiers};
 use mtg_core::mana_advice::plan_for;
 use mtg_core::testkit::*;

@@ -1,6 +1,6 @@
 //! Frozen archive witnesses for pronoun antecedents and a spell's stack mana value.
 //! CR 202.3e, 400.7, 603.2c, 603.10a, 608.2b-c, 608.2f, 608.2h.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::CounterKind;
 use mtg_contracts::kir::{ExecutionTier, definition_tiers};
 use mtg_core::testkit::*;

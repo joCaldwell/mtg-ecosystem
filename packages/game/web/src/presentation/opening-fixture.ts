@@ -17,7 +17,7 @@ export function inspectDecision(request: Decision | null): TableView['decision']
 
 export function cardView(object: VisibleObject, metadata: PresentationArtifact | null, showPrint = false): CardView {
   const printed = metadata?.cards.find(card => card.oracle_id === object.oracle_id);
-  // Core names the active face of a double-faced or adventurer card (CR 712.8,
+  // Core names the active face of a double-faced or adventurer card (CR 712.6,
   // 715.3b); match producer faces only by that exact name. Never guess the
   // active face from Oracle text or array ordering.
   const faces = object.faces ?? null;

@@ -1,6 +1,6 @@
 // "Repeat this process": "this process" is an anaphor for instructions
 // printed earlier in the same ability; its extent stays contextual.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Effect } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseCount } from "./refs.ts";

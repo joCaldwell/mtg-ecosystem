@@ -1,5 +1,5 @@
 //! CR 101.4, 603.10a, 701.21a and 903.9a.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 const TRIBUTE: &str =

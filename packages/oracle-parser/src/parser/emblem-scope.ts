@@ -3,7 +3,7 @@
 // refer to the emblem itself as "this emblem" (the source of their damage,
 // CR 609.7). The phrase is only meaningful inside an emblem's own abilities,
 // so it is recognized only while those are being parsed.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 let depth = 0;
 
 /** Parse the abilities of an emblem being created. */

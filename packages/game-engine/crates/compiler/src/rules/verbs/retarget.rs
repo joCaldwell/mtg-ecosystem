@@ -1,5 +1,5 @@
 //! CR 115.7a/d: change the announced targets of a spell or ability on the stack.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::RetargetMode;
 

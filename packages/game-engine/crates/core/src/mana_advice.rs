@@ -888,7 +888,7 @@ fn possible_ability_loss<'a>(
     loss
 }
 
-/// CR 708.2, 709.3, 712.8, 715.4: only the proved face contributes text.
+/// CR 708.2, 709.3, 712.6, 716.4: only the proved face contributes text.
 fn active_face<'a>(catalog: &'a Catalog, object: &VisibleObject) -> Option<&'a Definition> {
     if object.face_down {
         return None;

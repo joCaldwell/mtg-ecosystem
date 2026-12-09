@@ -1,6 +1,6 @@
 // "with greater power", "with lesser mana value [than it]": a comparison of
 // one attribute between the candidate and a standard (CR 208.1, 202.3).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectFilter, ObjectRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

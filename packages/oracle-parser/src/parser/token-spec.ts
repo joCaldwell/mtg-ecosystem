@@ -1,6 +1,6 @@
 // Token characteristics are copiable values (CR 111.3, 707.9). Entry state
 // is separate: tapped/attacking do not become copied characteristics.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, BecomeSpec, CopyModification, GainedAbility, ObjectRef, PlayerRef,
   PredefinedTokenName, SpecifiedTokenSpec, TokenSpec } from "../ast.ts";
 import { CARD_TYPES, COLORS, SUPERTYPES, canonicalSubtypeName, singularize } from "../vocab.ts";

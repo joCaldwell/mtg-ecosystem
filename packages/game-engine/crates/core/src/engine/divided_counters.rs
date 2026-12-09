@@ -1,6 +1,6 @@
 //! CR 601.2c-d and 608.2b. The selected objects fix the unique division of
 //! two counters: two on one creature, or one each on two distinct creatures.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 impl RulesTxn {

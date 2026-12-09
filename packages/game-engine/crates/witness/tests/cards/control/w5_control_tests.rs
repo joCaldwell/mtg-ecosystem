@@ -3,7 +3,7 @@
 //! configurations, driven only by accepted decisions, with state validation
 //! and an exact snapshot round trip at every choice.
 //! Pinned CR 118.12, 118.12a, 603.3, 608.2c-d:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 const LIFE: i64 = 20;

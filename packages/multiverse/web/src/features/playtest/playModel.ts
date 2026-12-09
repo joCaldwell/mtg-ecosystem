@@ -114,7 +114,7 @@ export function liveStats(
 }
 
 export function taxMark(obj: TableObject): PlayBadge | null {
-  // CR 903.8 (2026-09-25): {2} more for each previous cast from the command zone.
+  // CR 903.8 (2026-11-06): {2} more for each previous cast from the command zone.
   // Shown from the first cast on; until then there is no tax to pay.
   return obj.role === "commander" && obj.cast_count > 0
     ? { key: "tax", short: "Tax", label: "Commander tax", value: obj.cast_count * 2, icon: "tax", tone: "accent" }

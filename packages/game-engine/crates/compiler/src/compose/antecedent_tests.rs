@@ -2,7 +2,7 @@
 //! pronoun and the trigger lowerer converts its answer, with the verb's own
 //! checks. Each case has a neighbour with the opposite outcome. CR 110.1, 201.5, 400.7, 608.2b-c, 608.2h, 700.2,
 //! 700.7. Player anaphors: CR 118.12, 603.2, 608.2c.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::compile_frozen_witness as compile;
 use crate::reference_trace::{Bound, Resolved, traced};
@@ -335,7 +335,7 @@ fn entry(entries: &[serde_json::Value], path: &str) -> serde_json::Value {
 
 /// A negation hides only the players it mentions; a reference inside it
 /// still resolves. Massacre Wurm's "that player loses 2 life", edited to
-/// add "unless that player is the monarch" (CR 724.1): the "that player"
+/// add "unless that player is the monarch" (CR 725.1): the "that player"
 /// inside the `not` is the dying creature's controller, as the step's is.
 #[test]
 fn a_reference_inside_a_negation_still_resolves() {

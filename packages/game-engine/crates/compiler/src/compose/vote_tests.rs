@@ -1,6 +1,6 @@
 //! CR 701.38a-b: votes from frozen source, and the printed neighbours that
 //! reject by name.
-//! Pinned CR: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! Pinned CR: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::tests::{compile, edit_source};
 use crate::CompileResult;
 use crate::tests::CURRENT;

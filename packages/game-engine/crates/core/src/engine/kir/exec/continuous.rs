@@ -22,7 +22,7 @@
 //! fixed allowance for its controller this turn. Normal main-phase
 //! timing, actual land-play counts and cleanup continue to govern play.
 //!
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
 use mtg_contracts::kir::{Amount, Change, CopyException, Stat};
 

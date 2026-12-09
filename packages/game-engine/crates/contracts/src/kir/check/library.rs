@@ -5,8 +5,8 @@
 //! last-known controller of one filtered announced target (CR 608.2h), the
 //! player Path to Exile-style text calls "its controller".
 //!
-//! Pinned Comprehensive Rules 2026-09-25:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! Pinned Comprehensive Rules 2026-11-06:
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 impl Walk<'_, '_> {

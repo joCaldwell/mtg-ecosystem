@@ -4,7 +4,7 @@ import { Button, Checkbox, Dialog } from "../../ui/index.ts";
 import { PLAYER_COUNTERS, counterLabel, opponentsOf, playerState, publicNames } from "./playModel.ts";
 import styles from "./PlaytestTable.module.css";
 
-/** CR 701.34a (2026-09-25): choose any permanents and players with counters;
+/** CR 701.34a (2026-11-06): choose any permanents and players with counters;
  * each chosen one gets one more of each kind it already has. Each player
  * still in the game is one choice. Choices with harmful counters start
  * unchosen, and so does every player but the one `side` plays. */

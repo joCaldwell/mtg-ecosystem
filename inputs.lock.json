@@ -32,6 +32,13 @@
       "usedBy": "R7 archive writer and rules citations",
       "legacyPath": "generated/stage2-sweep4/pinned-cr.txt"
     },
+    "ComprehensiveRules-20261106.txt": {
+      "sha256": "524f5195a1e5f54bb13c735edf399ac717a4458e2713f398d1a3e6877186b829",
+      "bytes": 985613,
+      "origin": "https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt",
+      "captured": "2026-12-08",
+      "usedBy": "R7 archive writer and rules citations"
+    },
     "oracle-ast-str22-scryfall-20261208.jsonl": {
       "sha256": "6b827adffe8bba8aac393fbb3420b1974a0cefe53d7dd94874ae6a5ec9206426",
       "bytes": 434578218,

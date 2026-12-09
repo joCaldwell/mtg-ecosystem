@@ -9,7 +9,7 @@
 //! grantor (CR 113.7a); an ability lost or a grant ended before the event
 //! does not trigger (CR 603.10, 613.1f). Pinned CR 113.2c, 113.7a, 113.10a,
 //! 603.2, 603.3a, 603.6a, 603.10a, 613.1f, 701.21a, 702.3b:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Change, GrantedAbility, StaticEffect, Tiers, definition_tiers};
 use mtg_core::GrantedAbilityId;
 use mtg_core::testkit::*;

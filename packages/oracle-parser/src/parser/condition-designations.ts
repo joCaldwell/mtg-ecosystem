@@ -1,8 +1,8 @@
 // Designations and defined states used as conditions. The actions that
 // confer them (becoming the monarch, taking the initiative, it becoming
 // day) are instructions and are parsed elsewhere.
-// CR 102.1, 122.1f, 309.7, 700.8c, 702.62b, 702.112b, 702.131c, 725, 726, 731:
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// CR 102.1, 122.1f, 309.7, 700.8c, 702.62b, 702.112b, 702.131c, 726, 727, 732:
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Condition, ObjectRef, PlayerDesignation, PlayerRef } from "../ast.ts";
 import type { ConditionGrammar } from "./conditions.ts";
 import { Cursor } from "./cursor.ts";
@@ -32,7 +32,7 @@ function parsePlayerHas(c: Cursor, g: ConditionGrammar): { who: PlayerRef; negat
 
 function parseDesignation(c: Cursor, g: ConditionGrammar): Condition | null {
   return c.attempt((c): Condition | null => {
-    // CR 725.1: no player is the monarch until an effect creates one.
+    // CR 726.1: no player is the monarch until an effect creates one.
     if (c.words("there", "is", "no", "monarch"))
       return { condition: "not", of: { condition: "designation", who: { player: "a-player" }, designation: "monarch" } };
     const copula = parsePlayerCopula(c, g);
@@ -118,7 +118,7 @@ function parsePoisoned(c: Cursor, g: ConditionGrammar): Condition | null {
   });
 }
 
-/** Renowned (CR 702.112b) and prepared (722.3a) are designations of a
+/** Renowned (CR 702.112b) and prepared (723.3a) are designations of a
  * permanent; suspended (702.62b) is the defined state of an exiled card with
  * suspend and a time counter. None is a characteristic or a keyword the
  * object has. */

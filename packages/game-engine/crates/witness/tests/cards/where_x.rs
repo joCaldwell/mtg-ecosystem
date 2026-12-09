@@ -2,7 +2,7 @@
 //! step or payment that prints it, with that step's context. Amass reads it
 //! as its counter count (CR 701.47a); "unless that player pays {X}" reads it
 //! as the payment's generic mana (CR 118.12a).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_compiler::CompileResult;
 use mtg_contracts::kir::{Amount, Node, Ref, ResolutionCost, Stat};
 use mtg_core::testkit::*;

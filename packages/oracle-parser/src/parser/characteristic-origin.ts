@@ -1,7 +1,7 @@
 // CR 604.3a(2),(4), 613.4a-b: an ordinary ability grant cannot create a
 // characteristic-defining ability. Abilities defined by token creation or
 // a copy effect can qualify. Classify only after token-definition folding.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import { carryPrintedOrigin } from '../printed/capture.ts';
 import type { Ability, StaticEffect, StaticModifier } from '../ast.ts';
 

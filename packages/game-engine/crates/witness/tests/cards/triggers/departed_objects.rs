@@ -2,7 +2,7 @@
 //! it became, found by the trigger (CR 400.7, 400.7e), and a resolving
 //! ability reads the object as it is now while that incarnation exists, or
 //! from last known information once it has left (CR 603.10a, 608.2h).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 const MICHELANGELO: &str = record!("e0e3feb8-2add-41c9-839c-587af6ca8f93");
@@ -182,7 +182,7 @@ fn settle_to_command_zone(g: &mut Game) {
 /// printed, and tapped as printed. A token (CR 111.8), a commander moved to
 /// the command zone (CR 903.9a) and a card whose owner left the game (CR
 /// 800.4a) are not returned, and nothing faults.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[test]
 fn a_dead_creature_returns_to_the_battlefield() {
     for row in [

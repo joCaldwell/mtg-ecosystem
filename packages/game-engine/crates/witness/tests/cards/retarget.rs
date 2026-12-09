@@ -1,5 +1,5 @@
 //! CR 115.5, 115.7, 115.8, 707.10 and 702.21a.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {

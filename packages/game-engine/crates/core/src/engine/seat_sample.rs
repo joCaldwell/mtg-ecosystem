@@ -1,7 +1,7 @@
 //! CR 107.3a/608.2b-d/701.9a-b: discard from the announced player's hand,
 //! or pick objects from a public set, at random; CR 705-706: flip a coin or
 //! roll a die. Every draw is one word of the seat's seeded stream.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

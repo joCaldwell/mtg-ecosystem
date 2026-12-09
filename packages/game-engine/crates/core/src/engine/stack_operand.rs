@@ -1,6 +1,6 @@
 //! CR 115.1, 400.7, 608.2b, 608.2h, 707.10: a stack reference binds an
 //! invocation; a cast event also carries the original spell's frozen facts.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::Ref;
 

@@ -7,7 +7,7 @@
 //! (CR 701.57a) finds a nonland card with mana value N or less and puts it
 //! into your hand if you don't cast it. Every finished resolution replays in
 //! all trace modes at quanta 1 and u64::MAX.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 use std::collections::BTreeSet;
@@ -262,7 +262,7 @@ fn cascade_finding_nothing_returns_the_whole_library() {
 /// Theft (2), is offered beside the creature, since cascade lets you cast
 /// either face whose resulting spell has lesser mana value (CR 702.85a,
 /// 715.3). Petty Theft returns the opponent's Bears, and the Borrower goes
-/// on an adventure in exile (CR 715.4).
+/// on an adventure in exile (CR 716.4).
 #[test]
 fn cascade_offers_each_face_of_an_adventurer() {
     let mut g = Game::new(

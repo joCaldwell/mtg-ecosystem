@@ -87,7 +87,8 @@ class ArchiveCut(unittest.TestCase):
                                'manifestSha256': baseline['headerSha256']}}
         entry = {**ENTRY, 'manifest_file': 'm.json', 'parser_revision': '4' * 40, 'parser_source_sha256': '5' * 64,
                  'r6': {'canonical_records_sha256': '6' * 64, 'file_bytes': 9}}
-        pins = {'o.json': cut.inputs.Pin('1' * 64, 1, None), 'p.json': cut.inputs.Pin('2' * 64, 2, None)}
+        pins = {'o.json': cut.inputs.Pin('1' * 64, 1, None), 'p.json': cut.inputs.Pin('2' * 64, 2, None),
+                'rules-e.txt': cut.inputs.Pin('3' * 64, 3, None)}
         with patch.object(cut.inputs, 'locked_inputs', return_value={'o.json': pins['o.json']}):
             with self.assertRaisesRegex(ValueError, 'not a locked input'):
                 cut.compile_inputs(entry, header, 'oracle-ast-new.jsonl')
@@ -100,6 +101,7 @@ class ArchiveCut(unittest.TestCase):
         self.assertEqual(Path(manifest['oracle']['path']).name, 'o.json')
         self.assertNotIn('legacyArchive', manifest['r6'])
         self.assertEqual((manifest['r6']['legacyRows'], manifest['rules']), ('changed', {'edition': 'e', 'sha256': '3' * 64}))
+        self.assertEqual(Path(manifest['r6']['rulesPath']).name, 'rules-e.txt')
 
         header['baseline']['fileSha256'] = '0' * 64
         with self.assertRaisesRegex(ValueError, 'baseline'):

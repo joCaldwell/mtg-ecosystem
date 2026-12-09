@@ -4,7 +4,7 @@
 //! information. A frame names its invocations by `StackId` and holds progress
 //! only: the stack entry, or the detached table once the entry has left the
 //! stack, is the single owner of the invocation and of those facts.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
 //! The traversal matches every `Frame`, continuation, completion, owner and
 //! origin variant by name, with no wildcard arm and no `..`: a new variant, or

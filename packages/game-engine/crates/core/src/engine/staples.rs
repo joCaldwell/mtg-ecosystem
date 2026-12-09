@@ -1,6 +1,6 @@
 //! Finite staples. Pinned CR 115.1, 400.7, 603.5, 603.10a, 608.2b,
 //! 701.8a-b, 701.23a-b/e, 701.24a-b and 903.9a-b:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 impl RulesTxn {

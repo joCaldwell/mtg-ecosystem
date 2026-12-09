@@ -1,7 +1,7 @@
 // Player references whose identity depends on an earlier antecedent.
 // CR 109.5, 608.2c: the words are read against what was established earlier
 // in the same spell or ability; nothing here selects a new player.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectRef, PlayerRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

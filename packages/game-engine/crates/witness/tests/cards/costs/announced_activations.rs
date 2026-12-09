@@ -3,7 +3,7 @@
 //! symbol is announced as the ability is activated, before targets, and the
 //! total cost adds what was announced (CR 107.3a, 107.4e-f, 119.4, 601.2b,
 //! 601.2f-h, 602.2b, 733.1).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 macro_rules! record {

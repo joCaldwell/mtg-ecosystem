@@ -5,7 +5,7 @@
 // whole instruction ("... draws half X cards, rounded down"). The latter is
 // parsed as an unresolved node that the enclosing step must resolve with the
 // trailing ", rounded up|down"; it never survives into a finished AST.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, PlayerRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

@@ -2,7 +2,7 @@
 // abilities can't choose the object as a target (CR 115.1, 601.2c, 602.2b).
 // Hexproof and shroud are defined in these words (702.11b-d, 702.18a), but
 // the printed restriction is not that keyword.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { CantAction, ObjectFilter } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseFilter } from "./refs.ts";

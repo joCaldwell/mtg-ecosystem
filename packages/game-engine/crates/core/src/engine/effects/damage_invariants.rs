@@ -38,7 +38,7 @@ impl RulesTxn {
     }
 
     /// `validate_characteristic_identity` for captured facts, whose transform
-    /// count names the face they were captured with (CR 712.18).
+    /// count names the face they were captured with (CR 712.15).
     /// CR 122.1, 608.2h: retained counters feed last-known reads, so they
     /// hold only admitted kinds, exactly as a permanent's own counters do.
     #[inline]
@@ -552,7 +552,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
         if let Some(fact) = &d.source_appearance {
             txn.validate_source_appearance(d, fact)?;
         }
-        // CR 712.18: the face the damage source had when its facts were
+        // CR 712.15: the face the damage source had when its facts were
         // captured.
         let source_definition = txn.fact_definition(&d.source)?;
         let expected_keywords = source_definition.keywords.as_slice();
@@ -765,7 +765,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
                 if holder.object != *source || holder.zone != Zone::Battlefield {
                     return Err("invalid static damage prefix".into());
                 }
-                // CR 712.18: the face the holder had up when its
+                // CR 712.15: the face the holder had up when its
                 // ability applied, even after it departed (CR 800.4a).
                 let definition = txn.fact_definition(holder)?;
                 let Some(StaticEffect::Rule { rule, .. }) = definition

@@ -26,7 +26,7 @@ pub fn is_zero(value: &u64) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PendingTrigger {
-    /// CR 113.7a, 712.18: the values whose ability triggered; `None` for a
+    /// CR 113.7a, 712.15: the values whose ability triggered; `None` for a
     /// sourceless trigger.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_key: Option<copiable_identity::ValuesKey>,
@@ -80,7 +80,7 @@ impl PendingTrigger {
             .ok_or_else(|| "this trigger has no object source".into())
     }
 
-    /// CR 733.1: whether this trigger came from one of these members'
+    /// CR 734.1: whether this trigger came from one of these members'
     /// occurrences; a reversed cost reverses every member of each.
     pub(super) fn caused_by_any(&self, events: &[EventId]) -> bool {
         events.iter().any(|event| self.caused_by(&event.occurrence))
@@ -1842,7 +1842,7 @@ pub(super) fn step_pattern_holds(
 // invocation and of assignment-time source facts. A pattern that reads the
 // source's characteristics reads its live, nontoken battlefield appearance;
 // one that only compares identity reads the actual damage source.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[cfg(feature = "testkit")]
 pub fn damage_matches(
     condition: &TriggerCondition,
@@ -1967,7 +1967,7 @@ pub enum EffectiveTriggerAbility {
     /// CR 113.10a, 613.1f, 611.2a: a triggered ability a static or a
     /// resolved effect grants to the source (a spell rule's cast trigger
     /// among them), read from the granting face as it was when the ability
-    /// triggered (CR 113.7a, 712.18).
+    /// triggered (CR 113.7a, 712.15).
     Granted {
         grant: ability_layers::GrantKey,
         key: copiable_identity::ValuesKey,

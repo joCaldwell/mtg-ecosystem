@@ -1,7 +1,7 @@
 // CR 702.139: "Companion—[Condition]" functions outside the game. The
 // condition describes the owner's starting deck (702.139b) and is checked
 // before the game begins; it is never a condition tested during play.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { CompanionCondition, KeywordInstance, ObjectFilter } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseFilter } from "./refs.ts";

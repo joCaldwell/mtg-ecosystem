@@ -3,7 +3,7 @@
 // attackers or blockers are declared, and nobody is required to pay it
 // (508.1d, 509.1c). It is never an "unless" choice made on resolution
 // (118.12a), nor a continuously tested condition.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, CombatDefender, CombatRule, Cost, ObjectFilter, ObjectRef, PlayerRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseCostList } from "./costs.ts";

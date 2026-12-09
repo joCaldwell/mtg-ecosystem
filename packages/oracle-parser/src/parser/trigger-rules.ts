@@ -1,6 +1,6 @@
 // Static rules about whether, and how many times, abilities trigger.
 // CR 603.2 (matching a trigger event), 603.2d (additional triggers).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Condition, ObjectFilter, StaticEffect, Trigger } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";

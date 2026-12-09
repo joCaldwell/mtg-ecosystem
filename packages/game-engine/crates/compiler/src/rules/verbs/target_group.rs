@@ -9,7 +9,7 @@
 //! keeps one slot and records its cardinality on the program. A simultaneous
 //! action uses the set of legal members. Order-free effects instead get one
 //! independent leaf per slot, after proving each leaf acts only on its member.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 /// The largest counted occurrence the reviewed group decision announces.

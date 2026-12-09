@@ -1,6 +1,6 @@
 //! CR 400.7, 511.2, 603.7a–c, 608.2k, 702.26b: a delayed action
 //! keeps the incarnation named by the creator's event.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::Capability;
 use mtg_contracts::kir::{

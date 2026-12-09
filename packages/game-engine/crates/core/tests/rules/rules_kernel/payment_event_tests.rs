@@ -103,7 +103,7 @@ fn ordered_reversal_restores_sources_and_exact_pool_shape() {
             },
         )
         .unwrap();
-    assert_eq!(batch.rules, ["733.1", "733.2"]);
+    assert_eq!(batch.rules, ["734.1", "734.2"]);
     assert_eq!(batch.before.objects.len(), 2);
     assert_eq!(batch.before.players[0].mana[&Color::U], Quantity::from(2));
     assert_eq!(
