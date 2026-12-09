@@ -1749,6 +1749,10 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 | kir::Verb::Move {
                     what: kir::SetExpr::LinkedExile {},
                     ..
+                }
+                | kir::Verb::CopyCard {
+                    what: kir::SetExpr::LinkedExile {},
+                    ..
                 } => linked_reads += 1,
                 _ => {}
             });

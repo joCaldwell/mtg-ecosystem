@@ -1,0 +1,55 @@
+//! CR 707.12: the controller copies exiled cards in exile; a later step of
+//! the instruction may cast the copies (CR 707.12a). Only a copy of an
+//! instant or sorcery card is lowered: a cast copy of a permanent card
+//! would resolve into a token (CR 608.3f), which is not represented.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+use super::*;
+
+pub(super) fn lower(
+    cx: &mut StepCx<'_>,
+    effect: &ast::EffectCopyCard,
+) -> Result<Instruction, Failure> {
+    let copier = lower_player_ref(cx.program, cx.slots, (*effect.who).clone(), cx.context)?;
+    if !copier.is_you() {
+        return Err(step("copy-card", "who"));
+    }
+    let count = kir::Amount::fixed(i64::from(
+        fixed_count(&effect.count)
+            .filter(|count| *count > 0)
+            .ok_or_else(|| step("copy-card", "count"))?,
+    ));
+    // CR 607.2a: "the exiled card" is the card the linked ability exiled;
+    // "that card" is the card an earlier exile of this instruction moved.
+    let (what, spells) = if crate::compose::linked_exile::read(&effect.what) {
+        (
+            SetExpr::LinkedExile {},
+            crate::compose::linked_exile::spell_cards(),
+        )
+    } else {
+        match card_result::step_result(cx, &effect.what)? {
+            Some((
+                set @ SetExpr::LiveResult {
+                    zone: kir::ResultZone::Exile,
+                    ..
+                },
+                slot,
+            )) => {
+                let spells =
+                    slot.and_then(|slot| cx.program.targets.iter().find(|t| t.slot == slot))
+                        .and_then(|target| target.filter.as_ref())
+                        .is_some_and(|filter| {
+                            !filter.types.is_empty()
+                                && filter.types.iter().all(|kind| {
+                                    matches!(kind, CardKind::Instant | CardKind::Sorcery)
+                                })
+                        });
+                (set, spells)
+            }
+            _ => return Err(step("copy-card", "what")),
+        }
+    };
+    if !spells {
+        return Err(step("copy-card", "permanent"));
+    }
+    Ok(cx.act(Verb::CopyCard { what, count }))
+}
