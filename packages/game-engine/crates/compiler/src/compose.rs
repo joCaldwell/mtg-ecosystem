@@ -723,7 +723,7 @@ fn activation(
 
 /// CR 113.6m: an ability whose effect moves its own card "from your
 /// graveyard" functions from that graveyard.
-fn moves_own_card_from_graveyard(effects: &[ast::Sentence]) -> bool {
+pub(crate) fn moves_own_card_from_graveyard(effects: &[ast::Sentence]) -> bool {
     effects
         .iter()
         .flat_map(|sentence| &sentence.steps)
@@ -921,13 +921,23 @@ fn trigger_event(
             "alternatives differ in functioning zone",
         )
     })?;
-    Ok(TriggeredAbility {
+    let mut ability = TriggeredAbility {
         chapter: None,
         modal: None,
         functioning_zone,
         condition,
         program,
-    })
+    };
+    // CR 113.6m: an effect moving this card "from your graveyard".
+    if let TriggerBody::Effects(effects) = body
+        && moves_own_card_from_graveyard(effects)
+    {
+        ability.functioning_zone = FunctioningZone::Graveyard;
+        if !ability.moves_own_graveyard_card() {
+            return Err(unsupported("compose.effects", "graveyard ability shape"));
+        }
+    }
+    Ok(ability)
 }
 
 /// "This ability triggers only once each turn" (CR 603.2): the one printed

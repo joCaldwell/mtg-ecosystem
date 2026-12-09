@@ -26,6 +26,8 @@ const KOLAGHAN_STORMS_FURY: &str = record!("f6e160c1-b29f-4f3d-ab55-43ffe3ab4acf
 const MARDU_SCOUT: &str = record!("c18ab011-c5e0-4174-b623-d89e4d745ce6");
 const TUNNEL_RATS: &str = record!("0a8e5c48-885d-4ea8-9c68-a3e9213d4289");
 const FIREWING_PHOENIX: &str = record!("326d9b5c-ac04-45b5-9a8c-a9be7d8cca1b");
+const SQUEE: &str = record!("0ef760f4-bbec-4735-8d60-fc24d973452a");
+const BLOODGHAST: &str = record!("e97f9c2b-b41e-4f36-9245-77c0ac125647");
 
 fn evoke_candidate(d: &Decision<Rules>) -> bool {
     matches!(
@@ -342,6 +344,70 @@ fn a_graveyard_ability_returns_its_own_card_once() {
         if to == Zone::Battlefield {
             assert!(g.current(card).unwrap().tapped, "{name} enters tapped");
         }
+    }
+}
+
+/// Squee, Goblin Nabob: "At the beginning of your upkeep, you may return
+/// this card from your graveyard to your hand." Bloodghast: "Landfall —
+/// Whenever a land you control enters, you may return this card from your
+/// graveyard to the battlefield." Each triggers once from its owner's
+/// graveyard and never from the battlefield (CR 113.6m, 603.3a), and
+/// accepting at resolution moves the card (CR 603.5).
+#[test]
+fn a_graveyard_trigger_returns_its_own_card() {
+    let hand = Zone::Hand { owner: PlayerId(0) };
+    for (record, name, to) in [
+        (SQUEE, "Squee, Goblin Nabob", hand),
+        (BLOODGHAST, "Bloodghast", Zone::Battlefield),
+    ] {
+        let mut g = Game::with_trace(
+            board(&[(record, Some(Tiers::EXECUTES))])
+                .card(name, 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+                .permanent_or_hand(name, 0, 0, false)
+                .permanent_or_hand("Swamp", 0, 0, true)
+                .libraries("Island", 8)
+                .prepare(),
+            TraceMode::Detailed,
+        );
+        let before = Driver::object(&g, 0);
+        if to == Zone::Battlefield {
+            let land = Driver::object(&g, 2);
+            Driver::action(&mut g, Action::PlayLand { object: land });
+        }
+        let mut stacked = 0;
+        loop {
+            let d = Driver::request(&mut g, u64::MAX);
+            match d.reason {
+                Reason::Priority => {
+                    stacked = stacked.max(g.state.rules.stack.len());
+                    Driver::pass(&mut g);
+                }
+                Reason::OptionalEffect => break,
+                Reason::Attackers | Reason::Blockers => {
+                    let none = if d.reason == Reason::Attackers {
+                        d.attack(vec![])
+                    } else {
+                        d.block(vec![])
+                    };
+                    g.respond(d.player, d.id, none).unwrap();
+                }
+                other => panic!("{name}: unexpected decision {other:?}"),
+            }
+        }
+        assert_eq!(stacked, 1, "{name} triggers once");
+        pick(
+            &mut g,
+            0,
+            Reason::OptionalEffect,
+            &[Candidate::Flag { flag: Flag::Accept }],
+        );
+        resolve_all(&mut g);
+        assert_eq!(zone(&g, 0), Some(to), "{name}");
+        assert_eq!(
+            Driver::object(&g, 0).incarnation,
+            before.incarnation + 1,
+            "{name} moved once"
+        );
     }
 }
 

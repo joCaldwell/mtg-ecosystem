@@ -1375,7 +1375,13 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
             }
         }
     }
-    let zone = pattern.functioning_zone().expect("checked event zone");
+    // CR 113.6m: the event names the zone, unless the effect moves the
+    // card out of its graveyard.
+    let zone = if a.moves_own_graveyard_card() {
+        FunctioningZone::Graveyard
+    } else {
+        pattern.functioning_zone().expect("checked event zone")
+    };
     let source_kind = match zone {
         // CR 702.85a, 305.9: any spell, never a land.
         FunctioningZone::Stack => kind != CardKind::Land,
