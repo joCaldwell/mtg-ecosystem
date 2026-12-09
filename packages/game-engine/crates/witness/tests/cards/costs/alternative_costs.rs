@@ -24,6 +24,8 @@ const GOD_PHARAOHS_STATUE: &str = record!("183954d2-7b40-4c7e-adfa-d80191ab5ad6"
 const FLAME_JAB: &str = record!("05eccdee-84f8-42d5-b79c-36d081656915");
 const KOLAGHAN_STORMS_FURY: &str = record!("f6e160c1-b29f-4f3d-ab55-43ffe3ab4acf");
 const MARDU_SCOUT: &str = record!("c18ab011-c5e0-4174-b623-d89e4d745ce6");
+const TUNNEL_RATS: &str = record!("0a8e5c48-885d-4ea8-9c68-a3e9213d4289");
+const FIREWING_PHOENIX: &str = record!("326d9b5c-ac04-45b5-9a8c-a9be7d8cca1b");
 
 fn evoke_candidate(d: &Decision<Rules>) -> bool {
     matches!(
@@ -284,6 +286,61 @@ fn dregscape_zombie_unearths_with_haste_and_is_exiled() {
         assert_eq!(zone(&g, 0), Some(exile));
         if !bolted {
             assert_eq!(life(&g, 1), plus(&Quantity::from(40), -2), "it attacked");
+        }
+    }
+}
+
+/// Tunnel Rats: "{4}{B}: Return this card from your graveyard to the
+/// battlefield tapped." Firewing Phoenix: "{1}{R}{R}{R}: Return this card
+/// from your graveyard to your hand." Each ability functions only from its
+/// card's graveyard (CR 113.6m), so the copy on the battlefield offers
+/// none. Activated twice while holding priority, the first resolution moves
+/// the card; the second finds a new object and moves nothing (CR 400.7).
+#[test]
+fn a_graveyard_ability_returns_its_own_card_once() {
+    let hand = Zone::Hand { owner: PlayerId(0) };
+    for (record, name, land, lands, to) in [
+        (TUNNEL_RATS, "Tunnel Rats", "Swamp", 5, Zone::Battlefield),
+        (FIREWING_PHOENIX, "Firewing Phoenix", "Mountain", 4, hand),
+    ] {
+        let mut fixture = board(&[(record, Some(Tiers::EXECUTES))])
+            .card(name, 0, 0, Zone::Graveyard { owner: PlayerId(0) })
+            .permanent_or_hand(name, 0, 0, false);
+        for _ in 0..2 * lands {
+            fixture = fixture.permanent_or_hand(land, 0, 0, false);
+        }
+        let mut g = Game::with_trace(
+            fixture.libraries("Island", 4).prepare(),
+            TraceMode::Detailed,
+        );
+        let activate = |g: &Game, card| Action::ActivateAbility {
+            object: Driver::object(g, card),
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        };
+        let (from_graveyard, on_battlefield) = (activate(&g, 0), activate(&g, 1));
+        let before = Driver::object(&g, 0);
+        let offered = actions(&mut g);
+        assert!(offered.contains(&from_graveyard), "{name}");
+        assert!(
+            !offered.contains(&on_battlefield),
+            "{name} on the battlefield"
+        );
+        for paid in [2..2 + lands, 2 + lands..2 + 2 * lands] {
+            Driver::action(&mut g, from_graveyard.clone());
+            Driver::pay(&mut g, &paid.collect::<Vec<_>>());
+            checked(&g);
+        }
+        assert_eq!(g.state.rules.stack.len(), 2, "{name}");
+        resolve_all(&mut g);
+        assert_eq!(zone(&g, 0), Some(to), "{name}");
+        let card = Driver::object(&g, 0);
+        assert_eq!(
+            card.incarnation,
+            before.incarnation + 1,
+            "{name} moved once"
+        );
+        if to == Zone::Battlefield {
+            assert!(g.current(card).unwrap().tapped, "{name} enters tapped");
         }
     }
 }

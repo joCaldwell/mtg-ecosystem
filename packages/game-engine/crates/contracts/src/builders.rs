@@ -389,10 +389,15 @@ impl ActivatedAbility {
     /// the ability resolves.
     pub fn moves_own_graveyard_card(&self) -> bool {
         let moves_source = |node: &kir::Node| {
-            matches!(node, kir::Node::Do(kir::Verb::Move {
-                what: kir::SetExpr::One { object: kir::Ref::Source },
-                ..
-            }))
+            matches!(
+                node,
+                kir::Node::Do(kir::Verb::Move {
+                    what: kir::SetExpr::One {
+                        object: kir::Ref::Source
+                    },
+                    ..
+                })
+            )
         };
         self.functioning_zone == FunctioningZone::Graveyard
             && self.cost.mana_only().is_some()

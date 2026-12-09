@@ -1116,10 +1116,13 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
             .iter()
             .any(|Instruction::Kernel { node, .. }| {
                 node.any_verb(&mut |verb| {
-                    matches!(verb, kir::Verb::Move {
-                        to: kir::Destination::OwnerHand,
-                        ..
-                    })
+                    matches!(
+                        verb,
+                        kir::Verb::Move {
+                            to: kir::Destination::OwnerHand,
+                            ..
+                        }
+                    )
                 })
             });
         if !a.moves_own_graveyard_card()

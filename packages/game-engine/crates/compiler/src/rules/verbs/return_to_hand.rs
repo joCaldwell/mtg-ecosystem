@@ -32,6 +32,8 @@ pub(super) fn lower(
     if who.is_some() || decided_by.is_some() {
         return Err(step("return-to-hand", "mover"));
     }
+    let optional = optional.is_some().then_some(true);
+    let to = to.as_str();
     if let Some(from) = from {
         if to != "your" {
             return Err(step("return-to-hand", "from"));
@@ -46,8 +48,6 @@ pub(super) fn lower(
             "return-to-hand",
         );
     }
-    let optional = optional.is_some().then_some(true);
-    let to = to.as_str();
     uncounted(cx)?;
     if to == "your" {
         let what = what.as_ref();

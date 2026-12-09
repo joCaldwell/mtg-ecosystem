@@ -696,7 +696,10 @@ fn activation(
     let graveyard_source = moves_own_card_from_graveyard(effects);
     if graveyard_source {
         if ability.functioning_zone != FunctioningZone::Battlefield {
-            return Err(unsupported("compose.cost", "graveyard move with a zone cost"));
+            return Err(unsupported(
+                "compose.cost",
+                "graveyard move with a zone cost",
+            ));
         }
         ability.functioning_zone = FunctioningZone::Graveyard;
     }
