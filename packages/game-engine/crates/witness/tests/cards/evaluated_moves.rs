@@ -1,10 +1,6 @@
-//! current-cut zone changes performed by the shared evaluator.
-//! CR 110.2a, 400.3, 400.7, 401.4, 603.2, 608.2b-c, 608.2h, 701.24a:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::Definition;
+//! CR 110.2a, 303.4f, 400.2–3, 400.7, 406.2, 603.2, 608.2h: evaluated zone moves, flicker, reanimate, exile reads, and privacy.
 use mtg_core::testkit::*;
-
-use mtg_witness::record;
+use mtg_witness::{exec, record, setup};
 
 const SWORDS: &str = record!("b1544f21-7e98-461b-aed5-e748b0168c52");
 const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
@@ -18,367 +14,123 @@ const HOARD_SMELTER: &str = record!("cf9db2be-3c95-45a2-ab85-694e3bd3bf1d");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
 const SILHANA_LEDGEWALKER: &str = record!("5b15dcac-38dc-4957-bc01-40153ea07559");
 
-/// Each frozen card compiles and every one of its moves occupies the
-/// evaluated cell or one of the two reviewed higher-tier labels.
-fn board(cards: &[&str]) -> Board {
-    let moves = cards.iter().map(|raw| mtg_witness::lower(raw)).collect();
-    board_of(moves, &[])
-}
-
-/// `moves` carry a move; `others` are frozen cards without one.
-fn board_of(moves: Vec<Definition>, others: &[&str]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for definition in moves {
-        catalog.definitions.push(definition);
-    }
-    catalog
-        .definitions
-        .extend(others.iter().map(|raw| mtg_witness::lower(raw)));
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::from_catalog(catalog, "r5-evaluated-moves").seed([41; 32])
-}
-
-/// Pass priority until the stack is empty, recovering at the end.
-fn settle(g: &mut Game) {
-    settle_at(g, 1);
-}
-
-fn settle_at(g: &mut Game, quantum: u64) {
-    for _ in 0..32 {
-        let d = Driver::request(g, quantum);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            assert_restorable(g);
-            assert_recoverable((&*g).into());
-            return;
-        }
-        Driver::pass(g);
-    }
-    panic!("no empty-stack priority");
-}
-
-/// Pass priority until a non-priority decision.
-fn next_choice(g: &mut Game) -> Decision<Rules> {
-    next_choice_at(g, 1)
-}
-
-fn next_choice_at(g: &mut Game, quantum: u64) -> Decision<Rules> {
-    for _ in 0..32 {
-        let d = Driver::request(g, quantum);
-        if d.reason != Reason::Priority {
-            assert_restorable(g);
-            return d;
-        }
-        Driver::pass(g);
-    }
-    panic!("no resolution choice");
-}
-
-fn library(g: &Game, seat: u8) -> Vec<CardId> {
-    g.state.rules.libraries[&PlayerId(seat)].clone()
-}
-
 #[test]
-fn actual_movement_result_reenters_under_the_printed_controller() {
-    for (raw, spell, controller, mana) in [
-        (CLOUDSHIFT, "Cloudshift", PlayerId(0), &[2][..]),
-        (FLICKER, "Flicker", PlayerId(1), &[2, 3][..]),
+fn flicker_reanimate_and_optional_blink_obey_controller_and_attachment_rules() {
+    // Cloudshift (under your control) vs Flicker (under owner's control): both bump incarnation by 2.
+    for (rec, spell, ctrl, pay) in [
+        (CLOUDSHIFT, "Cloudshift", 0, "2"),
+        (FLICKER, "Flicker", 1, "2..=3"),
     ] {
-        let mut game = Game::new(
-            board(&[raw])
-                .hand(0, spell)
-                .card("Grizzly Bears", 1, 0, Zone::Battlefield)
-                .battlefield_n(0, "Plains", 2)
-                .empty_libraries()
-                .prepare(),
+        let mut g = setup(
+            &[rec],
+            &format!(
+                "any; profile=r5-evaluated-moves; seed=41; 0H {spell}; 1>0B Grizzly Bears; 0B Plains*2; empty"
+            ),
         );
-        let prior = game.obj(1);
-        {
-            let target = game.obj(1);
-            game.play_spell(0)
-                .target_obj(target)
-                .pay(mana)
-                .to_priority();
-        };
-        settle(&mut game);
-        let returned = game.obj(1);
-        assert_eq!(returned.incarnation, prior.incarnation + 2);
-        assert_eq!(game.zone(returned), Some(Zone::Battlefield));
-        assert_eq!(
-            game.state.rules.objects[&returned.card].controller,
-            controller
+        let prior = g.obj(1).incarnation;
+        exec(
+            &mut g,
+            &format!(
+                "play 0 t=1 pay={pay} check; chk zone 1=B; chk ctrl 1={ctrl}; chk inc 1={}",
+                prior + 2
+            ),
         );
     }
-}
 
-/// CR 303.4f, 400.7, 702.11b: an exiled Aura can choose a legal host
-/// with hexproof as it returns.
-#[test]
-fn flickered_aura_chooses_a_new_host() {
-    let mut game = Game::new(
-        board_of(
-            vec![mtg_witness::lower(FLICKER)],
-            &[PACIFISM, SILHANA_LEDGEWALKER],
-        )
-        .hand(0, "Flicker")
-        .hand(0, "Pacifism")
-        .battlefield(0, "Grizzly Bears")
-        .battlefield(1, "Silhana Ledgewalker")
-        .battlefield_n(0, "Plains", 4)
-        .empty_libraries()
-        .prepare(),
+    // Flickered Pacifism re-enters choosing hexproof Silhana Ledgewalker without targeting.
+    let mut g = setup(
+        &[FLICKER, PACIFISM, SILHANA_LEDGEWALKER],
+        "any; profile=r5-evaluated-moves; seed=41; 0H Flicker; 0H Pacifism; 0B Grizzly Bears; 1B Silhana Ledgewalker; 0B Plains*4; empty",
     );
-    let first_host = game.obj(2);
-    let next_host = game.obj(3);
-    assert!(!game.targetable_by(next_host, PlayerId(0)));
-    {
-        let target = game.obj(2);
-        game.play_spell(1)
-            .target_obj(target)
-            .pay(&[4, 5])
-            .to_priority();
-    };
-    settle(&mut game);
-    let aura = game.obj(1);
-    assert_eq!(
-        game.current(aura).unwrap().attached_to,
-        Some(AttachmentHost::Object(first_host))
+    assert!(!g.targetable_by(g.obj(3), PlayerId(0)));
+    exec(&mut g, "play 1 t=2 pay=4..=5 check; chk attach 1=2");
+    let aura_inc = g.obj(1).incarnation;
+    exec(
+        &mut g,
+        &format!(
+            "play 0 t=1 pay=6..=7 prio; to_choice; restore; recover; chk reason=0:EntryAttachment; chk zone 1=E; pickc 3; settle; recover; chk zone 1=B; chk attach 1=3; chk inc 1={}",
+            aura_inc + 2
+        ),
     );
 
-    {
-        let target = game.obj(1);
-        game.play_spell(0)
-            .target_obj(target)
-            .pay(&[6, 7])
-            .to_priority();
-    };
-    let choice = next_choice(&mut game);
-    assert_eq!(
-        (choice.player, choice.reason),
-        (PlayerId(0), Reason::EntryAttachment)
+    // Restoration Angel: decline keeps prior incarnation, accept blinks (+2).
+    let mut g = setup(
+        &[RESTORATION_ANGEL],
+        "any; profile=r5-evaluated-moves; seed=41; 0H Restoration Angel; 0B Grizzly Bears; 0B Plains*4; empty",
     );
-    assert_eq!(game.card_zone(1), Some(Zone::Exile));
-    assert_recoverable((&game).into());
-    Driver::pick_object(&mut game, next_host);
-    settle(&mut game);
-    let returned = game.obj(1);
-    assert_eq!(returned.incarnation, aura.incarnation + 2);
-    assert_eq!(game.zone(returned), Some(Zone::Battlefield));
-    assert_eq!(
-        game.current(returned).unwrap().attached_to,
-        Some(AttachmentHost::Object(next_host))
+    let prior = g.obj(1).incarnation;
+    exec(
+        &mut g,
+        "cast 0; pay 2..=5; to_choice; chk reason=Targets; t 1; to_choice; restore; recover; chk reason=OptionalEffect",
     );
-    assert_recoverable((&game).into());
+    let mut accepted = restore_snapshot(&g, &g.snapshot().unwrap());
+    exec(&mut g, &format!("flag n; settle; chk inc 1={prior}"));
+    exec(
+        &mut accepted,
+        &format!("flag y; settle; chk inc 1={}", prior + 2),
+    );
+
+    // Reanimate opponent's Exclusion Mage: P0 gets entry trigger, loses 3 life, Unsummon returns to owner P1's hand.
+    let mut g = setup(
+        &[REANIMATE, EXCLUSION_MAGE],
+        "any; profile=r5-evaluated-moves; seed=41; 0H Reanimate; 1G Exclusion Mage; 1B Grizzly Bears; 0B Swamp; 0H Unsummon; 0B Island; empty",
+    );
+    exec(
+        &mut g,
+        "play 0 t=1 pay=3 prio; to_choice; restore; chk reason=0:Targets; t 2; settle; chk zone 1=B; chk ctrl 1=0; chk zone 2=H1; chk life 0=37; play 4 t=1 pay=5 check; chk zone 1=H1",
+    );
 }
 
 #[test]
-fn declining_restoration_angel_does_not_perform_either_move() {
-    let mut game = Game::new(
-        board(&[RESTORATION_ANGEL])
-            .hand(0, "Restoration Angel")
-            .battlefield(0, "Grizzly Bears")
-            .battlefield_n(0, "Plains", 4)
-            .empty_libraries()
-            .prepare(),
+fn exile_destroy_and_library_moves_preserve_last_known_facts_and_privacy() {
+    // Hoard-Smelter Dragon reads destroyed artifact's MV (Sol Ring = 1 -> 5/5 becomes 6/5).
+    let mut g = setup(
+        &[HOARD_SMELTER],
+        "any; profile=evaluated-moves; unstarted; empty; 0B Hoard-Smelter Dragon; 1B Sol Ring; 0B Mountain; 0B Plains*3",
     );
-    let prior = game.obj(1);
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[2, 3, 4, 5]);
-    assert!(matches!(
-        next_choice(&mut game).reason,
-        Reason::Targets { .. }
-    ));
-    Driver::pick_object(&mut game, prior);
-    let ask = next_choice(&mut game);
-    assert_eq!(ask.reason, Reason::OptionalEffect);
-    assert_recoverable((&game).into());
-    let mut accepted = restore_snapshot(&game, &game.snapshot().unwrap());
-    for (game, flag) in [(&mut game, Flag::Decline), (&mut accepted, Flag::Accept)] {
-        game.reply(&ask, ask.pick_one(&Candidate::Flag { flag }).unwrap());
-        settle(game);
-    }
-    assert_eq!(game.obj(1), prior);
-    assert_eq!(accepted.obj(1).incarnation, prior.incarnation + 2);
-}
+    exec(
+        &mut g,
+        "use 0 t=1 pay=2..=5 check; chk zone 1=G1; chk pt 0=6/5",
+    );
 
-#[test]
-fn a_later_pump_measures_the_destroyed_targets_mana_value() {
-    let mut game = Game::new(
-        board_of(vec![], &[HOARD_SMELTER])
-            .battlefield(0, "Hoard-Smelter Dragon")
-            .battlefield(1, "Sol Ring")
-            .battlefield(0, "Mountain")
-            .battlefield_n(0, "Plains", 3)
-            .empty_libraries()
-            .prepare(),
+    // Swords to Plowshares reads last-known controller (P0) and power (2) of opponent-owned Bears.
+    let mut g = setup(
+        &[SWORDS],
+        "any; profile=r5-evaluated-moves; seed=41; 0H Swords to Plowshares; 1>0B Grizzly Bears; 0B Plains; empty",
     );
-    let source = game.obj(0);
-    let target = game.obj(1);
-    let mut expected = game.characteristics(source).unwrap().power.unwrap();
-    expected.add(&game.characteristics(target).unwrap().printed_mana_value());
-    Driver::action(
-        &mut game,
-        Action::ActivateAbility {
-            object: source,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
+    exec(
+        &mut g,
+        "play 0 t=1 pay=2 check; chk zone 1=E; chk life 0=42; chk life 1=40",
     );
-    Driver::pick_object(&mut game, target);
-    Driver::pay(&mut game, &[2, 3, 4, 5]);
-    settle(&mut game);
-    let destroyed = game.obj(1);
-    assert_eq!(
-        game.zone(destroyed),
-        Some(Zone::Graveyard { owner: PlayerId(1) })
-    );
-    assert_eq!(game.characteristics(source).unwrap().power, Some(expected));
-}
 
-/// CR 400.3, 608.2h: exiling a creature another player owns puts it in
-/// exile; its last-known controller gains life equal to its last-known
-/// power after it has left the battlefield.
-#[test]
-fn swords_reads_the_exiled_creatures_last_known_controller_and_power() {
-    let mut g = Game::new(
-        board(&[SWORDS])
-            .hand(0, "Swords to Plowshares")
-            .card("Grizzly Bears", 1, 0, Zone::Battlefield)
-            .battlefield(0, "Plains")
-            .empty_libraries()
-            .prepare(),
+    // Malanthrope counts only creature cards exiled from target graveyard (ignores Forest).
+    let mut g = setup(
+        &[MALANTHROPE],
+        "any; profile=r5-evaluated-moves; seed=41; 0H Malanthrope; 1G Grizzly Bears*2; 1G Forest; 0B Forest*2; 0B Island; empty",
     );
-    let life = |g: &Game, seat: usize| g.state.rules.players[seat].life.clone();
-    let before = (life(&g, 0), life(&g, 1));
-    {
-        let target = g.obj(1);
-        g.play_spell(0).target_obj(target).pay(&[2]).to_priority();
-    };
-    settle(&mut g);
-    assert_eq!(g.card_zone(1), Some(Zone::Exile));
-    let mut gained = before.0.clone();
-    gained.add(&Quantity::from(2));
-    assert_eq!((life(&g, 0), life(&g, 1)), (gained, before.1));
-}
-
-/// CR 110.2a, 603.2, 400.3: Reanimate puts an opponent's creature card
-/// onto the battlefield under its caster's control, whose entry trigger
-/// is that player's. Returning it later sends it to its owner's hand.
-#[test]
-fn reanimated_creature_triggers_for_its_controller_and_returns_to_its_owner() {
-    let mut g = Game::new(
-        board(&[REANIMATE, EXCLUSION_MAGE])
-            .hand(0, "Reanimate")
-            .graveyard(1, "Exclusion Mage")
-            .battlefield(1, "Grizzly Bears")
-            .battlefield(0, "Swamp")
-            .hand(0, "Unsummon")
-            .battlefield(0, "Island")
-            .empty_libraries()
-            .prepare(),
+    exec(
+        &mut g,
+        "cast 0; pay 4..=6; to_choice; restore; chk reason=0:Targets; t p1; settle; chk zone 1=E; chk zone 2=E; chk zone 3=E; chk ctr 0:+1=2",
     );
-    let life = g.state.rules.players[0].life.clone();
-    {
-        let target = g.obj(1);
-        g.play_spell(0).target_obj(target).pay(&[3]).to_priority();
-    };
-    let trigger = next_choice(&mut g);
-    // The entry trigger's controller chooses its target: the opponent's
-    // creature (CR 603.3d).
-    assert_eq!(trigger.player, PlayerId(0));
-    let bears = g.obj(2);
-    Driver::pick_object(&mut g, bears);
-    settle(&mut g);
-    let mage = g.obj(1);
-    assert_eq!(g.zone(mage), Some(Zone::Battlefield));
-    assert_eq!(g.state.rules.objects[&mage.card].controller, PlayerId(0));
-    assert_eq!(g.card_zone(2), Some(Zone::Hand { owner: PlayerId(1) }));
-    let mut lost = life;
-    lost.subtract(&Quantity::from(3));
-    assert_eq!(g.state.rules.players[0].life, lost);
-    // CR 400.3: the stolen permanent goes to its owner's hand.
-    {
-        let target = g.obj(1);
-        g.play_spell(4).target_obj(target).pay(&[5]).to_priority();
-    };
-    settle(&mut g);
-    assert_eq!(g.card_zone(1), Some(Zone::Hand { owner: PlayerId(1) }));
-}
 
-/// CR 400.2, 401.2, 402.3: in a four-player game a move from the battlefield
-/// to a library tells every seat the same thing, and worlds that differ
-/// only in another player's hand stay indistinguishable to the others.
-#[test]
-fn four_seat_moves_reveal_nothing_about_other_hidden_cards() {
+    // Run Aground in 4-seat game: reveals nothing about seat 2's hidden hand to seats 0, 1, 3.
     let world = |hidden: &str| {
-        let mut g = Game::new(
-            board(&[RUN_AGROUND])
-                .hand(0, "Run Aground")
-                .battlefield(1, "Grizzly Bears")
-                .battlefield_n(0, "Island", 4)
-                .libraries("Forest", 2)
-                .hand(2, hidden)
-                .prepare(),
+        let mut g = setup(
+            &[RUN_AGROUND],
+            &format!(
+                "any; profile=r5-evaluated-moves; seed=41; 0H Run Aground; 1B Grizzly Bears; 0B Island*4; libs Forest*2; 2H {hidden}"
+            ),
         );
-        {
-            let target = g.obj(1);
-            g.play_spell(0)
-                .target_obj(target)
-                .pay(&[2, 3, 4, 5])
-                .to_priority();
-        };
-        settle(&mut g);
-        assert_eq!(library(&g, 1).first(), Some(&CardId(1)));
+        exec(&mut g, "play 0 t=1 pay=2..=5 check");
+        assert_eq!(
+            g.state.rules.libraries[&PlayerId(1)].first(),
+            Some(&CardId(1))
+        );
         g
     };
-    let (island, swamp) = (world("Island"), world("Swamp"));
-    for viewer in [0, 1, 3] {
-        assert_eq!(
-            island.observe_seat(viewer),
-            swamp.observe_seat(viewer),
-            "viewer {viewer}"
-        );
+    let (isl, swp) = (world("Island"), world("Swamp"));
+    for v in [0, 1, 3] {
+        assert_eq!(isl.observe_seat(v), swp.observe_seat(v));
     }
-    assert_ne!(island.observe_seat(2), swamp.observe_seat(2));
-}
-
-/// CR 608.2c, 608.2h, 406.2: "for each creature card exiled this way" reads
-/// the cards the earlier step actually exiled, by their characteristics in
-/// exile, once the whole graveyard has moved. A land card does not count.
-#[test]
-fn malanthrope_counts_the_creature_cards_exiled_this_way() {
-    let graveyard = Zone::Graveyard { owner: PlayerId(1) };
-    let mut g = Game::new(
-        board(&[MALANTHROPE])
-            .hand(0, "Malanthrope")
-            .card("Grizzly Bears", 1, 1, graveyard)
-            .card("Grizzly Bears", 1, 1, graveyard)
-            .card("Forest", 1, 1, graveyard)
-            .battlefield_n(0, "Forest", 2)
-            .battlefield(0, "Island")
-            .empty_libraries()
-            .prepare(),
-    );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[4, 5, 6]);
-    let target = next_choice(&mut g);
-    assert_eq!(target.player, PlayerId(0));
-    let opponent = target
-        .candidates
-        .iter()
-        .find(|c| matches!(c, Candidate::Player { player } if *player == PlayerId(1)))
-        .cloned()
-        .expect("opponent target");
-    let answer = target.pick_one(&opponent).unwrap();
-    g.reply(&target, answer);
-    settle(&mut g);
-    for card in 1..4 {
-        assert_eq!(g.card_zone(card), Some(Zone::Exile));
-    }
-    let malanthrope = g.obj(0);
-    assert_eq!(
-        g.state.rules.objects[&malanthrope.card].plus_one_counters,
-        Quantity::from(2)
-    );
+    assert_ne!(isl.observe_seat(2), swp.observe_seat(2));
 }

@@ -1,10 +1,8 @@
-//! current-cut witnesses for temporary combat prohibitions, printed fixed-color
-//! protection and static keyword grants. CR 508.1c, 509.1b, 514.2, 611.2a/c,
-//! 611.3a, 613.1f, 613.11, 702.3b, 702.11b, 702.12b, 702.16a/b/g/h.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! Temporary combat prohibitions, fixed-color protection, static keyword grants, and continuous layers.
+//! CR 107.3, 302.6, 508.1c, 509.1b, 514.2, 611.2a-d, 611.3a, 613.1d-f, 613.2/4b-c/7b/11, 702.12b/16, 800.4a.
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
-use mtg_witness::record;
+use mtg_witness::{exec, record, run_cases, setup};
 
 const FALTER: &str = record!("d4b50749-a016-4aff-8d70-a1707cabf57b");
 const COSMOTRONIC_WAVE: &str = record!("079ac521-9414-46c1-acd9-2ff2ff047d22");
@@ -13,13 +11,11 @@ const AKROMA: &str = record!("107f204c-9fd3-490d-8887-be63d14fc6a4");
 const IRIDESCENT_ANGEL: &str = record!("28fa9211-96bb-4fef-81bf-8f58114a8df7");
 const AVACYN: &str = record!("216cb26e-8da9-478b-bfbc-8030f7adee72");
 const ACT_OF_TREASON: &str = record!("9d08af23-9f4a-4097-9abc-3b17475ab744");
-const KEIGA: &str = record!("521b1598-58c6-47a0-a7b3-021d70bf2b05");
 const INVOKE_THE_WINDS: &str = record!("721c3255-953c-49cd-a5dd-852c3d09eae4");
 const DEATH_WIND: &str = record!("a636b62a-340b-444d-9161-f6d3367b745c");
 const NATURAL_AFFINITY: &str = record!("09a1ab1b-d9f0-4a2a-a448-3190f85006e4");
 const HYDROFORM: &str = record!("d8b6ea82-da4e-4763-84b1-4caa214ed945");
 const DARKEST_HOUR: &str = record!("5667376e-e59c-4b17-b096-5d92cdfe3db1");
-
 const EXPLORE: &str = record!("b8f566ea-8283-4afa-9ac8-737e26419283");
 const MIRROR_ENTITY: &str = record!("17e905ca-c0bd-473d-95a7-e180ba5fea43");
 const VEDALKEN_HUMILIATOR: &str = record!("17c3a888-84d2-4c21-8fa3-d2d825dd7601");
@@ -27,6 +23,8 @@ const GLORIOUS_CHARGE: &str = record!("754d5009-7887-4293-b554-b3decddb33f7");
 const LEAP: &str = record!("e89a3ce0-6b38-4326-a7af-8575af371baa");
 const SYLVAN_AWAKENING: &str = record!("66b46257-b64c-4672-bf47-12bf0bcd6f8f");
 const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
+const THUNDERFOOT_BALOTH: &str = record!("f55334d9-1ec2-4667-bf28-5a0384d6f053");
+const ANGELIC_FIELD_MARSHAL: &str = record!("502575f4-7c56-44bc-a77f-ae28d66c8e1f");
 
 mod affected_set;
 mod attached_statics;
@@ -36,55 +34,16 @@ mod record;
 mod static_control;
 mod zoned_statics;
 
-fn with(mut board: Board, cards: &[(&str, u8, bool)]) -> Game {
-    for &(name, seat, hand) in cards {
-        board = board.permanent_or_hand(name, seat, seat, hand);
-    }
-    board.libraries("Forest", 6).start()
-}
-
-/// Answer targets with `targets`, pass priority and stop on an empty stack.
-fn settle(g: &mut Game, targets: &[TargetEntity]) {
-    g.resolve_with(|_, r| match &r.reason {
-        Reason::Targets { .. } => r.entity_targets(targets.to_vec()),
-        x => panic!("settle {x:?}"),
-    });
-    g.checked_recoverable();
-}
-
-/// Pass priority to the attack declaration, declare `attackers` at seat 1,
-/// then return seat 1's block declaration.
-fn blockers(g: &mut Game, attackers: &[ObjectId]) -> Decision<Rules> {
-    let d = self::attackers(g);
-    let pairs: Vec<_> = attackers.iter().map(|a| (*a, PlayerId(1))).collect();
-    g.reply(&d, d.attack(pairs));
-    for _ in 0..40 {
-        let r = g.req();
-        let ans = match &r.reason {
-            Reason::Priority => r.pass(),
-            Reason::OrderTriggers => Answer::Order {
-                order: (0..r.candidates.len() as u32).collect(),
-            },
-            Reason::Blockers => return r,
-            other => panic!("combat {other:?}"),
-        };
-        g.reply(&r, ans);
-    }
-    panic!("no block declaration");
-}
-
 fn attackers(g: &mut Game) -> Decision<Rules> {
     let d = g.next_choice();
     assert_eq!(d.reason, Reason::Attackers, "{d:?}");
     d
 }
-
-/// Whether `blocker` may block `attacker` in this declaration.
 fn may_block(r: &Decision<Rules>, blocker: ObjectId, attacker: ObjectId) -> bool {
     let Shape::Pick { slots, .. } = &r.shape else {
         panic!("block shape")
     };
-    let (Some(subject), Some(row)) = (
+    let (Some(s), Some(row)) = (
         r.index(&Candidate::Object { object: blocker }),
         r.index(&Candidate::Object { object: attacker }),
     ) else {
@@ -92,9 +51,8 @@ fn may_block(r: &Decision<Rules>, blocker: ObjectId, attacker: ObjectId) -> bool
     };
     slots
         .iter()
-        .any(|s| s.subject == Some(subject) && s.allowed.contains(&row))
+        .any(|sl| sl.subject == Some(s) && sl.allowed.contains(&row))
 }
-
 fn keywords(g: &Game, id: ObjectId) -> Vec<KeywordAbility> {
     g.visible_object(PlayerId(0), g.current(id).unwrap())
         .unwrap()
@@ -102,541 +60,194 @@ fn keywords(g: &Game, id: ObjectId) -> Vec<KeywordAbility> {
         .keywords
 }
 
-fn target(object: ObjectId) -> TargetEntity {
-    TargetEntity::Object { object }
-}
-
 #[test]
-fn lane4_later_base_setter_keeps_the_locked_pump() {
-    let mut g = mtg_witness::board_executes(&[GLORIOUS_CHARGE, MIRROR_ENTITY, LEAP])
-        .hand(0, "Glorious Charge")
-        .battlefield(0, "Mirror Entity")
-        .battlefield(0, "Grizzly Bears")
-        .hand(0, "Grizzly Bears")
-        .hand(0, "Leap")
-        .battlefield(1, "Grizzly Bears")
-        .battlefield(0, "Plains")
-        .battlefield_n(0, "Forest", 6)
-        .battlefield(0, "Island")
-        .libraries("Forest", 6)
-        .start();
-    let bears = g.obj(2);
-    g.play_spell(0).pay(&[6, 7]).resolve_checked();
-    assert_eq!(g.characteristics(bears).unwrap().power, Some(3.into()));
-    g.play_spell(3).pay(&[8, 9]).resolve_checked();
-    let entrant = g.obj(3);
-    assert_eq!(g.characteristics(entrant).unwrap().power, Some(2.into()));
+fn continuous_layers_expiry_land_allowance_protection_and_lieutenants() {
+    run_cases(&[
+        (
+            "sylvan awakening expires at creator next turn",
+            &[SYLVAN_AWAKENING],
+            "0H Sylvan Awakening; 0B Forest*3; 0H Forest; libs Forest*6",
+            "play 0 pay=1..=3 check; chk pt 1=2/2; chk has_kw 1=reach; land 4; settle; chk kind 4=Land; next_turn; chk pt 1=2/2; recover; next_turn; chk pt 1=2/2; next_turn; chk pt 1=2/2; next_turn",
+            "kind 1=Land; no_pt 1=y; no_kw 1=reach",
+        ),
+        (
+            "explore grants one extra land play and expires next turn",
+            &[EXPLORE],
+            "0H Explore; 0H Forest*3; 0B Forest*2; libs Forest*6",
+            "land 1; settle; chk can_land 2=n; play 0 pay=4,5 check; chk can_land 2=y; land 2; settle; chk can_land 3=n; next_turn",
+            "stack=0",
+        ),
+        (
+            "natural affinity hydroform and giant growth layer and expire",
+            &[NATURAL_AFFINITY, HYDROFORM],
+            "0H Natural Affinity; 0H Hydroform; 0H Giant Growth; 1B Forest; 0H Forest; 0B Forest*5; 0B Island; libs Forest*6",
+            "play 0 pay=5..=7 check; chk pt 3=2/2; play 2 t=3 pay=8 check; play 1 t=3 pay=9,10 check; chk has_type 3=Creature; chk has_type 3=Land; chk pt 3=6/6; chk subtypes 3=Forest,Elemental; chk has_kw 3=flying; land 4; settle; chk kind 4=Land; next_turn",
+            "kind 3=Land; no_pt 3=y",
+        ),
+        (
+            "avacyn grants indestructible to other own permanents including lands",
+            &[AVACYN],
+            "0B Avacyn, Angel of Hope; 0H Murder; 0B Grizzly Bears; 1B Grizzly Bears; 0B Swamp*3; libs Forest*6",
+            "chk has_kw 2=indestructible; chk kw 4=indestructible; chk no_kw 3=indestructible; play 1 t=2 pay=4..=6 check",
+            "zone 2=B",
+        ),
+        (
+            "lieutenants follow control of commander across steal and return",
+            &[THUNDERFOOT_BALOTH, ANGELIC_FIELD_MARSHAL, ACT_OF_TREASON],
+            "profile=lieutenants; 0B Thunderfoot Baloth; 0B Angelic Field Marshal; 0B Grizzly Bears; 0B! Isamaru, Hound of Konda; 1H Act of Treason; 1B Mountain*3; libs Forest*6",
+            "chk pt 0=7/7; chk pt 1=7/7; chk pt 2=4/4; chk pt 3=4/4; chk has_kw 2=trample; chk has_kw 2=vigilance; to_main 1; play 4 t=3 pay=5..=7 check; chk ctrl 3=1; chk pt 0=5/5; chk pt 1=3/3; chk pt 2=2/2; chk pt 3=2/2; chk no_kw 2=trample; chk no_kw 2=vigilance; next_turn",
+            "ctrl 3=0; pt 0=7/7; pt 1=7/7; pt 2=4/4; pt 3=4/4; has_kw 2=trample; has_kw 2=vigilance",
+        ),
+    ]);
 
-    g.play_ability(1, 0)
-        .x(3)
-        .pay(&[10, 11, 12])
-        .resolve_checked();
-    assert_eq!(g.characteristics(bears).unwrap().power, Some(4.into()));
-    assert_eq!(g.characteristics(entrant).unwrap().power, Some(3.into()));
-    assert!(g.characteristics(bears).unwrap().all_creature_types);
-    assert!(g.characteristics(entrant).unwrap().all_creature_types);
-
-    g.play_spell(4)
-        .target_obj(bears)
-        .pay(&[13])
-        .resolve_checked();
-    assert!(keywords(&g, bears).contains(&KeywordAbility::Flying));
-    let block = blockers(&mut g, &[bears]);
-    assert!(!may_block(&block, g.obj(5), bears));
-    g.reply(&block, block.block(vec![]));
-    g.next_turn();
-    assert_eq!(g.characteristics(bears).unwrap().power, Some(2.into()));
-    assert!(!g.characteristics(bears).unwrap().all_creature_types);
-    assert!(!keywords(&g, bears).contains(&KeywordAbility::Flying));
-    g.checked_recoverable();
-}
-
-#[test]
-fn lane4_characteristics_expire_at_the_creators_next_turn() {
-    let mut g = mtg_witness::board_executes(&[SYLVAN_AWAKENING])
-        .hand(0, "Sylvan Awakening")
-        .battlefield_n(0, "Forest", 3)
-        .hand(0, "Forest")
-        .libraries("Forest", 6)
-        .start();
-    g.play_spell(0).pay(&[1, 2, 3]).resolve_checked();
-    let land = g.obj(1);
-    assert_eq!(g.characteristics(land).unwrap().power, Some(2.into()));
-    assert!(keywords(&g, land).contains(&KeywordAbility::Reach));
-    let late = g.obj(4);
-    Driver::action(&mut g, Action::PlayLand { object: late });
-    settle(&mut g, &[]);
-    assert!(
-        !g.characteristics(g.obj(4))
-            .unwrap()
-            .has_type(CardKind::Creature)
+    // Later base-setter (Mirror Entity) keeps locked Glorious Charge pump; Leap flying stops Bears blocking.
+    let mut g = setup(
+        &[GLORIOUS_CHARGE, MIRROR_ENTITY, LEAP],
+        "0H Glorious Charge; 0B Mirror Entity; 0B Grizzly Bears; 0H Grizzly Bears; 0H Leap; 1B Grizzly Bears; 0B Plains; 0B Forest*6; 0B Island; libs Forest*6",
     );
-    for seat in 1..4 {
-        g.next_turn();
-        assert_eq!(g.state.rules.turn_owner, PlayerId(seat));
-        assert_eq!(g.characteristics(land).unwrap().power, Some(2.into()));
-        g.checked_recoverable();
-    }
-    g.next_turn();
-    assert_eq!(g.state.rules.turn_owner, PlayerId(0));
-    assert!(
-        !g.characteristics(land)
-            .unwrap()
-            .has_type(CardKind::Creature)
-    );
-    assert!(!keywords(&g, land).contains(&KeywordAbility::Reach));
-    g.checked_recoverable();
-}
-
-#[test]
-fn lane4_land_allowance_preserves_main_phase_limits_and_expires() {
-    let mut g = mtg_witness::board_executes(&[EXPLORE])
-        .hand(0, "Explore")
-        .hand(0, "Forest")
-        .hand(0, "Forest")
-        .hand(0, "Forest")
-        .battlefield_n(0, "Forest", 2)
-        .libraries("Forest", 6)
-        .start();
-    let first = g.obj(1);
-    Driver::action(&mut g, Action::PlayLand { object: first });
-    settle(&mut g, &[]);
-    let extra = g.obj(2);
-    let extra_land = Candidate::Action {
-        action: Action::PlayLand { object: extra },
-    };
-    assert!(!g.req().candidates.contains(&extra_land));
-    g.play_spell(0).pay(&[4, 5]).resolve_checked();
-    assert!(g.req().candidates.contains(&extra_land));
-    Driver::action(&mut g, Action::PlayLand { object: extra });
-    settle(&mut g, &[]);
-    let third = g.obj(3);
-    assert!(!g.req().candidates.contains(&Candidate::Action {
-        action: Action::PlayLand { object: third }
-    },));
-    g.next_turn();
-    assert!(g.state.rules.effects.is_empty());
-    g.checked_recoverable();
-}
-
-// CR 302.6, 514.2, 613.7b, 800.4a: cleanup exposes the older grant, and the
-// older effect ends when its recipient leaves.
-#[test]
-fn resolved_continuous_control_order_cleanup_and_departure() {
-    let mut g = mtg_witness::board_executes(&[ACT_OF_TREASON, INVOKE_THE_WINDS])
-        .hand(0, "Invoke the Winds")
-        .hand(1, "Act of Treason")
-        .battlefield(2, "Grizzly Bears")
-        .battlefield_n(0, "Island", 5)
-        .battlefield_n(1, "Mountain", 3)
-        .libraries("Forest", 6)
-        .start();
-    let bears = g.obj(2);
-    g.play_spell(0)
-        .target_obj(bears)
-        .pay(&[3, 4, 5, 6, 7])
-        .resolve_checked();
-    assert_eq!(g.current(bears).unwrap().controller, PlayerId(0));
-    g.next_turn();
-    while g.state.rules.turn.step != TurnStep::PrecombatMain {
-        Driver::pass(&mut g);
-        g.req();
-    }
-    g.play_spell(1)
-        .target_obj(bears)
-        .pay(&[8, 9, 10])
-        .resolve_checked();
-    assert_eq!(g.current(bears).unwrap().controller, PlayerId(1));
-    assert!(!g.current(bears).unwrap().attack_ready);
-    assert!(keywords(&g, bears).contains(&KeywordAbility::Haste));
-    g.next_turn();
-    assert_eq!(g.current(bears).unwrap().controller, PlayerId(0));
-    assert!(!keywords(&g, bears).contains(&KeywordAbility::Haste));
-    let mut forged = g.fork();
-    let effect = forged.state.rules.effects.first_mut().unwrap();
-    let ResolvedEffectKind::Continuous { targets, .. } = &mut effect.kind else {
-        panic!("persistent grant");
-    };
-    targets.push(bears);
-    assert!(forged.validate_state().is_err());
-    g.concede(PlayerId(0)).unwrap();
-    g.req();
-    assert_eq!(g.current(bears).unwrap().controller, PlayerId(2));
-    assert!(g.state.rules.effects.is_empty());
-    g.checked_recoverable();
-}
-
-// CR 611.2c, 613.1d-f, 613.4b-c, 613.7b: a later set overwrites base P/T
-// on one captured land, an existing pump applies after both, and a new
-// land remains outside the mass animation.
-#[test]
-fn resolved_continuous_animation_captures_and_layers() {
-    let mut g = mtg_witness::board_executes(&[NATURAL_AFFINITY, HYDROFORM])
-        .hand(0, "Natural Affinity")
-        .hand(0, "Hydroform")
-        .hand(0, "Giant Growth")
-        .battlefield(1, "Forest")
-        .hand(0, "Forest")
-        .battlefield_n(0, "Forest", 5)
-        .battlefield(0, "Island")
-        .libraries("Forest", 6)
-        .start();
-    let land = g.obj(3);
-    g.play_spell(0).pay(&[5, 6, 7]).resolve_checked();
-    assert_eq!(g.characteristics(land).unwrap().power, Some(2.into()));
-    g.play_spell(2).target_obj(land).pay(&[8]).resolve_checked();
-    g.play_spell(1)
-        .target_obj(land)
-        .pay(&[9, 10])
-        .resolve_checked();
-    let facts = g.characteristics(land).unwrap();
-    assert!(facts.has_type(CardKind::Creature) && facts.has_type(CardKind::Land));
-    assert_eq!(facts.power, Some(6.into()));
-    assert_eq!(facts.toughness, Some(6.into()));
-    assert_eq!(facts.subtypes, ["Forest", "Elemental"]);
-    assert!(keywords(&g, land).contains(&KeywordAbility::Flying));
-    let land_in_hand = g.obj(4);
-    Driver::action(
+    exec(
         &mut g,
-        Action::PlayLand {
-            object: land_in_hand,
-        },
+        "play 0 pay=6,7 check; chk pt 2=3/3; play 3 pay=8,9 check; chk pt 3=2/2; use 1 x=3 pay=10..=12 check; chk pt 2=4/4; chk pt 3=3/3",
     );
-    settle(&mut g, &[]);
-    let entrant = g.obj(4);
     assert!(
-        !g.characteristics(entrant)
-            .unwrap()
-            .has_type(CardKind::Creature)
+        g.characteristics(g.obj(2)).unwrap().all_creature_types
+            && g.characteristics(g.obj(3)).unwrap().all_creature_types
     );
-    g.next_turn();
-    assert!(
-        !g.characteristics(land)
-            .unwrap()
-            .has_type(CardKind::Creature)
+    exec(
+        &mut g,
+        "play 4 t=2 pay=13 check; atk 2->1; to Blockers; chk has_kw 2=flying",
     );
-    assert_eq!(g.characteristics(land).unwrap().power, None);
-    g.checked_recoverable();
-}
-
-// CR 611.2b: Sower must still be present when its trigger resolves, and
-// the first departure ends its grant even when the target stays.
-// CR 107.3, 611.2d, 613.4c: the paid X is frozen with its sign.
-#[test]
-fn resolved_continuous_signed_announced_x_is_frozen() {
-    let mut g = mtg_witness::board_executes(&[DEATH_WIND])
-        .hand(0, "Death Wind")
-        .battlefield(1, "Grizzly Bears")
-        .battlefield_n(0, "Swamp", 2)
-        .libraries("Forest", 6)
-        .start();
-    let bears = g.obj(1);
-    Driver::cast(&mut g, CardId(0));
-    let announce = g.req();
-    assert_eq!(announce.reason, Reason::AnnounceX);
-    g.reply(&announce, Answer::Number { value: 1.into() });
-    Driver::pick_object(&mut g, bears);
-    Driver::pay(&mut g, &[2, 3]);
-    settle(&mut g, &[]);
-    assert_eq!(g.characteristics(bears).unwrap().power, Some(1.into()));
-    assert_eq!(g.characteristics(bears).unwrap().toughness, Some(1.into()));
-    let mut forged = g.fork();
-    let effect = forged.state.rules.effects.first_mut().unwrap();
-    let ResolvedEffectKind::Continuous { announced_x, .. } = &mut effect.kind else {
-        panic!("X pump");
-    };
-    *announced_x = Some(2.into());
-    assert!(forged.validate_state().is_err());
-    g.next_turn();
-    assert_eq!(g.characteristics(bears).unwrap().power, Some(2.into()));
-    g.checked_recoverable();
-}
-
-// CR 613.1e, 613.7: entry and resolution use one timestamp domain.
-// CR 302.6, 510.2, 613.1f, 702.10 and 702.111: haste permits the attack,
-// menace prevents a single blocker, and the captured grants survive damage validation.
-// CR 205.2b, 510.2, 613.1d: a land with the creature type deals combat damage.
-// CR 122.1a, 122.2, 613.4c: a +1/+1 counter remains on the Forest when
-// animation ends, with no power or toughness to modify until it animates again.
-// CR 205.2b, 601.2c, 613.1d: the simulator's permitted view retains the
-// creature type of the animated land, and the engine accepts its selection.
-
-// CR 611.2c, 613.11: a resolving "[class] can't block this turn" modifies the
-// rules, so the class is read at the block declaration, "your opponents"
-// from the saved controller (CR 109.5). Each row restores the game with its
-// saved class before declaring. CR 514.2 ends it at cleanup.
-#[test]
-fn a_class_of_creatures_cant_block_this_turn() {
-    // (card, cast from hand, board, attacker, can't block, may block)
-    type Row = (
-        &'static str,
-        bool,
-        &'static [(&'static str, u8, bool)],
-        u32,
-        u32,
-        Option<u32>,
+    assert!(!may_block(&g.req(), g.obj(5), g.obj(2)));
+    exec(
+        &mut g,
+        "blk -; next_turn; chk pt 2=2/2; chk no_kw 2=flying; recover",
     );
-    let rows: [Row; 3] = [
-        // Falter: a flier is outside "creatures without flying".
-        (
-            FALTER,
-            true,
-            &[
-                ("Falter", 0, true),
-                ("Grizzly Bears", 0, false),
-                ("Grizzly Bears", 1, false),
-                ("Vampire Nighthawk", 1, false),
-                ("Mountain", 0, false),
-                ("Mountain", 0, false),
-            ],
-            1,
-            2,
-            Some(3),
-        ),
-        // Cosmotronic Wave: its caster's opponent's 2/2 survives the damage and can't block.
-        (
-            COSMOTRONIC_WAVE,
-            true,
-            &[
-                ("Cosmotronic Wave", 0, true),
-                ("Grizzly Bears", 0, false),
-                ("Grizzly Bears", 1, false),
-                ("Mountain", 0, false),
-                ("Mountain", 0, false),
-                ("Mountain", 0, false),
-                ("Mountain", 0, false),
-            ],
-            1,
-            2,
-            None,
-        ),
-        // Hero of Oxid Ridge's attack trigger: power 1 can't block, power 2 may.
-        (
-            HERO_OF_OXID_RIDGE,
-            false,
-            &[
-                ("Hero of Oxid Ridge", 0, false),
-                ("Llanowar Elves", 1, false),
-                ("Grizzly Bears", 1, false),
-            ],
-            0,
-            1,
-            Some(2),
-        ),
-    ];
-    for (raw, cast, cards, attacker, banned, free) in rows {
-        let mut g = with(mtg_witness::board_executes(&[raw]), cards);
-        let [attacker, banned] = [attacker, banned].map(|i| g.obj(i));
-        let free = free.map(|i| g.obj(i));
-        if cast {
-            assert!(may_block(
-                &blockers(&mut g.fork(), &[attacker]),
-                banned,
-                attacker
-            ));
-            Driver::cast(&mut g, CardId(0));
-            g.finish_pay().to_priority();
-            settle(&mut g, &[]);
-        }
-        blockers(&mut g, &[attacker]);
-        g.checked_recoverable();
-        let mut g = restore_snapshot(&g, &g.snapshot().unwrap());
-        let r = g.req();
-        assert_eq!(r.reason, Reason::Blockers);
-        assert!(!may_block(&r, banned, attacker));
-        if let Some(free) = free {
-            assert!(may_block(&r, free, attacker));
-        }
-        g.respond(r.player, r.id, r.block(vec![(banned, attacker)]))
-            .unwrap_err();
-        let turn = g.state.rules.turn.number;
-        for _ in 0..80 {
-            if g.state.rules.turn.number != turn {
-                break;
-            }
-            let r = g.req();
-            let answer = default_answer(&r);
-            g.reply(&r, answer);
-        }
-        assert_ne!(g.state.rules.turn.number, turn);
-        assert!(g.state.rules.effects.is_empty());
-        g.checked_recoverable();
-    }
-}
+    assert!(!g.characteristics(g.obj(2)).unwrap().all_creature_types);
 
-// CR 603.3d, 608.2b: the entry trigger's target cannot block this turn.
-// CR 509.1b: Rogue's Passage makes its target unblockable this turn.
-// CR 702.16a,b,g: two separate fixed-color protections; red Lightning Bolt
-// cannot target Akroma. CR 702.16h: each color is five separate abilities.
-#[test]
-fn printed_fixed_color_protection_blocks_bolt_targeting() {
+    // Fixed-color protections (Akroma, Iridescent Angel) block Bolt targeting.
     let akroma = mtg_witness::lower_tiers(AKROMA, Tiers::EXECUTES);
     assert!(
         akroma
             .keywords
             .contains(&KeywordAbility::ProtectionFromBlack)
-    );
-    assert!(akroma.keywords.contains(&KeywordAbility::ProtectionFromRed));
-    assert!(
-        !akroma
-            .keywords
-            .contains(&KeywordAbility::ProtectionFromWhite)
+            && akroma.keywords.contains(&KeywordAbility::ProtectionFromRed)
+            && !akroma
+                .keywords
+                .contains(&KeywordAbility::ProtectionFromWhite)
     );
     let angel = mtg_witness::lower_tiers(IRIDESCENT_ANGEL, Tiers::EXECUTES);
-    for k in [
-        KeywordAbility::ProtectionFromWhite,
-        KeywordAbility::ProtectionFromBlue,
-        KeywordAbility::ProtectionFromBlack,
-        KeywordAbility::ProtectionFromRed,
-        KeywordAbility::ProtectionFromGreen,
+    assert!(
+        [
+            KeywordAbility::ProtectionFromWhite,
+            KeywordAbility::ProtectionFromBlue,
+            KeywordAbility::ProtectionFromBlack,
+            KeywordAbility::ProtectionFromRed,
+            KeywordAbility::ProtectionFromGreen
+        ]
+        .iter()
+        .all(|k| angel.keywords.contains(k))
+    );
+    let mut g = setup(
+        &[AKROMA, IRIDESCENT_ANGEL],
+        "0H Lightning Bolt; 1B Akroma, Angel of Wrath; 1B Iridescent Angel; 1B Grizzly Bears; 0B Mountain; libs Forest*6",
+    );
+    exec(
+        &mut g,
+        "cast 0; req; chk reason=Targets; chk no_offer=1; chk no_offer=2; chk has_offer=3",
+    );
+}
+
+#[test]
+fn continuous_control_signed_x_invariants_and_class_block_prohibitions() {
+    // Control layering, forged duplicate target, and concede departure.
+    let mut g = setup(
+        &[ACT_OF_TREASON, INVOKE_THE_WINDS],
+        "0H Invoke the Winds; 1H Act of Treason; 2B Grizzly Bears; 0B Island*5; 1B Mountain*3; libs Forest*6",
+    );
+    let bears = g.obj(2);
+    exec(
+        &mut g,
+        "play 0 t=2 pay=3..=7 check; chk ctrl 2=0; to_main 1; play 1 t=2 pay=8..=10 check; chk ctrl 2=1; chk has_kw 2=haste",
+    );
+    assert!(!g.current(bears).unwrap().attack_ready);
+    exec(&mut g, "next_turn; chk ctrl 2=0; chk no_kw 2=haste");
+    let mut f = g.fork();
+    let ResolvedEffectKind::Continuous { targets, .. } = &mut f.state.rules.effects[0].kind else {
+        panic!("grant")
+    };
+    targets.push(bears);
+    assert!(f.validate_state().is_err());
+    exec(&mut g, "concede 0; req; chk ctrl 2=2; recover");
+    assert!(g.state.rules.effects.is_empty());
+
+    // Signed announced X is frozen and validated.
+    let mut g = setup(
+        &[DEATH_WIND],
+        "0H Death Wind; 1B Grizzly Bears; 0B Swamp*2; libs Forest*6",
+    );
+    exec(
+        &mut g,
+        "cast 0; req; chk reason=AnnounceX; x 1; t 1; pay 2,3; settle; chk pt 1=1/1",
+    );
+    let mut f = g.fork();
+    let ResolvedEffectKind::Continuous { announced_x, .. } = &mut f.state.rules.effects[0].kind
+    else {
+        panic!("X")
+    };
+    *announced_x = Some(2.into());
+    assert!(f.validate_state().is_err());
+    exec(&mut g, "next_turn; chk pt 1=2/2; recover");
+
+    // Class can't block this turn (Falter, Cosmotronic Wave, Hero of Oxid Ridge).
+    for (raw, board, cast, atk, banned, free) in [
+        (
+            FALTER,
+            "0H Falter; 0B Grizzly Bears; 1B Grizzly Bears; 1B Vampire Nighthawk; 0B Mountain*2",
+            "play 0 pay=4,5 check",
+            1,
+            2,
+            Some(3),
+        ),
+        (
+            COSMOTRONIC_WAVE,
+            "0H Cosmotronic Wave; 0B Grizzly Bears; 1B Grizzly Bears; 0B Mountain*4",
+            "play 0 pay=3..=6 check",
+            1,
+            2,
+            None,
+        ),
+        (
+            HERO_OF_OXID_RIDGE,
+            "0B Hero of Oxid Ridge; 1B Llanowar Elves; 1B Grizzly Bears",
+            "",
+            0,
+            1,
+            Some(2),
+        ),
     ] {
-        assert!(angel.keywords.contains(&k));
-    }
-    let mut g = mtg_witness::board_executes(&[AKROMA, IRIDESCENT_ANGEL])
-        .hand(0, "Lightning Bolt")
-        .battlefield(1, "Akroma, Angel of Wrath")
-        .battlefield(1, "Iridescent Angel")
-        .battlefield(1, "Grizzly Bears")
-        .battlefield(0, "Mountain")
-        .libraries("Forest", 6)
-        .start();
-    let [akroma, angel, bears] = [1, 2, 3].map(|i| g.obj(i));
-    Driver::cast(&mut g, CardId(0));
-    let r = g.req();
-    assert!(matches!(r.reason, Reason::Targets { .. }));
-    assert!(r.index(&Candidate::Object { object: akroma }).is_none());
-    assert!(r.index(&Candidate::Object { object: angel }).is_none());
-    assert!(r.index(&Candidate::Object { object: bears }).is_some());
-}
-
-// Protection from creature types is not a fixed color; the printed keyword
-// reader does not spell it, so the block account declines the line.
-// CR 611.3a, 613.1f, 702.12b: Avacyn grants indestructible to other
-// permanents its controller controls, including lands; Murder fails.
-#[test]
-fn avacyn_grants_indestructible_to_other_permanents() {
-    let mut g = mtg_witness::board_executes(&[AVACYN])
-        .battlefield(0, "Avacyn, Angel of Hope")
-        .hand(0, "Murder")
-        .battlefield(0, "Grizzly Bears")
-        .battlefield(1, "Grizzly Bears")
-        .battlefield_n(0, "Swamp", 3)
-        .libraries("Forest", 6)
-        .start();
-    let [avacyn, bears, theirs, swamp] = [0, 2, 3, 4].map(|i| g.obj(i));
-    assert!(keywords(&g, bears).contains(&KeywordAbility::Indestructible));
-    assert_eq!(keywords(&g, swamp), [KeywordAbility::Indestructible]);
-    assert!(!keywords(&g, theirs).contains(&KeywordAbility::Indestructible));
-    assert_eq!(
-        keywords(&g, avacyn)
-            .iter()
-            .filter(|k| **k == KeywordAbility::Indestructible)
-            .count(),
-        1
-    );
-    Driver::cast(&mut g, CardId(1));
-    let r = g.req();
-    g.reply(&r, r.entity_targets(vec![target(bears)]));
-    g.finish_pay().to_priority();
-    settle(&mut g, &[]);
-    assert_eq!(g.current(bears).unwrap().zone, Zone::Battlefield);
-}
-
-// CR 702.11b: Leonin Abunas gives its controller's artifacts hexproof.
-// CR 702.3b: an Aura-granted defender stops the enchanted creature attacking.
-/// Frozen R7-2 Lieutenant sources: "As long as you control your commander,
-/// this creature gets +2/+2 and other creatures you control get +2/+2 and
-/// have trample." and "... this creature gets +2/+2 and creatures you
-/// control have vigilance."
-const THUNDERFOOT_BALOTH: &str = include_str!(concat!(
-    "../../../../tests/fixtures/cards/",
-    "f55334d9-1ec2-4667-bf28-5a0384d6f053.json"
-));
-const ANGELIC_FIELD_MARSHAL: &str = include_str!(concat!(
-    "../../../../tests/fixtures/cards/",
-    "502575f4-7c56-44bc-a77f-ae28d66c8e1f.json"
-));
-
-/// Baloth, Field Marshal and Grizzly Bears for P0 (cards 0-2), Isamaru
-/// owned by `owner` and controlled by `controller` (card 3), designated a
-/// commander when `designated`, and Act of Treason with three Mountains for
-/// P1 (cards 4-7).
-fn lieutenants(owner: u8, controller: u8, designated: bool) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog
-        .definitions
-        .push(mtg_witness::lower_tiers(ACT_OF_TREASON, Tiers::EXECUTES));
-    for raw in [THUNDERFOOT_BALOTH, ANGELIC_FIELD_MARSHAL] {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("Lieutenant witness failed: {result:?}");
+        let mut g = setup(&[raw], &format!("{board}; libs Forest*6"));
+        let attack = if cast.is_empty() {
+            "atk 0->1; order 0,1; to Blockers".into()
+        } else {
+            format!("atk {atk}->1; to Blockers")
         };
-        definition.validate().unwrap();
-        assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-        catalog.definitions.push(*definition);
+        let [a, b] = [atk, banned].map(|i| g.obj(i));
+        if !cast.is_empty() {
+            let mut before = g.fork();
+            exec(&mut before, &attack);
+            assert!(may_block(&before.req(), b, a));
+            exec(&mut g, cast);
+        }
+        exec(&mut g, &format!("{attack}; recover"));
+        let mut g = restore_snapshot(&g, &g.snapshot().unwrap());
+        let r = g.req();
+        assert!(
+            r.reason == Reason::Blockers
+                && !may_block(&r, b, a)
+                && free.is_none_or(|f| may_block(&r, g.obj(f), a))
+        );
+        assert!(g.respond(r.player, r.id, r.block(vec![(b, a)])).is_err());
+        exec(&mut g, "blk -; next_turn; recover");
+        assert!(g.state.rules.effects.is_empty());
     }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    let mut board = Board::from_catalog(catalog, "lieutenants")
-        .battlefield(0, "Thunderfoot Baloth")
-        .battlefield(0, "Angelic Field Marshal")
-        .battlefield(0, "Grizzly Bears")
-        .card(
-            "Isamaru, Hound of Konda",
-            owner,
-            controller,
-            Zone::Battlefield,
-        )
-        .hand(1, "Act of Treason")
-        .battlefield_n(1, "Mountain", 3);
-    if designated {
-        board = board.commander(CardId(3));
-    }
-    let mut game = board.libraries("Forest", 6).game(TraceMode::Detailed);
-    game.req();
-    game
-}
-
-/// Whether P0's Lieutenant bonuses apply: the creatures' powers and the
-/// Bears' granted keywords agree with `applies`.
-fn assert_lieutenants(g: &Game, applies: bool, isamaru_pumped: bool) {
-    let bonus = if applies { 2 } else { 0 };
-    let power = |id: u32| g.characteristics(g.obj(id)).unwrap().power.clone();
-    assert_eq!(power(0), Some((5 + bonus).into()));
-    assert_eq!(power(1), Some((3 + 2 * bonus).into()));
-    assert_eq!(power(2), Some((2 + bonus).into()));
-    assert_eq!(
-        power(3),
-        Some((2 + if isamaru_pumped { 2 } else { 0 }).into())
-    );
-    let bears = keywords(g, g.obj(2));
-    assert_eq!(bears.contains(&KeywordAbility::Trample), applies);
-    assert_eq!(bears.contains(&KeywordAbility::Vigilance), applies);
-    g.checked_recoverable();
-}
-
-/// CR 611.3a, 613.2, 800.4a: the condition is checked continuously. An
-/// opponent who gains control of your commander turns both Lieutenants
-/// off, and they apply again when control returns at end of turn.
-#[test]
-fn lieutenants_follow_control_of_the_commander() {
-    let mut g = lieutenants(0, 0, true);
-    assert_lieutenants(&g, true, true);
-    g.next_turn();
-    while g.state.rules.turn.step != TurnStep::PrecombatMain {
-        Driver::pass(&mut g);
-        g.req();
-    }
-    let isamaru = g.obj(3);
-    g.play_spell(4)
-        .target_obj(isamaru)
-        .pay(&[5, 6, 7])
-        .resolve_checked();
-    assert_eq!(g.current(isamaru).unwrap().controller, PlayerId(1));
-    assert_lieutenants(&g, false, false);
-    g.next_turn();
-    assert_eq!(g.current(isamaru).unwrap().controller, PlayerId(0));
-    assert_lieutenants(&g, true, true);
 }

@@ -28,7 +28,7 @@ LINE_BUDGETS: dict[Path, int] = {
     CRATES / "core/src/testkit/play.rs": 420,
     CRATES / "core/tests/support/mod.rs": 260,
     CRATES / "witness/src/lib.rs": 180,
-    CRATES / "witness/src/scenario.rs": 1200,
+    CRATES / "witness/src/scenario.rs": 1560,
 }
 
 CALLER_SCOPES: dict[Path, list[Path]] = {

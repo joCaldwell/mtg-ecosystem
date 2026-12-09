@@ -10,7 +10,7 @@ use mtg_contracts::{
     kir::{Tiers, definition_tiers},
 };
 use mtg_core::testkit::{Board, FixtureCatalog};
-pub use scenario::{check, exec, run, run_cases, setup};
+pub use scenario::{check, exec, reject_forged, run, run_cases, setup};
 use std::{
     collections::HashMap,
     sync::{Mutex, OnceLock},

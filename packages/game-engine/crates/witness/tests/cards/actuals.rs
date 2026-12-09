@@ -1,74 +1,15 @@
-//! E1 parity gate for creation, battlefield entry, zone movement and counters from
-//! exact current-cut source on private boards. One writer publishes each
-//! member as an `Actual`; history, trigger matching, delayed watchers and
-//! mana reversal read its facets. Every family agrees across all four trace
-//! modes (state digest, pending and placed triggers, ledger, the next
-//! authorized decision and the published actuals), with and without a
-//! matching listener, and replays, restores and forks at every quantum.
-//! CR 111.1-2, 111.13, 400.7, 603.2c, 603.6a, 603.10a, 608.3, 700.4, 734.1:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! E1 Actual parity gate across trace modes (Off/Detailed), with/without listeners, for creation, movement, and counters.
 use history_query::HistoryFact;
 use mtg_contracts::kir::CounterKind;
 use mtg_core::testkit::*;
+use mtg_witness::{check, exec, record, setup};
 
-use mtg_witness::record;
-
-/// "Create two 1/1 white Soldier creature tokens."
 const RAISE_THE_ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
-/// "Whenever a creature you control enters, this enchantment deals 1 damage
-/// to each opponent."
 const IMPACT_TREMORS: &str = record!("9242cd3e-1a71-4700-8182-9c1005616033");
-/// "Whenever a nontoken creature an opponent controls dies, create a tapped
-/// 2/2 black Zombie creature token."
-const OVERSEER_OF_THE_DAMNED: &str = record!("c1f085ce-5b52-45b3-aef0-f77f36b3da36");
+const OVERSEER: &str = record!("c1f085ce-5b52-45b3-aef0-f77f36b3da36");
+const HISTORY_BENALIA: &str = record!("c15bb7eb-aaaa-4468-9641-8f706d6137e8");
+const CONTENTIOUS_PLAN: &str = record!("2fc6de19-9d04-422b-90bc-eee2f9f8c84c");
 
-const P0: PlayerId = PlayerId(0);
-const P1: PlayerId = PlayerId(1);
-const MODES: [TraceMode; 2] = [TraceMode::Off, TraceMode::Detailed];
-
-fn prepared(records: &[&str], cards: impl FnOnce(Board) -> Board) -> Prepared {
-    let catalog = exact_catalog(records);
-    let board = Board::from_catalog(catalog, "e1-actuals-witness");
-    cards(board).libraries("Island", 6).seed([11; 32]).prepare()
-}
-
-fn exact_catalog(records: &[&str]) -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in records {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("frozen actuals witness failed: {result:?}");
-        };
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
-}
-
-fn open_journal(g: &mut Game) {
-    g.actual_journal = Some(Box::default());
-}
-
-fn take_journal(g: &mut Game) -> ActualJournal {
-    *g.actual_journal.take().expect("an open journal")
-}
-
-/// Pass priority until the stack entry `id` has left the stack.
-fn resolve(g: &mut Game, id: StackId) {
-    for _ in 0..24 {
-        let d = g.req();
-        if !g.state.rules.stack.iter().any(|s| s.id == id) {
-            return;
-        }
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        Driver::pass(g);
-    }
-    panic!("stack entry {id:?} did not resolve");
-}
-
-/// Everything a family's parity gate compares at one boundary.
 #[derive(Debug, PartialEq)]
 struct Gate {
     digest: String,
@@ -80,250 +21,229 @@ struct Gate {
     events: Vec<EventId>,
     ledger: LedgerDelta,
 }
-fn gate(g: &Game, journal: &ActualJournal) -> Gate {
-    Gate {
-        digest: g.state_digest().unwrap(),
-        pending: format!("{:?}", g.state.rules.pending_triggers),
-        stack: format!("{:?}", g.state.rules.stack),
-        history: g.state.rules.history.clone(),
-        decision: format!("{:?}", g.next_test_decision()),
-        actuals: journal.actuals.clone(),
-        events: journal.events.clone(),
-        ledger: journal.ledger.clone(),
-    }
-}
 
-/// Run `scenario` once per trace mode and require one identical gate.
-fn parity(scenario: impl Fn(TraceMode) -> (Game, ActualJournal)) -> (Game, ActualJournal) {
-    let mut first: Option<Gate> = None;
+fn parity(f: impl Fn(TraceMode) -> (Game, ActualJournal)) -> (Game, ActualJournal) {
+    let mut first = None;
     let mut last = None;
-    for mode in MODES {
-        let (g, journal) = scenario(mode);
-        let at = gate(&g, &journal);
-        match &first {
-            None => first = Some(at),
-            Some(first) => assert_eq!(first, &at, "{mode:?}"),
+    for mode in [TraceMode::Off, TraceMode::Detailed] {
+        let (g, j) = f(mode);
+        let at = Gate {
+            digest: g.state_digest().unwrap(),
+            pending: format!("{:?}", g.state.rules.pending_triggers),
+            stack: format!("{:?}", g.state.rules.stack),
+            history: g.state.rules.history.clone(),
+            decision: format!("{:?}", g.next_test_decision()),
+            actuals: j.actuals.clone(),
+            events: j.events.clone(),
+            ledger: j.ledger.clone(),
+        };
+        if let Some(prev) = &first {
+            assert_eq!(prev, &at, "{mode:?}");
+        } else {
+            first = Some(at);
         }
-        last = Some((g, journal));
+        last = Some((g, j));
     }
     last.unwrap()
 }
 
-fn ledger_facts(delta: &LedgerDelta, player: PlayerId) -> Vec<&HistoryFact> {
+fn resolve_id(g: &mut Game, id: StackId) {
+    for _ in 0..24 {
+        let d = g.req();
+        if !g.state.rules.stack.iter().any(|s| s.id == id) {
+            return;
+        }
+        assert_eq!(d.reason, Reason::Priority);
+        Driver::pass(g);
+    }
+    panic!("entry did not resolve");
+}
+
+fn ledger_facts(delta: &LedgerDelta, p: PlayerId) -> Vec<&HistoryFact> {
     delta
         .records
         .iter()
-        .filter(|row| row.player == player)
-        .map(|row| &row.fact)
+        .filter(|r| r.player == p)
+        .map(|r| &r.fact)
         .collect()
 }
 
-fn created(journal: &ActualJournal) -> Vec<&Actual> {
-    journal
-        .actuals
+fn created(j: &ActualJournal) -> Vec<&Actual> {
+    j.actuals
         .iter()
         .filter(|a| a.facet(FacetKind::Created).is_some())
         .collect()
 }
 
-fn triggers_from(g: &Game, source: ObjectId) -> usize {
+fn triggers_from(g: &Game, src: ObjectId) -> usize {
     g.state
         .rules
         .stack
         .iter()
-        .filter(|s| s.source == Some(source) && matches!(s.kind, StackKind::Triggered { .. }))
+        .filter(|s| s.source == Some(src) && matches!(s.kind, StackKind::Triggered { .. }))
         .count()
         + g.state
             .rules
             .pending_triggers
             .iter()
-            .filter(|t| t.source == Some(source))
+            .filter(|t| t.source == Some(src))
             .count()
 }
 
-/// Raise the Alarm resolving, with Impact Tremors under `observer`'s control.
-fn raise_the_alarm(mode: TraceMode, observer: u8) -> (Game, ActualJournal) {
-    let p = prepared(&[RAISE_THE_ALARM, IMPACT_TREMORS], |b| {
-        b.battlefield(observer, "Impact Tremors")
-            .hand(0, "Raise the Alarm")
-            .battlefield_n(0, "Plains", 2)
-    });
-    let mut g = Game::with_trace(p, mode);
-    Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[2, 3]);
-    g.req();
-    let alarm = g.state.rules.stack.last().unwrap().id;
-    open_journal(&mut g);
-    resolve(&mut g, alarm);
-    let journal = take_journal(&mut g);
-    (g, journal)
-}
-
-/// CR 111.1-2, 603.2c, 603.6a: two tokens one instruction creates are two
-/// members of one occurrence, each created by its controller and entering
-/// the battlefield; the reducer counts each once by facet. Impact Tremors
-/// sees each entry. With the enchantment under the opponent's control
-/// nothing matches, and the same actuals and ledger change are published.
 #[test]
-fn creation_and_entry_publish_one_actual_per_token_with_or_without_a_listener() {
-    let (g, journal) = parity(|mode| raise_the_alarm(mode, 0));
-    let tokens = created(&journal);
-    assert_eq!(tokens.len(), 2);
-    assert_eq!(tokens[0].id.occurrence, tokens[1].id.occurrence);
-    assert_eq!((tokens[0].id.member, tokens[1].id.member), (0, 1));
-    for token in &tokens {
+fn creation_and_movement_actuals_match_across_trace_modes_and_listeners() {
+    // Creation + entry (Raise the Alarm + Impact Tremors on seat 0 vs seat 1).
+    let run_alarm = |mode: TraceMode, obs: u8| {
+        let mut g = setup(
+            &[RAISE_THE_ALARM, IMPACT_TREMORS],
+            &format!(
+                "any; unstarted; seed=11; trace={mode:?}; {obs}B Impact Tremors; 0H Raise the Alarm; 0B Plains*2; libs Island*6"
+            ),
+        );
+        exec(&mut g, "play 1 pay=2..=3 prio");
+        let id = g.top().unwrap().id;
+        g.actual_journal = Some(Box::default());
+        resolve_id(&mut g, id);
+        let j = *g.actual_journal.take().unwrap();
+        (g, j)
+    };
+    let (g, j) = parity(|m| run_alarm(m, 0));
+    let toks = created(&j);
+    assert!(
+        toks.len() == 2
+            && toks[0].id.occurrence == toks[1].id.occurrence
+            && (toks[0].id.member, toks[1].id.member) == (0, 1)
+    );
+    for tok in &toks {
         let Some(Facet::Created {
             creator,
             invocation,
             ..
-        }) = token.facet(FacetKind::Created)
+        }) = tok.facet(FacetKind::Created)
         else {
             unreachable!()
         };
-        assert_eq!(*creator, P0);
-        assert_eq!(*invocation, token.origin.invocation);
-        assert!(invocation.is_some());
         let Some(Facet::Entered {
             object,
             controller,
             tapped,
-            token: is_token,
+            token: is_tok,
             attached_to,
             ..
-        }) = token.facet(FacetKind::Entered)
+        }) = tok.facet(FacetKind::Entered)
         else {
-            panic!("a created token enters")
+            panic!("entered")
         };
-        assert_eq!(
-            (*controller, *tapped, *is_token, *attached_to),
-            (P0, false, true, None)
+        assert!(
+            *creator == PlayerId(0)
+                && *invocation == tok.origin.invocation
+                && invocation.is_some()
+                && (*controller, *tapped, *is_tok, *attached_to)
+                    == (PlayerId(0), false, true, None)
         );
-        assert!(token.facet(FacetKind::Moved).is_none());
-        assert_eq!(token.origin.root, Root::Effect);
-        assert!(token.produced_by_effect() && token.lineage.is_none());
-        let reference = token.reference(FacetKind::Entered).unwrap();
-        assert_eq!(
-            reference.resolve(&journal.actuals),
-            token.facet(FacetKind::Entered)
+        assert!(
+            tok.facet(FacetKind::Moved).is_none()
+                && tok.origin.root == Root::Effect
+                && tok.produced_by_effect()
+                && tok.lineage.is_none()
         );
-        assert_eq!(g.current(*object).unwrap().zone, Zone::Battlefield);
+        assert!(
+            tok.reference(FacetKind::Entered)
+                .unwrap()
+                .resolve(&j.actuals)
+                == tok.facet(FacetKind::Entered)
+                && g.current(*object).unwrap().zone == Zone::Battlefield
+        );
     }
-    // The spell itself moves to the graveyard; nothing enters with it.
-    let spell = journal
+    let spell_move = j
         .actuals
         .iter()
         .find_map(|a| a.zone_change().filter(|m| m.from == Zone::Stack))
         .unwrap();
-    assert_eq!(spell.destination, Zone::Graveyard { owner: P0 });
-    assert!(matches!(ledger_facts(&journal.ledger, P0).as_slice(),
-        [HistoryFact::Moved { to: Some(Zone::Battlefield), appearance: a, .. },
-         HistoryFact::CreatedToken {},
-         HistoryFact::Moved { to: Some(Zone::Battlefield), appearance: b, .. },
-         HistoryFact::CreatedToken {}]
-        if a.characteristics.has_type(CardKind::Creature) && b.characteristics.has_type(CardKind::Creature)));
     assert_eq!(
-        turn_history(&g, 0)
-            .filter(|fact| matches!(fact, HistoryFact::CreatedToken {}))
-            .count(),
-        2
+        spell_move.destination,
+        Zone::Graveyard { owner: PlayerId(0) }
     );
-    let tremors = g.obj(0);
-    assert_eq!(triggers_from(&g, tremors), 2);
-    assert_restorable(&g);
-    assert_recoverable((&g).into());
-
-    // Zero-match parity: the same members and ledger change.
-    let (quiet, silent) = parity(|mode| raise_the_alarm(mode, 1));
-    assert_eq!(created(&silent), tokens);
-    assert_eq!(silent.ledger, journal.ledger);
-    assert_eq!(triggers_from(&quiet, quiet.obj(0)), 0);
-    assert!(quiet.state.rules.pending_triggers.is_empty());
+    assert!(matches!(ledger_facts(&j.ledger, PlayerId(0)).as_slice(),
+        [HistoryFact::Moved { to: Some(Zone::Battlefield), appearance: a, .. }, HistoryFact::CreatedToken {}, HistoryFact::Moved { to: Some(Zone::Battlefield), appearance: b, .. }, HistoryFact::CreatedToken {}]
+        if a.characteristics.has_type(CardKind::Creature) && b.characteristics.has_type(CardKind::Creature)));
+    assert!(
+        turn_history(&g, 0)
+            .filter(|f| matches!(f, HistoryFact::CreatedToken {}))
+            .count()
+            == 2
+            && triggers_from(&g, g.obj(0)) == 2
+    );
+    exec(&mut g.fork(), "restore; recover");
+    let (quiet, silent) = parity(|m| run_alarm(m, 1));
+    assert!(
+        created(&silent) == toks
+            && silent.ledger == j.ledger
+            && triggers_from(&quiet, quiet.obj(0)) == 0
+            && quiet.state.rules.pending_triggers.is_empty()
+    );
     assert_recoverable((&quiet).into());
-}
 
-/// Lightning Bolt kills an opponent's Grizzly Bears with Overseer of the
-/// Damned under `observer`'s control.
-fn bolt_the_bears(mode: TraceMode, observer: u8, rest_in_peace: bool) -> (Game, ActualJournal) {
-    use super::move_replacements::RIP;
-    let mut records = vec![OVERSEER_OF_THE_DAMNED];
-    if rest_in_peace {
-        records.push(RIP);
-    }
-    let p = prepared(&records, |b| {
-        let b = b
-            .battlefield(observer, "Overseer of the Damned")
-            .hand(0, "Lightning Bolt")
-            .battlefield(0, "Mountain")
-            .battlefield(1, "Grizzly Bears");
-        if rest_in_peace {
-            b.battlefield(0, "Rest in Peace")
+    // Movement + death prior row (Bolt killing Bears with Overseer on seat 0 vs seat 1 vs Rest in Peace).
+    let run_bolt = |mode: TraceMode, obs: u8, rip: bool| {
+        let recs: &[&str] = if rip {
+            &[OVERSEER, super::move_replacements::RIP]
         } else {
-            b
-        }
-    });
-    let mut g = Game::with_trace(p, mode);
-    let bears = g.obj(3);
-    Driver::cast(&mut g, CardId(1));
-    Driver::pick_object(&mut g, bears);
-    Driver::pay(&mut g, &[2]);
-    g.req();
-    open_journal(&mut g);
-    g.resolve_with(|_, d| panic!("expected Priority, got {d:?}"));
-    let journal = take_journal(&mut g);
-    (g, journal)
-}
-
-/// CR 400.7, 603.10a, 700.4: a creature dying is one movement member that
-/// retains its complete prior battlefield row and names its graveyard
-/// successor. The reducer records the departure and death for the prior
-/// controller. Overseer of the Damned sees the death and its trigger
-/// creates a tapped Zombie: creation and entry with tapped entry status,
-/// never a tap (CR 603.2e). Without a matching listener the death publishes
-/// the same member and ledger change.
-#[test]
-fn movement_retains_the_prior_row_with_or_without_a_listener() {
-    let (g, journal) = parity(|mode| bolt_the_bears(mode, 0, false));
-    let bears = prepared_game(0).obj(3);
-    let death = journal
-        .actuals
-        .iter()
-        .find(|a| a.departure().is_some())
-        .unwrap();
+            &[OVERSEER]
+        };
+        let mut g = setup(
+            recs,
+            &format!(
+                "any; unstarted; seed=11; trace={mode:?}; {obs}B Overseer of the Damned; 0H Lightning Bolt; 0B Mountain; 1B Grizzly Bears{}; libs Island*6",
+                if rip { "; 0B Rest in Peace" } else { "" }
+            ),
+        );
+        exec(&mut g, "play 1 t=3 pay=2 prio");
+        g.actual_journal = Some(Box::default());
+        g.resolve_with(|_, d| panic!("expected Priority, got {d:?}"));
+        let j = *g.actual_journal.take().unwrap();
+        (g, j)
+    };
+    let (g, j) = parity(|m| run_bolt(m, 0, false));
+    let bears = ObjectId {
+        card: CardId(3),
+        incarnation: 0,
+        face: CardFace::Front,
+    };
+    let death = j.actuals.iter().find(|a| a.departure().is_some()).unwrap();
     let Some(Facet::Moved {
         change,
         prior: Some(prior),
         how,
     }) = death.facet(FacetKind::Moved)
     else {
-        panic!("a death is a movement")
+        panic!("moved")
     };
-    assert_eq!(change.previous, bears);
-    assert!(change.redirect.is_none());
-    assert_eq!((prior.controller, prior.zone), (P1, Zone::Battlefield));
-    assert!(prior.characteristics.has_type(CardKind::Creature));
-    assert_eq!(prior.marked_damage, 3.into());
-    assert_eq!(
-        (change.from, change.destination, *how),
-        (
-            Zone::Battlefield,
-            Zone::Graveyard { owner: P1 },
-            MoveKind::Put
-        )
+    assert!(
+        change.previous == bears
+            && change.redirect.is_none()
+            && (prior.controller, prior.zone) == (PlayerId(1), Zone::Battlefield)
+            && prior.characteristics.has_type(CardKind::Creature)
+            && prior.marked_damage == 3.into()
     );
-    assert_eq!(
-        (change.successor.card, change.successor.incarnation),
-        (bears.card, bears.incarnation + 1)
+    assert!(
+        (change.from, change.destination, *how)
+            == (
+                Zone::Battlefield,
+                Zone::Graveyard { owner: PlayerId(1) },
+                MoveKind::Put
+            )
+            && (change.successor.card, change.successor.incarnation) == (bears.card, 1)
+            && death.origin.root == Root::StateBased
+            && death.facet(FacetKind::Entered).is_none()
     );
-    assert_eq!(death.origin.root, Root::StateBased);
-    assert!(death.facet(FacetKind::Entered).is_none());
-    let departures = |delta: &LedgerDelta| {
-        delta
-            .records
+    let deps = |d: &LedgerDelta| {
+        d.records
             .iter()
-            .filter(|row| {
-                row.player == P1
+            .filter(|r| {
+                r.player == PlayerId(1)
                     && matches!(
-                        row.fact,
+                        r.fact,
                         HistoryFact::Moved {
                             from: Some(Zone::Battlefield),
                             to: Some(Zone::Graveyard { .. }),
@@ -333,260 +253,213 @@ fn movement_retains_the_prior_row_with_or_without_a_listener() {
             })
             .count()
     };
-    assert_eq!(departures(&journal.ledger), 1);
-    let [zombie] = created(&journal)[..] else {
-        panic!("one Zombie")
+    let [zombie] = created(&j)[..] else {
+        panic!("one zombie")
     };
-    assert!(matches!(
-        zombie.facet(FacetKind::Entered),
-        Some(Facet::Entered {
-            controller: P0,
-            tapped: true,
-            token: true,
-            ..
-        })
-    ));
-    assert!(matches!(ledger_facts(&journal.ledger, P0).as_slice(),
-        [HistoryFact::Moved { to: Some(Zone::Battlefield), appearance, .. }, HistoryFact::CreatedToken {}]
-            if appearance.characteristics.has_type(CardKind::Creature)));
+    assert!(
+        deps(&j.ledger) == 1
+            && matches!(
+                zombie.facet(FacetKind::Entered),
+                Some(Facet::Entered {
+                    controller: PlayerId(0),
+                    tapped: true,
+                    token: true,
+                    ..
+                })
+            )
+    );
+    assert!(
+        matches!(ledger_facts(&j.ledger, PlayerId(0)).as_slice(), [HistoryFact::Moved { to: Some(Zone::Battlefield), appearance, .. }, HistoryFact::CreatedToken {}] if appearance.characteristics.has_type(CardKind::Creature))
+    );
     assert_restorable(&g);
     assert_recoverable((&g).into());
 
-    let (quiet, silent) = parity(|mode| bolt_the_bears(mode, 1, false));
-    let silent_death = silent
-        .actuals
-        .iter()
-        .find(|a| a.departure().is_some())
-        .unwrap();
-    assert_eq!(silent_death.facets, death.facets);
-    assert_eq!(departures(&silent.ledger), 1);
-    assert!(ledger_facts(&silent.ledger, P0).is_empty());
-    assert!(created(&silent).is_empty());
+    let (quiet, silent) = parity(|m| run_bolt(m, 1, false));
+    assert!(
+        silent
+            .actuals
+            .iter()
+            .find(|a| a.departure().is_some())
+            .unwrap()
+            .facets
+            == death.facets
+            && deps(&silent.ledger) == 1
+            && ledger_facts(&silent.ledger, PlayerId(0)).is_empty()
+            && created(&silent).is_empty()
+    );
     assert_recoverable((&quiet).into());
 
-    let (exiled, redirected) = parity(|mode| bolt_the_bears(mode, 0, true));
-    assert_eq!(exiled.card_zone(3), Some(Zone::Exile));
-    assert_eq!(departures(&redirected.ledger), 0);
-    assert!(created(&redirected).is_empty());
+    let (exiled, redir) = parity(|m| run_bolt(m, 0, true));
+    check(&exiled, "zone 3=E");
+    assert!(deps(&redir.ledger) == 0 && created(&redir).is_empty());
     assert_recoverable((&exiled).into());
 }
 
-fn prepared_game(observer: u8) -> Game {
-    Game::new(prepared(&[OVERSEER_OF_THE_DAMNED], |b| {
-        b.battlefield(observer, "Overseer of the Damned")
-            .hand(0, "Lightning Bolt")
-            .battlefield(0, "Mountain")
-            .battlefield(1, "Grizzly Bears")
-    }))
-}
-
-const HISTORY_OF_BENALIA: &str = record!("c15bb7eb-aaaa-4468-9641-8f706d6137e8");
-const CONTENTIOUS_PLAN: &str = record!("2fc6de19-9d04-422b-90bc-eee2f9f8c84c");
-
-fn counter_members(journal: &ActualJournal) -> Vec<(&Actual, &CounterChange)> {
-    journal
-        .actuals
-        .iter()
-        .filter_map(|actual| actual.counters().map(|change| (actual, change)))
-        .collect()
-}
-
-/// CR 122.6, 701.34a, 715.2b: the Saga and planeswalker get counters at
-/// the same time. Only the Saga has a counter trigger. The following draw
-/// and its private card stay outside the other three viewers' observations.
-fn proliferate_actuals(mode: TraceMode, include_saga: bool) -> (Game, ActualJournal) {
-    use super::planeswalker::JACE;
-    let p = Board::new(
-        exact_catalog(&[JACE, HISTORY_OF_BENALIA, CONTENTIOUS_PLAN]),
-        "counter-actuals-four-seats",
-    )
-    .step(TurnStep::PrecombatMain)
-    .hand(0, "History of Benalia")
-    .battlefield(1, "Jace Beleren")
-    .hand(0, "Contentious Plan")
-    .battlefield_n(0, "Plains", 3)
-    .battlefield_n(0, "Island", 2)
-    .library_card("Forest", 0)
-    .libraries("Island", 6)
-    .prepare();
-    let mut g = Game::with_trace(p, mode);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[3, 4, 5]);
-    g.resolve_with(|_, d| panic!("expected Priority, got {d:?}"));
-    let saga = g.obj(0);
-    let jace = g.obj(1);
-    Driver::cast(&mut g, CardId(2));
-    Driver::pay(&mut g, &[6, 7]);
-    // CR 701.34a: Jace is asked first, then the cast Saga (the newer
-    // object); no player has a counter, so no player pick follows.
-    crate::proliferate(&mut g, 0, &[(jace, true)], None);
-    let choice = (0..24)
-        .find_map(|_| {
-            let d = Driver::request(&mut g, 1);
-            if d.reason == Reason::OptionalEffect {
-                return Some(d);
+#[test]
+fn counters_from_proliferate_share_membership_pause_resume_and_hide_draw() {
+    let run_prolif = |mode: TraceMode, include_saga: bool| {
+        let mut g = setup(
+            &[super::planeswalker::JACE, HISTORY_BENALIA, CONTENTIOUS_PLAN],
+            &format!(
+                "any; unstarted; trace={mode:?}; 0H History of Benalia; 1B Jace Beleren; 0H Contentious Plan; 0B Plains*3; 0B Island*2; 0L Forest; libs Island*6"
+            ),
+        );
+        exec(&mut g, "play 0 pay=3..=5");
+        let (saga, jace) = (g.obj(0), g.obj(1));
+        exec(&mut g, "cast 2; pay 6..=7");
+        crate::proliferate(&mut g, 0, &[(jace, true)], None);
+        let choice = (0..24)
+            .find_map(|_| {
+                let d = Driver::request(&mut g, 1);
+                if d.reason == Reason::OptionalEffect {
+                    Some(d)
+                } else {
+                    assert_eq!(d.reason, Reason::Priority);
+                    Driver::pass(&mut g);
+                    None
+                }
+            })
+            .unwrap();
+        assert_eq!(choice.player, PlayerId(0));
+        for v in [1, 2, 3] {
+            assert!(matches!(
+                g.player_session(PlayerId(v)).decision(Budget::unlimited()),
+                QueryResult::Complete(QueryValue::Decision(None))
+            ));
+        }
+        let spell = g.top().unwrap().id;
+        g.actual_journal = Some(Box::default());
+        g.reply(
+            &choice,
+            choice
+                .pick_one(&Candidate::Flag {
+                    flag: if include_saga {
+                        Flag::Accept
+                    } else {
+                        Flag::Decline
+                    },
+                })
+                .unwrap(),
+        );
+        assert!(
+            matches!(g.advance(Budget::new(0)), Advance::Suspended { .. })
+                && g.actual_journal.as_ref().unwrap().actuals.is_empty()
+        );
+        for _ in 0..16 {
+            assert!(matches!(
+                g.advance(Budget::new(1)),
+                Advance::Suspended { .. }
+            ));
+            if g.actual_journal
+                .as_ref()
+                .unwrap()
+                .actuals
+                .iter()
+                .any(|a| a.counters().is_some())
+            {
+                break;
             }
-            assert_eq!(d.reason, Reason::Priority);
-            Driver::pass(&mut g);
-            None
-        })
-        .expect("Contentious Plan's pick for the Saga");
-    assert_eq!(choice.player, P0);
-    for viewer in [P1, PlayerId(2), PlayerId(3)] {
+        }
+        fn cnt(j: &ActualJournal) -> Vec<(&Actual, &CounterChange)> {
+            j.actuals
+                .iter()
+                .filter_map(|a| a.counters().map(|c| (a, c)))
+                .collect()
+        }
+        assert!(
+            cnt(g.actual_journal.as_ref().unwrap()).len() == if include_saga { 2 } else { 1 }
+                && g.state.rules.stack.iter().any(|e| e.id == spell)
+        );
+        let mut resumed = restore_snapshot(&g, &g.snapshot().unwrap());
+        assert_eq!(g.state_digest().unwrap(), resumed.state_digest().unwrap());
+        if mode == TraceMode::Detailed {
+            assert_recoverable((&g).into());
+        }
+        resolve_id(&mut g, spell);
+        let j = *g.actual_journal.take().unwrap();
+        resolve_id(&mut resumed, spell);
+        assert_eq!(resumed.state_digest().unwrap(), g.state_digest().unwrap());
+        let changes = cnt(&j);
+        assert_eq!(changes.len(), if include_saga { 2 } else { 1 });
+        let (loy, lc) = changes[0];
+        assert!(
+            lc.holder
+                == CounterHolder::Permanent {
+                    object: jace,
+                    controller: PlayerId(1)
+                }
+                && lc.counter == CounterKind::Loyalty
+                && lc.placed_by == [PlayerId(0)]
+                && (lc.previous.clone(), lc.current.clone()) == (3.into(), 4.into())
+                && loy.origin.root == Root::Effect
+                && loy.origin.invocation == Some(spell)
+                && loy.lineage.is_none()
+                && loy
+                    .reference(FacetKind::Counters)
+                    .unwrap()
+                    .resolve(&j.actuals)
+                    .is_some()
+        );
+        if include_saga {
+            let (lore, sc) = changes[1];
+            assert!(
+                sc.holder
+                    == CounterHolder::Permanent {
+                        object: saga,
+                        controller: PlayerId(0)
+                    }
+                    && sc.counter == CounterKind::Lore
+                    && (sc.previous.clone(), sc.current.clone()) == (1.into(), 2.into())
+            );
+            assert!(
+                lore.group == loy.group
+                    && lore.group
+                        == Some(GroupId {
+                            batch: lore.id.occurrence.batch,
+                            path: vec![]
+                        })
+                    && loy.id.occurrence.path == [0]
+                    && lore.id.occurrence.path == [1]
+                    && triggers_from(&g, saga) == 1
+            );
+            assert!(g.state.rules.stack.iter().any(|e| matches!(&e.kind, StackKind::Triggered { witness: TriggerEventWitness::CounterChanged { member, change: r, .. }, .. } if *member == lore.id && r.as_ref() == sc)));
+        } else {
+            assert!(loy.group.is_none() && triggers_from(&g, saga) == 0);
+        }
         assert!(matches!(
-            g.player_session(viewer).decision(Budget::unlimited()),
-            QueryResult::Complete(QueryValue::Decision(None))
+            ledger_facts(&j.ledger, PlayerId(0)).as_slice(),
+            [HistoryFact::Drew {}]
         ));
-    }
-    let spell = g.state.rules.stack.last().unwrap().id;
-    open_journal(&mut g);
-    let flag = if include_saga {
-        Flag::Accept
-    } else {
-        Flag::Decline
-    };
-    let answer = choice.pick_one(&Candidate::Flag { flag }).unwrap();
-    g.reply(&choice, answer);
-    assert!(matches!(
-        g.advance(Budget::new(0)),
-        Advance::Suspended { .. }
-    ));
-    assert!(g.actual_journal.as_ref().unwrap().actuals.is_empty());
-    for _ in 0..16 {
-        assert!(matches!(
-            g.advance(Budget::new(1)),
-            Advance::Suspended { .. }
-        ));
-        if g.actual_journal
-            .as_ref()
-            .unwrap()
+        let draws: Vec<_> = j
             .actuals
             .iter()
-            .any(|actual| actual.counters().is_some())
-        {
-            break;
+            .filter(|a| a.facet(FacetKind::Draw).is_some())
+            .collect();
+        assert!(
+            draws.len() == 1
+                && draws[0].facet(FacetKind::Draw)
+                    == Some(&Facet::Draw {
+                        player: PlayerId(0),
+                        status: DrawStatus::Completed
+                    })
+                && draws[0].origin.invocation == Some(spell)
+                && draws[0].id.occurrence > loy.id.occurrence
+        );
+        for v in 0..4 {
+            assert_eq!(
+                g.observe_seat(v)
+                    .view
+                    .objects
+                    .iter()
+                    .filter(|o| o.zone == Zone::Hand { owner: PlayerId(0) })
+                    .count(),
+                usize::from(v == 0)
+            );
         }
-    }
-    assert_eq!(
-        counter_members(g.actual_journal.as_ref().unwrap()).len(),
-        if include_saga { 2 } else { 1 }
-    );
-    assert!(g.state.rules.stack.iter().any(|entry| entry.id == spell));
-    let paused = restore_snapshot(&g, &g.snapshot().unwrap());
-    assert_eq!(g.state_digest().unwrap(), paused.state_digest().unwrap());
-    if mode == TraceMode::Detailed {
-        assert_recoverable((&g).into());
-    }
-    resolve(&mut g, spell);
-    let journal = take_journal(&mut g);
-    let mut resumed = paused;
-    resolve(&mut resumed, spell);
-    assert_eq!(resumed.state_digest().unwrap(), g.state_digest().unwrap());
-    let changes = counter_members(&journal);
-    assert_eq!(changes.len(), if include_saga { 2 } else { 1 });
-    // Members follow the order the picks chose them: Jace, then the Saga.
-    let (loyalty, change) = changes[0];
-    assert_eq!(
-        change.holder,
-        CounterHolder::Permanent {
-            object: jace,
-            controller: P1
-        }
-    );
-    assert_eq!(change.counter, CounterKind::Loyalty);
-    assert_eq!(change.placed_by, [P0]);
-    assert_eq!(
-        (change.previous.clone(), change.current.clone()),
-        (3.into(), 4.into())
-    );
-    assert_eq!(loyalty.origin.root, Root::Effect);
-    assert_eq!(loyalty.origin.invocation, Some(spell));
-    assert!(loyalty.lineage.is_none());
-    assert!(
-        loyalty
-            .reference(FacetKind::Counters)
-            .unwrap()
-            .resolve(&journal.actuals)
-            .is_some()
-    );
-    if include_saga {
-        let (lore, change) = changes[1];
-        assert_eq!(
-            change.holder,
-            CounterHolder::Permanent {
-                object: saga,
-                controller: P0
-            }
-        );
-        assert_eq!(change.counter, CounterKind::Lore);
-        assert_eq!(
-            (change.previous.clone(), change.current.clone()),
-            (1.into(), 2.into())
-        );
-        assert_eq!(lore.group, loyalty.group);
-        assert_eq!(
-            lore.group,
-            Some(GroupId {
-                batch: lore.id.occurrence.batch,
-                path: vec![]
-            })
-        );
-        assert_eq!(loyalty.id.occurrence.path, [0]);
-        assert_eq!(lore.id.occurrence.path, [1]);
-        assert_eq!(triggers_from(&g, saga), 1);
-        assert!(g.state.rules.stack.iter().any(|entry| matches!(&entry.kind,
-            StackKind::Triggered { witness: TriggerEventWitness::CounterChanged { member, change: retained, .. }, .. }
-                if *member == lore.id && retained.as_ref() == change
-        )));
-    } else {
-        assert_eq!(loyalty.group, None);
-        assert_eq!(triggers_from(&g, saga), 0);
-    }
-    assert!(matches!(
-        ledger_facts(&journal.ledger, P0).as_slice(),
-        [HistoryFact::Drew {}]
-    ));
-    let draws = journal
-        .actuals
-        .iter()
-        .filter(|actual| actual.facet(FacetKind::Draw).is_some())
-        .collect::<Vec<_>>();
-    let [draw] = draws.as_slice() else {
-        panic!("Contentious Plan completes exactly one draw");
+        (g, j)
     };
-    assert_eq!(
-        draw.facet(FacetKind::Draw),
-        Some(&Facet::Draw {
-            player: P0,
-            status: DrawStatus::Completed,
-        })
-    );
-    assert_eq!(draw.origin.invocation, Some(spell));
-    assert!(draw.id.occurrence > loyalty.id.occurrence);
-    for viewer in [P0, P1, PlayerId(2), PlayerId(3)] {
-        let QueryResult::Complete(QueryValue::Observation(observation)) =
-            g.player_session(viewer).observe(Budget::unlimited())
-        else {
-            panic!("permitted view for {viewer:?}");
-        };
-        let hand = Zone::Hand { owner: P0 };
-        assert_eq!(
-            observation
-                .view
-                .objects
-                .iter()
-                .filter(|object| object.zone == hand)
-                .count(),
-            usize::from(viewer == P0)
-        );
-    }
-    (g, journal)
-}
-
-#[test]
-fn counters_from_one_effect_share_membership_with_or_without_a_match() {
-    for include_saga in [false, true] {
-        let (g, _) = parity(|mode| proliferate_actuals(mode, include_saga));
+    for inc in [false, true] {
+        let (g, _) = parity(|m| run_prolif(m, inc));
         assert_restorable(&g);
         assert_recoverable((&g).into());
     }

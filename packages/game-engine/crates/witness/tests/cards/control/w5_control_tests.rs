@@ -1,195 +1,107 @@
-//! Track 3A wave W5 control: archived "you may", "unless [player] pays" and
-//! "you may pay ... If you do" triggered abilities resolving in private
-//! configurations, driven only by accepted decisions, with state validation
-//! and an exact snapshot round trip at every choice.
-//! Pinned CR 118.12, 118.12a, 603.3, 608.2c-d:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::*;
+//! CR 118.12, 603.3, 608.2c–d, 614.15: optional triggers, unless-pays, pay-if-you-do, and conditional replacements.
+use mtg_core::testkit::*;
+use mtg_witness::{check, exec, setup};
 
-const LIFE: i64 = 20;
-
-/// Cards are numbered in order: `(name, controller, in hand)`.
-fn prepared(cards: &[(&str, u8, bool)]) -> Prepared {
-    let mut board = Board::witness("w5-control-private-witness");
-    for seat in 0..2 {
-        board = board.life(PlayerId(seat), LIFE.into());
-    }
-    for (name, seat, hand) in cards {
-        board = board.permanent_or_hand(name, *seat, *seat, *hand);
-    }
-    board.libraries("Forest", 4).prepare()
-}
-
-/// The pending decision is `player`'s optional effect; answer it.
-fn choose(g: &mut Game, player: u8, accept: bool) {
-    let d = g.next_choice();
-    assert_eq!(
-        (d.player, &d.reason),
-        (PlayerId(player), &Reason::OptionalEffect),
-        "{d:?}"
-    );
-    assert_restorable(g);
-    g.answer_optional(accept);
-}
-
-/// Seat 0 casts Grizzly Bears (card 0) with its two Forests (cards 1-2).
-fn cast_bears(g: &mut Game) {
-    g.play_spell(0).pay(&[1, 2]).to_priority();
-}
-
-/// Rhystic Study: "Whenever an opponent casts a spell, you may draw a card
-/// unless that player pays {1}." The caster decides the payment first; only
-/// unpaid does the controller choose to draw (CR 118.12a, 608.2d).
 #[test]
-fn rhystic_study_offers_the_caster_payment_then_the_controller_draw() {
+fn optional_triggers_unless_pays_and_conditional_replacements() {
+    // Rhystic Study: caster decides payment first; only unpaid does controller choose to draw.
     for (pay, draw) in [(false, true), (false, false), (true, false)] {
-        let mut g = Game::new(prepared(&[
-            ("Grizzly Bears", 0, true),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Rhystic Study", 1, false),
-            ("Forest", 0, false),
-        ]));
-        cast_bears(&mut g);
-        let before = g.hand_cards(1).len();
-        let offer = g.next_choice();
-        assert_eq!(
-            (offer.player, offer.reason),
-            (PlayerId(0), Reason::OptionalEffect)
+        let mut g = setup(
+            &[],
+            "life 0=20; life 1=20; 0H Grizzly Bears; 0B Forest*2; 1B Rhystic Study; 0B Forest; libs Forest*4",
         );
-        assert_recoverable((&g).into());
-        choose(&mut g, 0, pay);
+        exec(
+            &mut g,
+            "play 0 pay=1..=2 prio; to_choice; chk reason=0:OptionalEffect; restore; recover",
+        );
         if pay {
-            Driver::pay(&mut g, &[4]);
+            exec(&mut g, "flag y; pay 4; settle_stack; recover; chk hand 1=0");
         } else {
-            choose(&mut g, 1, draw);
+            exec(
+                &mut g,
+                &format!(
+                    "flag n; to_choice; chk reason=1:OptionalEffect; restore; {}; settle_stack; recover; chk hand 1={}",
+                    if draw { "flag y" } else { "flag n" },
+                    usize::from(draw)
+                ),
+            );
         }
-        g.settle_stack();
-        assert_eq!(g.hand_cards(1).len(), before + usize::from(draw));
-        assert_recoverable((&g).into());
     }
-}
 
-/// Soul's Attendant: "Whenever another creature enters, you may gain 1 life."
-#[test]
-fn souls_attendant_gains_life_only_when_accepted() {
+    // Soul's Attendant: gains 1 life only when accepted.
     for accept in [true, false] {
-        let mut g = Game::new(prepared(&[
-            ("Grizzly Bears", 0, true),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Soul's Attendant", 1, false),
-        ]));
-        cast_bears(&mut g);
-        choose(&mut g, 1, accept);
-        g.settle_stack();
-        assert_eq!(g.life(1), Quantity::from(LIFE + i64::from(accept)));
-    }
-}
-
-/// Wooden Sphere: "Whenever a player casts a green spell, you may pay {1}.
-/// If you do, you gain 1 life." Declining pays nothing and gains nothing
-/// (CR 118.12, 608.2c).
-#[test]
-fn wooden_sphere_gains_life_only_after_its_controller_pays() {
-    let mut g = Game::new(prepared(&[
-        ("Grizzly Bears", 0, true),
-        ("Forest", 0, false),
-        ("Forest", 0, false),
-        ("Wooden Sphere", 1, false),
-        ("Forest", 1, false),
-    ]));
-    cast_bears(&mut g);
-    choose(&mut g, 1, false);
-    g.settle_stack();
-    assert_eq!(g.life(1), Quantity::from(LIFE));
-    assert!(!g.current(g.obj(4)).unwrap().tapped);
-}
-
-#[test]
-fn thirst_for_knowledge_offers_artifact_or_two_unrestricted_discards() {
-    for pay in [true, false] {
-        let mut g = Game::new(prepared(&[
-            ("Thirst for Knowledge", 0, true),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Darksteel Relic", 0, true),
-        ]));
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2, 3]);
-        let offer = g.next_choice();
-        assert_eq!(
-            (offer.player, &offer.reason),
-            (PlayerId(0), &Reason::OptionalEffect)
+        let mut g = setup(
+            &[],
+            "life 0=20; life 1=20; 0H Grizzly Bears; 0B Forest*2; 1B Soul's Attendant; libs Forest*4",
         );
-        assert_recoverable((&g).into());
-        let choice = if pay {
-            Candidate::Object { object: g.obj(4) }
+        exec(
+            &mut g,
+            &format!(
+                "play 0 pay=1..=2 prio; to_choice; chk reason=1:OptionalEffect; restore; {}; settle_stack; chk life 1={}",
+                if accept { "flag y" } else { "flag n" },
+                20 + i64::from(accept)
+            ),
+        );
+    }
+
+    // Wooden Sphere: declining pays nothing and gains no life.
+    let mut g = setup(
+        &[],
+        "life 0=20; life 1=20; 0H Grizzly Bears; 0B Forest*2; 1B Wooden Sphere; 1B Forest; libs Forest*4",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=1..=2 prio; to_choice; chk reason=1:OptionalEffect; restore; flag n; settle_stack; chk life 1=20; chk tap 4=n",
+    );
+
+    // Thirst for Knowledge: discard artifact Darksteel Relic or decline & discard 2 other cards.
+    for pay in [true, false] {
+        let mut g = setup(
+            &[],
+            "life 0=20; life 1=20; 0H Thirst for Knowledge; 0B Island*3; 0H Darksteel Relic; libs Forest*4",
+        );
+        exec(
+            &mut g,
+            "cast 0; pay 1..=3; to_choice; chk reason=0:OptionalEffect; recover",
+        );
+        if pay {
+            exec(&mut g, "pickc 4; settle_stack; recover; chk hand 0=3");
         } else {
-            Candidate::Flag {
-                flag: Flag::Decline,
-            }
-        };
-        g.reply(&offer, offer.pick_one(&choice).unwrap());
-        if !pay {
-            let discard = g.next_choice();
-            assert_restorable(&g);
-            let picks = discard
+            exec(&mut g, "flag n; to_choice; restore");
+            let d = g.next_test_decision();
+            let picks: Vec<_> = d
                 .candidates
                 .iter()
-                .filter_map(|candidate| {
-                    if let Candidate::Object { object } = candidate
-                        && object.card != CardId(4)
-                    {
-                        return discard.index(candidate);
-                    }
-                    None
+                .filter_map(|c| match c {
+                    Candidate::Object { object } if object.card != CardId(4) => d.index(c),
+                    _ => None,
                 })
                 .take(2)
                 .collect();
-            g.reply(&discard, Answer::Pick { picks: vec![picks] });
+            g.reply(&d, Answer::Pick { picks: vec![picks] });
+            exec(&mut g, "settle_stack; recover; chk hand 0=2");
         }
-        g.settle_stack();
-        assert_eq!(g.hand_cards(0).len(), if pay { 3 } else { 2 });
-        assert_recoverable((&g).into());
     }
-}
 
-#[test]
-fn dega_sanctuary_replaces_the_original_life_gain() {
-    // CR 608.2c, 614.15: the outer if requires one controlled color. The
-    // replacement requires both controlled colors and applies once.
+    // Dega Sanctuary: upkeep outer if (black) and inner replacement (black + red -> 4 life).
     for (black, red, gain) in [(false, false, 0), (true, false, 2), (true, true, 4)] {
-        let mut board = Board::new(
-            FixtureCatalog::Witness.get().clone(),
-            "dega-sanctuary-upkeep",
-        )
-        .life(PlayerId(0), LIFE.into())
-        .step(TurnStep::Untap)
-        .battlefield(0, "Dega Sanctuary")
-        .battlefield(1, "Kamahl, Pit Fighter");
+        let mut spec =
+            "step=Untap; life 0=20; 0B Dega Sanctuary; 1B Kamahl, Pit Fighter".to_string();
         if black {
-            board = board.battlefield(0, "Royal Assassin");
+            spec.push_str("; 0B Royal Assassin");
         }
         if red {
-            board = board.battlefield(0, "Kamahl, Pit Fighter");
+            spec.push_str("; 0B Kamahl, Pit Fighter");
         }
-        let mut g = Game::new(board.libraries("Forest", 4).prepare());
-        for _ in 0..=g.live_players().len() {
-            let decision = g.req();
-            assert_eq!(decision.reason, Reason::Priority);
-            if g.state.rules.turn.step == TurnStep::Upkeep {
-                break;
-            }
-            assert_eq!(g.state.rules.turn.step, TurnStep::Untap);
-            Driver::pass(&mut g);
-        }
-        assert_eq!(g.state.rules.turn.step, TurnStep::Upkeep);
-        assert_eq!(g.state.rules.stack.len(), usize::from(black));
-        assert_recoverable((&g).into());
-        g.settle_stack();
-        assert_eq!(g.life(0), (LIFE + gain).into());
-        assert_recoverable((&g).into());
+        let mut g = setup(&[], &format!("{spec}; libs Forest*4"));
+        exec(
+            &mut g,
+            &format!(
+                "to Upkeep; chk stack={}; recover; settle_stack; recover; chk life 0={}",
+                usize::from(black),
+                20 + gain
+            ),
+        );
+        check(&g, "step=Upkeep");
     }
 }

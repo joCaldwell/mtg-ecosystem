@@ -1,23 +1,11 @@
-//! The set a resolved continuous effect affects (CAP-7 PR 6). It is fixed
-//! when the effect begins: the battlefield incarnations it names then,
-//! without phased-out ones (CR 611.2c, 702.26b). A later "them" in the same
-//! sequence reads that set (CR 608.2c), and "they each get" reads the
-//! announced group's members that are still legal (CR 608.2b). A captured
-//! object that leaves is a new object the effect never affects (CR 400.7).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! CR 302.6, 400.7, 608.2b–c, 611.2c, 702.10b: continuous affected sets, partial legal targets, and sibling provenance.
 use super::*;
+use mtg_witness::{check, exec, record as r7, setup};
 
-use mtg_witness::record as fixture;
+const RALLYING_ROAR: &str = r7!("40ee79dd-cf53-415c-8e3c-d1a125a735db");
+const SYNCHRONIZED_STRIKE: &str = r7!("59d9070c-dc60-420e-aa0e-32cfb97dfe88");
+const BROADCAST_TAKEOVER: &str = r7!("e0d221da-16cd-4399-830f-eecc9a0912eb");
 
-/// "Creatures you control get +1/+1 until end of turn. Untap them."
-const RALLYING_ROAR: &str = fixture!("40ee79dd-cf53-415c-8e3c-d1a125a735db");
-/// "Untap up to two target creatures. They each get +2/+2 until end of turn."
-const SYNCHRONIZED_STRIKE: &str = fixture!("59d9070c-dc60-420e-aa0e-32cfb97dfe88");
-/// "Gain control of all artifacts your opponents control until end of turn.
-/// Untap them. They gain haste until end of turn."
-const BROADCAST_TAKEOVER: &str = fixture!("e0d221da-16cd-4399-830f-eecc9a0912eb");
-
-/// The captured sets of the resolved continuous effects, each sorted.
 fn captured(g: &Game) -> Vec<Vec<ObjectId>> {
     g.state
         .rules
@@ -25,164 +13,60 @@ fn captured(g: &Game) -> Vec<Vec<ObjectId>> {
         .iter()
         .filter_map(|e| match &e.kind {
             ResolvedEffectKind::Continuous { targets, .. } => {
-                let mut targets = targets.clone();
-                targets.sort();
-                Some(targets)
+                let mut t = targets.clone();
+                t.sort();
+                Some(t)
             }
             _ => None,
         })
         .collect()
 }
 
-/// Four players. Seat 0 attacks with one Grizzly Bears, so it is tapped,
-/// and keeps the other home. Rallying Roar captures both (CR 611.2c), and
-/// "untap them" untaps that set (CR 608.2c). Seat 1's creature is not in it.
 #[test]
-fn rallying_roar_untaps_the_creatures_it_pumped() {
-    let mut g = with(
-        mtg_witness::board_executes(&[RALLYING_ROAR]),
-        &[
-            ("Rallying Roar", 0, true),
-            ("Grizzly Bears", 0, false),
-            ("Grizzly Bears", 0, false),
-            ("Grizzly Bears", 1, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-        ],
+fn continuous_affected_sets_partial_targets_and_sibling_provenance() {
+    // Rallying Roar: captures own Bears (tapped + home), untaps both, leaves opponent's Bears alone.
+    let mut g = setup(
+        &[RALLYING_ROAR],
+        "0H Rallying Roar; 0B Grizzly Bears*2; 1B Grizzly Bears; 0B Plains*3; libs Forest*6",
     );
-    let [attacker, home, theirs] = [1, 2, 3].map(|id| g.obj(id));
-    let r = attackers(&mut g);
-    g.reply(&r, r.attack(vec![(attacker, PlayerId(1))]));
-    g.req();
-    assert!(g.current(attacker).unwrap().tapped);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[4, 5, 6]);
-    settle(&mut g, &[]);
-    for bear in [attacker, home] {
-        assert!(!g.current(bear).unwrap().tapped);
-        assert_eq!(g.pt(bear), (3.into(), 3.into()));
-    }
-    assert_eq!(g.pt(theirs), (2.into(), 2.into()));
-    let mut ours = vec![attacker, home];
+    let mut ours = vec![g.obj(1), g.obj(2)];
     ours.sort();
+    exec(
+        &mut g,
+        "atk 1->1; req; chk tap 1=y; play 0 pay=4..=6; chk tap 1=n; chk tap 2=n; chk pt 1=3/3; chk pt 2=3/3; chk pt 3=2/2",
+    );
     assert_eq!(captured(&g), vec![ours]);
-}
 
-/// One of Synchronized Strike's two targets is returned to its owner's
-/// hand in response. The legal one untaps and gets +2/+2 (CR 608.2b).
-#[test]
-fn synchronized_strike_affects_its_still_legal_target() {
-    let mut g = with(
-        mtg_witness::board_executes(&[SYNCHRONIZED_STRIKE]),
-        &[
-            ("Synchronized Strike", 0, true),
-            ("Unsummon", 0, true),
-            ("Grizzly Bears", 0, false),
-            ("Grizzly Bears", 0, false),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Island", 0, false),
-        ],
+    // Synchronized Strike: bouncing one target in response still untaps & pumps the remaining legal target.
+    let mut g = setup(
+        &[SYNCHRONIZED_STRIKE],
+        "0H Synchronized Strike; 0H Unsummon; 0B Grizzly Bears*2; 0B Forest*3; 0B Island; libs Forest*6",
     );
-    let [kept, bounced] = [2, 3].map(|id| g.obj(id));
-    let r = attackers(&mut g);
-    let attack = r.attack(vec![(kept, PlayerId(1)), (bounced, PlayerId(1))]);
-    g.reply(&r, attack);
-    Driver::cast(&mut g, CardId(0));
-    let r = g.req();
-    let Shape::Pick { slots, .. } = &r.shape else {
-        panic!("expected target pick: {r:?}");
-    };
-    let mut rows = [kept, bounced]
-        .map(|object| r.index(&Candidate::Object { object }).unwrap())
-        .into_iter();
-    let picks = slots
-        .iter()
-        .map(|slot| rows.by_ref().take(slot.max as usize).collect())
-        .collect();
-    g.reply(&r, Answer::Pick { picks });
-    Driver::pay(&mut g, &[4, 5, 6]);
-    Driver::cast(&mut g, CardId(1));
-    Driver::pick_object(&mut g, bounced);
-    Driver::pay(&mut g, &[7]);
-    settle(&mut g, &[]);
-    assert!(!g.current(kept).unwrap().tapped);
-    assert_eq!(g.pt(kept), (4.into(), 4.into()));
-    assert_eq!(g.card_zone(3), Some(Zone::Hand { owner: PlayerId(0) }));
+    let kept = g.obj(2);
+    exec(
+        &mut g,
+        "atk 2->1,3->1; cast 0; t 2,3; pay 4..=6; cast 1; t 3; pay 7; settle; chk tap 2=n; chk pt 2=4/4; chk zone 3=H0",
+    );
     assert_eq!(captured(&g), vec![vec![kept]]);
-}
 
-/// Seat 1 attacks with Darksteel Myr, which stays tapped into seat 0's
-/// turn. Broadcast Takeover steals it, untaps it and gives it haste, so it
-/// attacks this turn although seat 0 has not controlled it continuously
-/// since the turn began (CR 302.6, 702.10b). Seat 1's Grizzly Bears is not
-/// an artifact, so it is not in the set; seat 1's Sol Ring, a noncreature
-/// artifact, is.
-#[test]
-fn broadcast_takeover_gives_the_stolen_artifacts_haste() {
-    let mut g = with(
-        mtg_witness::board_executes(&[BROADCAST_TAKEOVER]),
-        &[
-            ("Broadcast Takeover", 0, true),
-            ("Darksteel Myr", 1, false),
-            ("Grizzly Bears", 1, false),
-            ("Sol Ring", 1, false),
-            ("Mountain", 0, false),
-            ("Mountain", 0, false),
-            ("Mountain", 0, false),
-            ("Mountain", 0, false),
-            ("Mountain", 0, false),
-        ],
+    // Broadcast Takeover: steals tapped Myr + noncreature Sol Ring with haste; forged Bears grant rejected by sibling proof.
+    let mut g = setup(
+        &[BROADCAST_TAKEOVER],
+        "0H Broadcast Takeover; 1B Darksteel Myr; 1B Grizzly Bears; 1B Sol Ring; 0B Mountain*5; libs Forest*6",
     );
-    let [myr, bears, ring] = [1, 2, 3].map(|id| g.obj(id));
-    let turn = g.state.rules.turn.number;
-    loop {
-        let d = g.req();
-        let rules = &g.state.rules;
-        if rules.turn.number > turn
-            && rules.active == Some(PlayerId(0))
-            && rules.turn.step == TurnStep::PrecombatMain
-            && rules.stack.is_empty()
-        {
-            break;
-        }
-        let answer = match d.reason {
-            Reason::Priority => default_answer(&d),
-            Reason::Attackers if d.player == PlayerId(1) => d.attack(vec![(myr, PlayerId(0))]),
-            Reason::Attackers => d.attack(vec![]),
-            Reason::Blockers => d.block(vec![]),
-            ref other => panic!("{other:?}"),
-        };
-        g.reply(&d, answer);
-    }
-    assert!(g.current(myr).unwrap().tapped);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[4, 5, 6, 7, 8]);
-    settle(&mut g, &[]);
-    let stolen = g.current(myr).unwrap();
-    assert_eq!(stolen.controller, PlayerId(0));
-    assert!(!stolen.tapped);
-    assert!(keywords(&g, myr).contains(&KeywordAbility::Haste));
-    assert_eq!(g.current(bears).unwrap().controller, PlayerId(1));
-    assert!(!keywords(&g, bears).contains(&KeywordAbility::Haste));
-    // A noncreature artifact is in the set too: stolen, with haste.
-    assert_eq!(g.current(ring).unwrap().controller, PlayerId(0));
+    let [myr, bears, ring] = [1, 2, 3].map(|i| g.obj(i));
+    exec(
+        &mut g,
+        "to_turn 1; atk 1->0; blk -; to_main 0; chk tap 1=y; play 0 pay=4..=8; chk ctrl 1=0; chk tap 1=n; chk has_kw 1=Haste; chk ctrl 2=1; chk no_kw 2=Haste; chk ctrl 3=0; chk has_kw 3=Haste",
+    );
     assert!(
         !g.characteristics(ring)
             .unwrap()
             .has_type(CardKind::Creature)
     );
-    assert!(keywords(&g, ring).contains(&KeywordAbility::Haste));
-    // The haste grant over step 0's captured set restores, proved by the
-    // control change that captured it.
-    let snapshot = g.snapshot().unwrap();
-    let restored = restore_snapshot(&g, &snapshot);
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
-    // A grant naming an object the control change did not capture, with
-    // the object's own stored handles, is refused only by the sibling
-    // proof at restore.
+    let snap = g.snapshot().unwrap();
+    assert_eq!(restore_snapshot(&g, &snap).snapshot().unwrap(), snap);
+
     let mut forged = g.fork();
     let handles: Vec<_> = (0..4)
         .map(|v| {
@@ -193,31 +77,23 @@ fn broadcast_takeover_gives_the_stolen_artifacts_haste() {
                 .clone()
         })
         .collect();
-    let grant = forged
-        .state
-        .rules
-        .effects
-        .iter_mut()
-        .filter(|e| {
-            matches!(&e.kind, ResolvedEffectKind::Continuous { targets, .. } if targets.contains(&myr))
-        })
-        .max_by_key(|e| e.id)
-        .unwrap();
+    let grant = forged.state.rules.effects.iter_mut().filter(|e| matches!(&e.kind, ResolvedEffectKind::Continuous { targets, .. } if targets.contains(&myr))).max_by_key(|e| e.id).unwrap();
     let ResolvedEffectKind::Continuous { targets, .. } = &mut grant.kind else {
         unreachable!()
     };
     let at = targets.partition_point(|t| *t < bears);
     targets.insert(at, bears);
     grant.target_handles.splice(at * 4..at * 4, handles);
-    let refused = forged
+    let err = forged
         .snapshot()
-        .and_then(|snapshot| Game::restore(g.prepared.as_ref().clone(), &snapshot).map(drop))
+        .and_then(|s| Game::restore(g.prepared.as_ref().clone(), &s).map(drop))
         .unwrap_err();
-    assert_eq!(
-        refused.to_string(),
-        "effect definition/provenance invariant"
-    );
+    assert_eq!(err.to_string(), "effect definition/provenance invariant");
+
     let r = attackers(&mut g);
-    assert!(r.index(&Candidate::Object { object: myr }).is_some());
-    assert!(r.index(&Candidate::Object { object: bears }).is_none());
+    assert!(
+        r.index(&Candidate::Object { object: myr }).is_some()
+            && r.index(&Candidate::Object { object: bears }).is_none()
+    );
+    check(&g, "ctrl 1=0");
 }

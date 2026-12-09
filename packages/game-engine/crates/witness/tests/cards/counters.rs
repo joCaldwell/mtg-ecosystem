@@ -1,24 +1,9 @@
 //! Counter kinds beyond +1/+1: -1/-1 SBA & annihilation, keyword counters, stun counters,
 //! named counters, and entry-with-counters replacements.
 //! CR 107.3, 122.1a-d, 122.3, 122.6, 502.3, 602.2b, 608.2h, 613.1f/7a/7c, 614.1a/c, 704.5f/q.
-use mtg_contracts::kir::{CounterKind, Tiers};
+use mtg_contracts::kir::CounterKind;
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run, run_cases, setup};
-
-fn board(cards: &[(&str, Option<Tiers>)]) -> Board {
-    let defs = cards.iter().map(|&(raw, expected)| match expected {
-        Some(tiers) => mtg_witness::lower_tiers(raw, tiers),
-        None => mtg_witness::lower(raw),
-    });
-    Board::from_catalog(mtg_witness::catalog_defs(defs), "counter-kinds").seed([7; 32])
-}
-
-fn expect(g: &mut Game, seat: u8, reason: &Reason<Rules>) -> Decision<Rules> {
-    let d = g.pass_until(|_, d| d.reason == *reason);
-    assert_eq!(d.player, PlayerId(seat), "{d:?}");
-    assert_restorable(g);
-    d
-}
 
 fn settle(g: &mut Game) {
     g.settle_and_recover();

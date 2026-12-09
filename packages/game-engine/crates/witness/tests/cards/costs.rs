@@ -49,24 +49,6 @@ const HOUR: &str = record!("3bc13640-03f8-4b19-b0a4-7e7cb5271c0c");
 const DRUM: &str = record!("bdeb440d-a714-40e8-9038-f651e6ae45fb");
 const ORGANIC: &str = record!("d9e24d7c-0907-45c1-b5d3-9fb16a929868");
 
-fn board(cards: &[(&str, Option<Tiers>)]) -> Board {
-    board_with_catalog(cards, FixtureCatalog::Witness.get().clone())
-}
-
-fn board_with_catalog(cards: &[(&str, Option<Tiers>)], mut catalog: Catalog) -> Board {
-    for &(raw, expected_tiers) in cards {
-        let def = match expected_tiers {
-            Some(tiers) => mtg_witness::lower_tiers(raw, tiers),
-            None => mtg_witness::lower(raw),
-        };
-        catalog.definitions.push(def);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::from_catalog(catalog, "r4-cost-witness")
-}
-
 fn pick(g: &mut Game, seat: u8, reason: Reason<Rules>, candidates: &[Candidate<Rules>]) {
     let d = g.expect_decision(seat, reason);
     let picks = candidates.iter().map(|c| d.index(c).unwrap()).collect();
@@ -75,13 +57,6 @@ fn pick(g: &mut Game, seat: u8, reason: Reason<Rules>, candidates: &[Candidate<R
 
 fn offered_objects(d: &Decision<Rules>) -> Vec<ObjectId> {
     d.objects_offered()
-}
-
-fn activate(object: ObjectId, ability: u32) -> Action<Rules> {
-    Action::ActivateAbility {
-        object,
-        ability: ActivatedAbilityIdentity::Printed { index: ability },
-    }
 }
 
 /// Core cost mechanics table: Phyrexian life/mana/reversal, kicker, buyback, sacrifice cost,

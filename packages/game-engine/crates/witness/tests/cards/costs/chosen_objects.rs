@@ -1,7 +1,6 @@
-//! Chosen costs from current-cut. CR 302.6, 400.2, 601.2c/g-h, 602.2b,
-//! 701.9, 701.13 and 701.26.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! CR 302.6, 400.2, 601.2c/g–h, 602.2b, 701.9/13/26: private chosen-object discard, tap, and graveyard-exile costs.
 use super::*;
+use mtg_witness::{check, exec, setup};
 
 const HOUNDS: &str = record!("0184d74b-e9aa-4b5a-8db0-b15cecbc17fb");
 const CLOCK: &str = record!("5d0f4665-aa10-4251-b590-129b59274fb3");
@@ -16,91 +15,68 @@ fn reason(action: ChosenCostAction) -> Reason<Rules> {
 }
 
 #[test]
-fn typed_discard_is_private_until_paid_and_rejected_without_a_match() {
+fn chosen_discard_costs_stay_private_until_completion_and_reject_forged_order() {
+    // Vampire Hounds: needs creature card; choice stays private until paid, rejects wrong seat, pumps to 4/4.
     for with_creature in [false, true] {
-        let b = board(&[(HOUNDS, Some(Tiers::EXECUTES))])
-            .battlefield(0, "Vampire Hounds")
-            .hand(0, "Island")
-            .hand(1, "Grizzly Bears");
-        let prepared = if with_creature {
-            b.hand(0, "Colossal Dreadmaw").empty_libraries().prepare()
-        } else {
-            b.empty_libraries().prepare()
-        };
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        let hounds = g.obj(0);
+        let mut g = setup(
+            &[HOUNDS],
+            &format!(
+                "profile=r4-cost-witness; 0B Vampire Hounds; 0H Island; 1H Grizzly Bears{}; empty",
+                if with_creature {
+                    "; 0H Colossal Dreadmaw"
+                } else {
+                    ""
+                }
+            ),
+        );
         if !with_creature {
-            assert!(!g.priority_actions().contains(&activate(hounds, 0)));
+            check(&g, "can_act 0=n");
             continue;
         }
-
         let discard = g.obj(3);
-        let identity = g.state.rules.cards[&discard.card].oracle_id.clone();
+        let id = g.state.rules.cards[&discard.card].oracle_id.clone();
         let shown = |g: &Game| {
             g.observe_seat(1)
                 .view
                 .objects
                 .iter()
-                .any(|o| o.oracle_id == identity)
+                .any(|o| o.oracle_id == id)
         };
-        Driver::action(&mut g, activate(hounds, 0));
+        exec(&mut g, "act 0");
         let d = g.expect_decision(0, reason(ChosenCostAction::Discard));
-        assert_eq!(offered_objects(&d), [discard]);
-        assert_eq!(g.observe_seat(1).decision, None);
-        assert!(!shown(&g));
-        let answer = d.pick_one(&Candidate::Object { object: discard }).unwrap();
-        assert!(g.respond(PlayerId(1), d.id, answer.clone()).is_err());
-        g.reply(&d, answer);
-        assert!(!shown(&g));
-        g.expect_decision(0, Reason::Priority);
-        assert_eq!(g.card_zone(3), Some(Zone::Graveyard { owner: PlayerId(0) }));
-        assert_eq!(g.card_zone(1), Some(Zone::Hand { owner: PlayerId(0) }));
-        assert!(shown(&g));
-        assert_recoverable((&g).into());
-        g.settle_and_recover();
-        assert_eq!(
-            g.observe_seat(0)
-                .view
-                .objects
-                .iter()
-                .find(|o| o.oracle_id == g.state.rules.cards[&hounds.card].oracle_id)
-                .unwrap()
-                .characteristics
-                .as_ref()
-                .unwrap()
-                .power,
-            Some(4.into())
+        assert!(
+            offered_objects(&d) == [discard] && g.observe_seat(1).decision.is_none() && !shown(&g)
         );
+        let ans = d.pick_one(&Candidate::Object { object: discard }).unwrap();
+        assert!(g.respond(PlayerId(1), d.id, ans.clone()).is_err());
+        g.reply(&d, ans);
+        assert!(!shown(&g));
+        exec(
+            &mut g,
+            "req; chk reason=0:Priority; chk zone 3=G0; chk zone 1=H0",
+        );
+        assert!(shown(&g));
+        exec(&mut g, "recover; settle; recover; chk pt 0=4/4");
     }
-}
 
-#[test]
-fn discard_two_keeps_the_prefix_private_and_pays_only_on_completion() {
+    // Zombie Infestation: discard 2 sequentially, prefix private, rejects forged progress & stack chosen_payment swap.
     for hand in [1, 3] {
-        let mut b =
-            board(&[(INFESTATION, Some(Tiers::EXECUTES))]).battlefield(0, "Zombie Infestation");
-        for _ in 0..hand {
-            b = b.hand(0, "Forest");
-        }
-        let mut g = b.empty_libraries().game(TraceMode::Detailed);
-        let ability = activate(g.obj(0), 0);
+        let mut g = setup(
+            &[INFESTATION],
+            &format!("profile=r4-cost-witness; 0B Zombie Infestation; 0H Forest*{hand}; empty"),
+        );
         if hand < 2 {
-            assert!(!g.priority_actions().contains(&ability));
+            check(&g, "can_act 0=n");
             continue;
         }
-        Driver::action(&mut g, ability);
-        let [first, second, third] = [1, 2, 3].map(|n| g.obj(n));
-        let pick_discard = reason(ChosenCostAction::Discard);
-        let d = g.expect_decision(0, pick_discard.clone());
-        assert_eq!(offered_objects(&d), [first, second]);
-        Driver::pick_object(&mut g, second);
-        let d = g.expect_decision(0, pick_discard);
-        assert_eq!(offered_objects(&d), [third]);
-        assert_eq!(g.hand_cards(0).len(), 3);
-        assert!(g.observe_seat(1).decision.is_none());
+        let third = g.obj(3);
+        exec(
+            &mut g,
+            "act 0; req; chk reason=0:ChosenObjectCost; chk offer_objs=1,2; pickc 2; req; chk reason=0:ChosenObjectCost; chk offer_objs=3; chk hand 0=3; chk private 0=0",
+        );
         let mut forged = g.fork();
         let Frame::ChosenObjectCost { selected, .. } = &mut forged.state.rules.frame else {
-            panic!("missing partial chosen-cost frame");
+            panic!("frame")
         };
         *selected = vec![third];
         assert!(
@@ -109,13 +85,10 @@ fn discard_two_keeps_the_prefix_private_and_pays_only_on_completion() {
                 .unwrap_err()
                 .contains("chosen-object cost progress")
         );
-        assert_recoverable((&g).into());
-        Driver::pick_object(&mut g, third);
-        g.expect_decision(0, Reason::Priority);
-        assert_eq!(g.hand_cards(0).len(), 1);
-        assert_eq!(g.card_zone(2), Some(Zone::Graveyard { owner: PlayerId(0) }));
-        assert_eq!(g.card_zone(3), Some(Zone::Graveyard { owner: PlayerId(0) }));
-
+        exec(
+            &mut g,
+            "recover; pickc 3; req; chk reason=0:Priority; chk hand 0=1; chk zone 2=G0; chk zone 3=G0",
+        );
         let mut forged = g.fork();
         let mut entry = serde_json::to_value(&forged.state.rules.stack[0]).unwrap();
         entry["chosen_payment"].as_array_mut().unwrap().swap(0, 1);
@@ -126,37 +99,23 @@ fn discard_two_keeps_the_prefix_private_and_pays_only_on_completion() {
                 .unwrap_err()
                 .contains("count or order")
         );
-        g.settle_and_recover();
+        exec(&mut g, "settle; recover");
         assert_eq!(g.state.rules.tokens.len(), 1);
     }
 }
 
 #[test]
-fn tap_two_targets_first_and_another_activation_can_untap_a_paid_object() {
-    let prepared = board(&[(CLOCK, Some(Tiers::EXECUTES))])
-        .battlefield(0, "Clock of Omens")
-        .battlefield(0, "Wooden Sphere")
-        .battlefield(0, "Pristine Talisman")
-        .battlefield(0, "Sol Ring")
-        .battlefield(1, "Wooden Sphere")
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let [clock, sphere, talisman, ring, opponent] = [0, 1, 2, 3, 4].map(|n| g.obj(n));
-    Driver::action(&mut g, activate(clock, 0));
-    assert!(matches!(g.req().reason, Reason::Targets { .. }));
-    Driver::pick_object(&mut g, opponent);
-    let tap = reason(ChosenCostAction::Tap);
-    let d = g.expect_decision(0, tap.clone());
-    assert_eq!(offered_objects(&d), [clock, sphere, talisman]);
-    Driver::pick_object(&mut g, sphere);
-    let d = g.expect_decision(0, tap.clone());
-    assert_eq!(offered_objects(&d), [talisman, ring]);
-    assert!(!g.current(sphere).unwrap().tapped);
-    Driver::pick_object(&mut g, talisman);
-    g.expect_decision(0, Reason::Priority);
-    assert!(g.current(sphere).unwrap().tapped && g.current(talisman).unwrap().tapped);
-
+fn chosen_tap_and_graveyard_exile_costs_and_outcome_validation() {
+    // Clock of Omens: targets first, taps 2 artifacts, rejects forged untap, second activation untaps paid object.
+    let mut g = setup(
+        &[CLOCK],
+        "profile=r4-cost-witness; unstarted; 0B Clock of Omens; 0B Wooden Sphere; 0B Pristine Talisman; 0B Sol Ring; 1B Wooden Sphere; empty",
+    );
+    let sphere = g.obj(1);
+    exec(
+        &mut g,
+        "act 0; req; chk reason=Targets; t 4; req; chk reason=0:ChosenObjectCost; chk offer_objs=0,1,2; pickc 1; req; chk offer_objs=2,3; chk tap 1=n; pickc 2; req; chk reason=0:Priority; chk tap 1=y; chk tap 2=y",
+    );
     let mut forged = g.fork();
     forged
         .state
@@ -171,105 +130,53 @@ fn tap_two_targets_first_and_another_activation_can_untap_a_paid_object() {
             .unwrap_err()
             .contains("chosen-object cost outcome")
     );
+    exec(
+        &mut g,
+        "act 0; t 1; req; chk offer_objs=0; pickc 0; req; chk offer_objs=3; pickc 3; req; chk can_act 0=n; pass 4; req; chk stack=1; chk tap 1=n; restore; settle",
+    );
 
-    Driver::action(&mut g, activate(clock, 0));
-    Driver::pick_object(&mut g, sphere);
-    assert_eq!(offered_objects(&g.expect_decision(0, tap.clone())), [clock]);
-    Driver::pick_object(&mut g, clock);
-    assert_eq!(offered_objects(&g.expect_decision(0, tap)), [ring]);
-    Driver::pick_object(&mut g, ring);
-    assert!(!g.priority_actions().contains(&activate(clock, 0)));
-    for _ in g.live_players() {
-        Driver::pass(&mut g);
+    // Selesnya Evangel: {T} + tap another creature must be distinct and recheck after mana payment.
+    for mana_uses_elves in [false, true] {
+        let mut g = setup(
+            &[EVANGEL],
+            "profile=r4-cost-witness; unstarted; 0B Selesnya Evangel; 0B Forest; 0B Llanowar Elves; empty",
+        );
+        exec(
+            &mut g,
+            if mana_uses_elves {
+                "act 0; pay 2; req; chk reason=0:Priority; chk stack=0; chk tap 2=n; chk tap 0=n; chk mana 0=-; recover"
+            } else {
+                "act 0; pay 1; req; chk reason=0:ChosenObjectCost; chk offer_objs=2; chk tap 0=n; chk tap 1=y; pickc 2; req; chk reason=0:Priority; chk tap 2=y; chk tap 0=y; settle; recover"
+            },
+        );
+        assert_eq!(g.state.rules.tokens.len(), usize::from(!mana_uses_elves));
     }
-    g.req();
-    assert_eq!(g.state.rules.stack.len(), 1);
-    assert!(!g.current(sphere).unwrap().tapped);
-    assert_restorable(&g);
-    g.settle_and_recover();
-}
 
-#[test]
-fn source_symbol_and_chosen_tap_need_different_objects_and_recheck_after_mana() {
-    for mana_uses_creature in [false, true] {
-        let prepared = board(&[(EVANGEL, Some(Tiers::EXECUTES))])
-            .battlefield(0, "Selesnya Evangel")
-            .battlefield(0, "Forest")
-            .battlefield(0, "Llanowar Elves")
-            .empty_libraries()
-            .prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        let [source, forest, elves] = [0, 1, 2].map(|n| g.obj(n));
-        Driver::action(&mut g, activate(source, 0));
-        Driver::pay(&mut g, &[if mana_uses_creature { 2 } else { 1 }]);
-        if mana_uses_creature {
-            g.expect_decision(0, Reason::Priority);
-            assert!(g.state.rules.stack.is_empty());
-            assert!(!g.current(elves).unwrap().tapped);
-            assert!(!g.current(source).unwrap().tapped);
-            assert!(g.state.rules.players[0].mana.is_empty());
-            assert_recoverable((&g).into());
-        } else {
-            let d = g.expect_decision(0, reason(ChosenCostAction::Tap));
-            assert_eq!(offered_objects(&d), [elves]);
-            assert!(!g.current(source).unwrap().tapped);
-            assert!(g.current(forest).unwrap().tapped);
-            Driver::pick_object(&mut g, elves);
-            g.expect_decision(0, Reason::Priority);
-            assert!(g.current(elves).unwrap().tapped && g.current(source).unwrap().tapped);
-            g.settle_and_recover();
-            assert_eq!(g.state.rules.tokens.len(), 1);
-        }
-    }
-}
-
-#[test]
-fn graveyard_exile_follows_mana_and_moves_only_own_cards() {
-    let yard = |owner| Zone::Graveyard {
-        owner: PlayerId(owner),
+    // Mines of Moria: exile 3 own graveyard cards after mana, rejects forged progress & outcome.
+    let mut g = setup(
+        &[MINES],
+        "profile=r4-cost-witness; 0B Mines of Moria; 0B Mountain*4; 0G Island; 0G Forest; 0G Plains; 1G Swamp; empty",
+    );
+    exec(
+        &mut g,
+        "act 0; pay 1..=4; req; chk reason=0:ChosenObjectCost; chk offer_objs=5; chk zone 5=G0; pickc 5; req; chk offer_objs=6; chk zone 5=G0; pickc 6; req; chk offer_objs=7; chk zone 5=G0",
+    );
+    let mut forged = g.fork();
+    let Frame::ChosenObjectCost { selected, .. } = &mut forged.state.rules.frame else {
+        panic!("frame")
     };
-    let b = board(&[(MINES, Some(Tiers::EXECUTES))])
-        .battlefield(0, "Mines of Moria")
-        .battlefield_n(0, "Mountain", 4);
-    let prepared = b
-        .card("Island", 0, 0, yard(0))
-        .card("Forest", 0, 0, yard(0))
-        .card("Plains", 0, 0, yard(0))
-        .card("Swamp", 1, 1, yard(1))
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let [source, first, second, third] = [0, 5, 6, 7].map(|n| g.obj(n));
-    Driver::action(&mut g, activate(source, 0));
-    Driver::pay(&mut g, &[1, 2, 3, 4]);
-    let exile = reason(ChosenCostAction::EXILE_FROM_GRAVEYARD);
-    for object in [first, second, third] {
-        let d = g.expect_decision(0, exile.clone());
-        assert_eq!(offered_objects(&d), [object]);
-        assert_eq!(g.card_zone(5), Some(yard(0)));
-        if object == third {
-            let mut forged = g.fork();
-            let Frame::ChosenObjectCost { selected, .. } = &mut forged.state.rules.frame else {
-                panic!("missing exile selection");
-            };
-            selected.swap(0, 1);
-            assert!(
-                forged
-                    .validate_state()
-                    .unwrap_err()
-                    .contains("chosen-object cost progress")
-            );
-        }
-        Driver::pick_object(&mut g, object);
-    }
-    g.expect_decision(0, Reason::Priority);
-    assert!(g.current(source).unwrap().tapped);
-    for card in [5, 6, 7] {
-        assert_eq!(g.card_zone(card), Some(Zone::Exile));
-    }
-    assert_eq!(g.card_zone(8), Some(yard(1)));
+    selected.swap(0, 1);
+    assert!(
+        forged
+            .validate_state()
+            .unwrap_err()
+            .contains("chosen-object cost progress")
+    );
+    exec(
+        &mut g,
+        "pickc 7; req; chk reason=0:Priority; chk tap 0=y; chk zone 5=E; chk zone 6=E; chk zone 7=E; chk zone 8=G1",
+    );
     assert!(g.state.rules.tokens.is_empty());
-
     let mut forged = g.fork();
     let moved = g.obj(5);
     forged
@@ -278,7 +185,7 @@ fn graveyard_exile_follows_mana_and_moves_only_own_cards() {
         .objects
         .get_mut(&moved.card)
         .unwrap()
-        .zone = yard(0);
+        .zone = Zone::Graveyard { owner: PlayerId(0) };
     forged.state.rules.graveyards[0].push(moved);
     assert!(
         forged
@@ -286,6 +193,6 @@ fn graveyard_exile_follows_mana_and_moves_only_own_cards() {
             .unwrap_err()
             .contains("chosen-object cost outcome")
     );
-    g.settle_and_recover();
+    exec(&mut g, "settle; recover");
     assert_eq!(g.state.rules.tokens.len(), 2);
 }
