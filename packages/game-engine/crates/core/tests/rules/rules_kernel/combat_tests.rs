@@ -4,7 +4,7 @@ fn game() -> Game {
     Game::new(FixtureCatalog::Base.admit(ScenarioConfig::combat_interactions()))
 }
 fn object(game: &Game, card: u32) -> ObjectId {
-    game.object_id(CardId(card)).unwrap()
+    game.obj(card)
 }
 fn answer(game: &mut Game, response: Answer) {
     let finish = matches!(
@@ -13,10 +13,8 @@ fn answer(game: &mut Game, response: Answer) {
             pay: PayAnswer::Finish { .. }
         }
     );
-    let Advance::AwaitingDecision(r) = game.advance(Budget::unlimited()) else {
-        panic!("decision")
-    };
-    game.respond(r.player, r.id, response).unwrap();
+    let r = game.req();
+    game.reply(&r, response);
     if finish {
         game.complete_test_mana();
     }

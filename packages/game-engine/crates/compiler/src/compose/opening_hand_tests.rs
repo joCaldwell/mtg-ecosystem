@@ -2,18 +2,13 @@
 //! `Definition::opening_hand_action`, and its printed neighbours refuse by
 //! name.
 //! Pinned CR: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::tests::{EditedSource, compile, edit_source};
-use crate::CompileResult;
-use crate::tests::CURRENT;
+use super::tests::{
+    EditedSource, card_fixture as card, edit_source, lowered_fixture as lowered,
+    reject_reason as reason,
+};
 use mtg_contracts::kir::{Context, DelayedEvent, Node, PlayerExpr};
-use mtg_contracts::{BeginningStep, Definition, Instruction, OpeningHandAction};
+use mtg_contracts::{BeginningStep, Instruction, OpeningHandAction};
 use serde_json::json;
-
-macro_rules! card {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
 
 /// The eight Leylines in the pinned cut that lower whole.
 const LEYLINES: [&str; 8] = [
@@ -30,20 +25,6 @@ const YOKED_OX: &str = card!("19b4cf0b-e1e4-4e50-80bc-673bc6ef8bb8");
 const FORGE: &str = card!("0aedf049-db6b-420e-80e7-591ed38d4fba");
 const TANGLE: &str = card!("2a521811-7106-4531-b69c-631e207b8988");
 const SPHINX: &str = card!("d1108bd1-87b2-4795-9690-54ff4504e04f");
-
-fn lowered(raw: &EditedSource) -> Definition {
-    match compile(CURRENT, raw) {
-        CompileResult::Lowered { definition } => *definition,
-        other => panic!("expected a lowering, got {other:?}"),
-    }
-}
-
-fn reason(raw: &EditedSource) -> String {
-    match compile(CURRENT, raw) {
-        CompileResult::Unsupported { reason, .. } | CompileResult::Invalid { reason, .. } => reason,
-        CompileResult::Lowered { .. } => panic!("changed opening-hand source lowered"),
-    }
-}
 
 #[test]
 fn the_leylines_lower_their_begin_action() {

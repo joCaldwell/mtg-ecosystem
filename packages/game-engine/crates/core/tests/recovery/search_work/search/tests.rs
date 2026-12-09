@@ -2,7 +2,7 @@ use super::*;
 fn catalog() -> Catalog {
     FixtureCatalog::Match.get().clone()
 }
-fn root(takes: u8) -> Game {
+pub(super) fn opening_root(takes: u8, reverse_bottom: bool) -> Game {
     let mut game = Game::with_trace(
         Prepared::admit_pod(
             catalog(),
@@ -12,9 +12,7 @@ fn root(takes: u8) -> Game {
         TraceMode::Off,
     );
     for _ in 0..100 {
-        let Advance::AwaitingDecision(request) = game.advance(Budget::unlimited()) else {
-            panic!("opening should reach a decision")
-        };
+        let request = game.req();
         if matches!(
             request,
             Decision {
@@ -52,23 +50,29 @@ fn root(takes: u8) -> Game {
                 reason: Reason::BottomOpening,
                 ..
             } => {
-                let count = &found.required_count();
+                let count = found.required_count();
                 let candidates = found.objects_offered();
-                request.order_objects(candidates.iter().take(*count).copied().collect())
+                let picked = if reverse_bottom {
+                    candidates.iter().rev().take(count).copied().collect()
+                } else {
+                    candidates.iter().take(count).copied().collect()
+                };
+                request.order_objects(picked)
             }
             Decision {
                 reason: Reason::Priority,
                 ..
-            } => Answer::Pick {
-                picks: vec![vec![0]],
-            },
+            } => request.pass(),
             _ => panic!("unexpected opening request {request:?}"),
         };
-        game.respond(request.player, request.id, response).unwrap();
+        game.reply(&request, response);
     }
     panic!("opening did not finish")
 }
-fn capture(game: &Game) -> SearchCapture {
+fn root(takes: u8) -> Game {
+    opening_root(takes, false)
+}
+pub(super) fn capture(game: &Game) -> SearchCapture {
     match game.capture_search(PlayerId(0), Budget::unlimited()) {
         CaptureOutcome::Complete(c) => c,
         _ => panic!("supported root capture"),

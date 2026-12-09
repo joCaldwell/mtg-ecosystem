@@ -86,16 +86,7 @@ pub(super) fn name(game: &Game, object: ObjectId) -> &str {
 }
 
 pub(super) fn hand(game: &Game, player: PlayerId) -> Vec<ObjectId> {
-    let mut hand: Vec<_> = game
-        .state
-        .rules
-        .objects
-        .values()
-        .filter(|object| object.zone == Zone::Hand { owner: player })
-        .map(|object| object.id)
-        .collect();
-    hand.sort();
-    hand
+    game.hand_cards(player.0)
 }
 
 fn leylines_in_hand(game: &Game, player: PlayerId) -> Vec<&str> {

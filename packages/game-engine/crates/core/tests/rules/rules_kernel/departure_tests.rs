@@ -54,14 +54,6 @@ fn depart(game: &mut Game, player: u8) {
     let outcome = game.advance(Budget::new(1));
     assert!(!matches!(outcome, Advance::Fault(_)));
 }
-fn observation(game: &Game, player: u8) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(view)) =
-        game.observe(PlayerId(player), Budget::unlimited())
-    else {
-        panic!("missing observation")
-    };
-    view
-}
 
 #[test]
 fn departure_revalidates_pending_priority_casts_without_losing_the_journal() {
@@ -118,7 +110,7 @@ fn departure_revalidates_pending_priority_casts_without_losing_the_journal() {
             ));
             assert!(game.state.rules.pending.is_none());
             assert!(matches!(
-                observation(&game, 0).decision,
+                game.observe_seat(0).decision,
                 Some(Decision {
                     player: PlayerId(0),
                     reason: Reason::Priority,
@@ -162,7 +154,7 @@ fn owner_departure_removes_owned_objects_but_retains_physical_and_player_history
             .life,
         Quantity::from(40)
     );
-    let view = observation(&game, 0);
+    let view = game.observe_seat(0);
     assert_eq!(view.view.players[1].status, PlayerStatus::Left);
     assert_eq!(
         game.live_players(),
@@ -192,7 +184,7 @@ fn departure_does_not_publish_the_departed_owners_hidden_positions() {
         let a = left.advance(Budget::new(1));
         let b = right.advance(Budget::new(1));
         for seat in [PlayerId(0), PlayerId(2), PlayerId(3)] {
-            assert_eq!(observation(&left, seat.0), observation(&right, seat.0));
+            assert_eq!(left.observe_seat(seat.0), right.observe_seat(seat.0));
         }
         match (a, b) {
             (Advance::Suspended { .. }, Advance::Suspended { .. }) => {}

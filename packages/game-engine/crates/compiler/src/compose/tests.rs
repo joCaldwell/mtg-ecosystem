@@ -1,6 +1,32 @@
 use super::*;
 use serde_json::json;
 
+macro_rules! card_fixture {
+    ($id:literal) => {
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/cards/",
+            $id,
+            ".json"
+        ))
+    };
+}
+pub(super) use card_fixture;
+
+pub(super) fn lowered_fixture<'a>(raw: impl Into<Fixture<'a>>) -> Definition {
+    match compile(CURRENT, raw) {
+        CompileResult::Lowered { definition } => *definition,
+        other => panic!("expected a lowering, got {other:?}"),
+    }
+}
+
+pub(super) fn reject_reason<'a>(raw: impl Into<Fixture<'a>>) -> String {
+    match compile(CURRENT, raw) {
+        CompileResult::Unsupported { reason, .. } | CompileResult::Invalid { reason, .. } => reason,
+        CompileResult::Lowered { .. } => panic!("changed source lowered unexpectedly"),
+    }
+}
+
 pub(super) enum Fixture<'a> {
     Exact(&'a str),
     Edited(&'a EditedSource),
@@ -1853,12 +1879,6 @@ fn combat_keywords_lower_their_defining_triggers() {
                 if *power == kir::Amount::fixed(1) && *toughness == kir::Amount::fixed(1))
         ));
     }
-}
-
-macro_rules! card_fixture {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
 }
 
 /// The lowering mirror decides no rejection: a shape the complete typed AST

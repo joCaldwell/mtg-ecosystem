@@ -7,7 +7,8 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::capacity_witness::{DeckRow, bulk_artifact, witness_catalog};
 use super::opening_hand_witness::{
-    Staged, Table, battlefield, hand, name, named, none, offered_names, opening_actions,
+    SEED_DOMAIN, Staged, Table, battlefield, hand, name, named, none, offered_names,
+    opening_actions,
 };
 use super::*;
 use mtg_contracts::Quantity;
@@ -25,7 +26,6 @@ const FORGE: &str = "Chancellor of the Forge";
 const TANGLE: &str = "Chancellor of the Tangle";
 const SPHINX: &str = "Sphinx of Foresight";
 const REVEALS: [&str; 3] = [FORGE, TANGLE, SPHINX];
-const SEED_DOMAIN: &str = "cap53-opening-hand";
 
 fn printed() -> &'static Staged {
     static STAGED: OnceLock<Staged> = OnceLock::new();
@@ -72,7 +72,7 @@ fn probe_reveals() {
             .prepare(PlayerId(1), seed_for(SEED_DOMAIN, index), 0)
             .unwrap();
         let mut game = Game::new(pod.prepared);
-        mtg_core::testkit::Driver::request(&mut game, u64::MAX);
+        game.req();
         let hands: Vec<Vec<&str>> = (0..4)
             .map(|seat| reveals_in_hand(&game, PlayerId(seat)))
             .collect();

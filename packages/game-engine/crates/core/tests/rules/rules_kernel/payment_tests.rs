@@ -17,40 +17,38 @@ fn input(game: &mut Game, player: u8, response: Answer) {
             pay: PayAnswer::Finish { .. }
         }
     );
-    let Advance::AwaitingDecision(request) = Driver::settle(game, u64::MAX) else {
-        panic!("missing decision")
-    };
+    let request = game.req();
     assert_eq!(request.player, PlayerId(player));
-    game.respond(request.player, request.id, response).unwrap();
+    game.reply(&request, response);
     if finish {
         game.complete_test_mana();
     }
 }
 fn announce(game: &mut Game, player: u8) {
-    input(game, player, game.next_test_decision().cast(spell(player)));
-    input(
-        game,
-        player,
-        game.next_test_decision().targets(vec![ObjectId {
-            face: Default::default(),
-            card: CardId(2),
-            incarnation: 0,
-        }]),
-    );
-    assert!(
-        matches!(Driver::settle(game, u64::MAX), Advance::AwaitingDecision(Decision{player:p,reason:Reason::Mana{..},..}) if p == PlayerId(player))
-    );
+    let d = game.req();
+    input(game, player, d.cast(spell(player)));
+    let d = game.req();
+    input(game, player, d.targets(vec![game.obj(2)]));
+    assert!(matches!(
+        game.req(),
+        Decision {
+            player: p,
+            reason: Reason::Mana { .. },
+            ..
+        } if p == PlayerId(player)
+    ));
 }
 fn activate(game: &mut Game, player: u8, card: CardId) {
-    input(
-        game,
-        player,
-        game.next_test_decision()
-            .activate_mana(game.object_id(card).unwrap()),
-    );
-    assert!(
-        matches!(Driver::settle(game, u64::MAX), Advance::AwaitingDecision(Decision{player:p,reason:Reason::Mana{..},..}) if p == PlayerId(player))
-    );
+    let d = game.req();
+    input(game, player, d.activate_mana(game.obj(card.0)));
+    assert!(matches!(
+        game.req(),
+        Decision {
+            player: p,
+            reason: Reason::Mana { .. },
+            ..
+        } if p == PlayerId(player)
+    ));
 }
 fn finish(game: &mut Game, player: u8, undo_mana: bool) {
     input(
@@ -62,9 +60,14 @@ fn finish(game: &mut Game, player: u8, undo_mana: bool) {
             },
         },
     );
-    assert!(
-        matches!(Driver::settle(game, u64::MAX), Advance::AwaitingDecision(Decision{player:p,reason:Reason::Priority,..}) if p == PlayerId(player))
-    );
+    assert!(matches!(
+        game.req(),
+        Decision {
+            player: p,
+            reason: Reason::Priority,
+            ..
+        } if p == PlayerId(player)
+    ));
 }
 fn paid_cast(game: &mut Game, player: u8) {
     announce(game, player);

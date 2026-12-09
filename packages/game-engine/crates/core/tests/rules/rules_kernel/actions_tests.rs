@@ -1,73 +1,47 @@
 use super::*;
 
-fn view(g: &Game, player: u8) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(view)) =
-        g.observe(PlayerId(player), Budget::unlimited())
-    else {
-        panic!("observation")
-    };
-    view
-}
-fn activate_land(g: &mut Game, card: u32) {
-    Driver::answer(
-        g,
-        u64::MAX,
-        g.next_test_decision()
-            .activate_mana(g.object_id(CardId(card)).unwrap()),
-    );
-}
 fn cast_edict(g: &mut Game, target: u8) {
-    Driver::answer(g, u64::MAX, g.next_test_decision().cast(CardId(4)));
+    let d = g.req();
+    g.reply(&d, d.cast(CardId(4)));
+    let d = g.req();
     assert!(matches!(
-        Driver::request(g, u64::MAX),
+        d,
         Decision {
             player: PlayerId(0),
             reason: Reason::Targets { .. },
             ..
         }
     ));
-    Driver::answer(
-        g,
-        u64::MAX,
-        g.next_test_decision()
-            .player_targets(vec![PlayerId(target)]),
-    );
-    activate_land(g, 2);
-    activate_land(g, 3);
-    Driver::answer(
-        g,
-        u64::MAX,
+    g.reply(&d, d.player_targets(vec![PlayerId(target)]));
+    for card in [2, 3] {
+        let d = g.req();
+        g.reply(&d, d.activate_mana(g.obj(card)));
+    }
+    let d = g.req();
+    g.reply(
+        &d,
         Answer::Pay {
             pay: PayAnswer::Finish {
                 undo_on_failure: true,
             },
         },
     );
-    Driver::answer(
-        g,
-        u64::MAX,
+    let d = g.req();
+    g.reply(
+        &d,
         Answer::Pay {
             pay: PayAnswer::Spend {
-                unrestricted: BTreeMap::from([
-                    (Color::B, Quantity::from(1)),
-                    (Color::G, Quantity::from(1)),
-                ]),
+                unrestricted: BTreeMap::from([(Color::B, 1.into()), (Color::G, 1.into())]),
             },
         },
     );
-    Driver::request(g, u64::MAX);
+    g.req();
 }
 fn pass_round(g: &mut Game) {
     for _ in 0..g.live_players().len() {
-        Driver::answer(
-            g,
-            u64::MAX,
-            Answer::Pick {
-                picks: vec![vec![0]],
-            },
-        );
+        Driver::pass(g);
     }
-    Driver::request(g, u64::MAX);
+    g.req();
 }
 
 #[test]
@@ -77,12 +51,15 @@ fn opponent_announcement_and_resolution_sacrifice_have_distinct_choosers() {
 
     assert_eq!(g.top().unwrap().player_targets, vec![PlayerId(1)]);
     assert!(g.top().unwrap().targets.is_empty());
-    assert_eq!(view(&g, 0).view.stack[0].player_targets, vec![PlayerId(1)]);
+    assert_eq!(
+        g.observe_seat(0).view.stack[0].player_targets,
+        vec![PlayerId(1)]
+    );
     pass_round(&mut g);
     let found @ Decision {
         reason: Reason::Sacrifice,
         ..
-    } = Driver::request(&mut g, u64::MAX)
+    } = g.req()
     else {
         panic!("sacrifice")
     };
@@ -96,8 +73,8 @@ fn opponent_announcement_and_resolution_sacrifice_have_distinct_choosers() {
             .collect::<Vec<_>>(),
         vec![CardId(0), CardId(1), CardId(5)]
     );
-    assert!(view(&g, 0).decision.is_none());
-    assert!(view(&g, 1).view.priority.is_none());
+    assert!(g.observe_seat(0).decision.is_none());
+    assert!(g.observe_seat(1).view.priority.is_none());
     let before = g.snapshot().unwrap();
     assert!(
         g.respond(
@@ -108,11 +85,8 @@ fn opponent_announcement_and_resolution_sacrifice_have_distinct_choosers() {
         .is_err()
     );
     assert_eq!(g.snapshot().unwrap(), before);
-    {
-        let selected_answer = g.next_test_decision().pick_object(candidates[1]);
-        Driver::answer(&mut g, u64::MAX, selected_answer)
-    };
-    Driver::request(&mut g, u64::MAX);
+    g.reply(&found, found.pick_object(candidates[1]));
+    g.req();
 
     assert_eq!(
         g.state.rules.objects[&CardId(1)].zone,
