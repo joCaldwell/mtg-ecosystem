@@ -95,9 +95,9 @@ impl RulesState {
         self.layers.copies.get_or_init(|| {
             let mut latest = std::collections::BTreeMap::new();
             for effect in &self.tables.effects {
-                if let crate::engine::ResolvedEffectKind::Copy { target, values } = effect.kind {
+                if let crate::engine::ResolvedEffectKind::Copy { target, values } = &effect.kind {
                     latest
-                        .entry(target)
+                        .entry(*target)
                         .and_modify(|(at, kept)| {
                             if effect.timestamp >= *at {
                                 (*at, *kept) = (effect.timestamp, values);
@@ -108,7 +108,7 @@ impl RulesState {
             }
             latest
                 .into_iter()
-                .map(|(target, (_, values))| (target, values))
+                .map(|(target, (_, values))| (target, values.clone()))
                 .collect()
         })
     }

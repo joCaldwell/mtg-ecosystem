@@ -43,7 +43,7 @@ async function main() {
   const args = process.argv.slice(2);
   let inputFile: string, outputFile: string, downloadUri: string, updatedAt: string;
   if (args.length === 2 && args[0] === "--locked") {
-    const name = "default-cards-20261010.jsonl";
+    const name = "default-cards-20261208.jsonl";
     const lock = JSON.parse(fs.readFileSync(new URL("../inputs.lock.json", import.meta.url), "utf8"));
     ({ origin: downloadUri, updatedAt } = lock.inputs[name]);
     inputFile = inputPath(name);

@@ -27,6 +27,10 @@ Kind: Architecture.
 - Self-hosted server: [self-hosted-server.md](docs/self-hosted-server.md)
 - Deck-building method skill: [SKILL.md](packages/deck-builder/skill/commander-deck-building/SKILL.md)
 
+## How it's built
+
+Agents (Claude Code and Codex) write and review nearly all of this code under one maintainer's direction. The maintainer sets product goals and design and decides what ships. The engine's rules come from pinned card data and the Comprehensive Rules, never from a model, and the app makes no model calls; agents edit decks only through MCP, like any client.
+
 ## Legal
 
 Unofficial Fan Content under the [Fan Content Policy](https://company.wizards.com/en/legal/fancontentpolicy), not approved by Wizards. Card data from [Scryfall](https://scryfall.com/docs/api); precons from [MTGJSON](https://mtgjson.com) (MIT, [NOTICE](packages/game-engine/rl/data/NOTICE)). MIT [LICENSE](LICENSE) covers code only. Bulk data and CR are not redistributed; lock via `scripts/inputs.py import`.

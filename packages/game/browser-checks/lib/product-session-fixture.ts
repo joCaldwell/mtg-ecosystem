@@ -207,7 +207,7 @@ export function createPrivateDiagnostics(directory: string): { path: string; dia
         }
       } else if (event.source === "adapter") {
         if (!["ensure", "status", "stop", "ensure_cleanup", "child"].includes(event.stage)
-          || !["aborted", "identity_failure", "state_unavailable", "child_already_exited", "private_file", "status_decode", "http_failure", "schema_failure", "transport_failure", "adapter_failure", "startup_protocol", "startup_failure", "presentation_failure", "bots_failure", "token_mismatch", "token_mismatch_exhausted", "cleanup_started", "cleanup_succeeded", "cleanup_failed", "child_exit", "child_exit_during_stop", "child_error", "status_timing"].includes(event.cause)) return;
+          || !["aborted", "identity_failure", "state_unavailable", "child_already_exited", "private_file", "status_decode", "http_failure", "schema_failure", "transport_failure", "adapter_failure", "startup_protocol", "startup_failure", "presentation_failure", "token_mismatch", "token_mismatch_exhausted", "cleanup_started", "cleanup_succeeded", "cleanup_failed", "child_exit", "child_exit_during_stop", "child_error", "status_timing"].includes(event.cause)) return;
         if (event.attempt !== undefined && (event.cause !== "token_mismatch" || ![1, 2, 3, 4].includes(event.attempt))) return;
         const { file_scope, file_step, file_check, file_links } = event;
         if (file_scope !== undefined && (event.cause !== "private_file" || !["bootstrap_guard", "bootstrap_seat", "status"].includes(file_scope))) return;

@@ -1038,12 +1038,13 @@ fn nested_continuous_kind(
         return Ok(None);
     }
     // CR 608.2b, 400.7: the original as the step is performed.
-    if let [Change::Copy { of }] = changes.as_slice() {
+    if let [Change::Copy { of, exceptions }] = changes.as_slice() {
         let original = match txn.evaluated_object(task, of)? {
             Resolved::Present(object) => Some(object),
             Resolved::Absent(_) => None,
         };
-        return txn.copy_effect(&targets, original);
+        let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+        return txn.copy_effect(&targets, original, exceptions, entry);
     }
     let mut resolved = Vec::with_capacity(changes.len());
     for change in changes {

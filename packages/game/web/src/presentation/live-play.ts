@@ -40,6 +40,8 @@ export function seatTones(view: Pick<View, 'players' | 'viewer'>): ReadonlyMap<n
   return new Map(view.players.filter((player) => player.player !== view.viewer).map((player, i) => [player.player, (i % 5) + 1]));
 }
 
+const ENTERED = 'Entered this turn';
+
 /** The permitted observation on the shared table, as this viewer sees it.
  * Core owns visibility, characteristics, combat and every legal choice; this
  * only places what it supplies. Seats are `seat:N`; cards are core handles. */
@@ -95,11 +97,20 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       object.attached_player != null ? `Attached to ${name(object.attached_player)}` : null,
       attack?.blocked ? `Blocked${attack.blockers.length ? ` by ${attack.blockers.map((h) => faceOf(byHandle.get(h), printed, images).name).join(', ')}` : ''}` : null,
       object.phased_out ? 'Phased out' : null,
-      object.entered_this_turn ? 'Entered this turn' : null,
+      object.entered_this_turn ? ENTERED : null,
     ].filter((fact): fact is string => fact !== null);
     const stats = c && c.power !== null && c.toughness !== null ? `${c.power}/${c.toughness}` : null;
+    // Identical permanents group as in the playtester (game-ui groupCards,
+    // tappedParts): every visible field but the handle, tapping and summoning
+    // sickness must match, and anything attached or face down stays on its
+    // own. A ready copy the engine offers (attack, {T} ability) still parts
+    // through game-ui candidateSplit.
+    const { handle: _, tapped: _t, mana_ability_used: _m, entered_this_turn: _e, attack_ready: _a, zone: _z, ...rest } = object;
+    const stackKey = object.zone.zone === 'battlefield' && !object.attached_to && !attached.length && !object.face_down
+      ? JSON.stringify([rest, !!attack, facts.filter((fact) => fact !== ENTERED)]) : null;
     return {
       id: object.handle,
+      ...(stackKey ? { stackKey } : {}),
       face: faceOf(object, printed, images),
       ...(object.zone.zone === 'battlefield' ? { tapped: object.tapped } : {}),
       ...(object.token ? { token: true } : {}),

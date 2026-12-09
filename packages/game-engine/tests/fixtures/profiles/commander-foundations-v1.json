@@ -2,8 +2,7 @@
   "catalog_manifest": "../catalogs/match.json",
   "commander_policy": {
     "banned_list": "../commander-banned-2026-10-15.json",
-    "color_identity": "commander_subset",
-    "eligibility": "legendary_creature"
+    "color_identity": "commander_subset"
   },
   "commanders": [
     "cfb756dd-6fe1-430a-8f04-8b10cac62a86",

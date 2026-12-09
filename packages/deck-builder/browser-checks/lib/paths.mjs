@@ -22,8 +22,8 @@ const PKG = resolve(CHECKS, "..");
 const SRC = join(PKG, "src");
 const LOCK = resolve(PKG, "..", "..", "inputs.lock.json");
 
-export const ORACLE = "oracle-source-f8cb9da28e34b01dbd72504f059e012bda62db7d332acd2e3b43e75570e92738.json";
-export const DEFAULT_CARDS = "default-cards-20261010.jsonl";
+export const ORACLE = "oracle-source-6d478a565f622ff23d8373e31914fe5bcc141b521d5a2f4d23fcdfee90aa20f4.json";
+export const DEFAULT_CARDS = "default-cards-20261208.jsonl";
 /** Related token printings the default-cards pin lacks, as exact Scryfall records. */
 export const RELATED = join(CHECKS, "fixtures", "related-token-printings.json");
 export const CACHE = join(CHECKS_ROOT, "cache");

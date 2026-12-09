@@ -10,7 +10,6 @@ import { readNativeBootstrap } from "./native-bootstrap.ts";
 import { nativeStatus } from "./native-status.ts";
 import { createNativeAdmission } from "./native-admission.ts";
 import { privateDirectory, readPrivate, writePrivate, type NativeFileObserver } from "./native-private.ts";
-import { startBots, type BotGroup } from "./native-bot-supervisor.ts";
 
 interface Running {
   child: ChildProcess;
@@ -18,15 +17,14 @@ interface Running {
   ready: Promise<void>;
   origin?: string;
   session?: string;
-  bots?: BotGroup;
+  /** Started: seat file validated and presentation produced. */
+  live?: boolean;
   presentation?: { descriptor: Awaited<ReturnType<typeof producePresentation>>["descriptor"]; body: string };
   stopping: boolean;
   binding: string;
 }
 export interface NativeLifecycleOptions {
   executable: string; identity: GameIdentity; directory: string; humanOrigin: string; diagnostic?: GameDiagnosticSink;
-  /** The automated seat program; the downloaded server ships it bundled. */
-  botWorker?: string;
 }
 const same = (a: GameIdentity, b: GameIdentity) => ["catalog_sha256", "profile", "engine_build_id", "server_build_id"].every(key => a[key as keyof GameIdentity] === b[key as keyof GameIdentity]);
 const unavailable = () => new Error("Native lifecycle unavailable");
@@ -41,7 +39,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
   const admission = createNativeAdmission(options.executable, options.identity);
   const running = new Map<string, Running>();
   const stoppingGames = new Set<string>();
-  const nativeEnvironment = (): NodeJS.ProcessEnv => ({ PATH: "/usr/bin:/bin", ...(process.env.XDG_RUNTIME_DIR ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } : {}), ...(process.env.DBUS_SESSION_BUS_ADDRESS ? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS } : {}), ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}) });
+  const nativeEnvironment = (): NodeJS.ProcessEnv => ({ PATH: "/usr/bin:/bin", ...(process.env.XDG_RUNTIME_DIR ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } : {}), ...(process.env.DBUS_SESSION_BUS_ADDRESS ? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS } : {}), ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}), ...(process.env.MULTIVERSE_BOT_PACE_MS ? { MULTIVERSE_BOT_PACE_MS: process.env.MULTIVERSE_BOT_PACE_MS } : {}) });
   const joinProcess = (command: string, args: string[]) => new Promise<void>((resolve, reject) => {
     const child = spawn(command, args, { stdio: "ignore", env: nativeEnvironment() });
     child.once("error", () => reject(unavailable())); child.once("close", code => code === 0 ? resolve() : reject(unavailable()));
@@ -69,7 +67,6 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
   const stopRunning = async (state: Running) => {
     state.stopping = true;
     state.child.stdin?.end();
-    await state.bots?.stop();
     await state.joined;
   };
   return {
@@ -108,7 +105,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
         running.set(game.id, state);
         child.once("exit", () => {
           diagnostic(game.id, "child", state.stopping ? "child_exit_during_stop" : "child_exit");
-          state.stopping = true; void state.bots?.stop();
+          state.stopping = true;
         });
         child.once("error", () => diagnostic(game.id, "child", "child_error"));
         const abort = () => { void stopRunning(state); };
@@ -141,9 +138,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
             const produced = await producePresentation(manifest, { match_id: game.id, ...game.identity });
             if (signal.aborted || state.stopping || generation(directory) !== epoch || !same(game.identity, options.identity)) throw unavailable();
             state.presentation = { descriptor: produced.descriptor, body: new TextDecoder("utf-8", { fatal: true }).decode(produced.bytes) };
-            cause = "bots_failure";
-            state.bots = await startBots(directory, ready.session, game.identity.profile, options.humanOrigin, signal, options.botWorker);
-            if (signal.aborted || state.stopping || generation(directory) !== epoch) throw unavailable();
+            state.live = true;
           } catch (error) {
             reported = true;
             diagnostic(game.id, "ensure", nativeFailureCause(error, signal, cause), undefined, fileDetail);
@@ -189,15 +184,10 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
         if (state) {
           await stopRunning(state);
           await state.ready.catch(() => {});
-          await state.bots?.stop();
         }
-        // The exact persisted native unit and all independent kernel bot leases
-        // must be quiescent even when ensure's response/process ownership was lost.
+        // The exact persisted native unit must be quiescent even when ensure's
+        // response/process ownership was lost; its worker plays seats 1-3.
         await joinProcess(options.executable, ["lifecycle-join", directory]);
-        for (const seat of [1, 2, 3]) {
-          const lease = join(directory, `bot-${seat}`, "lease");
-          if (existsSync(lease)) { readPrivate(lease); await joinProcess("flock", ["--exclusive", lease, "/usr/bin/true"]); }
-        }
         running.delete(game.id);
         // The owner removed the game, or deleted their account: nothing of it stays.
         if (reason === "owner_deleted") rmSync(directory, { recursive: true, force: true });
@@ -209,7 +199,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
       const state = running.get(game.id);
       signal.throwIfAborted();
       if (!same(game.identity, options.identity)) throw unavailable();
-      if (!state?.origin || state.stopping || state.child.exitCode !== null || state.child.signalCode !== null || !state.bots || state.bots.status().some(s => s !== "running")) throw unavailable();
+      if (!state?.origin || state.stopping || state.child.exitCode !== null || state.child.signalCode !== null || !state.live) throw unavailable();
       if (Buffer.byteLength(request.body) > 65_536 || (request.method === "GET" && request.body)) throw unavailable();
       if (request.method === "GET" && state.presentation && request.path === state.presentation.descriptor.path) return { status: 200, body: state.presentation.body };
       if (request.method === "GET" && request.path === "/client-config.json") return { status: 200, body: JSON.stringify({ client_config_version: 1, server_origin: options.humanOrigin }) };

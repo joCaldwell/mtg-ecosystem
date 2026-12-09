@@ -497,6 +497,12 @@ pub fn encode(
                     object: h,
                     ability: ActivatedAbilityIdentity::Printed { index },
                 } => (13, object(h), -1, *index as i32, 0),
+                // CR 707.9a: a gained ability, by its index into the holder's
+                // gained abilities, apart from the printed ones.
+                Action::ActivateAbility {
+                    object: h,
+                    ability: ActivatedAbilityIdentity::Gained { index },
+                } => (13, object(h), -1, -1, -2 - *index as i32),
                 // CR 113.10a: the grantor's entity row beside the holder's,
                 // as a granted cast's source; its static ability and
                 // change packed as for a granted mana ability.
