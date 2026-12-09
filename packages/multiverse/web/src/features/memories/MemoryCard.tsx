@@ -86,7 +86,7 @@ export function MemoryCard({
         {showScope && <Chip>{memory.scope === "global" ? "Global" : (memory.deck_name ?? "Deck")}</Chip>}
         {inferred ? (
           <Chip tone="agent" dashed title="An agent's conclusion. A hypothesis until you confirm it.">
-            Inferred · a hypothesis
+            Inferred, a hypothesis
           </Chip>
         ) : (
           <Chip title="Something you said">Stated</Chip>
