@@ -1,6 +1,7 @@
 //! CR 601.2b/f–h, 702.41, 702.42, 702.96, 702.114, 702.120 and 702.138.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_witness::{check, exec};
 
 const R7: &str = mtg_witness::CURRENT_MANIFEST;
 
@@ -138,16 +139,12 @@ fn escalate_taps_distinct_creatures_and_preserves_mana_continuations() {
         .battlefield_n(0, "Plains", 3)
         .battlefield_n(0, "Forest", 6);
     let mut start = Game::new(board.libraries("Forest", 4).prepare());
-    start
-        .play_spell(1)
-        .pay(&[7, 8, 9, 10, 11, 12])
-        .to_priority();
-    start.settle_and_recover();
+    exec(&mut start, "play 1 pay=7,8,9,10,11,12 prio; settle");
     assert!(!start.current(start.obj(1)).unwrap().attack_ready);
 
     for (mask, count) in [(1, 0), (3, 1), (7, 2)] {
         let mut game = start.fork();
-        Driver::cast(&mut game, CardId(0));
+        exec(&mut game, "cast 0");
         choose_modes(&mut game, mask, &[1, 2, 3, 4, 5, 6, 7]);
         if mask == 7 {
             let d = game.req();
@@ -185,7 +182,7 @@ fn escalate_taps_distinct_creatures_and_preserves_mana_continuations() {
             );
             abandoned.expect_decision(0, Reason::Priority);
             assert_eq!(zone(&abandoned, 0), Some(Zone::Hand { owner: PlayerId(0) }));
-            assert!(!abandoned.current(abandoned.obj(4)).unwrap().tapped);
+            check(&abandoned, "tap 4=n");
             assert_recoverable((&abandoned).into());
         } else {
             let targets: &[u32] = if mask == 1 { &[1] } else { &[1, 3] };
@@ -197,7 +194,7 @@ fn escalate_taps_distinct_creatures_and_preserves_mana_continuations() {
         if count > 0 {
             assert_paid_modes_decline_advice(&mut game);
         }
-        Driver::pay(&mut game, &[]);
+        exec(&mut game, "finish_undo");
         for card in 1..=count {
             let d = game.expect_decision(
                 0,
@@ -241,7 +238,7 @@ fn entwine_selects_all_modes_and_adds_its_colored_cost_once() {
                 .libraries("Forest", 4)
                 .prepare(),
         );
-        Driver::cast(&mut game, CardId(0));
+        exec(&mut game, "cast 0");
         choose_modes(&mut game, mask, &[1, 2, 3]);
         Driver::pay(&mut game, &(1..=mana as u32).collect::<Vec<_>>());
         check_paid(&game, 5, &vec![Color::G; mana - 5], 6);
@@ -265,16 +262,16 @@ fn copied_entwined_spell_keeps_its_modes_and_per_mode_targets() {
         .battlefield_n(0, "Mountain", 9)
         .battlefield_n(0, "Island", 2);
     let mut game = Game::new(board.libraries("Forest", 4).prepare());
-    Driver::cast(&mut game, CardId(0));
+    exec(&mut game, "cast 0");
     choose_modes(&mut game, 3, &[1, 2, 3]);
     target_objects(&mut game, &[2, 3]);
     Driver::pay(&mut game, &(6..=14).collect::<Vec<_>>());
     let original = game.state.rules.stack.last().unwrap().id;
 
-    Driver::cast(&mut game, CardId(1));
+    exec(&mut game, "cast 1");
     let decision = Driver::request(&mut game, 1);
     answer_candidate(&mut game, &decision, Candidate::Stack { stack: original });
-    Driver::pay(&mut game, &[15, 16]);
+    exec(&mut game, "pay 15,16");
     for _ in 0..game.live_players().len() {
         Driver::pass(&mut game);
     }
@@ -310,7 +307,7 @@ fn escalate_charges_for_each_mode_beyond_the_first() {
                 .libraries("Forest", 4)
                 .prepare(),
         );
-        Driver::cast(&mut game, CardId(0));
+        exec(&mut game, "cast 0");
         choose_modes(&mut game, mask, &[1, 2, 3, 4, 5, 6, 7]);
         target_objects(&mut game, cards);
         Driver::pay(&mut game, &(4..(6 + extra as u32)).collect::<Vec<_>>());
@@ -370,7 +367,7 @@ fn overloaded_rift_uses_current_control_to_return_cards_to_their_owners() {
             .libraries("Forest", 4)
             .prepare(),
     );
-    Driver::cast(&mut game, CardId(0));
+    exec(&mut game, "cast 0");
     choose_overload(&mut game, true, false);
     Driver::pay(&mut game, &(4..=10).collect::<Vec<_>>());
     check_paid(&game, 6, &[Color::U], 2);
@@ -399,13 +396,13 @@ fn devoid_preserves_identity_and_qualifies_for_colorless_spell_reduction() {
     let quote = game.quote_cast_cost(PlayerId(0), &card, None).unwrap();
     assert_eq!(quote.generic, 0.into());
     assert_eq!(quote.colored, [Color::R]);
-    Driver::cast(&mut game, CardId(0));
+    exec(&mut game, "cast 0");
     let d = game.req();
     let target = d.entity_targets(vec![TargetEntity::Player {
         player: PlayerId(1),
     }]);
     game.reply(&d, target);
-    Driver::pay(&mut game, &[2]);
+    exec(&mut game, "pay 2");
     check_paid(&game, 0, &[Color::R], 2);
     game.settle_and_recover();
     assert_eq!(game.state.rules.players[1].life, 38.into());
@@ -429,7 +426,7 @@ fn compound_escape_exiles_only_other_cards_from_the_casters_graveyard() {
                 .libraries("Forest", 4)
                 .prepare(),
         );
-        Driver::cast(&mut game, CardId(0));
+        exec(&mut game, "cast 0");
         target_objects(&mut game, &[1]);
         Driver::pay(&mut game, mana);
         for card in [2, 3] {

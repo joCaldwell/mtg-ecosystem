@@ -8,101 +8,37 @@
 use mtg_core::testkit::*;
 use mtg_core::{CoinFace, DecisionSourceKind, FlippedCoin, RandomOutcome};
 
-use mtg_witness::record;
+use mtg_witness::{check, exec, record, setup};
 const MANA_CRYPT: &str = record!("2c63e4e1-89d2-4bc6-a232-94e75c4b1c8a");
 const BOOMPILE: &str = record!("85b8902f-2515-4ded-b28a-a83334f089f1");
 
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
-fn board(seed: u8) -> Board {
-    board_with(seed, false)
-}
-
-/// `uncalled`: Boompile's flip forged into an uncalled one (heads/tails),
-/// whose printed outcome then reads heads. No frozen 5.5 consumer prints an
-/// uncalled flip: Odds stays rejected.
-fn board_with(seed: u8, uncalled: bool) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [MANA_CRYPT, BOOMPILE] {
-        let r = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { mut definition } = r else {
-            panic!("no lower {r:?}");
-        };
-        assert!(
-            definition
-                .capabilities
-                .contains(&mtg_contracts::Capability::CoinFlipV1)
-        );
-        if uncalled && definition.name == "Boompile" {
-            let text = serde_json::to_string(&*definition).unwrap();
-            let called = r#""kind":{"value":"coin","called":true}"#;
-            assert_eq!(text.matches(called).count(), 1);
-            let text = text.replace(called, r#""kind":{"value":"coin","called":false}"#);
-            *definition = serde_json::from_str(&text).unwrap();
-        }
-        catalog.definitions.push(*definition);
-    }
-    catalog
+fn uncalled_boompile(seed: u8) -> Game {
+    let mut catalog = mtg_witness::catalog_executes(&[BOOMPILE]);
+    let definition = catalog
         .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::from_catalog(catalog, "coin-flips").seed([seed; 32])
-}
-
-fn outcomes(g: &Game, seat: PlayerId) -> Vec<RandomOutcome> {
-    g.observe_seat(seat.0).view.random_outcomes
-}
-
-/// Pass priority, keeping no attackers or blockers, until `stop` holds.
-fn drive(g: &mut Game, quantum: u64, mut stop: impl FnMut(&Game, &Decision<Rules>) -> bool) {
-    for _ in 0..400 {
-        let d = Driver::request(g, quantum);
-        if stop(g, &d) {
-            return;
-        }
-        let a = match &d.reason {
-            Reason::Priority => default_answer(&d),
-            Reason::Attackers => d.attack(vec![]),
-            Reason::Blockers => d.block(vec![]),
-            other => panic!("unexpected decision {other:?}"),
-        };
-        g.reply(&d, a);
-    }
-    panic!("the stop condition never held");
-}
-
-fn settle(g: &mut Game, quantum: u64) {
-    drive(g, quantum, |g, d| {
-        d.reason == Reason::Priority && g.state.rules.stack.is_empty()
-    });
-}
-
-/// Boompile (0), a Forest (1) and seat 1's Grizzly Bears (2); Boompile's
-/// "{T}: Flip a coin. If you win the flip, destroy all nonland
-/// permanents." activated and resolved.
-fn boompile(seed: u8, quantum: u64) -> Game {
-    boompile_with(seed, quantum, false)
-}
-
-fn boompile_with(seed: u8, quantum: u64, uncalled: bool) -> Game {
-    let prepared = board_with(seed, uncalled)
+        .iter_mut()
+        .find(|d| d.name == "Boompile")
+        .unwrap();
+    let text = serde_json::to_string(definition).unwrap();
+    let called = r#""kind":{"value":"coin","called":true}"#;
+    assert_eq!(text.matches(called).count(), 1);
+    *definition =
+        serde_json::from_str(&text.replace(called, r#""kind":{"value":"coin","called":false}"#))
+            .unwrap();
+    Board::from_catalog(catalog, "coin-flips")
+        .seed([seed; 32])
         .battlefield(0, "Boompile")
         .battlefield(0, "Forest")
         .battlefield(1, "Grizzly Bears")
         .libraries("Forest", 6)
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    Driver::request(&mut g, quantum);
-    let object = g.obj(0);
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    settle(&mut g, quantum);
-    g
+        .game(TraceMode::Detailed)
+}
+
+fn outcomes(g: &Game, seat: PlayerId) -> Vec<RandomOutcome> {
+    g.observe_seat(seat.0).view.random_outcomes
 }
 
 fn the_coin(outcome: &RandomOutcome) -> FlippedCoin {
@@ -122,7 +58,13 @@ fn the_coin(outcome: &RandomOutcome) -> FlippedCoin {
 fn boompile_destroys_nonland_permanents_only_when_the_flip_is_won() {
     let mut seen = [false; 2];
     for seed in 0..32 {
-        let g = boompile(seed, u64::MAX);
+        let mut g = setup(
+            &[BOOMPILE],
+            &format!(
+                "profile=coin-flips; seed={seed}; 0B Boompile; 0B Forest; 1B Grizzly Bears; libs Forest*6",
+            ),
+        );
+        exec(&mut g, "use 0");
         let [entry] = outcomes(&g, P0).try_into().unwrap();
         // Every seat sees the same outcome; only the per-viewer object
         // handle differs.
@@ -159,10 +101,14 @@ fn boompile_destroys_nonland_permanents_only_when_the_flip_is_won() {
         assert_eq!(source.ability, Some(0));
         assert!(source.object.is_some());
         assert_eq!(source.gone, won);
-        let on_battlefield = |id| g.card_zone(id) == Some(Zone::Battlefield);
-        assert_eq!(on_battlefield(0), !won);
-        assert!(on_battlefield(1));
-        assert_eq!(on_battlefield(2), !won);
+        check(
+            &g,
+            if won {
+                "zone 0=G0; zone 1=B; zone 2=G1"
+            } else {
+                "zone 0=B; zone 1=B; zone 2=B"
+            },
+        );
         seen[usize::from(won)] = true;
         if seen == [true; 2] {
             g.checked_recoverable();
@@ -178,7 +124,8 @@ fn boompile_destroys_nonland_permanents_only_when_the_flip_is_won() {
 fn an_uncalled_flip_publishes_no_call_and_no_winner() {
     let mut seen = [false; 2];
     for seed in 0..32 {
-        let g = boompile_with(seed, u64::MAX, true);
+        let mut g = uncalled_boompile(seed);
+        exec(&mut g, "use 0");
         let [entry] = outcomes(&g, P0).try_into().unwrap();
         let coin = the_coin(&entry);
         assert_eq!((coin.call, coin.won), (None, None));
@@ -193,31 +140,29 @@ fn an_uncalled_flip_publishes_no_call_and_no_winner() {
     panic!("seeds never reached both faces: {seen:?}");
 }
 
-/// Mana Crypt under seat 1's control: from seat 0's main phase through seat
-/// 1's upkeep, where "At the beginning of your upkeep, flip a coin. If you
-/// lose the flip, this artifact deals 3 damage to you." resolves.
-fn mana_crypt(seed: u8, quantum: u64) -> Game {
-    let prepared = board(seed)
-        .battlefield(1, "Mana Crypt")
-        .libraries("Forest", 12)
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    drive(&mut g, quantum, |g, d| {
-        d.reason == Reason::Priority
-            && g.state.rules.active == Some(P1)
-            && g.state.rules.turn.step == TurnStep::Upkeep
-            && g.state.rules.stack.is_empty()
-    });
-    g
-}
-
 /// CR 705.2, 120.3: Mana Crypt deals 3 damage to its controller exactly
 /// when its controller loses the flip. Seeds reach both results.
 #[test]
 fn mana_crypt_deals_damage_only_when_the_flip_is_lost() {
+    for raw in [BOOMPILE, MANA_CRYPT] {
+        let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(raw)
+        else {
+            panic!("coin fixture did not lower");
+        };
+        assert!(
+            definition
+                .capabilities
+                .contains(&mtg_contracts::Capability::CoinFlipV1)
+        );
+    }
     let mut seen = [false; 2];
     for seed in 0..32 {
-        let g = mana_crypt(seed, u64::MAX);
+        let mut g = setup(
+            &[MANA_CRYPT],
+            &format!("profile=coin-flips; seed={seed}; 1B Mana Crypt; libs Forest*12",),
+        );
+        exec(&mut g, "to_turn 1");
+        check(&g, "step=Upkeep; stack=0");
         let [entry] = outcomes(&g, P1).try_into().unwrap();
         let RandomOutcome::Coin {
             id,
@@ -237,11 +182,7 @@ fn mana_crypt_deals_damage_only_when_the_flip_is_lost() {
         );
         assert!(source.object.is_some() && !source.gone);
         let won = the_coin(&entry).won.expect("a called flip has a winner");
-        let life = g.state.rules.players[1].life.clone();
-        let start = g.state.rules.players[0].life.clone();
-        let mut expected = start.clone();
-        expected.subtract(&Quantity::from(if won { 0 } else { 3 }));
-        assert_eq!(life, expected);
+        check(&g, if won { "life 1=40" } else { "life 1=37" });
         seen[usize::from(won)] = true;
         if seen == [true; 2] {
             g.checked_recoverable();

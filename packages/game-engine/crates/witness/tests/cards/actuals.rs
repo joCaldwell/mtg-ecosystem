@@ -11,7 +11,7 @@ use history_query::HistoryFact;
 use mtg_contracts::kir::CounterKind;
 use mtg_core::testkit::*;
 
-use mtg_witness::record;
+use mtg_witness::{check, exec, record, setup};
 
 /// "Create two 1/1 white Soldier creature tokens."
 const RAISE_THE_ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
@@ -25,27 +25,6 @@ const OVERSEER_OF_THE_DAMNED: &str = record!("c1f085ce-5b52-45b3-aef0-f77f36b3da
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 const MODES: [TraceMode; 2] = [TraceMode::Off, TraceMode::Detailed];
-
-fn prepared(records: &[&str], cards: impl FnOnce(Board) -> Board) -> Prepared {
-    let catalog = exact_catalog(records);
-    let board = Board::from_catalog(catalog, "e1-actuals-witness");
-    cards(board).libraries("Island", 6).seed([11; 32]).prepare()
-}
-
-fn exact_catalog(records: &[&str]) -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in records {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("frozen actuals witness failed: {result:?}");
-        };
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
-}
 
 fn open_journal(g: &mut Game) {
     g.actual_journal = Some(Box::default());
@@ -143,15 +122,14 @@ fn triggers_from(g: &Game, source: ObjectId) -> usize {
 
 /// Raise the Alarm resolving, with Impact Tremors under `observer`'s control.
 fn raise_the_alarm(mode: TraceMode, observer: u8) -> (Game, ActualJournal) {
-    let p = prepared(&[RAISE_THE_ALARM, IMPACT_TREMORS], |b| {
-        b.battlefield(observer, "Impact Tremors")
-            .hand(0, "Raise the Alarm")
-            .battlefield_n(0, "Plains", 2)
-    });
-    let mut g = Game::with_trace(p, mode);
-    Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[2, 3]);
-    g.req();
+    let mut g = setup(
+        &[RAISE_THE_ALARM, IMPACT_TREMORS],
+        &format!(
+            "any; unstarted; seed=11; trace={mode:?}; {observer}B Impact Tremors; \
+                  0H Raise the Alarm; 0B Plains*2; libs Island*6"
+        ),
+    );
+    exec(&mut g, "play 1 pay=2,3 prio");
     let alarm = g.state.rules.stack.last().unwrap().id;
     open_journal(&mut g);
     resolve(&mut g, alarm);
@@ -243,30 +221,25 @@ fn creation_and_entry_publish_one_actual_per_token_with_or_without_a_listener() 
 
 /// Lightning Bolt kills an opponent's Grizzly Bears with Overseer of the
 /// Damned under `observer`'s control.
-fn bolt_the_bears(mode: TraceMode, observer: u8, rest_in_peace: bool) -> (Game, ActualJournal) {
+fn bolt_board(mode: TraceMode, observer: u8, rest_in_peace: bool) -> Game {
     use super::move_replacements::RIP;
-    let mut records = vec![OVERSEER_OF_THE_DAMNED];
-    if rest_in_peace {
-        records.push(RIP);
-    }
-    let p = prepared(&records, |b| {
-        let b = b
-            .battlefield(observer, "Overseer of the Damned")
-            .hand(0, "Lightning Bolt")
-            .battlefield(0, "Mountain")
-            .battlefield(1, "Grizzly Bears");
-        if rest_in_peace {
-            b.battlefield(0, "Rest in Peace")
-        } else {
-            b
-        }
-    });
-    let mut g = Game::with_trace(p, mode);
-    let bears = g.obj(3);
-    Driver::cast(&mut g, CardId(1));
-    Driver::pick_object(&mut g, bears);
-    Driver::pay(&mut g, &[2]);
-    g.req();
+    let (records, replacement): (&[_], _) = if rest_in_peace {
+        (&[OVERSEER_OF_THE_DAMNED, RIP], "; 0B Rest in Peace")
+    } else {
+        (&[OVERSEER_OF_THE_DAMNED], "")
+    };
+    setup(
+        records,
+        &format!(
+            "any; unstarted; seed=11; trace={mode:?}; {observer}B Overseer of the Damned; \
+                  0H Lightning Bolt; 0B Mountain; 1B Grizzly Bears{replacement}; libs Island*6"
+        ),
+    )
+}
+
+fn bolt_the_bears(mode: TraceMode, observer: u8, rest_in_peace: bool) -> (Game, ActualJournal) {
+    let mut g = bolt_board(mode, observer, rest_in_peace);
+    exec(&mut g, "play 1 t=3 pay=2 prio");
     open_journal(&mut g);
     g.resolve_with(|_, d| panic!("expected Priority, got {d:?}"));
     let journal = take_journal(&mut g);
@@ -283,7 +256,7 @@ fn bolt_the_bears(mode: TraceMode, observer: u8, rest_in_peace: bool) -> (Game, 
 #[test]
 fn movement_retains_the_prior_row_with_or_without_a_listener() {
     let (g, journal) = parity(|mode| bolt_the_bears(mode, 0, false));
-    let bears = prepared_game(0).obj(3);
+    let bears = bolt_board(TraceMode::Detailed, 0, false).obj(3);
     let death = journal
         .actuals
         .iter()
@@ -365,19 +338,10 @@ fn movement_retains_the_prior_row_with_or_without_a_listener() {
     assert_recoverable((&quiet).into());
 
     let (exiled, redirected) = parity(|mode| bolt_the_bears(mode, 0, true));
-    assert_eq!(exiled.card_zone(3), Some(Zone::Exile));
+    check(&exiled, "zone 3=E");
     assert_eq!(departures(&redirected.ledger), 0);
     assert!(created(&redirected).is_empty());
     assert_recoverable((&exiled).into());
-}
-
-fn prepared_game(observer: u8) -> Game {
-    Game::new(prepared(&[OVERSEER_OF_THE_DAMNED], |b| {
-        b.battlefield(observer, "Overseer of the Damned")
-            .hand(0, "Lightning Bolt")
-            .battlefield(0, "Mountain")
-            .battlefield(1, "Grizzly Bears")
-    }))
 }
 
 const HISTORY_OF_BENALIA: &str = record!("c15bb7eb-aaaa-4468-9641-8f706d6137e8");
@@ -396,27 +360,17 @@ fn counter_members(journal: &ActualJournal) -> Vec<(&Actual, &CounterChange)> {
 /// and its private card stay outside the other three viewers' observations.
 fn proliferate_actuals(mode: TraceMode, include_saga: bool) -> (Game, ActualJournal) {
     use super::planeswalker::JACE;
-    let p = Board::new(
-        exact_catalog(&[JACE, HISTORY_OF_BENALIA, CONTENTIOUS_PLAN]),
-        "counter-actuals-four-seats",
-    )
-    .step(TurnStep::PrecombatMain)
-    .hand(0, "History of Benalia")
-    .battlefield(1, "Jace Beleren")
-    .hand(0, "Contentious Plan")
-    .battlefield_n(0, "Plains", 3)
-    .battlefield_n(0, "Island", 2)
-    .library_card("Forest", 0)
-    .libraries("Island", 6)
-    .prepare();
-    let mut g = Game::with_trace(p, mode);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[3, 4, 5]);
-    g.resolve_with(|_, d| panic!("expected Priority, got {d:?}"));
+    let mut g = setup(
+        &[JACE, HISTORY_OF_BENALIA, CONTENTIOUS_PLAN],
+        &format!(
+            "any; unstarted; trace={mode:?}; 0H History of Benalia; 1B Jace Beleren; \
+                  0H Contentious Plan; 0B Plains*3; 0B Island*2; 0L Forest; libs Island*6"
+        ),
+    );
+    exec(&mut g, "play 0 pay=3,4,5");
     let saga = g.obj(0);
     let jace = g.obj(1);
-    Driver::cast(&mut g, CardId(2));
-    Driver::pay(&mut g, &[6, 7]);
+    exec(&mut g, "cast 2; pay 6,7");
     // CR 701.34a: Jace is asked first, then the cast Saga (the newer
     // object); no player has a counter, so no player pick follows.
     crate::proliferate(&mut g, 0, &[(jace, true)], None);

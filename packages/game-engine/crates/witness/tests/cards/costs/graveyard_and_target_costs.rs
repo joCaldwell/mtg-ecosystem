@@ -1,6 +1,7 @@
 //! CR 118.3, 303.4, 601.2c/f–h, 702.5, 702.6, 702.34, 702.125 and 702.133.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_witness::{check, exec};
 
 use mtg_witness::record as r7;
 
@@ -61,7 +62,7 @@ fn flashback_life_and_mana_are_paid_together() {
                 g.quote_cast_cost(PlayerId(0), &handle, None).is_ok(),
                 starting_life >= 3
             );
-            Driver::cast(&mut g, CardId(0));
+            exec(&mut g, "cast 0");
             if is_analysis {
                 targets(
                     &mut g,
@@ -74,19 +75,17 @@ fn flashback_life_and_mana_are_paid_together() {
             assert!(matches!(mana.reason, Reason::Mana { .. }));
             assert_restorable(&g);
             assert_eq!(g.life(0), starting_life.into());
-            Driver::pay(&mut g, &[1, 2]);
+            exec(&mut g, "pay 1,2");
             if starting_life < 3 {
-                assert!(g.state.rules.stack.is_empty());
-                assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+                check(&g, "stack=0; zone 0=G0");
                 assert_eq!(g.life(0), starting_life.into());
-                assert!(!g.current(g.obj(1)).unwrap().tapped);
-                assert!(!g.current(g.obj(2)).unwrap().tapped);
+                check(&g, "tap 1=n; tap 2=n");
             } else {
-                assert_eq!(g.life(0), 2.into());
+                check(&g, "life 0=2");
                 g.settle_and_recover();
-                assert_eq!(g.card_zone(0), Some(Zone::Exile));
+                check(&g, "zone 0=E");
                 if is_analysis {
-                    assert_eq!(g.hand_cards(0).len(), 2);
+                    check(&g, "hand 0=2");
                 } else {
                     assert_eq!(
                         g.observe_seat(0)
@@ -118,9 +117,9 @@ fn flashback_sacrifice_selects_three_controlled_creatures_after_its_target() {
         .battlefield(0, "Sol Ring");
     let mut g = b.empty_libraries().game(TraceMode::Detailed);
     let [target, first, second, third] = [1, 2, 3, 4].map(|id| g.obj(id));
-    Driver::cast(&mut g, CardId(0));
+    exec(&mut g, "cast 0");
     targets(&mut g, &[Candidate::Object { object: target }]);
-    Driver::pay(&mut g, &[]);
+    exec(&mut g, "finish_undo");
     for object in [first, second, third] {
         let d = g.expect_decision(0, Reason::SacrificeCost);
         assert_eq!(offered_objects(&d), [object]);
@@ -133,11 +132,9 @@ fn flashback_sacrifice_selects_three_controlled_creatures_after_its_target() {
             Some(Zone::Graveyard { owner: PlayerId(0) })
         );
     }
-    assert_eq!(g.card_zone(1), Some(Zone::Graveyard { owner: PlayerId(0) }));
+    check(&g, "zone 1=G0");
     g.settle_and_recover();
-    assert_eq!(g.card_zone(0), Some(Zone::Exile));
-    assert_eq!(g.card_zone(1), Some(Zone::Battlefield));
-    assert_eq!(g.card_zone(5), Some(Zone::Battlefield));
+    check(&g, "zone 0=E; zone 1=B; zone 5=B");
 }
 
 #[test]
@@ -168,7 +165,7 @@ fn jump_start_pays_printed_mana_and_discards_privately_before_exile() {
                 continue;
             }
             let discard = g.obj(2);
-            Driver::cast(&mut g, CardId(0));
+            exec(&mut g, "cast 0");
             Driver::pay(&mut g, &(3..3 + mana as u32).collect::<Vec<_>>());
             let d = g.expect_decision(
                 0,
@@ -180,10 +177,10 @@ fn jump_start_pays_printed_mana_and_discards_privately_before_exile() {
             assert_eq!(g.observe_seat(1).decision, None);
             Driver::pick_object(&mut g, discard);
             g.expect_decision(0, Reason::Priority);
-            assert_eq!(g.card_zone(2), Some(Zone::Graveyard { owner: PlayerId(0) }));
+            check(&g, "zone 2=G0");
             g.settle_and_recover();
             assert_eq!(g.hand_cards(0).len(), draws);
-            assert_eq!(g.card_zone(0), Some(Zone::Exile));
+            check(&g, "zone 0=E");
         }
     }
 }
@@ -266,7 +263,7 @@ fn undaunted_locks_a_reduction_for_each_remaining_opponent() {
             let expected = printed_generic - if leaves { 2 } else { 3 };
             let quote = g.quote_cast_cost(PlayerId(0), &handle, None).unwrap();
             assert_eq!(quote.generic, expected.into());
-            Driver::cast(&mut g, CardId(0));
+            exec(&mut g, "cast 0");
             if record == CALL {
                 let objects = [1, 2].map(|id| Candidate::Object { object: g.obj(id) });
                 targets(&mut g, &objects);
@@ -275,8 +272,7 @@ fn undaunted_locks_a_reduction_for_each_remaining_opponent() {
             assert_eq!(g.state.rules.stack.last().unwrap().total_cost, quote);
             Driver::pay(&mut g, &(3..4 + expected as u32).collect::<Vec<_>>());
             g.settle_and_recover();
-            assert_eq!(g.card_zone(1), Some(Zone::Graveyard { owner: PlayerId(0) }));
-            assert_eq!(g.card_zone(2), Some(Zone::Graveyard { owner: PlayerId(1) }));
+            check(&g, "zone 1=G0; zone 2=G1");
         }
     }
 }

@@ -6,7 +6,7 @@ use mtg_contracts::kir::{
 use mtg_core::testkit::triggers::GroupMember;
 use mtg_core::testkit::*;
 
-use mtg_witness::record;
+use mtg_witness::{check, record};
 
 const THRULL: &str = record!("0406a534-c69c-40bb-801f-228a662ac1a2");
 const PREDATION: &str = record!("120446cc-f55b-40db-915d-2669c1083e56");
@@ -230,7 +230,7 @@ fn keleth_observes_a_borrowed_commander_only_for_its_current_controller() {
     let designated = g.obj(0);
     let ordinary = g.obj(1);
     combat(&mut g, &[(designated, P1), (ordinary, P1)], &[], |g| {
-        assert_eq!(g.state.rules.stack.len(), 1);
+        check(&g, "stack=1");
         let entry = g.top().unwrap();
         assert_eq!(entry.controller, P0);
         assert_eq!(entry.source, Some(g.obj(2)));

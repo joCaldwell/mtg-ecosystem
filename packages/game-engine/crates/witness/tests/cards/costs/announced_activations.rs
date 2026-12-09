@@ -5,6 +5,7 @@
 //! 601.2f-h, 602.2b, 734.1).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_witness::{check, exec, setup};
 
 const AZORIUS_LOCKET: &str = record!("ca13dda2-fbb0-4b6b-9126-3c8df04dee2b");
 const KESSIG_WOLF_RUN: &str = record!("c6911265-54ef-4c16-bcf2-1ffb24b7d426");
@@ -33,13 +34,10 @@ fn top_cost(g: &Game) -> ManaCost {
 }
 
 fn locket(payments: &[HybridPayment]) -> Game {
-    let prepared = board(&[(AZORIUS_LOCKET, Some(Tiers::EXECUTES))])
-        .battlefield(0, "Azorius Locket")
-        .battlefield_n(0, "Plains", 2)
-        .battlefield_n(0, "Island", 2)
-        .libraries("Island", 4)
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    let mut g = setup(
+        &[AZORIUS_LOCKET],
+        "profile=r4-cost-witness; unstarted; 0B Azorius Locket; 0B Plains*2; 0B Island*2; libs Island*4",
+    );
     let source = g.obj(0);
     Driver::action(&mut g, activate(source, 0));
     let d = g.expect_decision(0, Reason::ManaCostChoices);
@@ -80,9 +78,8 @@ fn locket_announces_each_hybrid_symbol_before_its_mana_window() {
     );
     assert_restorable(&g);
     let hand = g.hand_cards(0).len();
-    Driver::pay(&mut g, &[1, 2, 3, 4]);
-    g.settle_and_recover();
-    assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+    exec(&mut g, "pay 1,2,3,4; settle");
+    check(&g, "zone 0=G0");
     assert_eq!(g.hand_cards(0).len(), hand + 2);
 }
 
@@ -123,8 +120,7 @@ fn wolf_run_announces_x_before_its_target_and_pumps_by_it() {
         }
     );
     assert_eq!(g.state.rules.stack.last().unwrap().x, Some(2.into()));
-    Driver::pay(&mut g, &[1, 2, 3, 4]);
-    g.settle_and_recover();
+    exec(&mut g, "pay 1,2,3,4; settle");
     let c = g.characteristics(bears).unwrap();
     assert_eq!(c.power, Some(4.into()));
     assert!(g.has_keyword(bears, KeywordAbility::Trample));
@@ -162,7 +158,7 @@ fn phyrexian_activation_pays_green_or_two_life() {
         // mana window opens; the life is paid (or the activation reversed)
         // at once.
         if payment != HybridPayment::PayTwoLife {
-            Driver::pay(&mut g, &[1]);
+            exec(&mut g, "pay 1");
         }
         let d = g.req();
         assert_eq!(d.reason, Reason::Priority);
@@ -177,8 +173,7 @@ fn phyrexian_activation_pays_green_or_two_life() {
             g.settle_and_recover();
             assert!(g.has_keyword(souleater, KeywordAbility::Trample));
         } else {
-            assert!(g.state.rules.stack.is_empty());
-            assert_eq!(g.life(0), Quantity::from(1));
+            check(&g, "stack=0; life 0=1");
             assert!(!g.has_keyword(souleater, KeywordAbility::Trample));
             assert_recoverable((&g).into());
         }
@@ -228,14 +223,11 @@ fn develop(g: &mut Game) -> (Vec<Candidate<Rules>>, Option<Quantity>) {
 /// and plans that total, which the engine accepts (CR 107.3a, 601.2f-h).
 #[test]
 fn simulator_announces_and_funds_an_activation_x() {
-    let prepared = board(&[(SILKLASH_SPIDER, Some(Tiers::EXECUTES))])
-        .battlefield(0, "Silklash Spider")
-        .battlefield_n(0, "Forest", 4)
-        .battlefield(1, "Storm Crow")
-        .battlefield(1, "Birds of Paradise")
-        .libraries("Island", 4)
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    let mut g = setup(
+        &[SILKLASH_SPIDER],
+        "profile=r4-cost-witness; unstarted; 0B Silklash Spider; 0B Forest*4; 1B Storm Crow; \
+     1B Birds of Paradise; libs Island*4",
+    );
     let (hybrid, x) = develop(&mut g);
     assert!(hybrid.is_empty());
     assert_eq!(x, Some(2.into()));
@@ -247,8 +239,7 @@ fn simulator_announces_and_funds_an_activation_x() {
         })
     );
     g.settle_and_recover();
-    assert_eq!(g.card_zone(5), Some(Zone::Graveyard { owner: PlayerId(1) }));
-    assert_eq!(g.card_zone(6), Some(Zone::Graveyard { owner: PlayerId(1) }));
+    check(&g, "zone 5=G1; zone 6=G1");
 }
 
 /// Silklash Spider's ability rewritten as `{X}{G/P}` (a private IR variant
@@ -298,5 +289,5 @@ fn simulator_scores_each_x_across_hybrid_announcements() {
     );
     assert_eq!(g.life(0), plus(&start, -2));
     g.settle_and_recover();
-    assert_eq!(g.card_zone(3), Some(Zone::Graveyard { owner: PlayerId(1) }));
+    check(&g, "zone 3=G1");
 }

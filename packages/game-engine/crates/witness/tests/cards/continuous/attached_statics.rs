@@ -5,6 +5,7 @@
 //! 700.7, 702.3b, 704.5m-n.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_witness::setup;
 
 use mtg_witness::record as fixture;
 
@@ -60,22 +61,10 @@ pub(super) fn equip_with(g: &mut Game, gear: ObjectId, index: u32, creature: Obj
 // ends. The restore check in `checked` runs while Patriot is equipped.
 #[test]
 fn patriot_pumps_other_creatures_only_while_an_equipment_is_attached() {
-    let mut g = with(
-        mtg_witness::board_executes(&[PATRIOT, ENCHANTMENTIZE, PACIFISM, SWIFTFOOT_BOOTS]),
-        &[
-            ("Patriot, Young Avenger", 0, false),
-            ("Grizzly Bears", 0, false),
-            ("Swiftfoot Boots", 0, false),
-            ("Pacifism", 0, true),
-            ("Enchantmentize", 0, true),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Plains", 0, false),
-        ],
+    let mut g = setup(
+        &[PATRIOT, ENCHANTMENTIZE, PACIFISM, SWIFTFOOT_BOOTS],
+        "0B Patriot, Young Avenger; 0B Grizzly Bears; 0B Swiftfoot Boots; 0H Pacifism; 0H Enchantmentize; \
+     0B Plains*2; 0B Island*4; 0B Plains; libs Forest*6",
     );
     let [patriot, bears, boots] = [0, 1, 2].map(|card| g.obj(card));
     assert_eq!(power(&g, bears), Some(2.into()));
@@ -188,18 +177,10 @@ fn sized(p: i64, t: i64) -> (Option<Quantity>, Option<Quantity>) {
 // another creature lowers only the Gauntlets' holder.
 #[test]
 fn golem_skin_gauntlets_count_the_equipment_on_the_equipped_creature() {
-    let mut g = with(
-        mtg_witness::board_executes(&[GOLEM_SKIN_GAUNTLETS, SWIFTFOOT_BOOTS]),
-        &[
-            ("Grizzly Bears", 0, false),
-            ("Golem-Skin Gauntlets", 0, false),
-            ("Swiftfoot Boots", 0, false),
-            ("Grizzly Bears", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-        ],
+    let mut g = setup(
+        &[GOLEM_SKIN_GAUNTLETS, SWIFTFOOT_BOOTS],
+        "0B Grizzly Bears; 0B Golem-Skin Gauntlets; 0B Swiftfoot Boots; 0B Grizzly Bears; 0B Plains*4; \
+     libs Forest*6",
     );
     let [bears, gauntlets, boots, other] = [0, 1, 2, 3].map(|card| g.obj(card));
     equip(&mut g, gauntlets, bears);

@@ -5,6 +5,7 @@
 //! Pinned CR 118.12, 118.12a, 603.3, 608.2c-d:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_witness::{check, exec};
 
 const LIFE: i64 = 20;
 
@@ -34,7 +35,7 @@ fn choose(g: &mut Game, player: u8, accept: bool) {
 
 /// Seat 0 casts Grizzly Bears (card 0) with its two Forests (cards 1-2).
 fn cast_bears(g: &mut Game) {
-    g.play_spell(0).pay(&[1, 2]).to_priority();
+    exec(g, "play 0 pay=1,2 prio");
 }
 
 /// Rhystic Study: "Whenever an opponent casts a spell, you may draw a card
@@ -60,7 +61,7 @@ fn rhystic_study_offers_the_caster_payment_then_the_controller_draw() {
         assert_recoverable((&g).into());
         choose(&mut g, 0, pay);
         if pay {
-            Driver::pay(&mut g, &[4]);
+            exec(&mut g, "pay 4");
         } else {
             choose(&mut g, 1, draw);
         }
@@ -103,7 +104,7 @@ fn wooden_sphere_gains_life_only_after_its_controller_pays() {
     choose(&mut g, 1, false);
     g.settle_stack();
     assert_eq!(g.life(1), Quantity::from(LIFE));
-    assert!(!g.current(g.obj(4)).unwrap().tapped);
+    check(&g, "tap 4=n");
 }
 
 #[test]
@@ -116,8 +117,7 @@ fn thirst_for_knowledge_offers_artifact_or_two_unrestricted_discards() {
             ("Island", 0, false),
             ("Darksteel Relic", 0, true),
         ]));
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2, 3]);
+        exec(&mut g, "cast 0; pay 1,2,3");
         let offer = g.next_choice();
         assert_eq!(
             (offer.player, &offer.reason),
@@ -182,10 +182,10 @@ fn dega_sanctuary_replaces_the_original_life_gain() {
             if g.state.rules.turn.step == TurnStep::Upkeep {
                 break;
             }
-            assert_eq!(g.state.rules.turn.step, TurnStep::Untap);
+            check(&g, "step=Untap");
             Driver::pass(&mut g);
         }
-        assert_eq!(g.state.rules.turn.step, TurnStep::Upkeep);
+        check(&g, "step=Upkeep");
         assert_eq!(g.state.rules.stack.len(), usize::from(black));
         assert_recoverable((&g).into());
         g.settle_stack();

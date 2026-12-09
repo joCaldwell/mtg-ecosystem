@@ -3,7 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
-use mtg_witness::record;
+use mtg_witness::{check, exec, record, setup};
 
 /// "If an artifact or creature entering the battlefield causes a triggered
 /// ability of a permanent you control to trigger, that ability triggers an
@@ -30,11 +30,6 @@ const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 const PRISMARI: &str = record!("258f5045-3aa7-4b95-a15f-3172577294a8");
 
 const P0: PlayerId = PlayerId(0);
-const P1: PlayerId = PlayerId(1);
-
-fn board(cards: &[&str]) -> Board {
-    Board::from_catalog(mtg_witness::catalog(cards), "cap77-additional-triggers").seed([77; 32])
-}
 
 /// Answers every ordering and each target with the first of `targets` it
 /// offers, until `stop` holds at a priority.
@@ -49,8 +44,7 @@ fn drive(g: &mut Game, targets: &mut Vec<ObjectId>, stop: impl Fn(&Game, PlayerI
             }
             Reason::Priority => {
                 // Snapshots holding the repeated instances restore.
-                assert_restorable(g);
-                Driver::pass(g);
+                exec(g, "restore; pass");
             }
             Reason::OrderTriggers => {
                 let order = (0..u32::try_from(d.candidates.len()).unwrap()).collect();
@@ -92,60 +86,47 @@ fn drive(g: &mut Game, targets: &mut Vec<ObjectId>, stop: impl Fn(&Game, PlayerI
 /// so its landfall triggers once.
 #[test]
 fn panharmonicon_triggers_enters_abilities_again_but_not_landfall_or_delayed() {
-    const FLICKERWISP_CARD: u32 = 0;
-    const FOREST: u32 = 6;
-    const FLEDGLING: u32 = 5;
     const ISLANDS: [u32; 3] = [7, 8, 9];
     for copies in [1usize, 2] {
-        let mut setup = board(&[
-            PANHARMONICON,
-            FLICKERWISP,
-            ESSENCE_WARDEN,
-            FEARLESS_FLEDGLING,
-        ])
-        .hand(0, "Flickerwisp")
-        .battlefield_n(0, "Plains", 3)
-        .battlefield(0, "Essence Warden")
-        .battlefield(0, "Fearless Fledgling")
-        .hand(0, "Forest");
-        for _ in ISLANDS {
-            setup = setup.battlefield(1, "Island");
-        }
-        setup = setup.battlefield_n(0, "Panharmonicon", copies);
-        let mut g = Game::new(setup.libraries("Island", 4).prepare());
-        let start = g.life(P0.0);
+        let mut g = setup(
+            &[
+                PANHARMONICON,
+                FLICKERWISP,
+                ESSENCE_WARDEN,
+                FEARLESS_FLEDGLING,
+            ],
+            &format!(
+                "any; seed=77; 0H Flickerwisp; 0B Plains*3; 0B Essence Warden; \
+                      0B Fearless Fledgling; 0H Forest; 1B Island*3; 0B Panharmonicon*{copies}"
+            ),
+        );
         let times = 1 + copies;
-
-        Driver::cast(&mut g, CardId(FLICKERWISP_CARD));
-        Driver::pay(&mut g, &[1, 2, 3]);
+        exec(&mut g, "cast 0; pay 1,2,3");
         let mut targets: Vec<_> = ISLANDS.iter().map(|&i| g.obj(i)).collect();
         drive(&mut g, &mut targets, |g, _| g.state.rules.stack.is_empty());
-        let mut gained = start.clone();
-        gained.add(&Quantity::from(times as i64));
-        assert_eq!(g.life(P0.0), gained, "{copies} Panharmonicon");
+        check(
+            &g,
+            if copies == 1 {
+                "life 0=42"
+            } else {
+                "life 0=43"
+            },
+        );
         let exiled = ISLANDS
             .iter()
             .filter(|&&i| g.card_zone(i) == Some(Zone::Exile))
             .count();
         assert_eq!(exiled, times, "each instance exiles its own target");
 
-        let fledgling = g.obj(FLEDGLING);
-        let forest = g.obj(FOREST);
-        Driver::action(&mut g, Action::PlayLand { object: forest });
-        drive(&mut g, &mut vec![], |g, _| g.state.rules.stack.is_empty());
-        assert_eq!(
-            g.current(fledgling).unwrap().plus_one_counters,
-            Quantity::from(1)
-        );
+        exec(&mut g, "land 6; settle");
+        check(&g, "ctr 5:+1=1");
 
         drive(&mut g, &mut vec![], |g, _| {
             g.state.rules.turn.step == TurnStep::End && !g.state.rules.stack.is_empty()
         });
         assert_eq!(g.state.rules.stack.len(), times, "one delayed return each");
         drive(&mut g, &mut vec![], |g, _| g.state.rules.stack.is_empty());
-        for island in ISLANDS {
-            assert_eq!(g.card_zone(island), Some(Zone::Battlefield));
-        }
+        check(&g, "zone 7=B; zone 8=B; zone 9=B");
     }
 }
 
@@ -154,58 +135,38 @@ fn panharmonicon_triggers_enters_abilities_again_but_not_landfall_or_delayed() {
 #[test]
 fn veyran_triggers_magecraft_again_on_cast_and_copy() {
     for veyran in [false, true] {
-        let mut setup = board(&[VEYRAN, WITHERBLOOM_APPRENTICE, TWINCAST])
-            .hand(0, "Lightning Bolt")
-            .hand(0, "Twincast")
-            .battlefield(0, "Mountain")
-            .battlefield_n(0, "Island", 2)
-            .battlefield(0, "Witherbloom Apprentice");
-        if veyran {
-            setup = setup.battlefield(0, "Veyran, Voice of Duality");
-        }
-        let mut g = Game::new(setup.libraries("Island", 4).prepare());
-        let start = g.life(P1.0);
-
-        Driver::cast(&mut g, CardId(0));
-        let d = g.req();
-        let answer = d.pick_one(&Candidate::Player { player: P1 }).unwrap();
-        g.reply(&d, answer);
-        Driver::pay(&mut g, &[2]);
-        let bolt = g.state.rules.stack.first().unwrap().id;
+        let voice = if veyran {
+            "; 0B Veyran, Voice of Duality"
+        } else {
+            ""
+        };
+        let mut g = setup(
+            &[VEYRAN, WITHERBLOOM_APPRENTICE, TWINCAST],
+            &format!(
+                "any; seed=77; 0H Lightning Bolt; 0H Twincast; 0B Mountain; 0B Island*2; \
+                      0B Witherbloom Apprentice{voice}"
+            ),
+        );
+        exec(&mut g, "cast 0; t p1; pay 2");
         drive(&mut g, &mut vec![], |g, player| {
             player == P0 && g.state.rules.stack.len() > 1
         });
-        Driver::cast(&mut g, CardId(1));
-        let d = g.req();
-        let answer = d.pick_one(&Candidate::Stack { stack: bolt }).unwrap();
-        g.reply(&d, answer);
-        Driver::pay(&mut g, &[3, 4]);
+        exec(&mut g, "cast 1; t s0; pay 3,4");
         drive(&mut g, &mut vec![], |g, _| g.state.rules.stack.is_empty());
 
         // Cast Bolt, cast Twincast, copy Bolt: three magecraft events.
-        let drains = 3 * if veyran { 2 } else { 1 };
-        let mut expected = start.clone();
-        expected.subtract(&Quantity::from(6 + drains));
-        assert_eq!(g.life(P1.0), expected, "Veyran {veyran}");
+        check(&g, if veyran { "life 1=28" } else { "life 1=31" });
     }
 
     // CR 603.2d, 110.1: a spell is not a permanent, so the storm Prismari
     // gives Bolt triggers once with Veyran.
-    let mut g = Game::new(
-        board(&[VEYRAN, PRISMARI])
-            .hand(0, "Lightning Bolt")
-            .battlefield(0, "Mountain")
-            .battlefield(0, "Prismari, the Inspiration")
-            .battlefield(0, "Veyran, Voice of Duality")
-            .libraries("Island", 4)
-            .prepare(),
+    let mut g = setup(
+        &[VEYRAN, PRISMARI],
+        "any; profile=cap77-additional-triggers; seed=77; unstarted; 0H Lightning Bolt; 0B Mountain; \
+     0B Prismari, the Inspiration; 0B Veyran, Voice of Duality; libs Island*4",
     );
-    Driver::cast(&mut g, CardId(0));
-    let d = g.req();
-    let answer = d.pick_one(&Candidate::Player { player: P1 }).unwrap();
-    g.reply(&d, answer);
-    Driver::pay(&mut g, &[1]);
+    exec(&mut g, "cast 0; t p1; pay 1");
     drive(&mut g, &mut vec![], |_, player| player == P0);
     // Bolt, its one storm trigger, and Veyran's own magecraft twice.
-    assert_eq!(g.state.rules.stack.len(), 4);
+    check(&g, "stack=4");
 }

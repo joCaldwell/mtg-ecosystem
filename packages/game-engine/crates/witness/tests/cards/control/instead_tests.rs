@@ -7,6 +7,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{Tiers, definition_tiers};
+use mtg_witness::{check, exec};
 
 use mtg_witness::record as fixture;
 
@@ -79,7 +80,7 @@ fn careful_consideration_replaces_its_whole_sentence_in_the_main_phase() {
                 ("Island", 0, false),
             ],
         ));
-        Driver::cast(&mut g, CardId(0));
+        exec(&mut g, "cast 0");
         g.finish_pay()
             .targets(vec![TargetEntity::Player {
                 player: PlayerId(1),
@@ -126,7 +127,7 @@ fn dark_temper_destroys_its_target_instead_with_a_black_permanent() {
         }
         let mut g = Game::new(prepared(TurnStep::PrecombatMain, &cards));
         let nighthawk = g.obj(4);
-        Driver::cast(&mut g, CardId(0));
+        exec(&mut g, "cast 0");
         g.finish_pay()
             .targets(vec![TargetEntity::Object { object: nighthawk }])
             .to_priority();
@@ -136,7 +137,7 @@ fn dark_temper_destroys_its_target_instead_with_a_black_permanent() {
         if black {
             // CR 400.7: the destroyed Nighthawk is a new object.
             assert_eq!(g.zone(nighthawk), None);
-            assert_eq!(g.card_zone(4), Some(Zone::Graveyard { owner: PlayerId(1) }));
+            check(&g, "zone 4=G1");
         } else {
             assert_eq!(g.zone(nighthawk), Some(Zone::Battlefield));
             assert_eq!(
@@ -173,7 +174,7 @@ fn cast_well(well: Definition, creature: &str) -> Game {
     let board = board.battlefield(1, creature);
     let mut g = Game::new(board.libraries("Island", 6).prepare());
     let target = g.obj(5);
-    Driver::cast(&mut g, CardId(0));
+    exec(&mut g, "cast 0");
     g.finish_pay()
         .targets(vec![TargetEntity::Object { object: target }])
         .to_priority();

@@ -4,6 +4,8 @@
 //! 601.2b, 601.2f-h, 734.1).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_sim::policy::{Policy, Strategy};
+use mtg_witness::{check, exec, setup};
 
 const SPECTRAL_PROCESSION: &str = record!("376271a6-80f0-47a6-990a-5ec5517aae42");
 
@@ -19,22 +21,10 @@ fn white_or_two() -> [Candidate<Rules>; 2] {
 }
 
 fn procession() -> Game {
-    let prepared = board(&[(SPECTRAL_PROCESSION, Some(Tiers::EXECUTES))])
-        .hand(0, "Spectral Procession")
-        .battlefield(0, "Plains")
-        .battlefield_n(0, "Island", 4)
-        .libraries("Island", 4)
-        .prepare();
-    Game::with_trace(prepared, TraceMode::Detailed)
-}
-
-fn battlefield(g: &Game) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == Zone::Battlefield)
-        .count()
+    setup(
+        &[SPECTRAL_PROCESSION],
+        "0H Spectral Procession; 0B Plains; 0B Island*4",
+    )
 }
 
 /// White, then {2} twice, costs {W}{4}: a Plains and four Islands pay it,
@@ -42,23 +32,10 @@ fn battlefield(g: &Game) -> usize {
 #[test]
 fn procession_announces_white_or_two_per_symbol() {
     let mut g = procession();
-    Driver::cast(&mut g, CardId(0));
+    exec(&mut g, "cast 0");
     let d = g.expect_decision(0, Reason::ManaCostChoices);
     assert_eq!(d.candidates, white_or_two());
-    let picks = [
-        HybridPayment::Mana(Color::W),
-        HybridPayment::PayTwoGeneric,
-        HybridPayment::PayTwoGeneric,
-    ]
-    .iter()
-    .map(|payment| {
-        vec![
-            d.index(&Candidate::HybridPayment { payment: *payment })
-                .unwrap(),
-        ]
-    })
-    .collect();
-    g.reply(&d, Answer::Pick { picks });
+    exec(&mut g, "hyb W,2,2");
     let d = g.req();
     assert!(matches!(d.reason, Reason::Mana { .. }), "{d:?}");
     assert_restorable(&g);
@@ -71,18 +48,11 @@ fn procession_announces_white_or_two_per_symbol() {
         }
     );
     assert_eq!(g.stack_mana_value(entry).unwrap(), 6.into());
-    let before = battlefield(&g);
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
-    g.settle_and_recover();
-    assert_eq!(battlefield(&g), before + 3);
+    exec(&mut g, "pay 1,2,3,4,5; settle");
+    check(&g, "tok 0=3; zone 0=G0");
 }
 
-/// Develop announces white where the Plains pays it and {2} otherwise, and
-/// the engine accepts the plan.
-#[test]
-fn simulator_plans_monocolored_hybrid_payments() {
-    use mtg_sim::policy::{Policy, Strategy};
-    let mut g = procession();
+fn develop_hybrid(g: &mut Game) -> Vec<Candidate<Rules>> {
     let prepared = g.prepared.clone();
     let mut strategy = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
     let mut announced = vec![];
@@ -91,13 +61,22 @@ fn simulator_plans_monocolored_hybrid_payments() {
         if d.reason == Reason::Priority && !g.state.rules.stack.is_empty() {
             break;
         }
-        let answer = strategy.choose_with_game(&g.observe_seat(0), &g).unwrap();
+        let answer = strategy.choose_with_game(&g.observe_seat(0), g).unwrap();
         if let (Reason::ManaCostChoices, Answer::Pick { picks }) = (&d.reason, &answer) {
             announced.extend(picks.iter().map(|p| d.candidates[p[0] as usize].clone()));
         }
         g.reply(&d, answer);
-        assert_restorable(&g);
+        assert_restorable(g);
     }
+    announced
+}
+
+/// Develop announces white where the Plains pays it and {2} otherwise, and
+/// the engine accepts the plan.
+#[test]
+fn simulator_plans_monocolored_hybrid_payments() {
+    let mut g = procession();
+    let announced = develop_hybrid(&mut g);
     assert_eq!(
         announced,
         [
@@ -120,38 +99,20 @@ fn simulator_plans_monocolored_hybrid_payments() {
 /// quotes that total and convokes four white creatures for it (CR 702.51a).
 #[test]
 fn simulator_convokes_a_quoted_hybrid_total() {
-    use mtg_sim::policy::{Policy, Strategy};
     const PEARL_MEDALLION: &str = record!("19015380-1332-4960-8cc6-0732009525a2");
     const MERROW_SKYSWIMMER: &str = record!("d709f396-021f-49eb-adb5-374aa790eaae");
-    let board = board(&[
-        (MERROW_SKYSWIMMER, Some(Tiers::EXECUTES)),
-        (PEARL_MEDALLION, None),
-    ])
-    .hand(0, "Merrow Skyswimmer")
-    .battlefield(0, "Pearl Medallion")
-    .battlefield_n(0, "Soul's Attendant", 4);
-    let mut g = board.libraries("Island", 4).game(TraceMode::Detailed);
-    let prepared = g.prepared.clone();
-    let mut strategy = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
-    let mut announced = vec![];
-    for _ in 0..24 {
-        let d = g.req();
-        if d.reason == Reason::Priority && !g.state.rules.stack.is_empty() {
-            break;
-        }
-        let answer = strategy.choose_with_game(&g.observe_seat(0), &g).unwrap();
-        if let (Reason::ManaCostChoices, Answer::Pick { picks }) = (&d.reason, &answer) {
-            announced.extend(picks.iter().map(|p| d.candidates[p[0] as usize].clone()));
-        }
-        g.reply(&d, answer);
-        assert_restorable(&g);
-    }
+    mtg_witness::lower_tiers(MERROW_SKYSWIMMER, Tiers::EXECUTES);
+    let mut g = setup(
+        &[MERROW_SKYSWIMMER, PEARL_MEDALLION],
+        "any; 0H Merrow Skyswimmer; 0B Pearl Medallion; 0B Soul's Attendant*4",
+    );
+    let announced = develop_hybrid(&mut g);
     let white = Candidate::HybridPayment {
         payment: HybridPayment::Mana(Color::W),
     };
     assert_eq!(announced, [white.clone(), white]);
     let entry = g.state.rules.stack.last().unwrap();
-    assert_eq!(g.card_zone(0), Some(Zone::Stack));
+    check(&g, "zone 0=S");
     assert_eq!(
         entry.total_cost,
         ManaCost {
@@ -159,5 +120,5 @@ fn simulator_convokes_a_quoted_hybrid_total() {
             colored: vec![Color::W, Color::W],
         }
     );
-    assert!((2..=5).all(|card| g.current(g.obj(card)).unwrap().tapped));
+    check(&g, "tap 2=y; tap 3=y; tap 4=y; tap 5=y");
 }

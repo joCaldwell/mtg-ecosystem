@@ -6,6 +6,7 @@
 //! journal.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_witness::{check, exec, setup};
 
 const MULLDRIFTER: &str = record!("24d0f5e7-0d9e-4b76-900e-a7274e80312d");
 const DREGSCAPE_ZOMBIE: &str = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
@@ -27,16 +28,6 @@ fn evoke_candidate(d: &Decision<Rules>) -> bool {
     )
 }
 
-fn resolve_all(g: &mut Game) {
-    g.resolve_with(|_, d| {
-        assert_eq!(d.reason, Reason::OrderTriggers, "{d:?}");
-        Answer::Order {
-            order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
-        }
-    });
-    g.checked_recoverable();
-}
-
 /// Mulldrifter: "When this creature enters, draw two cards. Evoke {2}{U}."
 /// Announcing evoke replaces the mana cost (CR 118.9) but not the mana
 /// value; on entry both the draw and the evoke sacrifice trigger, and the
@@ -46,49 +37,46 @@ fn resolve_all(g: &mut Game) {
 /// for the full cost reverses the cast (CR 601.2h).
 #[test]
 fn mulldrifter_evoke_replaces_its_cost_and_sacrifices_it_on_entry() {
-    for (evoke, lands) in [(true, 3), (false, 5), (false, 3)] {
-        let fixture = board(&[(MULLDRIFTER, Some(Tiers::EXECUTES))])
-            .hand(0, "Mulldrifter")
-            .battlefield_n(0, "Island", lands as usize);
-        let mut g = fixture.libraries("Island", 4).game(TraceMode::Detailed);
+    for (evoke, lands, payment) in [
+        (true, 3, "add_cost 0; req; restore; pay 1,2,3"),
+        (false, 5, "add_cost -; req; restore; pay 1,2,3,4,5"),
+        (false, 3, "add_cost -; req; restore; pay 1,2,3"),
+    ] {
+        let mut g = setup(
+            &[MULLDRIFTER],
+            &format!("0H Mulldrifter; 0B Island*{lands}"),
+        );
         let definition = g.definition(CardId(0)).unwrap();
         assert_eq!(
             definition.characteristics.mana_cost.generic,
             Quantity::from(4)
         );
-        Driver::cast(&mut g, CardId(0));
+        exec(&mut g, "cast 0");
         let d = g.expect_decision(0, Reason::AdditionalCosts);
         assert!(evoke_candidate(&d), "{d:?}");
-        let picks = if evoke { vec![0] } else { vec![] };
-        g.reply(&d, Answer::Pick { picks: vec![picks] });
-        g.req();
-        assert_restorable(&g);
+        let (announce, pay) = payment.rsplit_once("; ").unwrap();
+        exec(&mut g, announce);
         let cost = g.state.rules.stack.last().unwrap().total_cost.clone();
         assert_eq!(
             cost.generic,
             Quantity::from(if evoke { 2 } else { 4 }),
             "evoke replaces the mana cost"
         );
-        let paid: Vec<u32> = (1..=lands).collect();
-        Driver::pay(&mut g, &paid);
+        exec(&mut g, pay);
         if !evoke && lands < 5 {
             g.expect_decision(0, Reason::Priority);
-            assert!(g.state.rules.stack.is_empty());
-            assert_eq!(g.card_zone(0), Some(Zone::Hand { owner: PlayerId(0) }));
+            check(&g, "stack=0; zone 0=H0");
             continue;
         }
         let drifter = g.state.rules.stack.last().unwrap().source;
-        resolve_all(&mut g);
-        let owner = PlayerId(0);
-        assert_eq!(g.hand_cards(0).len(), 2, "the draw resolves either way");
-        let card = g.state.rules.objects[&CardId(0)].clone();
-        assert_eq!(
-            card.zone,
+        exec(&mut g, "settle_order");
+        check(
+            &g,
             if evoke {
-                Zone::Graveyard { owner }
+                "hand 0=2; zone 0=G0"
             } else {
-                Zone::Battlefield
-            }
+                "hand 0=2; zone 0=B"
+            },
         );
         // CR 603.4: the evoke clause is checked at match and, when it
         // passed, again on resolution.
@@ -170,44 +158,25 @@ fn advance_unchecked(
 #[test]
 fn dregscape_zombie_unearths_with_haste_and_is_exiled() {
     for bolted in [false, true] {
-        let mut fixture = board(&[(DREGSCAPE_ZOMBIE, Some(Tiers::EXECUTES))])
-            .graveyard(0, "Dregscape Zombie")
-            .battlefield(0, "Swamp")
-            .hand(0, "Dregscape Zombie");
-        if bolted {
-            fixture = fixture.hand(0, "Lightning Bolt").battlefield(0, "Mountain");
-        }
-        let mut g = fixture.libraries("Island", 4).game(TraceMode::Detailed);
-        let unearth = |g: &Game, card| Action::ActivateAbility {
-            object: g.obj(card),
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        let response = if bolted {
+            "; 0H Lightning Bolt; 0B Mountain"
+        } else {
+            ""
         };
-        let (from_graveyard, from_hand) = (unearth(&g, 0), unearth(&g, 2));
-        let offered = g.priority_actions();
-        assert!(offered.contains(&from_graveyard));
-        assert!(
-            !offered.contains(&from_hand),
-            "a hand card offers no unearth"
+        let mut g = setup(
+            &[DREGSCAPE_ZOMBIE],
+            &format!("0G Dregscape Zombie; 0B Swamp; 0H Dregscape Zombie{response}"),
         );
-        Driver::action(&mut g, from_graveyard);
-        assert_restorable(&g);
-        Driver::pay(&mut g, &[1]);
-        assert_eq!(
-            g.card_zone(0),
-            Some(Zone::Graveyard { owner: PlayerId(0) }),
-            "the card stays until the ability resolves"
-        );
-        resolve_all(&mut g);
+        check(&g, "can_act 0=y; can_act 2=n");
+        exec(&mut g, "act 0; restore; pay 1");
+        check(&g, "zone 0=G0");
+        exec(&mut g, "settle_order");
+        check(&g, "zone 0=B");
         let zombie = g.obj(0);
-        assert_eq!(g.zone(zombie), Some(Zone::Battlefield));
-        let exile = Zone::Exile;
         if bolted {
             g.actual_journal = Some(Box::default());
-            Driver::cast(&mut g, CardId(3));
-            Driver::pick_object(&mut g, zombie);
-            Driver::pay(&mut g, &[4]);
-            resolve_all(&mut g);
-            assert_eq!(g.card_zone(0), Some(exile), "exiled instead of dying");
+            exec(&mut g, "cast 3; t 0; pay 4; settle_order");
+            check(&g, "zone 0=E");
             assert_redirect(
                 &mut g,
                 zombie,
@@ -235,10 +204,14 @@ fn dregscape_zombie_unearths_with_haste_and_is_exiled() {
         });
         assert_restorable(&g);
         assert_recoverable((&g).into());
-        assert_eq!(g.card_zone(0), Some(exile));
-        if !bolted {
-            assert_eq!(g.life(1), plus(&Quantity::from(40), -2), "it attacked");
-        }
+        check(
+            &g,
+            if bolted {
+                "zone 0=E"
+            } else {
+                "zone 0=E; life 1=38"
+            },
+        );
     }
 }
 
@@ -250,47 +223,28 @@ fn dregscape_zombie_unearths_with_haste_and_is_exiled() {
 /// the card; the second finds a new object and moves nothing (CR 400.7).
 #[test]
 fn a_graveyard_ability_returns_its_own_card_once() {
-    let hand = Zone::Hand { owner: PlayerId(0) };
-    for (record, name, land, lands, to) in [
-        (TUNNEL_RATS, "Tunnel Rats", "Swamp", 5, Zone::Battlefield),
-        (FIREWING_PHOENIX, "Firewing Phoenix", "Mountain", 4, hand),
+    for (raw, board, pay, ending) in [
+        (
+            TUNNEL_RATS,
+            "0G Tunnel Rats; 0B Tunnel Rats; 0B Swamp*10",
+            "act 0; pay 2,3,4,5,6; restore; act 0; pay 7,8,9,10,11; restore",
+            "zone 0=B; tap 0=y",
+        ),
+        (
+            FIREWING_PHOENIX,
+            "0G Firewing Phoenix; 0B Firewing Phoenix; 0B Mountain*8",
+            "act 0; pay 2,3,4,5; restore; act 0; pay 6,7,8,9; restore",
+            "zone 0=H0",
+        ),
     ] {
-        let mut fixture = board(&[(record, Some(Tiers::EXECUTES))])
-            .graveyard(0, name)
-            .battlefield(0, name);
-        for _ in 0..2 * lands {
-            fixture = fixture.battlefield(0, land);
-        }
-        let mut g = fixture.libraries("Island", 4).game(TraceMode::Detailed);
-        let activate = |g: &Game, card| Action::ActivateAbility {
-            object: g.obj(card),
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        };
-        let (from_graveyard, on_battlefield) = (activate(&g, 0), activate(&g, 1));
+        let mut g = setup(&[raw], board);
         let before = g.obj(0);
-        let offered = g.priority_actions();
-        assert!(offered.contains(&from_graveyard), "{name}");
-        assert!(
-            !offered.contains(&on_battlefield),
-            "{name} on the battlefield"
-        );
-        for paid in [2..2 + lands, 2 + lands..2 + 2 * lands] {
-            Driver::action(&mut g, from_graveyard.clone());
-            Driver::pay(&mut g, &paid.collect::<Vec<_>>());
-            assert_restorable(&g);
-        }
-        assert_eq!(g.state.rules.stack.len(), 2, "{name}");
-        resolve_all(&mut g);
-        assert_eq!(g.card_zone(0), Some(to), "{name}");
-        let card = g.obj(0);
-        assert_eq!(
-            card.incarnation,
-            before.incarnation + 1,
-            "{name} moved once"
-        );
-        if to == Zone::Battlefield {
-            assert!(g.current(card).unwrap().tapped, "{name} enters tapped");
-        }
+        check(&g, "can_act 0=y; can_act 1=n");
+        exec(&mut g, pay);
+        check(&g, "stack=2");
+        exec(&mut g, "settle_order");
+        check(&g, ending);
+        assert_eq!(g.obj(0).incarnation, before.incarnation + 1);
     }
 }
 
@@ -302,22 +256,16 @@ fn a_graveyard_ability_returns_its_own_card_once() {
 /// accepting at resolution moves the card (CR 603.5).
 #[test]
 fn a_graveyard_trigger_returns_its_own_card() {
-    let hand = Zone::Hand { owner: PlayerId(0) };
-    for (record, name, to) in [
-        (SQUEE, "Squee, Goblin Nabob", hand),
-        (BLOODGHAST, "Bloodghast", Zone::Battlefield),
+    for (raw, name, script, ending) in [
+        (SQUEE, "Squee, Goblin Nabob", "", "zone 0=H0"),
+        (BLOODGHAST, "Bloodghast", "land 2", "zone 0=B"),
     ] {
-        let mut g = board(&[(record, Some(Tiers::EXECUTES))])
-            .graveyard(0, name)
-            .battlefield(0, name)
-            .hand(0, "Swamp")
-            .libraries("Island", 8)
-            .game(TraceMode::Detailed);
+        let mut g = setup(
+            &[raw],
+            &format!("0G {name}; 0B {name}; 0H Swamp; libs Island*8"),
+        );
         let before = g.obj(0);
-        if to == Zone::Battlefield {
-            let land = g.obj(2);
-            Driver::action(&mut g, Action::PlayLand { object: land });
-        }
+        exec(&mut g, script);
         let mut stacked = 0;
         loop {
             let d = g.req();
@@ -345,8 +293,8 @@ fn a_graveyard_trigger_returns_its_own_card() {
             Reason::OptionalEffect,
             &[Candidate::Flag { flag: Flag::Accept }],
         );
-        resolve_all(&mut g);
-        assert_eq!(g.card_zone(0), Some(to), "{name}");
+        exec(&mut g, "settle_order");
+        check(&g, ending);
         assert_eq!(
             g.obj(0).incarnation,
             before.incarnation + 1,
@@ -361,38 +309,19 @@ fn a_graveyard_trigger_returns_its_own_card() {
 /// top of the library, and the state restores exactly.
 #[test]
 fn unearthed_creature_put_on_top_of_its_library_is_exiled_instead() {
-    let mut g = board(&[(DREGSCAPE_ZOMBIE, Some(Tiers::EXECUTES)), (GRIPTIDE, None)])
-        .graveyard(0, "Dregscape Zombie")
-        .battlefield(0, "Swamp")
-        .hand(1, "Griptide")
-        .battlefield_n(1, "Island", 4)
-        .libraries("Island", 4)
-        .game(TraceMode::Detailed);
-    let unearth = Action::ActivateAbility {
-        object: g.obj(0),
-        ability: ActivatedAbilityIdentity::Printed { index: 0 },
-    };
-    Driver::action(&mut g, unearth);
-    Driver::pay(&mut g, &[1]);
-    resolve_all(&mut g);
+    mtg_witness::lower_tiers(DREGSCAPE_ZOMBIE, Tiers::EXECUTES);
+    let mut g = setup(
+        &[DREGSCAPE_ZOMBIE, GRIPTIDE],
+        "any; 0G Dregscape Zombie; 0B Swamp; 1H Griptide; 1B Island*4",
+    );
+    exec(&mut g, "act 0; pay 1; settle_order");
     let zombie = g.obj(0);
-    assert_eq!(g.zone(zombie), Some(Zone::Battlefield));
+    check(&g, "zone 0=B");
     let library_before = g.state.rules.libraries[&PlayerId(0)].clone();
     g.actual_journal = Some(Box::default());
-    // Seat 0 passes; seat 1 casts Griptide at the unearthed Zombie.
-    let d = g.expect_decision(0, Reason::Priority);
-    g.reply(
-        &d,
-        d.pick_one(&Candidate::Action {
-            action: Action::Pass,
-        })
-        .unwrap(),
-    );
-    Driver::cast(&mut g, CardId(2));
-    Driver::pick_object(&mut g, zombie);
-    Driver::pay(&mut g, &[3, 4, 5, 6]);
-    resolve_all(&mut g);
-    assert_eq!(g.card_zone(0), Some(Zone::Exile));
+    g.expect_decision(0, Reason::Priority);
+    exec(&mut g, "pass; cast 2; t 0; pay 3,4,5,6; settle_order");
+    check(&g, "zone 0=E");
     assert_redirect(
         &mut g,
         zombie,
@@ -443,33 +372,17 @@ fn assert_redirect(
 /// exile, so it can be retraced again (CR 702.81a, 601.2h).
 #[test]
 fn flame_jab_retraces_from_the_graveyard_by_discarding_a_land() {
-    let game = |land: bool| {
-        board(&[(FLAME_JAB, Some(Tiers::EXECUTES))])
-            .graveyard(0, "Flame Jab")
-            .battlefield(0, "Mountain")
-            .hand(0, "Lightning Bolt")
-            .hand(0, if land { "Forest" } else { "Lightning Bolt" })
-            .libraries("Island", 4)
-            .game(TraceMode::Detailed)
+    let game = |fourth| {
+        setup(
+            &[FLAME_JAB],
+            &format!("0G Flame Jab; 0B Mountain; 0H Lightning Bolt; 0H {fourth}"),
+        )
     };
-    let retrace = |g: &Game| Action::Cast { card: g.obj(0) };
-    let mut g = game(false);
-    let offered = g.priority_actions();
-    assert!(!offered.contains(&retrace(&g)), "no land card to discard");
-    let mut g = game(true);
-    let offered = g.priority_actions();
-    assert!(offered.contains(&retrace(&g)));
+    check(&game("Lightning Bolt"), "can_cast 0=n");
+    let mut g = game("Forest");
+    check(&g, "can_cast 0=y");
     let forest = g.obj(3);
-    let cast = retrace(&g);
-    Driver::action(&mut g, cast);
-    let d = g.req();
-    let target = d
-        .pick_one(&Candidate::Player {
-            player: PlayerId(1),
-        })
-        .unwrap();
-    g.reply(&d, target);
-    Driver::pay(&mut g, &[1]);
+    exec(&mut g, "cast 0; t p1; pay 1");
     let d = g.expect_decision(
         0,
         Reason::ChosenObjectCost {
@@ -481,17 +394,8 @@ fn flame_jab_retraces_from_the_graveyard_by_discarding_a_land() {
         vec![Candidate::Object { object: forest }],
         "only the land card can pay retrace"
     );
-    assert_restorable(&g);
-    g.reply(&d, d.pick_one(&d.candidates[0]).unwrap());
-    resolve_all(&mut g);
-    assert_eq!(g.card_zone(3), Some(Zone::Graveyard { owner: PlayerId(0) }));
-    assert_eq!(g.life(1), plus(&Quantity::from(40), -1));
-    assert_eq!(
-        g.card_zone(0),
-        Some(Zone::Graveyard { owner: PlayerId(0) }),
-        "a retraced spell is not exiled"
-    );
-    assert_eq!(g.card_zone(2), Some(Zone::Hand { owner: PlayerId(0) }));
+    exec(&mut g, "pickc 3; settle_order");
+    check(&g, "zone 0=G0; zone 2=H0; zone 3=G0; life 1=39");
 }
 
 /// Mardu Scout: "Dash {1}{R}." Announcing dash replaces {R}{R} with {1}{R}
@@ -502,25 +406,20 @@ fn flame_jab_retraces_from_the_graveyard_by_discarding_a_land() {
 #[test]
 fn mardu_scout_dash_gives_haste_and_returns_it_at_end_step() {
     for dash in [true, false] {
-        let mut g = board(&[(MARDU_SCOUT, Some(Tiers::EXECUTES))])
-            .hand(0, "Mardu Scout")
-            .battlefield(0, "Mountain")
-            .battlefield(0, if dash { "Forest" } else { "Mountain" })
-            .libraries("Island", 4)
-            .game(TraceMode::Detailed);
-        Driver::cast(&mut g, CardId(0));
+        let land = if dash { "Forest" } else { "Mountain" };
+        let mut g = setup(
+            &[MARDU_SCOUT],
+            &format!("0H Mardu Scout; 0B Mountain; 0B {land}"),
+        );
+        exec(&mut g, "cast 0");
         let d = g.expect_decision(0, Reason::AdditionalCosts);
         assert!(
             matches!(d.candidates.as_slice(), [Candidate::AdditionalCost { id, mana }]
                 if id == mtg_contracts::DASH_COST && mana.generic == Quantity::from(1)),
             "{d:?}"
         );
-        let picks = if dash { vec![0] } else { vec![] };
-        g.reply(&d, Answer::Pick { picks: vec![picks] });
-        g.req();
-        assert_restorable(&g);
-        Driver::pay(&mut g, &[1, 2]);
-        resolve_all(&mut g);
+        exec(&mut g, if dash { "add_cost 0" } else { "add_cost -" });
+        exec(&mut g, "req; restore; pay 1,2; settle_order");
         let scout = g.obj(0);
         assert_eq!(g.zone(scout), Some(Zone::Battlefield));
         let d = advance(&mut g, &[], |_, d| d.reason == Reason::Attackers);
@@ -545,9 +444,9 @@ fn mardu_scout_dash_gives_haste_and_returns_it_at_end_step() {
         assert_recoverable((&g).into());
         if dash {
             assert_eq!(g.life(1), plus(&Quantity::from(40), -3), "the 3/1 attacked");
-            assert_eq!(g.card_zone(0), Some(Zone::Hand { owner: PlayerId(0) }));
+            check(&g, "zone 0=H0");
         } else {
-            assert_eq!(g.life(1), Quantity::from(40));
+            check(&g, "life 1=40");
             assert_eq!(g.zone(scout), Some(Zone::Battlefield), "it stays");
         }
     }
@@ -558,25 +457,14 @@ fn mardu_scout_dash_gives_haste_and_returns_it_at_end_step() {
 #[test]
 fn dash_return_respects_the_commander_replacement_choice() {
     for choose_command_zone in [false, true] {
-        let mut g = board(&[(KOLAGHAN_STORMS_FURY, Some(Tiers::EXECUTES))])
-            .hand(0, "Kolaghan, the Storm's Fury")
-            .battlefield(0, "Swamp")
-            .battlefield(0, "Mountain")
-            .battlefield_n(0, "Forest", 3)
-            .commander(CardId(0))
-            .libraries("Island", 4)
-            .game(TraceMode::Detailed);
-        Driver::cast(&mut g, CardId(0));
-        let d = g.expect_decision(0, Reason::AdditionalCosts);
-        g.reply(
-            &d,
-            Answer::Pick {
-                picks: vec![vec![0]],
-            },
+        let mut g = setup(
+            &[KOLAGHAN_STORMS_FURY],
+            "profile=r4-cost-witness; unstarted; 0H! Kolaghan, the Storm's Fury; 0B Swamp; 0B Mountain; \
+     0B Forest*3; libs Island*4",
         );
-        g.req();
-        Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
-        resolve_all(&mut g);
+        exec(&mut g, "cast 0");
+        g.expect_decision(0, Reason::AdditionalCosts);
+        exec(&mut g, "add_cost 0; req; pay 1,2,3,4,5; settle_order");
 
         let d = advance(&mut g, &[], |_, request| {
             matches!(request.reason, Reason::CommanderReturn { .. })
@@ -591,20 +479,14 @@ fn dash_return_respects_the_commander_replacement_choice() {
             } if destination_owner == owner
         ));
         assert_recoverable((&g).into());
-        let flag = if choose_command_zone {
-            Flag::CommandZone
+        let (flag, ending) = if choose_command_zone {
+            ("flag cmd", "zone 0=C0")
         } else {
-            Flag::Destination
+            ("flag dest", "zone 0=H0")
         };
-        let answer = d.pick_one(&Candidate::Flag { flag }).unwrap();
-        g.reply(&d, answer);
-        resolve_all(&mut g);
-        let expected = if choose_command_zone {
-            Zone::Command { owner }
-        } else {
-            Zone::Hand { owner }
-        };
-        assert_eq!(g.card_zone(0), Some(expected));
+        exec(&mut g, flag);
+        exec(&mut g, "settle_order");
+        check(&g, ending);
     }
 }
 
@@ -616,39 +498,32 @@ fn dash_return_respects_the_commander_replacement_choice() {
 #[test]
 fn simulator_plans_graveyard_casts_and_dash_only_from_the_engine_quote() {
     use mtg_sim::policy::{Policy, Strategy};
-    // (record, card, zone, lands on the battlefield, quoted generic without/with the Statue)
-    let cases: [(&str, &str, bool, &[&str], i64); 2] = [
-        (FLAME_JAB, "Flame Jab", true, &["Mountain"], 0),
+    for (raw, name, board, graveyard, generic) in [
+        (
+            FLAME_JAB,
+            "Flame Jab",
+            "0G Flame Jab; 0H Plains*2; 0B Mountain",
+            true,
+            0,
+        ),
         (
             MARDU_SCOUT,
             "Mardu Scout",
+            "0H Mardu Scout; 0H Plains*2; 0B Mountain; 0B Forest",
             false,
-            &["Mountain", "Forest"],
             1,
         ),
-    ];
-    for (record, name, graveyard, lands, generic) in cases {
+    ] {
         for statue in [false, true] {
-            let zone = if graveyard {
-                Zone::Graveyard { owner: PlayerId(0) }
+            let tax = if statue {
+                "; 1B God-Pharaoh's Statue"
             } else {
-                Zone::Hand { owner: PlayerId(0) }
+                ""
             };
-            let mut fixture = board(&[(record, None), (GOD_PHARAOHS_STATUE, None)])
-                .card(name, 0, 0, zone)
-                // A land card to discard; the policy may play another first.
-                .hand(0, "Plains")
-                .hand(0, "Plains");
-            for land in lands {
-                fixture = fixture.battlefield(0, land);
-            }
-            for _ in 0..5 {
-                fixture = fixture.graveyard(0, "Swamp");
-            }
-            if statue {
-                fixture = fixture.battlefield(1, "God-Pharaoh's Statue");
-            }
-            let mut g = Game::new(fixture.libraries("Island", 4).prepare());
+            let mut g = setup(
+                &[raw, GOD_PHARAOHS_STATUE],
+                &format!("any; {board}; 0G Swamp*5{tax}"),
+            );
             let catalog = g.prepared.catalog.clone();
             let mut strategy = Strategy::new(&catalog, Policy::Develop, [0; 4]);
             let pass = Candidate::Action {

@@ -9,6 +9,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::ValueKind;
+use mtg_witness::{exec, setup};
 
 use mtg_witness::record as fixture;
 
@@ -18,7 +19,6 @@ const TOILS_OF_NIGHT_AND_DAY: &str = fixture!("a50be01d-821f-4fdc-b12a-4a1a76432
 /// "Flash / Flying / When this creature enters, you may tap or untap target
 /// permanent."
 const PESTERMITE: &str = fixture!("83cf4235-eb4e-4c55-839a-f2740d41ed5e");
-const TEARDROP_KAMI: &str = fixture!("6f47a67e-1fcd-4f3f-81d0-1a6868606390");
 /// "Put target card from a graveyard on your choice of the top or bottom
 /// of its owner's library. Create a 1/1 white Spirit creature token with
 /// flying."
@@ -55,15 +55,6 @@ fn objects(g: &Game, cards: &[u32]) -> Vec<TargetEntity> {
             object: g.obj(*card),
         })
         .collect()
-}
-
-/// Seat 0 casts `card` choosing `targets`, paying with `lands`.
-fn cast(g: &mut Game, card: u32, targets: &[u32], lands: &[u32]) {
-    let entities = objects(g, targets);
-    g.play_spell(card)
-        .targets(entities)
-        .pay(lands)
-        .to_priority();
 }
 
 fn optional(g: &mut Game, quanta: u64, flag: Flag) {
@@ -124,39 +115,18 @@ fn tapped(g: &Game, card: u32) -> bool {
     g.current(g.obj(card)).unwrap().tapped
 }
 
-/// Card 0 is Toils in seat 0's hand; cards 1-3 are seat 0's Islands, 4-6
-/// its Swamps and 7 its Murder; card 8 is seat 1's Sol Ring, 9 its
-/// Grizzly Bears and 10 its Forest.
-fn toils() -> Game {
-    let mut board = mtg_witness::board_executes(&[
-        TOILS_OF_NIGHT_AND_DAY,
-        PESTERMITE,
-        NOT_FORGOTTEN,
-        TEARDROP_KAMI,
-    ])
-    .hand(0, "Toils of Night and Day");
-    for land in ["Island", "Island", "Island", "Swamp", "Swamp", "Swamp"] {
-        board = board.battlefield(0, land);
-    }
-    Game::new(
-        board
-            .hand(0, "Murder")
-            .battlefield(1, "Sol Ring")
-            .battlefield(1, "Grizzly Bears")
-            .battlefield(1, "Forest")
-            .libraries("Island", 4)
-            .prepare(),
-    )
-}
-
 /// CR 608.2d, 701.26a-b: Toils untaps the Island that paid for it and taps
 /// an opponent's Sol Ring, a land and an artifact. Each choice offers only
 /// the option it is possible to perform.
 #[test]
 fn toils_untaps_a_tapped_land_and_taps_an_untapped_artifact() {
     for quanta in QUANTA {
-        let mut g = toils();
-        cast(&mut g, 0, &[1, 8], &[1, 2, 3]);
+        let mut g = setup(
+            &[TOILS_OF_NIGHT_AND_DAY],
+            "0H Toils of Night and Day; 0B Island*3; 0B Swamp*3; 0H Murder; \
+             1B Sol Ring; 1B Grizzly Bears; 1B Forest",
+        );
+        exec(&mut g, "play 0 t=1,8 pay=1,2,3 prio");
         assert!(tapped(&g, 1) && !tapped(&g, 8));
         optional(&mut g, quanta, Flag::Accept);
         let (d, offered, labels) = options(&mut g, quanta);
@@ -171,28 +141,6 @@ fn toils_untaps_a_tapped_land_and_taps_an_untapped_artifact() {
     }
 }
 
-/// Card 0 is Pestermite and 1 Pressure Point in seat 0's hand; cards 2-4
-/// are its Islands and 5-6 its Plains; card 7 is seat 1's Grizzly Bears.
-fn pestermite() -> Game {
-    let mut board = mtg_witness::board_executes(&[
-        TOILS_OF_NIGHT_AND_DAY,
-        PESTERMITE,
-        NOT_FORGOTTEN,
-        TEARDROP_KAMI,
-    ])
-    .hand(0, "Pestermite")
-    .hand(0, "Pressure Point");
-    for land in ["Island", "Island", "Island", "Plains", "Plains"] {
-        board = board.battlefield(0, land);
-    }
-    Game::new(
-        board
-            .battlefield(1, "Grizzly Bears")
-            .libraries("Island", 4)
-            .prepare(),
-    )
-}
-
 /// CR 603.3d, 608.2d: Pestermite's entry trigger targets the untapped
 /// Bears and offers only tap. When Pressure Point taps them in response,
 /// the same trigger offers only untap.
@@ -200,15 +148,17 @@ fn pestermite() -> Game {
 fn pestermite_offers_what_the_target_allows_when_it_resolves() {
     for quanta in QUANTA {
         for tapped_in_response in [false, true] {
-            let mut g = pestermite();
-            Driver::cast(&mut g, CardId(0));
-            Driver::pay(&mut g, &[2, 3, 4]);
+            let mut g = setup(
+                &[PESTERMITE],
+                "0H Pestermite; 0H Pressure Point; 0B Island*3; 0B Plains*2; 1B Grizzly Bears",
+            );
+            exec(&mut g, "cast 0; pay 2,3,4");
             let d = next_choice(&mut g, quanta).expect("the entry trigger's target");
             assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
             g.reply(&d, d.entity_targets(objects(&g, &[7])));
             g.checked_recoverable();
             if tapped_in_response {
-                cast(&mut g, 1, &[7], &[5, 6]);
+                exec(&mut g, "play 1 t=7 pay=5,6 prio");
                 // Every seat passes until Pressure Point resolves.
                 while g.state.rules.stack.len() > 1 {
                     Driver::pass(&mut g);
@@ -236,20 +186,11 @@ fn pestermite_offers_what_the_target_allows_when_it_resolves() {
 fn not_forgotten_puts_the_card_on_the_chosen_end_of_its_owners_library() {
     for quanta in QUANTA {
         for (index, top) in [(0u8, true), (1, false)] {
-            let mut g = Game::new(
-                mtg_witness::board_executes(&[
-                    TOILS_OF_NIGHT_AND_DAY,
-                    PESTERMITE,
-                    NOT_FORGOTTEN,
-                    TEARDROP_KAMI,
-                ])
-                .hand(0, "Not Forgotten")
-                .battlefield_n(0, "Plains", 2)
-                .graveyard(1, "Grizzly Bears")
-                .libraries("Island", 4)
-                .prepare(),
+            let mut g = setup(
+                &[NOT_FORGOTTEN],
+                "unstarted; 0H Not Forgotten; 0B Plains*2; 1G Grizzly Bears; libs Island*4",
             );
-            cast(&mut g, 0, &[3], &[1, 2]);
+            exec(&mut g, "play 0 t=3 pay=1,2 prio");
             let (d, offered, labels) = options(&mut g, quanta);
             assert_eq!(offered, [0, 1]);
             assert_eq!(

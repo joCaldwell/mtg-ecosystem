@@ -4,6 +4,7 @@ use super::*;
 use mtg_contracts::kir::{CounterKind, StaticRule};
 use mtg_contracts::{QuantityModification, StaticEffect};
 use mtg_core::HistoryFact;
+use mtg_witness::{check, exec, setup};
 use serde_json::{Value, json};
 
 const DRUID: &str = mtg_witness::record!("cb814e16-acf7-41d5-a357-1323dcc369f3");
@@ -98,11 +99,10 @@ fn reject_forged_snapshot(g: &Game, mutate: impl FnOnce(&mut Value)) {
 
 #[test]
 fn druid_pays_at_zero_and_untaps_with_vizier() {
-    let mut g = board(&[(DRUID, None), (VIZIER, None)])
-        .battlefield(0, "Devoted Druid")
-        .battlefield_n(0, "Vizier of Remedies", 2)
-        .libraries("Forest", 2)
-        .game(TraceMode::Detailed);
+    let mut g = setup(
+        &[DRUID, VIZIER],
+        "any; profile=r4-cost-witness; unstarted; 0B Devoted Druid; 0B Vizier of Remedies*2; libs Forest*2",
+    );
     let druid = g.obj(0);
     Driver::action(&mut g, Action::ActivateMana { object: druid });
     g.expect_decision(0, Reason::Priority);
@@ -135,15 +135,10 @@ fn druid_pays_at_zero_and_untaps_with_vizier() {
 
 #[test]
 fn quill_pays_blood_counts_blood_and_removes_blood_from_the_source() {
-    let mut g = Game::new(
-        board(&[(QUILL, None)])
-            .battlefield(0, "Bloodletter Quill")
-            .battlefield(0, "Island")
-            .battlefield(0, "Swamp")
-            .battlefield(0, "Island")
-            .battlefield(0, "Swamp")
-            .libraries("Forest", 2)
-            .prepare(),
+    let mut g = setup(
+        &[QUILL],
+        "any; profile=r4-cost-witness; unstarted; 0B Bloodletter Quill; 0B Island; 0B Swamp; 0B Island; \
+     0B Swamp; libs Forest*2",
     );
     let quill = g.obj(0);
     let blood = CounterKind::Named {
@@ -151,7 +146,7 @@ fn quill_pays_blood_counts_blood_and_removes_blood_from_the_source() {
     };
     let before = g.life(0);
     activate(&mut g, quill, 0);
-    Driver::pay(&mut g, &[1, 2]);
+    exec(&mut g, "pay 1,2");
     order(&mut g);
     g.settle_and_recover();
     assert_eq!(
@@ -159,7 +154,7 @@ fn quill_pays_blood_counts_blood_and_removes_blood_from_the_source() {
         [(1.into(), vec![PlayerId(0)], "cost".into())]
     );
     assert_eq!(g.life(0), plus(&before, -1));
-    assert_eq!(g.hand_cards(0).len(), 1);
+    check(&g, "hand 0=1");
     reject_forged_snapshot(&g, |state| {
         let row = state["history"]["records"]
             .as_array_mut()
@@ -171,8 +166,7 @@ fn quill_pays_blood_counts_blood_and_removes_blood_from_the_source() {
         row["fact"]["change"]["holder"]["object"] = json!(g.obj(1));
     });
     activate(&mut g, quill, 1);
-    Driver::pay(&mut g, &[3, 4]);
-    g.settle_and_recover();
+    exec(&mut g, "pay 3,4; settle");
     assert_eq!(g.counters(quill, blood), 0.into());
 }
 
@@ -237,7 +231,7 @@ fn strike_announce(g: &mut Game, mask: u8, expected: &[u8]) {
                 .is_none()
         );
     }
-    Driver::pay(g, &[1, 2, 3]);
+    exec(g, "pay 1,2,3");
 }
 
 #[test]
@@ -250,7 +244,7 @@ fn pyrrhic_strike_declines_or_pays_and_season_sees_the_modified_cost() {
         }
         let mut g = b.libraries("Forest", 2).game(TraceMode::Detailed);
         let dreadmaw = g.obj(4);
-        Driver::cast(&mut g, CardId(0));
+        exec(&mut g, "cast 0");
         announce(&mut g, mask == 3);
         strike_announce(&mut g, mask, if mask == 3 { &[3] } else { &[1, 2] });
         if mask == 3 {
@@ -300,47 +294,37 @@ fn pyrrhic_strike_declines_or_pays_and_season_sees_the_modified_cost() {
 #[test]
 fn if_the_cost_was_paid_reads_the_committed_cast_when_placement_is_zero() {
     for paid in [false, true] {
-        let mut g = Game::new(
-            board(&[(HEX, None), (VIZIER, None)])
-                .hand(0, "Requiting Hex")
-                .battlefield(0, "Swamp")
-                .battlefield(0, "Vizier of Remedies")
-                .battlefield(1, "Grizzly Bears")
-                .libraries("Forest", 2)
-                .prepare(),
+        let mut g = setup(
+            &[HEX, VIZIER],
+            "any; profile=r4-cost-witness; unstarted; 0H Requiting Hex; 0B Swamp; 0B Vizier of Remedies; \
+     1B Grizzly Bears; libs Forest*2",
         );
         let vizier = g.obj(2);
         let bears = g.obj(3);
         let before = g.life(0);
-        Driver::cast(&mut g, CardId(0));
+        exec(&mut g, "cast 0");
         announce(&mut g, paid);
         Driver::pick_object(&mut g, bears);
-        Driver::pay(&mut g, &[1]);
+        exec(&mut g, "pay 1");
         if paid {
             chosen(&mut g, 2, 1);
         }
         g.settle_and_recover();
         assert_eq!(g.life(0), plus(&before, if paid { 2 } else { 0 }));
-        assert_eq!(g.card_zone(3), Some(Zone::Graveyard { owner: PlayerId(1) }));
+        check(&g, "zone 3=G1");
         assert!(placements(&g, vizier, &CounterKind::MinusOneMinusOne).is_empty());
     }
 }
 
 #[test]
 fn losing_the_last_counter_cost_recipient_reverses_the_cast_and_mana() {
-    let mut g = Game::new(
-        board(&[(STRIKE, None)])
-            .hand(0, "Pyrrhic Strike")
-            .battlefield(0, "Plains")
-            .battlefield_n(0, "Forest", 2)
-            .battlefield(1, "Colossal Dreadmaw")
-            .battlefield(1, "Sol Ring")
-            .card("Llanowar Elves", 2, 0, Zone::Battlefield)
-            .libraries("Forest", 2)
-            .prepare(),
+    let mut g = setup(
+        &[STRIKE],
+        "any; profile=r4-cost-witness; unstarted; 0H Pyrrhic Strike; 0B Plains; 0B Forest*2; \
+     1B Colossal Dreadmaw; 1B Sol Ring; 2>0B Llanowar Elves; libs Forest*2",
     );
     let elves = g.obj(6);
-    Driver::cast(&mut g, CardId(0));
+    exec(&mut g, "cast 0");
     announce(&mut g, true);
     strike_announce(&mut g, 3, &[3]);
     let offer = g.expect_decision(
@@ -355,8 +339,7 @@ fn losing_the_last_counter_cost_recipient_reverses_the_cast_and_mana() {
     assert_eq!(offer.candidates, [Candidate::Object { object: elves }]);
     g.concede(PlayerId(2)).unwrap();
     g.expect_decision(0, Reason::Priority);
-    assert_eq!(g.card_zone(0), Some(Zone::Hand { owner: PlayerId(0) }));
-    assert!(g.state.rules.stack.is_empty());
+    check(&g, "zone 0=H0; stack=0");
     assert!(g.state.rules.players[0].mana.is_empty());
     for card in 1..=3 {
         assert!(!g.current(g.obj(card)).unwrap().tapped);
@@ -409,9 +392,9 @@ fn puncture_bolt_stops_at_zero_or_applies_in_the_affected_controllers_order() {
                 .prepare(),
         );
         let creature = g.obj(3);
-        Driver::cast(&mut g, CardId(0));
+        exec(&mut g, "cast 0");
         Driver::pick_object(&mut g, creature);
-        Driver::pay(&mut g, &[1, 2]);
+        exec(&mut g, "pay 1,2");
         if let Some(add_first) = add_first {
             let d = loop {
                 let d = Driver::request(&mut g, 1);

@@ -22,7 +22,7 @@
 use mtg_contracts::kir::{Atom, PlayerAction, Pred, Tiers};
 use mtg_contracts::{CardKind, Color};
 use mtg_core::testkit::*;
-use mtg_witness::record;
+use mtg_witness::{check, exec, record, setup};
 
 /// The rule sources, each executable.
 const RULES: [&str; 8] = [
@@ -68,25 +68,14 @@ fn catalog() -> Catalog {
     catalog
 }
 
-/// Seat 0's main phase in a four-seat game. Each entry is (name, owner,
-/// on the battlefield); object ids follow the order. Seat 1's library has
-/// `top` above eight Islands, as every other seat's has.
-fn game(cards: &[(&str, u8, bool)], top: Option<&str>) -> Game {
-    let mut board = Board::from_catalog(catalog(), "cast-prohibitions").seed([49; 32]);
-    for &(name, seat, battlefield) in cards {
-        board = board.permanent_or_hand(name, seat, seat, !battlefield);
+fn board_for_rules(spec: &str) -> Game {
+    for raw in RULES {
+        mtg_witness::lower_tiers(raw, Tiers::EXECUTES);
     }
-    if let Some(top) = top {
-        board = board.library_card(top, 1);
-    }
-    let mut g = Game::new(board.libraries("Island", 8).prepare());
-    g.req();
+    let records: Vec<_> = RULES.into_iter().chain(OTHERS).collect();
+    let g = setup(&records, &format!("any; seed=49; {spec}; libs Island*8"));
     g.checked_recoverable();
     g
-}
-
-fn object(g: &Game, id: u32) -> TargetEntity {
-    TargetEntity::Object { object: g.obj(id) }
 }
 
 fn cast_of(g: &Game, id: u32) -> Candidate<Rules> {
@@ -167,47 +156,29 @@ fn at(g: &mut Game, holder: PlayerId, owner: PlayerId, step: TurnStep) {
 /// cast again in the same turn.
 #[test]
 fn dromoka_stops_opponents_casting_in_your_turn_until_it_leaves() {
-    const DROMOKA: u32 = 0;
-    const BOLT: u32 = 1;
-    const SWORDS: u32 = 3;
-    const THEIR_BOLT: u32 = 5;
-    const NIGHTHAWK: u32 = 7;
-    let mut g = game(
-        &[
-            ("Dragonlord Dromoka", 0, true),
-            ("Lightning Bolt", 0, false),
-            ("Mountain", 0, true),
-            ("Swords to Plowshares", 0, false),
-            ("Plains", 0, true),
-            ("Lightning Bolt", 1, false),
-            ("Mountain", 1, true),
-            ("Vampire Nighthawk", 1, true),
-        ],
-        None,
-    );
+    let mut g = Board::from_catalog(catalog(), "cast-prohibitions")
+        .battlefield(0, "Dragonlord Dromoka")
+        .hand(0, "Lightning Bolt")
+        .battlefield(0, "Mountain")
+        .hand(0, "Swords to Plowshares")
+        .battlefield(0, "Plains")
+        .hand(1, "Lightning Bolt")
+        .battlefield(1, "Mountain")
+        .battlefield(1, "Vampire Nighthawk")
+        .libraries("Island", 8)
+        .seed([49; 32])
+        .start();
+    g.checked_recoverable();
     assert_eq!(restricted(&g), [false, true, true, true]);
-    assert!(offered(&mut g, P0, BOLT));
-    g.play_spell(BOLT).target_player(P1.0).to_priority();
-    g.checked_recoverable();
-    Driver::pass(&mut g);
-    assert!(!offered(&mut g, P1, THEIR_BOLT));
-    let nighthawk = g.obj(NIGHTHAWK);
-    let activate = Candidate::Action {
-        action: Action::ActivateAbility {
-            object: nighthawk,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    };
-    assert!(priority(&mut g, P1).candidates.contains(&activate));
-    g.settle_and_recover();
-
-    let target = object(&g, DROMOKA);
-    g.play_spell(SWORDS).targets(vec![target]).resolve();
-    g.checked_recoverable();
-    assert_eq!(g.card_zone(DROMOKA).unwrap(), Zone::Exile);
+    assert!(offered(&mut g, P0, 1));
+    exec(&mut g, "play 1 t=p1 prio; recover; pass");
+    assert!(!offered(&mut g, P1, 5));
+    check(&g, "can_act 7=y");
+    exec(&mut g, "settle; play 3 t=0 check");
+    check(&g, "zone 0=E");
     assert_eq!(restricted(&g), [false; 4]);
-    Driver::pass(&mut g);
-    assert!(offered(&mut g, P1, THEIR_BOLT));
+    exec(&mut g, "pass");
+    assert!(offered(&mut g, P1, 5));
 }
 
 /// Tidal Barracuda: any player may cast spells as though they had flash,
@@ -220,18 +191,8 @@ fn barracuda_grants_flash_but_not_in_your_turn() {
     const BEARS: u32 = 1;
     const THEIR_BEARS: u32 = 3;
     const MAULER: u32 = 4;
-    let mut g = game(
-        &[
-            ("Tidal Barracuda", 0, true),
-            ("Grizzly Bears", 0, false),
-            ("Forest", 0, true),
-            ("Grizzly Bears", 1, false),
-            ("Sagu Mauler", 1, false),
-            ("Forest", 1, true),
-            ("Forest", 1, true),
-            ("Forest", 1, true),
-        ],
-        None,
+    let mut g = board_for_rules(
+        "0B Tidal Barracuda; 0H Grizzly Bears; 0B Forest; 1H Grizzly Bears; 1H Sagu Mauler; 1B Forest*3",
     );
     assert_eq!(restricted(&g), [false, true, true, true]);
     Driver::pass(&mut g);
@@ -269,67 +230,40 @@ fn offered_then_pass(g: &mut Game, seat: PlayerId, id: u32, expected: bool) {
 /// seat is offered its cast again (CR 514.2).
 #[test]
 fn silence_stops_every_opponent_for_the_rest_of_the_turn() {
-    const SILENCE: u32 = 0;
-    const BOLT: u32 = 2;
-    const THEIR_BOLT: u32 = 4;
-    const THEIR_SECOND_BOLT: u32 = 5;
-    const SEAT_2_BOLT: u32 = 8;
-    const SEAT_3_BOLT: u32 = 10;
-    let mut g = game(
-        &[
-            ("Silence", 0, false),
-            ("Plains", 0, true),
-            ("Lightning Bolt", 0, false),
-            ("Mountain", 0, true),
-            ("Lightning Bolt", 1, false),
-            ("Lightning Bolt", 1, false),
-            ("Mountain", 1, true),
-            ("Mountain", 1, true),
-            ("Lightning Bolt", 2, false),
-            ("Mountain", 2, true),
-            ("Lightning Bolt", 3, false),
-            ("Mountain", 3, true),
-        ],
-        None,
+    let mut g = board_for_rules(
+        "0H Silence; 0B Plains; 0H Lightning Bolt; 0B Mountain; 1H Lightning Bolt*2; \
+         1B Mountain*2; 2H Lightning Bolt; 2B Mountain; 3H Lightning Bolt; 3B Mountain",
     );
-    assert_eq!(g.state.rules.players[0].life, Quantity::from(40));
-    Driver::pass(&mut g);
+    check(&g, "life 0=40");
+    exec(&mut g, "pass");
     priority(&mut g, P1);
-    g.play_spell(THEIR_BOLT).target_player(P0.0).to_priority();
+    exec(&mut g, "play 4 t=p0 prio");
     for seat in [P1, P2, P3] {
         priority(&mut g, seat);
         Driver::pass(&mut g);
     }
     priority(&mut g, P0);
-    g.play_spell(SILENCE).to_priority();
+    exec(&mut g, "play 0 prio");
     for seat in [P0, P1, P2, P3] {
         priority(&mut g, seat);
         Driver::pass(&mut g);
     }
     priority(&mut g, P0);
-    assert_eq!(g.card_zone(SILENCE).unwrap(), Zone::Graveyard { owner: P0 });
-    assert_eq!(g.state.rules.stack.len(), 1, "seat 1's Bolt is still there");
+    check(&g, "zone 0=G0; stack=1");
     assert_eq!(restricted(&g), [false, true, true, true]);
     g.checked_recoverable();
 
-    offered_then_pass(&mut g, P0, BOLT, true);
-    offered_then_pass(&mut g, P1, THEIR_SECOND_BOLT, false);
-    offered_then_pass(&mut g, P2, SEAT_2_BOLT, false);
-    offered_then_pass(&mut g, P3, SEAT_3_BOLT, false);
+    for (seat, card) in [(P0, 2), (P1, 5), (P2, 8), (P3, 10)] {
+        offered_then_pass(&mut g, seat, card, seat == P0);
+    }
     priority(&mut g, P0);
-    assert!(g.state.rules.stack.is_empty());
-    assert_eq!(g.state.rules.players[0].life, Quantity::from(37));
-    assert_eq!(
-        g.card_zone(THEIR_BOLT).unwrap(),
-        Zone::Graveyard { owner: P1 }
-    );
-
+    check(&g, "stack=0; life 0=37; zone 4=G1");
     at(&mut g, P1, P1, TurnStep::Upkeep);
     assert_eq!(restricted(&g), [false; 4]);
-    offered_then_pass(&mut g, P1, THEIR_SECOND_BOLT, true);
-    offered_then_pass(&mut g, P2, SEAT_2_BOLT, true);
-    offered_then_pass(&mut g, P3, SEAT_3_BOLT, true);
-    assert!(offered(&mut g, P0, BOLT));
+    for (seat, card) in [(P1, 5), (P2, 8), (P3, 10)] {
+        offered_then_pass(&mut g, seat, card, true);
+    }
+    assert!(offered(&mut g, P0, 2));
 }
 
 fn creature_spells() -> Pred {
@@ -351,28 +285,14 @@ fn candidate(action: Action<Rules>) -> Candidate<Rules> {
 /// offered again.
 #[test]
 fn steel_golem_stops_its_controller_casting_creature_spells() {
-    const GOLEM: u32 = 0;
     const BEARS: u32 = 1;
     const TWINS: u32 = 2;
     const FLORAHEDRON: u32 = 3;
     const MAULER: u32 = 4;
     const BOLT: u32 = 5;
-    let mut g = game(
-        &[
-            ("Steel Golem", 0, true),
-            ("Grizzly Bears", 0, false),
-            ("Twining Twins", 0, false),
-            ("Tangled Florahedron", 0, false),
-            ("Sagu Mauler", 0, false),
-            ("Lightning Bolt", 0, false),
-            ("Plains", 0, true),
-            ("Island", 0, true),
-            ("Island", 0, true),
-            ("Forest", 0, true),
-            ("Forest", 0, true),
-            ("Mountain", 0, true),
-        ],
-        None,
+    let mut g = board_for_rules(
+        "0B Steel Golem; 0H Grizzly Bears; 0H Twining Twins; 0H Tangled Florahedron; \
+         0H Sagu Mauler; 0H Lightning Bolt; 0B Plains; 0B Island*2; 0B Forest*2; 0B Mountain",
     );
     assert_eq!(
         restricted_to(&g, creature_spells()),
@@ -404,23 +324,10 @@ fn steel_golem_stops_its_controller_casting_creature_spells() {
         assert_eq!(d.candidates.contains(&action), expected, "{action:?}");
         assert_eq!(d.pick_one(&action).is_ok(), expected, "{action:?}");
     }
-    Driver::action(
-        &mut g,
-        Action::PlayLandBackFace {
-            object: florahedron,
-        },
-    );
-    priority(&mut g, P0);
-    g.checked_recoverable();
-    assert_eq!(g.card_zone(FLORAHEDRON).unwrap(), Zone::Battlefield);
-
-    let target = object(&g, GOLEM);
-    Driver::action(&mut g, Action::CastBackFace { card: twins });
-    g.finish_pay().targets(vec![target]).to_priority();
-    g.checked_recoverable();
-    g.settle_and_recover();
-    assert_eq!(g.card_zone(GOLEM).unwrap(), Zone::Exile);
-    assert_eq!(g.card_zone(TWINS).unwrap(), Zone::Exile);
+    exec(&mut g, "land_back 3; req; recover");
+    check(&g, "zone 3=B");
+    exec(&mut g, "cast_back 2; t 0; pay; recover; settle");
+    check(&g, "zone 0=E; zone 2=E");
     assert_eq!(restricted(&g), [false; 4]);
     assert!(offered(&mut g, P0, BEARS));
 }
@@ -432,27 +339,13 @@ fn steel_golem_stops_its_controller_casting_creature_spells() {
 /// its own Storm Crow.
 #[test]
 fn llawan_stops_opponents_casting_blue_creature_spells() {
-    const LLAWAN: u32 = 0;
     const CROW: u32 = 1;
     const THEIR_CROW: u32 = 4;
     const BORROWER: u32 = 5;
     const THEIR_BEARS: u32 = 6;
-    let mut g = game(
-        &[
-            ("Llawan, Cephalid Empress", 0, true),
-            ("Storm Crow", 0, false),
-            ("Island", 0, true),
-            ("Island", 0, true),
-            ("Storm Crow", 1, false),
-            ("Brazen Borrower", 1, false),
-            ("Grizzly Bears", 1, false),
-            ("Island", 1, true),
-            ("Island", 1, true),
-            ("Island", 1, true),
-            ("Forest", 1, true),
-            ("Forest", 1, true),
-        ],
-        None,
+    let mut g = board_for_rules(
+        "0B Llawan, Cephalid Empress; 0H Storm Crow; 0B Island*2; 1H Storm Crow; \
+         1H Brazen Borrower; 1H Grizzly Bears; 1B Island*3; 1B Forest*2",
     );
     let blue_creature_spells = Pred(vec![
         Atom::Type {
@@ -489,12 +382,8 @@ fn llawan_stops_opponents_casting_blue_creature_spells() {
         assert_eq!(d.candidates.contains(&action), expected, "{action:?}");
         assert_eq!(d.pick_one(&action).is_ok(), expected, "{action:?}");
     }
-    let target = object(&g, LLAWAN);
-    Driver::action(&mut g, Action::CastBackFace { card: borrower });
-    g.finish_pay().targets(vec![target]).to_priority();
-    g.checked_recoverable();
-    g.settle_and_recover();
-    assert_eq!(g.card_zone(LLAWAN).unwrap(), Zone::Hand { owner: P0 });
+    exec(&mut g, "cast_back 5; t 0; pay; recover; settle");
+    check(&g, "zone 0=H0");
     assert_eq!(restricted(&g), [false; 4]);
     assert!(offered(&mut g, P1, THEIR_CROW));
 }

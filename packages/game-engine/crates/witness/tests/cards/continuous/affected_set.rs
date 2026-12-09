@@ -6,6 +6,7 @@
 //! object that leaves is a new object the effect never affects (CR 400.7).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_witness::{check, exec, setup};
 
 use mtg_witness::record as fixture;
 
@@ -39,25 +40,16 @@ fn captured(g: &Game) -> Vec<Vec<ObjectId>> {
 /// "untap them" untaps that set (CR 608.2c). Seat 1's creature is not in it.
 #[test]
 fn rallying_roar_untaps_the_creatures_it_pumped() {
-    let mut g = with(
-        mtg_witness::board_executes(&[RALLYING_ROAR]),
-        &[
-            ("Rallying Roar", 0, true),
-            ("Grizzly Bears", 0, false),
-            ("Grizzly Bears", 0, false),
-            ("Grizzly Bears", 1, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-        ],
+    let mut g = setup(
+        &[RALLYING_ROAR],
+        "0H Rallying Roar; 0B Grizzly Bears*2; 1B Grizzly Bears; 0B Plains*3; libs Forest*6",
     );
     let [attacker, home, theirs] = [1, 2, 3].map(|id| g.obj(id));
     let r = attackers(&mut g);
     g.reply(&r, r.attack(vec![(attacker, PlayerId(1))]));
     g.req();
     assert!(g.current(attacker).unwrap().tapped);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[4, 5, 6]);
+    exec(&mut g, "cast 0; pay 4,5,6");
     settle(&mut g, &[]);
     for bear in [attacker, home] {
         assert!(!g.current(bear).unwrap().tapped);
@@ -73,24 +65,15 @@ fn rallying_roar_untaps_the_creatures_it_pumped() {
 /// hand in response. The legal one untaps and gets +2/+2 (CR 608.2b).
 #[test]
 fn synchronized_strike_affects_its_still_legal_target() {
-    let mut g = with(
-        mtg_witness::board_executes(&[SYNCHRONIZED_STRIKE]),
-        &[
-            ("Synchronized Strike", 0, true),
-            ("Unsummon", 0, true),
-            ("Grizzly Bears", 0, false),
-            ("Grizzly Bears", 0, false),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Island", 0, false),
-        ],
+    let mut g = setup(
+        &[SYNCHRONIZED_STRIKE],
+        "0H Synchronized Strike; 0H Unsummon; 0B Grizzly Bears*2; 0B Forest*3; 0B Island; libs Forest*6",
     );
     let [kept, bounced] = [2, 3].map(|id| g.obj(id));
     let r = attackers(&mut g);
     let attack = r.attack(vec![(kept, PlayerId(1)), (bounced, PlayerId(1))]);
     g.reply(&r, attack);
-    Driver::cast(&mut g, CardId(0));
+    exec(&mut g, "cast 0");
     let r = g.req();
     let Shape::Pick { slots, .. } = &r.shape else {
         panic!("expected target pick: {r:?}");
@@ -103,14 +86,13 @@ fn synchronized_strike_affects_its_still_legal_target() {
         .map(|slot| rows.by_ref().take(slot.max as usize).collect())
         .collect();
     g.reply(&r, Answer::Pick { picks });
-    Driver::pay(&mut g, &[4, 5, 6]);
-    Driver::cast(&mut g, CardId(1));
+    exec(&mut g, "pay 4,5,6; cast 1");
     Driver::pick_object(&mut g, bounced);
-    Driver::pay(&mut g, &[7]);
+    exec(&mut g, "pay 7");
     settle(&mut g, &[]);
     assert!(!g.current(kept).unwrap().tapped);
     assert_eq!(g.pt(kept), (4.into(), 4.into()));
-    assert_eq!(g.card_zone(3), Some(Zone::Hand { owner: PlayerId(0) }));
+    check(&g, "zone 3=H0");
     assert_eq!(captured(&g), vec![vec![kept]]);
 }
 
@@ -122,19 +104,9 @@ fn synchronized_strike_affects_its_still_legal_target() {
 /// artifact, is.
 #[test]
 fn broadcast_takeover_gives_the_stolen_artifacts_haste() {
-    let mut g = with(
-        mtg_witness::board_executes(&[BROADCAST_TAKEOVER]),
-        &[
-            ("Broadcast Takeover", 0, true),
-            ("Darksteel Myr", 1, false),
-            ("Grizzly Bears", 1, false),
-            ("Sol Ring", 1, false),
-            ("Mountain", 0, false),
-            ("Mountain", 0, false),
-            ("Mountain", 0, false),
-            ("Mountain", 0, false),
-            ("Mountain", 0, false),
-        ],
+    let mut g = setup(
+        &[BROADCAST_TAKEOVER],
+        "0H Broadcast Takeover; 1B Darksteel Myr; 1B Grizzly Bears; 1B Sol Ring; 0B Mountain*5; libs Forest*6",
     );
     let [myr, bears, ring] = [1, 2, 3].map(|id| g.obj(id));
     let turn = g.state.rules.turn.number;
@@ -158,8 +130,7 @@ fn broadcast_takeover_gives_the_stolen_artifacts_haste() {
         g.reply(&d, answer);
     }
     assert!(g.current(myr).unwrap().tapped);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[4, 5, 6, 7, 8]);
+    exec(&mut g, "cast 0; pay 4,5,6,7,8");
     settle(&mut g, &[]);
     let stolen = g.current(myr).unwrap();
     assert_eq!(stolen.controller, PlayerId(0));

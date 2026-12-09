@@ -6,28 +6,14 @@
 //! type. The effect ends when its source leaves (CR 611.3b).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_witness::{check, exec};
 
 use mtg_witness::record as fixture;
 
-/// "Creatures you control are artifacts in addition to their other types.
-/// The same is true for creature spells you control and creature cards you
-/// own that aren't on the battlefield. Whenever you cast an artifact spell,
-/// you lose 1 life and create a 2/2 black Necron Warrior artifact creature
-/// token."
 const BIOTRANSFERENCE: &str = fixture!("5443557e-440f-4fdd-a29b-7740d7cec085");
-/// "Creatures you control are every creature type. The same is true for
-/// creature spells you control and creature cards you own that aren't on the
-/// battlefield."
 const MASKWOOD_NEXUS: &str = fixture!("9b2cdbed-c733-409b-b0e4-2c8960c25111");
-/// "Nonland permanents you control are artifacts in addition to their other
-/// types. The same is true for permanent spells you control and nonland
-/// permanent cards you own that aren't on the battlefield."
 const ENCROACHING_MYCOSYNTH: &str = fixture!("1f0bb053-4967-4289-b2b1-f6309f2eca7d");
-/// "Artifact spells you cast cost {1} less to cast."
 const ETHERIUM_SCULPTOR: &str = fixture!("96b87445-6362-4a17-91b2-cbf203fd03fd");
-
-const P0: PlayerId = PlayerId(0);
-const P1: PlayerId = PlayerId(1);
 
 fn is(g: &Game, card: u32, kind: CardKind) -> bool {
     g.characteristics(g.obj(card)).unwrap().has_type(kind)
@@ -47,27 +33,15 @@ fn goblin(g: &Game, card: u32) -> bool {
 /// spell and a nonland permanent card, not an instant or a land.
 #[test]
 fn zoned_statics_reach_spells_and_cards_off_the_battlefield() {
-    let setup = mtg_witness::board_executes(&[
-        BIOTRANSFERENCE,
-        MASKWOOD_NEXUS,
-        ETHERIUM_SCULPTOR,
-        DISENCHANT,
-    ])
-    .card("Grizzly Bears", 0, 0, Zone::Graveyard { owner: P0 })
-    .card("Grizzly Bears", 1, 1, Zone::Graveyard { owner: P1 });
-    let mut g = with(
-        setup,
+    let mut g = setup(
         &[
-            ("Biotransference", 0, false),
-            ("Maskwood Nexus", 0, false),
-            ("Etherium Sculptor", 0, false),
-            ("Grizzly Bears", 0, true),
-            ("Lightning Bolt", 0, true),
-            ("Disenchant", 0, true),
-            ("Forest", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
+            BIOTRANSFERENCE,
+            MASKWOOD_NEXUS,
+            ETHERIUM_SCULPTOR,
+            DISENCHANT,
         ],
+        "0G Grizzly Bears; 1G Grizzly Bears; 0B Biotransference; 0B Maskwood Nexus; 0B Etherium Sculptor; \
+         0H Grizzly Bears; 0H Lightning Bolt; 0H Disenchant; 0B Forest; 0B Plains*2; libs Forest*6",
     );
     for (card, artifact, every_type) in [(0, true, true), (1, false, false), (5, true, true)] {
         assert_eq!(is(&g, card, CardKind::Artifact), artifact, "card {card}");
@@ -75,11 +49,10 @@ fn zoned_statics_reach_spells_and_cards_off_the_battlefield() {
     }
     assert!(!is(&g, 6, CardKind::Artifact));
 
-    Driver::cast(&mut g, CardId(5));
-    Driver::pay(&mut g, &[8]);
+    exec(&mut g, "cast 5; pay 8");
     assert!(is(&g, 5, CardKind::Artifact) && goblin(&g, 5));
-    settle(&mut g, &[]);
-    assert_eq!(g.state.rules.players[0].life, 39.into());
+    exec(&mut g, "settle");
+    check(&g, "life 0=39");
     assert!(g.state.rules.objects.values().any(|o| {
         o.zone == Zone::Battlefield
             && g.characteristics(o.id)
@@ -89,32 +62,18 @@ fn zoned_statics_reach_spells_and_cards_off_the_battlefield() {
                 .any(|s| s == "Necron")
     }));
 
-    let biotransference = g.obj(2);
-    g.play_spell(7)
-        .target_obj(biotransference)
-        .pay(&[9, 10])
-        .resolve_checked();
+    exec(&mut g, "play 7 t=2 pay=9,10 check");
     assert!(!is(&g, 0, CardKind::Artifact) && goblin(&g, 0));
 
-    let setup = mtg_witness::board_executes(&[ENCROACHING_MYCOSYNTH]);
-    let mut g = with(
-        setup,
-        &[
-            ("Encroaching Mycosynth", 0, false),
-            ("Glorious Anthem", 0, true),
-            ("Lightning Bolt", 0, true),
-            ("Forest", 0, true),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-        ],
+    let mut g = setup(
+        &[ENCROACHING_MYCOSYNTH],
+        "0B Encroaching Mycosynth; 0H Glorious Anthem; 0H Lightning Bolt; 0H Forest; 0B Plains*3; libs Forest*6",
     );
     for (card, artifact) in [(1, true), (2, false), (3, false)] {
         assert_eq!(is(&g, card, CardKind::Artifact), artifact, "card {card}");
     }
-    Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[4, 5, 6]);
+    exec(&mut g, "cast 1; pay 4,5,6");
     assert!(is(&g, 1, CardKind::Artifact));
-    settle(&mut g, &[]);
+    exec(&mut g, "settle");
     assert!(is(&g, 1, CardKind::Artifact));
 }

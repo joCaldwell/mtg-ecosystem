@@ -11,7 +11,7 @@
 use mtg_contracts::kir::SpellCostChange;
 use mtg_core::testkit::*;
 
-use mtg_witness::record;
+use mtg_witness::{check, exec, record, setup};
 
 const TAMIYOS_LOGBOOK: &str = record!("d9356199-4ce3-44fa-9463-90fc134088f9");
 const ESQUIRE_OF_THE_KING: &str = record!("3ccaa78e-f3e5-4de4-b53c-cecd73a73b9c");
@@ -61,10 +61,6 @@ const CLOUD: &str = record!("8512bd08-ecba-4e0e-b65c-8209764a65e5");
 /// to activate."
 const FERVENT_CHAMPION: &str = record!("8de50bda-1ef6-4ccf-9efc-fab10b7eb2e5");
 
-fn board(records: &[&str]) -> Board {
-    Board::from_catalog(mtg_witness::catalog(records), "r5-activation-cost-witness")
-}
-
 fn mana(generic: i64, colored: &[Color]) -> ManaCost {
     ManaCost {
         generic: Quantity::from(generic),
@@ -97,8 +93,7 @@ fn activate(g: &mut Game, id: u32, ability: u32, target: Option<u32>) -> ManaCos
         Driver::pick_object(g, g.obj(target));
     }
     // Advance to the mana window the announcement opens.
-    g.req();
-    assert_restorable(g);
+    exec(g, "req; restore");
     g.state.rules.stack.last().unwrap().total_cost.clone()
 }
 
@@ -108,40 +103,28 @@ fn activate(g: &mut Game, id: u32, ability: u32, target: Option<u32>) -> ManaCos
 /// resolve with exactly that mana.
 #[test]
 fn spell_cost_bindings_read_current_power_as_the_cost_locks() {
-    for (raw, name, total) in [
+    for (raw, spell, cost, payment) in [
         (
             GHALTA_PRIMAL_HUNGER,
             "Ghalta, Primal Hunger",
-            mana(2, &[Color::G, Color::G]),
+            2,
+            "pay 3,4,5,6; settle",
         ),
-        (
-            THE_GREAT_HENGE,
-            "The Great Henge",
-            mana(1, &[Color::G, Color::G]),
-        ),
+        (THE_GREAT_HENGE, "The Great Henge", 1, "pay 3,4,5; settle"),
     ] {
-        let lands: u32 = 4 + u32::from(name == "Ghalta, Primal Hunger");
-        let b = board(&[raw])
-            .hand(0, name)
-            .battlefield(0, "Colossal Dreadmaw")
-            .battlefield(0, "Grizzly Bears")
-            .battlefield_n(0, "Forest", lands as usize);
-        let mut g = b
-            .libraries("Island", 8)
-            .seed([23; 32])
-            .game(TraceMode::Detailed);
-        Driver::cast(&mut g, CardId(0));
-        g.req();
-        assert_eq!(g.state.rules.stack.last().unwrap().total_cost, total);
-        let paid: Vec<u32> =
-            (3..3 + total.colored.len() as u32 + total.generic.to_u32().unwrap()).collect();
-        Driver::pay(&mut g, &paid);
-        g.settle_and_recover();
-        assert_eq!(
-            g.state.rules.objects[&CardId(0)].zone,
-            Zone::Battlefield,
-            "{name}"
+        let mut g = setup(
+            &[raw],
+            &format!(
+                "any; seed=23; 0H {spell}; 0B Colossal Dreadmaw; 0B Grizzly Bears; 0B Forest*5; libs Island*8"
+            ),
         );
+        exec(&mut g, "cast 0; req");
+        assert_eq!(
+            g.state.rules.stack.last().unwrap().total_cost,
+            mana(cost, &[Color::G, Color::G])
+        );
+        exec(&mut g, payment);
+        check(&g, "zone 0=B");
     }
 }
 
@@ -151,39 +134,22 @@ fn spell_cost_bindings_read_current_power_as_the_cost_locks() {
 /// {U} (CR 118.7d: a generic reduction never reduces colored mana).
 #[test]
 fn tamiyos_logbook_counts_other_artifacts_and_keeps_its_colored_mana() {
-    let mut g = board(&[TAMIYOS_LOGBOOK])
-        .battlefield(0, "Tamiyo's Logbook")
-        .battlefield(0, "Darksteel Relic")
-        .battlefield(0, "Wooden Sphere")
-        .battlefield_n(0, "Island", 4)
-        // An opponent's artifact is not counted.
-        .battlefield(1, "Sol Ring")
-        .libraries("Island", 8)
-        .seed([23; 32])
-        .game(TraceMode::Detailed);
-    let before = g.hand_cards(0).len();
-    assert_eq!(activate(&mut g, 0, 0, None), mana(3, &[Color::U]));
-    Driver::pay(&mut g, &[3, 4, 5, 6]);
-    g.settle_and_recover();
-    assert_eq!(g.hand_cards(0).len(), before + 1);
-
-    let mut g = board(&[TAMIYOS_LOGBOOK])
-        .battlefield(0, "Tamiyo's Logbook")
-        .battlefield(0, "Darksteel Relic")
-        .battlefield(0, "Wooden Sphere")
-        .battlefield(0, "Sol Ring")
-        .battlefield(0, "Izzet Signet")
-        .battlefield(0, "Pristine Talisman")
-        .battlefield(0, "Standing Stones")
-        .battlefield(0, "Island")
-        .libraries("Island", 8)
-        .seed([23; 32])
-        .game(TraceMode::Detailed);
-    let before = g.hand_cards(0).len();
-    assert_eq!(activate(&mut g, 0, 0, None), mana(0, &[Color::U]));
-    Driver::pay(&mut g, &[7]);
-    g.settle_and_recover();
-    assert_eq!(g.hand_cards(0).len(), before + 1);
+    for (board, cost, pay) in [
+        (
+            "0B Darksteel Relic*2; 0B Island*4; 1B Sol Ring",
+            3,
+            "pay 3,4,5,6; settle",
+        ),
+        ("0B Darksteel Relic*6; 0B Island", 0, "pay 7; settle"),
+    ] {
+        let mut g = setup(
+            &[TAMIYOS_LOGBOOK],
+            &format!("any; seed=23; 0B Tamiyo's Logbook; {board}; libs Island*8"),
+        );
+        assert_eq!(activate(&mut g, 0, 0, None), mana(cost, &[Color::U]));
+        exec(&mut g, pay);
+        check(&g, "hand 0=1");
+    }
 }
 
 /// Esquire of the King: "{4}{W}, {T}: Creatures you control get +1/+1 until
@@ -192,26 +158,17 @@ fn tamiyos_logbook_counts_other_artifacts_and_keeps_its_colored_mana() {
 /// without a legendary creature the printed {4}{W} remains.
 #[test]
 fn esquire_of_the_king_reduces_only_while_its_condition_holds() {
-    let mut g = board(&[ESQUIRE_OF_THE_KING])
-        .battlefield(0, "Esquire of the King")
-        .battlefield_n(0, "Plains", 3)
-        .libraries("Island", 8)
-        .seed([23; 32])
-        .game(TraceMode::Detailed);
-    assert_eq!(activate(&mut g, 0, 0, None), mana(4, &[Color::W]));
-
-    let mut g = board(&[ESQUIRE_OF_THE_KING])
-        .battlefield(0, "Esquire of the King")
-        .battlefield(0, "Isamaru, Hound of Konda")
-        .battlefield_n(0, "Plains", 3)
-        .libraries("Island", 8)
-        .seed([23; 32])
-        .game(TraceMode::Detailed);
-    assert_eq!(activate(&mut g, 0, 0, None), mana(2, &[Color::W]));
-    Driver::pay(&mut g, &[2, 3, 4]);
-    g.settle_and_recover();
-    let isamaru = g.characteristics(g.obj(1)).unwrap();
-    assert_eq!(isamaru.power, Some(Quantity::from(3)));
+    for (cost, extra) in [(4, ""), (2, "0B Isamaru, Hound of Konda; ")] {
+        let mut g = setup(
+            &[ESQUIRE_OF_THE_KING],
+            &format!("any; seed=23; 0B Esquire of the King; {extra}0B Plains*3; libs Island*8"),
+        );
+        assert_eq!(activate(&mut g, 0, 0, None), mana(cost, &[Color::W]));
+        if cost == 2 {
+            exec(&mut g, "pay 2,3,4; settle");
+            assert_eq!(g.pt(g.obj(1)).0, 3.into());
+        }
+    }
 }
 
 /// CR 601.2f, 602.2b: a multiplied change repeats every symbol it names.
@@ -224,13 +181,7 @@ fn a_multiplied_activation_change_repeats_its_coloured_symbols() {
     stone.activated[0].cost_changes[0].change = SpellCostChange::Increase {
         mana: mana(0, &[Color::B]),
     };
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.push(stone);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    let mut g = Board::from_catalog(catalog, "r5-activation-cost-witness")
+    let mut g = mtg_witness::board_defs([stone])
         .battlefield(0, "Loreseeker's Stone")
         .hand(0, "Grizzly Bears")
         .hand(0, "Unsummon")
@@ -240,174 +191,96 @@ fn a_multiplied_activation_change_repeats_its_coloured_symbols() {
         .game(TraceMode::Detailed);
     assert_eq!(activate(&mut g, 0, 0, None), mana(3, &[Color::B, Color::B]));
     assert_recoverable((&g).into());
-    Driver::pay(&mut g, &[3, 4, 5, 6, 7]);
-    g.settle_and_recover();
-    assert_eq!(g.hand_cards(0).len(), 5);
+    exec(&mut g, "pay 3,4,5,6,7; settle");
+    check(&g, "hand 0=5");
 }
 
-/// CR 601.2f, 602.2b, 605.1a: a battlefield static lowers every activated
-/// ability its scope reaches, joining the ability's cost lock. Each row is
-/// a board, the activations in order and each locked total.
-/// - Training Grounds takes Knight of the Ebon Legion's {2}{B} to {B}, but
-///   Atla Palani's {2} only to {1} (its floor), and Heckling Fiends' {2}{R}
-///   to {R} once its target is chosen.
-/// - Heartstone under an opponent's control reaches your creature.
-/// - Blossoming Tortoise (no floor) takes Mishra's Foundry's {2} to {1};
-///   once the Foundry is a creature, Training Grounds' floored reduction
-///   applies first, so {2} becomes {1}, then {0}.
-/// - Without a static the printed cost stands.
-/// - CR 702.6a, 702.29a, 702.29f: statics naming a keyword family reach that
-///   family wherever it is activated. Bureau Headmaster takes Skullclamp's
-///   Equip {1} to {0}; your Auriok Steelshaper takes Pariah's Shield's
-///   Equip {3} to {2}, an opponent's adds nothing. Fluctuator takes
-///   islandcycling {2} to {0} and Vizier of Tumbling Sands' Cycling {1}{U}
-///   to {U} in hand, leaving coloured mana untouched; Training Grounds does
-///   not reach a creature card in hand.
-/// - CR 115.1, 601.2c: "Equip abilities you activate that target [this]"
-///   reads the chosen target. Pariah's Shield's Equip {3} targeting Cloud
-///   costs {1} (Fervent Champion's {3} less is for itself), then {0}
-///   targeting Fervent Champion.
+/// Both floor-sensitive reductions and target-dependent Equip reductions lock at announcement.
 #[test]
 fn battlefield_statics_lower_activated_abilities() {
-    // (card id, printed index, target id, locked total, lands that pay it)
-    type Activation<'a> = (u32, u32, Option<u32>, ManaCost, &'a [u32]);
-    // (records, permanents and their controller, cards in player 0's hand,
-    // activations in order)
-    type Row<'a> = (
-        &'a [&'a str],
-        &'a [(&'a str, u8)],
-        &'a [&'a str],
-        &'a [Activation<'a>],
-    );
-    let rows: [Row; 10] = [
+    use Color::{B, R, U};
+    // Ability source, printed index, target, locked cost and any payment.
+    type Activation<'a> = (u32, u32, Option<u32>, ManaCost, &'a str);
+    let rows: &[(&[&str], &str, &[Activation])] = &[
         (
             &[TRAINING_GROUNDS, KNIGHT_OF_THE_EBON_LEGION, ATLA_PALANI],
+            "0B Training Grounds; 0B Knight of the Ebon Legion; 0B Swamp; 0B Atla Palani, Nest Tender",
             &[
-                ("Training Grounds", 0),
-                ("Knight of the Ebon Legion", 0),
-                ("Swamp", 0),
-                ("Atla Palani, Nest Tender", 0),
-            ],
-            &[],
-            &[
-                (1, 0, None, mana(0, &[Color::B]), &[2]),
-                (3, 0, None, mana(1, &[]), &[]),
+                (1, 0, None, mana(0, &[B]), "pay 2; settle"),
+                (3, 0, None, mana(1, &[]), ""),
             ],
         ),
         (
             &[TRAINING_GROUNDS, HECKLING_FIENDS],
-            &[("Training Grounds", 0), ("Heckling Fiends", 0)],
-            &[],
-            &[(1, 0, Some(1), mana(0, &[Color::R]), &[])],
+            "0B Training Grounds; 0B Heckling Fiends",
+            &[(1, 0, Some(1), mana(0, &[R]), "")],
         ),
         (
             &[HEARTSTONE, KNIGHT_OF_THE_EBON_LEGION],
-            &[("Heartstone", 1), ("Knight of the Ebon Legion", 0)],
-            &[],
-            &[(1, 0, None, mana(1, &[Color::B]), &[])],
+            "1B Heartstone; 0B Knight of the Ebon Legion",
+            &[(1, 0, None, mana(1, &[B]), "")],
         ),
         (
             &[TRAINING_GROUNDS, BLOSSOMING_TORTOISE, MISHRAS_FOUNDRY],
+            "0B Training Grounds; 0B Blossoming Tortoise; 0B Mishra's Foundry; 0B Forest",
             &[
-                ("Training Grounds", 0),
-                ("Blossoming Tortoise", 0),
-                ("Mishra's Foundry", 0),
-                ("Forest", 0),
-            ],
-            &[],
-            &[
-                (2, 0, None, mana(1, &[]), &[3]),
-                (2, 0, None, mana(0, &[]), &[]),
+                (2, 0, None, mana(1, &[]), "pay 3; settle"),
+                (2, 0, None, mana(0, &[]), ""),
             ],
         ),
         (
             &[KNIGHT_OF_THE_EBON_LEGION],
-            &[("Knight of the Ebon Legion", 0)],
-            &[],
-            &[(0, 0, None, mana(2, &[Color::B]), &[])],
+            "0B Knight of the Ebon Legion",
+            &[(0, 0, None, mana(2, &[B]), "")],
         ),
         (
             &[BUREAU_HEADMASTER, SKULLCLAMP],
-            &[("Bureau Headmaster", 0), ("Skullclamp", 0)],
-            &[],
-            &[(1, 0, Some(0), mana(0, &[]), &[])],
+            "0B Bureau Headmaster; 0B Skullclamp",
+            &[(1, 0, Some(0), mana(0, &[]), "")],
         ),
         (
             &[AURIOK_STEELSHAPER, PARIAHS_SHIELD],
-            &[
-                ("Auriok Steelshaper", 0),
-                ("Auriok Steelshaper", 1),
-                ("Pariah's Shield", 0),
-            ],
-            &[],
-            &[(2, 0, Some(0), mana(2, &[]), &[])],
+            "0B Auriok Steelshaper; 1B Auriok Steelshaper; 0B Pariah's Shield",
+            &[(2, 0, Some(0), mana(2, &[]), "")],
         ),
         (
             &[FLUCTUATOR, SHORELINE_RANGER, VIZIER_OF_TUMBLING_SANDS],
-            &[("Fluctuator", 0)],
-            &["Shoreline Ranger", "Vizier of Tumbling Sands"],
+            "0B Fluctuator; 0H Shoreline Ranger; 0H Vizier of Tumbling Sands",
             &[
-                (1, 0, None, mana(0, &[]), &[]),
-                (2, 1, None, mana(0, &[Color::U]), &[]),
+                (1, 0, None, mana(0, &[]), ""),
+                (2, 1, None, mana(0, &[U]), ""),
             ],
         ),
         (
             &[TRAINING_GROUNDS, VIZIER_OF_TUMBLING_SANDS],
-            &[("Training Grounds", 0)],
-            &["Vizier of Tumbling Sands"],
-            &[(1, 1, None, mana(1, &[Color::U]), &[])],
+            "0B Training Grounds; 0H Vizier of Tumbling Sands",
+            &[(1, 1, None, mana(1, &[U]), "")],
         ),
         (
             &[CLOUD, FERVENT_CHAMPION, PARIAHS_SHIELD],
+            "0B Cloud, Planet's Champion; 0B Fervent Champion; 0B Pariah's Shield; 0B Plains",
             &[
-                ("Cloud, Planet's Champion", 0),
-                ("Fervent Champion", 0),
-                ("Pariah's Shield", 0),
-                ("Plains", 0),
-            ],
-            &[],
-            &[
-                (2, 0, Some(0), mana(1, &[]), &[3]),
-                (2, 0, Some(1), mana(0, &[]), &[]),
+                (2, 0, Some(0), mana(1, &[]), "pay 3; settle"),
+                (2, 0, Some(1), mana(0, &[]), ""),
             ],
         ),
     ];
-    for (records, cards, hand, activations) in rows {
-        let mut b = board(records);
-        for (name, controller) in cards {
-            b = b.battlefield(*controller, name);
-        }
-        for name in hand {
-            b = b.hand(0, name);
-        }
-        let mut g = b
-            .libraries("Island", 8)
-            .seed([23; 32])
-            .game(TraceMode::Detailed);
-        for (id, ability, target, total, paid) in activations {
-            assert_eq!(
-                &activate(&mut g, *id, *ability, *target),
-                total,
-                "{cards:?}"
-            );
+    for &(records, spec, activations) in rows {
+        let mut g = setup(records, &format!("any; seed=23; {spec}; libs Island*8"));
+        for (id, ability, target, total, payment) in activations {
+            assert_eq!(&activate(&mut g, *id, *ability, *target), total, "{spec}");
             assert_recoverable((&g).into());
-            if !paid.is_empty() {
-                Driver::pay(&mut g, paid);
-                g.settle_and_recover();
-            }
+            exec(&mut g, payment);
         }
     }
     // CR 605.1a: a mana ability locks as it is activated. Tortoise takes
     // Cabal Coffers' {2} to {1}; sacrificing the Tortoise to Ashnod's Altar
     // mid-payment keeps {1}, so one {C} remains beside {B}{B}.
-    let mut g = board(&[BLOSSOMING_TORTOISE, CABAL_COFFERS, ASHNODS_ALTAR])
-        .battlefield(0, "Blossoming Tortoise")
-        .battlefield(0, "Cabal Coffers")
-        .battlefield(0, "Ashnod's Altar")
-        .battlefield_n(0, "Swamp", 2)
-        .libraries("Island", 8)
-        .seed([23; 32])
-        .game(TraceMode::Detailed);
+    let mut g = setup(
+        &[BLOSSOMING_TORTOISE, CABAL_COFFERS, ASHNODS_ALTAR],
+        "any; profile=r5-activation-cost-witness; seed=23; unstarted; 0B Blossoming Tortoise; \
+     0B Cabal Coffers; 0B Ashnod's Altar; 0B Swamp*2; libs Island*8",
+    );
     g.req();
     let coffers = g.obj(1);
     Driver::action(&mut g, Action::ActivateMana { object: coffers });
@@ -428,8 +301,7 @@ fn battlefield_statics_lower_activated_abilities() {
     assert_eq!(g.req().reason, Reason::SacrificeCost);
     let tortoise = g.obj(0);
     Driver::pick_object(&mut g, tortoise);
-    Driver::pay(&mut g, &[]);
-    assert_restorable(&g);
+    exec(&mut g, "finish_undo; restore");
     assert_eq!(
         g.state.rules.players[0].mana,
         [(Color::B, Quantity::from(2)), (Color::C, Quantity::from(1))].into()

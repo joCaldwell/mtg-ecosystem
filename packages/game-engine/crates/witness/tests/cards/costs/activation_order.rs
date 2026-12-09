@@ -4,6 +4,7 @@ use mtg_contracts::{
     ActivatedAbility, ActivationCost, ChosenCostAction, ChosenObjectCost, CostTerm,
     FunctioningZone, Instruction, ObjectCost, SpellProgram, SpellResolution, SpellTiming,
 };
+use mtg_witness::{check, exec, setup};
 
 const POACHER: &str = record!("0287d541-3f73-4c8b-9a77-87f99898758d");
 const MARAXUS: &str = record!("af4b67c5-53dc-4e4d-9ec4-fa51cc3cd49a");
@@ -65,24 +66,19 @@ fn accept_kresh(g: &mut Game, card: u32, power: i64) {
 #[test]
 fn druid_offers_distinct_orders_that_change_kreshs_capture() {
     for sacrifice_first in [false, true] {
-        let mut g = Game::new(
-            board(&[(QUAGMIRE_DRUID, None), (MARAXUS, None), (KRESH, None)])
-                .battlefield(0, "Quagmire Druid")
-                .battlefield(0, "Forest")
-                .battlefield(0, "Maraxus of Keld")
-                .battlefield(1, "Kresh the Bloodbraided")
-                .battlefield(1, "Glorious Anthem")
-                .empty_libraries()
-                .prepare(),
+        let mut g = setup(
+            &[QUAGMIRE_DRUID, MARAXUS, KRESH],
+            "any; profile=r4-cost-witness; unstarted; 0B Quagmire Druid; 0B Forest; 0B Maraxus of Keld; \
+     1B Kresh the Bloodbraided; 1B Glorious Anthem; empty",
         );
         let druid = begin(&mut g);
         let target = g.obj(4);
         Driver::pick_object(&mut g, target);
-        Driver::pay(&mut g, &[1]);
+        exec(&mut g, "pay 1");
         sacrifice(&mut g, 2);
         order(&mut g, sacrifice_first);
         assert!(!g.current(druid).unwrap().tapped);
-        assert_eq!(g.card_zone(2), Some(Zone::Battlefield));
+        check(&g, "zone 2=B");
         accept_kresh(&mut g, 3, if sacrifice_first { 2 } else { 1 });
     }
 }
@@ -103,11 +99,11 @@ fn poacher_with_bears_coalesces_equivalent_orders() {
     let mut g = poacher("Grizzly Bears");
     let before = g.life(0);
     begin(&mut g);
-    Driver::pay(&mut g, &[1]);
+    exec(&mut g, "pay 1");
     sacrifice(&mut g, 2);
     g.settle_and_recover();
     assert_eq!(g.life(0), plus(&before, 2));
-    assert_eq!(g.hand_cards(0).len(), 1);
+    check(&g, "hand 0=1");
 }
 
 #[test]
@@ -182,7 +178,7 @@ fn discard_and_sacrifice_costs_keep_distinct_graveyard_orders() {
     for (order, pile) in [(vec![0, 1, 2], [2, 0]), (vec![0, 2, 1], [0, 2])] {
         let mut g = g.fork();
         begin(&mut g);
-        Driver::pay(&mut g, &[1]);
+        exec(&mut g, "pay 1");
         let discard = g.obj(2);
         pick(
             &mut g,
@@ -200,7 +196,7 @@ fn discard_and_sacrifice_costs_keep_distinct_graveyard_orders() {
         g.reply(&choice, answer);
         g.settle_and_recover();
         assert_eq!(g.state.rules.graveyards[0], pile.map(|card| g.obj(card)));
-        assert_eq!(g.hand_cards(0).len(), 1);
+        check(&g, "hand 0=1");
         assert_recoverable((&g).into());
     }
 }
@@ -209,20 +205,11 @@ fn discard_and_sacrifice_costs_keep_distinct_graveyard_orders() {
 fn replacement_suspension_replays_the_chosen_cost_order_without_partial_payment() {
     let scales = record!("a1f3da21-af6d-450e-bf0b-985d158418e6");
     let season = record!("01546b7d-a233-4176-8843-d732074dc5b6");
-    let prepared = board(&[
-        (POACHER, None),
-        (MARAXUS, None),
-        (scales, None),
-        (season, None),
-    ])
-    .battlefield(0, "Bushmeat Poacher")
-    .battlefield(0, "Forest")
-    .battlefield(0, "Maraxus of Keld")
-    .battlefield(0, "Hardened Scales")
-    .battlefield(0, "Doubling Season")
-    .libraries("Island", 2)
-    .prepare();
-    let mut g = Game::new(prepared);
+    let mut g = setup(
+        &[POACHER, MARAXUS, scales, season],
+        "any; profile=r4-cost-witness; unstarted; 0B Bushmeat Poacher; 0B Forest; 0B Maraxus of Keld; \
+     0B Hardened Scales; 0B Doubling Season; libs Island*2",
+    );
     let subject = g.obj(2);
 
     // Synthetic CR 616.1 request during the sacrifice. The move settlement
@@ -230,14 +217,14 @@ fn replacement_suspension_replays_the_chosen_cost_order_without_partial_payment(
     with_sacrifice_replacement(subject, || {
         let before = g.life(0);
         let source = begin(&mut g);
-        Driver::pay(&mut g, &[1]);
+        exec(&mut g, "pay 1");
         sacrifice(&mut g, 2);
         order(&mut g, false);
         let affected = Some(TargetEntity::Object { object: subject });
         let d = g.expect_decision(0, Reason::Replacement { affected });
         assert_recoverable((&g).into());
         assert!(!g.current(source).unwrap().tapped);
-        assert_eq!(g.card_zone(2), Some(Zone::Battlefield));
+        check(&g, "zone 2=B");
         assert_eq!(
             g.state.rules.players[0].mana.get(&Color::G),
             Some(&1.into())
@@ -255,9 +242,9 @@ fn replacement_suspension_replays_the_chosen_cost_order_without_partial_payment(
         );
         g.settle_and_recover();
         assert!(g.current(source).unwrap().tapped);
-        assert_eq!(g.card_zone(2), Some(Zone::Graveyard { owner: PlayerId(0) }));
+        check(&g, "zone 2=G0");
         assert_eq!(g.life(0), plus(&before, 1));
-        assert_eq!(g.hand_cards(0).len(), 1);
+        check(&g, "hand 0=1");
         assert_eq!(g.mana(PlayerId(0), Color::G).unwrap_or_default(), 0.into());
     });
 }

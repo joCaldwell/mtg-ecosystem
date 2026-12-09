@@ -7,49 +7,15 @@ use mtg_contracts::kir::{ActivationBan, Tiers};
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice, plan_for};
 use mtg_core::testkit::*;
 
-use mtg_witness::record;
+use mtg_witness::{check, exec, record, setup};
 
-/// The rule sources and their consumers, each executable.
-const RULES: [&str; 7] = [
-    record!("2f83ca86-e23d-40f7-8085-6928d8cfef9b"), // Null Rod
-    record!("10403a8c-2534-421e-8809-5fc019623452"), // Damping Matrix
-    record!("88dadc31-dfac-41b3-bf2a-65fa89e3c16d"), // Linvala, Keeper of Silence
-    record!("81728b98-8cf9-4734-a318-69184bb4d15c"), // Arrest
-    record!("6225a704-430a-4f56-ad87-0e8d87f285f5"), // Cursed Totem
-    record!("12c63a45-7eb2-4262-b571-3358182f5610"), // Stony Silence
-    record!("f1266a1b-bae6-4ded-b4d5-7586a5b6c5d0"), // Clarion Conqueror
-];
-
-/// Neighbours that only need to lower.
-const OTHERS: [&str; 7] = [
-    record!("f4bdc551-c2eb-4a34-a3e3-b4a017c925af"), // Liquimetal Coating
-    record!("09726c3d-f700-4bf4-a9e7-326fe41b0a4a"), // Skybox Ferry
-    record!("be9d1346-4416-4ade-ae84-7a4121e0bd12"), // Dregscape Zombie
-    record!("043f869d-b11c-4c0d-9591-2bf0df7bde55"), // Cryptolith Rite
-    record!("9d08af23-9f4a-4097-9abc-3b17475ab744"), // Act of Treason
-    record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a"), // Disenchant
-    record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba"), // Jace Beleren
-];
+const NULL_ROD: &str = record!("2f83ca86-e23d-40f7-8085-6928d8cfef9b");
+const DAMPING_MATRIX: &str = record!("10403a8c-2534-421e-8809-5fc019623452");
+const ARREST: &str = record!("81728b98-8cf9-4734-a318-69184bb4d15c");
+const CLARION_CONQUEROR: &str = record!("f1266a1b-bae6-4ded-b4d5-7586a5b6c5d0");
+const JACE: &str = record!("cc2b6e58-2d6f-495e-95f3-9496105c4cba");
 
 const P0: PlayerId = PlayerId(0);
-
-fn catalog() -> Catalog {
-    mtg_witness::catalog_defs(
-        RULES
-            .into_iter()
-            .map(|raw| mtg_witness::lower_tiers(raw, Tiers::EXECUTES))
-            .chain(OTHERS.into_iter().map(mtg_witness::lower)),
-    )
-}
-
-/// Seat 0's main phase; each entry is (name, controller, in hand).
-fn game(cards: &[(&str, u8, bool)]) -> Game {
-    let mut board = Board::from_catalog(catalog(), "activation-bans");
-    for &(name, seat, hand) in cards {
-        board = board.permanent_or_hand(name, seat, seat, hand);
-    }
-    Game::new(board.libraries("Island", 4).prepare())
-}
 
 fn actions(g: &mut Game) -> Vec<Action<Rules>> {
     let actions = g.priority_actions();
@@ -111,16 +77,17 @@ fn planned(g: &Game, generic: u64, colored: Vec<Color>) -> Option<Vec<String>> {
 /// artifact and keeps its intrinsic mana.
 #[test]
 fn null_rod_stops_an_artifacts_mana_by_hand_in_advice_and_in_the_planner() {
-    for rod in [false, true] {
-        let mut cards = vec![
-            ("Grizzly Bears", 0, true),
-            ("Sol Ring", 0, false),
-            ("Forest", 0, false),
-        ];
-        if rod {
-            cards.push(("Null Rod", 1, false));
-        }
-        let mut g = game(&cards);
+    for raw in [
+        record!("88dadc31-dfac-41b3-bf2a-65fa89e3c16d"), // Linvala, Keeper of Silence
+        record!("6225a704-430a-4f56-ad87-0e8d87f285f5"), // Cursed Totem
+    ] {
+        mtg_witness::lower_tiers(raw, Tiers::EXECUTES);
+    }
+    for (rod, source) in [(false, ""), (true, "; 1B Null Rod")] {
+        let mut g = setup(
+            &[NULL_ROD],
+            &format!("profile=activation-bans; 0H Grizzly Bears; 0B Sol Ring; 0B Forest{source}"),
+        );
         let (ring, forest) = (g.obj(1), g.obj(2));
         let offered = actions(&mut g);
         assert_eq!(offered.contains(&mana(ring)), !rod);
@@ -140,7 +107,7 @@ fn null_rod_stops_an_artifacts_mana_by_hand_in_advice_and_in_the_planner() {
         }
 
         // Paying for Grizzly Bears: Sol Ring is a source only without the Rod.
-        Driver::cast(&mut g, CardId(0));
+        exec(&mut g, "cast 0");
         let d = g.req();
         let Shape::Pay {
             step: PayStep::Produce { sources },
@@ -175,17 +142,14 @@ fn null_rod_stops_an_artifacts_mana_by_hand_in_advice_and_in_the_planner() {
 /// ability activates and adds {G}.
 #[test]
 fn damping_matrix_leaves_mana_abilities_and_stops_the_rest() {
-    for matrix in [false, true] {
-        let mut cards = vec![
-            ("Llanowar Elves", 0, false),
-            ("Kamahl, Pit Fighter", 0, false),
-            ("Icy Manipulator", 0, false),
-            ("Sol Ring", 0, false),
-        ];
-        if matrix {
-            cards.push(("Damping Matrix", 1, false));
-        }
-        let mut g = game(&cards);
+    for (matrix, source) in [(false, ""), (true, "; 1B Damping Matrix")] {
+        let mut g = setup(
+            &[DAMPING_MATRIX],
+            &format!(
+                "profile=activation-bans; 0B Llanowar Elves; 0B Kamahl, Pit Fighter; \
+                 0B Icy Manipulator; 0B Sol Ring{source}"
+            ),
+        );
         let [elves, kamahl, icy, ring] = [0, 1, 2, 3].map(|i| g.obj(i));
         let offered = actions(&mut g);
         assert!(offered.contains(&mana(elves)));
@@ -204,14 +168,9 @@ fn damping_matrix_leaves_mana_abilities_and_stops_the_rest() {
         plan.sort();
         assert_eq!(plan, ["Llanowar Elves", "Sol Ring"]);
 
-        let answer = g.next_test_decision().activate_mana(elves);
-        Driver::answer(&mut g, u64::MAX, answer);
-        let d = g.req();
-        assert_eq!(d.reason, Reason::Priority);
-        assert_eq!(
-            g.mana_pool(0).into_iter().collect::<Vec<_>>(),
-            vec![(Color::G, 1.into())]
-        );
+        exec(&mut g, "mana 0");
+        assert_eq!(g.req().reason, Reason::Priority);
+        check(&g, "mana 0=G:1");
         assert_restorable(&g);
         assert_recoverable_pending(&g);
     }
@@ -224,25 +183,16 @@ fn damping_matrix_leaves_mana_abilities_and_stops_the_rest() {
 /// forbidden too, and the planner finds no source left.
 #[test]
 fn clarion_conqueror_forbids_loyalty_and_mana_abilities() {
-    for conqueror in [false, true] {
-        let mut cards = vec![
-            ("Jace Beleren", 0, true),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Sol Ring", 0, false),
-            ("Llanowar Elves", 0, false),
-        ];
-        if conqueror {
-            cards.push(("Clarion Conqueror", 1, false));
-        }
-        let mut g = game(&cards);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2, 3]);
-        while !g.state.rules.stack.is_empty() {
-            Driver::pass(&mut g);
-            g.req();
-        }
+    mtg_witness::lower_tiers(CLARION_CONQUEROR, Tiers::EXECUTES);
+    for (conqueror, source) in [(false, ""), (true, "; 1B Clarion Conqueror")] {
+        let mut g = setup(
+            &[CLARION_CONQUEROR, JACE],
+            &format!(
+                "any; profile=activation-bans; 0H Jace Beleren; 0B Island*3; 0B Sol Ring; \
+                 0B Llanowar Elves{source}"
+            ),
+        );
+        exec(&mut g, "play 0 pay=1,2,3");
         let [jace, ring, elves] = [0, 4, 5].map(|i| g.obj(i));
         let offered = actions(&mut g);
         for index in [0, 1] {
@@ -271,24 +221,17 @@ fn clarion_conqueror_forbids_loyalty_and_mana_abilities() {
 /// planner drops it; another Llanowar Elves is untouched.
 #[test]
 fn arrest_forbids_its_hosts_mana_ability() {
-    let mut g = Game::new(
-        Board::from_catalog(catalog(), "activation-bans")
-            .hand(0, "Arrest")
-            .battlefield_n(0, "Llanowar Elves", 2)
-            .battlefield_n(0, "Plains", 3)
-            .libraries("Island", 4)
-            .prepare(),
+    let mut g = setup(
+        &[ARREST],
+        "profile=activation-bans; 0H Arrest; 0B Llanowar Elves*2; 0B Plains*3",
     );
     let (arrested, free) = (g.obj(1), g.obj(2));
     assert_eq!(
         planned(&g, 0, vec![Color::G, Color::G]).map(|plan| plan.len()),
         Some(2)
     );
-    {
-        g.play_spell(0).target_obj(arrested).resolve();
-        assert_restorable(&g);
-        assert_recoverable_pending(&g);
-    };
+    exec(&mut g, "play 0 t=1; restore");
+    assert_recoverable_pending(&g);
     let offered = actions(&mut g);
     assert!(!offered.contains(&mana(arrested)));
     assert!(offered.contains(&mana(free)));

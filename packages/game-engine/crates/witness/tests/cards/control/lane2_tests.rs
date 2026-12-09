@@ -4,6 +4,7 @@
 use super::*;
 use mtg_observe::action::{Composer, STOP, Step};
 use mtg_sim::policy::{Policy, Strategy};
+use mtg_witness::{check, exec, setup};
 
 use mtg_witness::record as frozen;
 
@@ -26,26 +27,15 @@ fn next_resolution_choice(game: &mut Game) -> Decision<Rules> {
 #[test]
 fn lane2_decimate_groups_destruction_of_its_remaining_legal_targets() {
     for (bounce_creature, destroyed) in [(false, 4), (true, 3)] {
-        let mut game = Board::new(
-            mtg_witness::catalog(&[
+        let mut game = setup(
+            &[
                 frozen!("a4e5693f-12a0-451e-818d-d6efc7b4ed25"),
                 frozen!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba"),
-            ]),
-            "decimate-witness",
-        )
-        .step(TurnStep::PrecombatMain)
-        .hand(0, "Decimate")
-        .battlefield(0, "Mountain")
-        .battlefield_n(0, "Forest", 3)
-        .battlefield(1, "Ornithopter")
-        .battlefield(1, "Grizzly Bears")
-        .battlefield(1, "Glorious Anthem")
-        .battlefield(1, "Forest")
-        .hand(0, "Unsummon")
-        .battlefield(0, "Island")
-        .libraries("Island", 2)
-        .game(TraceMode::Detailed);
-        Driver::cast(&mut game, CardId(0));
+            ],
+            "any; profile=decimate-witness; unstarted; 0H Decimate; 0B Mountain; 0B Forest*3; 1B Ornithopter; \
+     1B Grizzly Bears; 1B Glorious Anthem; 1B Forest; 0H Unsummon; 0B Island; libs Island*2",
+        );
+        exec(&mut game, "cast 0");
         let targets = Driver::request(&mut game, 1);
         let picks = [5, 6, 7, 8]
             .into_iter()
@@ -60,12 +50,12 @@ fn lane2_decimate_groups_destruction_of_its_remaining_legal_targets() {
             })
             .collect();
         game.reply(&targets, Answer::Pick { picks });
-        Driver::pay(&mut game, &[1, 2, 3, 4]);
+        exec(&mut game, "pay 1,2,3,4");
         if bounce_creature {
-            Driver::cast(&mut game, CardId(9));
+            exec(&mut game, "cast 9");
             let creature = game.obj(6);
             Driver::pick_object(&mut game, creature);
-            Driver::pay(&mut game, &[10]);
+            exec(&mut game, "pay 10");
         }
         game.settle_and_recover();
         for id in 5..=8 {
@@ -96,8 +86,7 @@ fn lane2_distant_melody_binds_the_type_at_resolution() {
             .libraries("Forest", 3)
             .prepare(),
     );
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[1, 2, 3, 4]);
+    exec(&mut game, "cast 0; pay 1,2,3,4");
     let choice = next_resolution_choice(&mut game);
     assert_eq!(
         (choice.player, &choice.reason),
@@ -150,7 +139,7 @@ fn lane2_distant_melody_binds_the_type_at_resolution() {
 
     game.reply(&choice, answer);
     game.settle_and_recover();
-    assert_eq!(game.hand_cards(0).len(), 2);
+    check(&game, "hand 0=2");
 }
 
 /// The seeded Develop policy casts Distant Melody, draws for each Bear, and

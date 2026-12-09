@@ -9,6 +9,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{CardTypeName, ValueKind};
+use mtg_witness::{check, exec, setup};
 
 use mtg_witness::record as fixture;
 
@@ -101,8 +102,7 @@ fn creeping_renaissance_returns_every_card_of_the_chosen_permanent_type() {
             (CardTypeName::Land, &[11][..]),
         ] {
             let mut g = renaissance(false);
-            Driver::cast(&mut g, CardId(0));
-            Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
+            exec(&mut g, "cast 0; pay 1,2,3,4,5");
             let d = next_choice(&mut g, quanta).expect("the type choice");
             assert_eq!(
                 (d.player, &d.reason),
@@ -126,11 +126,7 @@ fn creeping_renaissance_returns_every_card_of_the_chosen_permanent_type() {
                 };
                 assert_eq!(g.card_zone(card), Some(expected), "{kind:?} card {card}");
             }
-            assert_eq!(
-                g.card_zone(13),
-                Some(Zone::Graveyard { owner: PlayerId(1) })
-            );
-            assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+            check(&g, "zone 13=G1; zone 0=G0");
         }
     }
 }
@@ -138,16 +134,10 @@ fn creeping_renaissance_returns_every_card_of_the_chosen_permanent_type() {
 /// Seat 0 controls World Queller and an uncrewed Smuggler's Copter; seat 1
 /// controls Sol Ring, Darksteel Myr and Grizzly Bears.
 fn queller() -> Game {
-    let mut g = Game::new(
-        mtg_witness::board_executes(&[CREEPING_RENAISSANCE, WORLD_QUELLER, SMUGGLERS_COPTER])
-            .step(TurnStep::Untap)
-            .battlefield(0, "World Queller")
-            .battlefield(0, "Smuggler's Copter")
-            .battlefield(1, "Sol Ring")
-            .battlefield(1, "Darksteel Myr")
-            .battlefield(1, "Grizzly Bears")
-            .libraries("Island", 4)
-            .prepare(),
+    let mut g = setup(
+        &[CREEPING_RENAISSANCE, WORLD_QUELLER, SMUGGLERS_COPTER],
+        "step=Untap; unstarted; 0B World Queller; 0B Smuggler's Copter; 1B Sol Ring; 1B Darksteel Myr; \
+     1B Grizzly Bears; libs Island*4",
     );
     for _ in 0..=g.live_players().len() {
         let d = g.req();
@@ -213,8 +203,7 @@ fn world_queller_each_player_sacrifices_a_permanent_of_the_chosen_type() {
             assert_eq!(offered, &expected, "{player:?}");
         }
         assert!(chose.iter().any(|(player, _)| *player == PlayerId(1)));
-        assert_eq!(g.card_zone(1), Some(Zone::Graveyard { owner: PlayerId(0) }));
-        assert_eq!(g.card_zone(2), Some(Zone::Graveyard { owner: PlayerId(1) }));
+        check(&g, "zone 1=G0; zone 2=G1");
         for card in [0, 3, 4] {
             assert_eq!(g.card_zone(card), Some(Zone::Battlefield));
         }

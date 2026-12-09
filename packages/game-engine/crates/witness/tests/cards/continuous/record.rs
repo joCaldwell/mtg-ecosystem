@@ -5,6 +5,7 @@
 //! 613.6-7, 701.47a-b, 702.10.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_witness::{exec, setup};
 
 use mtg_witness::record as fixture;
 
@@ -47,14 +48,9 @@ fn settle_choosing(g: &mut Game) {
 // with base power and toughness 1/1" until end of turn; cleanup restores it.
 #[test]
 fn turn_to_frog_removes_abilities_and_sets_frog_until_cleanup() {
-    let mut g = with(
-        mtg_witness::board_executes(&[TURN_TO_FROG]),
-        &[
-            ("Turn to Frog", 0, true),
-            ("Vampire Nighthawk", 1, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-        ],
+    let mut g = setup(
+        &[TURN_TO_FROG],
+        "0H Turn to Frog; 1B Vampire Nighthawk; 0B Island*2; libs Forest*6",
     );
     let hawk = g.obj(1);
     g.play_spell(0)
@@ -92,23 +88,12 @@ fn turn_to_frog_removes_abilities_and_sets_frog_until_cleanup() {
 // types, with no stated duration, so it stays an Orc after cleanup.
 #[test]
 fn sarumans_trickery_makes_an_existing_army_an_orc_beyond_cleanup() {
-    let mut g = with(
-        mtg_witness::board_executes(&[SARUMANS_TRICKERY, LAZOTEP_REAVER]),
-        &[
-            ("Lazotep Reaver", 0, true),
-            ("Saruman's Trickery", 0, true),
-            ("Grizzly Bears", 0, true),
-            ("Swamp", 0, false),
-            ("Swamp", 0, false),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Swamp", 0, false),
-        ],
+    let mut g = setup(
+        &[SARUMANS_TRICKERY, LAZOTEP_REAVER],
+        "0H Lazotep Reaver; 0H Saruman's Trickery; 0H Grizzly Bears; 0B Swamp*2; 0B Forest*2; \
+     0B Island*2; 0B Swamp; libs Forest*6",
     );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[3, 4]);
+    exec(&mut g, "cast 0; pay 3,4");
     settle_choosing(&mut g);
     let army = g
         .state
@@ -120,15 +105,14 @@ fn sarumans_trickery_makes_an_existing_army_an_orc_beyond_cleanup() {
         .id;
     let zombie = g.characteristics(army).unwrap();
     assert!(zombie.has_subtype("Army") && !zombie.has_subtype("Orc"));
-    Driver::cast(&mut g, CardId(2));
-    Driver::pay(&mut g, &[5, 6]);
+    exec(&mut g, "cast 2; pay 5,6");
     assert_eq!(g.req().reason, Reason::Priority);
     let bears = g.state.rules.stack.first().unwrap().id;
-    Driver::cast(&mut g, CardId(1));
+    exec(&mut g, "cast 1");
     let r = g.req();
     let answer = r.pick_one(&Candidate::Stack { stack: bears }).unwrap();
     g.reply(&r, answer);
-    Driver::pay(&mut g, &[7, 8, 9]);
+    exec(&mut g, "pay 7,8,9");
     settle_choosing(&mut g);
     let orc = g.characteristics(army).unwrap();
     assert!(orc.has_subtype("Zombie") && orc.has_subtype("Orc"));
@@ -145,9 +129,9 @@ fn sarumans_trickery_makes_an_existing_army_an_orc_beyond_cleanup() {
 // CR 613.4b: Singing Tree sets only base power; toughness keeps its value.
 #[test]
 fn singing_tree_sets_only_the_attackers_base_power() {
-    let mut g = with(
-        mtg_witness::board_executes(&[SINGING_TREE]),
-        &[("Singing Tree", 0, false), ("Grizzly Bears", 0, false)],
+    let mut g = setup(
+        &[SINGING_TREE],
+        "0B Singing Tree; 0B Grizzly Bears; libs Forest*6",
     );
     let [tree, bears] = [0, 1].map(|card| g.obj(card));
     let r = attackers(&mut g);
@@ -189,18 +173,9 @@ fn singing_tree_sets_only_the_attackers_base_power() {
 // deathtouch and its printed 2/1.
 #[test]
 fn vedalken_humiliator_locks_its_set_at_resolution() {
-    let mut g = with(
-        mtg_witness::board_executes(&[VEDALKEN_HUMILIATOR, AMBUSH_VIPER]),
-        &[
-            ("Vedalken Humiliator", 0, false),
-            ("Sol Ring", 0, false),
-            ("Sol Ring", 0, false),
-            ("Sol Ring", 0, false),
-            ("Vampire Nighthawk", 1, false),
-            ("Ambush Viper", 1, true),
-            ("Forest", 1, false),
-            ("Forest", 1, false),
-        ],
+    let mut g = setup(
+        &[VEDALKEN_HUMILIATOR, AMBUSH_VIPER],
+        "0B Vedalken Humiliator; 0B Sol Ring*3; 1B Vampire Nighthawk; 1H Ambush Viper; 1B Forest*2; libs Forest*6",
     );
     let [humiliator, hawk] = [0, 4].map(|card| g.obj(card));
     let r = attackers(&mut g);
@@ -215,8 +190,7 @@ fn vedalken_humiliator_locks_its_set_at_resolution() {
     }
     assert_eq!(stats(&g, hawk), pt(1, 1));
     assert!(keywords(&g, hawk).is_empty());
-    Driver::cast(&mut g, CardId(5));
-    Driver::pay(&mut g, &[6, 7]);
+    exec(&mut g, "cast 5; pay 6,7");
     settle(&mut g, &[]);
     let viper = g.object_id(CardId(5)).unwrap();
     assert_eq!(g.zone(viper), Some(Zone::Battlefield));

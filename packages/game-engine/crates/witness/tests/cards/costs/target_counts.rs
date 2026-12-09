@@ -7,6 +7,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{Amount, SpellCostChange, StaticEffect, StaticRule};
+use mtg_witness::{check, exec, setup};
 
 const KIORAS_DISMISSAL: &str = record!("6f866b14-dcdd-4c7d-b935-6db431d83b86");
 const CONSIGN_TO_DUST: &str = record!("8ac493f2-9519-44d7-b6ac-8c020ad2cede");
@@ -26,10 +27,6 @@ fn lowered(raw: &str) -> Definition {
     let def = mtg_witness::lower(raw);
     definition_tiers(&def).unwrap();
     def
-}
-
-fn board_of(definitions: Vec<Definition>) -> Board {
-    mtg_witness::board_defs(definitions)
 }
 
 fn spell_cost(definition: &mut Definition) -> (&mut SpellCostChange, &mut Option<Amount>) {
@@ -56,12 +53,17 @@ fn mana(generic: i64, colored: &[Color]) -> ManaCost {
     }
 }
 
-fn hand_handle(g: &Game) -> ObjectHandle {
-    g.observe_seat(0)
+fn hand_handle(g: &Game, seat: u8) -> ObjectHandle {
+    g.observe_seat(seat)
         .view
         .objects
         .into_iter()
-        .find(|o| o.zone == (Zone::Hand { owner: PlayerId(0) }))
+        .find(|o| {
+            o.zone
+                == (Zone::Hand {
+                    owner: PlayerId(seat),
+                })
+        })
         .unwrap()
         .handle
 }
@@ -104,25 +106,27 @@ fn kioras_dismissal_costs_u_more_for_each_target_beyond_the_first() {
         (&[5, 6, 7][..], false, mana(0, &[U, U, U])),
         (&[5, 6, 7][..], true, mana(1, &[U, U, U])),
     ] {
-        let mut b = board_of(vec![definition.clone(), lowered(SPHERE_OF_RESISTANCE)])
-            .hand(0, "Kiora's Dismissal")
-            .battlefield_n(0, "Island", 4)
-            .battlefield(1, "Glorious Anthem")
-            .battlefield(2, "Dega Sanctuary")
-            .battlefield(3, "Glorious Anthem");
-        if taxed {
-            b = b.battlefield(1, "Sphere of Resistance");
-        }
-        let mut g = b.libraries("Island", 2).game(TraceMode::Detailed);
+        let tax = if taxed {
+            "; 1B Sphere of Resistance"
+        } else {
+            ""
+        };
+        let mut g = setup(
+            &[KIORAS_DISMISSAL, SPHERE_OF_RESISTANCE],
+            &format!(
+                "any; 0H Kiora's Dismissal; 0B Island*4; 1B Glorious Anthem; \
+                 2B Dega Sanctuary; 3B Glorious Anthem{tax}; libs Island*2"
+            ),
+        );
         g.expect_decision(0, Reason::Priority);
-        let handle = hand_handle(&g);
+        let handle = hand_handle(&g, 0);
         let quote = g.quote_cast_cost(PlayerId(0), &handle, None).unwrap();
         assert_eq!(quote, mana(i64::from(taxed), &[U]));
         assert!(
             !g.cast_cost_reduced_by_targets(PlayerId(0), &handle, CardFace::Front)
                 .unwrap()
         );
-        Driver::cast(&mut g, CardId(0));
+        exec(&mut g, "cast 0");
         let d = g.req();
         assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
         // Before targets are chosen, only the open target choice prices them.
@@ -154,7 +158,7 @@ fn kioras_dismissal_costs_u_more_for_each_target_beyond_the_first() {
                 "{id}"
             );
         }
-        assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+        check(&g, "zone 0=G0");
     }
 }
 
@@ -165,36 +169,25 @@ fn kioras_dismissal_costs_u_more_for_each_target_beyond_the_first() {
 #[test]
 fn consign_to_dust_locks_its_total_when_targets_are_announced() {
     use Color::G;
-    let mut g = board_of(vec![lowered(CONSIGN_TO_DUST)])
-        .hand(0, "Consign to Dust")
-        .battlefield_n(0, "Forest", 6)
-        .battlefield(1, "Sol Ring")
-        .battlefield(2, "Glorious Anthem")
-        .hand(1, "Shatter")
-        .battlefield_n(1, "Mountain", 2)
-        .libraries("Island", 2)
-        .game(TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(0));
-    targets(&mut g, &[&[7, 8]]);
-    g.req();
+    let mut g = setup(
+        &[CONSIGN_TO_DUST],
+        "any; 0H Consign to Dust; 0B Forest*6; 1B Sol Ring; 2B Glorious Anthem; \
+         1H Shatter; 1B Mountain*2; libs Island*2",
+    );
+    exec(&mut g, "cast 0; t 7,8; req");
     let locked = mana(4, &[G, G]);
     assert_eq!(g.state.rules.stack.last().unwrap().total_cost, locked);
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);
+    exec(&mut g, "pay 1,2,3,4,5,6");
     g.expect_decision(0, Reason::Priority);
-    Driver::pass(&mut g);
+    exec(&mut g, "pass");
     g.expect_decision(1, Reason::Priority);
-    Driver::cast(&mut g, CardId(9));
-    let sol_ring = g.obj(7);
-    Driver::pick_object(&mut g, sol_ring);
-    Driver::pay(&mut g, &[10, 11]);
+    exec(&mut g, "cast 9; t 7; pay 10,11");
     g.expect_decision(1, Reason::Priority);
     let consign = &g.state.rules.stack[0];
     assert_eq!(consign.total_cost, locked);
     assert_eq!(consign.paid, Some(locked.clone()));
     g.settle_and_recover();
-    assert_eq!(g.card_zone(7), Some(Zone::Graveyard { owner: PlayerId(1) }));
-    assert_eq!(g.card_zone(8), Some(Zone::Graveyard { owner: PlayerId(2) }));
-    assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+    check(&g, "zone 7=G1; zone 8=G2; zone 0=G0");
 }
 
 /// Hinata, Dawn-Crowned (P0): "Spells you cast cost {1} less to cast for
@@ -216,43 +209,32 @@ fn hinata_changes_each_spells_cost_by_its_target_count() {
         (1, "Shatter", &[&[4]], mana(2, &[R])),
         (1, "Agony Warp", &[&[3], &[3]], mana(2, &[U, B])),
     ];
-    let hinata = lowered(HINATA_DAWN_CROWNED);
     for (caster, spell, chosen, total) in rows {
-        let mut g = board_of(vec![
-            hinata.clone(),
-            lowered(CONSIGN_TO_DUST),
-            lowered(KIORAS_DISMISSAL),
-            lowered(AGONY_WARP),
-        ])
-        .hand(caster, spell)
-        .battlefield(0, "Hinata, Dawn-Crowned")
-        .battlefield(0, "Island")
-        .battlefield(2, "Grizzly Bears")
-        .battlefield(2, "Sol Ring")
-        .battlefield(2, "Glorious Anthem")
-        .battlefield(3, "Dega Sanctuary")
-        .libraries("Island", 2)
-        .game(TraceMode::Detailed);
+        let mut g = setup(
+            &[
+                HINATA_DAWN_CROWNED,
+                CONSIGN_TO_DUST,
+                KIORAS_DISMISSAL,
+                AGONY_WARP,
+            ],
+            &format!(
+                "any; {caster}H {spell}; 0B Hinata, Dawn-Crowned; 0B Island; 2B Grizzly Bears; \
+                 2B Sol Ring; 2B Glorious Anthem; 3B Dega Sanctuary; libs Island*2"
+            ),
+        );
         g.expect_decision(0, Reason::Priority);
         if caster == 1 {
             Driver::pass(&mut g);
             g.expect_decision(1, Reason::Priority);
         }
-        let handle = g
-            .observe_seat(caster)
-            .view
-            .objects
-            .into_iter()
-            .find(|o| o.zone == (Zone::Hand { owner: p(caster) }))
-            .unwrap()
-            .handle;
+        let handle = hand_handle(&g, caster);
         assert_eq!(
             g.cast_cost_reduced_by_targets(p(caster), &handle, CardFace::Front)
                 .unwrap(),
             caster == 0,
             "{spell}"
         );
-        Driver::cast(&mut g, CardId(0));
+        exec(&mut g, "cast 0");
         if !chosen.is_empty() {
             targets(&mut g, chosen);
         }
@@ -268,6 +250,25 @@ fn hinata_changes_each_spells_cost_by_its_target_count() {
     }
 }
 
+fn simulate_payment(g: &mut Game, total: ManaCost) {
+    use mtg_sim::policy::{Policy, Strategy};
+    let prepared = g.prepared.clone();
+    let mut strategy = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
+    for _ in 0..24 {
+        let d = g.req();
+        if d.reason == Reason::Priority && !g.state.rules.stack.is_empty() {
+            break;
+        }
+        let answer = strategy.choose_with_game(&g.observe_seat(0), g).unwrap();
+        g.reply(&d, answer);
+        assert_restorable(g);
+    }
+    let entry = g.state.rules.stack.last().expect("the spell was cast");
+    assert_eq!(entry.total_cost, total);
+    assert_eq!(entry.paid, Some(total));
+    g.settle_and_recover();
+}
+
 /// A spell whose own reduction counts its targets ({3}{U}, {1} less for each
 /// target): its in-hand quote ({3}{U}) is only the highest total, so the
 /// simulator offers it with two Islands anyway. At target choice it prices
@@ -276,7 +277,6 @@ fn hinata_changes_each_spells_cost_by_its_target_count() {
 #[test]
 fn simulator_chooses_a_target_count_the_locked_total_can_fund() {
     use Color::U;
-    use mtg_sim::policy::{Policy, Strategy};
     let mut definition = lowered(KIORAS_DISMISSAL);
     definition.characteristics.mana_cost = mana(3, &[U]);
     let (change, multiplier) = spell_cost(&mut definition);
@@ -286,7 +286,7 @@ fn simulator_chooses_a_target_count_the_locked_total_can_fund() {
     };
     *multiplier = Some(Amount::SpellTargets { beyond: 0 });
     assert!(definition_tiers(&definition).is_ok());
-    let mut g = board_of(vec![definition])
+    let mut g = mtg_witness::board_defs([definition])
         .hand(0, "Kiora's Dismissal")
         .battlefield_n(0, "Island", 2)
         .battlefield(1, "Glorious Anthem")
@@ -294,7 +294,7 @@ fn simulator_chooses_a_target_count_the_locked_total_can_fund() {
         .libraries("Island", 2)
         .game(TraceMode::Detailed);
     g.expect_decision(0, Reason::Priority);
-    let handle = hand_handle(&g);
+    let handle = hand_handle(&g, 0);
     assert_eq!(
         g.quote_cast_cost(PlayerId(0), &handle, None).unwrap(),
         mana(3, &[U])
@@ -303,23 +303,8 @@ fn simulator_chooses_a_target_count_the_locked_total_can_fund() {
         g.cast_cost_reduced_by_targets(PlayerId(0), &handle, CardFace::Front)
             .unwrap()
     );
-    let prepared = g.prepared.clone();
-    let mut strategy = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
-    for _ in 0..24 {
-        let d = g.req();
-        if d.reason == Reason::Priority && !g.state.rules.stack.is_empty() {
-            break;
-        }
-        let answer = strategy.choose_with_game(&g.observe_seat(0), &g).unwrap();
-        g.reply(&d, answer);
-        assert_restorable(&g);
-    }
-    let entry = g.state.rules.stack.last().expect("the spell was cast");
-    assert_eq!(entry.total_cost, mana(1, &[U]));
-    assert_eq!(entry.paid, Some(mana(1, &[U])));
-    g.settle_and_recover();
-    assert_eq!(g.card_zone(3), Some(Zone::Hand { owner: PlayerId(1) }));
-    assert_eq!(g.card_zone(4), Some(Zone::Hand { owner: PlayerId(2) }));
+    simulate_payment(&mut g, mana(1, &[U]));
+    check(&g, "zone 3=H1; zone 4=H2");
 }
 
 /// Under Hinata, the in-hand quote of hybrid Shattering Blow ({1}{R/W},
@@ -328,36 +313,18 @@ fn simulator_chooses_a_target_count_the_locked_total_can_fund() {
 /// targets Sol Ring, and pays the locked {R} with the Mountain.
 #[test]
 fn simulator_casts_a_hybrid_spell_whose_bound_it_cannot_pay() {
-    use mtg_sim::policy::{Policy, Strategy};
-    let mut g = board_of(vec![lowered(HINATA_DAWN_CROWNED), lowered(SHATTERING_BLOW)])
-        .hand(0, "Shattering Blow")
-        .battlefield(0, "Hinata, Dawn-Crowned")
-        .battlefield(0, "Mountain")
-        .battlefield(1, "Sol Ring")
-        .libraries("Island", 2)
-        .game(TraceMode::Detailed);
+    let mut g = setup(
+        &[HINATA_DAWN_CROWNED, SHATTERING_BLOW],
+        "any; 0H Shattering Blow; 0B Hinata, Dawn-Crowned; 0B Mountain; 1B Sol Ring; libs Island*2",
+    );
     g.expect_decision(0, Reason::Priority);
-    let handle = hand_handle(&g);
+    let handle = hand_handle(&g, 0);
     assert!(
         g.cast_cost_reduced_by_targets(PlayerId(0), &handle, CardFace::Front)
             .unwrap()
     );
-    let prepared = g.prepared.clone();
-    let mut strategy = Strategy::new(&prepared.catalog, Policy::Develop, [0; 4]);
-    for _ in 0..24 {
-        let d = g.req();
-        if d.reason == Reason::Priority && !g.state.rules.stack.is_empty() {
-            break;
-        }
-        let answer = strategy.choose_with_game(&g.observe_seat(0), &g).unwrap();
-        g.reply(&d, answer);
-        assert_restorable(&g);
-    }
-    let entry = g.state.rules.stack.last().expect("the spell was cast");
-    assert_eq!(entry.total_cost, mana(0, &[Color::R]));
-    assert_eq!(entry.paid, Some(mana(0, &[Color::R])));
-    g.settle_and_recover();
-    assert_eq!(g.card_zone(3), Some(Zone::Exile));
+    simulate_payment(&mut g, mana(0, &[Color::R]));
+    check(&g, "zone 3=E");
 }
 
 /// One lasting change over a variable target set (CR 608.2b, 611.2c): Sway
@@ -390,22 +357,15 @@ fn a_variable_target_set_changes_every_legal_member() {
         ("Phalanx Formation", "Plains", &[6, 8], None, &[6, 8], false),
     ];
     for (spell, land, chosen, unsummoned, changed, drew) in rows {
-        let mut b =
-            board_of(vec![lowered(SWAY_OF_ILLUSION), lowered(PHALANX_FORMATION)]).hand(0, spell);
-        for _ in 1..=5 {
-            b = b.battlefield(0, land);
-        }
-        let mut g = b
-            .battlefield(0, "Grizzly Bears")
-            .battlefield(1, "Llanowar Elves")
-            .battlefield(2, "Storm Crow")
-            .battlefield(3, "Grizzly Bears")
-            .hand(1, "Unsummon")
-            .battlefield(1, "Island")
-            .libraries("Island", 2)
-            .game(TraceMode::Detailed);
+        let mut g = setup(
+            &[SWAY_OF_ILLUSION, PHALANX_FORMATION],
+            &format!(
+                "any; 0H {spell}; 0B {land}*5; 0B Grizzly Bears; 1B Llanowar Elves; \
+                 2B Storm Crow; 3B Grizzly Bears; 1H Unsummon; 1B Island; libs Island*2"
+            ),
+        );
         g.expect_decision(0, Reason::Priority);
-        Driver::cast(&mut g, CardId(0));
+        exec(&mut g, "cast 0");
         targets(&mut g, &[chosen]);
         g.req();
         let cost = g.state.rules.stack.last().unwrap().total_cost.clone();
@@ -413,12 +373,9 @@ fn a_variable_target_set_changes_every_legal_member() {
         Driver::pay(&mut g, &(1..=lands).collect::<Vec<_>>());
         if let Some(id) = unsummoned {
             g.expect_decision(0, Reason::Priority);
-            Driver::pass(&mut g);
+            exec(&mut g, "pass");
             g.expect_decision(1, Reason::Priority);
-            Driver::cast(&mut g, CardId(10));
-            let object = g.obj(id);
-            Driver::pick_object(&mut g, object);
-            Driver::pay(&mut g, &[11]);
+            exec(&mut g, &format!("cast 10; t {id}; pay 11"));
         }
         let named = Color::W;
         for _ in 0..24 {
@@ -483,26 +440,27 @@ fn a_target_minimum_bounds_the_announcement() {
         ("Hearts on Fire", true, &[&[], &[3, 4, 5]], &[3], (1, 2)),
     ];
     for (spell, creatures, refused, accepted, bounds) in rows {
-        let mut b = board_of(vec![lowered(DWARVEN_SONG), lowered(HEARTS_ON_FIRE)])
-            .hand(0, spell)
-            .battlefield_n(0, "Mountain", 2);
-        if creatures {
-            b = b
-                .battlefield(0, "Grizzly Bears")
-                .battlefield(1, "Llanowar Elves")
-                .battlefield(2, "Storm Crow");
-        }
-        let mut g = b.libraries("Island", 2).game(TraceMode::Detailed);
-        g.expect_decision(0, Reason::Priority);
-        let cast = Candidate::Action {
-            action: Action::Cast { card: g.obj(0) },
+        let targets = if creatures {
+            "; 0B Grizzly Bears; 1B Llanowar Elves; 2B Storm Crow"
+        } else {
+            ""
         };
-        let offered = g.req().candidates.contains(&cast);
-        assert_eq!(offered, creatures, "{spell}");
+        let mut g = setup(
+            &[DWARVEN_SONG, HEARTS_ON_FIRE],
+            &format!("any; 0H {spell}; 0B Mountain*2{targets}; libs Island*2"),
+        );
+        check(
+            &g,
+            if creatures {
+                "can_cast 0=y"
+            } else {
+                "can_cast 0=n"
+            },
+        );
         if !creatures {
             continue;
         }
-        Driver::cast(&mut g, CardId(0));
+        exec(&mut g, "cast 0");
         let d = g.req();
         let Shape::Pick { slots, .. } = &d.shape else {
             panic!("{d:?}");
@@ -553,68 +511,35 @@ fn a_combat_restriction_restricts_each_member_of_a_variable_set() {
     // Source, X, targets, then seat 1's offered blocks by blocker. Board:
     // source 0, Mountains 1-4, seat 0's Bears 5 and Elves 6, seat 1's
     // Bears 7 and Crow 8.
-    type Row<'a> = (&'a str, Option<i64>, &'a [u32], &'a [(u32, &'a [u32])]);
-    let rows: [Row; 4] = [
-        ("Wave of Indifference", Some(2), &[7, 8], &[]),
+    type Blocks<'a> = &'a [(u32, &'a [u32])];
+    let rows: [(&str, &str, Blocks<'_>); 4] = [
         (
-            "Wave of Indifference",
-            Some(0),
+            "0H Wave of Indifference",
+            "cast 0; x 2; t 7,8; pay 1,2,3",
             &[],
+        ),
+        (
+            "0H Wave of Indifference",
+            "cast 0; x 0; t -; pay 1",
             &[(7, &[5, 6]), (8, &[5, 6])],
         ),
-        ("Blinding Flare", None, &[7], &[(8, &[5, 6])]),
-        ("Runed Arch", Some(1), &[5], &[(7, &[6]), (8, &[6])]),
+        ("0H Blinding Flare", "cast 0; t 7; pay 1", &[(8, &[5, 6])]),
+        (
+            "0B Runed Arch",
+            "act 0; x 1; t 5; pay 1",
+            &[(7, &[6]), (8, &[6])],
+        ),
     ];
-    for (source, x, chosen, blocks) in rows {
-        let definitions = [WAVE_OF_INDIFFERENCE, BLINDING_FLARE, RUNED_ARCH].map(lowered);
-        let mut b =
-            board_of(definitions.to_vec()).permanent_or_hand(source, 0, 0, source != "Runed Arch");
-        for _ in 1..=4 {
-            b = b.battlefield(0, "Mountain");
-        }
-        let mut g = b
-            .battlefield(0, "Grizzly Bears")
-            .battlefield(0, "Llanowar Elves")
-            .battlefield(1, "Grizzly Bears")
-            .battlefield(1, "Storm Crow")
-            .libraries("Island", 2)
-            .game(TraceMode::Detailed);
-        g.expect_decision(0, Reason::Priority);
-        let object = g.obj(0);
-        Driver::action(
-            &mut g,
-            match source {
-                "Runed Arch" => Action::ActivateAbility {
-                    object,
-                    ability: ActivatedAbilityIdentity::Printed { index: 0 },
-                },
-                _ => Action::Cast { card: object },
-            },
+    for (source, script, blocks) in rows {
+        let mut g = setup(
+            &[WAVE_OF_INDIFFERENCE, BLINDING_FLARE, RUNED_ARCH],
+            &format!(
+                "any; {source}; 0B Mountain*4; 0B Grizzly Bears; 0B Llanowar Elves; \
+                 1B Grizzly Bears; 1B Storm Crow; libs Island*2"
+            ),
         );
-        loop {
-            let d = g.req();
-            let answer = match d.reason {
-                Reason::AnnounceX => Answer::Number {
-                    value: x.unwrap().into(),
-                },
-                Reason::Targets { .. } => Answer::Pick {
-                    picks: vec![
-                        chosen
-                            .iter()
-                            .map(|id| d.index(&Candidate::Object { object: g.obj(*id) }).unwrap())
-                            .collect(),
-                    ],
-                },
-                _ => break,
-            };
-            g.reply(&d, answer);
-        }
-        let cost = g.state.rules.stack.last().unwrap().total_cost.clone();
-        let lands = cost.generic.to_u32().unwrap() + cost.colored.len() as u32;
-        Driver::pay(&mut g, &(1..=lands).collect::<Vec<_>>());
-        while !g.state.rules.stack.is_empty() {
-            Driver::pass(&mut g);
-        }
+        exec(&mut g, script);
+        exec(&mut g, "settle_stack");
         assert_restorable(&g);
         let d = crate::evasion::attack(&mut g, &[5, 6]);
         let offered: Vec<_> = crate::evasion::offered(&g, &d)
@@ -622,7 +547,7 @@ fn a_combat_restriction_restricts_each_member_of_a_variable_set() {
             .filter(|(_, attackers)| !attackers.is_empty())
             .collect();
         let expected: Vec<_> = blocks.iter().map(|(b, a)| (*b, a.to_vec())).collect();
-        assert_eq!(offered, expected, "{source} {chosen:?}");
+        assert_eq!(offered, expected, "{source}: {script}");
     }
 }
 

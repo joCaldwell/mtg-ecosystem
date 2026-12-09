@@ -7,6 +7,7 @@
 use super::*;
 use mtg_core::HistoryFact;
 use mtg_core::ManaAbilityIdentity;
+use mtg_witness::{check, exec, setup};
 
 const IDOL: &str = record!("c232d974-9c65-4bce-b045-e5a7cc0c62e0");
 const ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
@@ -65,38 +66,22 @@ fn may(g: &Game, seat: u8, object: ObjectId, ability: u32) -> bool {
     .is_ok()
 }
 
-/// Cast the hand card at board index `card` targeting `target` (if any),
-/// paying with the board indices `pay`, then resolve it.
-fn cast_and_resolve(g: &mut Game, card: u32, target: Option<ObjectId>, pay: &[u32]) {
-    let spell = g.obj(card);
-    Driver::cast(g, spell.card);
-    if let Some(object) = target {
-        let d = g.req();
-        g.reply(&d, d.pick_one(&Candidate::Object { object }).unwrap());
-    }
-    Driver::pay(g, pay);
-    g.settle_and_recover();
-}
-
 /// Idol of Oblivion: "{T}: Draw a card. Activate only if you created a token
 /// this turn." Raise the Alarm creates two tokens; the draw then reads both
 /// (CR 111.2) and keeps that count. Counts the turn never reached, or that
 /// fail the condition, are rejected.
 #[test]
 fn idol_of_oblivion_draws_after_its_controller_creates_a_token() {
-    let prepared = board(&[(IDOL, Some(Tiers::EXECUTES)), (ALARM, None)])
-        .battlefield(0, "Idol of Oblivion")
-        .hand(0, "Raise the Alarm")
-        .battlefield(0, "Plains")
-        .battlefield(0, "Sol Ring")
-        .hand(1, "Raise the Alarm")
-        .libraries("Forest", 3)
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    mtg_witness::lower_tiers(IDOL, Tiers::EXECUTES);
+    let mut g = setup(
+        &[IDOL, ALARM],
+        "any; profile=r4-cost-witness; 0B Idol of Oblivion; 0H Raise the Alarm; 0B Plains; \
+         0B Sol Ring; 1H Raise the Alarm; libs Forest*3",
+    );
     let idol = g.obj(0);
     assert!(!g.priority_actions().contains(&activate(idol, 0)));
     assert!(!may(&g, 0, idol, 0));
-    cast_and_resolve(&mut g, 1, None, &[2, 3]);
+    exec(&mut g, "play 1 pay=2,3 check");
     assert_eq!(
         u32::try_from(
             turn_history(&g, 0)
@@ -138,19 +123,14 @@ fn idol_of_oblivion_draws_after_its_controller_creates_a_token() {
 /// only if a creature died this turn." An opponent's creature dying counts.
 #[test]
 fn skirsdag_high_priest_reads_any_creature_dying() {
-    let prepared = board(&[(PRIEST, Some(Tiers::EXECUTES))])
-        .battlefield(0, "Skirsdag High Priest")
-        .battlefield_n(0, "Grizzly Bears", 2)
-        .battlefield(1, "Grizzly Bears")
-        .hand(0, "Lightning Bolt")
-        .battlefield(0, "Mountain")
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    let mut g = setup(
+        &[PRIEST],
+        "profile=r4-cost-witness; unstarted; 0B Skirsdag High Priest; 0B Grizzly Bears*2; \
+     1B Grizzly Bears; 0H Lightning Bolt; 0B Mountain; empty",
+    );
     let priest = g.obj(0);
-    let theirs = g.obj(3);
     assert!(!may(&g, 0, priest, 0));
-    cast_and_resolve(&mut g, 4, Some(theirs), &[5]);
+    exec(&mut g, "play 4 t=3 pay=5 check");
     assert!(may(&g, 0, priest, 0));
     assert!(g.priority_actions().contains(&activate(priest, 0)));
     assert_restorable(&g);
@@ -167,18 +147,12 @@ fn shared_name_conditions_count_one_name() {
         ability: ManaAbilityIdentity::Printed { index },
     };
     for (third, holds) in [("Island", false), ("Forest", true)] {
-        let prepared = board(&[
-            (ATLAS, Some(Tiers::EXECUTES)),
-            (SCEPTRE, Some(Tiers::EXECUTES)),
-        ])
-        .battlefield(0, "Endless Atlas")
-        .battlefield(0, "Sceptre of Eternal Glory")
-        .battlefield_n(0, "Forest", 2)
-        .battlefield(0, third)
-        .battlefield(0, "Sol Ring")
-        .libraries("Forest", 3)
-        .prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+        let mut g = setup(
+            &[ATLAS, SCEPTRE],
+            &format!(
+                "0B Endless Atlas; 0B Sceptre of Eternal Glory; 0B Forest*2; 0B {third}; 0B Sol Ring; libs Forest*3"
+            ),
+        );
         let [atlas, sceptre] = [0, 1].map(|i| g.obj(i));
         assert_eq!(g.priority_actions().contains(&activate(atlas, 0)), holds);
         let mut f = g.fork();
@@ -193,11 +167,10 @@ fn shared_name_conditions_count_one_name() {
         assert_eq!(d.candidates, expected, "{d:?}");
         if holds {
             Driver::action(&mut g, activate(atlas, 0));
-            Driver::pay(&mut g, &[5]);
+            exec(&mut g, "pay 5");
             assert_eq!(evidence(&g), Some(vec![3]));
             assert!(forge(&g, vec![2]).validate_state().is_err());
-            assert_restorable(&g);
-            g.settle_and_recover();
+            exec(&mut g, "restore; settle");
         }
     }
 }
@@ -207,34 +180,29 @@ fn shared_name_conditions_count_one_name() {
 #[test]
 fn stallion_of_ashmouth_counts_card_types_in_its_graveyard() {
     for artifact in [false, true] {
-        let grave = Zone::Graveyard { owner: PlayerId(0) };
-        let mut b = board(&[(STALLION, Some(Tiers::EXECUTES))])
-            .battlefield(0, "Stallion of Ashmouth")
-            .battlefield(0, "Swamp")
-            .battlefield(0, "Forest")
-            .card("Forest", 0, 0, grave)
-            .card("Lightning Bolt", 0, 0, grave)
-            .card("Grizzly Bears", 0, 0, grave)
-            // Another player's artifact is not in your graveyard.
-            .graveyard(1, "Sol Ring");
-        if artifact {
-            b = b.card("Sol Ring", 0, 0, grave);
-        }
-        let mut g = b.empty_libraries().game(TraceMode::Detailed);
-        let stallion = g.obj(0);
-        assert_eq!(
-            g.priority_actions().contains(&activate(stallion, 0)),
-            artifact
+        let own_artifact = if artifact { "; 0G Sol Ring" } else { "" };
+        let mut g = setup(
+            &[STALLION],
+            &format!(
+                "0B Stallion of Ashmouth; 0B Swamp; 0B Forest; 0G Forest; \
+                 0G Lightning Bolt; 0G Grizzly Bears; 1G Sol Ring{own_artifact}; empty"
+            ),
+        );
+        check(
+            &g,
+            if artifact {
+                "can_act 0=y"
+            } else {
+                "can_act 0=n"
+            },
         );
         if artifact {
-            Driver::action(&mut g, activate(stallion, 0));
-            Driver::pay(&mut g, &[1, 2]);
+            exec(&mut g, "act 0; pay 1,2");
             assert_eq!(evidence(&g), Some(vec![4]));
             for counts in [vec![3], vec![10]] {
                 assert!(forge(&g, counts).validate_state().is_err());
             }
-            assert_restorable(&g);
-            g.settle_and_recover();
+            exec(&mut g, "restore; settle");
         }
     }
 }
@@ -248,20 +216,14 @@ const PIT_IMP: &str = record!("3decbc45-3e79-455f-9d62-878ee31b458d");
 /// a fresh limit (CR 400.7).
 #[test]
 fn pit_imp_activates_at_most_twice_per_object_each_turn() {
-    let prepared = board(&[(PIT_IMP, Some(Tiers::EXECUTES))])
-        .battlefield(0, "Pit Imp")
-        .battlefield_n(0, "Swamp", 4)
-        .hand(0, "Unsummon")
-        .battlefield(0, "Island")
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
+    let mut g = setup(
+        &[PIT_IMP],
+        "profile=r4-cost-witness; unstarted; 0B Pit Imp; 0B Swamp*4; 0H Unsummon; 0B Island; empty",
+    );
     let imp = g.obj(0);
-    for swamp in [1, 2] {
-        assert!(g.priority_actions().contains(&activate(imp, 0)));
-        Driver::action(&mut g, activate(imp, 0));
-        Driver::pay(&mut g, &[swamp]);
-        g.settle_and_recover();
+    for script in ["use 0 pay=1 check", "use 0 pay=2 check"] {
+        check(&g, "can_act 0=y");
+        exec(&mut g, script);
     }
     assert_eq!(g.state.rules.activation_uses.len(), 2);
     assert!(!g.priority_actions().contains(&activate(imp, 0)));
@@ -280,12 +242,11 @@ fn pit_imp_activates_at_most_twice_per_object_each_turn() {
     f.state.rules.activation_uses.retain(|k| k.nth != 0);
     assert!(f.validate_state().is_err());
     // CR 400.7: bounced and recast, the Imp is a new object.
-    cast_and_resolve(&mut g, 5, Some(imp), &[6]);
+    exec(&mut g, "play 5 t=0 pay=6 check");
     assert!(g.state.rules.activation_uses.is_empty());
     let card = imp.card;
     Driver::cast(&mut g, card);
-    Driver::pay(&mut g, &[3]);
-    g.settle_and_recover();
+    exec(&mut g, "pay 3; settle");
     let again = g.object_id(card).unwrap();
     assert_ne!(again, imp);
     assert!(g.priority_actions().contains(&activate(again, 0)));
@@ -300,24 +261,30 @@ const BEAR: &str = record!("2f6f49a4-f2ea-4147-a6d3-69cf875c302e");
 #[test]
 fn formidable_reads_the_total_power_you_control() {
     for dreadmaw in [false, true] {
-        let mut b = board(&[(BEAR, Some(Tiers::EXECUTES))])
-            .battlefield(0, "Dragon-Scarred Bear")
-            .battlefield_n(0, "Forest", 2)
-            .battlefield_n(0, "Grizzly Bears", 2)
-            .battlefield(1, "Colossal Dreadmaw");
+        let ally = if dreadmaw {
+            "; 0B Colossal Dreadmaw"
+        } else {
+            ""
+        };
+        let mut g = setup(
+            &[BEAR],
+            &format!(
+                "0B Dragon-Scarred Bear; 0B Forest*2; 0B Grizzly Bears*2; 1B Colossal Dreadmaw{ally}; empty"
+            ),
+        );
+        check(
+            &g,
+            if dreadmaw {
+                "can_act 0=y"
+            } else {
+                "can_act 0=n"
+            },
+        );
         if dreadmaw {
-            b = b.battlefield(0, "Colossal Dreadmaw");
-        }
-        let mut g = b.empty_libraries().game(TraceMode::Detailed);
-        let bear = g.obj(0);
-        assert_eq!(g.priority_actions().contains(&activate(bear, 0)), dreadmaw);
-        if dreadmaw {
-            Driver::action(&mut g, activate(bear, 0));
-            Driver::pay(&mut g, &[1, 2]);
+            exec(&mut g, "act 0; pay 1,2");
             assert_eq!(evidence(&g), Some(vec![13]));
             assert!(forge(&g, vec![7]).validate_state().is_err());
-            assert_restorable(&g);
-            g.settle_and_recover();
+            exec(&mut g, "restore; settle");
         }
     }
 }
@@ -366,7 +333,7 @@ fn failed_murder(
         },
     );
     assert_eq!(g.req().reason, Reason::Priority);
-    assert_eq!(g.state.rules.stack.len(), 0);
+    check(g, "stack=0");
 }
 
 /// The ledger rows the held mana receipts of the current payment frame
@@ -390,27 +357,14 @@ const WILD_CANTOR: &str = record!("24472823-d33c-4d96-add1-233116f6f4f7");
 fn wild_cantor_death_survives_only_a_completed_payment() {
     const OVERSEER: &str = record!("c1f085ce-5b52-45b3-aef0-f77f36b3da36");
     for complete in [false, true] {
-        let mut g = board(&[(WILD_CANTOR, None), (OVERSEER, None)])
-            .hand(0, "Wild Cantor")
-            .battlefield(0, "Forest")
-            .hand(0, "Murder")
-            .battlefield(1, "Grizzly Bears")
-            .battlefield(1, "Overseer of the Damned")
-            .battlefield(0, "Swamp")
-            .battlefield(0, "Island")
-            .libraries("Island", 4)
-            .game(TraceMode::Detailed);
-        Driver::cast(&mut g, CardId(0));
-        pick(
-            &mut g,
-            0,
-            Reason::ManaCostChoices,
-            &[Candidate::HybridPayment {
-                payment: HybridPayment::Mana(Color::G),
-            }],
+        let mut g = setup(
+            &[WILD_CANTOR, OVERSEER],
+            "any; profile=r4-cost-witness; unstarted; 0H Wild Cantor; 0B Forest; 0H Murder; 1B Grizzly Bears; \
+     1B Overseer of the Damned; 0B Swamp; 0B Island; libs Island*4",
         );
-        Driver::pay(&mut g, &[1]);
-        g.settle_and_recover();
+        exec(&mut g, "cast 0");
+        g.expect_decision(0, Reason::ManaCostChoices);
+        exec(&mut g, "hyb G; pay 1; settle");
 
         let cantor = g.obj(0);
         let observer = g.obj(4);
@@ -418,13 +372,13 @@ fn wild_cantor_death_survives_only_a_completed_payment() {
         let before = g.current(cantor).unwrap().clone();
         let mana = g.state.rules.players[0].mana.clone();
         let target = g.obj(3);
-        Driver::cast(&mut g, CardId(2));
+        exec(&mut g, "cast 2");
         Driver::pick_object(&mut g, target);
         let d = g.req();
         g.reply(&d, d.activate_mana(cantor));
         let d = g.req();
         assert!(matches!(d.reason, Reason::ManaColor { .. }));
-        assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+        check(&g, "zone 0=G0");
         // CR 113.7a, 608.2h: the color choice names the sacrificed Cantor's
         // ability, read from the facts its paid receipt kept.
         let QueryResult::Complete(QueryValue::Observation(seen)) =
@@ -466,7 +420,7 @@ fn wild_cantor_death_survives_only_a_completed_payment() {
         Driver::pay(&mut g, if complete { &[5, 6] } else { &[] });
         g.settle_and_recover();
         if complete {
-            assert_eq!(g.card_zone(0), Some(Zone::Graveyard { owner: PlayerId(0) }));
+            check(&g, "zone 0=G0");
             assert_eq!(g.state.rules.tokens.len(), 1);
         } else {
             assert_eq!(g.current(cantor).unwrap(), &before);
@@ -488,21 +442,16 @@ fn wild_cantor_death_survives_only_a_completed_payment() {
 #[test]
 fn reversed_mana_sacrifice_does_not_enable_morbid() {
     for earlier in [false, true] {
-        let b = board(&[(RAPACIOUS_DRAGON, None), (PRIEST, Some(Tiers::EXECUTES))])
-            .hand(0, "Rapacious Dragon")
-            .battlefield(0, "Skirsdag High Priest")
-            .hand(0, "Murder")
-            .battlefield(1, "Grizzly Bears")
-            .hand(0, "Lightning Bolt")
-            .battlefield(1, "Grizzly Bears")
-            .battlefield_n(0, "Mountain", 6);
-        let mut g = b.empty_libraries().game(TraceMode::Detailed);
+        mtg_witness::lower_tiers(PRIEST, Tiers::EXECUTES);
+        let mut g = setup(
+            &[RAPACIOUS_DRAGON, PRIEST],
+            "any; profile=r4-cost-witness; 0H Rapacious Dragon; 0B Skirsdag High Priest; 0H Murder; \
+             1B Grizzly Bears; 0H Lightning Bolt; 1B Grizzly Bears; 0B Mountain*6; empty",
+        );
         let [priest, murder, theirs] = [1, 2, 3].map(|i| g.obj(i));
-        g.play_spell(0).pay(&[6, 7, 8, 9, 10]).to_priority();
-        g.settle_and_recover();
+        exec(&mut g, "play 0 pay=6,7,8,9,10 prio; settle");
         if earlier {
-            let target = g.obj(5);
-            cast_and_resolve(&mut g, 4, Some(target), &[11]);
+            exec(&mut g, "play 4 t=5 pay=11 check");
         }
         let treasure = g
             .state

@@ -6,6 +6,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{Amount, Change, Context, Node, PlayerExpr, SetExpr, Until, Verb};
+use mtg_witness::{exec, setup};
 
 use mtg_witness::record as fixture;
 
@@ -40,8 +41,7 @@ fn as_long_as(g: &Game) -> Vec<&ResolvedEffect> {
 fn to_next_main(g: &mut Game) {
     g.next_turn();
     while g.state.rules.turn.step != TurnStep::PrecombatMain {
-        Driver::pass(g);
-        g.req();
+        exec(g, "pass; req");
     }
 }
 
@@ -62,7 +62,7 @@ fn lose_then_regain(raw: &str, stealer: &str, stolen: &str, lands: &[&str]) {
     cards.extend(lands.iter().map(|&land| (land, 0, false)));
     let mut g = with(mtg_witness::board_executes(&[raw, ACT_OF_TREASON]), &cards);
     let paid: Vec<u32> = (6..6 + lands.len() as u32).collect();
-    Driver::cast(&mut g, CardId(0));
+    exec(&mut g, "cast 0");
     Driver::pay(&mut g, &paid);
     let target_object = g.obj(1);
     settle(&mut g, &[target(target_object)]);
@@ -146,19 +146,11 @@ fn master_thief_returns_the_artifact_when_its_controller_loses_it() {
 // doesn't exist, so the duration ends; phasing in does not restart it.
 #[test]
 fn master_thief_phasing_out_ends_the_duration() {
-    let mut g = with(
-        mtg_witness::board_executes(&[MASTER_THIEF]),
-        &[
-            ("Master Thief", 0, true),
-            ("Sol Ring", 2, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-            ("Island", 0, false),
-        ],
+    let mut g = setup(
+        &[MASTER_THIEF],
+        "0H Master Thief; 2B Sol Ring; 0B Island*4; libs Forest*6",
     );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[2, 3, 4, 5]);
+    exec(&mut g, "cast 0; pay 2,3,4,5");
     let ring = g.obj(1);
     settle(&mut g, &[target(ring)]);
     assert_eq!(controller(&g, ring), PlayerId(0));
@@ -372,27 +364,10 @@ fn activate(g: &mut Game, source: ObjectId, host: ObjectId) {
 // restart it.
 #[test]
 fn rootwater_keeps_control_while_any_aura_remains() {
-    let mut g = with(
-        mtg_witness::board_executes(&[ROOTWATER_MATRIARCH, PACIFISM, DISENCHANT]),
-        &[
-            ("Rootwater Matriarch", 0, false),
-            ("Grizzly Bears", 1, false),
-            ("Pacifism", 0, true),
-            ("Pacifism", 0, true),
-            ("Disenchant", 0, true),
-            ("Disenchant", 0, true),
-            ("Pacifism", 0, true),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-        ],
+    let mut g = setup(
+        &[ROOTWATER_MATRIARCH, PACIFISM, DISENCHANT],
+        "0B Rootwater Matriarch; 1B Grizzly Bears; 0H Pacifism*2; 0H Disenchant*2; 0H Pacifism; \
+     0B Plains*10; libs Forest*6",
     );
     let (matriarch, bears) = (g.obj(0), g.obj(1));
     g.play_spell(2)

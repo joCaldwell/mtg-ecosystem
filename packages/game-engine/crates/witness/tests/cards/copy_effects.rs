@@ -8,10 +8,9 @@
 //! (11) and Pegasus Refuge (12). Seat 0 also controls Thespian's Stage
 //! (13) and four Islands (14-17), with Relm's Sketching (18) in hand.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::Definition;
 use mtg_core::testkit::*;
 
-use mtg_witness::record;
+use mtg_witness::{exec, record, setup};
 
 /// "{2}: This artifact becomes a copy of target artifact, creature,
 /// enchantment, or land until end of turn."
@@ -36,44 +35,18 @@ const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 
 fn game() -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [
-        MIRAGE_MIRROR,
-        LEVITATION,
-        PEGASUS_REFUGE,
-        THESPIANS_STAGE,
-        RELMS_SKETCHING,
-    ] {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("copy effect witness card did not lower: {result:?}");
-        };
-        let definition: Definition = *definition;
-        if !catalog
-            .definitions
-            .iter()
-            .any(|d| d.oracle_id == definition.oracle_id)
-        {
-            catalog.definitions.push(definition);
-        }
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    let mut board = Board::from_catalog(catalog, "copy-effects");
-    for name in ["Mirage Mirror", "Mirage Mirror", "Grizzly Bears"] {
-        board = board.battlefield(0, name);
-    }
-    board = board.battlefield_n(0, "Mountain", 7);
-    board = board.hand(0, "Forest");
-    for name in ["Levitation", "Pegasus Refuge"] {
-        board = board.battlefield(1, name);
-    }
-    board = board.battlefield(0, "Thespian's Stage");
-    board = board.battlefield_n(0, "Island", 4);
-    board = board.hand(0, "Relm's Sketching");
-    board.libraries("Forest", 20).game(TraceMode::Detailed)
+    setup(
+        &[
+            MIRAGE_MIRROR,
+            LEVITATION,
+            PEGASUS_REFUGE,
+            THESPIANS_STAGE,
+            RELMS_SKETCHING,
+        ],
+        "any; unstarted; profile=copy-effects; 0B Mirage Mirror*2; 0B Grizzly Bears; 0B Mountain*7; \
+         0H Forest; 1B Levitation; 1B Pegasus Refuge; 0B Thespian's Stage; 0B Island*4; \
+         0H Relm's Sketching; libs Forest*20",
+    )
 }
 
 /// Pass priority, answer targets with `targets` and declare `attackers`
@@ -244,9 +217,9 @@ fn thespians_stage_becomes_a_copy_except_it_has_this_ability() {
     let copy = row(&g, &mirror_oracle, Some(&island_oracle));
     assert_eq!(copy.gained_abilities, gained);
 
-    Driver::cast(&mut g, CardId(18));
+    exec(&mut g, "cast 18");
     Driver::pick_object(&mut g, stage);
-    Driver::pay(&mut g, &[14, 15, 16, 17]);
+    exec(&mut g, "pay 14,15,16,17");
     settled(&mut g, &[], TurnStep::PrecombatMain);
     let QueryResult::Complete(QueryValue::Observation(view)) = g.observe(P0, Budget::unlimited())
     else {

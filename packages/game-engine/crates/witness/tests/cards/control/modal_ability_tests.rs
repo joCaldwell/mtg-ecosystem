@@ -9,7 +9,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{Tiers, definition_tiers};
-use mtg_witness::record;
+use mtg_witness::{check, exec, record};
 
 const TRUFFLESNOUT: &str = record!("8a15841a-dcb6-454a-b865-43a067f42b4e");
 const COLISEUM_BEHEMOTH: &str = record!("076cf4f1-b3d4-4175-b976-938ad851cc0e");
@@ -103,8 +103,7 @@ fn trufflesnout_chooses_its_mode_as_the_trigger_is_placed() {
                 .prepare(),
         );
         let start = g.life(0);
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2, 3]);
+        exec(&mut g, "cast 0; pay 1,2,3");
         let d = until_modes(&mut g, 0);
         assert_eq!(offered(&d), [0b01, 0b10]);
         assert!(matches!(g.state.rules.frame, Frame::TriggerTargets { .. }));
@@ -117,8 +116,7 @@ fn trufflesnout_chooses_its_mode_as_the_trigger_is_placed() {
             assert!(bad.validate_state().is_err(), "mask {forged:#b}");
         }
         choose(&mut g, &d, mask);
-        assert_restorable(&g);
-        g.settle_and_recover();
+        exec(&mut g, "restore; settle");
         let (counter, gained) = if mask == 0b01 { (1, 0) } else { (0, 4) };
         assert_eq!(
             g.counters(g.obj(0), mtg_contracts::kir::CounterKind::PlusOnePlusOne),
@@ -142,8 +140,7 @@ fn coliseum_behemoth_offers_only_modes_with_legal_targets() {
             b = b.battlefield(1, "Sol Ring");
         }
         let mut g = Game::new(b.libraries("Island", 4).prepare());
-        Driver::cast(&mut g, CardId(0));
-        Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6, 7]);
+        exec(&mut g, "cast 0; pay 1,2,3,4,5,6,7");
         g
     };
     let mut g = game(false);
@@ -169,7 +166,7 @@ fn coliseum_behemoth_offers_only_modes_with_legal_targets() {
     assert_eq!(o.view.stack.last().unwrap().mode_mask, Some(0b01));
     Driver::pick_object(&mut g, ring);
     g.settle_and_recover();
-    assert_eq!(g.card_zone(8), Some(Zone::Graveyard { owner: PlayerId(1) }));
+    check(&g, "zone 8=G1");
     play_on(&mut g);
 }
 
@@ -184,10 +181,10 @@ fn ferocification_with_no_choosable_mode_is_removed_from_the_stack() {
         .libraries("Island", 4)
         .game(TraceMode::Detailed);
     play_on(&mut g);
-    assert_eq!(g.state.rules.turn.step, TurnStep::BeginningCombat);
+    check(&g, "step=BeginningCombat");
     let d = g.req();
     assert_eq!(d.reason, Reason::Priority);
-    assert!(g.state.rules.stack.is_empty());
+    check(&g, "stack=0");
     assert!(g.trace().diagnostics().any(|e| matches!(
         e,
         Event::TriggeredAbilityNotPlaced {
@@ -207,7 +204,7 @@ fn ferocification_with_no_choosable_mode_is_removed_from_the_stack() {
     );
     let bears = g.obj(1);
     let d = until_modes(&mut g, 0);
-    assert_eq!(g.state.rules.turn.step, TurnStep::BeginningCombat);
+    check(&g, "step=BeginningCombat");
     assert_eq!(offered(&d), [0b01, 0b10]);
     choose(&mut g, &d, 0b01);
     Driver::pick_object(&mut g, bears);
@@ -308,8 +305,7 @@ fn a_modal_activation_chooses_modes_before_its_target_and_mana() {
     assert_eq!(g.state.rules.stack.last().unwrap().mode_mask, Some(0b01));
     assert_restorable(&g);
     Driver::pick_object(&mut g, bears);
-    Driver::pay(&mut g, &[1]);
-    g.settle_and_recover();
+    exec(&mut g, "pay 1; settle");
     assert!(g.current(bears).unwrap().tapped);
     play_on(&mut g);
 
