@@ -53,7 +53,7 @@ export function useDeckHeaderScroll() {
       }
       heroHeight = hero.offsetHeight;
       height = page.clientHeight;
-      compactHeight = tokenPx("--art-editor-compact-h");
+      compactHeight = tokenPx("--deck-compact-h");
       travel = Math.max(0, heroHeight - compactHeight);
       // Leave the native list offset alone on resize. Rewriting it during
       // a wheel animation can make the browser finish its target in one frame.

@@ -1,75 +1,108 @@
+/* The editor's head (DESIGN.md, Plate): the commander plate at its own
+   size, then the name, the commander, one quiet line of facts and the count
+   box; the deck's actions at the far end. True black, no art behind text. */
 .header {
-  display: flex;
-  flex-direction: column;
-  justify-content: end;
-  min-height: calc(var(--art-editor-h) - 1px);
-  padding: var(--s-7) var(--s-7) var(--art-editor-bottom-inset);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "plate main actions";
+  align-items: start;
+  gap: var(--s-7);
+  padding: var(--s-6) var(--s-7);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
   color: var(--text);
 }
-.top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4) var(--s-7); max-width: var(--art-editor-text-width); }
-.title { min-width: 0; font-size: var(--art-editor-title); line-height: var(--art-editor-leading); font-weight: 650; letter-spacing: var(--art-editor-tracking); overflow-wrap: anywhere; }
-.name { max-width: 100%; border-radius: var(--r-sm); text-align: left; }
-button.name:hover { color: var(--text-soft); text-decoration: underline dotted var(--faint); text-underline-offset: var(--s-2); }
-.rename { width: var(--art-editor-rename-w); max-width: 100%; }
-.sub, .metadata { max-width: var(--art-editor-text-width); color: var(--text-soft); font-size: var(--text-sm); margin-top: var(--s-4); }
-.sub { font-size: var(--text-md); }
-.commander { display: inline-flex; align-items: center; gap: var(--s-4); }
-.identity { display: inline-flex; align-items: center; gap: var(--s-3); padding-left: var(--s-5); border-left: 1px solid var(--line-strong); }
-.identityLabel { color: var(--muted); font-size: var(--text-xs); }
-.link { color: var(--text-soft); border-bottom: 1px dotted var(--faint); }
-.link:hover { border-bottom-color: var(--sel); }
-.powerLink { text-decoration: underline dotted var(--faint); text-underline-offset: var(--s-1); border-radius: 0; color: var(--text-soft); text-align: left; }
-.powerLink:hover { color: var(--text); text-decoration-color: var(--sel); }
-.stats { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); margin-top: var(--s-7); }
-.actions { margin-left: auto; }
-.lifecycle { display: flex; align-items: center; gap: var(--s-3); }
-.archived:not(.compact) { padding-top: var(--s-6); isolation: isolate; }
-.archiveNotice { color: var(--text-soft); font-size: var(--text-sm); margin-bottom: var(--s-4); max-width: 100%; }
-.compact { flex-direction: row; align-items: center; justify-content: start; gap: var(--s-5); min-height: var(--art-editor-compact-h); height: var(--art-editor-compact-h); padding: var(--s-4) var(--s-6); background: var(--bg); border-bottom: 1px solid var(--line); }
-.compact .top { flex-wrap: nowrap; max-width: none; min-width: 0; }
-.compact .title { font-size: var(--text-xl); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.compact .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.compact .sub, .compact .metadata { display: none; }
-.compact .stats { flex: 1; flex-wrap: nowrap; margin: 0; }
-@media (max-width: 1099px) {
-  .header { gap: var(--s-2); min-height: var(--art-editor-tablet-h); padding: var(--s-4) var(--s-6); }
-  .title { font-size: var(--art-editor-title-tablet); }
-  .top, .sub, .metadata { max-width: 100%; }
-  .sub, .metadata, .stats { margin-top: 0; }
-  .actions { flex-wrap: nowrap; }
-  .stats > button, .actions > a, .actions > button, .stats [aria-haspopup="menu"], .lifecycle [aria-haspopup="menu"] { display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap); min-height: var(--tap); }
-  button.name, .powerLink { min-height: var(--tap); }
-}
+.plate { grid-area: plate; width: var(--deck-head-plate-w); }
+.main { grid-area: main; display: grid; justify-items: start; align-content: start; min-width: 0; }
+.actions { grid-area: actions; display: flex; flex-wrap: nowrap; align-items: center; gap: var(--s-2); }
 
-/* Content-sized scrims leave the exposed face and sky untouched. Their
-   fully opaque mask covers every glyph; only the surrounding feather fades. */
-.header:not(.compact) :is(.top, .sub, .metadata, .archiveNotice) {
-  position: relative;
-  isolation: isolate;
-  width: fit-content;
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4) var(--s-6); max-width: 100%; }
+.title {
+  min-width: 0;
+  font-family: var(--font-heading);
+  font-size: var(--text-display);
+  font-weight: var(--weight-heading);
+  letter-spacing: var(--tracking-heading);
+  line-height: var(--leading-display);
+  overflow-wrap: anywhere;
 }
-.header:not(.compact) :is(.top, .sub, .metadata, .archiveNotice)::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: calc(-1 * var(--art-editor-text-feather)) calc(-1 * var(--art-editor-text-fade)) calc(-1 * var(--art-editor-text-feather)) calc(-1 * var(--s-7));
-  background: var(--art-editor-text-scrim);
-  mask-image: var(--art-editor-text-mask);
-  pointer-events: none;
+.name { max-width: 100%; border-radius: var(--r-sm); text-align: left; }
+button.name:hover { text-decoration: underline dotted var(--faint); text-underline-offset: var(--s-2); }
+.rename { width: min(420px, 100%); }
+.lifecycle { display: flex; align-items: center; gap: var(--s-3); }
+
+.sub { margin: var(--s-3) 0 0; color: var(--text-soft); font-size: var(--text-lg); overflow-wrap: anywhere; }
+.link { color: var(--text); }
+.link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); margin: var(--s-3) 0 0; color: var(--text-soft); font-size: var(--text-md); font-variant-numeric: tabular-nums; }
+.powerLink { color: inherit; text-align: left; text-decoration: underline dotted var(--faint); text-underline-offset: var(--s-1); }
+.powerLink:hover { color: var(--text); text-decoration-color: var(--sel); }
+
+/* The count box (the review's apply bar count): two figures, each opening
+   the tab that explains it. One hairline; the figures carry the colour. */
+.count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: var(--s-5);
+  border-radius: var(--r-lg);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  font-variant-numeric: tabular-nums;
 }
-/* All archive scrims paint behind the text, including where the notice's
-   feather meets the title's. A neighbouring scrim must never dim its ink. */
-.header.archived:not(.compact) :is(.top, .sub, .metadata, .archiveNotice) { isolation: auto; }
+.count > button {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-5);
+  border-radius: var(--r-lg);
+  color: var(--text-soft);
+  font-size: var(--text-md);
+  white-space: nowrap;
+}
+.count > button + button { box-shadow: inset 1px 0 0 var(--line); border-radius: 0 var(--r-lg) var(--r-lg) 0; }
+.count > button:hover { color: var(--text); }
+.count b { color: var(--text); font-size: var(--text-xl); font-weight: 600; }
+.count b.warn { color: var(--warn); }
+.count b.error { color: var(--cut); }
+.clear { align-self: center; color: var(--add); }
+
+.archiveNotice { margin-bottom: var(--s-4); color: var(--text-soft); font-size: var(--text-sm); }
+
 /* Underline the glyphs, not the bottom edge of a tall touch control. */
 .commander button {
   border-bottom: 0;
+  color: var(--text);
   text-decoration: underline dotted;
   text-decoration-color: var(--faint);
   text-underline-offset: var(--s-1);
 }
 .commander button:hover { text-decoration-color: var(--sel); }
+
+/* Folded to one line as the list scrolls (useDeckHeaderScroll). */
+.compact {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "main actions";
+  align-items: center;
+  height: var(--deck-compact-h);
+  padding: var(--s-4) var(--s-6);
+}
+.compact .top { flex-wrap: nowrap; min-width: 0; }
+.compact .title { font-family: inherit; font-size: var(--text-xl); font-weight: 600; letter-spacing: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compact .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 @media (max-width: 1099px) {
-  .sub { min-height: var(--tap); }
+  .header {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "plate main" "plate actions";
+    gap: var(--s-4) var(--s-6);
+    padding: var(--s-5);
+  }
+  .plate { width: var(--deck-head-plate-w-tablet); }
+  .title { font-size: var(--text-2xl); }
+  .actions { justify-self: start; }
+  .count { margin-top: var(--s-4); }
+  .actions > :is(a, button), .count > button, .lifecycle [aria-haspopup="menu"], button.name, .powerLink { min-height: var(--tap); }
+  .actions > :is(a, button) { min-width: var(--tap); }
   .sub .commander button {
     --commander-hit-pad: calc((var(--tap) - 1em * var(--leading)) / 2 + var(--s-1) / 2);
     display: inline-block;
@@ -78,14 +111,6 @@ button.name:hover { color: var(--text-soft); text-decoration: underline dotted v
     margin-block: calc(-1 * var(--commander-hit-pad));
     line-height: inherit;
   }
-}
-
-@media (max-width: 1099px) {
-  /* The power hit area extends into empty space beside the commander and
-     between the status chips and actions, rather than adding a blank row. */
-  .metadata { min-height: 0; }
-  .metadata:has(.powerLink:only-child),
-  .header:has(.commander + .commander) .metadata { min-height: var(--tap); }
   .header .powerLink {
     --power-hit-pad: calc((var(--tap) - 1em * var(--leading)) / 2 + var(--s-1) / 2);
     min-height: 0;
@@ -93,10 +118,4 @@ button.name:hover { color: var(--text-soft); text-decoration: underline dotted v
     margin-block: calc(-1 * var(--power-hit-pad));
     line-height: inherit;
   }
-  /* Use the existing hero's space: the notice is one line at tablet width,
-     and the power control's padded hit area already reaches into the gaps. */
-  .header.archived { gap: 0; padding-block: var(--s-2); }
-  .archived .archiveNotice { margin-bottom: 0; }
-  .header.archived .metadata,
-  .header.archived:has(.commander + .commander) .metadata { min-height: 0; }
 }

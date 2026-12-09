@@ -31,8 +31,6 @@ export function ArtExamples() {
       <figure className={styles.plate}><DeckPlate cards={[{ ...AKIRI, artist: null }]} identity="W" /><Example label="Unknown artist">Uncredited art is never drawn.</Example></figure>
       <DeckArt cards={[ALENA]} identity="G"><Example label="Strip">First run and not found: a band of art over a short note.</Example></DeckArt>
     </div>
-    <DeckArt cards={PAIR} variant="editor" identity="WR"><Example label="Editor">The deck editor. Commander art fades into the title's black canvas.</Example></DeckArt>
-    <DeckArt cards={PAIR} variant="banner" identity="WR"><Example label="Banner">Phone deck header.</Example></DeckArt>
     <DeckArt cards={session.backdrop ? [session.backdrop] : [ALENA]} variant="backdrop"><Example label="Backdrop">Sign-in and first run. No card is named nearby, so the credit names it.</Example></DeckArt>
     <div className={styles.thumbs}>
       <DeckThumbnail cards={[AKIRI]} className={styles.dim} /><Text size="sm" tone="muted">Rail thumbnail, dimmed</Text>
