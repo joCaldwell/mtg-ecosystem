@@ -22,7 +22,6 @@ const names: EffectNames = {
   object: (handle) => OBJECTS[handle] ?? null,
   oracle: (oracleId) => oracleId === 'copied' ? 'Copied Card' : null,
   source: () => ({ name: 'Source Card', image: null, id: 'src' }),
-  creatures: () => ['a', 'b'],
   card: (handle) => `card-${handle}`,
 };
 const origin = { source: { announced: 'src', current: 'src' }, oracle_id: 'oracle', controller: 0 };
@@ -58,13 +57,16 @@ test('every effect arm is said from its structure', () => {
   const one = say(effect('combat_prohibition', { affects: { scope: 'target', target: target('b') }, restriction: 'attack_each_combat' }));
   assert.equal(one.text, 'Attacks each combat if able');
   assert.deepEqual(one.cards, ['card-b']);
-  const all = say(effect('combat_prohibition', { affects: { scope: 'creatures' }, restriction: 'cant_block' }));
-  assert.equal(all.text, 'Creatures can’t block');
-  assert.deepEqual(all.cards, ['card-a', 'card-b']);
-  assert.equal(all.table, true);
-  const ground = say(effect('combat_prohibition', { affects: { scope: 'creatures_without_flying' }, restriction: 'cant_attack' }));
+  // CR 611.2c: a class names no cards; "you" is the effect's controller.
+  const opponents = { atom: 'controlled_by' as const, player: { player: 'opponents_of' as const, of: { player: 'is' as const, who: { ref: 'controller' as const, role: 'static_controller' as const } } } };
+  const yours = say(effect('combat_prohibition', { affects: { scope: 'matching', filter: [{ atom: 'type', kind: 'creature' }, opponents] }, restriction: 'cant_block' }, thisTurn, 1));
+  assert.equal(yours.text, 'Creatures Seat 2’s opponents control can’t block');
+  assert.deepEqual(yours.cards, []);
+  assert.equal(yours.table, true);
+  const ground = say(effect('combat_prohibition', { affects: { scope: 'matching', filter: [{ atom: 'type', kind: 'creature' }, { atom: 'not_keyword', keyword: 'flying' }] }, restriction: 'cant_attack' }));
   assert.equal(ground.text, 'Creatures without flying can’t attack');
-  assert.deepEqual(ground.cards, []);
+  assert.equal(say(effect('combat_prohibition', { affects: { scope: 'matching', filter: [{ atom: 'subtype', subtype: 'Coward' }] }, restriction: 'cant_block' })).text,
+    'Coward creatures can’t block');
 
   const pump = say(effect('continuous', { targets: [target('a')], changes: [{ change: 'power_toughness', deltas: [{ power: '2', toughness: '-1' }] }, { change: 'add_keywords', keywords: ['flying', 'trample'] }] }));
   assert.equal(pump.text, '+2/−1, gains flying and trample');
@@ -314,8 +316,8 @@ test('review cases: next-turn durations, spent permissions and object-only preve
   assert.equal(say(effect('prevent_damage', { kind: 'combat', to_player: 1, remaining: '2' })).text, 'Prevent the next 2 combat damage');
   assert.equal(say(effect('combat_prohibition', { affects: { scope: 'target', target: target('a') }, restriction: { additional_blocks: 1 } })).text,
     'Can block an additional creature each combat');
-  assert.equal(say(effect('combat_prohibition', { affects: { scope: 'creatures' }, restriction: { additional_blocks: 2 } })).text,
-    'Creatures can block 2 additional creatures each combat');
+  assert.equal(say(effect('combat_prohibition', { affects: { scope: 'matching', filter: [{ atom: 'power', cmp: 'at_most', value: { amount: 'fixed', value: '1' } }] }, restriction: 'cant_block' })).text,
+    'Combat restriction from Source Card');
 });
 
 test('every replacement destination is said exactly or falls back', () => {

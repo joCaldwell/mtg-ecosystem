@@ -575,7 +575,13 @@ fn characteristic_set(
             continue;
         }
         let characteristics = txn.color_layer(target.id)?;
-        if txn.static_predicate(filter, source, target, &characteristics, target.controller) {
+        if txn.static_predicate(
+            filter,
+            Holder::of(source),
+            target,
+            &characteristics,
+            target.controller,
+        ) {
             members.push((target.id, characteristics.into_owned()));
         }
     }
@@ -870,8 +876,7 @@ fn create_resolved_effect(
             }
         }
         ResolvedEffectKind::CombatProhibition {
-            affects:
-                CombatProhibitionScope::Creatures {} | CombatProhibitionScope::CreaturesWithoutFlying {},
+            affects: CombatProhibitionScope::Matching { .. },
             ..
         }
         | ResolvedEffectKind::AdditionalLandPlays { .. }
