@@ -151,6 +151,7 @@ impl GrantorFacts {
 
     /// The grantor object's facts as announced; none for a resolved
     /// effect's grant.
+    #[cfg(feature = "testkit")]
     pub fn facts(&self) -> Option<&ObjectBefore> {
         self.seen().map(|seen| seen.facts)
     }

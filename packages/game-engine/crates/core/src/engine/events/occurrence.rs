@@ -579,8 +579,7 @@ fn apply_occurrence_leaf(
             spec,
             tapped,
         } => _txn.apply_token_creation(*controller, *source, *count, spec, *tapped, entry_state)?,
-        event @ (ProposedEvent::CeaseToken { object }
-        | ProposedEvent::CeaseSpellCopy { object }) => {
+        event @ (ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseCopy { object }) => {
             _txn.apply_token_cessation(*object, event)?
         }
         ProposedEvent::Setup { action } => {

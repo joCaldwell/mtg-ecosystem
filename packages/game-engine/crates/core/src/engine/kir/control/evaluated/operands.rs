@@ -1744,7 +1744,9 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
             }
             false
         }
-        Evaluated::GrantPlay { what, .. } | Evaluated::Play { what, .. } => {
+        Evaluated::GrantPlay { what, .. }
+        | Evaluated::Play { what, .. }
+        | Evaluated::CopyCard { what, .. } => {
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if !objects.is_empty())
         }
         Evaluated::Counter { .. }
@@ -1833,6 +1835,9 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     }
     if let Evaluated::Shuffle { player } = operands {
         return txn.evaluate_shuffle(task, player, block);
+    }
+    if let Evaluated::CopyCard { what, count } = operands {
+        return super::perform::perform_card_copies(txn, &task, what, count, block);
     }
     if let Evaluated::Play { what, .. } = operands {
         return txn.begin_plays(task, what);

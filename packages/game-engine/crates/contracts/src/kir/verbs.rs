@@ -1086,6 +1086,14 @@ pub enum Verb {
         action: PlayAction,
         until: Until,
     },
+    /// CR 707.12: the controller creates `count` copies of each card in
+    /// `what` in the zone that card is in. The step result is the copies,
+    /// which a later `Play` of this instruction may cast; an uncast copy
+    /// ceases to exist at the next check (CR 704.5e).
+    CopyCard {
+        what: SetExpr,
+        count: Amount,
+    },
     /// CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one
     /// card of `what`, or with `any_number` each in turn, while this
     /// instruction resolves. A cast spell becomes the topmost object and no

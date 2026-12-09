@@ -758,6 +758,20 @@ pub(crate) fn joined(from: usize) {
     });
 }
 
+/// CR 608.2c: `step`, a reader lowered into the joined sequence at `from`
+/// as its member `member`, is itself a producer later steps may read.
+pub(crate) fn joined_reader(step: &ast::Effect, from: usize, member: usize) {
+    BLOCK.with(|block| {
+        let mut block = block.borrow_mut();
+        let Some(table) = block.as_mut() else {
+            return;
+        };
+        if let Some(path) = placed(table, step) {
+            table.joined.insert(path, (from, member));
+        }
+    });
+}
+
 /// CR 603.12: `control::peel` read the "When you do" step at `reflexive`
 /// (an archive path) as reading the action at `producer`, the one step of
 /// the sentence before it, rather than a payment.
