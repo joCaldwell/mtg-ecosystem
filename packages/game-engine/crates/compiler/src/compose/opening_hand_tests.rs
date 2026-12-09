@@ -1,7 +1,7 @@
 //! CR 103.6a: the begin-on-battlefield static lowers into
 //! `Definition::opening_hand_action`, and its printed neighbours refuse by
 //! name.
-//! Pinned CR: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! Pinned CR: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::tests::{EditedSource, compile, edit_source};
 use crate::CompileResult;
 use crate::tests::CURRENT;

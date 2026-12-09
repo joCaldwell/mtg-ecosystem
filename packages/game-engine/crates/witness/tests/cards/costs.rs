@@ -4,8 +4,8 @@
 //! checked for state validity and an exact snapshot round trip; every
 //! finished resolution replays from its journal.
 //! Pinned CR 107.3a, 107.4e-f, 109.1, 118.3, 119.4, 122.1, 601.2b/f-h,
-//! 602.2b, 608.2b, 701.21a, 702.29a, 702.33a/d, 702.34a, 733.1:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! 602.2b, 608.2b, 701.21a, 702.29a, 702.33a/d, 702.34a, 734.1:
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::HybridPayment;
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
@@ -235,7 +235,7 @@ fn blaze_announces_x_pays_it_and_deals_that_much_damage() {
 /// is announced as one of its alternatives; a Phyrexian symbol paid with
 /// life costs 2 life, which a player with less than 2 life cannot pay
 /// (CR 107.4e-f, 119.4, 601.2f-h). An unpayable announcement reverses
-/// the cast (CR 733.1).
+/// the cast (CR 734.1).
 #[test]
 fn hybrid_and_phyrexian_symbols_are_announced_and_paid() {
     let prepared = board(&[
@@ -417,7 +417,7 @@ fn tolarian_geyser_reads_whether_its_kicker_was_paid() {
 /// graveyard for the flashback cost at normal timing, it is exiled as it
 /// resolves; a cast-trigger observer sees the graveyard cast (CR 601.2i,
 /// 702.34a). An abandoned graveyard cast returns the card to the graveyard
-/// (CR 733.1), and nobody else, and no card without flashback, is offered
+/// (CR 734.1), and nobody else, and no card without flashback, is offered
 /// a graveyard cast.
 #[test]
 fn think_twice_flashes_back_from_the_graveyard_into_exile() {
@@ -674,7 +674,7 @@ fn finish_by_concession(g: &mut Game) {
 // Lane E: typecycling, a graveyard source exiled as its cost, and printed
 // activation restrictions. Pinned CR 113.6j, 307.5, 508.1, 602.2a-b,
 // 602.5b-d, 701.13a, 702.29a/e-f:
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 const ASH_BARRENS: &str = record!("58257464-278e-45fa-8e0b-bcd9a7500bc1");
 const SHORELINE_RANGER: &str = record!("606fbf99-d3e3-4131-b991-3cb71c003834");
 

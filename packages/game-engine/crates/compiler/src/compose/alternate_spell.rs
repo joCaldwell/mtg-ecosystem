@@ -2,7 +2,7 @@
 //! occurrence with the corresponding set read at resolution. The admitted
 //! verbs read that set together. Dependent references, other target domains,
 //! and qualified occurrences need a broader text-changing lowerer.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{Atom, DamageTo, Destination, Node, PlayerExpr, Pred, Ref, SetExpr, Verb, ZoneExpr};
 

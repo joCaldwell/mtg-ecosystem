@@ -1,7 +1,7 @@
 // Value choices are not selections of cards/permanents. CR 205.2a lists card
 // types; CR 205.3e requires subtype choices to be existing, singular values.
 // Linked references to such choices are governed by CR 607.2d.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ChosenValueRef, Color, ObjectFilter, ValueChoice } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { COLORS, canonicalSubtypeName, wordNumber } from "../vocab.ts";

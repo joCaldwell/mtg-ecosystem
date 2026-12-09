@@ -80,7 +80,7 @@ impl RulesTxn {
 
     // CR 608.2h/113.7a: retain the exact last-known incarnation before it
     // leaves, including paid tap state; a successor cannot become this source.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(crate) fn retain_source_lki(&mut self, object: ObjectId) -> Result<(), String> {
         retain_source_lki(self, object)

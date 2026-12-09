@@ -1,6 +1,6 @@
 //! "Named" and "not named" filters read one name reader (CR 201.2, 201.3,
 //! 708.2a). Witnesses are exact current-cut records.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::ActivatedAbilityIdentity;
 use mtg_core::testkit::*;
 

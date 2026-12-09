@@ -95,7 +95,7 @@ export function ExportPanel() {
               {result.line_count}
             </Text>{" "}
             {result.line_count === 1 ? "line" : "lines"}
-            {" · Archidekt format · pending proposals excluded"}
+            {", in Archidekt format, without pending proposals"}
           </Text>
         ) : null}
         <Spacer />

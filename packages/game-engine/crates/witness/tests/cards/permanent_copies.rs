@@ -13,7 +13,7 @@
 //! Four seats, each with a library of twenty Forests; seat 0 acts in its
 //! first precombat main phase unless a witness says otherwise, and each
 //! question is checked for restore and recovery.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::Definition;
 use mtg_core::testkit::*;
 
@@ -546,7 +546,7 @@ fn coat(g: &mut Game, coating: u32, target: ObjectId) {
 
 /// Liquimetal Coating (card 1) makes seat 0's The Birth of Meletis (card 0)
 /// an artifact, and Relm's Sketching (card 2) copies it: the Saga copy
-/// enters with its own lore counter (CR 714.3a) and its chapter I triggers,
+/// enters with its own lore counter (CR 715.3a) and its chapter I triggers,
 /// while the original's lore count is unchanged.
 #[test]
 fn sketching_copies_a_saga_with_its_own_lore() {

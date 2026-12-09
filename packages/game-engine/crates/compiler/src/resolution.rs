@@ -13,8 +13,8 @@
 //! The spending-rider and private-inspection exceptions use the typed
 //! lowering proofs for their complete forms (CR 106.6, 608.2c/d, 701.20e).
 //!
-//! CR 102.1, 109.5, 113.7a, 201.5, 601.2c, 603.2, 608.2c, 608.2h, 700.2 (pinned 2026-09-25).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! CR 102.1, 109.5, 113.7a, 201.5, 601.2c, 603.2, 608.2c, 608.2h, 700.2 (pinned 2026-11-06).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 mod source_exclusions;
 mod span_fields;

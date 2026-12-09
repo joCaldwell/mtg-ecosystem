@@ -144,13 +144,13 @@ impl BatchCause {
             Self::LandPlay { .. } => &["305.1", "305.2", "305.3", "400.7"],
             Self::TurnProgression => &["106.4", "500.5", "800.4j"],
             Self::UntapStep => &["502.3", "502.4"],
-            Self::PrecombatMainLore => &["505.4", "714.3c"],
+            Self::PrecombatMainLore => &["505.4", "715.3c"],
             Self::DrawStep { .. } => &["504.1", "400.7"],
             Self::InstructionDraw { .. } => &["121.1", "121.2", "400.7", "608.2"],
             Self::ManaActivation { .. } => &["106.3", "305.6", "605.3b"],
             Self::TriggeredMana { .. } => &["106.3", "605.1b", "605.4a"],
             Self::Casting { .. } | Self::Payment { .. } => &["601.2"],
-            Self::CastReversal { .. } => &["733.1", "733.2"],
+            Self::CastReversal { .. } => &["734.1", "734.2"],
             Self::Instruction { .. } => &["400.7", "608.2"],
             Self::SpellCompletion { .. } => &["400.7", "608.2", "608.3a"],
             Self::Departure { .. } => &["800.4a"],
@@ -182,7 +182,7 @@ pub struct ObjectBefore {
     /// CR 707.2, 603.10a: `Object::copy` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy: Option<CopiedValues>,
-    /// CR 733.1: `Object::copy_ends` as last known.
+    /// CR 734.1: `Object::copy_ends` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_ends: Option<CopyEnd>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -230,7 +230,7 @@ pub struct ObjectBefore {
     /// CR 702.75: `Object::hideaway` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hideaway: Option<Box<HideawayLink>>,
-    /// CR 715.3d: `Object::adventure_player` as last known.
+    /// CR 716.3d: `Object::adventure_player` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adventure_player: Option<PlayerId>,
     pub object: ObjectId,
@@ -258,7 +258,7 @@ impl ObjectBefore {
         )
     }
 
-    /// CR 733.1: the exact object row these facts were captured from, for a
+    /// CR 734.1: the exact object row these facts were captured from, for a
     /// reversal that puts it back. Both rows are destructured in full, so a
     /// new `Object` or `ObjectBefore` field fails to compile until it is
     /// captured and restored here.
@@ -966,7 +966,7 @@ fn collect<'a>(
             // CR 701.24a,c: the instruction appends cards from one graveyard
             // and immediately randomizes that library. Append order is not
             // a choice, and replacement effects still read the common prior.
-            // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+            // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
             let shuffle_append = depth == 0
                 && matches!(cause, BatchCause::Instruction { .. })
                 && matches!(

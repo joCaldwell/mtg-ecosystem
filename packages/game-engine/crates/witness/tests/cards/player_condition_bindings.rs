@@ -1,6 +1,6 @@
 //! Player bindings in the shared condition reader (CR 102, 603.4,
 //! 608.2h, 611.3a, 614.12).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {

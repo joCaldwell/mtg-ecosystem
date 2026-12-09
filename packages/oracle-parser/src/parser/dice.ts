@@ -1,7 +1,7 @@
 // Numeric/planar rolls and conditional results tables, CR 706.1–7/901.9.
 // Natural results, modified results, ignored rolls, and a fresh "roll again"
 // are distinct. Tables belong to the original ability, not separate modes.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Ability, Amount, Comparison, Condition, DiceRange, DiceResultTable, DiceResultTest, DieSpec, Effect, PlayerRef, Sentence, Trigger } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { wordNumber } from "../vocab.ts";

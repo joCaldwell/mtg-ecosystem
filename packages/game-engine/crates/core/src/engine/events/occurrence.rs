@@ -34,7 +34,7 @@ impl RulesTxn {
     // CR 611.3b, 613.1f, 702.12b, 704.3: simultaneous destruction
     // consumes the common prior layer-6 view. Ordered leaves capture fresh facts.
     // No new snapshot state: this authority is already in occurrence evidence.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(crate) fn apply_occurrence_with_prior(
         &mut self,
@@ -124,7 +124,7 @@ fn apply_move(
     if intent.1 && (*destination != Zone::Stack || successor.face != CardFace::Front) {
         return Err("face-down cast outside the stack".into());
     }
-    // CR 304.4, 307.4, 712.14b: an instant or sorcery cannot enter.
+    // CR 304.4, 307.4, 712.11b: an instant or sorcery cannot enter.
     if *destination == Zone::Battlefield
         && matches!(
             txn.card_definition(object.card)?
@@ -186,7 +186,7 @@ fn apply_move(
     {
         txn.rules_mut().commander_returns.insert(successor);
     }
-    // CR 715.3d: the permission belongs to the applied Adventure rule
+    // CR 716.3d: the permission belongs to the applied Adventure rule
     // and to this actual exile incarnation.
     if *destination == Zone::Exile
         && redirect.as_ref().is_some_and(|change| {
@@ -253,7 +253,7 @@ fn move_draft(
     (intended, face_down_cast): (Option<(PlayerId, CardFace)>, bool),
     modifiers: &battlefield_entry::EntryModifiers,
 ) -> Result<Object, String> {
-    // CR 712.8a,f, 712.11–14: use the chosen face on cast or land play,
+    // CR 712.6a,e, 712.8–11: use the chosen face on cast or land play,
     // retain it on spell resolution, and otherwise use the front.
     let face = match destination {
         Zone::Battlefield if previous.zone == Zone::Stack => previous.id.face,
@@ -1243,7 +1243,7 @@ fn apply_occurrence_leaf(
                 ..Default::default()
             }
         }
-        // CR 701.27a, 708.8, 712.18: the same permanent changes face.
+        // CR 701.27a, 708.8, 712.15: the same permanent changes face.
         // CR 613.7f-g,m: both operations refresh its keyword timestamp.
         ProposedEvent::ChangeFace { object, change } => {
             use mtg_contracts::kir::FaceChange;

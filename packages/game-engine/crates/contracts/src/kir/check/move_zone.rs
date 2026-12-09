@@ -2,7 +2,7 @@
 //! Public graveyard sets can go to exile. Return to hand and battlefield
 //! entry from a set admit the mover's graveyard only. Foreign graveyard entry
 //! remains on the single-target path with its reviewed target constraints.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 impl Walk<'_, '_> {

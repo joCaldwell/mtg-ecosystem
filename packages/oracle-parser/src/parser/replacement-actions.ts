@@ -1,7 +1,7 @@
 // Replacement effects that watch a player's keyword action or randomizer:
 // mill (CR 701.17a), scry (701.22a), proliferate (701.34a), rolling dice
 // (706.1, 706.6) and flipping coins (705.1).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Comparison, PlayerRef, ReplacementEvent, ReplacementInstruction } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseAmount, parseCount, parsePlayerRef } from "./refs.ts";

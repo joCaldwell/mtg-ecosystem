@@ -1,5 +1,5 @@
 //! CR 702.40, 702.101, 702.137 and 707.10.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 macro_rules! r7 {

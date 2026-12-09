@@ -4,7 +4,7 @@
 //! Chancellor of the Tangle, Sphinx of Foresight and basics. Each seed below
 //! was found once by `probe_reveals` and is pinned with an assertion on the
 //! opening hands it deals.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::capacity_witness::{DeckRow, bulk_artifact, witness_catalog};
 use super::opening_hand_witness::{
     Staged, Table, battlefield, hand, name, named, none, offered_names, opening_actions,

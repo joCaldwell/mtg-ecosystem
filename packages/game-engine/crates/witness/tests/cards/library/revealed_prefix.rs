@@ -2,7 +2,7 @@
 //! prefix, an optional choice from among the revealed cards and the rest,
 //! from exact current-cut source. Unlike a look (CR 701.20e), every seat sees
 //! the revealed cards; the cards below the prefix stay hidden from everyone.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::Instruction;
 use mtg_contracts::kir::{InspectSource, InspectVisibility, Node};

@@ -1,7 +1,7 @@
 // Imperative actions that belong to no larger family: removal from combat,
 // kind-agnostic or "up to" counter removal, and the blight/recruit keyword
 // actions. CR 506.4, 122.1, 701.68, 701.70:
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Effect, ObjectRef, PlayerRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseCount, parseCounterSpec, parseObjectRef } from "./refs.ts";

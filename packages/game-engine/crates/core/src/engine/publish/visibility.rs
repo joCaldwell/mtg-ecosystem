@@ -403,7 +403,7 @@ impl RulesTxn {
     }
 
     // CR 400.2, 401.2, 402.3: own hand is visible; all libraries and other
-    // hands remain hidden. https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // hands remain hidden. https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(in crate::engine) fn visible_to(&self, viewer: PlayerId, object: &Object) -> bool {
         visible_to(self, viewer, object)
@@ -445,7 +445,7 @@ impl RulesTxn {
         visible_player_indexed(self, viewer, player, index)
     }
 
-    /// Keep only aliases already issued for this incarnation. CR 733.1:
+    /// Keep only aliases already issued for this incarnation. CR 734.1:
     /// an exact reversal restores the old object and its disclosed identity.
     #[inline]
     pub(in crate::engine) fn issued_object_handles(
@@ -2168,7 +2168,7 @@ fn publish_full(
     // and back faces above; the object incarnation and its dirty chunk; active
     // effects, stack, turn number, mana uses, combat, and the designations,
     // life totals and live seats a static condition can read (CR 611.3a,
-    // 725.3, 800.4a).
+    // 726.3, 800.4a).
     // Static sources can read other permanents, so a dirty board with a static
     // source in either revision or an active effect invalidates the whole layer.
     // Reusing a viewer row also requires unchanged viewer knowledge, the same

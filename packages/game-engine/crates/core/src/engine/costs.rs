@@ -1,5 +1,5 @@
-//! CR 118.7/118.9d, 601.2f-h, 903.8 (frozen 2026-09-25):
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! CR 118.7/118.9d, 601.2f-h, 903.8 (frozen 2026-11-06):
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //! Tax is a historical fact authenticated by accepted-input replay.
 //! Never validate a locked total by consulting the later battlefield.
 use super::*;

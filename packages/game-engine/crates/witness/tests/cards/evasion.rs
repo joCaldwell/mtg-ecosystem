@@ -1,6 +1,6 @@
 //! Evasion keywords and block restrictions from exact current-cut source.
 //! Pinned CR 509.1a-c, 702.13b, 702.14c, 702.28b, 702.31b, 702.36b, 702.111b,
-//! 702.118b: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! 702.118b: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 use std::collections::BTreeMap;
 

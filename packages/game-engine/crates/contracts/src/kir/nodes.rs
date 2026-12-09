@@ -39,9 +39,9 @@ pub enum Cond {
         players: PlayerExpr,
         condition: Box<Cond>,
     },
-    /// CR 725.3, 702.131c, 702.195b: some player in `players` holds
+    /// CR 726.3, 702.131c, 702.195b: some player in `players` holds
     /// `designation`. A membership test over the holder set, which may be
-    /// empty (CR 725.1); the reader never sees it absent.
+    /// empty (CR 726.1); the reader never sees it absent.
     Designated {
         designation: PlayerDesignation,
         players: PlayerExpr,

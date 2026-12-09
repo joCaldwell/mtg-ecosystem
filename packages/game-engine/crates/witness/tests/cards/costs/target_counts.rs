@@ -4,7 +4,7 @@
 //! the targets announced (CR 601.2c, 115.3), read once as the total locks
 //! (CR 601.2f); a quote before targets are announced reads none. A
 //! multiplied change repeats every symbol in it (CR 601.2f, 118.7).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{Amount, SpellCostChange, StaticEffect, StaticRule};
 

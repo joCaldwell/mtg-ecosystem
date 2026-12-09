@@ -1,5 +1,5 @@
 //! CR 118.3, 601.2f–h, 602.2b, 605.3: terms of a cost.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 use super::{Color, FunctioningZone, ManaCost, Quantity, RemoveCounterCost};
 use crate::kir::{CounterKind, Pred, cost_characteristic_predicate};

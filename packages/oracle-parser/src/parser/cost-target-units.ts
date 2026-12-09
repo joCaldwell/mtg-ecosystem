@@ -4,7 +4,7 @@
 // Targets are chosen before the total cost is determined (CR 601.2c, 601.2f),
 // so the targeted object exists when the change is computed. Only "it"
 // directly after a described object is read this way, and only here.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, ObjectRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseCounterSpec } from "./refs.ts";

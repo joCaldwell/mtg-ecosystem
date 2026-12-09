@@ -3,7 +3,7 @@
 //! 601.2i, 111.2, 102.2-102.3, 201.2, 205.2a, 103.4). One measurement
 //! decides whether an activation is offered and may begin; the counts it
 //! read stay with the activation and survive a snapshot round trip.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_core::HistoryFact;
 use mtg_core::ManaAbilityIdentity;
@@ -345,7 +345,7 @@ const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
 
 /// Cast Murder on `target`, sacrifice `source` for black mana in its mana
 /// window and finish with too little mana, so the cast and every mana
-/// activation are reversed (CR 733.1). `during` sees the held receipt.
+/// activation are reversed (CR 734.1). `during` sees the held receipt.
 fn failed_murder(
     g: &mut Game,
     murder: ObjectId,
@@ -402,7 +402,7 @@ fn held_turn_history(g: &Game) -> Vec<mtg_core::HistoryRecord> {
 
 const WILD_CANTOR: &str = record!("24472823-d33c-4d96-add1-233116f6f4f7");
 
-/// CR 302.6, 605.3b, 700.4, 733.1: a newly entered Cantor can pay its
+/// CR 302.6, 605.3b, 700.4, 734.1: a newly entered Cantor can pay its
 /// sacrifice cost. Its death triggers once if the cast completes, and
 /// reversal of the cast removes the death and pending trigger together.
 #[test]
@@ -501,7 +501,7 @@ fn wild_cantor_death_survives_only_a_completed_payment() {
     }
 }
 
-/// CR 733.1, 700.4: an animated Treasure (its token definition made a 1/1
+/// CR 734.1, 700.4: an animated Treasure (its token definition made a 1/1
 /// artifact creature on this private board, standing in for an animation
 /// effect) dies paying for a Murder that then fails. Reversed, no creature
 /// died this turn, so Skirsdag High Priest is not offered; an opponent's

@@ -1,6 +1,6 @@
 //! CR 601.2b–c/g, 700.2g, 702.16, and 903.3: mode choice reads the
 //! battlefield at announcement and carries the chosen modes to resolution.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 const DROWN: &str =

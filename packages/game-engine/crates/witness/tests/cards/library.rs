@@ -4,7 +4,7 @@
 //! every finished resolution replays from its journal.
 //! Pinned CR 401.2, 608.2d, 608.2h, 701.22a-d, 701.23a-e, 701.24a,
 //! 701.25a-d, 800.4a, 903.9b:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 mod grouped_search;
 mod hand_choices;
 mod prefix_choices;

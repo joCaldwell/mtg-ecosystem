@@ -1,7 +1,7 @@
 // Resolving characteristic changes form one effect across layers 4–7.
 // Type replacement/retention: CR205.1a/b; color:105.3; values:611.2c/d;
 // ordinary granted definitions:604.3a; layers:613.1/4/6.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Token } from '../lexer.ts';
 import { carryPrintedOrigin } from '../printed/capture.ts';
 import type { Amount, Color, Effect, GainedAbility, ObjectRef, ResolvingCharacteristicModifier, SubtypeFamily, TypeChange } from '../ast.ts';

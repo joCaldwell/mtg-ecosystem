@@ -3,7 +3,7 @@ use super::*;
 use mtg_contracts::kir::PlayerResult;
 
 /// CR 104.2b, 104.3e: the denoted player wins or loses the game.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     step_ast: &ast::EffectVariant104,

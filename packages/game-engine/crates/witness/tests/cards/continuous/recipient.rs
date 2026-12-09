@@ -3,7 +3,7 @@
 //! as the change applies to it (CR 611.3a, 613.1). Mana value is a copiable
 //! value (CR 202.3, 707.2). A layer-4 effect's set is fixed for its later
 //! layers (CR 613.6).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 macro_rules! fixture {

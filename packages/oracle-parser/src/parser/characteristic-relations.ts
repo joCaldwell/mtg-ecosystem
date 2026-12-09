@@ -69,7 +69,7 @@ function operand(c: Cursor, g: Grammar): ParsedOperand | null {
  * negated common names. Nameless objects make those predicates inequivalent.
  * Sharing a color/type asks for common characteristic values, not identity
  * of entire sets (CR105.2,205.2/3). A named matching set has its own quantifier.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 function parseTest(c: Cursor, g: Grammar, context: "filter" | "condition"): Parsed | null {
   return c.attempt(c => {
     let nominal = false;

@@ -1,5 +1,5 @@
 //! "Discard" (CR 701.9, 101.4, 608.2b-d).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 pub(super) fn lower(

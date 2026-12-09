@@ -4,8 +4,8 @@
   gap: var(--s-5);
   padding: var(--s-4) var(--s-6);
   border-bottom: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--muted);
+  background: var(--bg);
+  color: var(--text-soft);
   font-size: var(--text-md);
 }
 
@@ -13,9 +13,6 @@
   flex: 1;
   min-width: 0;
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .strip b {
@@ -23,10 +20,4 @@
   font-weight: 600;
 }
 
-.dot {
-  flex: none;
-  width: var(--s-3);
-  height: var(--s-3);
-  border-radius: 50%;
-  background: var(--sel);
-}
+.strip > a { flex: none; }

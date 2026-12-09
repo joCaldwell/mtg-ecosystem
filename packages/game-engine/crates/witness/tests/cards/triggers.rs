@@ -3,7 +3,7 @@
 //! and an exact snapshot round trip; the ones driven only by accepted
 //! inputs also replay from their journal.
 //! Pinned CR 507.1, 508.3a, 603.2, 603.3b, 603.4, 603.6a, 603.10a, 700.4,
-//! 704.5m: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! 704.5m: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{EventPattern, Tiers, definition_tiers};
 use mtg_core::HistoryFact;
 use mtg_core::testkit::*;

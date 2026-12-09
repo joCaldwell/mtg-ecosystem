@@ -1,9 +1,9 @@
-//! CR 602.1b, 602.5 (2026-09-25): "Activate only if [condition]" is an
+//! CR 602.1b, 602.5 (2026-11-06): "Activate only if [condition]" is an
 //! activation instruction. A player can't begin to activate an ability whose
 //! condition is false; the condition is read from the current game state as
 //! the activation begins and never again for that activation. Mana abilities
 //! follow the same instruction (CR 605.3a).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 /// A measurement read only as an activation begins (CR 602.5); its

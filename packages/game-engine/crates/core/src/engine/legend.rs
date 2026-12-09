@@ -1,6 +1,6 @@
 //! CR 704.3, 704.5j / 101.4: controller choices precede one simultaneous SBA
 //! wave, in APNAP order. A legend put into a graveyard is not destroyed.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 impl RulesTxn {

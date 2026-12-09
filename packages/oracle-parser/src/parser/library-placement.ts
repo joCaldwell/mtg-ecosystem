@@ -5,7 +5,7 @@
 // CR 401.4 (ordering cards put into one library position), 701.20e (looked-at
 // cards stay in their library), 701.24b/g (found cards are placed after the
 // shuffle and are not randomized by it).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, ObjectRef, PlayerRef, ZoneRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseAmount, parseObjectRef, parseZoneRef } from "./refs.ts";

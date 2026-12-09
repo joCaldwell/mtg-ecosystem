@@ -4,7 +4,7 @@
 //! that hand (CR 609.3). A reveal shows the hand to every seat; a look shows
 //! it to the looker alone. A player who leaves the game while the choice is
 //! pending takes its cards along, and none of them is offered (CR 800.4a).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_core::HistoryFact;
 

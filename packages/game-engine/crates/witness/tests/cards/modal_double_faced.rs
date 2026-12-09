@@ -1,5 +1,5 @@
-//! CR 202.3, 400.7, 712.6–8, 712.11–14, 903.4d.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! CR 202.3, 400.7, 712.4–6, 712.8–11, 903.4d.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {
@@ -271,7 +271,7 @@ fn modal_double_faced_permanent_spell_enters_with_the_cast_face() {
     let priority = Driver::request(&mut game, 1);
     assert!(can(&priority, Action::Cast { card }));
     assert!(can(&priority, Action::CastBackFace { card }));
-    // CR 712.8a: in the hand it has only its front face's name. CR 402.3:
+    // CR 712.6a: in the hand it has only its front face's name. CR 402.3:
     // the opponent is shown no row for it at all.
     assert_eq!(
         names_in(&game, 0, Zone::Hand { owner: PlayerId(0) }),
@@ -280,7 +280,7 @@ fn modal_double_faced_permanent_spell_enters_with_the_cast_face() {
     assert!(names_in(&game, 1, Zone::Hand { owner: PlayerId(0) }).is_empty());
     Driver::action(&mut game, Action::CastBackFace { card });
     Driver::pay(&mut game, &[1, 2]);
-    // CR 712.8d: on the stack, the name of the face that is up.
+    // CR 712.6c: on the stack, the name of the face that is up.
     for seat in [0, 1] {
         assert_eq!(names_in(&game, seat, Zone::Stack), [vec!["Grizzly Bears"]]);
     }
@@ -292,7 +292,7 @@ fn modal_double_faced_permanent_spell_enters_with_the_cast_face() {
         game.copiable_definition(permanent).unwrap().name,
         "Grizzly Bears"
     );
-    // CR 712.8e: on the battlefield too.
+    // CR 712.6d: on the battlefield too.
     assert!(
         names_in(&game, 1, Zone::Battlefield)
             .iter()

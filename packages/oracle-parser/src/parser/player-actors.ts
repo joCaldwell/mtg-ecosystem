@@ -6,7 +6,7 @@ import { Cursor } from "./cursor.ts";
  * roles refer to the same player (Angel of Destiny's redirected-damage
  * ruling). One group is one action, with rule-defined simultaneity/order.
  * CR101.4,121.2c/d,608.2e/f:
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
  * https://magic.wizards.com/en/news/feature/zendikar-rising-release-notes-2020-09-10 */
 export function parsePlayerGroupActor(c: Cursor, player: (c: Cursor) => PlayerRef | null): PlayerRef | null {
   return c.attempt(c => {

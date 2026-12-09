@@ -1,5 +1,5 @@
 //! CR 115.1, 202.3, 601.2c, 701.6: counter one announced stack object.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::StackTargetClass;
 

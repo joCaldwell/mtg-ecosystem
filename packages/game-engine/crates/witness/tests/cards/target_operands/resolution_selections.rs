@@ -1,5 +1,5 @@
 //! CR 109.5, 115.3, 400.7, 601.2c, 608.2b-d, 701.26, 800.4a:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::{digest, strict_read};
 

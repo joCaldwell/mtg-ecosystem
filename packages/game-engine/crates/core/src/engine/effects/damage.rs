@@ -63,7 +63,7 @@ impl RulesTxn {
         expire_at_step_start(self, previous, previous_owner)
     }
 
-    /// CR 500.5a, 511.2, 724.2d: as the combat phase ends, every effect
+    /// CR 500.5a, 511.2, 725.2d: as the combat phase ends, every effect
     /// "until end of combat" ends. The ended effects, in creation order.
     #[inline]
     pub(in crate::engine) fn expire_end_of_combat(&mut self) -> Vec<EffectId> {
@@ -179,7 +179,7 @@ fn prepare_combat_damage(txn: &mut RulesTxn, damage: Vec<DamageOccurrence>) -> R
     // CR 510.1b-c/510.2/603.2c: one player edge per source incarnation
     // in this combat damage step. Arbitrary vector splitting must not mint
     // extra occurrences. First/double strike use separate transactions.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     RulesTxn::validate_combat_player_members(damage.iter().map(|d| (d.source, &d.recipient)))?;
     let sources = damage.iter().map(|d| d.source).collect::<BTreeSet<_>>();
     let mut toughness_sources = BTreeSet::new();

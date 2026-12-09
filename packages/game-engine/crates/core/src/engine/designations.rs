@@ -1,5 +1,5 @@
-//! CR 725: the monarch and its inherent, source-independent triggered abilities.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! CR 726: the monarch and its inherent, source-independent triggered abilities.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
     Amount, Context, EventObjectRole, Node, PlayerDesignation, PlayerExpr, Ref, Verb,
@@ -64,7 +64,7 @@ fn program(verb: Verb) -> SpellProgram {
 }
 
 impl RulesTxn {
-    /// CR 725.1, 725.4: the player holding `designation`, if any. A player
+    /// CR 726.1, 726.4: the player holding `designation`, if any. A player
     /// who leaves the game passes it on first, so a holder is always live.
     #[inline]
     pub(super) fn designation_holder(&self, designation: PlayerDesignation) -> Option<PlayerId> {
@@ -185,7 +185,7 @@ fn monarch_trigger(
         } if turn.step == TurnStep::End && *active == monarch && *owner == monarch => {
             Some(RuleTriggeredAbility::DrawAtDesignatedEndStep)
         }
-        // CR 725.2: "Whenever a creature deals combat damage to the monarch, ..."
+        // CR 726.2: "Whenever a creature deals combat damage to the monarch, ..."
         TriggerEventWitness::DamageDealt {
             kind: DamageKind::Combat,
             damage,

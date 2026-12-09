@@ -5,7 +5,7 @@
 //! (`control::peel`); one after an action reads that action's result.
 //! Departure-trigger returns require a captured object and are rejected until
 //! that capture and its event can be expressed in the ordinary delayed path.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{DelayedEvent, Node, PlayerExpr};
 use mtg_contracts::BeginningStep;

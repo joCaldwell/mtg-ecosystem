@@ -105,12 +105,12 @@ pub struct Object {
     /// them (CR 122.2, 400.7).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub counters: Vec<CounterStack>,
-    /// CR 701.27a, 712.18: how many times this permanent has transformed
+    /// CR 701.27a, 712.15: how many times this permanent has transformed
     /// since it entered; an odd count has its other face up. A zone change
     /// starts a new object at zero (CR 400.7).
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub transforms: u32,
-    /// CR 715.3d: the player who may play this exiled card because it was
+    /// CR 716.3d: the player who may play this exiled card because it was
     /// exiled as a resolving Adventure. Leaving exile ends the permission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adventure_player: Option<PlayerId>,
@@ -305,7 +305,7 @@ impl Object {
     pub fn present_on_battlefield(&self) -> bool {
         self.zone == Zone::Battlefield && self.phased_out.is_none()
     }
-    /// CR 701.27a, 712.8d-e: the face that is up.
+    /// CR 701.27a, 712.6c-d: the face that is up.
     pub fn face(&self) -> CardFace {
         face_after(self.id.face, self.transforms)
     }
@@ -397,12 +397,12 @@ pub struct StackInstance {
     pub announced_stack_targets: Vec<Vec<publish::HandleId<b's'>>>,
     #[serde(default, skip_serializing_if = "StackKind::is_spell")]
     pub kind: StackKind,
-    /// CR 113.7a, 712.18: the values whose activated or triggered ability
+    /// CR 113.7a, 712.15: the values whose activated or triggered ability
     /// this is, fixed when it was activated or triggered; `None` for a
     /// spell, which runs its own card's program, and a sourceless ability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_key: Option<copiable_identity::ValuesKey>,
-    /// CR 701.27f: the source's transform count when this ability was put
+    /// CR 701.27g: the source's transform count when this ability was put
     /// onto the stack.
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub source_transforms: u32,
@@ -540,7 +540,7 @@ mod tests {
         }
     }
 
-    /// CR 733.1: a captured row restores every stored object field exactly,
+    /// CR 734.1: a captured row restores every stored object field exactly,
     /// including loyalty and its use, attachment, phasing, an Adventure
     /// permission, transforms and face-down status.
     #[test]

@@ -14,23 +14,23 @@
   },
   "scope": "paper-printing-evidence-non-silver-non-acorn-v2",
   "rules": {
-    "edition": "2026-09-25",
-    "sha256": "8d860e451f20f38865b725b42d82feb714c725373dd8f3b32b8652b3eeb070ca"
+    "edition": "2026-11-06",
+    "sha256": "524f5195a1e5f54bb13c735edf399ac717a4458e2713f398d1a3e6877186b829"
   },
   "reader": {
-    "revision": "cf6d370dc8bd431e267ab22fbe65e057d5584558",
-    "sourceSha256": "992ce7c530496d4a4a379c8ff98efd7019bfaf8463509ad53b967370f4cfe77d"
+    "revision": "a39551236a0d1b34415a49c8e9e510dcd39599c9",
+    "sourceSha256": "b6fe6255e5459e663e0bf49a535244a8734cf5cf7b0478ff1431546083599cc6"
   },
   "archive": {
-    "file": "oracle-ast-str22-scryfall-20261208.jsonl",
+    "file": "oracle-ast-str23-rules-20261106.jsonl",
     "schemaVersion": 5,
     "bytes": 434578218,
-    "sha256": "6b827adffe8bba8aac393fbb3420b1974a0cefe53d7dd94874ae6a5ec9206426",
-    "headerSha256": "6aa10f03fa310e7acc1b32d89c9d46faf5bae879635bf9291fb2324a6919562c"
+    "sha256": "9e901a8afc19df04ac324c165f50049626a2c0f12d3b44824c1da78c09dcc325",
+    "headerSha256": "2c17d2041d2f0e113f6deeda45d7509cee4cbdb5766439d22d047faa55dc1d42"
   },
   "r6": {
-    "archiveManifest": "archive-manifest-r7-candidate-6aa10f03fa310e7acc1b32d89c9d46faf5bae879635bf9291fb2324a6919562c.json",
-    "rulesPath": "../../../../generated/inputs/ComprehensiveRules-20260925.txt",
+    "archiveManifest": "archive-manifest-r7-candidate-2c17d2041d2f0e113f6deeda45d7509cee4cbdb5766439d22d047faa55dc1d42.json",
+    "rulesPath": "../../../../generated/inputs/ComprehensiveRules-20261106.txt",
     "printed": {
       "schemaVersion": 1,
       "schemaSha256": "372726596d541248b2b2caf0bfe2797b8b98ab19d513ec4a251044e0585dcf35",

@@ -4,7 +4,7 @@
 //! with one delta per member, all read before any member changes; a later
 //! change to the creature leaves its delta as it was. Each board is checked
 //! for state validity, a snapshot round trip and journal recovery.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {

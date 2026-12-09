@@ -100,7 +100,7 @@ function parseActionCost(c: Cursor): Cost | null {
       if (half) return half;
       // CR 107.14: "Pay six {E}" and "Pay X {E}" remove that many
       // energy counters; the printed single symbol is a unit, not a count.
-      // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+      // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
       const energy = parseEnergyPayment(c);
       if (energy) return energy;
       const stated = parseStatedPayment(c);
@@ -125,7 +125,7 @@ function parseActionCost(c: Cursor): Cost | null {
       return { cost: "discard", what, ...(random ? { random: true } : {}) };
     }
     // Revealing a card is a payment, not discarding it (CR 118, 701.16).
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     if (c.word("reveal") !== null) {
       const what = parsePaymentObjects(c);
       if (!what) return null;
@@ -179,7 +179,7 @@ function parseActionCost(c: Cursor): Cost | null {
       }
       // CR 400.3: the stated destination remains part of the instruction,
       // even where the ownership rule subsequently changes the actual zone.
-      // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+      // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
       let owner: "your" | "owner";
       if (c.words("to", "your", "hand")) owner = "your";
       else {
@@ -223,7 +223,7 @@ function parseActionCost(c: Cursor): Cost | null {
     }
     // Preserve keyword-action identity: these actions may trigger abilities
     // even when their underlying payment resembles ordinary exile or mana.
-    // CR 701.59, 701.67: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // CR 701.59, 701.67: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     if (c.words("collect", "evidence")) {
       const amount = parseAmount(c);
       return amount && { cost: "collect-evidence", amount };
@@ -332,7 +332,7 @@ export function parseActivationCostList(c: Cursor): Cost[] | null {
 
 /** Alternatives preserve grouped payments: paying mana OR discarding is not
  * paying both. CR 118 and 601.2f-h govern the selected cost's full payment.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export function parseCostList(c: Cursor): Cost[] | null {
   const serial = c.attempt(parseSerialActionChoice);
   if (serial) return serial;

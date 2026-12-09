@@ -1,7 +1,7 @@
 // "[Player] may have [someone or something] [act]": the first player only
 // decides (CR 608.2d); the instruction keeps its own actor or damage source.
 // "You may have …" is read by the step grammar itself.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, PlayerRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { performedBy } from "./player-actors.ts";

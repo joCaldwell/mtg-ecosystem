@@ -13,7 +13,7 @@
 //! CR 608.2b-c: legality of each target is the frame's resolution-start
 //! snapshot; an instruction whose only recipient is an illegal target does
 //! nothing. CR 608.2h: everything else is read as the verb is performed.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use history_query::HistoryContext;
 use mtg_contracts::kir::{
@@ -129,7 +129,7 @@ impl RulesTxn {
     /// that entry (cast or copied, CR 707.10); any other entry, including a
     /// created token's, supplies 0 (CR 107.3g). A spell or activated ability
     /// reads its own announced X; any other trigger has none.
-    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(crate) fn announced_x(&self, entry: &StackInstance) -> Result<Option<Quantity>, String> {
         announced_x(self, entry)

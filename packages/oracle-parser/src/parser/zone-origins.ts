@@ -1,7 +1,7 @@
 // Origin zones of an event stated by exclusion. CR 601.2a: casting moves the
 // card from the zone it is in to the stack, so "from anywhere other than your
 // hand" restricts that origin; it never describes where the spell is now.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ZoneRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

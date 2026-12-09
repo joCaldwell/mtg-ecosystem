@@ -1,6 +1,6 @@
 //! P6.9 finite sacrifice programs. Pinned CR 118.8, 601.2c/h, 602.2b,
 //! 603.2c/10a, 608.2h, 700.4, 701.21a, 101.4, 800.4a and 509.1b.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::Pred;
 impl RulesTxn {

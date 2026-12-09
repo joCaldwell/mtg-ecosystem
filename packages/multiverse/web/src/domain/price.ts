@@ -7,6 +7,11 @@ export function formatPrice(cents: number, currency: Currency = "USD"): string {
   return `${currency === "EUR" ? "€" : "$"}${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+/** A deck's total to the whole unit, for a facts line ("about $161"). */
+export function wholePrice(cents: number, currency: Currency = "USD"): string {
+  return `${currency === "EUR" ? "€" : "$"}${Math.round(cents / 100).toLocaleString("en-US")}`;
+}
+
 /** The sentence that goes with a total, for a tooltip or a caption. */
 export function costCaption(cost: { unpriced: number; as_of: string | null; store?: Store; currency?: Currency }): string {
   const parts = ["Every card at its cheapest printing"];

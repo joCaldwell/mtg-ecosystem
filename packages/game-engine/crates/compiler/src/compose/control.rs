@@ -41,8 +41,8 @@
 //! `compose.control:you_do`. A destroy step uses its checked optional-target
 //! procedure.
 //!
-//! Pinned Comprehensive Rules 2026-09-25:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! Pinned Comprehensive Rules 2026-11-06:
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{Cmp, Cond, Node, Ref, ResolutionCost};
 use resolution::vocabulary::{RefEntry, ResolvedRef};
@@ -1032,7 +1032,7 @@ impl Site<'_> {
                 // negation that false would choose a branch, so no negation
                 // may hold the read; and whichever branch then runs acts
                 // only on that illegal target, so it does nothing.
-                // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+                // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
                 if negates_target(&condition, slot, false) {
                     return reject("condition:negated_target_read");
                 }
@@ -1062,7 +1062,7 @@ impl Site<'_> {
             // and binds the same announced targets; only one branch runs,
             // and `self_replacement_read` keeps any later step from reading
             // either.
-            // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+            // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
             let chosen = self.optional(PlayerExpr::you(self.context), Box::new(replacement))?;
             // A hidden-card selection folds its may into the selection
             // (CR 402.3), which records no decision to fall back on.

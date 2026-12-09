@@ -2,7 +2,7 @@
 // spell's mana cost, so an effect can offer an alternative to it, chosen as
 // the ability is activated (601.2b, 601.2f, 118.9). Additional costs,
 // increases and reductions still apply to the alternative.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { CostModificationScope, StaticEffect } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseCostList } from "./costs.ts";

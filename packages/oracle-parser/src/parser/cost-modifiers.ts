@@ -1,7 +1,7 @@
 // CR 118.7a-g preserves generic, colored, colorless and hybrid reductions;
 // 601.2f applies increases, reductions, and minimums to the total payment.
 // These effects never mutate a card's printed mana cost or mana value.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Condition, CostModification, CostModificationOccurrence, CostModificationScope, Duration, Effect, PlayerRef, StaticEffect, ZoneRef } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { isManaSymbol } from "../symbols.ts";

@@ -1,7 +1,7 @@
 //! CR 107.3m, 202.3e, 400.7, 608.3f and 707.10: a permanent's entry trigger
 //! reads the X of the spell that became it. A permanent's own X is 0, and
 //! an entry that is not a spell's resolution supplies 0.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use history_query::HistoryFact;
 use mtg_contracts::TargetDomain;
 use mtg_contracts::kir::{Tiers, definition_tiers};

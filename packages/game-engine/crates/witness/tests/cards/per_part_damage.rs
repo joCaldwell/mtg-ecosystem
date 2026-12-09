@@ -2,7 +2,7 @@
 //! once ("N damage to any target and M damage to you"). Each clause is a
 //! hit with its own amount; each distinct recipient is dealt the sum of
 //! its hits as one damage event (CR 615.10, 616.1, 702.64b).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{self, Context, DamageHit, DamageTo, SetExpr, Verb};
 use mtg_core::testkit::*;
 

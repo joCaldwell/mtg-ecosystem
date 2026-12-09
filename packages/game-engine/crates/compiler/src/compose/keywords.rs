@@ -1,6 +1,6 @@
 //! Keyword table for complete printed keyword rules.
 //!
-//! CR 702 (pinned 2026-09-25). Entwine and escalate add checked cost terms for
+//! CR 702 (pinned 2026-11-06). Entwine and escalate add checked cost terms for
 //! the chosen modes. Overload switches one simple battlefield target to
 //! a matching set. Affinity and escape share their existing lowerers'
 //! printed operand proof. Devoid's all-zone color is part of the copiable
@@ -39,7 +39,7 @@
 //! - Unproved enchant qualities need proof of the same predicate in the
 //!   Aura's announcement target, entry attachment and state-based checks.
 //!
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 pub(super) fn missing_machinery(name: &str) -> Option<&'static str> {
@@ -2664,7 +2664,7 @@ pub(crate) fn cast_keyword_trigger(
 /// The complete defining trigger of one printed triggered keyword.
 /// "This creature" forms apply to creature cards only; "this permanent"
 /// forms to permanent cards. Pinned rules text:
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn triggered(
     holder: Holder,
     keyword: &ast::KeywordInstance,

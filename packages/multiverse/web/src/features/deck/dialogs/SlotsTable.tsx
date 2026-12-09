@@ -68,7 +68,7 @@ export function SlotsTable() {
         <thead>
           <tr>
             <th rowSpan={2} scope="col">Name</th>
-            <th colSpan={2} scope="colgroup" className={styles.targetHint}>Primary only · blank = no limit</th>
+            <th colSpan={2} scope="colgroup" className={styles.targetHint}>Primary only, blank for no limit</th>
             <th rowSpan={2} scope="col">Cards</th>
             <th rowSpan={2} scope="col">
               <span className="visually-hidden">Actions</span>

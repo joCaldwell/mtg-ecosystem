@@ -1,7 +1,7 @@
 // "Put its counters on target creature you control." CR 122.2: the counters of
 // an object that left the battlefield ceased to exist, so the instruction puts
 // new counters of the same kinds and numbers (608.2h) rather than moving any.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, ObjectRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 

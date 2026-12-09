@@ -8,7 +8,7 @@ use super::*;
 /// sentence's bound X or "for each [filter]", read when the step is
 /// performed. Event results ("that many"), copies, printed names, abilities
 /// and entry modifiers reject by name.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     who: Option<&ast::PlayerRef>,

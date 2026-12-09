@@ -1,5 +1,5 @@
 //! CR 106.4, 605.1, 608.2h: fixed and counted production while resolving.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_compiler::CompileResult;
 use mtg_core::testkit::*;
 
@@ -212,7 +212,7 @@ fn production_rows(game: &Game) -> Vec<&ManaProductionFacts> {
         .collect()
 }
 
-/// CR 106.1b, 605.4a, 608.2d, 733.1: the payer chooses a type the land
+/// CR 106.1b, 605.4a, 608.2d, 734.1: the payer chooses a type the land
 /// actually produced. Its parent's and child's credits reverse together.
 #[test]
 fn mana_flare_restores_the_frozen_choice_and_reverses_abandoned_payment() {
@@ -385,7 +385,7 @@ fn mana_events_multiply_a_bundle_with_both_replacements() {
     }
 }
 
-/// CR 733.1: the dependent activation refunds both greens first. The
+/// CR 734.1: the dependent activation refunds both greens first. The
 /// originating activation then reverses both credits, its tap, and its
 /// pending Manabarbs trigger. A kept activation keeps the whole chain.
 #[test]

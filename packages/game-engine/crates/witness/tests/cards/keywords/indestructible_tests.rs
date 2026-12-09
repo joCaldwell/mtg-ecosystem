@@ -1,6 +1,6 @@
 //! Private source-backed configurations. No pool or consumer admission.
 //! CR 702.12a-c,701.8a-b,704.5f-h,701.21a,120.3,514.2,614.17c:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 fn prepared(rows: &[(&str, bool)]) -> Prepared {
     let mut c = FixtureCatalog::Witness.get().clone();

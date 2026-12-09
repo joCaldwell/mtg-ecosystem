@@ -6,7 +6,7 @@
 //! as it is now or as last known (CR 113.7a, 608.2h), and "this creature"
 //! is the recipient. No pinned ruling covers Hold for Ransom. Pinned CR
 //! 113.7a, 113.10a, 201.5a, 302.6, 602.1a, 608.2h, 613.1f, 701.21a:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Change, CounterKind, StaticEffect};
 use mtg_contracts::strict_read;
 use mtg_core::testkit::*;

@@ -1,7 +1,7 @@
 //! CR 508.1, 509.1: a filter reads whether the creature itself attacked or
 //! blocked this turn. CR 400.7: a creature that left and came back is a new
 //! object that never attacked.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::definition_tiers;
 use mtg_core::testkit::*;
 use mtg_witness::equipped::pay_and_resolve;

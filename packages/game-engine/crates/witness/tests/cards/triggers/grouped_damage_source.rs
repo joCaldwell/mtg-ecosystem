@@ -1,6 +1,6 @@
 //! CR 120.9, 400.7, 510.2, 603.2c, 608.2h: the dealer's incarnation
 //! distinguishes its damage group and determines whose life total changes.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_core::{ActivatedAbilityIdentity, TriggerEventWitness};
 

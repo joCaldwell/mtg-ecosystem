@@ -27,20 +27,20 @@ export function CardHistory({ oracleId }: { oracleId: string }) {
       {ownership.length > 0 && <section className={styles.section} aria-label="Ownership evidence">
         <Eyebrow as="h3">Ownership evidence</Eyebrow>
         {ownership.map((e, index) => <div key={e.id} className={styles.evidence}>
-          <Text size="sm">{index > 0 ? "Previously: " : ""}{e.status}{e.quantity != null ? ` · ${e.quantity} copies` : ""}{e.available_quantity != null ? ` · ${e.available_quantity} available` : ""}</Text>
+          <Text size="sm">{index > 0 ? "Previously: " : ""}{e.status}{e.quantity != null ? `, ${e.quantity} copies` : ""}{e.available_quantity != null ? `, ${e.available_quantity} available` : ""}</Text>
           <Text size="sm" tone="soft"><InlineText text={e.basis} /></Text>
-          <Text size="xs" tone="faint"><Byline agent={e.author_via === "agent"}>{e.author_display ?? e.author}</Byline> · {ago(e.created_at)}{e.source_deck_name ? ` · ${e.source_deck_name}` : ""}</Text>
+          <Text size="xs" tone="faint"><Byline agent={e.author_via === "agent"}>{e.author_display ?? e.author}</Byline>, {ago(e.created_at)}{e.source_deck_name ? `, from ${e.source_deck_name}` : ""}</Text>
         </div>)}
       </section>}
       {/* An empty history is one quiet line each, not a heading over "None". */}
       {memories.length > 0 ? <section className={styles.section}>
-        <Eyebrow as="h3">Memories linked to this card · {memories.length}</Eyebrow>
+        <Eyebrow as="h3">Memories linked to this card ({memories.length})</Eyebrow>
         {memories.map((m) => (
           <MemoryCard key={m.id} memory={m} onChanged={history.reload} />
         ))}
       </section> : history.data && decisions.length > 0 && <Text tone="muted" size="sm" as="p">No linked memories</Text>}
       {decisions.length > 0 ? <section className={styles.section}>
-        <Eyebrow as="h3">Your decisions on it in this deck · {decisions.length}</Eyebrow>
+        <Eyebrow as="h3">Your decisions on it in this deck ({decisions.length})</Eyebrow>
         {decisions.map((r) => (
           <CardDecisionRow key={r.log_id} decision={r} />
         ))}

@@ -25,7 +25,7 @@ export const STATUS_WORDS = new Set([
   "equipped", "monstrous", "face-up", "face-down", "unblocked",
   // CR 700.9, 701.15b, 701.60b: defined designations/qualifications,
   // distinct from granted keyword abilities.
-  // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+  // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
   "modified", "goaded", "suspected",
   // CR 712: a double-faced permanent with its back face up.
   "transformed",
@@ -55,7 +55,7 @@ export function wordNumber(word: string): number | undefined {
 // never establishes a subtype: "They", a shortened card name, and "Modified"
 // are not creature types. Keep canonical spelling (notably Assembly-Worker),
 // and look up exact singular forms before considering English plural suffixes.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 const SUBTYPE_NAMES = [
   "Attraction|Blood|Bobblehead|Book|Clue|Contraption|Equipment|Food|Fortification|Gold|Heartwood|Incubator",
   "Infinity|Junk|Lander|Map|Mutagen|Powerstone|Spacecraft|Stone|Treasure|Vehicle|Vibranium|Aura|Background",

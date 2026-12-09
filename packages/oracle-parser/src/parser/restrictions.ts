@@ -1,6 +1,6 @@
 // Activated-ability timing, usage limits, and explicit activation permissions.
 // These constrain activation; they are not instructions executed on resolution.
-// CR 602.2, 602.5b–e; https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// CR 602.2, 602.5b–e; https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 import type { ActivatedAbility, ActivationRestriction, PhaseName, TriggeredAbility } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";

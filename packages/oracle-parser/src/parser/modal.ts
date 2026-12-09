@@ -1,7 +1,7 @@
 // Modes are chosen as a spell/ability is put on the stack. Selected modes
 // resolve in printed order; repeat permission, per-mode costs, and pawprint
 // budgets change different parts of that procedure (CR 700.2a-i).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Ability, Effect, ModalCount, ModalOption, PlayerRef, Sentence } from '../ast.ts';
 import type { Token } from '../lexer.ts';
 import { wordNumber } from '../vocab.ts';

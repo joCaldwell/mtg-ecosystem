@@ -5,7 +5,7 @@
 //! "if you do" read of a decision made inside a condition, which Zimone and
 //! Dina's lowering generalized. Every board is checked for
 //! state validity, an exact snapshot round trip and journal recovery.
-//! Pinned CR: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! Pinned CR: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {

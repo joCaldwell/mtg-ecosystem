@@ -3,7 +3,7 @@
 // 107.17a). An ability sticker grants its ability to the object it is put on
 // (123.7); a power/toughness sticker sets that object's power and toughness
 // (123.8). Name and art stickers (123.6, 123.9) are not in the Oracle text.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Ability, ParsedLine } from '../ast.ts';
 
 /** The callback receives the original normalized starting line index. */

@@ -1,7 +1,7 @@
 // "The "legend rule" doesn't apply [to <permanents>]." CR 704.5j names the
 // state-based action; an effect can exempt permanents from it (or switch it
 // off altogether) for as long as the effect lasts.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Duration, Effect, ObjectRef, StaticEffect } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { isPluralObjectRef } from "./quantified-selections.ts";

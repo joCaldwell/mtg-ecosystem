@@ -3,7 +3,7 @@
 // the same measurement taken for the reference player, kept as an explicit
 // Amount, so each side is evaluated once when the comparison is applied
 // (CR 107.1–107.2, 608.2h). Nothing is chosen and no object is selected.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Comparison, Condition, ObjectFilter, PlayerFilter, PlayerRef, ZoneRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseMostPredicate } from "./player-most.ts";

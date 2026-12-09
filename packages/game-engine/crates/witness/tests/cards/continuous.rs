@@ -1,7 +1,7 @@
 //! current-cut witnesses for temporary combat prohibitions, printed fixed-color
 //! protection and static keyword grants. CR 508.1c, 509.1b, 514.2, 611.2a/c,
 //! 611.3a, 613.1f, 613.11, 702.3b, 702.11b, 702.12b, 702.16a/b/g/h.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 

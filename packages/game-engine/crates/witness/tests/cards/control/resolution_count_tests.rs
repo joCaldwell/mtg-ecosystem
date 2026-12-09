@@ -5,7 +5,7 @@
 //! between casting and resolution. A P/T change keeps the value it read
 //! (CR 611.2c). Every resolution is checked for state validity, a snapshot
 //! round trip and journal replay at every quantum.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{Change, Verb};
 

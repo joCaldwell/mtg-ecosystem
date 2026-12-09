@@ -1,7 +1,7 @@
-// Controlling another player (CR 723): "You control target player during
-// that player's next turn." Only control of the player changes (723.3); the
-// controller makes that player's choices and decisions for the turn (723.5).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// Controlling another player (CR 724): "You control target player during
+// that player's next turn." Only control of the player changes (724.3); the
+// controller makes that player's choices and decisions for the turn (724.5).
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, PlayerRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parsePlayerRef, parsePossessivePlayer } from "./refs.ts";
@@ -12,7 +12,7 @@ export interface PlayerControlGrammar {
 
 /** The turn is the controlled player's own next turn, printed with an
  * anaphor back to that player ("that player's", "their"); any other turn
- * owner is not the CR 723.1 effect. */
+ * owner is not the CR 724.1 effect. */
 export function parsePlayerControl(c: Cursor, g: PlayerControlGrammar): Effect[] | null {
   return c.attempt((c): Effect[] | null => {
     const who = g.actor(c, "control", "controls");

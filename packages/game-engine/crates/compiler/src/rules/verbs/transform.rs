@@ -1,10 +1,10 @@
 //! "Transform" (CR 701.27).
 use super::*;
 
-/// CR 701.27a,f: "transform this [permanent]" in the permanent's own
+/// CR 701.27a,g: "transform this [permanent]" in the permanent's own
 /// activated or triggered ability. The control layer peels "you may"
 /// (CR 608.2d). Transforming another object, a set, or from a spell rejects.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,

@@ -1,6 +1,6 @@
 //! CR 205.1b, 301.5, 303.4, 608.2b, 613.1d, 613.4c, 613.6, 613.7e, 701.3,
 //! 702.6/11/18, 704.5m/n and 800.4a.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 

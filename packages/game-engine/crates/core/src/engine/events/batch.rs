@@ -29,7 +29,7 @@ impl RulesTxn {
     // CR 700.1: grouping is explicit. Ordinary trigger matching consumes the
     // actual outcomes and group observer views. General replacement/prevention
     // consumers remain outside these closed profiles.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(crate) fn commit_batch(
         &mut self,
@@ -252,7 +252,7 @@ fn exile_without_controller(
     )?;
     // CR 603.6c, 800.4a/c: collect the actual exile inside the same
     // rule transaction as controller reconciliation.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     txn.publish_actuals(&before_event, &cause, None, &occurrences, false)?;
     txn.record_evidence(EvidenceRecord::Batch {
         batch: Box::new(CommittedBatch {

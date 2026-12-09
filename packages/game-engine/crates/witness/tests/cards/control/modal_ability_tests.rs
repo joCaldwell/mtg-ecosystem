@@ -6,7 +6,7 @@
 //! order. Every choice is checked for state validity and an exact snapshot
 //! round trip; every finished resolution replays from its journal.
 //! Pinned CR 602.2b, 603.3c, 608.2c, 700.2a-b:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{Tiers, definition_tiers};
 

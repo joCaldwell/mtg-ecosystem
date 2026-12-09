@@ -3,7 +3,7 @@
 //! change on the Aura applies first (CR 613.8a); two such Auras enchanting
 //! each other are a loop and apply in timestamp order (CR 613.8b).
 //! CR 303.4, 613.1b, 613.7m, 702.26b, 704.5m, 800.4a.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 macro_rules! fixture {

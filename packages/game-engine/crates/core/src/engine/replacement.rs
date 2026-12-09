@@ -17,7 +17,7 @@
 //! once answered, replays that same step with every answer given so far.
 //! Effects of one kind commute and leave the same effects eligible afterward,
 //! so they apply in instance order without a question.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use batch_settlement::RegenerationPermission;
 use mtg_contracts::QuantityModification;

@@ -45,7 +45,7 @@ pub(super) fn lower_until(
 /// graveyard card, or every card in the graveyard of an announced player
 /// (CR 404.1, 406.2). "You may" offers the controller the choice as the
 /// step resolves (CR 608.2d).
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Instruction, Failure> {
     let ast::EffectExile {
         optional,
@@ -308,7 +308,7 @@ fn library_owner(
 /// an uncast found card into its owner's hand; every card still exiled goes
 /// beneath its owner's library in a random order (CR 401.4). Each later
 /// step reads the exiled cards still in exile, so a cast card is gone.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(crate) fn exile_until_cast(
     player: PlayerExpr,
     found: kir::Pred,

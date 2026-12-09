@@ -19,16 +19,16 @@ impl RulesTxn {
     /// checks all read this one answer; what only a live object can show
     /// (its zone, hideaway, a permanent's kind) stays with them.
     /// - Every card and token can enter front face up.
-    /// - CR 709.3, 712.11b, 715.3: a split card's chosen half, a modal
+    /// - CR 709.3, 712.8b, 716.3: a split card's chosen half, a modal
     ///   double-faced card's back face and an Adventure are chosen as the
     ///   card is cast or played.
-    /// - CR 702.146b, 712.11a: a transforming card cast transformed (its
+    /// - CR 702.146b, 712.8a: a transforming card cast transformed (its
     ///   disturb cost) is a spell, then a permanent, with its back face up.
     /// - CR 707.8a: a token copy of a double-faced permanent with its back
     ///   face up enters with its back face up.
     ///
     /// No effect on main puts a card onto the battlefield transformed
-    /// (CR 712.14a): a move keeps the moved card's face except a land
+    /// (CR 712.11a): a move keeps the moved card's face except a land
     /// played as its back face, a modal double-faced card's choice above.
     #[inline]
     pub(crate) fn entered_face_admitted(&self, id: ObjectId) -> Result<bool, String> {
@@ -154,7 +154,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             return Err("snapshot has an impossible back face for its zone".into());
         }
     }
-    // CR 701.27a, 712.9-712.10, 712.18: only a transforming card's
+    // CR 701.27a, 701.27e, 712.7, 712.15: only a transforming card's
     // permanent has transformed, and the face it shows is a permanent.
     for object in s.rules.objects.values().filter(|o| o.transforms > 0) {
         let definition = txn.physical_definition(object.id.card)?;
@@ -238,7 +238,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     {
         return Err("snapshot has an impossible copy end".into());
     }
-    // CR 715.3d: only an adventurer card exiled as a resolving Adventure
+    // CR 716.3d: only an adventurer card exiled as a resolving Adventure
     // carries its controller's permission to play it.
     for object in s.rules.objects.values() {
         if object.entry_selection.is_some_and(|selection| {
@@ -269,7 +269,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     }) {
         return Err("snapshot designation holder is absent".into());
     }
-    // CR 113.7a, 701.27f: an ability's face and transform baseline name
+    // CR 113.7a, 701.27g: an ability's face and transform baseline name
     // a face its source card has; a spell has neither.
     for entry in s.rules.stack.iter().chain(s.rules.detached.values()) {
         if matches!(

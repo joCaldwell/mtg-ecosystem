@@ -1,7 +1,7 @@
 // Historical damage predicates on selected objects/players. CR 120.3, 120.7,
 // 400.7 and 608.2h: actual damage, its source incarnation and its recipient
 // cannot be reconstructed from damage marked or present-day life totals.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { DamageHistoryPredicate, ObjectFilter, ObjectRef, PlayerRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 

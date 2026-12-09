@@ -1,6 +1,6 @@
 //! CR 603.2c, 603.2g and 700.1: group matching actual members, after
 //! prevention and replacement, by the key specified in the event pattern.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
 //! Restore contract for a `Grouped` witness (`valid_grouped_match` and the
 //! `Batch` arm of `valid_trigger_occurrence`): members are non-empty, within

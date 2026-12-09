@@ -152,7 +152,7 @@ impl Atom {
     /// enchantment, land, or planeswalker card. Battle cards are rejected at
     /// admission (see [`crate::CardKind`]), so these five are complete. Every
     /// printed "permanent card" filter lowers through this one atom.
-    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     pub fn permanent_card() -> Self {
         use crate::CardKind;
         Self::AnyType {

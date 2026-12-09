@@ -1,5 +1,5 @@
 //! Complete finite Commander setup. CR103.5/103.5c,103.8c,903.6-.7,
-//! pinned20260925: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! pinned20261106: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //! Each shuffle or seat-local random effect consumes its own ChaCha20 stream.
 use super::*;
 use rand_chacha::ChaCha20Rng;

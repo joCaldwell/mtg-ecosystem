@@ -1,6 +1,6 @@
 //! Frozen archive witnesses for mana-spent conditions (CR 601.2h) and
 //! mana-ability delayed triggers (CR 106.6, 603.7a, 603.7e).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{ExecutionTier, LibraryPartitionDestination, definition_tiers};
 use mtg_core::testkit::*;
 use std::collections::BTreeMap;

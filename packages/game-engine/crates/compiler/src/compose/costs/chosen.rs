@@ -1,5 +1,5 @@
 //! Fixed chosen-object terms (CR 302.6, 400.3, 602.2b, 701.9, 701.13, 701.21, 701.26).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use ChosenCostAction::{Discard, Exile, ReturnToHand, Sacrifice, Tap};
 

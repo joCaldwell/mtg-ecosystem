@@ -1,5 +1,5 @@
 //! CR 400.6, 614.5–6, 616: settle a zone proposal and retain only applied rules.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::engine::{battlefield_entry, events::MoveContext, tokens::TokenIdentity};
 use mtg_contracts::kir::{Atom, Destination, Pred, ReplacementRule, Scope, ZoneExpr};

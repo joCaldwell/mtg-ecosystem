@@ -6,7 +6,7 @@
 // (kind, type, color, controller) qualify; selections ("the creature with
 // the greatest power"), event results ("the exiled card") and other definite
 // forms have their own productions.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectFilter, ObjectRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

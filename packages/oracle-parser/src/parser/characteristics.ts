@@ -2,7 +2,7 @@
 // effect retaining its affected objects across those layers (CR 613.6).
 // Replacement/addition, corresponding subtype families, and basic-land
 // setting have distinct semantics (CR 105.3, 205.1a-b, 305.7).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, ChosenValueRef, Color, GainedAbility, ObjectRef, StaticModifier, SubtypeFamily, TypeChange } from '../ast.ts';
 import { CARD_TYPES, COLORS, SUPERTYPES, canonicalSubtypeName, singularize } from '../vocab.ts';
 import { Cursor } from './cursor.ts';

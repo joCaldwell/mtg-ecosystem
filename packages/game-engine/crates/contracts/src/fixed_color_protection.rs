@@ -1,5 +1,5 @@
 //! Intrinsic creature protection from named colors, CR 702.16a–g.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 const COLORS: [(Color, &str, KeywordAbility); 5] = [
