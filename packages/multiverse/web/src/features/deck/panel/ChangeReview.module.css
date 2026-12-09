@@ -120,6 +120,8 @@
   filter: grayscale(0.8) brightness(0.6);
 }
 
+.direction { display: none; }
+
 .card {
   display: flex;
   flex-direction: column;
@@ -357,3 +359,38 @@
     flex: 1;
   }
 }
+
+/* The deck panel can be narrow even on a wide display. Keep full card names
+   and put the decision controls below each change. */
+.embedded { max-width: none; margin: 0; padding: 0; }
+.embedded .title { margin-top: 0; font-size: var(--text-xl); }
+.embedded .lede { margin-block: var(--s-3) var(--s-6); }
+.embedded .who { flex-wrap: wrap; gap: var(--s-2) var(--s-4); }
+.embedded .summary { font-size: var(--text-md); }
+.embedded .change { grid-template-columns: minmax(0, 1fr); gap: var(--s-3); }
+.embedded .pair { flex-direction: column; align-items: stretch; gap: var(--s-3); }
+.embedded .cardlet, .embedded .card { gap: var(--s-3); }
+.embedded .card { flex-direction: row; align-items: baseline; flex-wrap: wrap; }
+.embedded .name { white-space: normal; overflow-wrap: anywhere; }
+.embedded .name button {
+  border-bottom: 0;
+  text-decoration: underline dotted var(--faint);
+  text-underline-offset: var(--s-1);
+}
+.embedded .name button:hover { text-decoration-color: var(--sel); }
+.embedded :is(.glyph, .arrow, .cardlet > img, .blank) { display: none; }
+.embedded .direction { display: inline; flex: none; color: var(--add); font-weight: 600; }
+.embedded [data-out] .direction { color: var(--cut); }
+.embedded :is(.decide, .why, .reason) { grid-column: 1; }
+.embedded .decide { grid-row: auto; justify-self: start; }
+.embedded .decide button { min-width: 0; }
+.embedded .reason { width: 100%; }
+.embedded .bar {
+  bottom: 0;
+  flex-wrap: wrap;
+  gap: var(--s-4);
+  margin: 0;
+  padding: var(--s-4);
+  border-radius: var(--r-lg);
+}
+.embedded .count { flex-basis: 100%; }

@@ -14,6 +14,7 @@ export interface DeckViewModel {
   layout: DeckLayout;
   marks: Map<string, CardMark>;
   matches: DeckFilterMatches;
+  reviewCuts?: ReadonlySet<string>;
 }
 
 /** `memories: false` for read-only views: a shared deck's viewer has no

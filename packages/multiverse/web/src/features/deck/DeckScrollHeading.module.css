@@ -13,6 +13,6 @@
 }
 .heading[hidden] { display: none; }
 .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.heading > :last-child { flex: none; }
+.heading > :not(.name) { flex: none; }
 @media (max-width: 719px) { .heading { top: var(--phone-bar-h); } }
 @media not all and (max-width: 1099px) { .heading { display: none; } }

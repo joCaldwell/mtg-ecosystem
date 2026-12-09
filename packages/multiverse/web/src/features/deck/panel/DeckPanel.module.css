@@ -41,6 +41,7 @@
   overflow-y: auto;
 }
 .body[hidden] { display: none; }
+.body[data-reviewing] { padding-bottom: 0; }
 .retained { display: contents; }
 .retained[hidden] { display: none; }
 
