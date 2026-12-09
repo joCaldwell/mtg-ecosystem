@@ -379,200 +379,134 @@ impl std::error::Error for MatchAdmissionError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn catalog() -> Catalog {
-        Catalog::read(include_str!(
+
+    #[test]
+    fn pod_admission_normalizes_valid_pods_and_rejects_violations() {
+        let c = Catalog::read(include_str!(
             "../../../../tests/fixtures/expected-match-ir.json"
         ))
-        .unwrap()
-    }
-    #[test]
-    fn default_pod_is_canonical_four_legal_hundred_card_decks() {
-        let c = catalog();
+        .unwrap();
         let input =
             MatchConfig::for_profile("commander-foundations-v1", [7; 32], PlayerId(3)).unwrap();
         let pod = validate_pod(&c, &input).unwrap();
-        assert_eq!(pod.config.cards.len(), 400);
-        assert_eq!(
-            pod.config.commanders,
-            vec![CardId(0), CardId(100), CardId(200), CardId(300)]
-        );
-        assert_eq!(pod.config.mode, Mode::CommanderMatch);
-        for seat in 0..4 {
-            let owner = PlayerId(seat);
-            let own = pod
-                .config
-                .cards
-                .iter()
-                .filter(|c| c.owner == owner)
-                .collect::<Vec<_>>();
-            assert_eq!(own.len(), 100);
-            assert_eq!(
-                own.iter()
-                    .filter(|c| c.zone == Zone::Command { owner })
-                    .count(),
-                1
+        assert!(pod.config.cards.len() == 400 && pod.config.mode == Mode::CommanderMatch);
+        assert_eq!(pod.config.commanders, [0, 100, 200, 300].map(CardId));
+        for s in 0..4 {
+            let o = PlayerId(s);
+            let own: Vec<_> = pod.config.cards.iter().filter(|x| x.owner == o).collect();
+            let cnt = |z| own.iter().filter(|x| x.zone == z).count();
+            assert!(
+                own.len() == 100
+                    && cnt(Zone::Command { owner: o }) == 1
+                    && cnt(Zone::Library { owner: o }) == 99
+                    && own.iter().all(|x| x.controller == o)
             );
-            assert_eq!(
-                own.iter()
-                    .filter(|c| c.zone == Zone::Library { owner })
-                    .count(),
-                99
-            );
-            assert!(own.iter().all(|c| c.controller == owner));
         }
-        let mut reordered = input.clone();
-        for deck in &mut reordered.decks {
-            deck.cards.reverse();
-            let i = deck.cards.iter().position(|r| r.count > 1).unwrap();
-            let id = deck.cards[i].oracle_id.clone();
-            deck.cards[i].count -= 1;
-            deck.cards.push(DeckEntry {
-                oracle_id: id,
+        let mut reord = input.clone();
+        for d in &mut reord.decks {
+            d.cards.reverse();
+            let row = d.cards.iter_mut().find(|r| r.count > 1).unwrap();
+            row.count -= 1;
+            let oracle_id = row.oracle_id.clone();
+            d.cards.push(DeckEntry {
+                oracle_id,
                 count: 1,
             });
         }
-        let equivalent = validate_pod(&c, &reordered).unwrap();
-        assert_eq!(pod.match_config, equivalent.match_config);
-        assert_eq!(pod.config, equivalent.config);
+        let eq = validate_pod(&c, &reord).unwrap();
+        assert!(pod.match_config == eq.match_config && pod.config == eq.config);
         assert_eq!(
             pod.identity_digest().unwrap(),
-            equivalent.identity_digest().unwrap()
+            eq.identity_digest().unwrap()
         );
-        let mut changed = input.clone();
-        changed.seed[0] ^= 1;
-        assert_ne!(
-            pod.identity_digest().unwrap(),
-            validate_pod(&c, &changed)
-                .unwrap()
-                .identity_digest()
-                .unwrap()
-        );
-        changed = input.clone();
-        changed.starting_player = PlayerId(2);
-        assert_ne!(
-            pod.identity_digest().unwrap(),
-            validate_pod(&c, &changed)
-                .unwrap()
-                .identity_digest()
-                .unwrap()
-        );
-        for all in [
-            match_profile("commander-foundations-v1").unwrap().decks[0].clone(),
-            match_profile("commander-foundations-v1").unwrap().decks[1].clone(),
-        ] {
-            let mut x = input.clone();
-            x.decks = std::array::from_fn(|_| all.clone());
-            assert!(validate_pod(&c, &x).is_ok());
+        let flips: [fn(&mut MatchConfig); 2] =
+            [|x| x.seed[0] ^= 1, |x| x.starting_player = PlayerId(2)];
+        for f in flips {
+            let mut ch = input.clone();
+            f(&mut ch);
+            assert_ne!(
+                pod.identity_digest().unwrap(),
+                validate_pod(&c, &ch).unwrap().identity_digest().unwrap()
+            );
         }
-    }
-    #[test]
-    fn construction_rejects_bad_counts_singletons_colors_and_unsupported_cards() {
-        let c = catalog();
-        let input =
+        let prof = match_profile("commander-foundations-v1").unwrap();
+        for d in &prof.decks[..2] {
+            let mut m = input.clone();
+            m.decks = std::array::from_fn(|_| d.clone());
+            assert!(validate_pod(&c, &m).is_ok());
+        }
+        let base =
             MatchConfig::for_profile("commander-foundations-v1", [0; 32], PlayerId(0)).unwrap();
-        let mut x = input.clone();
-        x.decks[0].cards[0].count = 0;
-        assert!(matches!(
-            validate_pod(&c, &x),
-            Err(MatchAdmissionError::InvalidCount { .. })
-        ));
-        x = input.clone();
-        x.decks[0].cards[0].count = u32::MAX;
-        assert!(matches!(
-            validate_pod(&c, &x),
-            Err(MatchAdmissionError::InvalidDeckSize { .. })
-        ));
-        x = input.clone();
-        x.decks[0]
-            .cards
-            .iter_mut()
-            .find(|r| r.oracle_id == PLAINS)
-            .unwrap()
-            .count -= 1;
-        assert!(matches!(
-            validate_pod(&c, &x),
-            Err(MatchAdmissionError::InvalidDeckSize { total: 99, .. })
-        ));
-        x = input.clone();
-        x.decks[0]
-            .cards
-            .iter_mut()
-            .find(|r| r.oracle_id == PLAINS)
-            .unwrap()
-            .count -= 1;
-        x.decks[0].cards.push(DeckEntry {
-            oracle_id: OX.into(),
-            count: 1,
-        });
-        assert!(matches!(
-            validate_pod(&c, &x),
-            Err(MatchAdmissionError::SingletonName { .. })
-        ));
-        x = input.clone();
-        x.decks[0]
-            .cards
-            .iter_mut()
-            .find(|r| r.oracle_id == OX)
-            .unwrap()
-            .oracle_id = FOREST.into();
-        assert!(matches!(
-            validate_pod(&c, &x),
-            Err(MatchAdmissionError::ColorIdentity { .. })
-        ));
-        x = input.clone();
-        x.decks[0]
-            .cards
-            .iter_mut()
-            .find(|r| r.oracle_id == OX)
-            .unwrap()
-            .oracle_id = "unknown-oracle".into();
-        assert!(matches!(
-            validate_pod(&c, &x),
-            Err(MatchAdmissionError::UnsupportedCard { .. })
-        ));
-        x = input.clone();
-        x.decks[0].commander = BEARS.into();
-        assert!(matches!(
-            validate_pod(&c, &x),
-            Err(MatchAdmissionError::UnsupportedCommander { .. })
-        ));
-        x = input.clone();
-        x.decks[0]
-            .cards
-            .iter_mut()
-            .find(|r| r.oracle_id == ISAMARU)
-            .unwrap()
-            .oracle_id = PLAINS.into();
-        assert!(matches!(
-            validate_pod(&c, &x),
-            Err(MatchAdmissionError::CommanderCount { count: 0, .. })
-        ));
-        x = input.clone();
-        x.decks[0]
-            .cards
-            .iter_mut()
-            .find(|r| r.oracle_id == PLAINS)
-            .unwrap()
-            .count -= 1;
-        x.decks[0].cards.push(DeckEntry {
-            oracle_id: ISAMARU.into(),
-            count: 1,
-        });
-        assert!(matches!(
-            validate_pod(&c, &x),
-            Err(MatchAdmissionError::CommanderCount { count: 2, .. })
-        ));
-        x = input.clone();
-        x.profile = "unreviewed".into();
-        assert!(matches!(
-            validate_pod(&c, &x),
-            Err(MatchAdmissionError::UnsupportedProfile)
-        ));
-        x = input.clone();
-        x.starting_player = PlayerId(4);
-        assert!(matches!(
-            validate_pod(&c, &x),
-            Err(MatchAdmissionError::InvalidStartingPlayer)
-        ));
+        fn row<'a>(x: &'a mut MatchConfig, id: &str) -> &'a mut DeckEntry {
+            x.decks[0]
+                .cards
+                .iter_mut()
+                .find(|r| r.oracle_id == id)
+                .unwrap()
+        }
+        use MatchAdmissionError as E;
+        let bad: [(fn(&mut MatchConfig), fn(&E) -> bool); 11] = [
+            (
+                |x| x.decks[0].cards[0].count = 0,
+                |e| matches!(e, E::InvalidCount { .. }),
+            ),
+            (
+                |x| x.decks[0].cards[0].count = u32::MAX,
+                |e| matches!(e, E::InvalidDeckSize { .. }),
+            ),
+            (
+                |x| row(x, PLAINS).count -= 1,
+                |e| matches!(e, E::InvalidDeckSize { total: 99, .. }),
+            ),
+            (
+                |x| {
+                    row(x, PLAINS).count -= 1;
+                    x.decks[0].cards.push(DeckEntry {
+                        oracle_id: OX.into(),
+                        count: 1,
+                    });
+                },
+                |e| matches!(e, E::SingletonName { .. }),
+            ),
+            (
+                |x| row(x, OX).oracle_id = FOREST.into(),
+                |e| matches!(e, E::ColorIdentity { .. }),
+            ),
+            (
+                |x| row(x, OX).oracle_id = "unknown-oracle".into(),
+                |e| matches!(e, E::UnsupportedCard { .. }),
+            ),
+            (
+                |x| x.decks[0].commander = BEARS.into(),
+                |e| matches!(e, E::UnsupportedCommander { .. }),
+            ),
+            (
+                |x| row(x, ISAMARU).oracle_id = PLAINS.into(),
+                |e| matches!(e, E::CommanderCount { count: 0, .. }),
+            ),
+            (
+                |x| {
+                    row(x, PLAINS).count -= 1;
+                    x.decks[0].cards.push(DeckEntry {
+                        oracle_id: ISAMARU.into(),
+                        count: 1,
+                    });
+                },
+                |e| matches!(e, E::CommanderCount { count: 2, .. }),
+            ),
+            (
+                |x| x.profile = "unreviewed".into(),
+                |e| matches!(e, E::UnsupportedProfile),
+            ),
+            (
+                |x| x.starting_player = PlayerId(4),
+                |e| matches!(e, E::InvalidStartingPlayer),
+            ),
+        ];
+        for (f, ok) in bad {
+            let mut x = base.clone();
+            f(&mut x);
+            assert!(ok(&validate_pod(&c, &x).unwrap_err()));
+        }
     }
 }

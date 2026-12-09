@@ -846,17 +846,16 @@ impl Game {
 #[cfg(test)]
 mod history_key_tests {
     use super::*;
-    fn history() -> CommanderHistory {
-        CommanderHistory {
+
+    #[test]
+    fn history_map_keys_reject_aliases_ranges_duplicates_and_wrong_shapes() {
+        let h = CommanderHistory {
             owner: PlayerId(2),
             color_identity: vec![Color::W],
             command_casts: [(PlayerId(2), 1.into()), (PlayerId(255), 3.into())].into(),
             combat_damage: [(PlayerId(0), 22.into()), (PlayerId(3), 2.into())].into(),
-        }
-    }
-    #[test]
-    fn history_map_keys_reject_aliases_ranges_duplicates_and_wrong_shapes() {
-        let original = mtg_contracts::canonical(&history()).unwrap();
+        };
+        let original = mtg_contracts::canonical(&h).unwrap();
         for key in [
             "", "+2", "02", "-0", "-1", "256", " 2", "2 ", "2.0", "2e0", "２",
         ] {
@@ -869,14 +868,18 @@ mod history_key_tests {
                 "{key}"
             );
         }
-        let duplicate = original.replace("\"2\":\"1\"", "\"2\":\"1\",\"2\":\"2\"");
-        assert!(serde_json::from_str::<CommanderHistory>(&duplicate).is_err());
+        assert!(
+            serde_json::from_str::<CommanderHistory>(
+                &original.replace("\"2\":\"1\"", "\"2\":\"1\",\"2\":\"2\"")
+            )
+            .is_err()
+        );
         for value in [
             serde_json::json!([]),
             serde_json::json!(null),
             serde_json::json!(2),
         ] {
-            let mut bad = serde_json::to_value(history()).unwrap();
+            let mut bad = serde_json::to_value(&h).unwrap();
             bad["combat_damage"] = value;
             assert!(serde_json::from_value::<CommanderHistory>(bad).is_err());
         }

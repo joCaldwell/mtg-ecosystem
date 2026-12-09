@@ -102,31 +102,23 @@ fn snapshot_ids(text: &str) -> Result<BTreeSet<String>, String> {
 mod tests {
     use super::*;
 
-    fn args(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| (*s).to_owned()).collect()
-    }
-
     #[test]
-    fn rejects_missing_duplicate_and_conflicting_flags() {
+    fn rejects_invalid_flags_and_empty_selection() {
         for bad in [
             &[][..],
-            &["a.jsonl", "--out"][..],
-            &["a.jsonl", "--out", "o", "--out", "p"][..],
+            &["a.jsonl", "--out"],
+            &["a.jsonl", "--out", "o", "--out", "p"],
             &[
                 "a.jsonl",
                 "--only-oracle-ids",
                 "i",
                 "--only-deck-snapshot",
                 "d",
-            ][..],
-            &["a.jsonl", "--bogus", "x"][..],
+            ],
+            &["a.jsonl", "--bogus", "x"],
         ] {
-            assert!(parse(&args(bad)).is_err(), "{bad:?}");
+            assert!(parse(&bad.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()).is_err());
         }
-    }
-
-    #[test]
-    fn empty_selection_is_rejected() {
         let path = std::env::temp_dir().join(format!("coverage-ids-{}", std::process::id()));
         fs::write(&path, "# nothing\n").unwrap();
         assert!(Selection::OracleIds(path.clone()).load().is_err());

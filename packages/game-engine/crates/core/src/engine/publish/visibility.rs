@@ -2458,14 +2458,12 @@ mod tests {
         );
         let object = Driver::object(&game, 0);
         let mut txn = RulesTxn::fork(&game);
-        // Model a member whose departure occurs before one seat's disclosure.
         txn.state.knowledge.visibility[1]
             .handles
             .retain_objects(&BTreeSet::new());
         let issued = txn.issued_object_handles(object);
-        let original = issued[0].as_ref().expect("first seat had an alias");
+        let original = issued[0].as_ref().unwrap();
         assert!(issued[1].is_none());
-
         txn.state.knowledge.visibility[0]
             .handles
             .retain_objects(&BTreeSet::new());

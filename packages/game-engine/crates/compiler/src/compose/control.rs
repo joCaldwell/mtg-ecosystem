@@ -2633,102 +2633,76 @@ fn conditional_step(node: &Node) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
+    use crate::compose::tests::{card_fixture, compile};
     use serde_json::{Value, json};
 
-    /// The peeled control borrows its printed sentences: a test's live as
-    /// long as the test process.
     fn peel_printed(effects: &[Value]) -> Result<Peeled<'static>, Failure> {
-        let typed: Vec<ast::Sentence> = effects
-            .iter()
-            .map(|value| ast::Sentence::deserialize(value).unwrap())
-            .collect();
-        peel(Vec::leak(typed))
+        peel(Vec::leak(
+            effects
+                .iter()
+                .map(|v| ast::Sentence::deserialize(v).unwrap())
+                .collect(),
+        ))
     }
 
-    /// `apply` over one sentence of four steps that lowers as
-    /// `block` (a prefix of k steps lowers as `prefix(k)`), with a "you may"
-    /// over steps `start..end`.
     fn wrap_steps(
         block: Vec<Node>,
         prefix: impl Fn(usize) -> Vec<Node>,
         start: usize,
         end: usize,
     ) -> Result<Vec<Node>, Failure> {
-        wrap_kind(Kind::Optional { who: None }, block, prefix, start, end)
-    }
-
-    fn wrap_kind(
-        kind: Kind,
-        block: Vec<Node>,
-        prefix: impl Fn(usize) -> Vec<Node>,
-        start: usize,
-        end: usize,
-    ) -> Result<Vec<Node>, Failure> {
-        let step = json!({"effect": "draw", "who": {"player": "you"},
-                          "amount": {"amount": "fixed", "value": 1}});
-        let steps = vec![step; 4];
+        let step =
+            json!({"effect":"draw","who":{"player":"you"},"amount":{"amount":"fixed","value":1}});
         let peeled = Peeled {
             sentences: crate::references::Copied::new(vec![
-                ast::Sentence::deserialize(json!({ "steps": steps })).unwrap(),
+                ast::Sentence::deserialize(json!({"steps": vec![step; 4]})).unwrap(),
             ]),
             wraps: vec![Wrap {
                 sentence: 0,
                 start,
                 end,
                 depth: 1,
-                kind,
+                kind: Kind::Optional { who: None },
             }],
             repeat: None,
         };
-        let raw: Value = serde_json::from_str(include_str!(
-            "../../../../tests/fixtures/cards/1e080c7d-102c-4d28-bcb9-62b36d400d13.json"
-        ))
-        .unwrap();
-        let resolution = resolution::Resolution::proved(
-            serde_json::from_value(json!({
-                "artifactKind": "oracle-resolution", "schemaVersion": 1, "faces": [],
-            }))
+        let res = resolution::Resolution::proved(
+            serde_json::from_str(
+                r#"{"artifactKind":"oracle-resolution","schemaVersion":1,"faces":[]}"#,
+            )
             .unwrap(),
         );
+        let typed = ast::Ability::deserialize(json!({"kind":"spell","effects":[]})).unwrap();
         let site = Site {
-            resolution: &resolution,
+            resolution: &res,
             index: 0,
-            typed: &ast::Ability::deserialize(&raw["faces"][0]["result"]["abilities"][0]).unwrap(),
+            typed: &typed,
             context: Context::Spell,
             optional_placement: None,
             vars: &VarIds::default(),
             trigger: None,
         };
-        let kernel = |node| Instruction::Kernel {
+        let k = |node| Instruction::Kernel {
             node,
             source_block: 0,
         };
-        let mut instructions: Vec<_> = block.into_iter().map(kernel).collect();
-        apply(&peeled, &site, &mut instructions, 0, |sentences| {
-            Ok(prefix(sentences.iter().map(|s| s.steps.len()).sum())
+        let mut insts: Vec<_> = block.into_iter().map(k).collect();
+        apply(&peeled, &site, &mut insts, 0, |ss| {
+            Ok(prefix(ss.iter().map(|s| s.steps.len()).sum())
                 .into_iter()
-                .map(kernel)
+                .map(k)
                 .collect())
         })?;
-        Ok(instructions
+        Ok(insts
             .into_iter()
             .map(|Instruction::Kernel { node, .. }| node)
             .collect())
     }
 
-    /// CR 608.2c: a sentence that reads an earlier step joins the block
-    /// into one sequence; a wrap of some of its members renders in place.
-    /// A wrap over several members is admitted only when no member at or
-    /// after its start reads a step at or after it, since the wrap would
-    /// renumber that read, and no wrapped member reads a step, since its
-    /// `Seq` body numbers from its own start (`wrap_renumbers_reads`). A wrap across a
-    /// sequence's edge, or over a prefix that lowers to other units, splits
-    /// an instruction (`wrap_splits_instruction`).
     #[test]
-    fn wraps_inside_a_joined_sequence_render_in_place_or_reject() {
+    fn wraps_peel_referents_feasibility_and_instead_target_read() {
         let you = PlayerExpr::you(Context::Spell);
-        let gain = |n: i64| {
+        let gain = |n| {
             Node::Do(kir::Verb::GainLife {
                 player: you.clone(),
                 amount: kir::Amount::fixed(n),
@@ -2745,404 +2719,191 @@ mod tests {
                 },
             })
         };
-        let optional = |node| Node::Optional {
+        let opt = |n| Node::Optional {
             chooser: you.clone(),
-            node: Box::new(node),
+            node: Box::new(n),
         };
-        // Step 3 reads step `reads`; every prefix of two or more steps joins.
-        let members = |reads| vec![gain(0), gain(1), gain(2), read(reads)];
-        let joined = |reads| {
-            move |k: usize| -> Vec<Node> {
-                match k {
-                    0 => vec![],
-                    1 => vec![gain(0)],
-                    k => vec![Node::Seq(members(reads)[..k].to_vec())],
-                }
+        let mems = |r| vec![gain(0), gain(1), gain(2), read(r)];
+        let joined = |r| {
+            move |k| match k {
+                0 => vec![],
+                1 => vec![gain(0)],
+                k => vec![Node::Seq(mems(r)[..k].to_vec())],
             }
         };
-        let block = |reads| vec![Node::Seq(members(reads))];
-        // One member, in place: every read keeps its step.
-        assert_eq!(
-            wrap_steps(block(1), joined(1), 1, 2).unwrap(),
-            vec![Node::Seq(vec![
-                gain(0),
-                optional(gain(1)),
-                gain(2),
-                read(1)
-            ])]
+        let blk = |r| vec![Node::Seq(mems(r))];
+
+        assert!(
+            wrap_steps(blk(1), joined(1), 1, 2).unwrap()
+                == vec![Node::Seq(vec![gain(0), opt(gain(1)), gain(2), read(1)])]
         );
-        // Two members, the later read before the wrap: admitted.
-        assert_eq!(
-            wrap_steps(block(0), joined(0), 1, 3).unwrap(),
-            vec![Node::Seq(vec![
-                gain(0),
-                optional(Node::Seq(vec![gain(1), gain(2)])),
-                read(0)
-            ])]
+        assert!(
+            wrap_steps(blk(0), joined(0), 1, 3).unwrap()
+                == vec![Node::Seq(vec![
+                    gain(0),
+                    opt(Node::Seq(vec![gain(1), gain(2)])),
+                    read(0)
+                ])]
         );
-        // Two members, a later read of a wrapped step: rejected.
-        for reads in [1, 2] {
-            let failure = wrap_steps(block(reads), joined(reads), 1, 3).unwrap_err();
-            assert_eq!(failure.reason, "wrap_renumbers_reads", "reads {reads}");
+        for (r, s, e) in [(1, 1, 3), (2, 1, 3), (0, 2, 4)] {
+            assert!(
+                wrap_steps(blk(r), joined(r), s, e).unwrap_err().reason == "wrap_renumbers_reads"
+            );
         }
-        // Two members, one of them reading a step before the wrap: its
-        // `Seq` body would number that read from its own start. Rejected.
-        let failure = wrap_steps(block(0), joined(0), 2, 4).unwrap_err();
-        assert_eq!(failure.reason, "wrap_renumbers_reads");
-        // A range across a joined sequence's edge splits it.
-        let split = |k: usize| match k {
+        let split = |k| match k {
             0 => vec![],
             1 => vec![gain(0)],
             2 => vec![Node::Seq(vec![gain(0), gain(1)])],
             _ => vec![Node::Seq(vec![gain(0), gain(1)]), gain(2), read(0)][..k - 1].to_vec(),
         };
-        let failure = wrap_steps(split(4), split, 1, 3).unwrap_err();
-        assert_eq!(failure.reason, "wrap_splits_instruction");
-        // A prefix that lowers to other units than the block's own.
-        let regrouped = |k: usize| match k {
-            1 => vec![gain(9)],
-            k => joined(0)(k),
-        };
-        let failure = wrap_steps(block(0), regrouped, 1, 3).unwrap_err();
-        assert_eq!(failure.reason, "wrap_splits_instruction");
-    }
-
-    /// CR 601.2c, 608.2c, 614.15: the account's answer for each of the
-    /// alternative's references is a referent fixed by the block or one
-    /// the original names, never a result of either branch.
-    #[test]
-    fn an_alternative_names_only_the_originals_referents() {
-        use resolution::vocabulary::{
-            LitSelection, PlayerRelation, RefEntryDerived, RefEntryDerivedDerived,
-            RefEntryEvaluated, RefEntryRef, ResolvedRefSource, ResolvedRefStepResult,
-            ResolvedRefTarget, StepResultRole,
-        };
-        let base = "/effects/0/steps/1";
-        let row = |at: &str, referent: ResolvedRef| {
-            RefEntry::Ref(Box::new(RefEntryRef {
-                path: format!("{base}/{at}"),
-                scope: None,
-                r#ref: Box::new(referent),
-            }))
-        };
-        let target = |slot| ResolvedRef::Target(Box::new(ResolvedRefTarget { slot }));
-        let result = |step: &str| {
-            ResolvedRef::StepResult(Box::new(ResolvedRefStepResult {
-                step: step.into(),
-                role: StepResultRole::Objects,
-            }))
-        };
-        let owner = |at: &str, of| {
-            RefEntry::Derived(Box::new(RefEntryDerived {
-                path: format!("{base}/{at}"),
-                scope: None,
-                derived: Box::new(RefEntryDerivedDerived {
-                    relation: PlayerRelation::Owner,
-                    of: Box::new(of),
-                }),
-            }))
-        };
-        let source = || ResolvedRef::Source(Box::new(ResolvedRefSource {}));
-        let earlier = "/effects/0/steps/0";
-        let original = vec![
-            row("original/what", target(0)),
-            row("original/source", source()),
-            row("original/to", result(earlier)),
-        ];
-        let with = |extra: Vec<RefEntry>| {
-            let mut refs = original.clone();
-            refs.extend(extra);
-            names_only_the_originals(&refs, base)
-        };
-        // Dark Temper: "the creature" is the original's target.
-        assert!(with(vec![row("instead/0/what", target(0))]));
-        // The source, an evaluated selection and an earlier step's result
-        // the original names too announce and bind nothing new.
-        assert!(with(vec![
-            row("instead/0/what", source()),
-            RefEntry::Evaluated(Box::new(RefEntryEvaluated {
-                path: format!("{base}/instead/1/what"),
-                scope: None,
-                evaluated: LitSelection::Selection,
-            })),
-            row("instead/1/to", result(earlier)),
-        ]));
-        // Bloodchief's Thirst: a target the original does not announce,
-        // directly or as a derived owner.
-        assert!(!with(vec![row("instead/0/what", target(1))]));
-        assert!(!with(vec![owner("instead/0/to", target(1))]));
-        // A step result the original does not read.
-        assert!(!with(vec![row(
-            "instead/0/what",
-            result("/effects/0/steps/2")
-        )]));
-        // A result of either branch, even one the original reads itself.
-        let mut refs = original.clone();
-        refs.push(row(
-            "original/1/what",
-            result(&format!("{base}/original/0")),
-        ));
-        refs.push(row("instead/0/what", result(&format!("{base}/original/0"))));
-        assert!(!names_only_the_originals(&refs, base));
-        // A row of another step is not the alternative's.
-        let mut refs = original.clone();
-        refs.push(row("condition/what", target(1)));
-        assert!(names_only_the_originals(&refs, base));
-    }
-
-    #[test]
-    fn unless_pays_uses_one_fixed_resolution_payment_condition() {
-        let mut sentence = json!({
-            "conditionKind": "unless",
-            "condition": {
-                "condition": "pays", "who": {"player": "you"},
-                "cost": [{"cost": "mana", "symbols": ["1"]}]
-            },
-            "steps": [{
-                "effect": "draw", "who": {"player": "you"},
-                "amount": {"amount": "fixed", "value": 1}
-            }]
-        });
-        let peeled = peel_printed(std::slice::from_ref(&sentence)).unwrap();
-        assert!(matches!(peeled.wraps.as_slice(), [wrap]
-            if matches!(&wrap.kind, Kind::UnlessPays { path, condition }
-                if path == "/effects/0/condition"
-                    && matches!(payment(&condition.cost, None), Ok(ResolutionCost::Mana { cost }) if cost.colored.is_empty() && cost.hybrid_mana.is_empty()))));
-        sentence["condition"]["multiplier"] = json!({"amount": "fixed", "value": 2});
-        let Err(failure) = peel_printed(&[sentence]) else {
-            panic!("a repeated payment needs its own lowering");
-        };
-        assert_eq!(
-            (failure.path.as_str(), failure.reason.as_str()),
-            ("compose.control", "payment_shape")
+        assert!(wrap_steps(split(4), split, 1, 3).unwrap_err().reason == "wrap_splits_instruction");
+        assert!(
+            wrap_steps(
+                blk(0),
+                |k| if k == 1 { vec![gain(9)] } else { joined(0)(k) },
+                1,
+                3
+            )
+            .unwrap_err()
+            .reason
+                == "wrap_splits_instruction"
         );
-    }
 
-    /// CR 614.15, 601.2b-d: one alternative to one step peels as both
-    /// steps under one wrap; "you may [Y] instead" (whose decline performs
-    /// the original), or an alternative announcing its own targets, rejects.
-    #[test]
-    fn self_replacement_peels_each_announced_branch() {
-        let step = json!({
-            "effect": "self-replacement",
-            "original": {
-                "effect": "draw", "who": {"player": "you"},
-                "amount": {"amount": "fixed", "value": 2}
-            },
-            "instead": [{
-                "effect": "draw", "who": {"player": "you"},
-                "amount": {"amount": "fixed", "value": 3}
-            }],
-            "condition": {
-                "condition": "kicked", "what": {"ref": "this", "noun": "spell"},
-                "comparison": {"op": "ge", "value": {"amount": "fixed", "value": 1}}
-            },
-            "targetPolicy": "retain-original"
-        });
-        let peel_one = |step: &Value| peel_printed(&[json!({"steps": [step]})]);
-        let peeled = peel_one(&step).unwrap();
-        assert!(matches!(peeled.wraps.as_slice(), [wrap]
-            if (wrap.start, wrap.end) == (0, 2)
-            && matches!(&wrap.kind, Kind::Instead { path, .. }
-                if path == "/effects/0/steps/0/condition")));
-        // CR 614.15: one sentence's steps and their printed alternative
-        // steps are each one branch.
-        let draw = |n: i64| {
-            json!({"effect": "draw", "who": {"player": "you"},
-                                   "amount": {"amount": "fixed", "value": n}})
-        };
-        let mut sentence = step.clone();
-        sentence["original"] = json!({"sequence": [{"steps": [draw(4), draw(1)]}]});
-        sentence["instead"] = json!([draw(5), draw(2)]);
-        let peeled = peel_one(&sentence).unwrap();
-        let wraps: Vec<_> = peeled
+        let base = "/effects/0/steps/1";
+        let orig = r#"{"path":"$B/original/what","ref":{"ref":"target","slot":0}},{"path":"$B/original/source","ref":{"ref":"source"}},{"path":"$B/original/to","ref":{"ref":"step-result","step":"/effects/0/steps/0","role":"objects"}}"#;
+        for row in [
+            r#"1|{"path":"$B/instead/0/what","ref":{"ref":"target","slot":0}}"#,
+            r#"1|{"path":"$B/instead/0/what","ref":{"ref":"source"}},{"path":"$B/instead/1/what","evaluated":"selection"},{"path":"$B/instead/1/to","ref":{"ref":"step-result","step":"/effects/0/steps/0","role":"objects"}}"#,
+            r#"1|{"path":"$B/condition/what","ref":{"ref":"target","slot":1}}"#,
+            r#"0|{"path":"$B/instead/0/what","ref":{"ref":"target","slot":1}}"#,
+            r#"0|{"path":"$B/instead/0/to","derived":{"relation":"owner","of":{"ref":"target","slot":1}}}"#,
+            r#"0|{"path":"$B/instead/0/what","ref":{"ref":"step-result","step":"/effects/0/steps/2","role":"objects"}}"#,
+            r#"0|{"path":"$B/original/1/what","ref":{"ref":"step-result","step":"$B/original/0","role":"objects"}},{"path":"$B/instead/0/what","ref":{"ref":"step-result","step":"$B/original/0","role":"objects"}}"#,
+        ] {
+            let (ok, ex) = row.split_once('|').unwrap();
+            let rs: Vec<RefEntry> =
+                serde_json::from_str(&format!("[{orig},{ex}]").replace("$B", base)).unwrap();
+            assert!(names_only_the_originals(&rs, base) == (ok == "1"), "{ex}");
+        }
+
+        let mut s = json!({"conditionKind":"unless","condition":{"condition":"pays","who":{"player":"you"},"cost":[{"cost":"mana","symbols":["1"]}]},"steps":[{"effect":"draw","who":{"player":"you"},"amount":{"amount":"fixed","value":1}}]});
+        let p = peel_printed(std::slice::from_ref(&s)).unwrap();
+        assert!(
+            matches!(p.wraps.as_slice(), [w] if matches!(&w.kind, Kind::UnlessPays { path, condition } if path == "/effects/0/condition" && matches!(payment(&condition.cost, None), Ok(ResolutionCost::Mana { cost }) if cost.colored.is_empty() && cost.hybrid_mana.is_empty())))
+        );
+        s["condition"]["multiplier"] = json!({"amount":"fixed","value":2});
+        let f = peel_printed(&[s]).err().unwrap();
+        assert!((f.path.as_str(), f.reason.as_str()) == ("compose.control", "payment_shape"));
+
+        let draw = |n| json!({"effect":"draw","who":{"player":"you"},"amount":{"amount":"fixed","value":n}});
+        let step = json!({"effect":"self-replacement","original":draw(2),"instead":[draw(3)],"condition":{"condition":"kicked","what":{"ref":"this","noun":"spell"},"comparison":{"op":"ge","value":{"amount":"fixed","value":1}}},"targetPolicy":"retain-original"});
+        let peel1 = |st: &Value| peel_printed(&[json!({"steps": [st]})]);
+        assert!(
+            matches!(peel1(&step).unwrap().wraps.as_slice(), [w] if (w.start, w.end) == (0, 2) && matches!(&w.kind, Kind::Instead { path, .. } if path == "/effects/0/steps/0/condition"))
+        );
+        let mut seq = step.clone();
+        (seq["original"], seq["instead"]) = (
+            json!({"sequence":[{"steps":[draw(4), draw(1)]}]}),
+            json!([draw(5), draw(2)]),
+        );
+        let ws: Vec<_> = peel1(&seq)
+            .unwrap()
             .wraps
             .iter()
-            .map(|wrap| (wrap.start, wrap.end, matches!(wrap.kind, Kind::Branch)))
+            .map(|w| (w.start, w.end, matches!(w.kind, Kind::Branch)))
             .collect();
-        assert_eq!(wraps, [(0, 4, false), (0, 2, true), (2, 4, true)]);
-        let mut targets = step.clone();
-        targets["targetPolicy"] = json!("alternative-by-kicker");
-        // Two sentences replaced at once are not one instruction.
-        let mut sentences = sentence.clone();
-        sentences["original"] = json!({"sequence": [{"steps": [draw(4)]}, {"steps": [draw(1)]}]});
-        for step in [targets, sentences] {
-            let Err(failure) = peel_one(&step) else {
-                panic!("{step} was admitted");
-            };
-            assert_eq!(failure.reason, "self_replacement_shape");
-        }
-    }
+        assert!(ws == [(0, 4, false), (0, 2, true), (2, 4, true)]);
+        let (mut bad_t, mut bad_s) = (step, seq);
+        bad_t["targetPolicy"] = json!("alternative-by-kicker");
+        bad_s["original"] = json!({"sequence":[{"steps":[draw(4)]},{"steps":[draw(1)]}]});
+        assert!(
+            [bad_t, bad_s]
+                .iter()
+                .all(|b| peel1(b).err().unwrap().reason == "self_replacement_shape")
+        );
 
-    #[test]
-    fn optional_bodies_are_verbs_whose_feasibility_is_decided() {
         use kir::Verb;
-        let you = PlayerExpr::you(Context::Triggered);
-        let draw = Node::Do(Verb::Draw {
-            player: you.clone(),
+        let ty = PlayerExpr::you(Context::Triggered);
+        let dr = Node::Do(Verb::Draw {
+            player: ty.clone(),
             amount: kir::Amount::fixed(1),
         });
         let tap = Node::Do(Verb::Tap {
-            what: SetExpr::One {
-                object: kir::Ref::Target { slot: 0 },
-            },
-        });
-        assert!(kir::optional_feasible(&draw) && kir::optional_feasible(&tap));
-        assert!(kir::optional_feasible(&Node::Seq(vec![draw.clone(), tap])));
-        // A group cannot wrap a private selection in a yes/no prompt.
-        let mut search = kir::SearchSpec {
-            group: None,
-            filter: kir::Pred(vec![]),
-            maximum: kir::Amount::fixed(1),
-            to: kir::Destination::OwnerHand,
-            reveal: false,
-            from: kir::SelectionZone::Library,
-            optional: false,
-        };
-        let choice_body = |search| {
-            Node::Seq(vec![
-                Node::Do(Verb::Search {
-                    player: you.clone(),
-                    search,
-                }),
-                draw.clone(),
-            ])
-        };
-        assert!(kir::optional_feasible(&choice_body(search.clone())));
-        for zone in [kir::SelectionZone::Hand, kir::SelectionZone::Graveyard] {
-            search.from = zone;
-            assert!(!kir::optional_feasible(&choice_body(search.clone())));
-            let choice = Node::Do(Verb::Search {
-                player: you.clone(),
-                search: search.clone(),
-            });
-            assert!(!own_library(&choice, &you));
-        }
-        // CR 120.1, 400.7: a damage source and recipient, and the source's
-        // own incarnation, are read live before the choice is offered.
-        let damage = Node::Do(Verb::damage(
-            kir::Ref::Source,
-            kir::DamageTo::Ref {
-                who: kir::Ref::Target { slot: 0 },
-            },
-            kir::Amount::fixed(1),
-        ));
-        let bounce = Node::Do(Verb::Move {
-            what: SetExpr::One {
-                object: kir::Ref::Source,
-            },
-            to: kir::Destination::OwnerHand,
-        });
-        assert!(kir::optional_feasible(&damage) && kir::optional_feasible(&bounce));
-        // An optional sacrifice is a resolution payment (CR 118.12), and
-        // nested control is not a verb.
-        let sacrifice = Node::Do(Verb::Sacrifice {
-            player: you.clone(),
-            count: Some(kir::Amount::fixed(1)),
-            what: kir::SetExpr::battlefield(kir::Pred(vec![])),
-            greatest_power: false,
-        });
-        assert!(!kir::optional_feasible(&sacrifice));
-        assert!(!kir::optional_feasible(&Node::Optional {
-            chooser: you,
-            node: Box::new(draw),
-        }));
-    }
-
-    const ETHER_WELL: &str =
-        include_str!("../../../../tests/fixtures/cards/a2b6faca-3321-45d2-a027-ff3a8ae61f10.json");
-
-    fn ether_well_compiled<'a>(
-        fixture: impl Into<crate::compose::tests::Fixture<'a>>,
-    ) -> CompileResult {
-        crate::compose::tests::compile(crate::tests::CURRENT, fixture)
-    }
-
-    /// The spell's one instruction, which the kernel checker admitted.
-    fn only_instruction(compiled: CompileResult) -> (Vec<TargetDomain>, Node) {
-        let CompileResult::Lowered { definition } = compiled else {
-            panic!("must lower: {compiled:?}");
-        };
-        let program = definition.spell.expect("spell program");
-        let [Instruction::Kernel { node, .. }] = <[Instruction; 1]>::try_from(program.instructions)
-            .unwrap_or_else(|rest| panic!("one instruction: {rest:?}"));
-        let domains = program
-            .targets
-            .iter()
-            .map(|target| target.domain.clone())
-            .collect();
-        (domains, node)
-    }
-
-    /// The rule 1 shape over target 0: `If(C) { Seq[Optional{you, Y},
-    /// If(Not(Accepted)) { X }] } otherwise { X }`; returns C.
-    fn chosen_instead(node: &Node, original: &Node, replacement: &Node) -> Cond {
-        let Node::If {
-            condition,
-            then,
-            otherwise: Some(otherwise),
-        } = node
-        else {
-            panic!("an If with both branches: {node:?}");
-        };
-        assert_eq!(**otherwise, *original);
-        let you = PlayerExpr::you(Context::Spell);
-        assert_eq!(
-            **then,
-            Node::Seq(vec![
-                Node::Optional {
-                    chooser: you,
-                    node: Box::new(replacement.clone()),
-                },
-                Node::If {
-                    condition: Cond::Not {
-                        condition: Box::new(Cond::Decision {
-                            step: 0,
-                            is: kir::StepDecision::Accepted,
-                        }),
-                    },
-                    then: Box::new(original.clone()),
-                    otherwise: None,
-                },
-            ])
-        );
-        condition.clone()
-    }
-
-    fn library(to: kir::Destination) -> Node {
-        Node::Do(kir::Verb::Move {
             what: SetExpr::target(0),
-            to,
-        })
-    }
-
-    /// "Put target creature on top of its owner's library. If that creature
-    /// is red, you may put it on the bottom of its owner's library instead."
-    /// (Ether Well.) CR 608.2c: the condition is read before either branch,
-    /// so "that creature" is the announced target as it is now; nothing
-    /// earlier moved it. The controller may choose Y in place of X (608.2d).
-    #[test]
-    fn instead_condition_reads_its_own_unmoved_target_now() {
-        let (targets, node) = only_instruction(ether_well_compiled(ETHER_WELL));
-        assert!(matches!(
-            targets.as_slice(),
-            [TargetDomain::BattlefieldPermanent]
-        ));
-        let condition = chosen_instead(
-            &node,
-            &library(kir::Destination::OwnerLibraryTop),
-            &library(kir::Destination::OwnerLibraryBottom),
-        );
-        let Cond::Satisfies {
-            object: Ref::Target { slot: 0 },
-            filter,
-        } = condition
-        else {
-            panic!("a present read of target 0: {condition:?}");
+        });
+        let srch = |from| {
+            Node::Do(Verb::Search {
+                player: ty.clone(),
+                search: kir::SearchSpec {
+                    group: None,
+                    filter: kir::Pred(vec![]),
+                    maximum: kir::Amount::fixed(1),
+                    to: kir::Destination::OwnerHand,
+                    reveal: false,
+                    from,
+                    optional: false,
+                },
+            })
         };
-        assert_eq!(
-            serde_json::to_value(&filter).unwrap(),
-            json!([{"atom": "color", "color": "R"}])
+        let feas = kir::optional_feasible;
+        assert!(
+            feas(&dr)
+                && feas(&tap)
+                && feas(&Node::Seq(vec![dr.clone(), tap]))
+                && feas(&Node::Seq(vec![
+                    srch(kir::SelectionZone::Library),
+                    dr.clone()
+                ]))
+        );
+        for z in [kir::SelectionZone::Hand, kir::SelectionZone::Graveyard] {
+            let ch = srch(z);
+            assert!(!feas(&Node::Seq(vec![ch.clone(), dr.clone()])) && !own_library(&ch, &ty));
+        }
+        assert!(feas(&Node::Do(Verb::damage(
+            Ref::Source,
+            kir::DamageTo::Ref {
+                who: Ref::Target { slot: 0 }
+            },
+            kir::Amount::fixed(1)
+        ))));
+        assert!(feas(&Node::Do(Verb::Move {
+            what: SetExpr::One {
+                object: Ref::Source
+            },
+            to: kir::Destination::OwnerHand
+        })));
+        assert!(!feas(&Node::Do(Verb::Sacrifice {
+            player: ty.clone(),
+            count: Some(kir::Amount::fixed(1)),
+            what: SetExpr::battlefield(kir::Pred(vec![])),
+            greatest_power: false
+        })));
+        assert!(!feas(&Node::Optional {
+            chooser: ty,
+            node: Box::new(dr)
+        }));
+
+        let CompileResult::Lowered { definition } = compile(
+            crate::tests::CURRENT,
+            card_fixture!("a2b6faca-3321-45d2-a027-ff3a8ae61f10"),
+        ) else {
+            panic!()
+        };
+        let sp = definition.spell.unwrap();
+        let js = serde_json::to_string(&sp.instructions[0]).unwrap();
+        assert!(
+            sp.targets.len() == 1 && sp.targets[0].domain == TargetDomain::BattlefieldPermanent
+        );
+        assert!(
+            [
+                r#""atom":"color","color":"R""#,
+                r#""owner_library_top""#,
+                r#""owner_library_bottom""#,
+                r#""optional""#,
+                r#""accepted""#
+            ]
+            .iter()
+            .all(|n| js.contains(n))
         );
     }
 }

@@ -329,153 +329,74 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picks_offer_only_prefixes_extending_to_a_joint_solution() {
-        let slot = |allowed: Vec<u32>| Slot {
-            role: SlotRole::Choice,
-            subject: None,
-            allowed,
-            min: 0,
-            max: 1,
-            repeat: false,
-        };
-        let mut d = Decision {
-            id: DecisionToken("slots".into()),
-            player: PlayerId(0),
-            reason: Reason::Blockers,
-            candidates: vec![
-                Candidate::Player {
-                    player: PlayerId(1),
-                },
-                Candidate::Player {
-                    player: PlayerId(2),
-                },
-            ],
-            shape: Shape::Pick {
-                slots: vec![slot(vec![0, 1]), slot(vec![0, 1])],
-                rules: vec![
-                    JointRule::PickedAtLeast {
-                        candidates: vec![0],
-                        count: 2,
-                    },
-                    JointRule::Total { min: 1, max: 2 },
-                ],
-            },
-        };
-        let allowed = |d: &Decision<Viewer>, prefix: &[usize]| {
-            let Step::Choose(c) = Composer::compose(d, prefix, None).unwrap() else {
-                panic!("expected mask")
+    fn composer_enforces_joint_prefixes_fail_to_find_and_complete_orders() {
+        let j = |s: &str| serde_json::from_str::<Decision<Viewer>>(s).unwrap();
+        let allowed = |d: &Decision<Viewer>, pfx: &[usize]| -> Vec<usize> {
+            let Step::Choose(c) = Composer::compose(d, pfx, None).unwrap() else {
+                panic!()
             };
             c.pointer
                 .iter()
                 .enumerate()
                 .filter(|(_, v)| **v != 0)
                 .map(|(i, _)| i)
-                .collect::<Vec<_>>()
+                .collect()
         };
-        assert_eq!(allowed(&d, &[0]), vec![0]);
-        assert_eq!(allowed(&d, &[STOP]), vec![1]);
-        if let Shape::Pick { rules, .. } = &mut d.shape {
-            rules.push(JointRule::Distinct { slots: vec![0, 1] });
-        }
+        let ans =
+            |d: &Decision<Viewer>, pfx: &[usize]| match Composer::compose(d, pfx, None).unwrap() {
+                Step::Answer(a) => a,
+                _ => panic!("expected answer"),
+            };
+        let mut d = j(
+            r#"{"token":"slots","player":0,"reason":{"reason":"blockers"},"candidates":[{"candidate":"player","player":1},{"candidate":"player","player":2}],"shape":{"shape":"pick","slots":[{"role":{"role":"choice"},"subject":null,"allowed":[0,1],"min":0,"max":1,"repeat":false},{"role":{"role":"choice"},"subject":null,"allowed":[0,1],"min":0,"max":1,"repeat":false}],"rules":[{"rule":"picked_at_least","candidates":[0],"count":2},{"rule":"total","min":1,"max":2}]}}"#,
+        );
+        assert_eq!(
+            (allowed(&d, &[0]), allowed(&d, &[STOP])),
+            (vec![0], vec![1])
+        );
+        let Shape::Pick { rules, .. } = &mut d.shape else {
+            unreachable!()
+        };
+        rules.push(JointRule::Distinct { slots: vec![0, 1] });
         assert_eq!(allowed(&d, &[]), vec![1, STOP]);
         let Shape::Pick { slots, rules } = &mut d.shape else {
             unreachable!()
         };
         slots.truncate(1);
-        slots[0].repeat = true;
-        slots[0].max = 2;
+        (slots[0].repeat, slots[0].max) = (true, 2);
         rules.pop();
         assert_eq!(allowed(&d, &[0]), vec![0]);
-        assert!(matches!(
-            Composer::compose(&d, &[0, 0], None).unwrap(),
-            Step::Answer(_)
-        ));
-    }
-    /// CR 701.23b, 701.22a: a search with a stated quality may find nothing
-    /// (the stop pointer is offered first), and an order of the cards going
-    /// back on top must name each of them once before it stops.
-    #[test]
-    fn library_choices_offer_fail_to_find_and_complete_orders() {
-        let objects = |n: usize| {
-            (0..n)
-                .map(|i| Candidate::Object {
-                    object: ObjectHandle(format!("v0-o{i}")),
-                })
-                .collect::<Vec<_>>()
-        };
-        let search = Decision {
-            id: DecisionToken("search".into()),
-            player: PlayerId(0),
-            reason: Reason::SearchLibrary,
-            candidates: objects(2),
-            shape: Shape::Pick {
-                slots: vec![Slot {
-                    role: SlotRole::Choice,
-                    subject: None,
-                    allowed: vec![0, 1],
-                    min: 0,
-                    max: 1,
-                    repeat: false,
-                }],
-                rules: vec![],
-            },
-        };
-        let Step::Choose(c) = Composer::compose(&search, &[], None).unwrap() else {
-            panic!("expected mask")
-        };
-        assert_eq!((c.pointer[0], c.pointer[1], c.pointer[STOP]), (1, 1, 1));
-        assert!(matches!(
-            Composer::compose(&search, &[STOP], None).unwrap(),
-            Step::Answer(Answer::Pick { picks }) if picks == vec![Vec::<u32>::new()]
-        ));
-        assert!(matches!(
-            Composer::compose(&search, &[1], None).unwrap(),
-            Step::Answer(Answer::Pick { picks }) if picks == vec![vec![1]]
-        ));
-        // CR 701.23a: a library with no matching card is still inspected;
-        // the only pointer is the stop that finds nothing.
-        let none = Decision {
-            candidates: vec![],
-            shape: Shape::Pick {
-                slots: vec![Slot {
-                    role: SlotRole::Choice,
-                    subject: None,
-                    allowed: vec![],
-                    min: 0,
-                    max: 0,
-                    repeat: false,
-                }],
-                rules: vec![],
-            },
-            ..search.clone()
-        };
-        let Step::Choose(c) = Composer::compose(&none, &[], None).unwrap() else {
-            panic!("expected mask")
-        };
-        assert_eq!(c.pointer.iter().filter(|p| **p == 1).count(), 1);
-        assert_eq!(c.pointer[STOP], 1);
-        assert!(matches!(
-            Composer::compose(&none, &[STOP], None).unwrap(),
-            Step::Answer(Answer::Pick { picks }) if picks == vec![Vec::<u32>::new()]
-        ));
-        let order = Decision {
-            id: DecisionToken("order".into()),
-            player: PlayerId(0),
-            reason: Reason::OrderLibraryTop,
-            candidates: objects(2),
-            shape: Shape::Order {
-                items: vec![0, 1],
-                min: 2,
-                max: 2,
-            },
-        };
-        let Step::Choose(c) = Composer::compose(&order, &[1], None).unwrap() else {
-            panic!("expected mask")
-        };
-        assert_eq!((c.pointer[0], c.pointer[1], c.pointer[STOP]), (1, 0, 0));
-        assert!(matches!(
-            Composer::compose(&order, &[1, 0], None).unwrap(),
-            Step::Answer(Answer::Order { order }) if order == vec![1, 0]
-        ));
+        let _ = ans(&d, &[0, 0]);
+        let search = j(
+            r#"{"token":"search","player":0,"reason":{"reason":"search_library"},"candidates":[{"candidate":"object","object":"v0-o0"},{"candidate":"object","object":"v0-o1"}],"shape":{"shape":"pick","slots":[{"role":{"role":"choice"},"subject":null,"allowed":[0,1],"min":0,"max":1,"repeat":false}],"rules":[]}}"#,
+        );
+        assert_eq!(allowed(&search, &[]), vec![0, 1, STOP]);
+        assert_eq!(
+            ans(&search, &[STOP]),
+            Answer::Pick {
+                picks: vec![vec![]]
+            }
+        );
+        assert_eq!(
+            ans(&search, &[1]),
+            Answer::Pick {
+                picks: vec![vec![1]]
+            }
+        );
+        let none = j(
+            r#"{"token":"search","player":0,"reason":{"reason":"search_library"},"candidates":[],"shape":{"shape":"pick","slots":[{"role":{"role":"choice"},"subject":null,"allowed":[],"min":0,"max":0,"repeat":false}],"rules":[]}}"#,
+        );
+        assert_eq!(allowed(&none, &[]), vec![STOP]);
+        assert_eq!(
+            ans(&none, &[STOP]),
+            Answer::Pick {
+                picks: vec![vec![]]
+            }
+        );
+        let ord = j(
+            r#"{"token":"order","player":0,"reason":{"reason":"order_library_top"},"candidates":[{"candidate":"object","object":"v0-o0"},{"candidate":"object","object":"v0-o1"}],"shape":{"shape":"order","items":[0,1],"min":2,"max":2}}"#,
+        );
+        assert_eq!(allowed(&ord, &[1]), vec![0]);
+        assert_eq!(ans(&ord, &[1, 0]), Answer::Order { order: vec![1, 0] });
     }
 }

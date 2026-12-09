@@ -651,90 +651,62 @@ fn extract_verified(
 #[cfg(test)]
 mod guard_tests {
     use super::*;
-    use std::{
-        io::Cursor,
-        sync::atomic::{AtomicUsize, Ordering},
-    };
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    struct Scratch(PathBuf);
-    impl Scratch {
-        fn new() -> Self {
-            let p = std::env::temp_dir().join(format!(
-                "mtg-catalog-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir(&p).unwrap();
-            Self(p)
-        }
-    }
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-    /// Every data manifest regenerates its committed IR bytes and digest.
-    /// The embedded manifest and source rows produce the same catalog.
+    use std::io::Cursor;
+
     #[test]
-    fn all_data_catalog_manifests_regenerate_their_committed_ir_and_digests() {
+    fn manifests_base_ir_rejections_and_archive_pin_checks() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/catalogs");
         let mut manifests: Vec<_> = fs::read_dir(&dir)
             .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.extension().is_some_and(|e| e == "json"))
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
             .collect();
         manifests.sort();
-        let names: Vec<_> = manifests
-            .iter()
-            .map(|p| p.file_stem().unwrap().to_str().unwrap().to_owned())
-            .collect();
-        assert_eq!(names, ["action", "base", "composition", "match", "witness"]);
+        assert_eq!(
+            manifests
+                .iter()
+                .map(|p| p.file_stem().unwrap().to_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["action", "base", "composition", "match", "witness"]
+        );
         for path in manifests {
-            let manifest: CatalogManifest = strict_read(&read_file(&path).unwrap()).unwrap();
-            let report = generate_catalog(&path, false).unwrap();
-            let embedded = embedded_catalog(path.file_stem().unwrap().to_str().unwrap()).unwrap();
-            assert!(!embedded.definitions.is_empty());
-            assert_eq!(digest(&embedded).unwrap(), report["sha256"]);
-            assert_eq!(report["definitions"], manifest.records.len());
-            assert_eq!(report["schema_version"], manifest.schema_version);
-            assert_eq!(report["schema_version"], CURRENT_IR_VERSION);
+            let m: CatalogManifest = strict_read(&read_file(&path).unwrap()).unwrap();
+            let rep = generate_catalog(&path, false).unwrap();
+            let emb = embedded_catalog(path.file_stem().unwrap().to_str().unwrap()).unwrap();
+            assert!(
+                !emb.definitions.is_empty()
+                    && digest(&emb).unwrap() == rep["sha256"]
+                    && rep["definitions"] == m.records.len()
+                    && rep["schema_version"] == CURRENT_IR_VERSION
+            );
         }
-    }
-    /// Ported from the retired Node contract: Rust lowering reproduces the
-    /// reviewed base IR, with the fixed creature-spell and land shapes.
-    #[test]
-    fn rust_lowering_matches_reviewed_base_ir() {
-        let catalog = embedded_catalog("base").unwrap();
-        let reviewed: serde_json::Value =
-            serde_json::from_str(include_str!("../../../tests/fixtures/expected-ir.json")).unwrap();
-        assert_eq!(serde_json::to_value(&catalog).unwrap(), reviewed);
-        assert_eq!(catalog.schema_version, CURRENT_IR_VERSION);
-        for definition in &catalog.definitions {
-            let value = serde_json::to_value(definition).unwrap();
-            match definition.characteristics.kind {
-                CardKind::Creature => {
-                    assert_eq!(
-                        value["spell"],
-                        serde_json::json!({"timing": "main_phase", "resolution": "permanent",
-                            "functioning_zone": "stack", "targets": [], "instructions": []})
-                    );
-                    assert!(
-                        definition
-                            .capabilities
-                            .contains(&Capability::CastCreatureV1)
-                    );
-                }
+
+        let base = embedded_catalog("base").unwrap();
+        assert_eq!(
+            serde_json::to_value(&base).unwrap(),
+            serde_json::from_str::<serde_json::Value>(include_str!(
+                "../../../tests/fixtures/expected-ir.json"
+            ))
+            .unwrap()
+        );
+        let cr_spell = serde_json::json!({"timing":"main_phase","resolution":"permanent","functioning_zone":"stack","targets":[],"instructions":[]});
+        for d in &base.definitions {
+            match d.characteristics.kind {
+                CardKind::Creature => assert!(
+                    serde_json::to_value(d).unwrap()["spell"] == cr_spell
+                        && d.capabilities.contains(&Capability::CastCreatureV1)
+                ),
                 CardKind::Land => {
-                    assert!(definition.spell.is_none());
-                    assert!(definition.capabilities.contains(&Capability::LandPlayV1));
+                    assert!(d.spell.is_none() && d.capabilities.contains(&Capability::LandPlayV1))
                 }
                 _ => {}
             }
         }
-    }
-    #[test]
-    fn manifest_rejects_duplicates_missing_witnesses_tampering_and_wrong_archive() {
-        for change in [
+
+        let manifest = serde_json::json!({"schema_version":CURRENT_IR_VERSION,"output_order":"canonical","provenance":"../provenance.json",
+            "records":["../cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json","../cards/6eb7a870-b626-4326-9e4c-45193f8ce138.json"],
+            "expected_ir":"unused.json","expected_digest":"unused.sha256"}).to_string();
+        for ch in [
             "none",
             "duplicate",
             "missing",
@@ -744,9 +716,7 @@ mod guard_tests {
             "header",
             "version",
         ] {
-            // Two pinned current-cut rows that composition lowers.
-            let manifest = serde_json::json!({"schema_version":CURRENT_IR_VERSION,"output_order":"canonical","provenance":"../provenance.json","records":["../cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json","../cards/6eb7a870-b626-4326-9e4c-45193f8ce138.json"],"expected_ir":"unused.json","expected_digest":"unused.sha256"}).to_string();
-            let result = build_with(
+            let res = build_with(
                 Path::new("catalogs/compose.json"),
                 |p| {
                     let raw = if p == Path::new("catalogs/compose.json") {
@@ -756,139 +726,93 @@ mod guard_tests {
                     };
                     let mut v: serde_json::Value = strict_read(&raw)?;
                     if p == Path::new("catalogs/compose.json") {
-                        if change == "duplicate" {
-                            let first = v["records"][0].clone();
-                            v["records"].as_array_mut().unwrap().push(first);
+                        if ch == "duplicate" {
+                            let f = v["records"][0].clone();
+                            v["records"].as_array_mut().unwrap().push(f);
                         }
-                        if change == "version" {
+                        if ch == "version" {
                             v["schema_version"] = 2.into();
                         }
+                        return Ok(v.to_string());
                     }
                     if p == Path::new("provenance.json") {
                         let rows = v["records"].as_array_mut().unwrap();
-                        if change == "missing" {
-                            rows.retain(|r| {
-                                r["file"] != "cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json"
-                            });
+                        let f = "cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json";
+                        if ch == "missing" {
+                            rows.retain(|r| r["file"] != f);
                         }
-                        if let Some(row) = rows.iter_mut().find(|r| {
-                            r["file"] == "cards/d21a89eb-7c5b-459a-acc7-12b20b13bf79.json"
-                        }) {
-                            if change == "record" {
-                                row["record_sha256"] = "0".repeat(64).into();
-                            }
-                            if change == "identity" {
-                                row["oracle_id"] = "wrong".into();
-                            }
-                            if change == "archive" {
-                                row["archive"] = "unknown.json".into();
+                        if let Some(r) = rows.iter_mut().find(|r| r["file"] == f) {
+                            match ch {
+                                "record" => r["record_sha256"] = "0".repeat(64).into(),
+                                "identity" => r["oracle_id"] = "wrong".into(),
+                                "archive" => r["archive"] = "unknown.json".into(),
+                                _ => {}
                             }
                         }
+                        return Ok(v.to_string());
                     }
-                    if p == Path::new(crate::fixtures::CURRENT_HEADER_FILE) && change == "header" {
+                    if p == Path::new(crate::fixtures::CURRENT_HEADER_FILE) && ch == "header" {
                         v["schemaVersion"] = 3.into();
+                        return Ok(v.to_string());
                     }
-                    // Preserve source/header bytes except where deliberately changed.
-                    if p == Path::new("catalogs/compose.json")
-                        || p == Path::new("provenance.json")
-                        || (p == Path::new(crate::fixtures::CURRENT_HEADER_FILE)
-                            && change == "header")
-                    {
-                        Ok(v.to_string())
-                    } else {
-                        Ok(raw)
-                    }
+                    Ok(raw)
                 },
                 false,
             );
-            if change == "none" {
-                let (_, catalog) = result.expect("pinned current rows build unchanged");
-                assert_eq!(catalog.definitions.len(), 2);
-                continue;
-            }
-            assert!(result.is_err(), "{change}");
+            assert!(
+                if ch == "none" {
+                    res.unwrap().1.definitions.len() == 2
+                } else {
+                    res.is_err()
+                },
+                "{ch}"
+            );
         }
-    }
-    const HEADER: &str = crate::tests::CURRENT;
-    const ISLAND: &str =
-        include_str!("../../../tests/fixtures/cards/b2c6aa39-2d2a-459c-a555-fb48ba993373.json");
 
-    // Use a registered header and a real row, with synthetic population pins
-    // for this private one-row stream. No real archive bytes or pins change.
-    fn test_archive(raw: &str) -> (AcceptedArchive, Vec<u8>) {
         use serde_json::value::RawValue;
-        let mut fields: BTreeMap<String, Box<RawValue>> = strict_read(raw).unwrap();
+        const HDR: &str = crate::tests::CURRENT;
+        let mut fields: BTreeMap<String, Box<RawValue>> = strict_read(include_str!(
+            "../../../tests/fixtures/cards/b2c6aa39-2d2a-459c-a555-fb48ba993373.json"
+        ))
+        .unwrap();
         fields.insert(
             "sourceIndex".into(),
             RawValue::from_string("0".into()).unwrap(),
         );
-        let source: serde_json::Value = strict_read(fields["source"].get()).unwrap();
+        let src: serde_json::Value = strict_read(fields["source"].get()).unwrap();
         let id: String = strict_read(fields["oracleIdentity"].get()).unwrap();
-        let name = source["name"].as_str().unwrap();
-        let printed = fields
-            .get("printedSha256")
-            .map_or("excluded".into(), |raw| {
-                strict_read::<String>(raw.get()).unwrap()
-            });
+        let printed = fields.get("printedSha256").map_or("excluded".into(), |r| {
+            strict_read::<String>(r.get()).unwrap()
+        });
         let raw = format!("{}\n", serde_json::to_string(&fields).unwrap()).into_bytes();
-        let mut accepted = accepted_manifest(HEADER).unwrap().clone();
-        accepted.file_sha256 = sha256(&[HEADER.as_bytes(), &raw].concat());
-        let pins = &mut accepted.pins;
-        pins.file_bytes = (HEADER.len() + raw.len()) as u64;
-        pins.max_line_bytes = HEADER.len().max(raw.len());
-        pins.input_records = 1;
-        pins.canonical_records_sha256 = sha256(format!("{}\n", fields["source"].get()).as_bytes());
-        pins.printed_records_sha256 = sha256(format!("0\t{id}\t{printed}\n").as_bytes());
-        pins.name_catalog_sha256 = sha256(format!("{name}\n").as_bytes());
-        pins.name_catalog_names = 1;
-        (accepted, raw)
-    }
+        let mut base = accepted_manifest(HDR).unwrap().clone();
+        base.file_sha256 = sha256(&[HDR.as_bytes(), &raw].concat());
+        (
+            base.pins.file_bytes,
+            base.pins.max_line_bytes,
+            base.pins.input_records,
+            base.pins.name_catalog_names,
+        ) = (
+            (HDR.len() + raw.len()) as u64,
+            HDR.len().max(raw.len()),
+            1,
+            1,
+        );
+        base.pins.canonical_records_sha256 =
+            sha256(format!("{}\n", fields["source"].get()).as_bytes());
+        base.pins.printed_records_sha256 = sha256(format!("0\t{id}\t{printed}\n").as_bytes());
+        base.pins.name_catalog_sha256 =
+            sha256(format!("{}\n", src["name"].as_str().unwrap()).as_bytes());
 
-    fn extraction_case(
-        selectors: &[String],
-        corrupt: bool,
-        fixture: &str,
-    ) -> (
-        Scratch,
-        Result<serde_json::Value, String>,
-        AcceptedArchive,
-        Vec<u8>,
-    ) {
-        let scratch = Scratch::new();
-        let header = HEADER.as_bytes().to_vec();
-        let (accepted, raw) = test_archive(fixture);
-        fs::write(scratch.0.join(&accepted.manifest_file), &header).unwrap();
-        fs::write(
-            scratch.0.join("accepted-archives.json"),
-            serde_json::to_vec(accepted_archives().unwrap()).unwrap(),
-        )
-        .unwrap();
-        let provenance = FixtureProvenance {
+        let accepted = accepted_archives().unwrap();
+        let empty = serde_json::to_vec(&FixtureProvenance {
             fixture_version: 1,
             rules_edition: RULES_EDITION.into(),
             rules_sha256: RULES_SHA256.into(),
             records: vec![],
-        };
-        let p = scratch.0.join("provenance.json");
-        fs::write(&p, serde_json::to_vec(&provenance).unwrap()).unwrap();
-        let mut source = accepted.clone();
-        if corrupt {
-            source.file_sha256 = "0".repeat(64);
-        }
-        let result = extract_verified(
-            Cursor::new(&raw),
-            header,
-            &source,
-            &p,
-            selectors,
-            accepted_archives().unwrap(),
-        );
-        (scratch, result, accepted, raw)
-    }
-
-    #[test]
-    fn verification_checks_original_lines_bytes_pins_and_provenance() {
-        for change in [
+        })
+        .unwrap();
+        for (i, ch) in [
             "none",
             "terminator",
             "line",
@@ -898,39 +822,58 @@ mod guard_tests {
             "record_hash",
             "file_hash",
             "origin",
-        ] {
-            let (scratch, result, mut accepted, raw) =
-                extraction_case(&["Island".into()], false, ISLAND);
-            let report = result.unwrap();
-            let file = report["extracted"][0]["file"].as_str().unwrap();
-            let path = scratch.0.join("provenance.json");
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let s = std::env::temp_dir().join(format!("mtg-catalog-{}-{i}", std::process::id()));
+            let _ = fs::remove_dir_all(&s);
+            fs::create_dir(&s).unwrap();
+            let mut acc = base.clone();
+            fs::write(s.join(&acc.manifest_file), HDR.as_bytes()).unwrap();
+            fs::write(
+                s.join("accepted-archives.json"),
+                serde_json::to_vec(accepted).unwrap(),
+            )
+            .unwrap();
+            let path = s.join("provenance.json");
+            fs::write(&path, &empty).unwrap();
+            let rep = extract_verified(
+                Cursor::new(&raw),
+                HDR.as_bytes().to_vec(),
+                &acc,
+                &path,
+                &["Island".into()],
+                accepted,
+            )
+            .unwrap();
             let mut p: FixtureProvenance = strict_read(&read_file(&path).unwrap()).unwrap();
-            match change {
-                "terminator" => {
-                    fs::write(scratch.0.join(file), [raw.as_slice(), b"\n"].concat()).unwrap()
-                }
+            match ch {
+                "terminator" => fs::write(
+                    s.join(rep["extracted"][0]["file"].as_str().unwrap()),
+                    [raw.as_slice(), b"\n"].concat(),
+                )
+                .unwrap(),
                 "line" => p.records[0].archive_line = Some(1),
                 "missing_line" => p.records[0].archive_line = None,
                 "past_end" => p.records[0].archive_line = Some(3),
                 "identity" => p.records[0].oracle_id = "wrong".into(),
                 "record_hash" => p.records[0].record_sha256 = "0".repeat(64),
-                "file_hash" => accepted.file_sha256 = "0".repeat(64),
+                "file_hash" => acc.file_sha256 = "0".repeat(64),
                 "origin" => p.records[0].archive = "archive-manifest-current.json".into(),
                 _ => {}
             }
             fs::write(&path, serde_json::to_vec(&p).unwrap()).unwrap();
-            let verified = verify_archive_with(
-                Cursor::new(raw),
-                HEADER.as_bytes(),
-                &accepted,
-                &path,
-                accepted_archives().unwrap(),
+            let v = verify_archive_with(Cursor::new(&raw), HDR.as_bytes(), &acc, &path, accepted);
+            let _ = fs::remove_dir_all(&s);
+            assert!(
+                if ch == "none" {
+                    v.unwrap()["verified_records"] == 1
+                } else {
+                    v.is_err()
+                },
+                "{ch}"
             );
-            if change == "none" {
-                assert_eq!(verified.unwrap()["verified_records"], 1);
-            } else {
-                assert!(verified.is_err(), "{change}");
-            }
         }
     }
 }

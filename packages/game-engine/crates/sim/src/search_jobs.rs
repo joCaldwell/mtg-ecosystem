@@ -1505,156 +1505,88 @@ mod tests {
     use super::*;
 
     fn stopped_report() -> SearchReport {
-        let candidates = CandidateSet {
-            policy: search_candidates::CANDIDATE_POLICY.into(),
-            candidates: vec![Candidate {
-                candidate_id: "pass".into(),
-                plan: ActionPlan::Pass,
-            }],
-            truncated_at_limit: false,
-            coalesced_basic_hand_copies: 0,
-            standalone_mana_actions_omitted: true,
-        };
-        SearchReport {
-            report_version: REPORT_VERSION,
-            workload: WORKLOAD.into(),
-            context_id: "context".into(),
-            request: SearchRequest {
-                request_version: 1,
-                root_index: 0,
-                public_job_seed: [0; 32],
-                worker_cpu_ids: [0, 1, 2, 3],
-            },
-            scheduling_policy: SCHEDULING_POLICY.into(),
-            candidate_policy: candidates,
-            sampler_rng: search_sampler::ASSIGNMENT_RNG.into(),
-            rollout_policy: search_policy::ROLLOUT_POLICY.into(),
-            desired_worlds: DESIRED_WORLDS,
-            produced_distinct_worlds: 1,
-            sampling_attempts: 1,
-            world_specs: vec![WorldSpec {
-                world_index: 0,
-                sampling_attempt: 0,
-                assignment_digest: "world".into(),
-            }],
-            sampling_shortfall: Some("resource:deadline".into()),
-            requested_pairs: DESIRED_WORLDS,
-            completed_world_jobs: 1,
-            trials: vec![TrialResult {
-                world_index: 0,
-                assignment_digest: "world".into(),
-                candidate_index: 0,
-                candidate_id: "pass".into(),
-                counts: TrialCounts::default(),
-                timings: TrialTimings::default(),
-                result: TrialOutcome::NotStarted {
-                    reason: "resource:deadline".into(),
-                },
-            }],
-            aggregates: vec![],
-            selection_policy: "fixed-first-eight-only-v1".into(),
-            selection_aggregates: vec![],
-            chosen_candidate_index: None,
-            chosen_candidate_id: None,
-            chosen_plan: None,
-            components: RootTimings::default(),
-            world_components: vec![WorldTimings {
-                world_index: 0,
-                build_calls: 0,
-                build_micros: 0,
-                base_disposal_micros: 0,
-            }],
-            actual_worker_cpu_ids: vec![0, 1, 2, 3],
-            worker_faults: vec![],
-            elapsed_micros: 5_000_001,
-            maximum_process_rss_bytes: 1000,
-            strategy_operations: 1,
-            minimum_met: false,
-            desired_complete: false,
-            hard_latency_met: false,
-            p95_root_target_met: false,
-            memory_met: true,
-            stop_reason: Some("deadline".into()),
+        let mut s = r#"{"report_version":$V,"workload":"$W","context_id":"context","request":{"request_version":1,"root_index":0,"public_job_seed":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"worker_cpu_ids":[0,1,2,3]},"scheduling_policy":"$S","candidate_policy":{"policy":"$C","candidates":[{"candidate_id":"pass","plan":{"action":"pass"}}],"truncated_at_limit":false,"coalesced_basic_hand_copies":0,"standalone_mana_actions_omitted":true},"sampler_rng":"$R","rollout_policy":"$P","desired_worlds":$D,"produced_distinct_worlds":1,"sampling_attempts":1,"world_specs":[{"world_index":0,"sampling_attempt":0,"assignment_digest":"world"}],"sampling_shortfall":"resource:deadline","requested_pairs":$D,"completed_world_jobs":1,"trials":[{"world_index":0,"assignment_digest":"world","candidate_index":0,"candidate_id":"pass","counts":$K,"timings":$T,"result":{"outcome":"not_started","reason":"resource:deadline"}}],"aggregates":[],"selection_policy":"fixed-first-eight-only-v1","selection_aggregates":[],"chosen_candidate_index":null,"chosen_candidate_id":null,"chosen_plan":null,"components":$M,"world_components":[{"world_index":0,"build_calls":0,"build_micros":0,"base_disposal_micros":0}],"actual_worker_cpu_ids":[0,1,2,3],"worker_faults":[],"elapsed_micros":5000001,"maximum_process_rss_bytes":1000,"strategy_operations":1,"minimum_met":false,"desired_complete":false,"hard_latency_met":false,"p95_root_target_met":false,"memory_met":true,"stop_reason":"deadline"}"#.to_owned();
+        for (a, b) in [
+            ("$V", REPORT_VERSION.to_string()),
+            ("$W", WORKLOAD.into()),
+            ("$S", SCHEDULING_POLICY.into()),
+            ("$C", search_candidates::CANDIDATE_POLICY.into()),
+            ("$R", search_sampler::ASSIGNMENT_RNG.into()),
+            ("$P", search_policy::ROLLOUT_POLICY.into()),
+            ("$D", DESIRED_WORLDS.to_string()),
+            (
+                "$K",
+                serde_json::to_string(&TrialCounts::default()).unwrap(),
+            ),
+            (
+                "$T",
+                serde_json::to_string(&TrialTimings::default()).unwrap(),
+            ),
+            (
+                "$M",
+                serde_json::to_string(&RootTimings::default()).unwrap(),
+            ),
+        ] {
+            s = s.replace(a, &b);
         }
+        serde_json::from_str(&s).unwrap()
     }
+
     #[test]
-    fn search_job_manifest_rejects_missing_duplicate_and_overcap_work() {
+    fn search_job_manifest_and_reference_verifier_validate_strictly() {
         let valid = stopped_report();
         validate_report_manifest(&valid, &valid.candidate_policy).unwrap();
-        for mutate in [
-            (|r: &mut SearchReport| {
-                r.trials.clear();
-            }) as fn(&mut SearchReport),
+        let edits: [fn(&mut SearchReport); 12] = [
+            |r| r.trials.clear(),
+            |r| r.trials.push(r.trials[0].clone()),
+            |r| r.trials[0].candidate_id = "other".into(),
+            |r| r.trials[0].counts.accepted_inputs = HORIZON + 1,
             |r| {
-                r.trials.push(r.trials[0].clone());
+                (
+                    r.trials[0].counts.query_calls,
+                    r.trials[0].counts.advance_calls,
+                ) = (u64::MAX, 1)
             },
-            |r| {
-                r.trials[0].candidate_id = "other".into();
-            },
-            |r| {
-                r.trials[0].counts.accepted_inputs = HORIZON + 1;
-            },
-            |r| {
-                r.trials[0].counts.query_calls = u64::MAX;
-                r.trials[0].counts.advance_calls = 1;
-            },
-            |r| {
-                r.world_components.clear();
-            },
-            |r| {
-                r.completed_world_jobs = 0;
-            },
-            |r| {
-                r.requested_pairs += 1;
-            },
-            |r| {
-                r.desired_complete = true;
-            },
-            |r| {
-                r.hard_latency_met = true;
-            },
-            |r| {
-                r.memory_met = false;
-            },
-            |r| {
-                r.sampling_attempts = 0;
-            },
-        ] {
-            let mut forged: SearchReport =
+            |r| r.world_components.clear(),
+            |r| r.completed_world_jobs = 0,
+            |r| r.requested_pairs += 1,
+            |r| r.desired_complete = true,
+            |r| r.hard_latency_met = true,
+            |r| r.memory_met = false,
+            |r| r.sampling_attempts = 0,
+        ];
+        for f in edits {
+            let mut m: SearchReport =
                 serde_json::from_value(serde_json::to_value(&valid).unwrap()).unwrap();
-            mutate(&mut forged);
-            assert!(validate_report_manifest(&forged, &forged.candidate_policy).is_err());
+            f(&mut m);
+            assert!(validate_report_manifest(&m, &m.candidate_policy).is_err());
         }
-    }
-    #[test]
-    fn search_job_reference_verifier_binds_sampler_worklist_and_diagnostic_scope() {
-        let catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
-        let root = super::super::search_roots::prepare(&catalog, 0).unwrap();
-        let capture = super::super::search_roots::capture(&root.game, root.case.viewer).unwrap();
-        let mut report = stopped_report();
-        report.context_id = capture.context_id().into();
-        report.candidate_policy =
-            search_candidates::generate(&catalog, &capture.data().context.observation, &mut || {
-                Ok(())
-            })
-            .unwrap();
-        let proposal =
-            search_sampler::propose(&capture, &report.request.public_job_seed, 0, 0, &mut || {
-                Ok(())
-            })
-            .unwrap();
-        let assignment = proposal.assignment_digest().unwrap();
-        report.world_specs[0].assignment_digest = assignment.clone();
-        report.trials = report
+        let cat = mtg_compiler::catalog::embedded_catalog("match").unwrap();
+        let root = super::super::search_roots::prepare(&cat, 0).unwrap();
+        let cap = super::super::search_roots::capture(&root.game, root.case.viewer).unwrap();
+        let mut rep = stopped_report();
+        rep.context_id = cap.context_id().into();
+        rep.candidate_policy =
+            search_candidates::generate(&cat, &cap.data().context.observation, &mut || Ok(()))
+                .unwrap();
+        let prop = |att| {
+            search_sampler::propose(&cap, &rep.request.public_job_seed, 0, att, &mut || Ok(()))
+                .unwrap()
+                .assignment_digest()
+                .unwrap()
+        };
+        let a0 = prop(0);
+        rep.world_specs[0].assignment_digest = a0.clone();
+        rep.trials = rep
             .candidate_policy
             .candidates
             .iter()
             .enumerate()
-            .map(|(candidate_index, candidate)| TrialResult {
+            .map(|(i, c)| TrialResult {
                 world_index: 0,
-                assignment_digest: assignment.clone(),
-                candidate_index,
-                candidate_id: candidate.candidate_id.clone(),
+                assignment_digest: a0.clone(),
+                candidate_index: i,
+                candidate_id: c.candidate_id.clone(),
                 counts: TrialCounts::default(),
                 timings: TrialTimings::default(),
                 result: TrialOutcome::NotStarted {
@@ -1662,33 +1594,29 @@ mod tests {
                 },
             })
             .collect();
-        report.requested_pairs = DESIRED_WORLDS * report.candidate_policy.candidates.len();
-        report.aggregates = aggregates(&report.candidate_policy.candidates, &report.trials);
-        report.selection_aggregates =
-            aggregates(&report.candidate_policy.candidates, &report.trials);
-        let proof = replay_report(&catalog, &capture, &report).unwrap();
-        assert_eq!(proof["verified_trials"], 0);
-        assert_eq!(proof["unverified_diagnostic_stops"], report.trials.len());
-        report.chosen_candidate_index = Some(0);
-        assert!(replay_report(&catalog, &capture, &report).is_err());
-        report.chosen_candidate_index = None;
-        // A valid but later hypothetical world must not replace the declared
-        // sampler's first distinct result, even if all work is diagnostic.
-        let later =
-            search_sampler::propose(&capture, &report.request.public_job_seed, 0, 1, &mut || {
-                Ok(())
-            })
-            .unwrap();
-        let later_digest = later.assignment_digest().unwrap();
-        assert_ne!(assignment, later_digest);
-        report.world_specs[0].sampling_attempt = 1;
-        report.world_specs[0].assignment_digest = later_digest.clone();
-        report.sampling_attempts = 2;
-        for trial in &mut report.trials {
-            trial.assignment_digest = later_digest.clone();
-        }
+        rep.requested_pairs = DESIRED_WORLDS * rep.candidate_policy.candidates.len();
+        rep.aggregates = aggregates(&rep.candidate_policy.candidates, &rep.trials);
+        rep.selection_aggregates = aggregates(&rep.candidate_policy.candidates, &rep.trials);
+        let proof = replay_report(&cat, &cap, &rep).unwrap();
         assert!(
-            replay_report(&catalog, &capture, &report)
+            proof["verified_trials"] == 0
+                && proof["unverified_diagnostic_stops"] == rep.trials.len()
+        );
+        rep.chosen_candidate_index = Some(0);
+        assert!(replay_report(&cat, &cap, &rep).is_err());
+        rep.chosen_candidate_index = None;
+        let a1 = prop(1);
+        assert_ne!(a0, a1);
+        (
+            rep.world_specs[0].sampling_attempt,
+            rep.world_specs[0].assignment_digest,
+            rep.sampling_attempts,
+        ) = (1, a1.clone(), 2);
+        rep.trials
+            .iter_mut()
+            .for_each(|t| t.assignment_digest = a1.clone());
+        assert!(
+            replay_report(&cat, &cap, &rep)
                 .unwrap_err()
                 .contains("skipped an earlier distinct")
         );

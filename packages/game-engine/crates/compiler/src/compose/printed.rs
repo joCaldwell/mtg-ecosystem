@@ -830,120 +830,88 @@ pub(super) fn intervening_if(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value, json};
+    use serde_json::json;
 
-    fn ability(value: Value) -> ast::Ability {
-        serde_json::from_value(value).unwrap()
+    fn ab(s: &str) -> ast::Ability {
+        serde_json::from_str(s).unwrap()
     }
-
-    fn span(line: &str, field: &str, text: &str) -> (Vec<String>, usize, usize) {
-        let start = line.find(text).unwrap();
-        (vec![field.to_owned()], start, start + text.len())
-    }
-
-    #[test]
-    fn only_semantic_numbers_support_printed_decimals() {
-        let ability = ability(json!({
-            "kind":"spell",
-            "abilityWord":"Choice 9",
-            "effects":[{"steps":[{"effect":"optional-group","who":{"player":"you"},
-                "steps":[{"effect":"draw","who":{"player":"you"},
-                    "amount":{"amount":"fixed","value":2}}]}]}]
-        }));
-        assert!(numbers_printed("You may draw 2 cards.", &ability, &[]).is_ok());
-        assert!(numbers_printed("You may draw 9 cards.", &ability, &[]).is_err());
-        assert!(numbers_printed("You may draw 02 cards.", &ability, &[]).is_err());
-        assert!(numbers_printed("({9}) \"Draw 9 cards.\" {9}", &ability, &[]).is_ok());
-        let line = "Choice 9 — You may draw 2 cards.";
-        let segments = [span(line, "/abilityWord", "Choice 9 —")];
-        assert!(numbers_printed(line, &ability, &segments).is_ok());
+    fn sp(line: &str, f: &str, text: &str) -> (Vec<String>, usize, usize) {
+        let s = line.find(text).unwrap();
+        (vec![f.into()], s, s + text.len())
     }
 
     #[test]
-    fn an_intervening_if_follows_the_certified_event_span_past_its_commas() {
-        let line = "Whenever a player casts a white, blue, or black spell, if you control an artifact, draw a card.";
-        let segments = [
-            span(
-                line,
-                "/trigger",
-                "Whenever a player casts a white, blue, or black spell,",
-            ),
-            span(
-                line,
-                "/effects/0",
-                "if you control an artifact, draw a card.",
-            ),
+    fn printed_numbers_intervening_if_keywords_and_sentence_scoping() {
+        let a = ab(
+            r#"{"kind":"spell","abilityWord":"Choice 9","effects":[{"steps":[{"effect":"optional-group","who":{"player":"you"},"steps":[{"effect":"draw","who":{"player":"you"},"amount":{"amount":"fixed","value":2}}]}]}]}"#,
+        );
+        for (t, ok) in [
+            ("You may draw 2 cards.", true),
+            ("You may draw 9 cards.", false),
+            ("You may draw 02 cards.", false),
+            ("({9}) \"Draw 9 cards.\" {9}", true),
+        ] {
+            assert!(numbers_printed(t, &a, &[]).is_ok() == ok);
+        }
+        let l = "Choice 9 — You may draw 2 cards.";
+        assert!(numbers_printed(l, &a, &[sp(l, "/abilityWord", "Choice 9 —")]).is_ok());
+
+        let l = "Whenever a player casts a white, blue, or black spell, if you control an artifact, draw a card.";
+        let ev = "Whenever a player casts a white, blue, or black spell,";
+        let sent = ab(
+            r#"{"kind":"triggered","trigger":{"trigger":"cast","who":{"player":"a-player"},"what":{"cls":"spell"}},"effects":[{"steps":[],"condition":{"condition":"your-turn"},"conditionKind":"if"}]}"#,
+        );
+        let trig = ab(
+            r#"{"kind":"triggered","trigger":{"trigger":"cast","who":{"player":"a-player"},"what":{"cls":"spell"}},"condition":{"condition":"your-turn"},"effects":[{"steps":[],"condition":{"condition":"your-turn"},"conditionKind":"if"}]}"#,
+        );
+        let s_bad = [
+            sp(l, "/trigger", ev),
+            sp(l, "/effects/0", "if you control an artifact, draw a card."),
         ];
-        let source = json!({"kind": "triggered", "trigger": {"trigger": "cast",
-            "who":{"player":"a-player"},"what":{"cls":"spell"}},
-            "effects": [{"steps": [], "condition": {"condition": "your-turn"},
-                         "conditionKind": "if"}]});
-        let sentence = ability(source.clone());
-        let failure = intervening_if(line, &sentence, &segments).unwrap_err();
-        assert_eq!(failure.path, "abilities.condition");
-        let mut trigger = source;
-        trigger["condition"] = json!({"condition": "your-turn"});
-        let trigger = ability(trigger);
-        let segments = [
-            span(
-                line,
-                "/trigger",
-                "Whenever a player casts a white, blue, or black spell,",
-            ),
-            span(line, "/condition", "if you control an artifact,"),
-            span(line, "/effects/0", "draw a card."),
+        let s_ok = [
+            sp(l, "/trigger", ev),
+            sp(l, "/condition", "if you control an artifact,"),
+            sp(l, "/effects/0", "draw a card."),
         ];
-        assert!(intervening_if(line, &trigger, &segments).is_ok());
-        // A condition after the effect is a resolution condition (CR 608.2c).
-        let line = "At the beginning of your upkeep, you lose 2 life if you don't control an Ogre.";
-        let segments = [
-            span(line, "/trigger", "At the beginning of your upkeep,"),
-            span(
-                line,
+        assert!(intervening_if(l, &sent, &s_bad).unwrap_err().path == "abilities.condition");
+        assert!(intervening_if(l, &trig, &s_ok).is_ok());
+        let rl = "At the beginning of your upkeep, you lose 2 life if you don't control an Ogre.";
+        let s_rl = [
+            sp(rl, "/trigger", "At the beginning of your upkeep,"),
+            sp(
+                rl,
                 "/effects/0",
                 "you lose 2 life if you don't control an Ogre.",
             ),
         ];
-        assert!(intervening_if(line, &sentence, &segments).is_ok());
-    }
+        assert!(intervening_if(rl, &sent, &s_rl).is_ok());
 
-    #[test]
-    fn a_keyword_block_is_checked_like_any_other() {
-        let line = "Flying if you control an artifact";
-        let ability = ability(json!({"kind": "keywords", "keywords": [{"keyword": "flying"}]}));
-        let segments = [(vec!["/keywords".to_owned()], 0, line.len())];
-        assert!(choices_printed(line, &ability, &segments, &BTreeMap::new()).is_err());
-        assert!(
-            choices_printed(
-                "Flying",
-                &ability,
-                &[(vec!["/keywords".to_owned()], 0, 6)],
-                &BTreeMap::new()
-            )
-            .is_ok()
+        let (kw, em) = (
+            ab(r#"{"kind":"keywords","keywords":[{"keyword":"flying"}]}"#),
+            BTreeMap::new(),
         );
-    }
-
-    #[test]
-    fn segments_scope_each_clause_to_its_own_sentence() {
-        let line =
+        let kl = "Flying if you control an artifact";
+        assert!(choices_printed(kl, &kw, &[sp(kl, "/keywords", kl)], &em).is_err());
+        assert!(
+            choices_printed("Flying", &kw, &[sp("Flying", "/keywords", "Flying")], &em).is_ok()
+        );
+        let sl =
             "Return target creature to its owner's hand. If you control an artifact, draw a card.";
-        let first = "Return target creature to its owner's hand.";
-        let second = "If you control an artifact, draw a card.";
-        let segments = [
-            span(line, "/effects/0", first),
-            span(line, "/effects/1", second),
+        let segs = [
+            sp(
+                sl,
+                "/effects/0",
+                "Return target creature to its owner's hand.",
+            ),
+            sp(sl, "/effects/1", "If you control an artifact, draw a card."),
         ];
-        let condition = json!({"condition":"your-turn"});
-        let block = |at: usize| {
-            let mut effects = vec![json!({"steps": []}), json!({"steps": []})];
-            effects[at]["condition"] = condition.clone();
-            effects[at]["conditionKind"] = json!("if");
-            ability(json!({"kind": "spell", "effects": effects}))
+        let blk = |at: usize| {
+            let mut e = [json!({"steps":[]}), json!({"steps":[]})];
+            (e[at]["condition"], e[at]["conditionKind"]) =
+                (json!({"condition":"your-turn"}), json!("if"));
+            serde_json::from_value(json!({"kind":"spell","effects":e})).unwrap()
         };
-        assert!(choices_printed(line, &block(1), &segments, &BTreeMap::new()).is_ok());
-        // The same block totals, but the condition moved to the sentence
-        // that does not print it.
-        assert!(choices_printed(line, &block(0), &segments, &BTreeMap::new()).is_err());
+        assert!(choices_printed(sl, &blk(1), &segs, &em).is_ok());
+        assert!(choices_printed(sl, &blk(0), &segs, &em).is_err());
     }
 }
