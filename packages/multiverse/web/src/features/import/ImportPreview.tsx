@@ -75,7 +75,7 @@ export function ImportPreview({ diff }: { diff: ImportDiff }) {
     <div className={styles.preview} data-import-collapsed={collapsed || undefined}>
       <Stack gap={3} className={styles.summary} role="status" tabIndex={-1} data-import-summary>
         <Text as="p" tone="muted">
-          {segments.map(([key, segment], i) => <span key={key}>{i > 0 ? " · " : null}{segment}</span>)}
+          {segments.map(([key, segment], i) => <span key={key}>{i > 0 ? ", " : null}{segment}</span>)}
         </Text>
 
         {diff.cut_count > 0 ? (
@@ -93,7 +93,7 @@ export function ImportPreview({ diff }: { diff: ImportDiff }) {
               <>
                 <Row gap={4} align="baseline" wrap>
                   <Text as="h3" id={`${warningsId}-skipped`} size="md" weight="medium" tone="warn">
-                    Not imported · <Text>{problems}</Text>
+                    Not imported <Text>{problems}</Text>
                   </Text>
                   <Text tone="muted" size="sm">Skipped. Fix the line and preview again.</Text>
                 </Row>
@@ -245,7 +245,7 @@ export function ImportPreview({ diff }: { diff: ImportDiff }) {
           including on systems that hide their scrollbar until it is used. */}
       <div className={styles.scrollbar} aria-hidden="true"><span style={{ height: `${scrollbar.height}%`, top: `${scrollbar.top}%` }} /></div>
       </div>
-      {more > 0 && <Text as="p" size="sm" tone="muted" className={styles.continuation}>↓ {more} more {more === 1 ? "change" : "changes"} below · Scroll to review</Text>}
+      {more > 0 && <Text as="p" size="sm" tone="muted" className={styles.continuation}>↓ {more} more {more === 1 ? "change" : "changes"} below</Text>}
     </div>
   );
 }
@@ -256,7 +256,7 @@ function addDetail(a: ImportDiff["adds"][number]): ReactNode {
   const bits: string[] = [];
   if (a.slot_name) bits.push(`to ${a.slot_name}`);
   else if (a.category) bits.push(`category “${a.category}” matches no slot`);
-  return bits.length ? bits.join(" · ") : undefined;
+  return bits.length ? bits.join(", ") : undefined;
 }
 
 function Group({
@@ -280,7 +280,7 @@ function Group({
   return (
     <details id={id} open={open} className={styles.group} onToggle={onToggle}>
       <summary>
-        <Text weight="medium" size="sm" tone={tone}>{title} · <Text>{count}</Text></Text>
+        <Text weight="medium" size="sm" tone={tone}>{title} <Text>{count}</Text></Text>
       </summary>
       <ul className={styles.list}>{children}</ul>
     </details>

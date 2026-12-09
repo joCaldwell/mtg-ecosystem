@@ -64,7 +64,7 @@ export function InviteDialog({ group, onClose, onChanged }: { group: Playgroup; 
               <Button size={size} variant="primary" onClick={() => void navigator.clipboard.writeText(url).then(() => toast("Link copied."), () => toast("Couldn't copy. Select the link and copy it.", { tone: "error" }))}>Copy</Button>
             </div>
             <div className={styles.spread}>
-              <span>Works for {left === 1 ? "1 more day" : `${left} days`} · up to {link.max_uses - link.uses === 1 ? "1 more person" : `${link.max_uses - link.uses} people`}</span>
+              <span>Works for {left === 1 ? "1 more day" : `${left} days`}, up to {link.max_uses - link.uses === 1 ? "1 more person" : `${link.max_uses - link.uses} people`}</span>
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => setChanging(true)}>Change</Button>
             </div>
           </>}

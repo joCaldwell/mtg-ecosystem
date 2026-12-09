@@ -67,7 +67,7 @@ function Side({ title, cards }: { title: string; cards: DeckComparison["only_in_
   return (
     <Stack gap={2} className={styles.side}>
       <Text weight="medium" size="sm" as="h3" className={styles.sideTitle}>
-        {title} · <Text>{cards.length}</Text>
+        {title} <Text>{cards.length}</Text>
       </Text>
       {cards.length ? (
         <ul className={styles.list}>

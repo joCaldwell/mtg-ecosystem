@@ -10,7 +10,7 @@ import { canLeadDeck } from "../../domain/commander.ts";
 import { DECK_CATEGORY_LABELS, DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
 import { bracketLabel } from "../../domain/power.ts";
 import { costCaption, wholePrice } from "../../domain/price.ts";
-import { ColorIdentity, CardRef, DeckPlate } from "../../mtg/index.ts";
+import { ColorIdentity, CardRef, DeckArt } from "../../mtg/index.ts";
 import { Button, ButtonLink, ConfirmDialog, Explainer, Icon, IconButton, Menu, Text, TextField, type MenuItem } from "../../ui/index.ts";
 import { useDeck, useDeckState } from "./DeckStore.tsx";
 import { useDeckUi } from "./DeckUi.tsx";
@@ -100,8 +100,7 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
 
   const content = (
     <header className={`${styles.header} ${compact ? styles.compact : ""}`}>
-      {!compact && <DeckPlate className={styles.plate} cards={commanders} identity={deck.color_identity} priority="high" />}
-      <div className={styles.main}>
+      <div className={styles.main} data-deck-fold>
         {readOnly && !compact && <p className={styles.archiveNotice}>Archived decks are read-only. To make changes, switch this deck to Paper or Theorycrafted, or fork it.</p>}
         <div className={styles.top}>
           {draft == null ? (
@@ -175,7 +174,7 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
         </>}
       </div>
       {/* Links, so Play and Playtest open in a new tab too. */}
-      <div className={styles.actions} role="group" aria-label="Deck actions">
+      <div className={styles.actions} role="group" aria-label="Deck actions" data-deck-actions>
         <ButtonLink variant="primary" size="sm" icon={<Icon name="play" />} href={href({ page: "play", deckId: deck.id })}>Play</ButtonLink>
         <ButtonLink variant="ghost" size="sm" href={href({ page: "playtest", deckId: deck.id })}>Playtest</ButtonLink>
         {readOnly && <Button variant="ghost" size="sm" onClick={() => ui.openDialog("fork")} aria-haspopup="dialog">Fork</Button>}
@@ -201,5 +200,5 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
       )}
     </header>
   );
-  return content;
+  return compact ? content : <DeckArt cards={commanders} identity={deck.color_identity} variant="editor" priority="high">{content}</DeckArt>;
 }

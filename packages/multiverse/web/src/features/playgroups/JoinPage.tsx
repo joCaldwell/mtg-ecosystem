@@ -8,8 +8,8 @@ import type { JoinPreview } from "../../api/client.ts";
 import { ApiError, errorWords, request } from "../../api/transport.ts";
 import { APP_TITLE, href, navigate, requestSignIn } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
-import { DeckArt } from "../../mtg/index.ts";
-import { Button, ButtonLink, EmptyState, ErrorLine, ErrorPanel, Eyebrow, Loading } from "../../ui/index.ts";
+import { DeckPlate } from "../../mtg/index.ts";
+import { Button, ButtonLink, EmptyState, ErrorLine, ErrorPanel, Loading } from "../../ui/index.ts";
 import { PublicShell } from "../public/PublicShell.tsx";
 import styles from "./Playgroups.module.css";
 
@@ -67,23 +67,22 @@ export function JoinPage({ code }: { code: string }) {
       : invite === null ? <Loading />
       : invite === "missing" ? <EmptyState heading="h1" icon="people" title="There is no invite at that link" />
       : <div className={styles.join}>
-        <div className={styles.joinHero}><DeckArt cards={invite.banner ? [invite.banner] : null} variant="feature" priority="high" /></div>
+        {invite.banner && <DeckPlate className={styles.joinPlate} cards={[invite.banner]} identity="" priority="high" named />}
         <div className={styles.joinBody}>
           {invite.state === "member" ? <>
             <h1>{invite.name}</h1>
-            <Eyebrow>You're already in this playgroup</Eyebrow>
+            <p className={styles.lead}>You're already in this playgroup</p>
             {invite.playgroup_id && <div className={styles.acts}><ButtonLink variant="primary" href={href({ page: "playgroup", id: invite.playgroup_id })}>Open playgroup</ButtonLink></div>}
           </> : ENDED[invite.state] ? <>
-            <Eyebrow>{ENDED[invite.state]}</Eyebrow>
             <h1>{invite.name}</h1>
+            <p className={styles.lead}>{ENDED[invite.state]}</p>
             <p className={styles.privacy}>{invite.state === "blocked" ? "Unblock them in Settings to join." : invite.state === "full" ? "A playgroup has at most 20 members." : "Ask a member for a new link."}</p>
             <div className={styles.acts}>{invite.state === "blocked"
               ? <ButtonLink href={href({ page: "settings" })}>Open Settings</ButtonLink>
               : <ButtonLink variant="ghost" href={href({ page: "home" })}>Go home</ButtonLink>}</div>
           </> : <>
-            <Eyebrow>{invite.invited_by} invited you to join</Eyebrow>
             <h1>{invite.name}</h1>
-            <p className={styles.privacy}>{invite.members === 1 ? "1 member" : `${invite.members} members`} · {invite.decks === 1 ? "1 shared deck" : `${invite.decks} shared decks`}</p>
+            <p className={styles.lead}>{invite.invited_by} invited you, {invite.members === 1 ? "1 member" : `${invite.members} members`}, {invite.decks === 1 ? "1 shared deck" : `${invite.decks} shared decks`}</p>
             <div className={styles.acts}>
               <Button variant="primary" disabled={busy} aria-haspopup={signedIn ? undefined : "dialog"} onClick={() => void join()}>{busy ? "Joining…" : "Join playgroup"}</Button>
               <ButtonLink variant="ghost" href={href({ page: "home" })}>Not now</ButtonLink>

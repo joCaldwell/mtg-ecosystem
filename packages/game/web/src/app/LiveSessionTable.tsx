@@ -104,8 +104,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   ].filter(Boolean);
   const menuNote = <>
     {connectionLabel(snapshot)}
-    {diagnostics && snapshot.read?.lifecycle && <> · Host status: {snapshot.read.lifecycle.status.replaceAll('_', ' ')}</>}
-    {snapshot.metadataMissing && <> · Printed card details unavailable</>}
+    {diagnostics && snapshot.read?.lifecycle && <>, host status: {snapshot.read.lifecycle.status.replaceAll('_', ' ')}</>}
+    {snapshot.metadataMissing && <>, printed card details unavailable</>}
   </>;
   return <GameSurface className={styles.liveSurface}>{model && observation && logPanel
     ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{connectionLabel(snapshot)}</h2></div><LivePlayTable model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}

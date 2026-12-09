@@ -5,10 +5,10 @@ import { ManaCost } from "./ManaCost.tsx";
 import { ManaSymbol } from "./ManaSymbol.tsx";
 import styles from "./CardResult.module.css";
 
-/** The rules text as one line: abilities joined with a dot, symbols drawn. */
+/** The rules text as one line: abilities joined with a slash, symbols drawn. */
 function oneLine(text: string): ReactNode[] {
   return text
-    .replace(/\n/g, " · ")
+    .replace(/\n/g, " / ")
     .split(/(\{[^}]+\})/)
     .map((piece, i) =>
       piece.startsWith("{") && piece.endsWith("}") ? (

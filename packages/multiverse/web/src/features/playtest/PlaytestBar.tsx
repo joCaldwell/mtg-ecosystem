@@ -289,11 +289,9 @@ function Settings(p: TableBarProps) {
   return <>
     <TableBarButton icon="gear" label="Settings" {...m.trigger} />
     <TableMenu label="Settings" {...m.menu} variant="settings" items={[
-      { kind: "heading", id: "game", label: "Game" },
       { kind: "radio", id: "mulligans", label: "Mulligans", value: mode, disabled: started, options: RULES,
         onChange: (value) => chooseRule(p.view, p.busy, p.act, value) },
       { kind: "separator", id: "rule-mulligans" },
-      { kind: "heading", id: "table", label: "Table" },
       { kind: "radio", id: "cards", label: "Cards", value: p.settings.textCards ? "text" : "images",
         options: [{ value: "images", label: "Images" }, { value: "text", label: "Text" }],
         onChange: (value) => p.onSettings({ ...p.settings, textCards: value === "text" }) },
