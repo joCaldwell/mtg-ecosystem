@@ -9,6 +9,8 @@ import { PlaySeatView } from './PlaySeat.tsx';
 import { PlayEffectTip } from './PlayEffects.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
 import { PlayMenu } from './PlayMenu.tsx';
+import { PlayManaPoolView } from './PlayMana.tsx';
+import mana from './PlayMana.module.css';
 import { useOverlayDismiss } from './play-dismiss.ts';
 import { PlayPreview, PREVIEW_STRIPS, PREVIEW_W, type PreviewDock } from './PlayPreview.tsx';
 import { fitCards, FIT, joinRows, RATIO } from './play-fit.ts';
@@ -523,6 +525,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           </Battlefield>
           {prompted && <div ref={promptRef} className={styles.prompt} data-play-prompt="">{prompt}</div>}
           <div className={styles.handRow}>{hand}</div>
+          {model.player.pool && <PlayManaPoolView className={mana.shelf} pool={model.player.pool} label={`${model.player.name}: mana pool`}
+            onAdjust={adapter.adjustMana && ((delta) => adapter.adjustMana!(delta))} />}
         </>}
         <aside className={styles.rail} aria-label={`${model.player.name}: command zone and piles`} data-play-rail=""
           style={{ '--game-rail-stacks': model.player.zones.length + model.piles.length,

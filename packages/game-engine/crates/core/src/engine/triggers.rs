@@ -905,6 +905,18 @@ pub enum TriggerEventWitness {
         /// The cycle's count this turn, recorded for a turn-ordinal observer.
         member: EventId,
     },
+    /// CR 116.2a, 305.4: a land played to the battlefield; `movement` is
+    /// its entry move in the same batch.
+    LandPlayed {
+        player: PlayerId,
+        movement: MoveOutcome,
+        controller_at_match: PlayerId,
+        /// CR 603.6a: the permanent the land became, retained only when
+        /// the pattern read its characteristics.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        land: Option<Box<ObjectBefore>>,
+        member: EventId,
+    },
     /// CR 509.3a: a declared blocker, as it was before the declaration.
     Blocked {
         blocker: Box<ObjectBefore>,
@@ -1119,7 +1131,8 @@ impl TriggerEventWitness {
             )),
             Self::ZoneChange { member, .. }
             | Self::ManaProduced { member, .. }
-            | Self::Discarded { member, .. } => Some(WitnessMember::Actual(member.clone())),
+            | Self::Discarded { member, .. }
+            | Self::LandPlayed { member, .. } => Some(WitnessMember::Actual(member.clone())),
             Self::Entered { .. }
             | Self::TokenEntered { .. }
             | Self::Sacrificed { .. }
@@ -1191,6 +1204,7 @@ impl TriggerEventWitness {
             | Self::BlockedByCreature { blocker: o, .. }
             | Self::PermanentDamaged { recipient: o, .. } => Some(o.object),
             Self::Discarded { movement, .. } => Some(movement.previous),
+            Self::LandPlayed { movement, .. } => Some(movement.successor),
             Self::LifeGained { .. }
             | Self::Grouped { .. }
             | Self::AttackDeclared { .. }
@@ -1386,6 +1400,7 @@ impl TriggerEventWitness {
             (Self::StepBegan { active, .. }, Role::ActivePlayer) => *active,
             (Self::SpellCast { cast }, Role::Caster) => Some(cast.caster),
             (Self::SpellCopied { copy }, Role::Caster) => Some(copy.copier),
+            (Self::LandPlayed { player, .. }, Role::Caster) => Some(*player),
             (Self::CardDrawn { player, .. }, Role::DrawingPlayer) => Some(*player),
             (Self::CreatureAttacked { attacker, .. }, Role::AttackingPlayer) => {
                 Some(attacker.controller)
@@ -1456,6 +1471,7 @@ impl TriggerEventWitness {
             Self::CardDrawn { player, .. }
             | Self::LifeGained { player, .. }
             | Self::Discarded { player, .. }
+            | Self::LandPlayed { player, .. }
             | Self::Sacrificed { player, .. } => Some(*player),
             // CR 508.5: the defending player for this attack occurrence.
             Self::CreatureAttacked { defender, .. } => Some(defender.defending_player()),
@@ -1566,15 +1582,16 @@ pub(super) fn holds<F: ObjectFacts>(
     })
 }
 
-/// CR 601.2a: the zone `cast` was cast from against a cast pattern's
-/// `from`/`not_from`, "your" zones read for the ability's controller `you`.
+/// CR 601.2a, 305.4: the zone a spell was cast or a land played from
+/// against a pattern's `from`/`not_from`, "your" zones read for the
+/// ability's controller `you`.
 pub(in crate::engine) fn cast_zone_holds(
     from: Option<mtg_contracts::kir::HistoryZone>,
     not_from: Option<mtg_contracts::kir::HistoryZone>,
-    cast: &CastOccurrence,
+    origin: Zone,
     you: PlayerId,
 ) -> bool {
-    let at = |zone| history_query::zone_matches(zone, Some(cast.cast_from), you);
+    let at = |zone| history_query::zone_matches(zone, Some(origin), you);
     from.is_none_or(at) && not_from.is_none_or(|zone| !at(zone))
 }
 

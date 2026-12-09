@@ -164,11 +164,11 @@ export function playerState(view: PlaytestView, seat: number) {
   const f = view.session.frame;
   if (seat === 0) {
     const p = f.player ?? { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} };
-    return { name: "You", life: f.life, counters: p.counters, monarch: p.monarch, initiative: p.initiative,
+    return { name: "You", life: f.life, counters: p.counters, mana: p.mana ?? {}, monarch: p.monarch, initiative: p.initiative,
       top_revealed: p.top_revealed, commander_damage: p.commander_damage ?? {}, defeated_turn: null as number | null };
   }
   const o = opponentsOf(view)[seat - 1]!;
-  return { name: o.name, life: o.life, counters: o.counters, monarch: o.monarch, initiative: o.initiative,
+  return { name: o.name, life: o.life, counters: o.counters, mana: o.mana ?? {}, monarch: o.monarch, initiative: o.initiative,
     top_revealed: o.top_revealed, commander_damage: o.commander_damage, defeated_turn: o.defeated_turn };
 }
 
@@ -380,6 +380,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       tone: seat,
       life: p.life,
       counters: counters(seat, live),
+      pool: { mana: p.mana },
       damage: damageOn(seat, live),
       designations: designations(seat),
       cards: options.playing ? roots.filter((id) => f.objects[id].controller === seat).map(card) : [],
@@ -413,6 +414,8 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       name: me.name,
       life: me.life,
       counters: counters(side, options.playing),
+      // Kept by hand: the playtester never empties a pool (CR 106.4 is the player's to apply).
+      pool: { mana: me.mana },
       designations: designations(side),
       // The companion zone stays a destination once the deck has a companion.
       zones: (["command", "companion"] as const)

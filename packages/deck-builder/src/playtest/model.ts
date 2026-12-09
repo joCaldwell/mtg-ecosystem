@@ -84,6 +84,8 @@ export interface Opponent {
   name: string;
   life: number;
   counters: Partial<Record<PlayerCounter, number>>;
+  /** Absent is an empty pool. */
+  mana?: Partial<Record<ManaColor, number>>;
   monarch: boolean;
   initiative: boolean;
   /** Combat damage taken from each commander, by object id (CR 903.10a). */
@@ -117,8 +119,14 @@ export type CounterKind = keyof typeof COUNTER_KINDS;
 /** Player counters and designations shown on the player panel. */
 export const PLAYER_COUNTERS = ["poison", "energy", "experience", "rad"] as const;
 export type PlayerCounter = (typeof PLAYER_COUNTERS)[number];
+/** The mana a player has floating, kept by hand: the five colours and
+ * colourless (CR 106.1b, 106.4). The table never empties it. */
+export const MANA_COLORS = ["W", "U", "B", "R", "G", "C"] as const;
+export type ManaColor = (typeof MANA_COLORS)[number];
 export interface PlayerState {
   counters: Partial<Record<PlayerCounter, number>>;
+  /** Absent is an empty pool. */
+  mana?: Partial<Record<ManaColor, number>>;
   monarch: boolean;
   initiative: boolean;
   /** Playing with the top card of the library revealed. */
@@ -471,6 +479,8 @@ export const actionSchema = z.discriminatedUnion("type", [
     seats: z.array(z.number().int().min(1).max(MAX_OPPONENTS)).max(MAX_OPPONENTS).refine((a) => new Set(a).size === a.length, "Choose each player once").optional(),
   }),
   z.object({ type: z.literal("player-counter"), name: z.enum(PLAYER_COUNTERS), delta: integer, seat: seat.optional() }),
+  // Steps a seat's floating mana per colour, never below zero.
+  z.object({ type: z.literal("mana"), delta: z.partialRecord(z.enum(MANA_COLORS), integer), seat: seat.optional() }),
   z.object({ type: z.literal("designation"), name: z.enum(["monarch", "initiative"]), value: z.boolean(), seat: seat.optional() }),
   z.object({ type: z.literal("life"), value: integer, seat: seat.optional() }),
   z.object({ type: z.literal("opponents"), count: z.number().int().min(0).max(MAX_OPPONENTS) }),
@@ -1238,6 +1248,13 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       if (delta) log.push({ kind: "player-counter", name: action.name, delta, ...(seat ? { target: seat } : {}) });
       break;
     }
+    case "mana": {
+      const holder = livePlayer(f, action.seat ?? 0), pool: Record<string, number> = { ...holder.mana };
+      for (const color of MANA_COLORS) if (action.delta[color]) addCounter(pool, color, action.delta[color]);
+      if (Object.keys(pool).length) holder.mana = pool;
+      else delete holder.mana;
+      break;
+    }
     case "designation": {
       const seat = action.seat ?? 0, holder = livePlayer(f, seat);
       if (holder[action.name] !== action.value)
@@ -1584,6 +1601,7 @@ export const frameSchema = z.object({
   player: z
     .object({
       counters: z.partialRecord(z.enum(PLAYER_COUNTERS), integer),
+      mana: z.partialRecord(z.enum(MANA_COLORS), integer).optional(),
       monarch: z.boolean(),
       initiative: z.boolean(),
       top_revealed: z.boolean(),
@@ -1593,6 +1611,7 @@ export const frameSchema = z.object({
     name: z.string().min(1).max(60),
     life: integer,
     counters: z.partialRecord(z.enum(PLAYER_COUNTERS), integer),
+    mana: z.partialRecord(z.enum(MANA_COLORS), integer).optional(),
     monarch: z.boolean(),
     initiative: z.boolean(),
     commander_damage: z.record(z.string(), z.number().int().min(0).max(COUNTER_LIMIT)),

@@ -56,6 +56,7 @@ use super::*;
 /// | `player-attacks` | `who`, `per`, `with`, `count`, `whom`, `whomPermanents`, `whomGrouping` |
 /// | `cast` | `who`, `what`, `from`, `notFrom` |
 /// | `copy` | `who`, `what` |
+/// | `plays` | `who`, `what`, `from`, `notFrom` |
 /// | `draws` | `who` |
 /// | `phase` (no `firstEachTurn`) | `phase`, `whose` |
 /// | `put-into-graveyard` | `what`, `from` (a zone name), `to` |
@@ -110,6 +111,10 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
         T::Cast(cast) => {
             reads(&["who", "what", "from", "notFrom"])?;
             cast_operands(cast)?;
+        }
+        T::Plays(plays) => {
+            reads(&["who", "what", "from", "notFrom"])?;
+            selector(&plays.who).ok_or_else(|| trigger_field(name, "who"))?;
         }
         T::Draws(draw) => {
             reads(&["who"])?;
@@ -697,6 +702,7 @@ pub(super) fn pattern(
         ),
         T::Cast(cast) => tiers(None, cast_trigger(cast), &none),
         T::Copy(copy) => tiers(None, copy_trigger(copy), &none),
+        T::Plays(plays) => tiers(None, plays_trigger(plays), &none),
         T::Draws(draw) => {
             let typed = match selector(&draw.who) {
                 None => Err(trigger_field(name, "who")),

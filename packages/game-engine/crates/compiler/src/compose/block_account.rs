@@ -1141,6 +1141,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::Leaves(_)
                 | T::PhaseInTurn(_)
                 | T::PlayerAttacks(_)
+                | T::Plays(_)
                 | T::PutIntoGraveyard(_)
                 | T::Sacrifices(_)
                 | T::Variant37(_)
@@ -1866,6 +1867,8 @@ fn trigger_player_mentions(
         }
         Trigger::Cast(cast) if named(&cast.who) => Some(("who", Role::Caster)),
         Trigger::Copy(copy) if named(&copy.who) => Some(("who", Role::Caster)),
+        // CR 116.2a: the player who played the land.
+        Trigger::Plays(plays) if named(&plays.who) => Some(("who", Role::Caster)),
         Trigger::Draws(draws) if named(&draws.who) => Some(("who", Role::DrawingPlayer)),
         Trigger::PlayerAttacks(attack) if named(&attack.who) => {
             Some(("who", Role::AttackingPlayer))

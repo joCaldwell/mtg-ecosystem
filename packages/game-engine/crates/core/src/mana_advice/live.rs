@@ -704,6 +704,7 @@ fn mana_tap(event: &EventPattern, work: &mut Work) -> Option<bool> {
         | EventPattern::GainsLife { .. }
         | EventPattern::Sacrifices { .. }
         | EventPattern::Discards { .. }
+        | EventPattern::LandPlayed { .. }
         | EventPattern::LeavesBattlefield { .. }
         | EventPattern::Blocks { .. }
         | EventPattern::BecomesBlocked { .. }

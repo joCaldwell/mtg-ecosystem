@@ -22,6 +22,8 @@ export interface CommandTransport {
   execution(id: string, signal: AbortSignal): Promise<CommandExecution | null>;
   cancelQueued(id: string, signal: AbortSignal): Promise<SubmissionResult>;
 }
+/** The latest committed read: its revision and the decision it offers. */
+export interface ReadPosition { readonly revision: string; readonly token: string | null }
 export interface CommandEffects {
   readonly journal: CommandJournal<CommandEnvelope>;
   readonly codec: CommandCodec;
@@ -30,7 +32,7 @@ export interface CommandEffects {
   readonly protocolVersion: number;
   newId(): string;
 }
-export type CommandPhase = 'disabled' | 'scanning' | 'ready' | 'persisting' | 'unresolved' | 'sending' | 'awaiting-refresh' | 'blocked';
+export type CommandPhase = 'disabled' | 'scanning' | 'ready' | 'sending' | 'unresolved' | 'blocked';
 export interface CommandSnapshot {
   readonly phase: CommandPhase;
   readonly commandId: string | null;
@@ -46,8 +48,8 @@ export function journalBinding(binding: import('./read-state.ts').ReadBinding, p
 function sameContext(a: CommandContext | null, b: CommandContext): boolean {
   return !!a && a.incarnation === b.incarnation && a.revision === b.revision && a.token === b.token && sameBinding(a.binding, b.binding);
 }
-/** Owned by the existing read generation. No independent polling, cursor, timer,
- * network, database, SDK runtime or browser dependencies. */
+/** Owned by the existing read generation. One move costs one host round trip:
+ * the send, while the open long poll brings the new view. */
 export class CommandLifecycle {
   readonly #effects: CommandEffects;
   readonly #binding: JournalBinding;
@@ -55,15 +57,19 @@ export class CommandLifecycle {
   readonly #active: () => boolean;
   readonly #context: () => CommandContext | null;
   readonly #publish: (snapshot: CommandSnapshot) => void;
-  readonly #refresh: () => void;
+  readonly #position: () => ReadPosition | null;
   #state: CommandSnapshot = { ...disabledCommand(), phase: 'scanning' };
   #record: JournalRecord<CommandEnvelope> | null = null;
+  /** The host accepted #record in this session (or reported it pending). */
+  #accepted = false;
   #busy = false;
   #attempts = 0;
+  /** Journal writes run in order, off the path of a move. */
+  #journal: Promise<void> = Promise.resolve();
   constructor(options: { effects: CommandEffects; binding: JournalBinding; signal: AbortSignal; active(): boolean;
-    context(): CommandContext | null; publish(snapshot: CommandSnapshot): void; refresh(): void }) {
+    context(): CommandContext | null; publish(snapshot: CommandSnapshot): void; position(): ReadPosition | null }) {
     this.#effects = options.effects; this.#binding = options.binding; this.#signal = options.signal;
-    this.#active = options.active; this.#context = options.context; this.#publish = options.publish; this.#refresh = options.refresh;
+    this.#active = options.active; this.#context = options.context; this.#publish = options.publish; this.#position = options.position;
   }
   #update(patch: Partial<CommandSnapshot>): void {
     if (!this.#active()) return;
@@ -73,6 +79,7 @@ export class CommandLifecycle {
     this.#update({ phase: error instanceof JournalFailure || !this.#record ? 'blocked' : 'unresolved',
       failure: error instanceof JournalFailure ? error.kind : 'transport' });
   }
+  #store(write: () => Promise<void>): void { this.#journal = this.#journal.then(write).catch(() => {}); }
   async recover(): Promise<void> {
     this.#update({ phase: 'scanning' });
     try {
@@ -88,49 +95,72 @@ export class CommandLifecycle {
       this.#update({ phase: this.#record ? 'unresolved' : 'ready', commandId: this.#record?.envelope.command_id ?? null });
     } catch (error) { this.#fail(error); }
   }
-  /** Only a coherent resume obtained AFTER terminal resolution unlocks a fresh
-   * explicit intent. A changed observation alone never resolves an uncertainty. */
-  refreshed(): void {
-    if (this.#state.phase === 'awaiting-refresh') this.#update({ phase: 'ready', commandId: null, failure: null });
-  }
-  async #resolve(disposition: DefinitiveDisposition): Promise<void> {
+  #resolve(disposition: DefinitiveDisposition): void {
     if (!this.#active()) return;
     const record = this.#record!;
-    await this.#effects.journal.resolve(record, disposition);
-    if (!this.#active()) return;
-    this.#record = null;
-    this.#update({ phase: 'awaiting-refresh', disposition, failure: null });
-    if (this.#active()) this.#refresh();
+    this.#record = null; this.#accepted = false;
+    this.#update({ phase: 'ready', commandId: null, disposition, failure: null });
+    this.#store(() => this.#effects.journal.resolve(record, disposition));
+  }
+  /** An accepted decision binds to the host's next advance, which commits a
+   * new view (game-server worker.rs submit): a read past the revision it
+   * expected that no longer offers its decision means the rules consumed it.
+   * Settles without publishing, so the read's own update carries it. */
+  settle(position: ReadPosition): CommandSnapshot | null {
+    const record = this.#record, command = record?.envelope.command;
+    if (!record || !this.#accepted || !this.#active() || this.#state.phase !== 'unresolved' || this.#state.failure
+      || position.revision === record.envelope.expected_revision || command?.kind !== 'decision' || position.token === command.token) return null;
+    this.#record = null; this.#accepted = false;
+    this.#state = immutable({ ...this.#state, phase: 'ready', commandId: null, disposition: 'consumed', failure: null });
+    this.#store(() => this.#effects.journal.resolve(record, 'consumed'));
+    return this.#state;
+  }
+  /** After each committed read. A recovered record, never accepted here, asks the host. */
+  async read(): Promise<void> {
+    if (!this.#record || this.#state.failure === 'binding') return;
+    if (!this.#accepted) { await this.reconcile(); return; }
+    const position = this.#position(), settled = position && this.settle(position);
+    if (settled) this.#publish(settled);
+  }
+  /** A consumed answer can leave the view unchanged, and then no read comes:
+   * ask the host about the accepted command a little later. */
+  #later(record: JournalRecord<CommandEnvelope>, delay: number): void {
+    const timer = setTimeout(() => {
+      if (this.#record !== record || this.#state.phase !== 'unresolved' || this.#state.failure) return;
+      void this.reconcile().then(() => { if (delay < 4000) this.#later(record, delay * 2); });
+    }, delay);
+    this.#signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
   }
   async #submission(result: SubmissionResult): Promise<void> {
     if (!this.#active()) return;
     if (result.command_id !== this.#record?.envelope.command_id) throw new Error('command identity');
-    if (result.status === 'accepted') this.#update({ phase: 'unresolved', failure: null });
-    else { this.#update({ rejection: result.reason }); await this.#resolve(result.reason === 'cancelled' ? 'cancelled' : 'rejected'); }
+    if (result.status === 'accepted') {
+      this.#accepted = true;
+      this.#update({ phase: 'unresolved', failure: null });
+      // The long poll may have brought the new view before this reply.
+      await this.read();
+      if (this.#record) this.#later(this.#record, 400);
+    } else { this.#update({ rejection: result.reason }); this.#resolve(result.reason === 'cancelled' ? 'cancelled' : 'rejected'); }
   }
   async submitIntent(intent: DecisionIntent): Promise<void> {
     if (!this.#active() || this.#busy || this.#state.phase !== 'ready' || intent.kind !== 'decision' || intent.source !== 'human'
       || !sameContext(this.#context(), intent.context)) return;
     this.#busy = true;
-    this.#update({ phase: 'persisting', disposition: null, rejection: null, failure: null });
     try {
-      if (!this.#active()) return;
       const prepared = this.#effects.codec.prepare({ protocol_version: this.#effects.protocolVersion, command_id: this.#effects.newId(), expected_revision: intent.context.revision,
         command: { kind: 'decision', token: intent.context.token, answer: intent.response } });
       const record: JournalRecord<CommandEnvelope> = immutable({ version: 1, binding: this.#binding, ...prepared });
-      if (!this.#active()) return;
-      await this.#effects.journal.persist(record);
-      // Even if stop/seat-switch happened during commit, the durable slot stays.
-      if (!this.#active()) return;
-      this.#record = record; this.#attempts = 0;
-      this.#update({ phase: 'sending', commandId: record.envelope.command_id });
-      if (!this.#active()) return;
+      this.#record = record; this.#accepted = false; this.#attempts = 0;
+      this.#update({ phase: 'sending', commandId: record.envelope.command_id, disposition: null, rejection: null, failure: null });
+      // Saved beside the send, so a reload mid-move still finds it; the
+      // host deduplicates by command id, so nothing waits on storage.
+      this.#store(() => this.#effects.journal.persist(record));
       await this.#submission(await this.#effects.transport.submitExact(record.exactBody, this.#signal));
     } catch (error) { this.#fail(error); }
     finally { this.#busy = false; }
   }
-  /** Invoked by the single read owner after a committed read, or explicitly by
-   * the human retry callback. Absent execution row is NEVER a resolution. */
+  /** The host's status of the unresolved command, from a read, the later
+   * check or the human retry callback. Absent execution row is NEVER a resolution. */
   async reconcile(manual = false): Promise<void> {
     if (!this.#active() || this.#busy || !this.#record || this.#state.failure === 'binding'
       || (this.#state.phase === 'blocked' && !manual) || (!manual && this.#attempts >= 4)) return;
@@ -148,11 +178,11 @@ export class CommandLifecycle {
         // Authority: game-server/src/protocol.rs CommandExecutionStatus and
         // worker.rs durable execution updates. No observation/token heuristics.
         switch (execution.status.status) {
-          case 'pending': this.#update({ phase: 'unresolved', failure: null }); break;
-          case 'consumed_by_rules': await this.#resolve('consumed'); break;
-          case 'discarded_by_departure': await this.#resolve('departure-discarded'); break;
-          case 'cancelled': await this.#resolve('cancelled'); break;
-          case 'rejected': this.#update({ rejection: execution.status.reason }); await this.#resolve(execution.status.reason === 'cancelled' ? 'cancelled' : 'rejected'); break;
+          case 'pending': this.#accepted = true; this.#update({ phase: 'unresolved', failure: null }); break;
+          case 'consumed_by_rules': this.#resolve('consumed'); break;
+          case 'discarded_by_departure': this.#resolve('departure-discarded'); break;
+          case 'cancelled': this.#resolve('cancelled'); break;
+          case 'rejected': this.#update({ rejection: execution.status.reason }); this.#resolve(execution.status.reason === 'cancelled' ? 'cancelled' : 'rejected'); break;
         }
       }
     } catch (error) { this.#fail(error); }

@@ -49,10 +49,10 @@ test('lock precedes reads, snapshots are frozen, duplicate/unavailable/late lock
   assert.equal(r.controller.getSnapshot().connection, 'ready');
   assert.equal(r.controller.getSnapshot(), r.controller.getSnapshot());
   assert.ok(Object.isFrozen(r.controller.getSnapshot().read?.state));
-  r.sleeps[0]!.done.resolve(); await flush();
-  assert.equal(r.stats().polls, 1);
+  // The poll opens at once; only an empty page waits before the next one.
+  assert.equal(r.stats().polls, 1); assert.equal(r.sleeps.length, 0);
   r.pollResults[0]!.resolve({ protocol_version: 2, entries: [], next: '1', has_more: false }); await flush();
-  r.controller.stop(); r.controller.stop(); r.sleeps[1]!.done.resolve(); await running;
+  r.controller.stop(); r.controller.stop(); r.sleeps[0]!.done.resolve(); await running;
   assert.equal(r.stats().releases, 1); assert.equal(r.controller.getSnapshot().read, null);
 
   for (const [acquire, expected] of [
