@@ -30,7 +30,9 @@ fn evoke_candidate(d: &Decision<Rules>) -> bool {
 fn resolve_all(g: &mut Game) {
     g.resolve_with(|_, d| {
         assert_eq!(d.reason, Reason::OrderTriggers, "{d:?}");
-        default_answer(d)
+        Answer::Order {
+            order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
+        }
     });
     g.checked_recoverable();
 }

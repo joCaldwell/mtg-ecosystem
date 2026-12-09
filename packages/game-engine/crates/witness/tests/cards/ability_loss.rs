@@ -139,7 +139,9 @@ fn settle(g: &mut Game, targets: &[ObjectId]) {
                 .map(|object| TargetEntity::Object { object: *object })
                 .collect(),
         ),
-        Reason::OrderTriggers => default_answer(r),
+        Reason::OrderTriggers => Answer::Order {
+            order: (0..u32::try_from(r.candidates.len()).unwrap()).collect(),
+        },
         x => panic!("settle {x:?}"),
     });
     g.checked_recoverable();

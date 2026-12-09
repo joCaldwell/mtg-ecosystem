@@ -10,15 +10,12 @@ pub fn plus(base: &Quantity, delta: i64) -> Quantity {
     value
 }
 
-/// Answer routine priority, combat, trigger-ordering, and discard decisions with defaults.
+/// Answer routine priority, combat, and discard decisions with defaults.
 pub fn default_answer(decision: &Decision<Rules>) -> Answer {
     match decision.reason {
         Reason::Priority => decision.pass(),
         Reason::Attackers => decision.attack(vec![]),
         Reason::Blockers => decision.block(vec![]),
-        Reason::OrderTriggers => Answer::Order {
-            order: (0..u32::try_from(decision.candidates.len()).unwrap()).collect(),
-        },
         Reason::Discard => {
             let n = decision.required_count();
             decision.pick_objects(decision.objects_offered().into_iter().take(n).collect())
@@ -329,7 +326,7 @@ impl<'a> ActionDriver<'a> {
             };
             self.game.reply(&d, answer);
         }
-        let (mut paid, mut targeted) = (0usize, false);
+        let (mut stage, mut paid, mut targeted) = (0u8, 0usize, false);
         for _ in 0..64 {
             let r = Driver::request(self.game, self.quantum);
             let response = match (&r.reason, &r.shape) {
@@ -339,17 +336,25 @@ impl<'a> ActionDriver<'a> {
                     assert!(self.lands.is_none_or(|l| paid == l.len() + 1), "unpaid");
                     return;
                 }
-                (Reason::AnnounceX, _) => Answer::Number {
-                    value: self.x.take().expect("AnnounceX without .x(...)").into(),
-                },
-                (Reason::Targets { .. }, _) => {
+                (Reason::AnnounceX, _) if stage == 0 => {
+                    stage = 1;
+                    Answer::Number {
+                        value: self.x.take().expect("AnnounceX without .x(...)").into(),
+                    }
+                }
+                (Reason::Targets { .. }, _) if stage <= 1 => {
+                    stage = 2;
                     targeted = true;
                     r.entity_targets(self.targets.clone())
                 }
-                (Reason::Mana { .. }, Shape::Pay { cost, .. }) => {
+                (Reason::Mana { .. }, Shape::Pay { cost, .. }) if stage <= 3 => {
+                    assert!(self.x.is_none(), "Mana before configured .x(...)");
+                    assert!(self.targets.is_empty() || targeted, "Mana before targets");
+                    stage = 3;
                     self.mana_step(&r, cost, &mut paid)
                 }
-                (Reason::SpendMana { .. }, Shape::Pay { cost, pool, .. }) => {
+                (Reason::SpendMana { .. }, Shape::Pay { cost, pool, .. }) if stage <= 4 => {
+                    stage = 4;
                     let rem = self.game.payment_pool(r.player, cost).unwrap();
                     let spend = |(c, a): (&Color, &Quantity)| {
                         let mut s = a.clone();
@@ -361,11 +366,14 @@ impl<'a> ActionDriver<'a> {
                         pay: PayAnswer::Spend { unrestricted },
                     }
                 }
-                (Reason::OrderTriggers, _) => {
+                (Reason::OrderTriggers, _) if stage <= 5 => {
+                    stage = 5;
                     assert_restorable(self.game);
-                    default_answer(&r)
+                    Answer::Order {
+                        order: (0..u32::try_from(r.candidates.len()).unwrap()).collect(),
+                    }
                 }
-                _ => panic!("unexpected decision in ActionDriver: {r:?}"),
+                _ => panic!("unexpected decision in ActionDriver (stage {stage}): {r:?}"),
             };
             self.game.reply(&r, response);
         }

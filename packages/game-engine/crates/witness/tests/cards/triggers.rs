@@ -85,13 +85,16 @@ fn drive(g: &mut Game, attack: &[ObjectId], stop: impl Fn(&Game) -> bool) {
             return;
         }
         let answer = match &d.reason {
+            Reason::Priority | Reason::Blockers => default_answer(&d),
             Reason::Attackers => d.attack(attack.iter().map(|a| (*a, PlayerId(1))).collect()),
             Reason::OptionalEffect => d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
             Reason::OrderTriggers => {
                 assert_restorable(g);
-                default_answer(&d)
+                Answer::Order {
+                    order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
+                }
             }
-            _ => default_answer(&d),
+            other => panic!("unexpected decision {other:?}"),
         };
         g.reply(&d, answer);
     }

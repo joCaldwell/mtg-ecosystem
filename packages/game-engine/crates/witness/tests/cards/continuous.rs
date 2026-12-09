@@ -74,12 +74,19 @@ fn blockers(g: &mut Game, attackers: &[ObjectId]) -> Decision<Rules> {
     let d = self::attackers(g);
     let pairs: Vec<_> = attackers.iter().map(|a| (*a, PlayerId(1))).collect();
     g.reply(&d, d.attack(pairs));
-    let b = g.pass_until(|_, r| {
-        r.reason == Reason::Blockers
-            || !matches!(r.reason, Reason::Priority | Reason::OrderTriggers)
-    });
-    assert_eq!(b.reason, Reason::Blockers, "{b:?}");
-    b
+    for _ in 0..40 {
+        let r = g.req();
+        let ans = match &r.reason {
+            Reason::Priority => r.pass(),
+            Reason::OrderTriggers => Answer::Order {
+                order: (0..r.candidates.len() as u32).collect(),
+            },
+            Reason::Blockers => return r,
+            other => panic!("combat {other:?}"),
+        };
+        g.reply(&r, ans);
+    }
+    panic!("no block declaration");
 }
 
 fn attackers(g: &mut Game) -> Decision<Rules> {

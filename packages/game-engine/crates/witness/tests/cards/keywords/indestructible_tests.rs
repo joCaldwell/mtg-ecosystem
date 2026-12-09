@@ -73,7 +73,13 @@ fn indestructible_paid_myr_and_zero_relic_survive_damage_cleanup() {
     }
     g.play_spell(2).target_obj(myr).resolve();
     assert_eq!(g.current(myr).unwrap().marked_damage, 3.into());
-    g.pass_until(|g, _| g.current(myr).unwrap().marked_damage == Quantity::zero());
+    g.pass_until(|g, d| {
+        g.current(myr).unwrap().marked_damage == Quantity::zero()
+            || !matches!(
+                d.reason,
+                Reason::Priority | Reason::Attackers | Reason::Blockers
+            )
+    });
     assert_eq!(g.current(myr).unwrap().marked_damage, Quantity::zero());
 }
 
