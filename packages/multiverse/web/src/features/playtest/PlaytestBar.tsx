@@ -33,10 +33,12 @@ export function Identity({ deckId, name, commanders }: { deckId: number; name: s
   return <TableBarBack href={href({ page: "deck", deckId })} label={`Back to ${name}`} name={name} art={art} />;
 }
 
-/** The playtest bar: the way back, the turn in the middle, the table's
- * controls at the end. */
-export function BarShell({ identity, center, end, seat }: { identity: ReactNode; center?: ReactNode; end?: ReactNode; seat?: number }) {
-  return <TableBar seat={seat} start={identity} center={center} end={end} />;
+/** The playtest bar: the way back, the turn in the middle with what leads
+ * and trails its steps, the table's controls at the end. */
+export function BarShell({ identity, lead, center, trail, end, seat }: {
+  identity: ReactNode; lead?: ReactNode; center?: ReactNode; trail?: ReactNode; end?: ReactNode; seat?: number;
+}) {
+  return <TableBar seat={seat} start={identity} lead={lead} center={center} trail={trail} end={end} />;
 }
 
 export interface TableBarProps {
@@ -86,15 +88,15 @@ export function PlaytestBar(p: TableBarProps) {
   const active = f.active ?? 0;
   const seat = p.live && p.won === null && active > 0 ? active : 0;
 
-  const center = p.won !== null ? <>
+  const track = useTrack({ ...p, seat, attacking: seated ? attacking : null });
+  const slots = p.won !== null ? { center: <>
     <span className={styles.won}><TableBarIcon name="trophy" />Won on turn {p.won}</span>
     <TableBarRule />
     <TableBarPrimary keys={["⇧", "N"]} disabled={p.busy} onClick={p.onNewGame}>New game</TableBarPrimary>
-  </> : p.live ? <Track {...p} seat={seat} attacking={seated ? attacking : null} />
-    : <Opening view={v} side={p.side} />;
+  </> } : p.live ? track : { center: <Opening view={v} side={p.side} /> };
 
   return <BarShell seat={seat} identity={<Identity deckId={s.deck_id} name={s.deck_name} commanders={p.commanders} />}
-    center={center} end={<>
+    {...slots} end={<>
       <SaveState busy={p.busy} status={p.status} error={p.error} failure={p.failure} landed={p.landed}
         onRetry={p.onRetrySave} onReload={p.onReload} />
       <StaleDeck stale={p.deckRevision !== s.deck_revision} revision={p.deckRevision} onNewGame={p.onNewGame} />
@@ -114,9 +116,9 @@ export function PlaytestBar(p: TableBarProps) {
     </>} />;
 }
 
-/** The turn: its number, its steps and Next turn. Right-click holds what
- * stepping does. */
-function Track(p: TableBarProps & { seat: number; attacking: boolean | null }) {
+/** The turn: its number before its steps, Next turn after. Right-click
+ * holds what stepping does. */
+function useTrack(p: TableBarProps & { seat: number; attacking: boolean | null }) {
   const f = p.view.session.frame, phase = f.phase ?? "main";
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const point = useRef<HTMLSpanElement>(null);
@@ -140,15 +142,19 @@ function Track(p: TableBarProps & { seat: number; attacking: boolean | null }) {
     { kind: "check", id: "draw", label: "Draw on Draw", checked: t.draw, onToggle: () => p.onToggles({ ...t, draw: !t.draw }) },
     { kind: "check", id: "skip", label: "Skip Upkeep and End", checked: t.skip, onToggle: () => p.onToggles({ ...t, skip: !t.skip }) },
   ];
-  return (
-    <div className={styles.turnRow} onContextMenu={openMenu}>
+  return {
+    lead: <div className={styles.turnRow} onContextMenu={openMenu}>
       {p.seat > 0 && <><span className={styles.who}>{seatName(p.view, p.seat)}</span><TableBarRule className={styles.narrowHidden} /></>}
-      <TableBarLabel>Turn <b>{f.turn}</b></TableBarLabel>
       <DayNightMark value={(f.day_night ?? "neither") as DayNight} />
+      <TableBarLabel>Turn <b>{f.turn}</b></TableBarLabel>
+    </div>,
+    center: <div className={styles.turnRow} onContextMenu={openMenu}>
       <TableSteps label="Steps of the turn" onStep={(id) => step(id as typeof phase)} steps={STEPS.map((x) => ({
         id: x.id, label: x.label, key: x.key, current: x.id === phase, passed: passed(x.id, phase),
         skipped: t.skip && (x.id === "upkeep" || x.id === "end"), disabled: p.busy && x.id !== phase,
       }))} />
+    </div>,
+    trail: <div className={styles.turnRow} onContextMenu={openMenu}>
       <TableBarRule className={styles.narrowHidden} />
       <TableBarPrimary keys={["N"]} disabled={p.busy} onClick={() => p.act(nextTurn(t))}>Next turn</TableBarPrimary>
       {/* With opponents at the table, Combat damage keeps its place after
@@ -160,8 +166,8 @@ function Track(p: TableBarProps & { seat: number; attacking: boolean | null }) {
       <span ref={point} className={styles.point} style={at ? { left: at.x, top: at.y } : undefined} />
       <TableMenu label="Steps" items={items} open={at !== null} anchor={at ? point.current : null} enter={enter} align="start"
         onClose={() => setAt(null)} restore={() => opener.current} />
-    </div>
-  );
+    </div>,
+  };
 }
 
 /** The game's day or night (CR 731.1), named beside the turn once set. */
