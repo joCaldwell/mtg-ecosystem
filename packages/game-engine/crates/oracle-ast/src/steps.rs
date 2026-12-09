@@ -8018,6 +8018,7 @@ impl Visit for ReplacementInstructionReplaceSkip {
 impl Visit for BattlefieldEntryModifiersCountersItem {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if walk.printed.is_some() && self.entrant_type.is_some() { walk.clause(path, "entrantType", PrintedClause::Condition); }
         at(path, "counter", |path| self.counter.visit(path, walk));
         at(path, "count", |path| self.count.visit(path, walk));
         if let Some(value) = self.entrant_type.spelling() { at(path, "entrantType", |path| walk.scalar(path, value)); }
@@ -11806,6 +11807,7 @@ impl Visit for StaticEffectEntryCopyOptional {
 impl Visit for StaticEffectEntryCopyEntryExceptionsItem {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
+        if walk.printed.is_some() && self.entrant_type.is_some() { walk.clause(path, "entrantType", PrintedClause::Condition); }
         if let Some(value) = self.exception.spelling() { at(path, "exception", |path| walk.scalar(path, value)); }
         at(path, "counter", |path| self.counter.visit(path, walk));
         at(path, "count", |path| self.count.visit(path, walk));
