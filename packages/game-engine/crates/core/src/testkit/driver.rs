@@ -2,8 +2,10 @@
 use super::*;
 use std::{cell::Cell, sync::Arc};
 
+/// Shared trusted-input decision driver for white-box engine tests.
 pub struct Driver;
 impl Driver {
+    /// Advance `game` in `quantum`-sized budgets until a non-suspended boundary.
     pub fn settle(game: &mut Game, quantum: u64) -> Advance {
         assert!(quantum > 0);
         for _ in 0..2_000 {
@@ -16,6 +18,7 @@ impl Driver {
         panic!("no boundary within 2000 advances")
     }
 
+    /// Advance `game` at `quantum` until it awaits a rules decision and return it.
     pub fn request(game: &mut Game, quantum: u64) -> Decision<Rules> {
         match Self::settle(game, quantum) {
             Advance::AwaitingDecision(request) => request,
@@ -23,26 +26,32 @@ impl Driver {
         }
     }
 
+    /// Advance `game` at `quantum` to the next decision and submit `answer`.
     pub fn answer(game: &mut Game, quantum: u64, answer: Answer) {
         let request = Self::request(game, quantum);
         game.respond(request.player, request.id, answer).unwrap();
     }
 
+    /// Return the current `ObjectId` for `CardId(id)`.
     pub fn object(game: &Game, id: u32) -> ObjectId {
         game.object_id(CardId(id)).unwrap()
     }
 
+    /// Submit priority action `action` to the pending decision.
     pub fn action(game: &mut Game, action: Action<Rules>) {
         let decision = Self::request(game, u64::MAX);
         let answer = decision.pick_one(&Candidate::Action { action }).unwrap();
         game.respond(decision.player, decision.id, answer).unwrap();
     }
+
+    /// Pick `object` at the pending object-choice decision.
     pub fn pick_object(game: &mut Game, object: ObjectId) {
         let decision = Self::request(game, u64::MAX);
         let answer = decision.pick_one(&Candidate::Object { object }).unwrap();
         game.respond(decision.player, decision.id, answer).unwrap();
     }
 
+    /// Announce casting `card` at the pending priority decision.
     pub fn cast(game: &mut Game, card: CardId) {
         let object = game.object_id(card).unwrap();
         Self::action(game, Action::Cast { card: object });
@@ -133,6 +142,7 @@ impl Driver {
         panic!("no prepared activation damage");
     }
 
+    /// Tap `lands` in order, finish the mana window, and complete unrestricted spending.
     pub fn pay(game: &mut Game, lands: &[u32]) {
         for id in lands {
             let object = Self::object(game, *id);
@@ -162,6 +172,7 @@ impl Driver {
         game.complete_test_mana();
     }
 
+    /// Pass priority at the pending priority decision.
     pub fn pass(game: &mut Game) {
         Self::action(game, Action::Pass);
     }
@@ -248,7 +259,7 @@ fn recover_journal(
 /// Whether `MTG_RECOVERY=full` selects the full recovery matrix, and the full
 /// step counts of trimmed recovery tests. Any other value is rejected, so a
 /// mistyped request never silently runs the default.
-pub fn full_recovery() -> bool {
+fn full_recovery() -> bool {
     static FULL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FULL.get_or_init(|| match std::env::var("MTG_RECOVERY") {
         Ok(value) if value == "full" => true,
@@ -426,6 +437,7 @@ impl Game {
             .unwrap()
             .unwrap_or_else(|| Driver::request(&mut self.fork(), u64::MAX))
     }
+    /// Settle a fork of `self` and return its pending viewer decision.
     pub fn next_test_viewer_decision(&self) -> Decision<Viewer> {
         let d = self.next_test_decision();
         let mut game = self.fork();

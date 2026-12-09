@@ -1,11 +1,7 @@
 //! Search reconstruction witnesses using pinned cards outside the live search profile.
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const LIBRARY_SIZE: usize = 92;
 

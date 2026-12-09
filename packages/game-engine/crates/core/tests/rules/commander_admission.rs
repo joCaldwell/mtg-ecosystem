@@ -69,7 +69,7 @@ fn structural_ir_validity_never_substitutes_for_definition_admission() {
     ];
     for config in commander_profiles() {
         for mutate in &mutations {
-            let mut catalog = support::action_catalog();
+            let mut catalog = support::fixture_catalog(support::Fixture::Action).clone();
             mutate(&mut catalog);
             catalog.validate().unwrap();
             assert!(Prepared::admit(catalog, config.clone()).is_err());
@@ -94,31 +94,13 @@ fn reject_forged_snapshot(
     assert!(result.unwrap().is_err(), "forged snapshot was accepted");
 }
 
-fn answer(game: &mut Game, response: Answer) {
-    let finish = matches!(
-        response,
-        Answer::Pay {
-            pay: PayAnswer::Finish { .. }
-        }
-    );
-    let Advance::AwaitingDecision(request) = game.advance(Budget::unlimited()) else {
-        panic!("expected a decision");
-    };
-    game.respond(request.player, request.id, response).unwrap();
-    if finish {
-        support::complete_mana(game);
-    }
-}
-
 #[test]
 fn command_tax_is_frozen_before_completed_cast_history_changes() {
-    let prepared =
-        Prepared::admit(support::action_catalog(), ScenarioConfig::command_casting()).unwrap();
+    let prepared = support::action_scenario(ScenarioConfig::command_casting());
     let mut game = Game::new(prepared.clone());
-    {
-        let selected_answer = game.next_test_decision().cast(CardId(0));
-        answer(&mut game, selected_answer)
-    };
+    support::settle(&mut game);
+    let cast = game.next_test_decision().cast(CardId(0));
+    support::input(&mut game, cast);
     let Advance::AwaitingDecision(Decision {
         shape: Shape::Pay { cost, .. },
         reason: Reason::Mana { .. },
@@ -142,18 +124,16 @@ fn command_tax_is_frozen_before_completed_cast_history_changes() {
         v["state"]["stack"][0]["cast_from"] = serde_json::json!({"zone":"hand","owner":0});
     });
     let plains = game.object_id(CardId(1)).unwrap();
-    {
-        let selected_answer = game.next_test_decision().activate_mana(plains);
-        answer(&mut game, selected_answer)
-    };
-    {
-        let selected_answer = Answer::Pay {
+    let tap = game.next_test_decision().activate_mana(plains);
+    support::input(&mut game, tap);
+    support::input(
+        &mut game,
+        Answer::Pay {
             pay: PayAnswer::Finish {
                 undo_on_failure: false,
             },
-        };
-        answer(&mut game, selected_answer)
-    };
+        },
+    );
     assert!(matches!(
         game.advance(Budget::unlimited()),
         Advance::AwaitingDecision(Decision {

@@ -7,16 +7,7 @@
 use super::*;
 use mtg_contracts::kir::{Amount, Change, Context, Node, PlayerExpr, SetExpr, Until, Verb};
 
-macro_rules! fixture {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as fixture;
 
 const MASTER_THIEF: &str = fixture!("a32b8502-7427-48a5-a880-14516ff2fe77");
 const THRULL_CHAMPION: &str = fixture!("728f0a3f-722d-4936-ade8-31883499f56d");
@@ -224,7 +215,7 @@ fn respond_to_trigger(g: &mut Game, targets: &[TargetEntity]) {
         let answer = match r.reason {
             Reason::Targets { .. } => r.entity_targets(targets.to_vec()),
             Reason::Priority if r.player == PlayerId(1) && waiting => return,
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             ref x => panic!("trigger {x:?}"),
         };
         g.respond(r.player, r.id, answer).unwrap();
@@ -317,8 +308,7 @@ fn a_pending_duration_starts_when_its_bound_holds_later_in_the_resolution() {
             break r;
         }
         assert_eq!(r.reason, Reason::Priority);
-        g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
-            .unwrap();
+        g.respond(r.player, r.id, default_answer(&r)).unwrap();
     };
     assert_eq!(controller(&g, warden), PlayerId(1));
     assert_eq!(controller(&g, thrull), PlayerId(2));

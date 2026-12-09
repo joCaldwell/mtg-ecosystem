@@ -36,11 +36,9 @@ fn announce(g: &mut Game, seat: u8, card: u32, target: ObjectId) {
             .unwrap();
         g.respond(d.player, d.id, red).unwrap();
     }
-    mtg_witness::equipped::pay_to_priority(
-        g,
-        u64::MAX,
-        vec![TargetEntity::Object { object: target }],
-    );
+    g.finish_pay()
+        .targets(vec![TargetEntity::Object { object: target }])
+        .to_priority();
 }
 
 fn source_death_firing(g: &Game, source: u32, subject: ObjectId, controller: PlayerId) {
@@ -143,14 +141,7 @@ fn pending_death_watches_register_through_complete_prevention() {
         .permanent_or_hand("Swamp", 0, 0, false),
     ));
     let juggernaut = Driver::object(&g, 1);
-    let blacksmith = Driver::object(&g, 0);
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: blacksmith,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
+    g.activate(0, 0);
     let d = Driver::request(&mut g, u64::MAX);
     g.respond(
         d.player,

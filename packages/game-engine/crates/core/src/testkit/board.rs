@@ -2,6 +2,7 @@
 use super::*;
 use std::sync::OnceLock;
 
+/// Frozen fixture catalogs embedded in `mtg-core` for deterministic tests.
 #[derive(Clone, Copy)]
 pub enum FixtureCatalog {
     Base,
@@ -11,10 +12,12 @@ pub enum FixtureCatalog {
 }
 
 impl FixtureCatalog {
+    /// Admit a scenario configuration against this frozen catalog.
     pub fn admit(self, config: ScenarioConfig) -> Prepared {
         Prepared::admit(self.get().clone(), config).unwrap()
     }
 
+    /// Borrow the lazily parsed frozen catalog.
     pub fn get(self) -> &'static Catalog {
         macro_rules! catalog {
             ($file:literal) => {{
@@ -34,6 +37,7 @@ impl FixtureCatalog {
     }
 }
 
+/// Look up a card's oracle ID by exact name in `catalog`.
 pub fn oracle_id<'a>(catalog: &'a Catalog, name: &str) -> &'a str {
     &catalog
         .definitions
@@ -43,12 +47,14 @@ pub fn oracle_id<'a>(catalog: &'a Catalog, name: &str) -> &'a str {
         .oracle_id
 }
 
+/// Fluent four-seat private scenario builder assigning sequential `CardId`s.
 pub struct Board {
     catalog: Catalog,
     config: ScenarioConfig,
 }
 
 impl Board {
+    /// Start an empty four-seat board with `catalog` and `profile`.
     pub fn new(catalog: Catalog, profile: &str) -> Self {
         Self {
             catalog,
@@ -67,16 +73,29 @@ impl Board {
         }
     }
 
+    /// Start a precombat-main board with `catalog` and `profile`.
+    pub fn from_catalog(catalog: Catalog, profile: &str) -> Self {
+        Self::new(catalog, profile).step(TurnStep::PrecombatMain)
+    }
+
+    /// Start a precombat-main board backed by `FixtureCatalog::Witness`.
+    pub fn witness(profile: &str) -> Self {
+        Self::from_catalog(FixtureCatalog::Witness.get().clone(), profile)
+    }
+
+    /// Set `seat`'s starting life total.
     pub fn life(mut self, seat: PlayerId, life: Quantity) -> Self {
         self.config.initial.life[usize::from(seat.0)] = life;
         self
     }
 
+    /// Set the starting turn step.
     pub fn step(mut self, step: TurnStep) -> Self {
         self.config.initial.turn_step = step;
         self
     }
 
+    /// Place one card in `zone` with explicit `owner` and `controller`.
     pub fn card(mut self, name: &str, owner: u8, controller: u8, zone: Zone) -> Self {
         let id = CardId(u32::try_from(self.config.cards.len()).unwrap());
         if let Zone::Library { owner } = zone {
@@ -97,6 +116,44 @@ impl Board {
         self
     }
 
+    /// Place `name` in `seat`'s hand (owned and controlled by `seat`).
+    pub fn hand(self, seat: u8, name: &str) -> Self {
+        self.card(
+            name,
+            seat,
+            seat,
+            Zone::Hand {
+                owner: PlayerId(seat),
+            },
+        )
+    }
+
+    /// Place `name` on the battlefield owned and controlled by `seat`.
+    pub fn battlefield(self, seat: u8, name: &str) -> Self {
+        self.card(name, seat, seat, Zone::Battlefield)
+    }
+
+    /// Place `count` copies of `name` on the battlefield under `seat`.
+    pub fn battlefield_n(mut self, seat: u8, name: &str, count: usize) -> Self {
+        for _ in 0..count {
+            self = self.battlefield(seat, name);
+        }
+        self
+    }
+
+    /// Place `name` in `seat`'s graveyard.
+    pub fn graveyard(self, seat: u8, name: &str) -> Self {
+        self.card(
+            name,
+            seat,
+            seat,
+            Zone::Graveyard {
+                owner: PlayerId(seat),
+            },
+        )
+    }
+
+    /// Place `name` in `owner`'s hand when `hand` is true, else battlefield.
     pub fn permanent_or_hand(self, name: &str, owner: u8, controller: u8, hand: bool) -> Self {
         self.card(
             name,
@@ -112,7 +169,7 @@ impl Board {
         )
     }
 
-    /// `count` copies of `name` in each of the four seats' libraries.
+    /// Place `count` copies of `name` in each of the four seats' libraries.
     pub fn libraries(mut self, name: &str, count: usize) -> Self {
         for seat in 0..self.config.players {
             for _ in 0..count {
@@ -135,7 +192,7 @@ impl Board {
         self
     }
 
-    /// One card on top of `owner`'s library, below any added before it.
+    /// Place one card on top of `owner`'s library, below any added before it.
     pub fn library_card(self, name: &str, owner: u8) -> Self {
         self.card(
             name,
@@ -147,14 +204,13 @@ impl Board {
         )
     }
 
+    /// Mark `id` as a commander in this scenario.
     pub fn commander(mut self, id: CardId) -> Self {
         self.config.commanders.push(id);
         self
     }
 
-    /// Every seat whose library is not stated yet has an empty one, on
-    /// purpose: the witness reaches no draw there, or a draw from it is the
-    /// claim (CR 704.5b).
+    /// Leave every seat without stated library cards with an empty library.
     pub fn empty_libraries(mut self) -> Self {
         for seat in 0..self.config.players {
             self.config
@@ -166,9 +222,7 @@ impl Board {
         self
     }
 
-    /// The game is always four seats (`Game::new` seats four players), so each
-    /// seat's library must be stated: by `libraries`, a library card, or
-    /// `empty_libraries`.
+    /// Validate all four libraries are stated and construct `Prepared`.
     #[track_caller]
     pub fn prepare(self) -> Prepared {
         for seat in 0..self.config.players {
@@ -178,5 +232,19 @@ impl Board {
             );
         }
         witness_scenario(self.catalog, self.config)
+    }
+
+    /// Prepare this board and construct a `Game` in `mode`.
+    #[track_caller]
+    pub fn game(self, mode: TraceMode) -> Game {
+        Game::with_trace(self.prepare(), mode)
+    }
+
+    /// Prepare a `Detailed` game and advance to its first decision.
+    #[track_caller]
+    pub fn start(self) -> Game {
+        let mut game = self.game(TraceMode::Detailed);
+        Driver::request(&mut game, u64::MAX);
+        game
     }
 }

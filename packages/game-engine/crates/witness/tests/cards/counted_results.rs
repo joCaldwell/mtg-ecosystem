@@ -10,11 +10,7 @@
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record as r7;
 
 const TOLARIAN_WINDS: &str = r7!("686cce6e-18ec-45b0-8d2e-74fa353a905e");
 const HEARTWARMING_REDEMPTION: &str = r7!("011af4c1-e8ed-44bf-b7b5-dfdc18524cd0");
@@ -77,7 +73,7 @@ fn resolve(g: &mut Game, sacrifice: &[ObjectId]) {
                 assert_recoverable((&*g).into());
                 return;
             }
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Sacrifice => d.pick_objects(sacrifice.to_vec()),
             reason => panic!("unexpected decision {reason:?}"),
         };

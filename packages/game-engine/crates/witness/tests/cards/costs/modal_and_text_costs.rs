@@ -4,15 +4,7 @@ use super::*;
 
 const R7: &str = mtg_witness::CURRENT_MANIFEST;
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as r7;
 
 const RAIN: &str = r7!("074e467e-f574-4b44-b5a3-798b592a5a87");
 const DOZEN_EYES: &str = r7!("b1fbf818-6699-4f05-9a91-19aa296526bf");

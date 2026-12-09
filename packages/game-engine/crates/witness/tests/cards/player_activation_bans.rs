@@ -10,17 +10,11 @@
 //! stack, a triggered ability and a special action are untouched (CR 602.5,
 //! 603.2, 116.2b).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{ActivationBan, Atom, PlayerAction, Pred, Tiers, definition_tiers};
+use mtg_contracts::kir::{ActivationBan, Atom, PlayerAction, Pred, Tiers};
 use mtg_core::mana_advice::plan_for;
 use mtg_core::testkit::*;
-use mtg_witness::equipped::pay_to_priority;
+use mtg_witness::record;
 use std::sync::OnceLock;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
 
 /// The rule sources, each executable.
 const RULES: [&str; 4] = [
@@ -49,34 +43,11 @@ fn catalog() -> Catalog {
     static CATALOG: OnceLock<Catalog> = OnceLock::new();
     CATALOG
         .get_or_init(|| {
-            let mut catalog = FixtureCatalog::Witness.get().clone();
-            for (raw, rule) in RULES
-                .iter()
-                .map(|raw| (raw, true))
-                .chain(OTHERS.iter().map(|raw| (raw, false)))
-            {
-                let result = mtg_witness::compile_pinned(raw);
-                let mtg_compiler::CompileResult::Lowered { definition } = result else {
-                    panic!("player activation-ban witness did not lower: {result:?}")
-                };
-                definition.validate().unwrap();
-                if rule {
-                    assert_eq!(
-                        definition_tiers(&definition).unwrap(),
-                        Tiers::EXECUTES,
-                        "{}",
-                        definition.name
-                    );
-                }
-                catalog
-                    .definitions
-                    .retain(|d| d.oracle_id != definition.oracle_id);
-                catalog.definitions.push(*definition);
-            }
-            catalog
-                .definitions
-                .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-            catalog
+            let defs = RULES
+                .into_iter()
+                .map(|raw| mtg_witness::lower_tiers(raw, Tiers::EXECUTES))
+                .chain(OTHERS.into_iter().map(mtg_witness::lower));
+            mtg_witness::catalog_defs(defs)
         })
         .clone()
 }
@@ -159,16 +130,8 @@ fn cycling(crystal: ObjectId) -> Action<Rules> {
     ability(crystal, 0)
 }
 
-fn player(player: PlayerId) -> TargetEntity {
-    TargetEntity::Player { player }
-}
-
 fn observe(g: &Game, seat: PlayerId) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(o)) = g.observe(seat, Budget::unlimited())
-    else {
-        panic!("observation unavailable");
-    };
-    o
+    g.observe_seat(seat.0)
 }
 
 /// The published ban on each battlefield `name` that `controller`
@@ -262,7 +225,7 @@ fn at(g: &mut Game, holder: PlayerId, owner: PlayerId, step: TurnStep) {
             return;
         }
         let answer = match d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(vec![]),
             Reason::Blockers => d.block(vec![]),
             ref reason => panic!("unexpected decision {reason:?}"),
@@ -349,12 +312,7 @@ fn grand_abolisher_stops_opponents_activating_in_your_turn() {
     let offered = actions(&mut g, P0);
     assert!(offered.contains(&mana(own_ring)));
     assert!(offered.contains(&ability(coating, 0)));
-    Driver::action(&mut g, ability(coating, 0));
-    pay_to_priority(
-        &mut g,
-        u64::MAX,
-        vec![TargetEntity::Object { object: coated }],
-    );
+    g.play_ability(2, 0).target_obj(coated).to_priority();
     settle(&mut g);
     assert!(
         g.characteristics(coated)
@@ -427,8 +385,7 @@ fn grand_abolisher_stops_opponents_activating_in_your_turn() {
     settle(&mut g);
 
     // Seat 0 holds priority again once the stack is empty.
-    let target = TargetEntity::Object { object: abolisher };
-    mtg_witness::equipped::cast(&mut g, u64::MAX, 3, vec![target]);
+    g.play_spell(3).target_obj(abolisher).resolve();
     checked(&g);
     assert_eq!(g.zone(Driver::object(&g, 0)), Some(Zone::Exile));
     assert_eq!(restrictions(&g), vec![vec![]; 4]);
@@ -524,8 +481,7 @@ fn abeyance_stops_its_target_activating_until_end_of_turn() {
         ] = [3, 4, 5, 6, 7, 8, 9, 10, 11].map(|i| Driver::object(&g, i));
         at(&mut g, P0, P1, TurnStep::Upkeep);
         if abeyance {
-            Driver::cast(&mut g, CardId(0));
-            pay_to_priority(&mut g, u64::MAX, vec![player(P1)]);
+            g.play_spell(0).target_player(P1.0).to_priority();
             settle(&mut g);
             assert_eq!(
                 g.zone(Driver::object(&g, 0)),
@@ -583,8 +539,7 @@ fn abeyance_stops_its_target_activating_until_end_of_turn() {
             Quantity::from(1)
         );
         checked(&g);
-        g.respond(d.player, d.id, mtg_witness::temporary::pass(&d))
-            .unwrap();
+        g.respond(d.player, d.id, default_answer(&d)).unwrap();
         assert!(actions(&mut g, P2).contains(&ability(theirs, 0)));
         Driver::pass(&mut g);
 

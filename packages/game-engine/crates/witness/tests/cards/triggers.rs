@@ -7,17 +7,7 @@
 use mtg_contracts::kir::{EventPattern, Tiers, definition_tiers};
 use mtg_core::HistoryFact;
 use mtg_core::testkit::*;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record;
 
 mod annihilator_mentor;
 mod attack_destinations;
@@ -50,10 +40,8 @@ const SHATTERED_ANGEL: &str = record!("e339c6cb-c75d-4dd4-8c1a-78f844983242");
 const IMPACT_TREMORS: &str = record!("9242cd3e-1a71-4700-8182-9c1005616033");
 const ICHOR_WELLSPRING: &str = record!("5b5ef43b-13fd-4461-8d2d-18be65e9a790");
 
-/// A four-seat board at `step` whose catalog adds `cards`, each compiled
-/// from frozen source to `Executes` only.
 fn board(cards: &[&str], step: TurnStep) -> Board {
-    board_with(compiled(cards, true), step)
+    mtg_witness::board_executes(cards).step(step)
 }
 
 /// The frozen `cards`, each `Executes` only when `executes_only`.
@@ -61,29 +49,20 @@ fn compiled(cards: &[&str], executes_only: bool) -> Vec<Definition> {
     cards
         .iter()
         .map(|raw| {
-            let result = mtg_witness::compile_pinned(raw);
-            let mtg_compiler::CompileResult::Lowered { definition } = result else {
-                panic!("frozen trigger witness failed: {result:?}");
-            };
-            let tiers = definition_tiers(&definition).unwrap();
+            let def = mtg_witness::lower(raw);
+            let tiers = definition_tiers(&def).unwrap();
             assert!(!executes_only || tiers == Tiers::EXECUTES);
-            *definition
+            def
         })
         .collect()
 }
 
-/// A four-seat board at `step` whose catalog adds `definitions`.
 fn board_with(definitions: Vec<Definition>, step: TurnStep) -> Board {
-    Board::new(catalog_with(definitions), "r4-trigger-witness").step(step)
+    mtg_witness::board_defs(definitions).step(step)
 }
 
 fn catalog_with(definitions: Vec<Definition>) -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.extend(definitions);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
+    mtg_witness::catalog_defs(definitions)
 }
 
 /// Prepare a board after its permanents and hands, so their card IDs come
@@ -92,7 +71,6 @@ fn prepare(board: Board) -> Prepared {
     board.libraries("Island", 6).prepare()
 }
 
-/// State validation and an exact snapshot round trip.
 fn checked(g: &Game) {
     assert_restorable(g);
 }
@@ -102,24 +80,23 @@ fn checked(g: &Game) {
 /// at each trigger-ordering decision.
 fn drive(g: &mut Game, attack: &[ObjectId], stop: impl Fn(&Game) -> bool) {
     for _ in 0..256 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if stop(g) {
             return;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority | Reason::Blockers => default_answer(&d),
             Reason::Attackers => d.attack(attack.iter().map(|a| (*a, PlayerId(1))).collect()),
-            Reason::Blockers => d.block(vec![]),
             Reason::OptionalEffect => d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
             Reason::OrderTriggers => {
-                checked(g);
+                assert_restorable(g);
                 Answer::Order {
                     order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
                 }
             }
             other => panic!("unexpected decision {other:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     panic!("the board never reached its stop");
 }
@@ -133,7 +110,6 @@ fn triggered(g: &Game) -> bool {
         .is_some_and(|s| matches!(s.kind, StackKind::Triggered { .. }))
 }
 
-/// Resolve to an empty stack with priority.
 fn settle(g: &mut Game) {
     drive(g, &[], |g| {
         g.state.rules.stack.is_empty()
@@ -144,28 +120,11 @@ fn settle(g: &mut Game) {
 }
 
 fn hand(g: &Game, seat: u8) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| {
-            o.zone
-                == Zone::Hand {
-                    owner: PlayerId(seat),
-                }
-        })
-        .count()
+    g.hand_cards(seat).len()
 }
 
 fn life(g: &Game, seat: usize) -> Quantity {
-    g.state.rules.players[seat].life.clone()
-}
-
-/// `value` changed by `delta`.
-fn plus(value: &Quantity, delta: i64) -> Quantity {
-    let mut value = value.clone();
-    value.add(&Quantity::from(delta));
-    value
+    g.life(seat as u8)
 }
 
 /// The intervening checks recorded for `source`, in order, as passed flags.

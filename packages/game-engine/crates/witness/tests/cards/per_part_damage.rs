@@ -6,16 +6,7 @@
 use mtg_contracts::kir::{self, Context, DamageHit, DamageTo, SetExpr, Verb};
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record;
 
 const GOBLIN_ARTILLERY: &str = record!("06db7444-0225-48c8-ab04-d69ff06e97b6");
 const GRANGER_GUILDMAGE: &str = record!("0230fdda-d916-457e-9dfd-61783fcf4652");
@@ -134,13 +125,13 @@ fn activate(
             ability: ActivatedAbilityIdentity::Printed { index },
         },
     );
-    mtg_witness::equipped::pay_to_priority(g, u64::MAX, targets);
+    g.finish_pay().targets(targets).to_priority();
     resolve(g, choose);
 }
 
 fn cast(g: &mut Game, id: u32, targets: Vec<TargetEntity>) {
     Driver::cast(g, CardId(id));
-    mtg_witness::equipped::pay_to_priority(g, u64::MAX, targets);
+    g.finish_pay().targets(targets).to_priority();
     resolve(g, no_choice);
 }
 
@@ -149,7 +140,7 @@ fn resolve(g: &mut Game, mut choose: impl FnMut(&mut Game, &Decision<Rules>) -> 
         let r = Driver::request(g, u64::MAX);
         let answer = match r.reason {
             Reason::Priority if g.state.rules.stack.is_empty() => return checked(g),
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::Replacement { .. } => match choose(g, &r) {
                 Some(answer) => answer,
                 None => continue,

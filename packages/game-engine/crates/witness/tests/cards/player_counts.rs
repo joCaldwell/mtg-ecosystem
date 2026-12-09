@@ -7,11 +7,7 @@
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record as r7;
 
 const VOICE_OF_MANY: &str = r7!("9b40faad-1b96-4461-89d8-9a207b58e832");
 const WOLFCALLERS_HOWL: &str = r7!("e4383685-04e2-4516-b089-863c8d309250");

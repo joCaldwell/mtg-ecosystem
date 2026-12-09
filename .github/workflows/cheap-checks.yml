@@ -20,6 +20,8 @@ jobs:
       - name: Test share (tests at most 25% of added code)
         if: github.event_name == 'pull_request'
         run: python3 scripts/check-test-share.py "$(git merge-base HEAD origin/${{ github.base_ref }})"
+      - name: Test helpers (budgets, docs, reuse)
+        run: python3 scripts/check-test-helpers.py
       - name: Rust formatting
         # rustup installs the rust-toolchain.toml channel with rustfmt.
         run: cargo fmt --all --check

@@ -9,11 +9,7 @@ use mtg_contracts::kir::{Node, PlayerExpr, Tiers, Verb, definition_tiers};
 use mtg_contracts::{Definition, Instruction};
 use mtg_core::testkit::*;
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record as r7;
 
 const CHAINWHIRLER: &str = r7!("0342b085-be20-475a-bc38-59b9cb6012e8");
 
@@ -68,7 +64,7 @@ fn settle(g: &mut Game, targets: &[TargetEntity]) {
         let answer = match &r.reason {
             Reason::Targets { .. } => r.entity_targets(targets.to_vec()),
             Reason::Priority if g.state.rules.stack.is_empty() => return,
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             x => panic!("settle {x:?}"),
         };
         g.respond(r.player, r.id, answer).unwrap();
@@ -118,7 +114,7 @@ fn to_end_step_trigger(g: &mut Game) {
             return;
         }
         let answer = match r.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::Attackers => r.attack(vec![]),
             ref reason => panic!("unexpected decision {reason:?}"),
         };

@@ -9,16 +9,6 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
-
 const FIERCE_GUARDIANSHIP: &str = record!("d09c9cba-fdd2-479b-ad5d-d05181c3e3f9");
 const DEADLY_ROLLICK: &str = record!("0456ec64-2c81-4763-a352-8ff64a4c3d6b");
 const OBSCURING_HAZE: &str = record!("d0a31db0-69db-405c-99a3-945617900c54");

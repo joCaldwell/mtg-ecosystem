@@ -11,11 +11,7 @@ use history_query::HistoryFact;
 use mtg_contracts::kir::CounterKind;
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// "Create two 1/1 white Soldier creature tokens."
 const RAISE_THE_ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");

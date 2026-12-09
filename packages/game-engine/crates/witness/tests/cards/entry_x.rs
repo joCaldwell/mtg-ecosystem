@@ -7,11 +7,7 @@ use mtg_contracts::TargetDomain;
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// "When Gadwick enters, draw X cards." Mana cost {X}{U}{U}{U}.
 const GADWICK: &str = record!("c7530ecd-e22f-41e7-a76b-de32809901c8");

@@ -190,7 +190,7 @@ fn answer_while(g: &mut Game, done: impl Fn(&Game, &Decision<Rules>) -> bool) {
             return;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Targets { .. } => d.entity_targets(vec![TargetEntity::Player {
                 player: PlayerId(1),
             }]),

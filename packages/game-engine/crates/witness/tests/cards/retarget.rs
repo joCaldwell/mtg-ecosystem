@@ -2,11 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const REDIRECT: &str = record!("74a7d880-5a49-412b-af4d-0b4cdb8453ee");
 const SHUNT: &str = record!("e714bcfb-b451-4b7b-ab60-4cb845c75647");

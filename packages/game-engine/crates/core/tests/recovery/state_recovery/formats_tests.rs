@@ -215,53 +215,34 @@ pub(super) fn cast_edict(prepared: Prepared) -> Game {
 
 pub(super) fn cast_edict_at(prepared: Prepared, targets: Vec<PlayerId>) -> Game {
     let mut game = Game::new(prepared);
-    let answer = |game: &mut Game, response: Answer| {
-        let Advance::AwaitingDecision(request) = game.advance(Budget::unlimited()) else {
-            panic!("expected a decision before {response:?}")
-        };
-        game.respond(request.player, request.id, response).unwrap();
-    };
-    {
-        let selected_answer = game.next_test_decision().cast(CardId(4));
-        answer(&mut game, selected_answer)
-    };
-    {
-        let selected_answer = game.next_test_decision().player_targets(targets);
-        answer(&mut game, selected_answer)
-    };
+    let d = game.req();
+    game.reply(&d, d.cast(CardId(4)));
+    let d = game.req();
+    game.reply(&d, d.player_targets(targets));
     for land in [2, 3] {
-        let object = game.object_id(CardId(land)).unwrap();
-        {
-            let selected_answer = game.next_test_decision().activate_mana(object);
-            answer(&mut game, selected_answer)
-        };
+        let d = game.req();
+        game.reply(&d, d.activate_mana(game.obj(land)));
     }
-    {
-        let selected_answer = Answer::Pay {
+    let d = game.req();
+    game.reply(
+        &d,
+        Answer::Pay {
             pay: PayAnswer::Finish {
                 undo_on_failure: true,
             },
-        };
-        answer(&mut game, selected_answer)
-    };
-    {
-        let selected_answer = Answer::Pay {
+        },
+    );
+    let d = game.req();
+    game.reply(
+        &d,
+        Answer::Pay {
             pay: PayAnswer::Spend {
-                unrestricted: BTreeMap::from([
-                    (Color::B, Quantity::from(1)),
-                    (Color::G, Quantity::from(1)),
-                ]),
+                unrestricted: BTreeMap::from([(Color::B, 1.into()), (Color::G, 1.into())]),
             },
-        };
-        answer(&mut game, selected_answer)
-    };
+        },
+    );
     for _ in 0..game.live_players().len() {
-        {
-            let selected_answer = Answer::Pick {
-                picks: vec![vec![0]],
-            };
-            answer(&mut game, selected_answer)
-        };
+        Driver::pass(&mut game);
     }
     game
 }
@@ -1983,8 +1964,7 @@ fn loyalty_activation() -> String {
 /// out with a host that has since left, which names no host.
 fn phase_out_shapes() -> [String; 2] {
     let mut game = Game::with_trace(
-        Board::new(FixtureCatalog::Witness.get().clone(), "formats-phase-out")
-            .step(TurnStep::PrecombatMain)
+        Board::witness("formats-phase-out")
             .permanent_or_hand("Grizzly Bears", 0, 0, false)
             .libraries("Forest", 3)
             .prepare(),

@@ -5,16 +5,6 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
-
 const TEMPLE: &str = record!("cfdd5dc6-593e-495a-8cfe-3a56b3c4c7df");
 const MOX_OPAL: &str = record!("de2440de-e948-4811-903c-0bbe376ff64d");
 const TOME: &str = record!("65589538-d3c1-4dfd-a328-71f57f556212");

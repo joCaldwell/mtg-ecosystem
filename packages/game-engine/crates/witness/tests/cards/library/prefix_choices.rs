@@ -7,16 +7,6 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
-
 /// "Look at the top six cards of your library. Put up to two creature cards
 /// with mana value 3 or less from among them onto the battlefield. Put the
 /// rest on the bottom of your library in any order."

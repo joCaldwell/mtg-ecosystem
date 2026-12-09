@@ -5,11 +5,7 @@ use mtg_contracts::kir::{ExecutionTier, LibraryPartitionDestination, definition_
 use mtg_core::testkit::*;
 use std::collections::BTreeMap;
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record as r7;
 
 const PATH_OF_ANCESTRY: &str = r7!("b473e293-59e3-4e04-acf2-622604aeb25f");
 const LAPIS_ORB: &str = r7!("c61ab8e1-ef23-465d-bcd3-f771434988b2");
@@ -136,7 +132,7 @@ fn settle(game: &mut Game) -> Vec<usize> {
                 assert_recoverable((&*game).into());
                 return scries;
             }
-            Reason::Priority => mtg_witness::temporary::pass(&request),
+            Reason::Priority => default_answer(&request),
             Reason::LibraryPartition {
                 destination: LibraryPartitionDestination::Bottom,
             } => {

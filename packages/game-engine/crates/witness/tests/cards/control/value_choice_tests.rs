@@ -8,17 +8,9 @@
 //! in all trace modes at quanta 1 and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{CardTypeName, Tiers, ValueKind, definition_tiers};
+use mtg_contracts::kir::{CardTypeName, ValueKind};
 
-macro_rules! fixture {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as fixture;
 
 /// "Choose a permanent type. Return all cards of the chosen type from your
 /// graveyard to your hand. Flashback {5}{G}{G}"
@@ -32,24 +24,11 @@ const SMUGGLERS_COPTER: &str = fixture!("49136bdc-bc50-49a2-999a-1ef9c16ea130");
 const QUANTA: [u64; 2] = [1, u64::MAX];
 
 fn board(step: TurnStep) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for card in [CREEPING_RENAISSANCE, WORLD_QUELLER, SMUGGLERS_COPTER] {
-        let result = mtg_witness::compile_pinned(card);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("value choice witness failed to lower: {result:?}");
-        };
-        assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "value-choice-witness").step(step)
+    mtg_witness::board_executes(&[CREEPING_RENAISSANCE, WORLD_QUELLER, SMUGGLERS_COPTER]).step(step)
 }
 
 fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
+    g.checked_recoverable();
 }
 
 /// Pass priority until the next decision that is not priority; `None` once

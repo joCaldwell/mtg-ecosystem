@@ -12,11 +12,7 @@
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const GROWTH_SPIRAL: &str = record!("34bcc217-dd91-45a0-90d7-a94d02f1f317");
 const GRAPPLE_WITH_THE_PAST: &str = record!("d14c633d-977a-4f78-85c2-88582b3c3670");
@@ -395,7 +391,7 @@ fn kona_puts_an_aura_from_hand_onto_a_chosen_creature() {
     for _ in 0..64 {
         let r = Driver::request(&mut g, u64::MAX);
         let answer = match &r.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             Reason::Attackers => r.attack(vec![(kona, PlayerId(1))]),
             Reason::Blockers => r.block(vec![]),
             Reason::ResolveCardChoice => break,
@@ -501,8 +497,7 @@ fn a_random_selection_rejects_a_forged_player_choice() {
             Advance::AwaitingDecision(d)
                 if d.reason == Reason::Priority && !g.state.rules.stack.is_empty() =>
             {
-                g.respond(d.player, d.id, mtg_witness::temporary::pass(&d))
-                    .unwrap();
+                g.respond(d.player, d.id, default_answer(&d)).unwrap();
             }
             other => panic!("{other:?}"),
         }

@@ -5,11 +5,7 @@ use mtg_compiler::CompileResult;
 use mtg_contracts::kir::{CombatProhibitionScope, CombatRequirement, Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
-macro_rules! frozen {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record as frozen;
 
 const ARMOR_OF_FAITH: &str = frozen!("1c482b20-b423-48ef-b162-53960d43b4f7");
 const CROWN_OF_FLAMES: &str = frozen!("f14fb965-5ebc-427a-a5b8-149f54c64171");
@@ -52,7 +48,7 @@ fn enchant(g: &mut Game, aura: u32, host: ObjectId) {
     Driver::cast(g, CardId(aura));
     let r = Driver::request(g, u64::MAX);
     g.respond(r.player, r.id, r.targets(vec![host])).unwrap();
-    mtg_witness::equipped::pay_and_resolve(g, u64::MAX, vec![]);
+    g.finish_pay().resolve();
     assert_eq!(
         g.current(Driver::object(g, aura)).unwrap().attached_to,
         Some(AttachmentHost::Object(host))
@@ -67,11 +63,11 @@ fn activate(g: &mut Game, card: u32, ability: u32, targets: Vec<TargetEntity>) {
             ability: ActivatedAbilityIdentity::Printed { index: ability },
         },
     );
-    mtg_witness::equipped::pay_to_priority(g, u64::MAX, targets);
+    g.finish_pay().targets(targets).to_priority();
 }
 
 fn resolve_all(g: &mut Game) {
-    mtg_witness::equipped::pay_and_resolve(g, u64::MAX, vec![]);
+    g.finish_pay().resolve();
 }
 
 fn pt(g: &Game, object: ObjectId) -> (Quantity, Quantity) {
@@ -185,11 +181,9 @@ fn a_regenerated_host_survives_lethal_damage() {
     resolve_all(&mut g);
     checked(&g);
     Driver::cast(&mut g, CardId(2));
-    mtg_witness::equipped::pay_and_resolve(
-        &mut g,
-        u64::MAX,
-        vec![TargetEntity::Object { object: bears }],
-    );
+    g.finish_pay()
+        .targets(vec![TargetEntity::Object { object: bears }])
+        .resolve();
     let host = g.current(bears).unwrap();
     assert_eq!(host.zone, Zone::Battlefield);
     assert!(host.tapped);
@@ -241,13 +235,12 @@ fn this_equipment_sacrifices_the_activated_equipment() {
                 ability: ActivatedAbilityIdentity::Printed { index: ability },
             },
         );
-        mtg_witness::equipped::pay_to_priority(
-            &mut g,
-            quantum,
-            vec![TargetEntity::Object { object: bears }],
-        );
+        g.finish_pay()
+            .quantum(quantum)
+            .targets(vec![TargetEntity::Object { object: bears }])
+            .to_priority();
         checked(&g);
-        mtg_witness::equipped::pay_and_resolve(&mut g, quantum, vec![]);
+        g.finish_pay().quantum(quantum).resolve();
         let zone = |g: &Game, card| g.current(Driver::object(g, card)).unwrap().zone;
         assert_eq!(zone(&g, 0), Zone::Battlefield);
         assert_eq!(zone(&g, 1), Zone::Graveyard { owner: PlayerId(0) });
@@ -273,7 +266,7 @@ fn to_own_upkeep_trigger(g: &mut Game) {
             return;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(vec![]),
             Reason::Blockers => d.block(vec![]),
             other => panic!("unexpected decision {other:?}"),

@@ -90,7 +90,7 @@ fn damage_receipt(
                             })
                             .collect(),
                     ),
-                    _ => mtg_witness::temporary::pass(&request),
+                    _ => default_answer(&request),
                 };
                 game.respond(request.player, request.id, answer).unwrap();
             }
@@ -116,7 +116,7 @@ fn main_of(game: &mut Game, seat: PlayerId) {
             Reason::OptionalEffect => Answer::Pick {
                 picks: vec![vec![]],
             },
-            _ => mtg_witness::temporary::pass(&request),
+            _ => default_answer(&request),
         };
         game.respond(request.player, request.id, answer).unwrap();
     }
@@ -312,7 +312,7 @@ fn counter_order(
         let answer = match request.reason {
             Reason::Attackers => request.attack(attacks.to_vec()),
             Reason::Blockers => request.block(vec![]),
-            _ => mtg_witness::temporary::pass(&request),
+            _ => default_answer(&request),
         };
         game.respond(request.player, request.id, answer).unwrap();
     }

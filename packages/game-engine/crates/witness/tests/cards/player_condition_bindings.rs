@@ -3,11 +3,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const GIFT: &str = record!("1bd70be6-752c-4ecb-a3e8-2bacec4b94fc");
 const GLADEMUSE: &str = record!("028f2c1d-9c1d-4ac3-adf4-644b5166502b");
@@ -41,7 +37,7 @@ fn resolve(g: &mut Game, mut choose: impl FnMut(&Decision<Rules>) -> Answer) {
                 assert_recoverable((&*g).into());
                 return;
             }
-            mtg_witness::temporary::pass(&d)
+            default_answer(&d)
         } else {
             choose(&d)
         };

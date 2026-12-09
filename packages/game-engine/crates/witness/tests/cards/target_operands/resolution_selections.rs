@@ -3,16 +3,7 @@
 use super::*;
 use mtg_contracts::{digest, strict_read};
 
-macro_rules! frozen {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as frozen;
 
 const BOUNCE_LANDS: [(&str, &str, [Color; 2]); 10] = [
     (

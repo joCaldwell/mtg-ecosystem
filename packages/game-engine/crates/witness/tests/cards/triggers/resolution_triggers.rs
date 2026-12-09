@@ -76,7 +76,7 @@ fn resolution_created_your_next_upkeep_skips_the_other_players_upkeep() {
         setup = setup.permanent_or_hand("Mountain", 0, 0, false);
     }
     let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
-    mtg_witness::equipped::cast(&mut g, u64::MAX, 0, vec![]);
+    g.play_spell(0).resolve();
     assert_eq!(hand(&g, 0), 4);
     drive(&mut g, &[], |g| {
         g.state.rules.turn.number == 2 && g.state.rules.turn.step == TurnStep::Upkeep

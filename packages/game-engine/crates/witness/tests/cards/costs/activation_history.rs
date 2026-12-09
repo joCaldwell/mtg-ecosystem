@@ -8,16 +8,6 @@ use super::*;
 use mtg_core::HistoryFact;
 use mtg_core::ManaAbilityIdentity;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
-
 const IDOL: &str = record!("c232d974-9c65-4bce-b045-e5a7cc0c62e0");
 const ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
 const PRIEST: &str = record!("c6064c08-e4e0-49f4-9f0b-55cdecf443af");

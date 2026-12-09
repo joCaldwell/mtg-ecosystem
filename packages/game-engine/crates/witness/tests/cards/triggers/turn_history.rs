@@ -211,7 +211,7 @@ fn turn_history_each_sacrifice_triggers() {
             break;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::OrderTriggers => Answer::Order {
                 order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
             },

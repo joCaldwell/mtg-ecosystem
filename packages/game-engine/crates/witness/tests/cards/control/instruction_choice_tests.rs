@@ -8,17 +8,9 @@
 //! all trace modes at quanta 1 and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{Tiers, ValueKind, definition_tiers};
+use mtg_contracts::kir::ValueKind;
 
-macro_rules! fixture {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record as fixture;
 
 /// "You may tap or untap target permanent, then you may tap or untap
 /// another target permanent."
@@ -35,32 +27,16 @@ const NOT_FORGOTTEN: &str = fixture!("e0fa6d08-1808-4a29-b1e4-5cec9d31d798");
 const QUANTA: [u64; 2] = [1, u64::MAX];
 
 fn board() -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for card in [
+    mtg_witness::board_executes(&[
         TOILS_OF_NIGHT_AND_DAY,
         PESTERMITE,
         NOT_FORGOTTEN,
         TEARDROP_KAMI,
-    ] {
-        let result = mtg_witness::compile_pinned(card);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("instruction choice witness failed to lower: {result:?}");
-        };
-        assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "instruction-choice-witness").step(TurnStep::PrecombatMain)
+    ])
 }
 
 fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    let snapshot = g.snapshot().unwrap();
-    let restored = Game::restore(g.prepared.as_ref().clone(), &snapshot).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), snapshot);
-    assert_recoverable(g.into());
+    g.checked_recoverable();
 }
 
 /// Pass priority until the next decision that is not priority; `None` once
@@ -96,12 +72,11 @@ fn objects(g: &Game, cards: &[u32]) -> Vec<TargetEntity> {
 
 /// Seat 0 casts `card` choosing `targets`, paying with `lands`.
 fn cast(g: &mut Game, card: u32, targets: &[u32], lands: &[u32]) {
-    Driver::cast(g, CardId(card));
-    let d = Driver::request(g, u64::MAX);
-    assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    g.respond(d.player, d.id, d.entity_targets(objects(g, targets)))
-        .unwrap();
-    Driver::pay(g, lands);
+    let entities = objects(g, targets);
+    g.play_spell(card)
+        .targets(entities)
+        .pay(lands)
+        .to_priority();
 }
 
 fn optional(g: &mut Game, quanta: u64, flag: Flag) {

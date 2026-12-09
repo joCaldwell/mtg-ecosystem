@@ -5,11 +5,7 @@ use mtg_contracts::kir::{CounterKind, CounterPart, Node, Tiers, definition_tiers
 use mtg_core::testkit::*;
 use mtg_sim::policy::{Policy, Strategy};
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const HISTORY: &str = record!("c15bb7eb-aaaa-4468-9641-8f706d6137e8");
 const WARCALLER: &str = record!("b44d3fe8-b1e2-4abb-ab82-7a516a1db1e5");
@@ -81,7 +77,7 @@ fn pass_until(g: &mut Game, predicate: impl Fn(&Game) -> bool) {
         let d = Driver::request(g, 1);
         let answer = match d.reason {
             Reason::Priority if predicate(g) => return,
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(vec![]),
             Reason::Blockers => d.block(vec![]),
             _ => panic!("unexpected decision while passing: {d:?}"),

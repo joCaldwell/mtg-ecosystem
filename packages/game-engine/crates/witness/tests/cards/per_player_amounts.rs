@@ -15,11 +15,7 @@ use mtg_contracts::Definition;
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record as r7;
 
 /// "Acidic Soil deals damage to each player equal to the number of lands
 /// they control."
@@ -124,8 +120,7 @@ fn priority_to(g: &mut Game, seat: PlayerId) {
         if r.player == seat && g.state.rules.stack.is_empty() {
             return;
         }
-        g.respond(r.player, r.id, mtg_witness::temporary::pass(&r))
-            .unwrap();
+        g.respond(r.player, r.id, default_answer(&r)).unwrap();
     }
     panic!("{seat:?} never held priority");
 }
@@ -136,7 +131,7 @@ fn resolve(g: &mut Game) {
         let r = Driver::request(g, u64::MAX);
         let answer = match r.reason {
             Reason::Priority if g.state.rules.stack.is_empty() => return,
-            Reason::Priority => mtg_witness::temporary::pass(&r),
+            Reason::Priority => default_answer(&r),
             ref reason => panic!("resolution request {reason:?}"),
         };
         g.respond(r.player, r.id, answer).unwrap();

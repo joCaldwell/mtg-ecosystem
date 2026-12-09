@@ -8,11 +8,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// "Whenever a nontoken creature enters, if this artifact is untapped, that
 /// creature's controller creates a 1/1 colorless Myr artifact creature
@@ -91,7 +87,7 @@ fn resolve(g: &mut Game, quantum: u64) {
             checked(g);
             return;
         }
-        let pass = mtg_witness::temporary::pass(&d);
+        let pass = default_answer(&d);
         g.respond(d.player, d.id, pass).unwrap();
     }
     panic!("stack did not empty");
@@ -199,7 +195,7 @@ fn varchild_gives_survivors_to_the_damaged_player() {
                 }
                 Reason::Attackers => d.attack(vec![]),
                 Reason::Blockers => d.block(vec![]),
-                Reason::Priority => mtg_witness::temporary::pass(&d),
+                Reason::Priority => default_answer(&d),
                 ref reason => panic!("unexpected decision {reason:?}"),
             };
             g.respond(d.player, d.id, answer).unwrap();

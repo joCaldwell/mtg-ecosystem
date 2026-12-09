@@ -3,15 +3,9 @@
 //! be prevented" (CR 615.12) outlasts a prevention shield created earlier.
 //! Both end in cleanup (CR 514.2).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{DamageKindFilter, PlayerAction, Tiers, definition_tiers};
+use mtg_contracts::kir::{DamageKindFilter, PlayerAction};
 use mtg_core::testkit::*;
-use mtg_witness::equipped::cast;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// The installing spells, each executable.
 const RULES: [&str; 4] = [
@@ -29,58 +23,31 @@ const OTHERS: [&str; 4] = [
     record!("b1544f21-7e98-461b-aed5-e748b0168c52"), // Swords to Plowshares
 ];
 
-const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
 const SEATS: [PlayerId; 4] = [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)];
 
 fn catalog() -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in RULES.iter().chain(&OTHERS) {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("installed-rule witness did not lower: {result:?}")
-        };
-        definition.validate().unwrap();
-        assert_eq!(
-            definition_tiers(&definition).unwrap(),
-            Tiers::EXECUTES,
-            "{}",
-            definition.name
-        );
-        catalog
-            .definitions
-            .retain(|d| d.oracle_id != definition.oracle_id);
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
+    let all: Vec<&str> = RULES.into_iter().chain(OTHERS).collect();
+    mtg_witness::catalog_executes(&all)
 }
 
 /// Seat 0's main phase in a four-seat game. Each entry is (name,
 /// controller, in hand); object ids follow the order.
 fn game(cards: &[(&str, u8, bool)], adjust: impl FnOnce(Board) -> Board) -> Game {
-    let mut board = Board::new(catalog(), "installed-rules").step(TurnStep::PrecombatMain);
+    let mut board = Board::from_catalog(catalog(), "installed-rules");
     for &(name, seat, hand) in cards {
         board = board.permanent_or_hand(name, seat, seat, hand);
     }
-    let board = adjust(board.libraries("Island", 4));
-    let mut g = Game::with_trace(board.prepare(), TraceMode::Detailed);
-    Driver::request(&mut g, u64::MAX);
-    checked(&g);
+    let g = adjust(board.libraries("Island", 4)).start();
+    g.checked_recoverable();
     g
 }
 
-/// Every step leaves a restorable, recoverable state.
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
-}
-
 fn resolve(g: &mut Game, quantum: u64, id: u32, targets: Vec<TargetEntity>) {
-    cast(g, quantum, id, targets);
-    checked(g);
+    g.play_spell(id)
+        .quantum(quantum)
+        .targets(targets)
+        .resolve_checked();
 }
 
 fn player(player: PlayerId) -> TargetEntity {
@@ -88,27 +55,11 @@ fn player(player: PlayerId) -> TargetEntity {
 }
 
 fn object(g: &Game, id: u32) -> TargetEntity {
-    TargetEntity::Object {
-        object: Driver::object(g, id),
-    }
+    TargetEntity::Object { object: g.obj(id) }
 }
 
 fn life(g: &Game, seat: PlayerId) -> Quantity {
-    g.state.rules.players[usize::from(seat.0)].life.clone()
-}
-
-fn plus(life: &Quantity, n: i64) -> Quantity {
-    let mut out = life.clone();
-    out.add(&Quantity::from(n));
-    out
-}
-
-fn observe(g: &Game, seat: PlayerId) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(o)) = g.observe(seat, Budget::unlimited())
-    else {
-        panic!("observation unavailable");
-    };
-    o
+    g.life(seat.0)
 }
 
 /// The installed rules seat 0's view shows, without handles and origins.
@@ -119,7 +70,7 @@ enum Shown {
 }
 
 fn shown(g: &Game) -> Vec<Shown> {
-    observe(g, P0)
+    g.observe_seat(0)
         .view
         .effects
         .into_iter()

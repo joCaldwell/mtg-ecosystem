@@ -3,16 +3,6 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
-
 const HOUNDS: &str = record!("0184d74b-e9aa-4b5a-8db0-b15cecbc17fb");
 const CLOCK: &str = record!("5d0f4665-aa10-4251-b590-129b59274fb3");
 const MINES: &str = record!("583cdebe-0195-45be-bd2e-5765f07cb902");

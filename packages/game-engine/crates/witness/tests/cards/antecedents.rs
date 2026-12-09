@@ -5,11 +5,7 @@ use mtg_contracts::kir::CounterKind;
 use mtg_contracts::kir::{ExecutionTier, definition_tiers};
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const BOUNTEOUS_KIRIN: &str = record!("31d572b8-2c5e-4819-b2a6-e7ef90872d9e");
 const SWALLOWING_PLAGUE: &str = record!("91cac048-90ca-41bc-9177-56c78453c4a2");
@@ -58,7 +54,7 @@ fn drive(game: &mut Game, mut targets: impl FnMut(&Decision<Rules>) -> Answer) {
                 assert_recoverable((&*game).into());
                 return;
             }
-            Reason::Priority => mtg_witness::temporary::pass(&request),
+            Reason::Priority => default_answer(&request),
             Reason::Targets { .. } => targets(&request),
             Reason::OptionalEffect => request
                 .pick_one(&Candidate::Flag { flag: Flag::Accept })
@@ -171,7 +167,7 @@ fn attack_into_block(game: &mut Game, attacker: ObjectId, blocker: ObjectId) {
             return;
         }
         let answer = match &request.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&request),
+            Reason::Priority => default_answer(&request),
             Reason::Attackers => request.attack(vec![(attacker, PlayerId(1))]),
             Reason::Blockers => {
                 declared = true;

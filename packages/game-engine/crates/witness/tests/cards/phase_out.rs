@@ -11,11 +11,7 @@ use mtg_contracts::kir::{CounterKind, Tiers, definition_tiers};
 use mtg_core::testkit::*;
 use std::collections::BTreeMap;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 const REALITY_RIPPLE: &str = record!("504d5c29-7c37-4c31-8549-2a49eeef74c8");
 const SLIP_OUT_THE_BACK: &str = record!("82506e51-3fe1-446f-83c9-69e67583cefc");
@@ -186,7 +182,7 @@ fn next_turn_of(g: &mut Game, seat: PlayerId, each: impl Fn(&Game)) {
             Reason::OrderTriggers => Answer::Order {
                 order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
             },
-            _ => mtg_witness::temporary::pass(&d),
+            _ => default_answer(&d),
         };
         g.respond(d.player, d.id, answer).unwrap();
     }

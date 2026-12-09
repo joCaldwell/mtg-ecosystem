@@ -14,11 +14,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// "{3}{B}, Discard a card: Target player loses 2 life. ... {3}{R}: Create a
 /// 1/1 red Goblin creature token with haste. Exile it at the beginning of
@@ -93,7 +89,7 @@ fn run_until(g: &mut Game, quantum: u64, done: impl Fn(&Game, &Decision<Rules>) 
         let d = Driver::request(g, quantum);
         let answer = match d.reason {
             Reason::Priority if done(g, &d) => return,
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(vec![]),
             Reason::Blockers => d.block(vec![]),
             ref reason => panic!("unexpected decision {reason:?}"),

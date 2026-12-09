@@ -9,16 +9,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{Tiers, definition_tiers};
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record;
 
 const TRUFFLESNOUT: &str = record!("8a15841a-dcb6-454a-b865-43a067f42b4e");
 const COLISEUM_BEHEMOTH: &str = record!("076cf4f1-b3d4-4175-b976-938ad851cc0e");
@@ -26,38 +17,28 @@ const FEROCIFICATION: &str = record!("814e06c0-9b61-4a64-8c67-73a8eb00a768");
 const GLAMERMITE: &str = record!("a7b0d897-38c0-4f90-81e8-3c5b8d31a607");
 
 fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen modal ability witness failed: {result:?}");
-    };
-    *definition
+    mtg_witness::lower(raw)
 }
 
 /// A board at `step` whose catalog adds `definitions`, each with a
 /// modal ability and `Executes` only.
 fn board_with(definitions: Vec<Definition>, step: TurnStep) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for definition in definitions {
+    mtg_witness::board_defs(definitions.into_iter().inspect(|definition| {
         assert!(
             definition.activated.iter().any(|a| a.modal.is_some())
                 || definition.triggered.iter().any(|a| a.modal.is_some()),
             "{}",
             definition.name
         );
-        assert_eq!(definition_tiers(&definition).unwrap(), Tiers::EXECUTES);
-        catalog.definitions.push(definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r4-modal-ability-witness").step(step)
+        assert_eq!(definition_tiers(definition).unwrap(), Tiers::EXECUTES);
+    }))
+    .step(step)
 }
 
 fn board(cards: &[&str], step: TurnStep) -> Board {
     board_with(cards.iter().map(|raw| lowered(raw)).collect(), step)
 }
 
-/// State validation and an exact snapshot round trip.
 fn checked(g: &Game) {
     assert_restorable(g);
 }
@@ -75,18 +56,15 @@ fn offered(d: &Decision<Rules>) -> Vec<u8> {
 
 /// Pass priority until seat `seat` is asked to choose modes.
 fn until_modes(g: &mut Game, seat: u8) -> Decision<Rules> {
-    for _ in 0..64 {
-        let d = Driver::request(g, u64::MAX);
-        if d.reason == Reason::ChooseModes {
-            assert_eq!(d.player, PlayerId(seat), "{d:?}");
-            assert!(matches!(d.shape, Shape::Pick { .. }), "{d:?}");
-            checked(g);
-            return d;
-        }
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        Driver::pass(g);
-    }
-    panic!("no mode decision");
+    let d = g.next_choice();
+    assert_eq!(
+        (d.player, &d.reason),
+        (PlayerId(seat), &Reason::ChooseModes),
+        "{d:?}"
+    );
+    assert!(matches!(d.shape, Shape::Pick { .. }), "{d:?}");
+    assert_restorable(g);
+    d
 }
 
 fn choose(g: &mut Game, d: &Decision<Rules>, mask: u8) {
@@ -95,23 +73,11 @@ fn choose(g: &mut Game, d: &Decision<Rules>, mask: u8) {
         .iter()
         .find(|c| matches!(c, Candidate::Modes { mask: m, .. } if *m == mask))
         .unwrap();
-    g.respond(d.player, d.id, d.pick_one(chosen).unwrap())
-        .unwrap();
+    g.reply(d, d.pick_one(chosen).unwrap());
 }
 
-/// Resolve to an empty stack, then prove replay from the journal.
 fn settle(g: &mut Game) {
-    for _ in 0..24 {
-        let d = Driver::request(g, 1);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            checked(g);
-            assert_recoverable((&*g).into());
-            return;
-        }
-        Driver::pass(g);
-    }
-    panic!("no empty-stack priority");
+    g.settle_and_recover();
 }
 
 /// Pass until the active player's next step begins, then check the game.

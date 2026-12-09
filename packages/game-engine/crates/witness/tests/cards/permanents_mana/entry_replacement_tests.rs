@@ -2,58 +2,30 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{Tiers, definition_tiers};
+use mtg_witness::record;
 
 fn catalog() -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [
-        include_str!(
-            "../../../../../tests/fixtures/cards/027dd013-baa7-4111-b3c9-f4d1414e9c45.json"
-        ),
-        include_str!(
-            "../../../../../tests/fixtures/cards/672e190d-8ea0-4a2e-b74f-5d35304631e4.json"
-        ),
-        include_str!(
-            "../../../../../tests/fixtures/cards/9e7a240d-dc33-47ac-9f17-77fab4c1c340.json"
-        ),
-        include_str!(
-            "../../../../../tests/fixtures/cards/f0ec8681-da50-466b-8cdd-1dc710deccd9.json"
-        ),
-        include_str!(
-            "../../../../../tests/fixtures/cards/139fb542-89fd-4b9e-87e6-ec925bcca93a.json"
-        ),
-        include_str!(
-            "../../../../../tests/fixtures/cards/f1750962-a87c-49f6-b731-02ae971ac6ea.json"
-        ),
+    let raws = [
+        record!("027dd013-baa7-4111-b3c9-f4d1414e9c45"),
+        record!("672e190d-8ea0-4a2e-b74f-5d35304631e4"),
+        record!("9e7a240d-dc33-47ac-9f17-77fab4c1c340"),
+        record!("f0ec8681-da50-466b-8cdd-1dc710deccd9"),
+        record!("139fb542-89fd-4b9e-87e6-ec925bcca93a"),
+        record!("f1750962-a87c-49f6-b731-02ae971ac6ea"),
         // Port Town and Gilt-Leaf Palace (entry reveals).
-        include_str!(
-            "../../../../../tests/fixtures/cards/458d2b12-f578-4392-98d3-c3bc83f316c4.json"
-        ),
-        include_str!(
-            "../../../../../tests/fixtures/cards/85573a3d-2993-491a-8f8d-bbdb844fa84e.json"
-        ),
+        record!("458d2b12-f578-4392-98d3-c3bc83f316c4"),
+        record!("85573a3d-2993-491a-8f8d-bbdb844fa84e"),
         // Turbulent Crater: "unless your opponents control eight or more lands".
-        include_str!(
-            "../../../../../tests/fixtures/cards/e86a0b64-fe4a-4ea8-99e8-35860dbac765.json"
-        ),
+        record!("e86a0b64-fe4a-4ea8-99e8-35860dbac765"),
         // Woodland Changeling: every creature type in every zone (CR 702.73a).
-        include_str!(
-            "../../../../../tests/fixtures/cards/338f0ab6-f744-4e5a-a358-05e71b93758d.json"
-        ),
-    ] {
-        let compiled = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = compiled else {
-            panic!("entry replacement source did not lower: {compiled:?}");
-        };
-        definition.validate().unwrap();
-        // The changeling hand card also earns higher tiers.
+        record!("338f0ab6-f744-4e5a-a358-05e71b93758d"),
+    ];
+    mtg_witness::catalog_defs(raws.into_iter().map(|raw| {
+        let definition = mtg_witness::lower(raw);
         let tiers = definition_tiers(&definition).unwrap();
         assert!(tiers == Tiers::EXECUTES || definition.name == "Woodland Changeling");
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
+        definition
+    }))
 }
 
 #[test]

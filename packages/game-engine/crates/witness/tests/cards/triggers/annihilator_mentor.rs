@@ -62,7 +62,7 @@ fn attack(
             return offered;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => {
                 declared = true;
                 d.attack(attacks.to_vec())
@@ -92,7 +92,7 @@ fn until_sacrifice(g: &mut Game) -> Option<Decision<Rules>> {
             Reason::Sacrifice => return Some(d),
             Reason::Priority if g.state.rules.stack.is_empty() => return None,
             Reason::Priority => {
-                let answer = mtg_witness::temporary::pass(&d);
+                let answer = default_answer(&d);
                 g.respond(d.player, d.id, answer).unwrap();
             }
             other => panic!("unexpected decision {other:?}"),

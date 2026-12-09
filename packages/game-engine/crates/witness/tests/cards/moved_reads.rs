@@ -16,11 +16,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// "As an additional cost to cast this spell, sacrifice a creature. Fling
 /// deals damage equal to the sacrificed creature's power to any target."
@@ -66,7 +62,7 @@ fn resolve(g: &mut Game, quantum: u64, sacrifice: &[ObjectId]) {
                 checked(g);
                 return;
             }
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Sacrifice => d.pick_objects(sacrifice.to_vec()),
             reason => panic!("unexpected decision {reason:?}"),
         };

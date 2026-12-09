@@ -15,7 +15,7 @@ fn advance(g: &mut Game, stop: impl Fn(&Game, &Decision<Rules>) -> bool) -> Deci
             return d;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(vec![]),
             Reason::Blockers => d.block(vec![]),
             Reason::OrderTriggers => Answer::Order {

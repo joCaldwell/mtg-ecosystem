@@ -18,11 +18,7 @@ use mtg_contracts::HybridPayment;
 use mtg_contracts::kir::CounterKind;
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// "Create a 0/0 green and blue Fractal creature token. Put X +1/+1
 /// counters on it."
@@ -260,7 +256,7 @@ fn smile_at_death_counters_each_returned_creature() {
                             .collect::<Vec<_>>(),
                     )
                 }
-                Reason::Priority => mtg_witness::temporary::pass(&r),
+                Reason::Priority => default_answer(&r),
                 Reason::Attackers => r.attack(vec![]),
                 ref reason => panic!("unexpected decision {reason:?}"),
             };

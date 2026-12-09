@@ -55,7 +55,7 @@ fn event_alternatives_attack_or_block_trigger_once_each() {
             break;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(vec![(attacker, PlayerId(1))]),
             Reason::Blockers => {
                 // The attack trigger resolved before blockers.
@@ -183,7 +183,7 @@ fn declare(g: &mut Game, attackers: &[ObjectId], blocks: &[(ObjectId, ObjectId)]
             return;
         }
         let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(attackers.iter().map(|a| (*a, PlayerId(1))).collect()),
             Reason::Blockers => d.block(blocks.to_vec()),
             Reason::OrderTriggers => Answer::Order {

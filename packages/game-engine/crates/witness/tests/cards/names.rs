@@ -4,11 +4,7 @@
 use mtg_core::ActivatedAbilityIdentity;
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::record;
 
 /// "Mage Hand — {T}: Untap target permanent not named Clever Conjurer.
 /// Activate only as a sorcery."

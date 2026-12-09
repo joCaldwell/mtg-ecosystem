@@ -7,16 +7,6 @@ use super::*;
 use mtg_contracts::Instruction;
 use mtg_contracts::kir::{InspectSource, InspectVisibility, Node};
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
-
 /// "Reveal the top five cards of your library. You may put a creature or
 /// land card from among them into your hand. Put the rest into your
 /// graveyard." (an instant)

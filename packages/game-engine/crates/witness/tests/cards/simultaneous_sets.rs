@@ -5,16 +5,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::record;
 
 const WORD_OF_UNDOING: &str = record!("2597a1ee-fe9e-44b5-a5e3-d34332c6c123");
 const RELIC_CRUSH: &str = record!("92381398-94f6-471f-874a-b5894e6f9487");
