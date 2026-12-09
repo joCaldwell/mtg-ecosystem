@@ -2578,9 +2578,33 @@ impl<'a, 'e> Walk<'a, 'e> {
                 ..
             } => Ok(()),
             Change::Controller { player } => self.player(player),
-            Change::Copy { of } => self
-                .expect(of, &[RefKind::Object], "copied permanent")
-                .map(drop),
+            Change::Copy { of, exceptions } => {
+                // CR 608.2b, 707.2: both executors read the original as an
+                // announced target or the source, and nothing else.
+                if !matches!(of, Ref::Target { .. } | Ref::Source) {
+                    return unaudited("copied permanent reference");
+                }
+                self.expect(of, &[RefKind::Object], "copied permanent")?;
+                for exception in exceptions {
+                    match exception {
+                        // CR 707.9a, 602.1: "this ability" names a printed
+                        // activated ability resolving from its source's
+                        // values; a granted, triggered, delayed or
+                        // reflexive one is refused.
+                        CopyException::ThisAbility {} => {
+                            if self.env.context != Context::Activated
+                                || self.env.granted
+                                || self.nested_trigger
+                            {
+                                return kind(
+                                    "copy exception: this ability outside a printed activated ability",
+                                );
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }
             Change::RemoveAllAbilities { .. } => Ok(()),
             // CR 205.1a, 305.7: resolving type replacement is not admitted.
             Change::SetCardTypes { .. }

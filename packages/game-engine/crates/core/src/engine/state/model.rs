@@ -564,7 +564,7 @@ mod tests {
             entry_selection: None,
             transforms: o.transforms,
             face_down: o.face_down,
-            copy: o.copy,
+            copy: o.copy.clone(),
             keyword_timestamp: o.keyword_timestamp,
             keyword_rank: o.keyword_rank,
             battlefield_entry_turn: o.battlefield_entry_turn,
