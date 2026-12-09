@@ -1104,6 +1104,15 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         SetExpr::Revealed { var, .. } => matches!(task.bindings.get(var),
                 Some(Binding::Inspected { cards, .. }) if cards.contains(object)),
         SetExpr::LinkedExile {} => linked.contains(object),
+        // CR 400.7e: the card the event object became, and only it.
+        SetExpr::One {
+            object:
+                successor @ Ref::EventObject {
+                    role: mtg_contracts::kir::EventObjectRole::ZoneChangeSuccessor,
+                },
+        } => {
+            matches!(txn.evaluated_object(task, successor), Ok(Resolved::Present(id)) if id == *object)
+        }
         _ => true,
     };
     if objects.is_empty()

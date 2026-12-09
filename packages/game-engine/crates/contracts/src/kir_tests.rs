@@ -2106,6 +2106,7 @@ fn cast_spell_filter_admission_is_what_the_reader_reads() {
         power: Some(Quantity::from(3)),
         toughness: Some(Quantity::from(4)),
         loyalty: None,
+        mana_cost_x: 0,
         front_face_mana_value: None,
     };
     let read = [

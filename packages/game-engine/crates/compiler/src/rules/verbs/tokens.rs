@@ -71,28 +71,38 @@ fn copy_of(
     let count = Amount::Fixed {
         value: fixed_positive_amount(count)?,
     };
-    let what = copy_of.as_ref();
-    let original = if matches!(what, ast::ObjectRef::Target(_)) {
-        let slot = bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?;
-        if !cx.program.targets[slot as usize]
-            .domain
-            .is_battlefield_permanent()
-        {
-            return Err(operand("token", "copy_of:original"));
-        }
-        kir::Ref::Target { slot }
-    } else {
-        match super::referent::permanent(cx, what)? {
-            kir::Ref::Source => kir::Ref::Source,
-            _ => return Err(operand("token", "copy_of:original")),
-        }
-    };
+    let original = copied_permanent(cx, copy_of, "token")?;
     Ok(cx.act(Verb::CreateTokens {
         controller: PlayerExpr::you(cx.context),
         count,
         token: kir::TokenSpec::Copy { original },
         tapped: *tapped == Some(true),
     }))
+}
+
+/// CR 707.2, 707.8a: the permanent a copy reads: an announced battlefield
+/// permanent of any controller, or the ability's own source. Any other
+/// referent rejects as `verb`'s `copy_of:original`.
+pub(super) fn copied_permanent(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    verb: &str,
+) -> Result<kir::Ref, Failure> {
+    if matches!(what, ast::ObjectRef::Target(_)) {
+        let slot = bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?;
+        if !cx.program.targets[slot as usize]
+            .domain
+            .is_battlefield_permanent()
+        {
+            return Err(operand(verb, "copy_of:original"));
+        }
+        Ok(kir::Ref::Target { slot })
+    } else {
+        match super::referent::permanent(cx, what)? {
+            kir::Ref::Source => Ok(kir::Ref::Source),
+            _ => Err(operand(verb, "copy_of:original")),
+        }
+    }
 }
 
 /// CR 111.10: the predefined artifact tokens with standard templates; CR

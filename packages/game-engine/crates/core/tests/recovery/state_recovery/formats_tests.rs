@@ -44,11 +44,11 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "13b3b324e4c5fb7f62f5c58f7c902e22f6cb039aca87bb43524d5e68c67140da",
+    "cc8d31211407083695dea8c60220a46461c66fedb93ed3adb93b7a073f078e06",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "c3368a06f23593ace03e9e38ff6fe7992eaffdf04d273d9037916aa0be013b79",
+    "29fd8b209e74b14ad5770a51220b2a1712bd2b17db2433f2679d7d05e3bf2f59",
 );
 const WORK_PIN: (u32, &str) = (
     71,
@@ -681,7 +681,7 @@ fn chosen_cost_shapes() -> Vec<Game> {
     for action in [ChosenCostAction::Discard, ChosenCostAction::Tap] {
         forest.activated.push(ActivatedAbility {
             keyword: None,
-            x_mana_cost: false,
+            x_mana: 0,
             hybrid_mana: vec![],
             modal: None,
             cost_changes: vec![],
@@ -865,7 +865,7 @@ fn activation_condition_shapes() -> Vec<Game> {
         if d.name == "Forest" {
             d.activated.push(ActivatedAbility {
                 keyword: None,
-                x_mana_cost: false,
+                x_mana: 0,
                 hybrid_mana: vec![],
                 cost: ActivationCost(vec![CostTerm::Mana {
                     cost: ManaCost {
@@ -1383,7 +1383,7 @@ fn suspended_activation_orders() -> Vec<Game> {
     ring.activated.push(ActivatedAbility {
         keyword: None,
         functioning_zone: FunctioningZone::Battlefield,
-        x_mana_cost: false,
+        x_mana: 0,
         hybrid_mana: vec![],
         restriction: None,
         cost,
@@ -1907,7 +1907,7 @@ fn loyalty_activation() -> String {
     walker.characteristics.loyalty = Some(3.into());
     walker.activated.push(ActivatedAbility {
         keyword: None,
-        x_mana_cost: false,
+        x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
@@ -3377,6 +3377,7 @@ fn token_identity_shapes() -> String {
             source: original,
             origin: Some(TokenOrigin {
                 stack_id: StackId(42),
+                key: serde_json::from_value(serde_json::json!({ "card": original.card })).unwrap(),
                 instruction: 0,
                 path: Vec::new(),
             }),
@@ -4202,6 +4203,10 @@ fn settled_action_shapes() -> String {
                             destination: Zone::Exile,
                             applied: vec![MoveReplacementKey::Static {
                                 source: object,
+                                key: serde_json::from_value(
+                                    serde_json::json!({ "card": object.card })
+                                )
+                                .unwrap(),
                                 ability: 0
                             }],
                         }),

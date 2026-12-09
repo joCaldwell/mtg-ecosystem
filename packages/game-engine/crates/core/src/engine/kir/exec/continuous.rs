@@ -55,6 +55,18 @@ impl RulesTxn {
         grant_step(self, stack_id, verb)
     }
 
+    /// CR 707.2, 707.2b, 611.2c: the one recipient becomes a copy of
+    /// `original`'s copiable values as they are now; an original no longer
+    /// on the battlefield is not copied.
+    #[inline]
+    pub(in crate::engine) fn copy_effect(
+        &self,
+        targets: &[ObjectId],
+        original: Option<ObjectId>,
+    ) -> Result<Option<ResolvedEffectKind>, String> {
+        copy_effect(self, targets, original)
+    }
+
     #[inline]
     pub(in crate::engine) fn continuous_kind(
         &self,
@@ -132,7 +144,7 @@ fn fixed_resolved_change(
             subtypes: subtypes.clone(),
         },
         Change::AllCreatureTypes => ResolvedChange::AllCreatureTypes,
-        Change::Controller { .. } => return Ok(None),
+        Change::Controller { .. } | Change::Copy { .. } => return Ok(None),
         Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
         | Change::GrantAbility { .. }
@@ -236,6 +248,26 @@ fn continuous_kind(
     if targets.is_empty() {
         return Ok(None);
     }
+    // CR 608.2b, 400.7: an announced original still legal, the source, or
+    // the event's object, still on the battlefield, is copied.
+    if let [Change::Copy { of }] = changes.as_slice() {
+        let original = match of {
+            Ref::Target { slot } => {
+                let slot = *slot as usize;
+                if frame.legal_targets.get(slot) != Some(&true) {
+                    return Ok(None);
+                }
+                Some(
+                    *txn.bound_object_target(entry, slot)
+                        .ok_or("missing copy original")?,
+                )
+            }
+            Ref::Source => Some(entry.source_id()?),
+            Ref::EventObject { role } => entry.kind.event_binding()?.live_object(txn, *role),
+            _ => return Err("unaudited copy original".into()),
+        };
+        return txn.copy_effect(&targets, original);
+    }
     let announced_x = if changes.iter().any(RulesTxn::reads_announced_x) {
         let x = txn.announced_x(entry)?.ok_or("missing announced X")?;
         if x.is_negative() {
@@ -319,6 +351,22 @@ fn continuous_kind(
         targets,
         changes: resolved,
         announced_x,
+    }))
+}
+fn copy_effect(
+    txn: &RulesTxn,
+    targets: &[ObjectId],
+    original: Option<ObjectId>,
+) -> Result<Option<ResolvedEffectKind>, String> {
+    let [target] = targets else {
+        return Err("copy effect names one recipient".into());
+    };
+    let Some(original) = original.filter(|&o| txn.is_battlefield_object(o)) else {
+        return Ok(None);
+    };
+    Ok(Some(ResolvedEffectKind::Copy {
+        target: *target,
+        values: CopiedValues::of(txn, original)?,
     }))
 }
 fn continuous_amount(

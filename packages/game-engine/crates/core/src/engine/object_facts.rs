@@ -60,6 +60,11 @@ impl DerivedObject<'_> {
 }
 
 impl ObjectFacts for DerivedObject<'_> {
+    /// CR 202.3e: a spell on the stack counts its own announced X.
+    fn mana_value(&self) -> Option<Quantity> {
+        let c = self.copiable()?;
+        Some(self.game.mana_value_of(self.object.id, &c))
+    }
     fn counters(&self, kind: Option<&mtg_contracts::kir::CounterKind>) -> Option<Quantity> {
         (self.object.zone == Zone::Battlefield).then(|| {
             crate::query::counter_balance(

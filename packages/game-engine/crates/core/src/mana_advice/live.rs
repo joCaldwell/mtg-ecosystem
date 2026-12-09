@@ -452,6 +452,17 @@ fn stable_production(
                     return Some(false);
                 }
             }
+            // CR 707.2, 613.2a: a copy effect replaces an offered source's
+            // abilities; the advice leaves that source to the live engine.
+            VisibleEffect::Copy { target, .. } => {
+                if target
+                    .current
+                    .as_ref()
+                    .is_some_and(|h| offered.contains(&h.0))
+                {
+                    return Some(false);
+                }
+            }
             // CR 602.5, 109.2: a resolved player rule that bans activating
             // abilities of described permanents reads them live, as each
             // activation begins; its ban is published on each source
@@ -542,6 +553,7 @@ fn static_interference(
                     | Change::RemoveCardTypes { .. }
                     | Change::AllCreatureTypes
                     | Change::Controller { .. }
+                    | Change::Copy { .. }
                     | Change::PowerToughness { .. }
                     | Change::SetPowerToughness { .. } => reaches_source,
                     Change::AddKeywords { keywords }

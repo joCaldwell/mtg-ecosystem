@@ -467,6 +467,13 @@ fn project_effect<
             next: *next,
             duration,
         },
+        ResolvedEffectKind::Copy { target, values } => VisibleEffect::Copy {
+            handle,
+            origin,
+            target: target_view(*target)?,
+            copied_oracle_id: values.oracle_id(txn)?,
+            duration,
+        },
 
         ResolvedEffectKind::PreventDamage {
             kind,

@@ -186,6 +186,13 @@ pub enum ResolvedEffectKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         announced_x: Option<Quantity>,
     },
+    /// CR 707.2, 613.2a: a layer-1 copy effect. This captured incarnation's
+    /// copiable values are `values`, read once from the original as the
+    /// effect began (CR 707.2b, 611.2c); a later one wins (CR 613.7b).
+    Copy {
+        target: ObjectId,
+        values: CopiedValues,
+    },
     CombatProhibition {
         affects: CombatProhibitionScope<ObjectId>,
         restriction: CombatRequirement,

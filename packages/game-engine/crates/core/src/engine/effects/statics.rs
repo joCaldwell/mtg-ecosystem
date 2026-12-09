@@ -94,7 +94,9 @@ impl RulesTxn {
     /// has cast: on the stack under its caster, with `base`'s types and
     /// colours and the power and toughness `definition`'s
     /// characteristic-defining ability sets. A face-down spell's definition
-    /// has none (CR 708.2). Every spell rule reads these values.
+    /// has none (CR 708.2). With `x` announced (CR 601.2b), each X in its
+    /// mana cost is that value (CR 107.3, 202.3e). Every spell rule reads
+    /// these values.
     #[inline]
     pub(in crate::engine) fn spell_values(
         &self,
@@ -102,8 +104,9 @@ impl RulesTxn {
         caster: PlayerId,
         definition: &Definition,
         base: Characteristics,
+        x: Option<&Quantity>,
     ) -> Result<(Object, Characteristics), String> {
-        spell_values(self, object, caster, definition, base)
+        spell_values(self, object, caster, definition, base, x)
     }
 
     /// CR 509.1b, 601.2f, 602.2b: whether a rule read at an action takes
@@ -512,16 +515,17 @@ impl RulesTxn {
     }
 
     /// CR 601.2f: the static changes to `proposed`'s total cost, with
-    /// `targets` announced target instances (zero before 601.2c), and
-    /// whether a reduction among them reads that count.
+    /// `targets` announced target instances (zero before 601.2c) and X
+    /// `x` (CR 601.2b), and whether a reduction among them reads that count.
     #[inline]
     pub(in crate::engine) fn static_cost_changes(
         &self,
         proposed: ObjectId,
         caster: PlayerId,
         targets: u32,
+        x: Option<&Quantity>,
     ) -> Result<(Vec<SpellCostChange>, bool), String> {
-        static_cost_changes(self, proposed, caster, targets)
+        static_cost_changes(self, proposed, caster, targets, x)
     }
 
     /// CR 601.2f, 602.2b, 605.1a: the changes battlefield statics make to
@@ -777,6 +781,7 @@ fn spell_values(
     caster: PlayerId,
     definition: &Definition,
     base: Characteristics,
+    x: Option<&Quantity>,
 ) -> Result<(Object, Characteristics), String> {
     let spell = Object {
         entry_selection: None,
@@ -785,6 +790,11 @@ fn spell_values(
         ..object.clone()
     };
     let mut characteristics = base;
+    if x.is_some() {
+        let part = mtg_contracts::x_part(characteristics.mana_cost_x, x);
+        characteristics.mana_cost.generic.add(&part);
+        characteristics.mana_cost_x = 0;
+    }
     txn.defined_power_toughness(&spell, definition, &mut characteristics)?;
     Ok((spell, characteristics))
 }
@@ -1722,6 +1732,7 @@ fn has_uncounterable_static(
         caster,
         definition,
         txn.color_layer(target)?.into_owned(),
+        txn.spell_x_on_stack(target),
     )?;
     Ok(txn
         .spell_static_rules(&object, definition, |r| {
@@ -1738,6 +1749,7 @@ fn static_cost_changes(
     proposed: ObjectId,
     caster: PlayerId,
     targets: u32,
+    x: Option<&Quantity>,
 ) -> Result<(Vec<SpellCostChange>, bool), String> {
     let object = txn
         .state
@@ -1760,6 +1772,7 @@ fn static_cost_changes(
         definition,
         txn.proposal_characteristics(&object, &definition.characteristics)?
             .into_owned(),
+        x,
     )?;
     let mut changes = Vec::new();
     let mut reduced_by_targets = false;
@@ -1894,6 +1907,7 @@ fn has_flash_permission(
         definition,
         txn.proposal_characteristics(&object, &definition.characteristics)?
             .into_owned(),
+        None,
     )?;
     Ok(txn
         .spell_static_rules(&object, definition, |r| {

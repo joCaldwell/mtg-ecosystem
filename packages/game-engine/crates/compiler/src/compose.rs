@@ -711,8 +711,8 @@ fn activation_header(
     printed: costs::PrintedCosts<'_>,
 ) -> Result<ActivatedAbility, Failure> {
     costs::printed(costs, printed)?;
-    let (cost, functioning_zone, hybrid_mana, x_mana_cost) = match costs::exile_source(costs)? {
-        Some((cost, zone)) => (cost, zone, vec![], false),
+    let (cost, functioning_zone, hybrid_mana, x_mana) = match costs::exile_source(costs)? {
+        Some((cost, zone)) => (cost, zone, vec![], 0),
         None => {
             let (cost, hybrid, x) = costs::announced_terms(costs)?;
             (cost, FunctioningZone::Battlefield, hybrid, x)
@@ -720,7 +720,7 @@ fn activation_header(
     };
     Ok(ActivatedAbility {
         keyword: None,
-        x_mana_cost,
+        x_mana,
         hybrid_mana,
         modal: None,
         cost_changes: vec![],
@@ -1961,7 +1961,7 @@ fn compose_face(
                     )?;
                     definition.activated.push(ActivatedAbility {
                         keyword: None,
-                        x_mana_cost: false,
+                        x_mana: 0,
                         hybrid_mana: vec![],
                         modal: None,
                         cost_changes: vec![],

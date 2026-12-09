@@ -657,7 +657,8 @@ fn apply_effect_event(
                         node: Node::Do(verb),
                         source_block,
                     },
-                    kind @ ResolvedEffectKind::Continuous { .. },
+                    kind
+                    @ (ResolvedEffectKind::Continuous { .. } | ResolvedEffectKind::Copy { .. }),
                 ) if let Some(task) = member => {
                     verb.continuous_admits_until() == Some(true)
                         && *source_block == effect.origin.source_block
@@ -677,7 +678,8 @@ fn apply_effect_event(
                         node: Node::Do(verb),
                         source_block,
                     },
-                    kind @ ResolvedEffectKind::Continuous { .. },
+                    kind
+                    @ (ResolvedEffectKind::Continuous { .. } | ResolvedEffectKind::Copy { .. }),
                 ) => {
                     verb.continuous_admits_until() == Some(true)
                         && *source_block == effect.origin.source_block
@@ -764,6 +766,7 @@ fn apply_effect_event(
                 | ResolvedEffectKind::MoveReplacement { target, .. }
                 | ResolvedEffectKind::ActivationProhibition { target, .. }
                 | ResolvedEffectKind::UntapSkip { target, .. }
+                | ResolvedEffectKind::Copy { target, .. }
                 | ResolvedEffectKind::CombatProhibition {
                     affects: CombatProhibitionScope::Target { target },
                     ..

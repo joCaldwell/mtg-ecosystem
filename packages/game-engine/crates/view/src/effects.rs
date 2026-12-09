@@ -220,6 +220,15 @@ visible_effects! {
         next: bool,
         duration: VisibleDuration,
     },
+    // CR 707.2, 613.2a, 400.7: the incarnation's copiable values are the
+    // card `copied_oracle_id` names, or face-down values with none.
+    Copy(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        target: VisibleTarget<O> => nested,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        copied_oracle_id: Option<String>,
+        duration: VisibleDuration,
+    },
     // CR 614.1a, 400.7: a move of the announced incarnation is redirected.
     MoveReplacement(handle) {
         origin: VisibleEffectSource<O> => nested,
