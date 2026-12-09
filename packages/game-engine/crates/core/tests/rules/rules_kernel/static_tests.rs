@@ -21,7 +21,7 @@ fn board(abilities: Vec<(&str, StaticEffect)>) -> Board {
         });
         definition.capabilities = definition.requirements();
     }
-    Board::from_catalog(catalog, "static-rules")
+    Board::new(catalog, "static-rules")
 }
 
 fn creatures() -> Scope {

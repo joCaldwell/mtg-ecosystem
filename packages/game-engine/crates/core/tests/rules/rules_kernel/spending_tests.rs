@@ -45,7 +45,13 @@ fn player_selects_generic_colors_and_both_branches_recover_exactly() {
         branch.req();
         assert_eq!(branch.mana(PlayerId(0), Color::B), Some(remaining_b.into()));
         assert_eq!(branch.mana(PlayerId(0), Color::G), Some(remaining_g.into()));
-        branch.checked_recoverable();
+        assert_restorable(&branch);
+        let replay =
+            Game::replay(branch.prepared.as_ref().clone(), &branch.replay_journal()).unwrap();
+        assert_eq!(
+            branch.state_digest().unwrap(),
+            replay.state_digest().unwrap()
+        );
         assert!(branch.trace().occurrences().any(|event| matches!(event,
             OccurrenceResult { actual: EventFacts { mana: Some(ManaChange { spending: actual, .. }), .. }, .. } if actual == &spending
         )));
