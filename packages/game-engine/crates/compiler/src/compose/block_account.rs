@@ -4830,24 +4830,6 @@ mod tests {
         let a = ast::Ability::deserialize(&v).unwrap();
         unadmitted(&Tree::new(&a, None)).err().map(|Decline(r)| r)
     }
-    fn check_blk(b: &Value, shape: &str, keys: &str) {
-        let ns: Vec<u64> = shape.split(',').map(|s| s.parse().unwrap()).collect();
-        let cert = &b["spans"]["certificate"];
-        let arr = cert["segments"].as_array().unwrap();
-        let end = arr.last().unwrap()["end"].as_u64();
-        assert!(
-            (
-                cert["bytes"].as_u64(),
-                arr.len() as u64,
-                arr[0]["start"].as_u64(),
-                end
-            ) == (Some(ns[0]), ns[1], Some(0), Some(ns[0]))
-        );
-        let got = b["refs"].as_array().unwrap();
-        assert!(b["steps"].as_array().unwrap().len() as u64 == ns[2] && got.len() as u64 == ns[3]);
-        assert!(keys.split('|').all(|k| got.contains(&j(k))));
-    }
-
     #[test]
     fn helpers_printed_blocks_and_reference_families() {
         for (s, exp) in [("“Add six ", 6), ("stone ", 1), ("mana_six ", 1)] {
@@ -4889,71 +4871,73 @@ mod tests {
             "/effect/modifiers/0/abilities/0/keyword/from/0/what"
         ));
 
-        for (raw, row) in [
-            (
-                ATT,
-                r#"54,2,1,3;{"path":"/trigger/what/filter/other","ref":{"ref":"source"}}|{"evaluated":"selection","path":"/trigger/what"}"#,
-            ),
-            (
-                CLERIC,
-                r#"185,8,4,4;{"path":"/trigger/what","ref":{"ref":"source"}}|{"path":"/effects/0/steps/0/options/1/effects/0/steps/0/what","ref":{"ref":"target","slot":0}}|{"path":"/effects/0/steps/0/options/2/effects/0/steps/0/what","ref":{"ref":"target","slot":1}}"#,
-            ),
-            (
-                OOZE,
-                r#"125,3,3,6;{"path":"/effects/0/steps/0/what","ref":{"ref":"target","slot":0}}|{"path":"/effects/1/condition/what","ref":{"ref":"target","slot":0}}|{"path":"/effects/1/steps/0/on","ref":{"ref":"source"}}"#,
-            ),
+        // These digests pin the original binder-retirement golden values.
+        let golden = j(include_str!(
+            "../../../../tests/fixtures/proved-account-digests.json"
+        ));
+        let check_account = |kind: &str, raw: &str, actual: &Value| {
+            let row = j(raw);
+            let id = row["oracleIdentity"].as_str().unwrap();
+            assert_eq!(
+                mtg_contracts::digest(actual).unwrap(),
+                golden[kind][id].as_str().unwrap(),
+                "{kind} account for {id}"
+            );
+        };
+        for raw in [
+            ATT,
+            CLERIC,
+            fx!("0184d74b-e9aa-4b5a-8db0-b15cecbc17fb"),
+            OOZE,
         ] {
-            let (sh, ks) = row.split_once(';').unwrap();
-            let a = ab(raw, 0);
-            assert!(admit(a.clone()).is_none());
-            let typed = ast::Ability::deserialize(&a).unwrap();
-            let t = Tree::new(&typed, None);
-            let txt = j(raw)["faces"][0]["result"]["lines"][0]["text"]
+            let ability = ab(raw, 0);
+            assert!(admit(ability.clone()).is_none());
+            let typed = ast::Ability::deserialize(&ability).unwrap();
+            let tree = Tree::new(&typed, None);
+            let row = j(raw);
+            let text = row["faces"][0]["result"]["lines"][0]["text"]
                 .as_str()
-                .unwrap()
-                .to_owned();
-            let r = refs(
+                .unwrap();
+            let refs = refs(
                 &AbilityPaths::new(&typed),
-                &t,
-                &starts(&t),
+                &tree,
+                &starts(&tree),
                 true,
                 false,
                 &[],
                 None,
             )
             .unwrap();
-            let s = resolution::step_entries(&typed).unwrap();
-            let sp = spans(&typed, &SpanFields::new(&typed), &txt).unwrap();
-            check_blk(&json!({"refs": r, "steps": s, "spans": sp}), sh, ks);
+            let steps = resolution::step_entries(&typed).unwrap();
+            let spans = spans(&typed, &SpanFields::new(&typed), text).unwrap();
+            check_account(
+                "blocks",
+                raw,
+                &json!({"refs": refs, "steps": steps, "spans": spans}),
+            );
         }
 
-        let fams = [
-            fx!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330"),
-            fx!("038c0165-32b6-4e81-8180-604b49905207"),
-            fx!("086b2564-9114-4ba2-94fd-b490f98f38a7"),
-            fx!("42fb1a1c-ab3d-4cdc-a6ff-a591f7481583"),
-            fx!("e5cc1492-c9cc-48f0-8c11-02ead883675c"),
-            fx!("f6bd2902-7f8b-419e-bbc7-bcab0c1b7e01"),
-            fx!("19ea326f-45ff-4bc0-a957-7d3f22dd8c6f"),
-            fx!("0396ef40-3774-4684-9971-160aaccf6ac6"),
-            fx!("3db1ac09-e35a-4f50-97c4-f65dbc28daef"),
-        ];
-        for (i, row) in [
-            r#"1;41,1,0,1;{"path":"/effect/what","ref":{"ref":"attached-to"}}"#,
-            r#"0;74,2,2,5;{"path":"/effects/0/steps/0/count","ref":{"ref":"announced-x"}}"#,
-            r#"0;89,1,1,3;{"path":"/effects/0/steps/0/amount","ref":{"id":"/effects/0/bindings/0","ref":"bound-var"}}"#,
-            r#"0;89,2,1,5;{"path":"/effects/0/steps/0/source","ref":{"ref":"event-object","role":"enters"}}"#,
-            r#"0;114,2,2,5;{"path":"/effects/0/steps/0/who/of","ref":{"ref":"event-object","role":"combat-counterpart"}}"#,
-            r#"0;131,2,4,9;{"path":"/effects/1/steps/0/steps/1/what","ref":{"ref":"step-result","role":"remainder","step":"/effects/1/steps/0/steps/1"}}"#,
-            r#"0;93,1,2,4;{"path":"/effects/0/steps/1/what","ref":{"ref":"step-result","role":"objects","step":"/effects/0/steps/0"}}"#,
-            r#"1;38,2,1,4;{"path":"/effects/0/steps/0/mana/choice","ref":{"block":0,"ref":"linked-result","role":"choice","step":"/effect/effects/0/steps/0"}}"#,
-            r#"1;41,2,1,3;{"derived":{"of":{"ref":"source"},"relation":"owner"},"path":"/effects/0/steps/0/to"}"#,
-        ].into_iter().enumerate() {
-            let p: Vec<_> = row.splitn(3, ';').collect();
-            let (res, tr) = crate::reference_trace::traced_record(|| crate::compile_frozen_witness(crate::tests::CURRENT, fams[i]));
-            assert!(matches!(res, crate::CompileResult::Lowered { .. }));
-            let b: usize = p[0].parse().unwrap();
-            check_blk(&tr.proved_account.unwrap()["faces"][0]["blocks"][b], p[1], p[2]);
+        for raw in [
+            fx!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330"), // attached-to
+            fx!("038c0165-32b6-4e81-8180-604b49905207"), // announced-x
+            fx!("086b2564-9114-4ba2-94fd-b490f98f38a7"), // bound-var
+            fx!("42fb1a1c-ab3d-4cdc-a6ff-a591f7481583"), // enters
+            fx!("4d74d12b-1ffb-482f-8bac-635a8d4d32e9"), // attacks
+            fx!("5f4ff27f-ebc1-4a86-8b0b-eeea470a25fb"), // dies
+            fx!("e5cc1492-c9cc-48f0-8c11-02ead883675c"), // becomes-blocked
+            fx!("f6bd2902-7f8b-419e-bbc7-bcab0c1b7e01"), // remainder
+            fx!("19ea326f-45ff-4bc0-a957-7d3f22dd8c6f"), // objects
+            fx!("0396ef40-3774-4684-9971-160aaccf6ac6"), // linked
+            fx!("3db1ac09-e35a-4f50-97c4-f65dbc28daef"), // owner
+        ] {
+            let (result, trace) = crate::reference_trace::traced_record(|| {
+                crate::compile_frozen_witness(crate::tests::CURRENT, raw)
+            });
+            assert!(
+                matches!(result, crate::CompileResult::Lowered { .. }),
+                "{result:?}"
+            );
+            check_account("faces", raw, &trace.proved_account.unwrap()["faces"]);
         }
     }
 
