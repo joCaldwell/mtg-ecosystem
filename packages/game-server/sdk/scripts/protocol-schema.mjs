@@ -15,6 +15,7 @@ const operations = {
   get_presentation: { method: 'GET', response_schema: 'presentation_descriptor' },
   get_resume: { method: 'GET', response_schema: 'resume' },
   get_payment_advice: { method: 'POST', response_schema: 'payment_advice' },
+  set_autopilot: { method: 'POST', response_schema: 'autopilot' },
   submit_command: { method: 'POST', response_schema: 'submission' },
   get_manifest: { method: 'GET', response_schema: 'manifest' },
   poll_events: { method: 'GET', response_schema: 'stream' },
@@ -25,7 +26,7 @@ const operations = {
 export function parseProtocolSchema(bytes, bootstrapBytes) {
   if (bytes.length > 8 * 1024 * 1024 || bootstrapBytes.length > 8 * 1024 * 1024) throw new Error('Protocol schema exceeds generator bound');
   const schemas = JSON.parse(bytes.toString('utf8'));
-  if (schemas.protocol_version !== 2 || Object.keys(schemas).sort().join(',') !== 'client_config,command,execution,manifest,payment_advice,payment_advice_request,presentation_descriptor,protocol_version,resume,routes,stream,submission') {
+  if (schemas.protocol_version !== 2 || Object.keys(schemas).sort().join(',') !== 'autopilot,autopilot_request,client_config,command,execution,manifest,payment_advice,payment_advice_request,presentation_descriptor,protocol_version,resume,routes,stream,submission') {
     throw new Error('Unsupported Rust protocol schema envelope');
   }
   const bootstrap = JSON.parse(bootstrapBytes.toString('utf8'));

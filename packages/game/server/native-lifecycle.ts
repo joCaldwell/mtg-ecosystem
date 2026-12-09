@@ -245,10 +245,11 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
 
 /** Seat routes the authenticated proxy forwards under `/v1/matches/<id>/`.
  * Reviewed route authority: game-server/src/protocol.rs ROUTES. Payment
- * advice is a seat-bound read the host serves by POST. */
+ * advice is a seat-bound read the host serves by POST; autopilot sets the
+ * seat's own host-side answers. */
 export function nativeRouteAllowed(method: string, tail: string): boolean {
   return method === "GET" ? /^(manifest|resume|presentation|events|commands\/[a-f0-9]{32})$/.test(tail)
-    : method === "POST" && /^(commands|commands\/[a-f0-9]{32}\/cancel|payment-advice)$/.test(tail);
+    : method === "POST" && /^(commands|commands\/[a-f0-9]{32}\/cancel|payment-advice|autopilot)$/.test(tail);
 }
 
 /** All existing admission pins plus two explicit host-private lifecycle settings.

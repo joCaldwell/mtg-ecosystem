@@ -341,7 +341,7 @@ try {
   await until(() => page.getByRole("button", { name: /^Keep/ }).first().isEnabled(), "keep enabled");
   await measure("keep", () => page.getByRole("button", { name: /^Keep/ }).first().click(), { anyChange: `!document.body.textContent.includes("Keep")` });
   const hand = page.locator("body");
-  let casts = 0, lands = 0, passes = 0;
+  let casts = 0, lands = 0, passes = 0, tapMeasured = false;
   const tried = new Set<string>();
   let lastSnapshot = "";
   for (let i = 0; i < 400 && casts < Number(values.casts ?? 2); i++) {
@@ -357,9 +357,21 @@ try {
       await measure(`play land ${lands}`, () => land.click(), { pass: ready.pass });
       continue;
     }
+    // Once, after the first cast: tap a land for mana at priority and time until it shows tapped.
+    const source = page.locator('[aria-label^="Choosable: Activate mana ability"]').first();
+    if (casts >= 1 && !tapMeasured && await page.evaluate(ready.pass) as boolean && await source.count()) {
+      tapMeasured = true;
+      const tappedCount = `[...document.querySelectorAll("[aria-label]")].filter(e => /\\btapped\\b/.test(e.getAttribute("aria-label"))).length`;
+      const before = await page.evaluate(tappedCount) as number;
+      await measure("tap land", () => source.click(), { tapped: `${tappedCount} > ${before}`, pass: ready.pass });
+      continue;
+    }
     if (await page.evaluate(ready.pass) as boolean && spell && lands > 0) {
       tried.add(spellLabel);
-      const r = await measure(`cast ${casts + 1}`, () => spell!.click(), { payDecision: ready.payDecision, autoPay: ready.autoPay }, 8_000);
+      let r = await measure(`cast ${casts + 1}`, () => spell!.click(), { payDecision: ready.payDecision, autoPay: ready.autoPay }, 8_000);
+      // A targeted spell: pick the first offered target, then pay.
+      const target = page.locator("button:not([disabled])").filter({ hasText: /^Target$/ }).first();
+      if (r.autoPay === undefined && await target.count()) r = await measure(`target ${casts + 1}`, () => target.click(), { payDecision: ready.payDecision, autoPay: ready.autoPay }, 8_000);
       if (r.autoPay === undefined) {
         const finish = page.getByRole("button", { name: "Finish payment and undo mana if it fails" });
         if (await finish.count()) await finish.click();
@@ -386,6 +398,7 @@ try {
   await page.screenshot({ path: join(out, "table.png") });
   Object.assign(summary, { rtt_ms: RTT, load: readFileSync("/proc/loadavg", "utf8").trim(), casts, lands, timings, steps });
   writeFileSync(join(out, "latency.json"), JSON.stringify(summary, null, 2) + "\n");
+  writeFileSync(join(out, "server.log"), output.join("\n") + "\n");
 } catch (error) {
   console.error(output.join("\n"));
   throw error;
