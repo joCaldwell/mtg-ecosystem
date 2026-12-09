@@ -153,7 +153,6 @@ export function LogRow({
         <CardReasons cards={entry.cards} />
         <div className={styles.faint}>
           <span>{entry.author_display ?? entry.author}</span>
-          {entry.proposal_id != null && ` · via proposal ${entry.proposal_id}`}
           {entry.document_edit_id != null && ` · via edit ${entry.document_edit_id}`}
           {` · ${ago(entry.ts)}`}
           {showDeck && ` · ${deck}`}

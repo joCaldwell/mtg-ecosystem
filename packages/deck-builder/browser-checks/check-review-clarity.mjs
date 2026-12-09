@@ -138,7 +138,7 @@ try {
   await bar.getByText("3 kept, 2 skipped, 0 open").waitFor();
   if (out) await shoot(page, join(out, "review-warning-1280.png"), { full: false });
   assert.deepEqual(await axe(page), []);
-  await bar.getByRole("button", { name: "Apply 3 changes" }).click();
+  await bar.getByRole("button", { name: "Apply 3 kept, skip 2" }).click();
   await settle(page, watch);
   assert.equal((await deck()).computed.card_count, 101);
   const receipt = page.getByLabel("What you applied");
@@ -157,7 +157,7 @@ try {
   // Keep Mockingbird's move instead; 100 → 100, applied in one act.
   await row("Mockingbird").getByRole("button", { name: "Keep" }).click();
   await bar.getByText("Deck 100 → 100").waitFor();
-  await bar.getByRole("button", { name: "Apply 4 changes" }).click();
+  await bar.getByRole("button", { name: "Apply 4 kept, skip 1" }).click();
   await settle(page, watch);
   const done = await deck();
   assert.equal(done.computed.card_count, 100);

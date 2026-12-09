@@ -149,7 +149,8 @@ export function ChangeReview({ heading = "h1" }: { heading?: "h1" | "h2" }) {
           </p>
           {count.open > 0 && <Button disabled={busy} onClick={() => decide(open(changes), "keep")}>Keep all open</Button>}
           <Button variant="primary" disabled={busy || count.kept + count.skipped === 0} onClick={() => void apply()}>
-            {count.kept > 0 ? `Apply ${plural(count.kept, "change")}` : count.skipped > 0 ? `Skip ${plural(count.skipped, "change")}` : "Apply"}
+            {count.kept > 0 && count.skipped > 0 ? `Apply ${count.kept} kept, skip ${count.skipped}`
+              : count.kept > 0 ? `Apply ${plural(count.kept, "change")}` : count.skipped > 0 ? `Skip ${plural(count.skipped, "change")}` : "Apply"}
           </Button>
         </div>
       )}
