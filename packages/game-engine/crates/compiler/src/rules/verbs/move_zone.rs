@@ -33,11 +33,27 @@ pub(super) fn lower(
     {
         return Err(step("move-zone", "qualified"));
     }
+    if let Some(from) = from {
+        if decided_by.is_some()
+            || order.is_some()
+            || who.is_some()
+            || entry.is_some()
+            || *tapped == Some(false)
+            || *controller == Some(ast::EffectMoveZoneController::Owner)
+            || !library::zone_is(to, ast::Zone::Battlefield, None, None)
+        {
+            return Err(step("move-zone", "from"));
+        }
+        uncounted(cx)?;
+        let to = Destination::Battlefield {
+            controller: PlayerExpr::you(cx.context),
+            tapped: *tapped == Some(true),
+            counters: vec![],
+        };
+        return own_graveyard_card(cx, what, from, optional.is_some(), to, "move-zone");
+    }
     if optional.is_some() || decided_by.is_some() {
         return Err(step("move-zone", "optional"));
-    }
-    if from.is_some() {
-        return Err(step("move-zone", "from"));
     }
     let counters = entry_counters(entry.as_deref())?;
     if !counters.is_empty() && !library::zone_is(to, ast::Zone::Battlefield, None, None) {
@@ -314,6 +330,41 @@ pub(super) fn lower(
     }
     let slot = bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?;
     Ok(Instruction::move_target(slot, to, cx.source_block))
+}
+
+/// CR 113.6m, 400.7, 603.5: an ability functioning from its card's
+/// graveyard moves that card from there, offered at resolution when the
+/// move is optional ("you may").
+pub(super) fn own_graveyard_card(
+    cx: &StepCx<'_>,
+    what: &ast::ObjectRef,
+    from: &ast::ZoneRef,
+    optional: bool,
+    to: Destination,
+    verb: &'static str,
+) -> Result<Instruction, Failure> {
+    if !cx.graveyard_source
+        || !crate::compose::costs::your_graveyard(from)
+        || !crate::references::names_source(what)
+    {
+        return Err(step(verb, "from"));
+    }
+    let node = kir::Node::Do(Verb::Move {
+        what: SetExpr::source(),
+        to,
+    });
+    let node = if optional {
+        kir::Node::Optional {
+            chooser: PlayerExpr::you(cx.context),
+            node: Box::new(node),
+        }
+    } else {
+        node
+    };
+    Ok(Instruction::Kernel {
+        node,
+        source_block: cx.source_block,
+    })
 }
 
 /// CR 608.2c-d, 110.2: move cards of your hand or graveyard chosen as the

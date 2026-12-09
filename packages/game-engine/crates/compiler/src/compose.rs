@@ -693,16 +693,46 @@ fn activation(
     vars: &VarIds,
 ) -> Result<ActivatedAbility, Failure> {
     let mut ability = activation_header(costs, timing, printed)?;
+    let graveyard_source = moves_own_card_from_graveyard(effects);
+    if graveyard_source {
+        if ability.functioning_zone != FunctioningZone::Battlefield {
+            return Err(unsupported("compose.cost", "graveyard move with a zone cost"));
+        }
+        ability.functioning_zone = FunctioningZone::Graveyard;
+    }
     append_effects(
         &mut ability.program,
         effects,
         block,
         &mut BTreeMap::new(),
         Context::Activated,
-        Scope::default(),
+        Scope {
+            graveyard_source,
+            ..Scope::default()
+        },
         vars,
     )?;
+    if graveyard_source && !ability.moves_own_graveyard_card() {
+        return Err(unsupported("compose.effects", "graveyard ability shape"));
+    }
     Ok(ability)
+}
+
+/// CR 113.6m: an ability whose effect moves its own card "from your
+/// graveyard" functions from that graveyard.
+fn moves_own_card_from_graveyard(effects: &[ast::Sentence]) -> bool {
+    effects
+        .iter()
+        .flat_map(|sentence| &sentence.steps)
+        .any(|step| {
+            let (what, from) = match step {
+                ast::Effect::MoveZone(movement) => (&movement.what, &movement.from),
+                ast::Effect::ReturnToHand(movement) => (&movement.what, &movement.from),
+                _ => return false,
+            };
+            from.as_deref().is_some_and(costs::your_graveyard)
+                && crate::references::names_source(what)
+        })
 }
 
 fn activation_header(

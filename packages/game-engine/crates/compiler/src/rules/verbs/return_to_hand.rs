@@ -32,8 +32,19 @@ pub(super) fn lower(
     if who.is_some() || decided_by.is_some() {
         return Err(step("return-to-hand", "mover"));
     }
-    if from.is_some() {
-        return Err(step("return-to-hand", "from"));
+    if let Some(from) = from {
+        if to != "your" {
+            return Err(step("return-to-hand", "from"));
+        }
+        uncounted(cx)?;
+        return super::move_zone::own_graveyard_card(
+            cx,
+            what,
+            from,
+            optional.is_some(),
+            Destination::OwnerHand,
+            "return-to-hand",
+        );
     }
     let optional = optional.is_some().then_some(true);
     let to = to.as_str();
