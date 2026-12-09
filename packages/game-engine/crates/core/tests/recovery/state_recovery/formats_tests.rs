@@ -156,7 +156,8 @@ fn obs_work(g: &Game, v: PlayerId, units: u64) -> String {
         panic!("susp")
     };
     let raw = g.save_work(&work).unwrap();
-    g.restore_work(&raw).unwrap();
+    let restored = g.restore_work(&raw).unwrap();
+    assert_eq!(g.save_work(&restored).unwrap(), raw);
     raw
 }
 fn check(pin: (u32, &str), ver: u32, actual: &str) {
@@ -1204,6 +1205,7 @@ fn spell_and_combat_games() -> (Vec<Game>, Game) {
     while g.pending_damage().is_err() {
         assert_eq!(g.advance(Budget::new(1)), susp);
     }
+    assert!(g.snapshot().unwrap().contains(r#""members":[0,1,2,3]"#));
     out.push(g);
 
     let sg_t = r#"{"condition":{"event":{"pattern":{"by":"source","event":"grouped","pattern":{"combat":false,"event":"deals_damage","source":[{"atom":"is","object":{"ref":"source"}}]}}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"var","of":{"ref":"event_amount"}},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"gain_life"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#;
@@ -1327,6 +1329,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         .as_object_mut()
         .unwrap();
     assert_eq!(facts["loyalty_counters"], "3");
+    assert!(!facts.contains_key("loyalty_used_turn"));
     let extra_f = json!({"loyalty_used_turn": 1, "attached_to": w, "attachment_timestamp": 1, "phased_out": PhaseReturn::Indirect { attached_to: w }, "adventure_player": 0, "hideaway": {"card": w, "source": w, "source_block": 0, "source_handles": ["v0-o1", "v1-o1", "v2-o1", "v3-o1"], "lookers": [true, false, false, false]}});
     facts.extend(extra_f.as_object().unwrap().clone());
     out.push(jstr(&ls));
@@ -1691,14 +1694,21 @@ fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
     assert!(raw.contains(r#""atom":"counters""#));
     samples.push(raw);
 
-    let offers = [
-        chosen_counter_removal_offer(),
-        chosen_mana_counter_removal_offer(),
-        saga_chapter(),
-    ];
-    for g in offers {
+    for (g, expected) in [
+        (
+            chosen_counter_removal_offer(),
+            r#""reason":"counter_removal_cost""#,
+        ),
+        (
+            chosen_mana_counter_removal_offer(),
+            r#""reason":"counter_removal_cost""#,
+        ),
+        (saga_chapter(), r#""counter":"lore""#),
+    ] {
         let u = g.observation_work_units(PlayerId(0)).unwrap() - 1;
-        samples.push(obs_work(&g, PlayerId(0), u));
+        let raw = obs_work(&g, PlayerId(0), u);
+        assert!(raw.contains(expected));
+        samples.push(raw);
     }
     for raw in &samples {
         assert_eq!(j::<Value>(raw)["work_version"], WORK_VERSION);
