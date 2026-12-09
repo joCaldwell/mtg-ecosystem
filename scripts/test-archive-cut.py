@@ -19,7 +19,7 @@ class ArchiveCut(unittest.TestCase):
     def test_build_runs_printed_producer_tests_before_the_writer(self):
         with TemporaryDirectory() as tmp:
             out = Path(tmp) / 'output'
-            args = argparse.Namespace(name='r7-test', out=out)
+            args = argparse.Namespace(name='r7-test', out=out, oracle=None, paper_evidence=None)
             commit = '1' * 40
             test_args = ['sh', 'scripts/engine-env.sh', 'node', '--test',
                          'packages/oracle-parser/test/printed-capture.test.ts']
@@ -39,7 +39,7 @@ class ArchiveCut(unittest.TestCase):
                 self.assertEqual(cut.build(args)['producer_revision'], commit)
                 self.assertEqual([call.args[0] for call in run.call_args_list], [
                     test_args,
-                    ['sh', 'scripts/engine-env.sh', 'node', 'scripts/archive-parser.ts',
+                    ['sh', 'scripts/engine-env.sh', 'node', '--max-old-space-size=8192', 'scripts/archive-parser.ts',
                      '--output', str(out / 'oracle-ast-r7-test.jsonl')],
                 ])
 
@@ -87,6 +87,13 @@ class ArchiveCut(unittest.TestCase):
                                'manifestSha256': baseline['headerSha256']}}
         entry = {**ENTRY, 'manifest_file': 'm.json', 'parser_revision': '4' * 40, 'parser_source_sha256': '5' * 64,
                  'r6': {'canonical_records_sha256': '6' * 64, 'file_bytes': 9}}
+        pins = {'o.json': cut.inputs.Pin('1' * 64, 1, None), 'p.json': cut.inputs.Pin('2' * 64, 2, None)}
+        with patch.object(cut.inputs, 'locked_inputs', return_value={'o.json': pins['o.json']}):
+            with self.assertRaisesRegex(ValueError, 'not a locked input'):
+                cut.compile_inputs(entry, header, 'oracle-ast-new.jsonl')
+        locked = patch.object(cut.inputs, 'locked_inputs', return_value=pins)
+        locked.start()
+        self.addCleanup(locked.stop)
         manifest = cut.compile_inputs(entry, header, 'oracle-ast-new.jsonl')
         self.assertEqual(manifest['archive'], {'file': 'oracle-ast-new.jsonl', 'schemaVersion': 5, 'bytes': 9,
                                                'sha256': ENTRY['file_sha256'], 'headerSha256': ENTRY['manifest_sha256']})

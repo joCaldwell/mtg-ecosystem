@@ -5,7 +5,10 @@ import styles from './CommandStatus.module.css';
  * `table` says only what the table's own controls do not: a refused or
  * uncertain choice, or storage that blocks sending, in a few words. */
 export function commandMessage(command: CommandSnapshot, connected: boolean, table = false): string | null {
-  const message = table ? tableLine(command) : commandLine(command);
+  // On the table a dropped connection has its own note; the brief re-verify
+  // after each move must not leave an empty box behind.
+  if (table) return tableLine(command);
+  const message = commandLine(command);
   if (message) return message;
   return !connected && command.commandId ? '' : null;
 }
