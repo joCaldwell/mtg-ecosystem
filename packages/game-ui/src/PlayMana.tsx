@@ -57,11 +57,10 @@ export function PlayManaPoolView({ pool, label, onAdjust, className }: {
   const all = slots(pool);
   const held = all.filter((slot) => !amountIsZero(slot.total));
   return <div className={[styles.pool, className].filter(Boolean).join(' ')} role="group" aria-label={label} data-play-pool="">
-    <div className={styles.head}>
-      <span className={styles.caption} aria-hidden="true">Mana</span>
-      {onAdjust && <button type="button" className={styles.empty} disabled={!held.length} title="Empty the mana pool"
-        onClick={() => onAdjust(Object.fromEntries(held.map((slot) => [slot.color, -Number(slot.total)])))}>Empty</button>}
-    </div>
+    {onAdjust && <div className={styles.head}>
+      <button type="button" className={styles.empty} disabled={!held.length} title="Empty the mana pool"
+        onClick={() => onAdjust(Object.fromEntries(held.map((slot) => [slot.color, -Number(slot.total)])))}>Empty</button>
+    </div>}
     <div className={styles.grid}>
       {all.map((slot) => {
         const state = { 'data-zero': amountIsZero(slot.total) || undefined, 'data-restricted': slot.restricted.length > 0 || undefined };

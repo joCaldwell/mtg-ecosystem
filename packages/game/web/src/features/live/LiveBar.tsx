@@ -227,7 +227,6 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
       { kind: 'action', id: 'all', label: 'All stops…', detail: preset, onSelect: () => setEditing(true) },
     ]} />
     <TableMenu label="Settings" {...settings.menu} variant="settings" items={[
-      { kind: 'heading', id: 'table', label: 'Table' },
       ...(onEffectMarksChange ? [{ kind: 'switch', id: 'marks', label: 'Effect marks on cards and life', checked: effectMarks,
         onToggle: () => onEffectMarksChange(!effectMarks) } as const] : []),
       ...(onRowsChange ? [{ kind: 'radio', id: 'rows', label: 'Rows', value: String(rows),
@@ -242,7 +241,6 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
       ...(onMoveSoundChange ? [{ kind: 'switch', id: 'sound', label: "Sound when it's your move", checked: !!moveSound,
         onToggle: () => onMoveSoundChange(!moveSound) } as const] : []),
       { kind: 'separator', id: 'rule' },
-      { kind: 'heading', id: 'stops', label: 'Stops' },
       { kind: 'action', id: 'edit', label: 'Edit all stops…', detail: preset, onSelect: () => setEditing(true) },
       ...(onKeys ? [{ kind: 'separator', id: 'keys-rule' } as const, { kind: 'action', id: 'keys', label: 'Keyboard shortcuts', keys: ['?'], onSelect: onKeys } as const] : []),
     ]} />
