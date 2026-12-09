@@ -301,9 +301,7 @@ fn enqueue_trigger(
         // resolution row: its "when that mana is spent" rider is the one
         // delayed trigger carried as a printed ability (CR 106.6a). The
         // player who controlled the mana ability controls it (CR 603.7e).
-        EffectiveTriggerAbility::Intrinsic { .. }
-        | EffectiveTriggerAbility::Granted { .. }
-        | EffectiveTriggerAbility::Effect { .. } => {
+        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
             !matches!(occurrence, TriggerOccurrenceId::ManaSpent(_))
         }
         // A game rule's trigger has no source object.
@@ -334,10 +332,8 @@ fn enqueue_trigger(
         .transpose()?
         .unwrap_or_default();
     let grantor = match (ability.granted(), grantor) {
-        (Some(ability_layers::GrantKey::Effect { effect, .. }), _) => {
-            Some(Box::new(actions::GrantorFacts::Effect {
-                handles: txn.capture_effect_handles(effect)?,
-            }))
+        (Some(grant @ ability_layers::GrantKey::Effect { .. }), _) => {
+            Some(Box::new(ability_layers::capture_grant(txn, grant)?))
         }
         (_, Some(facts)) => Some(Box::new(actions::GrantorFacts::Object {
             handles: txn.capture_trigger_source_handles(facts.object)?,
@@ -595,8 +591,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     .ok_or("stack ID resource limit")?;
                 let targeted = match trigger.ability {
                     EffectiveTriggerAbility::Intrinsic { .. }
-                    | EffectiveTriggerAbility::Granted { .. }
-                    | EffectiveTriggerAbility::Effect { .. } => {
+                    | EffectiveTriggerAbility::Granted { .. } => {
                         let ability = txn.effective_trigger(trigger.source_key, trigger.ability)?;
                         !ability.program.targets.is_empty() || ability.modal.is_some()
                     }
@@ -616,8 +611,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                         txn.resolution_trigger_transforms(creator)?
                     }
                     EffectiveTriggerAbility::Intrinsic { .. }
-                    | EffectiveTriggerAbility::Granted { .. }
-                    | EffectiveTriggerAbility::Effect { .. } => {
+                    | EffectiveTriggerAbility::Granted { .. } => {
                         txn.current(trigger.source_id()?).map_or_else(
                             |_| trigger.source_facts.as_ref().map_or(0, |f| f.transforms),
                             |o| o.transforms,

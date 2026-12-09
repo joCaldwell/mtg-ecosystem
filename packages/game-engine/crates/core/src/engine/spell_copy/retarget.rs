@@ -584,8 +584,7 @@ fn receipt_program<'a>(
                 && matches!(
                     ability.kind,
                     StackKind::Triggered {
-                        ability: EffectiveTriggerAbility::Effect { .. }
-                            | EffectiveTriggerAbility::Followup { .. },
+                        ability: EffectiveTriggerAbility::Followup { .. },
                         ..
                     }
                 ) =>
