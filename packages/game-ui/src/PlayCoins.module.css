@@ -50,13 +50,13 @@
 .result[data-single] .details { justify-content: inherit; }
 .labels .details { margin-block-start: .35rem; }
 .tag {
-  color: var(--game-bad, #f27d78);
+  color: var(--game-bad, #f87171);
   border: 1px solid color-mix(in srgb, currentColor 36%, transparent);
   background: color-mix(in srgb, currentColor 10%, transparent);
   border-radius: 999px;
   padding: .1em .5em;
 }
-.tag[data-won="true"] { color: var(--game-good, #57c785); }
+.tag[data-won="true"] { color: var(--game-good, #4ade80); }
 [data-landing] { visibility: hidden; }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -56,7 +56,7 @@ test('the opening replays from its tally: mulligans, keeps and the kept hand', (
   const panel = liveLogPanel(log, log.view!, metadata);
   assert.equal(panel.turns.length, 1);
   assert.equal(panel.turns[0]!.label, 'Opening');
-  assert.equal(panel.turns[0]!.summary, 'Kept 6, 2 mulligans');
+  assert.equal(panel.turns[0]!.summary, 'Kept 6 · 2 mulligans');
   assert.equal(panel.totals.label, 'Game');
 });
 

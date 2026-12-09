@@ -52,11 +52,11 @@ test('remote-shaped identity and candidate updates announce, discard intent and 
   // element, modeling parent-delivered immutable remote props. No game I/O.
   await page.getByRole('button', { name: 'Update candidate set' }).evaluate(element => { if (element instanceof HTMLButtonElement) element.click(); });
   await expect(second).not.toBeChecked();
-  await expect(form.getByText('Selected 0, required 2')).toBeVisible();
+  await expect(form.getByText('Selected 0 · Required 2')).toBeVisible();
   await second.check();
   await page.getByRole('button', { name: 'Replace decision identity' }).evaluate(element => { if(element instanceof HTMLButtonElement) element.click(); });
   await expect(second).not.toBeChecked();
-  await expect(form.getByText('Selected 0, required 2')).toBeVisible();
+  await expect(form.getByText('Selected 0 · Required 2')).toBeVisible();
 });
 test('fixture route refresh makes no API request and stores no secrets or intent', async ({ page }) => {
   const requests: Request[] = [];

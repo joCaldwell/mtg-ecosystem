@@ -105,7 +105,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land'
   });
   await page.goto('/join');
   await page.getByLabel('Single-seat bootstrap file').setInputFiles({ name: 'synthetic-seat.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...identity, bootstrap_version: 1, server_origin: 'http://127.0.0.1:18741', viewer: 0, capability: 'a'.repeat(64) })) });
-  await expect(page.getByRole('heading', { name: 'Connected, Seat 1', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connected · Seat 1', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Open live table' }).click();
   await expect(page.getByRole('region', { name: 'Live table', exact: true })).toBeVisible();
   return { commands, advised, handle: hand[0]!.handle, names: hand.slice(0, 3).map(object => object.handle) };
@@ -136,7 +136,7 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   // The advice read is bound to this decision's token and revision.
   await expect.poll(() => proof.advised.length).toBe(1);
   expect(proof.advised[0]).toMatchObject({ protocol_version: 2, token: 'synthetic-current-decision' });
-  await expect(page.getByRole('button', { name: 'Auto-pay', exact: true })).toHaveAttribute('title', /^Auto-pay: .+ pool before spending 1 G, 1 C$/);
+  await expect(page.getByRole('button', { name: 'Auto-pay', exact: true })).toHaveAttribute('title', /^Auto-pay: .+ pool before spending 1 G · 1 C$/);
   // Planned sources light in plan order.
   const lit = page.getByRole('button', { name: /^\w+: Auto-pay \d/ });
   await expect(lit).toHaveCount(2);
@@ -232,7 +232,7 @@ test('another seat\'s trigger stops; Always pass from its menu passes it now and
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
   await page.getByRole('button', { name: /^Passed for you/ }).click();
-  await expect(page.getByText(/^Always pass, anyone's$/)).toBeVisible();
+  await expect(page.getByText(/^Always pass · anyone's$/)).toBeVisible();
 });
 test('attackers pair by clicking a creature, then the player it attacks', async ({ page }) => {
   const proof = await host(page, 'attack');

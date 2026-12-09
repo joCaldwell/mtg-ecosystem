@@ -95,7 +95,7 @@
 .cell[data-selected] .card { box-shadow: 0 0 0 2px var(--sel); }
 /* The selected card's tools can be wider than a narrow card: keep them above its neighbours. */
 .cell[data-selected] { z-index: 1; }
-/* Its place in the pile, above the card: "1" then "Next draw". */
+/* Its place in the pile, above the card: "1 · Next draw". */
 .position {
   overflow: hidden;
   color: var(--text-soft);
@@ -104,7 +104,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mark { margin-inline-start: .35em; color: var(--muted); font-family: var(--font-sans); font-weight: 500; }
+.mark { color: var(--muted); font-family: var(--font-sans); font-weight: 500; }
 .cell[data-selected] .position { color: var(--text); }
 .tools {
   position: relative;

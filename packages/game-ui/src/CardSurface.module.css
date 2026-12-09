@@ -3,7 +3,7 @@
   min-inline-size: 0;
   border: 1px solid var(--game-card-edge);
   border-radius: var(--game-radius);
-  background: var(--game-card);
+  background: linear-gradient(150deg, var(--game-raised), transparent 75%), var(--game-card);
   color: var(--game-text);
   transition: border-color var(--game-fast), box-shadow var(--game-fast);
 }

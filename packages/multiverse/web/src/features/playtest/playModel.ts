@@ -390,7 +390,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       attackers: attackersOn(seat),
       incoming: incomingOn(seat),
       out: p.defeated_turn === null ? null
-        : { label: `${p.name}, out on turn ${p.defeated_turn}`, short: `${pillName(p.name)}, out T${p.defeated_turn}` },
+        : { label: `${p.name}, out on turn ${p.defeated_turn}`, short: `${pillName(p.name)} · Out T${p.defeated_turn}` },
       ...(f.active === seat ? { active: true } : {}),
     };
   });

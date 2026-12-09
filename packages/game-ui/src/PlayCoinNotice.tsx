@@ -34,7 +34,7 @@ export function PlayCoinNotice({ frame, outcome, anchor, dockSeat, early, announ
   const held = pointer || focused;
   const fading = landed && !held && expired;
   const { id, coins, source, player } = outcome;
-  const message = [source.name, player, coinSummary(coins).text].filter(Boolean).join(', ');
+  const message = [source.name, player, coinSummary(coins).text].filter(Boolean).join(' · ');
 
   useLayoutEffect(() => {
     const parent = frame.current, node = panel.current;
@@ -104,7 +104,7 @@ export function PlayCoinNotice({ frame, outcome, anchor, dockSeat, early, announ
     onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}>
     <div className={styles.source}>
       {source.image && <img src={source.image} alt="" />}
-      <span>{source.name && <><b>{source.name}</b>, </>}{player}</span>
+      <span>{source.name && <><b>{source.name}</b> · </>}{player}</span>
     </div>
     <PlayCoins coins={coins} animate={!(expired && landed)} landed={landed} compact />
   </section>;

@@ -240,8 +240,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         small mark in the top-left corner's notch. */}
     {attacks && attacks.length > 1
       ? <span className={styles.attack} data-split="" title={attacks.map(({ attack: a, count }) => `${count} ${a.label.toLowerCase()}`).join(', ')}>
-        {attacks.map(({ attack: a, count }) => <span key={a.seat} data-tone={a.tone} aria-hidden="true">
-          {a.short.replace(/\s+/g, '')} ×{count}
+        {attacks.map(({ attack: a, count }, i) => <span key={a.seat} data-tone={a.tone} aria-hidden="true">
+          {i > 0 && <span className={styles.split}>·</span>}{a.short.replace(/\s+/g, '')} ×{count}
         </span>)}
       </span>
       : attack && <span className={styles.attack} title={attack.label}><span aria-hidden="true">{attack.short}</span></span>}

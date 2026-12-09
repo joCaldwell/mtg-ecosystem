@@ -85,7 +85,7 @@ test('a published lost call queues beside its source or under the seat strip', a
       ...identity, bootstrap_version: 1, server_origin: 'http://127.0.0.1:18741', viewer: 0, capability: 'a'.repeat(64),
     })),
   });
-  await expect(page.getByRole('heading', { name: 'Connected, Seat 1', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connected · Seat 1', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Open live table' }).click();
 
   const panel = page.getByRole('region', { name: 'Coin flip' });
@@ -98,7 +98,7 @@ test('a published lost call queues beside its source or under the seat strip', a
   await expect(panel.getByText('called heads', { exact: true })).toBeVisible();
   await expect(panel.getByText('Lost', { exact: true })).toBeVisible();
   await expect(panel.locator('img')).toHaveAttribute('src', card.image_uris.normal);
-  await expect(page.getByRole('status').filter({ hasText: 'Mana Crypt, Seat 2, Tails, called heads, Lost' })).toHaveCount(1);
+  await expect(page.getByRole('status').filter({ hasText: 'Mana Crypt · Seat 2 · Tails · called heads · Lost' })).toHaveCount(1);
   const source = page.locator(`[data-play-field] [data-play-id="${handle}"]`);
   const sourceBox = await source.boundingBox(), panelBox = await panel.boundingBox();
   expect(panelBox!.x).toBeGreaterThanOrEqual(sourceBox!.x + sourceBox!.width);
@@ -151,6 +151,6 @@ test('a published lost call queues beside its source or under the seat strip', a
   });
   await expect(page.getByRole('button', { name: 'Pass', exact: true })).toBeVisible();
   await expect(panel.locator('[data-toss]')).toHaveCount(1);
-  await expect(page.getByRole('status').filter({ hasText: 'Mana Crypt, Seat 2, Tails, called heads, Lost' })).toHaveCount(1);
+  await expect(page.getByRole('status').filter({ hasText: 'Mana Crypt · Seat 2 · Tails · called heads · Lost' })).toHaveCount(1);
   await expect(panel).toHaveCount(0, { timeout: 2000 });
 });
