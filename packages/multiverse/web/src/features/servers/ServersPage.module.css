@@ -1,16 +1,13 @@
-/* Servers (mockup screen 3): one card per server, its games beneath. */
-.list { display: grid; gap: var(--s-4); padding-block: var(--s-3) var(--s-7); }
+/* Servers: one row per server between rules, its games beneath. */
+.list { display: grid; padding-block: var(--s-3) var(--s-7); }
 .server {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   column-gap: var(--s-5);
-  padding: var(--s-5) var(--s-6);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  background: var(--surface);
+  padding-block: var(--s-6);
+  border-block-end: 1px solid var(--line);
 }
-.update { border-color: var(--warn-line); background: linear-gradient(var(--warn-bg), var(--warn-bg)), var(--surface); }
 .dot { width: 8px; height: 8px; }
 .who { display: grid; gap: var(--s-2); min-inline-size: 0; }
 .name { margin: 0; font-size: var(--text-lg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -45,7 +42,7 @@
 .state { color: var(--muted); font-size: var(--text-sm); }
 
 @media (max-width: 719px) {
-  .server { padding: var(--s-5); column-gap: var(--s-4); }
+  .server { padding-block: var(--s-5); column-gap: var(--s-4); }
   .games { padding-inline-start: 0; }
   .actions :is(button, a), .game :is(button, a) { min-block-size: var(--tap); }
 }

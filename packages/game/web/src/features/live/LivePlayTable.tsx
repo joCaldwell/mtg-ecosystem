@@ -35,7 +35,7 @@ const NONE: ReadonlySet<string> = new Set();
 const NO_PRINTED: ReadonlyMap<string, PrintedSource> = new Map();
 
 export function LivePlayTable({ model, view, draft, request, enabled, onIntent, status, command, stops, onStopsChange, rules = NO_RULES, onRulesChange,
-  moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, log, printed = NO_PRINTED, coin, coinSources, onCoinDone, advise, pilot, back, menu = [], menuNote }: {
+  moveSound = false, onMoveSoundChange, effectsAuto = true, onEffectsAutoChange, effectMarks = false, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, log, printed = NO_PRINTED, coin, coinSources, onCoinDone, advise, pilot, back, menu = [], menuNote, over = null }: {
   readonly model: LiveTableModel;
   readonly view: View;
   /** The decision captured with its command context; see LiveDecisionDraft. */
@@ -91,6 +91,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   /** The host's session commands in ⋯, such as Release seat, and a line above them. */
   readonly menu?: readonly TableMenuItem[];
   readonly menuNote?: ReactNode;
+  /** The game is over or stopped: the bar says so ("Seat 4 wins") in place of who acts. */
+  readonly over?: string | null;
 }) {
   const own = seatHandle(view.viewer);
   // The hand's order is the player's own: a drag reorders it here, as in
@@ -640,7 +642,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const choosing = setup.players.filter((p) => p.player !== view.viewer && !p.kept).map((p) => seatName(p.player));
     const kept = mine?.kept ? `You kept ${ordered.hand.cards.length}` : null;
     const wait = choosing.length ? `Waiting for ${listNames(choosing)}` : 'Starting the game';
-    return { title: 'Opening hands', note: [kept, wait].filter(Boolean).join(' · '), aside: mine && !mine.kept ? mine.mulligans_taken : 0, actions: [], busy: false };
+    return { title: 'Opening hands', note: [kept, wait].filter(Boolean).join(', '), aside: mine && !mine.kept ? mine.mulligans_taken : 0, actions: [], busy: false };
   }
 
   /** Declaring attackers or blockers: click a creature, then what it attacks
@@ -684,7 +686,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const auto: RowAction[] = pilot && offeredAdvice && offeredAdvice.kind !== 'none' ? [{ id: 'auto', label: 'Auto-pay', disabled: !current,
       ...(preview ? { title: `Auto-pay: ${preview}` } : {}), onSelect: autoPay }] : [];
     const stopped = note && note.stack === payStack ? note.text : null;
-    const line = `${costText(shape.cost)} · pool ${poolText(shape.pool)}`;
+    const line = `${costText(shape.cost)}; pool ${poolText(shape.pool)}`;
     if (!sources) return { title, note: line, about: instruction, alert: stopped, actions: auto,
       primary: auto.length ? 'auto' : null, busy: false,
       form: <LiveDecision draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} /> };
@@ -726,9 +728,10 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // its pass in flight included.
   const priorityAsked = !!asked && offeredPass(asked) !== null;
   const holding = !!yieldPrimary && (waiting || !draft || !binding || (priorityAsked && (passing || !current)));
-  const primary: LivePrimary = holding ? yieldPrimary! : waiting ? (actingSeat
+  const primary: LivePrimary = over !== null ? { kind: 'status', text: <b>{over}</b> }
+    : holding ? yieldPrimary! : waiting ? (actingSeat
       ? { kind: 'status', busy: true, seat: actingSeat.tone ?? 1, title: declaring ? undefined : `${actingSeat.name} has priority`,
-        text: <><b>{actingSeat.name}</b>{actingSeat.commander && ` · ${actingSeat.commander}`} is {declaring ? 'declaring attackers' : 'deciding'}</> }
+        text: <><b>{actingSeat.name}</b>{actingSeat.commander && ` (${actingSeat.commander})`} is {declaring ? 'declaring attackers' : 'deciding'}</> }
       : { kind: 'status', busy: true, text: waitingTitle(view) })
     : !draft || !binding ? { kind: 'status', busy: true, text: 'Checking your choice', title: 'Checking the saved choice and table identity before showing controls.' }
     : running ? { kind: 'status', busy: true, text: 'Auto-paying' }
@@ -833,7 +836,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onSubmit={(n) => { setPairs(dropPairs(splitting.ids.slice(-n), splitting.seat)); setSplitting(null); }} onClose={() => setSplitting(null)} />,
     overlayAnchor: splitting.seat, overlayPlacement: 'popover' as const, onOverlayDismiss: () => setSplitting(null),
   } : viewed ? {
-    overlay: <LivePileView label={viewed.seat ? `${chipNames.get(viewed.seat) ?? 'Seat'} · ${viewed.label}` : viewed.label}
+    overlay: <LivePileView label={viewed.seat ? `${chipNames.get(viewed.seat) ?? 'Seat'}, ${viewed.label}` : viewed.label}
       cards={pileCards.get(viewed.id) ?? NO_CARDS} onClose={() => setViewing(null)} />,
     overlayAnchor: viewed.id, overlayPlacement: 'pile' as const, onOverlayDismiss: () => setViewing(null),
   } : {};
@@ -1125,10 +1128,10 @@ interface PassEntry {
 }
 function passEntry(why: PassWhy, moment: ReturnType<typeof priorityMoment>, card: PlayCard | undefined, image: string | null | undefined, owner: string): PassEntry {
   const top = moment.top;
-  const named = top ? sourceName(card?.face.name) ?? 'Stack object' : `${owner} · ${stepName(moment.step)}`;
+  const named = top ? sourceName(card?.face.name) ?? 'Stack object' : `${owner}, ${stepName(moment.step)}`;
   const base = { turn: moment.turn, image: top ? image ?? null : null, times: 0 };
   if (why.kind === 'rule') return { ...base, id: `rule:${JSON.stringify(why.rule.key)}`, name: why.rule.name,
-    sub: `Always pass · ${WHOSE_WORDS[why.rule.whose]}`, rule: why.rule.key };
+    sub: `Always pass, ${WHOSE_WORDS[why.rule.whose]}`, rule: why.rule.key };
   const id = top ? `object:${top.id}` : `step:${moment.turn}:${moment.step}`;
   if (why.kind === 'yield') return { ...base, id, name: named, sub: yieldLabel(why.yield).replace(/^Passing until/, 'Until') };
   if (why.kind === 'own') return { ...base, id, name: named, sub: 'Yours' };

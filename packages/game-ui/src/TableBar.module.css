@@ -10,8 +10,8 @@
   --game-step-height: 30px;
   --game-step-tile: rgb(255 255 255 / .12);
   --game-bar-press: rgb(255 255 255 / .08);
-  --game-bar-go: #ececec;
-  --game-bar-go-ink: #0b0b0b;
+  --game-bar-go: var(--game-accent);
+  --game-bar-go-ink: var(--game-ink);
   --game-bar-go-key: #333;
   --game-bar-seat-ink: #1a1205;
   --game-bar-seat-key: #3d2a05;
@@ -92,7 +92,7 @@
 .title {
   min-width: 0;
   overflow: hidden;
-  font: 650 17px/1.2 var(--game-sans); font-variant-numeric: tabular-nums;
+  font: 600 var(--game-text-title)/1.2 var(--game-sans); font-variant-numeric: tabular-nums;
   letter-spacing: -.01em;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -133,7 +133,7 @@
   border-radius: 7px;
   background: transparent;
   color: var(--game-disabled);
-  font: 500 12.5px/1 var(--game-sans); font-variant-numeric: tabular-nums;
+  font: 500 var(--game-text-body)/1 var(--game-sans); font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
   transition: background var(--game-fast), color var(--game-fast);
@@ -197,14 +197,14 @@
   border-radius: 7px;
   background: transparent;
   color: var(--game-soft);
-  font: 500 12.5px/1 var(--game-sans); font-variant-numeric: tabular-nums;
+  font: 500 var(--game-text-body)/1 var(--game-sans); font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 button.chip { cursor: pointer; }
 button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 255 / .07); color: var(--game-text); }
-.chip[data-tone="warn"] { height: var(--game-step-height); background: rgb(242 176 74 / .12); box-shadow: inset 0 0 0 1px rgb(242 176 74 / .55); color: #f6d39c; }
+.chip[data-tone="warn"] { height: var(--game-step-height); background: color-mix(in srgb, var(--game-warn) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-warn) 55%, transparent); color: var(--game-warn); }
 .chipMedia { flex: none; display: inline-flex; width: 18px; height: 18px; overflow: hidden; border-radius: 3px; }
 .chipMedia > img { width: 100%; height: 100%; object-fit: cover; }
 .chipMedia > svg { width: 13px; height: 13px; margin: auto; }
@@ -323,10 +323,10 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   padding: 5px;
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid rgb(255 255 255 / .12);
+  border: 1px solid transparent;
   border-radius: 10px;
-  background: var(--game-surface);
-  box-shadow: 0 16px 40px rgb(0 0 0 / .65);
+  background: var(--game-dialog);
+  box-shadow: var(--game-edge), 0 16px 40px rgb(0 0 0 / .65);
   color: var(--game-text);
   /* Key glyphs such as ⇧ come from fallback fonts and need synthetic bold. */
   font-synthesis: initial;
@@ -344,7 +344,7 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
 }
 /* A two-choice menu needs no room for a label beside its choices. */
 .menuPanel[data-narrow] { min-width: 10rem; }
-.menuNote { max-width: 20rem; margin: 0; padding: 6px 8px 8px; color: var(--game-muted); font-size: 12.5px; line-height: 1.45; overflow-wrap: normal; }
+.menuNote { max-width: 20rem; margin: 0; padding: 6px 8px 8px; color: var(--game-muted); font-size: var(--game-text-body); line-height: 1.45; overflow-wrap: normal; }
 .menu, .menuGroup { display: grid; }
 .menuRule { height: 1px; margin: 4px 6px; border: 0; background: var(--game-line); }
 .menuItem {
@@ -373,7 +373,7 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
 .detail[data-tone="link"] { color: var(--game-accent); }
 .menuItem[data-tall] { height: auto; min-height: 30px; padding-block: 5px; }
 .lines { display: grid; gap: 2px; min-width: 0; }
-.sub { color: var(--game-muted); font-size: 11.5px; }
+.sub { color: var(--game-muted); font-size: var(--game-text-small); }
 /* A small square image before a row's label, such as a trigger's source. */
 .media { flex: none; display: inline-flex; width: 20px; height: 20px; margin-inline-end: 10px; overflow: hidden; border-radius: 3px; }
 .media > img { width: 100%; height: 100%; object-fit: cover; }
@@ -387,7 +387,7 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   border-radius: 6px;
   background: var(--game-text);
   color: var(--game-ink);
-  font: 600 12.5px/1 var(--game-sans); font-variant-numeric: tabular-nums;
+  font: 600 var(--game-text-body)/1 var(--game-sans); font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 .menuButton:hover, .menuButton:focus-visible { background: #fff; }
@@ -454,16 +454,14 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
 [aria-checked="true"] > .switch { background: var(--game-text); }
 [aria-checked="true"] > .switch::after { left: 14px; background: var(--game-ink); }
 
-/* Settings: small-caps section headings over grouped rows, each control at
-   its row's end, and dividers between groups. Black like the other menus. */
-.menuPanel[data-variant="settings"] { min-width: 300px; padding: 6px 12px 8px; font-size: 12.5px; }
+/* Settings: grouped rows (a heading only where it says something), each control
+   at its row's end, and dividers between groups. Black like the other menus. */
+.menuPanel[data-variant="settings"] { min-width: 300px; padding: 6px 12px 8px; font-size: var(--game-text-body); }
 .heading {
   margin: 0;
   padding: 8px 0 4px;
   color: var(--game-muted);
-  font: 600 10.5px/1.2 var(--game-sans); font-variant-numeric: tabular-nums;
-  letter-spacing: .05em;
-  text-transform: uppercase;
+  font: 600 var(--game-text-body)/1.2 var(--game-sans); font-variant-numeric: tabular-nums;
 }
 /* Outside settings, a heading lines up with its rows' labels. */
 .menuPanel:not([data-variant="settings"]) .heading { padding-inline: 8px; }
@@ -474,7 +472,7 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   margin-inline: -6px;
   padding: 0 6px;
   color: var(--game-text);
-  font-size: 12.5px;
+  font-size: var(--game-text-body);
 }
 [data-variant="settings"] .menuItem .keys { padding-inline-start: 16px; }
 [data-variant="settings"] .seg { background: rgb(255 255 255 / .06); }

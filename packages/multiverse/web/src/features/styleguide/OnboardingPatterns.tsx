@@ -25,7 +25,7 @@ export function OnboardingPatterns() {
         <MultiSelect label="Example purposes" options={[{value:"one",label:"Primary support"},{value:"two",label:"Additional support"}]} value={values} onChange={async next => { await new Promise(resolve => setTimeout(resolve, 600)); setValues(next); }} />
         <MultiSelect label="Empty example" options={[]} value={[]} onChange={() => {}} />
       </Stack>
-      <h3>Archived title · plain text</h3>
+      <h3>Archived title, plain text</h3>
       <Text as="p" tone="faint">Faint text stays readable on all app surfaces. Reduced motion turns off transitions and the pulse animation.</Text>
     </Stack>
     {dialog && <Dialog title={dialog === "drawer" ? "Navigation" : "Deck details"} placement={dialog} onClose={() => setDialog(null)}>
