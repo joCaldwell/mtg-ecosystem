@@ -6,84 +6,109 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-fn entry<T>(history: &History<T>, index: usize) -> &Arc<HistoryEntry<T>> {
-    let chunk = index / CHUNK;
-    if chunk < history.chunks.len() {
-        &history.chunks[chunk][index % CHUNK]
+fn entry<T>(h: &History<T>, i: usize) -> &Arc<HistoryEntry<T>> {
+    let c = i / CHUNK;
+    if c < h.chunks.len() {
+        &h.chunks[c][i % CHUNK]
     } else {
-        &history.tail[index % CHUNK]
+        &h.tail[i % CHUNK]
     }
 }
-fn check<T>(history: &History<T>, reference: &[T])
-where
-    T: Clone + Eq + fmt::Debug + Serialize + for<'de> Deserialize<'de>,
-{
-    assert_eq!(history.len(), reference.len());
-    assert_eq!(history.is_empty(), reference.is_empty());
-    assert_eq!(history.last(), reference.last());
+fn check<T: Clone + Eq + fmt::Debug + Serialize + for<'de> Deserialize<'de>>(
+    h: &History<T>,
+    r: &[T],
+) {
     assert_eq!(
-        history.iter().collect::<Vec<_>>(),
-        reference.iter().collect::<Vec<_>>()
+        (h.len(), h.is_empty(), h.last()),
+        (r.len(), r.is_empty(), r.last())
     );
+    assert_eq!(h.iter().collect::<Vec<_>>(), r.iter().collect::<Vec<_>>());
     assert_eq!(
-        history.iter().rev().collect::<Vec<_>>(),
-        reference.iter().rev().collect::<Vec<_>>()
+        h.iter().rev().collect::<Vec<_>>(),
+        r.iter().rev().collect::<Vec<_>>()
     );
-    assert_eq!(format!("{history:?}"), format!("{reference:?}"));
+    assert_eq!(format!("{h:?}"), format!("{r:?}"));
     assert_eq!(
-        serde_json::to_string(history).unwrap(),
-        serde_json::to_string(reference).unwrap()
+        serde_json::to_string(h).unwrap(),
+        serde_json::to_string(r).unwrap()
     );
-    assert_eq!(canonical(history).unwrap(), canonical(&reference).unwrap());
-    assert_eq!(digest(history).unwrap(), digest(&reference).unwrap());
-    let restored: History<T> = serde_json::from_str(&canonical(&reference).unwrap()).unwrap();
-    assert_eq!(&restored, history);
-    if let Some(first) = reference.first() {
-        assert!(history.contains(first));
-    }
+    let wire = canonical(&r).unwrap();
+    assert_eq!(
+        (canonical(h).unwrap(), digest(h).unwrap()),
+        (wire.clone(), digest(&r).unwrap())
+    );
+    assert_eq!(&serde_json::from_str::<History<T>>(&wire).unwrap(), h);
+    assert!(r.first().is_none_or(|f| h.contains(f)));
 }
-fn value(n: usize) -> Value {
-    json!({
-        "z": [format!("view{n}: 雪\n\u{0}\"\\"), -((n as i64) + 1)],
-        "a": {"objects": [{"handle": format!("v0-o{n}"), "oracle": "private memory"}],
-              "knowledge": ["bottom first", "bottom last"]},
-        "numericKeys": {"2": n, "100": n, "11": n}
-    })
+fn val(n: usize) -> Value {
+    json!({"z": [format!("view{n}: 雪\n\u{0}\"\\"), -((n as i64) + 1)], "a": {"objects": [{"handle": format!("v0-o{n}"), "oracle": "private memory"}], "knowledge": ["bottom first", "bottom last"]}, "numericKeys": {"2": n, "100": n, "11": n}})
 }
+
 #[test]
-fn complete_arrays_match_vec_oracle_across_every_chunk_edge_and_branch() {
-    let mut original = History::default();
-    let mut reference = vec![];
+fn complete_arrays_match_vec_oracle_and_canonical_memos_invalidate() {
+    let (mut orig, mut r) = (History::default(), vec![]);
     for len in 0..=132 {
-        check(&original, &reference);
-        let mut branch = original.clone();
-        let mut branch_reference = reference.clone();
-        assert_eq!(branch, original);
-        for i in 0..len {
-            assert!(Arc::ptr_eq(entry(&branch, i), entry(&original, i)));
-        }
-        branch.push(value(len + 1000));
-        branch_reference.push(value(len + 1000));
-        check(&branch, &branch_reference);
+        check(&orig, &r);
+        let (mut br, mut bref) = (orig.clone(), r.clone());
+        assert!(br == orig && (0..len).all(|i| Arc::ptr_eq(entry(&br, i), entry(&orig, i))));
+        br.push(val(len + 1000));
+        bref.push(val(len + 1000));
+        check(&br, &bref);
         if len > 0 {
-            let index = len / 2;
-            branch[index] = value(len + 2000);
-            branch_reference[index] = value(len + 2000);
-            for i in 0..len {
-                assert_eq!(
-                    Arc::ptr_eq(entry(&branch, i), entry(&original, i)),
-                    i != index
-                );
-            }
-            check(&branch, &branch_reference);
+            let idx = len / 2;
+            (br[idx], bref[idx]) = (val(len + 2000), val(len + 2000));
+            assert!((0..len).all(|i| Arc::ptr_eq(entry(&br, i), entry(&orig, i)) == (i != idx)));
+            check(&br, &bref);
         }
-        check(&original, &reference);
-        branch.clear();
-        check(&branch, &[]);
-        check(&original, &reference);
-        original.push(value(len));
-        reference.push(value(len));
+        check(&orig, &r);
+        br.clear();
+        check(&br, &[]);
+        check(&orig, &r);
+        orig.push(val(len));
+        r.push(val(len));
     }
+
+    let mut memo = History::default();
+    for i in 0..97 {
+        memo.push(val(i));
+        memo.canonical_entry_bytes(i).unwrap();
+    }
+    let owire = canonical(&memo).unwrap();
+    for idx in [0, 31, 32, 63, 64, 95, 96] {
+        let mut br = memo.clone();
+        let old = memo.canonical_entry_bytes(idx).unwrap().to_vec();
+        assert!(entry(&br, idx).canonical.get().is_some());
+        br[idx] = val(idx + 1000);
+        assert!(entry(&br, idx).canonical.get().is_none());
+        assert_ne!(br.canonical_entry_bytes(idx).unwrap(), old);
+        let m_bytes = memo.canonical_entry_bytes(idx).unwrap();
+        assert_eq!(
+            (m_bytes, Arc::strong_count(entry(&br, idx))),
+            (old.as_slice(), 1)
+        );
+        br[idx] = val(idx + 2000);
+        assert!(entry(&br, idx).canonical.get().is_none());
+        let exp2 = canonical(&val(idx + 2000)).unwrap();
+        assert_eq!(br.canonical_entry_bytes(idx).unwrap(), exp2.as_bytes());
+        let wire = canonical(&br).unwrap();
+        assert_eq!(wire, canonical(&br.iter().collect::<Vec<_>>()).unwrap());
+        let rest: History<Value> = j(&wire);
+        assert!(rest == br && entry(&rest, idx).canonical.get().is_none());
+        assert_eq!(
+            rest.canonical_entry_bytes(idx).unwrap(),
+            br.canonical_entry_bytes(idx).unwrap()
+        );
+        assert_eq!(canonical(&memo).unwrap(), owire);
+    }
+    let mut uniq = History::default();
+    uniq.push(val(0));
+    uniq.canonical_entry_bytes(0).unwrap();
+    uniq[0]["z"][0] = "unique 雪\u{0}\n".into();
+    assert!(entry(&uniq, 0).canonical.get().is_none());
+    assert_eq!(
+        uniq.canonical_entry_bytes(0).unwrap(),
+        canonical(&uniq[0]).unwrap().as_bytes()
+    );
 }
 
 struct Counted {
@@ -99,95 +124,39 @@ impl Clone for Counted {
         }
     }
 }
+
 #[test]
 fn forks_clone_no_entries_and_mutation_copies_only_the_selected_shared_entry() {
     let clones = Arc::new(AtomicUsize::new(0));
-    let mut original: History<Counted> = History::default();
+    let mut orig: History<Counted> = History::default();
     for len in 0..=132 {
         clones.store(0, Ordering::Relaxed);
-        let fork = original.clone();
-        assert_eq!(clones.load(Ordering::Relaxed), 0, "fork length {len}");
-        assert_eq!(fork.len(), len);
-        // Explicitly contrast the former deep-cloned tail representation.
-        let former_tail: Vec<_> = original.iter().skip(len / CHUNK * CHUNK).cloned().collect();
+        let fork = orig.clone();
+        assert_eq!((clones.load(Ordering::Relaxed), fork.len()), (0, len));
+        let tail: Vec<_> = orig.iter().skip(len / CHUNK * CHUNK).cloned().collect();
         assert_eq!(clones.load(Ordering::Relaxed), len % CHUNK);
-        drop(former_tail);
+        drop(tail);
         if len > 0 {
-            for index in [0, len / 2, len - 1] {
+            for idx in [0, len / 2, len - 1] {
                 clones.store(0, Ordering::Relaxed);
-                let mut branch = original.clone();
-                branch[index].value = usize::MAX;
-                assert_eq!(
+                let mut br = orig.clone();
+                br[idx].value = usize::MAX;
+                let got = (
                     clones.load(Ordering::Relaxed),
-                    1,
-                    "mutating {index} of {len}"
+                    orig[idx].value,
+                    fork[idx].value,
                 );
-                assert_eq!(original[index].value, index);
-                assert_eq!(fork[index].value, index);
-                for i in 0..len {
-                    assert_eq!(
-                        Arc::ptr_eq(entry(&branch, i), entry(&original, i)),
-                        i != index
-                    );
-                }
-                // Its entry is now unique; editing it again performs no clone.
-                branch[index].value = usize::MAX - 1;
+                assert_eq!(got, (1, idx, idx));
+                assert!(
+                    (0..len).all(|i| Arc::ptr_eq(entry(&br, i), entry(&orig, i)) == (i != idx))
+                );
+                br[idx].value = usize::MAX - 1;
                 assert_eq!(clones.load(Ordering::Relaxed), 1);
             }
         }
-        original.push(Counted {
+        orig.push(Counted {
             value: len,
             clones: clones.clone(),
         });
     }
-}
-
-#[test]
-fn canonical_memos_invalidate_on_both_shared_and_unique_mutation_without_wire_changes() {
-    let mut original = History::default();
-    for index in 0..97 {
-        original.push(value(index));
-        original.canonical_entry_bytes(index).unwrap();
-    }
-    let original_wire = canonical(&original).unwrap();
-    for index in [0, 31, 32, 63, 64, 95, 96] {
-        let mut branch = original.clone();
-        let old = original.canonical_entry_bytes(index).unwrap().to_vec();
-        assert!(entry(&branch, index).canonical.get().is_some());
-        branch[index] = value(index + 1000);
-        assert!(entry(&branch, index).canonical.get().is_none());
-        assert_ne!(branch.canonical_entry_bytes(index).unwrap(), old);
-        assert_eq!(original.canonical_entry_bytes(index).unwrap(), old);
-        // After COW this entry is unique. A second mutable borrow MUST evict
-        // the warm memo even though Arc::make_mut no longer clones anything.
-        assert_eq!(Arc::strong_count(entry(&branch, index)), 1);
-        branch[index] = value(index + 2000);
-        assert!(entry(&branch, index).canonical.get().is_none());
-        assert_eq!(
-            branch.canonical_entry_bytes(index).unwrap(),
-            canonical(&value(index + 2000)).unwrap().as_bytes()
-        );
-        let entries: Vec<_> = branch.iter().collect();
-        assert_eq!(canonical(&branch).unwrap(), canonical(&entries).unwrap());
-        let restored: History<Value> = serde_json::from_str(&canonical(&branch).unwrap()).unwrap();
-        assert_eq!(restored, branch);
-        assert!(
-            entry(&restored, index).canonical.get().is_none(),
-            "derived bytes must never enter serde"
-        );
-        assert_eq!(
-            restored.canonical_entry_bytes(index).unwrap(),
-            branch.canonical_entry_bytes(index).unwrap()
-        );
-        assert_eq!(canonical(&original).unwrap(), original_wire);
-    }
-    let mut unique = History::default();
-    unique.push(value(0));
-    unique.canonical_entry_bytes(0).unwrap();
-    unique[0]["z"][0] = "unique 雪\u{0}\n".into();
-    assert!(entry(&unique, 0).canonical.get().is_none());
-    assert_eq!(
-        unique.canonical_entry_bytes(0).unwrap(),
-        canonical(&unique[0]).unwrap().as_bytes()
-    );
 }

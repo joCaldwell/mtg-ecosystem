@@ -1,277 +1,190 @@
 use super::*;
-fn leaf(proposed: ProposedEvent) -> EventGroup {
-    EventGroup::Occurrence { proposed }
-}
-fn land() -> ObjectId {
-    ObjectId {
-        face: Default::default(),
-        card: CardId(0),
-        incarnation: 0,
-    }
-}
-fn mana(amount: i64) -> ProposedEvent {
+
+fn mana(amt: i64) -> ProposedEvent {
+    let b = ManaBucket {
+        color: Color::U,
+        amount: q(amt),
+        restriction: None,
+    };
     ProposedEvent::AddMana {
-        player: PlayerId(0),
-        source: land(),
-        buckets: vec![ManaBucket {
-            color: Color::U,
-            amount: Quantity::from(amount),
-            restriction: None,
-        }],
+        player: p(0),
+        source: oid(0, 0),
+        buckets: vec![b],
         activation: None,
     }
 }
-fn batches(game: &Game) -> Vec<&CommittedBatch> {
-    game.trace().batches().collect()
+fn ord(children: Vec<EventGroup>) -> EventGroup {
+    EventGroup::Ordered { children }
 }
+fn sim(occurrences: Vec<ProposedEvent>) -> EventGroup {
+    EventGroup::Simultaneous { occurrences }
+}
+fn batches(g: &Game) -> Vec<&CommittedBatch> {
+    g.trace().batches().collect()
+}
+
 #[test]
-fn ordered_occurrences_capture_actual_prior_changes_and_nested_lineage() {
-    let mut game = Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()));
-    let receipt = game
+fn ordered_and_simultaneous_batches_capture_prior_state_lineage_and_successors() {
+    let prep = FixtureCatalog::Base.admit(ScenarioConfig::land_return());
+    let mut g = Game::new(prep.clone());
+    let tap = ProposedEvent::Tap { object: oid(0, 0) };
+    let r = g
         .commit_batch(
             BatchCause::Fixture,
-            EventGroup::Ordered {
-                children: vec![
-                    leaf(ProposedEvent::Tap { object: land() }),
-                    EventGroup::Ordered {
-                        children: vec![leaf(mana(1))],
-                    },
-                ],
-            },
+            ord(vec![leaf(tap), ord(vec![leaf(mana(1))])]),
         )
         .unwrap();
-    assert!(!receipt.before.objects[0].tapped);
-    assert!(!receipt.occurrences[0].before.objects[0].tapped);
-    assert!(receipt.occurrences[1].before.objects[0].tapped);
-    assert_eq!(
-        receipt.occurrences[1].id,
-        OccurrenceId {
-            batch: 0,
-            path: vec![1, 0]
-        }
-    );
-    assert!(
-        matches!(receipt.result(&[1,0]),Some(EventFacts { mana: Some(ManaChange { production: Some(production), .. }), .. }) if production.buckets[0].amount==Quantity::from(1))
-    );
-    assert!(receipt.result(&[9]).is_none());
-    assert_eq!(batches(&game), vec![&receipt]);
-}
-#[test]
-fn simultaneous_independent_moves_share_pre_state_and_return_actual_successors() {
-    let mut game = Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()));
-    let bear = game.object_id(CardId(2)).unwrap();
-    let receipt = game
-        .commit_batch(
-            BatchCause::Fixture,
-            EventGroup::Ordered {
-                children: vec![EventGroup::Simultaneous {
-                    occurrences: vec![
-                        ProposedEvent::Move {
-                            object: land(),
-                            destination: Zone::Exile,
-                        },
-                        ProposedEvent::Move {
-                            object: bear,
-                            destination: Zone::Hand { owner: PlayerId(1) },
-                        },
-                    ],
-                }],
-            },
-        )
-        .unwrap();
-    assert_eq!(receipt.before.objects.len(), 2);
-    for (i, result) in receipt.occurrences.iter().enumerate() {
-        assert_eq!(result.id.path, vec![0, i as u32]);
-        assert_eq!(result.before.objects[0].zone, Zone::Battlefield);
-        let EventFacts {
-            movement: Some(movement),
-            ..
-        } = &result.actual
-        else {
-            panic!()
-        };
-        assert_eq!(movement.successor.incarnation, 1);
-        assert_eq!(
-            game.object_id(movement.successor.card),
-            Some(movement.successor)
-        );
-        assert!(game.current(movement.previous).is_err());
+    assert!(!r.before.objects[0].tapped && !r.occurrences[0].before.objects[0].tapped);
+    assert!(r.occurrences[1].before.objects[0].tapped);
+    let id = OccurrenceId {
+        batch: 0,
+        path: vec![1, 0],
+    };
+    assert_eq!(r.occurrences[1].id, id);
+    let m = r.result(&[1, 0]).unwrap().mana.as_ref().unwrap();
+    let prod = m.production.as_ref().unwrap();
+    assert!(prod.buckets[0].amount == q(1) && r.result(&[9]).is_none() && batches(&g) == vec![&r]);
+
+    let mut g = Game::new(prep);
+    let bear = g.obj(2);
+    let grp = ord(vec![sim(vec![
+        mv(oid(0, 0), Zone::Exile),
+        mv(bear, hand(1)),
+    ])]);
+    let r = g.commit_batch(BatchCause::Fixture, grp).unwrap();
+    assert_eq!(r.before.objects.len(), 2);
+    for (i, res) in r.occurrences.iter().enumerate() {
+        let m = res.actual.movement.as_ref().unwrap();
+        assert!(res.id.path == [0, i as u32] && res.before.objects[0].zone == Zone::Battlefield);
+        assert!(m.successor.incarnation == 1 && g.object_id(m.successor.card) == Some(m.successor));
+        assert!(g.current(m.previous).is_err());
     }
-    assert_eq!(game.state.rules.next_batch_id, 1);
-    assert_eq!(game.state.rules.next_event_sequence, 1);
-    assert_eq!(game.trace().records.len(), 1);
-    assert_eq!(batches(&game), vec![&receipt]);
+    let rules = &g.state.rules;
+    assert!(rules.next_batch_id == 1 && rules.next_event_sequence == 1);
+    assert!(g.trace().records.len() == 1 && batches(&g) == vec![&r]);
 }
+
 #[test]
 fn failed_children_conflicts_limits_and_overflows_roll_back_state_and_evidence() {
-    let initial = Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()));
+    let prep = FixtureCatalog::Base.admit(ScenarioConfig::land_return());
+    let init = Game::new(prep.clone());
     let mut nested = leaf(mana(1));
     for _ in 0..5 {
-        nested = EventGroup::Ordered {
-            children: vec![nested],
-        };
+        nested = ord(vec![nested]);
     }
-    for group in [
-        EventGroup::Ordered {
-            children: vec![leaf(ProposedEvent::Tap { object: land() }), leaf(mana(-1))],
-        },
-        EventGroup::Simultaneous {
-            occurrences: vec![ProposedEvent::Tap { object: land() }, mana(1)],
-        },
-        EventGroup::Simultaneous {
-            occurrences: vec![mana(1), mana(1)],
-        },
-        EventGroup::Ordered { children: vec![] },
-        EventGroup::Simultaneous {
-            occurrences: vec![],
-        },
-        EventGroup::Ordered {
-            children: (0..=capacities::EVENT_GROUP_LIMIT)
-                .map(|_| leaf(mana(1)))
-                .collect(),
-        },
+    let bad_pay = ProposedEvent::PayManaSelected {
+        player: p(0),
+        cost: mcost(-1, &[]),
+        spending: Default::default(),
+        restricted: vec![],
+    };
+    let over = vec![leaf(mana(1)); capacities::EVENT_GROUP_LIMIT + 1];
+    let tap = ProposedEvent::Tap { object: oid(0, 0) };
+    let leave = ProposedEvent::LeaveGame {
+        object: oid(0, 0),
+        departing_owner: p(0),
+    };
+    for grp in [
+        ord(vec![leaf(tap.clone()), leaf(mana(-1))]),
+        sim(vec![tap, mana(1)]),
+        sim(vec![mana(1), mana(1)]),
+        ord(vec![]),
+        sim(vec![]),
+        ord(over),
         nested,
-        leaf(ProposedEvent::Move {
-            object: ObjectId {
-                face: Default::default(),
-                card: CardId(0),
-                incarnation: 99,
-            },
-            destination: Zone::Exile,
-        }),
-        leaf(ProposedEvent::LeaveGame {
-            object: land(),
-            departing_owner: PlayerId(0),
-        }),
-        leaf(ProposedEvent::PayManaSelected {
-            player: PlayerId(0),
-            cost: ManaCost {
-                generic: Quantity::from(-1),
-                colored: vec![],
-            },
-            spending: Default::default(),
-            restricted: vec![],
-        }),
-        leaf(ProposedEvent::Move {
-            object: land(),
-            destination: Zone::Library { owner: PlayerId(1) },
-        }),
+        leaf(mv(oid(0, 99), Zone::Exile)),
+        leaf(leave),
+        leaf(bad_pay),
+        leaf(mv(oid(0, 0), lib(1))),
     ] {
-        let mut game = initial.fork();
-        let token = game.state_token.clone();
-        assert!(game.commit_batch(BatchCause::Fixture, group).is_err());
-        let mut expected = initial.state.clone();
-        expected.rules.typed_fault = game.state.rules.typed_fault.clone();
-        assert_eq!(game.state, expected);
-        assert_eq!(game.trace, initial.trace);
-        assert!(Arc::ptr_eq(&token, &game.state_token));
+        let mut g = init.fork();
+        let tok = g.state_token.clone();
+        assert!(g.commit_batch(BatchCause::Fixture, grp).is_err());
+        let mut exp = init.state.clone();
+        exp.rules.typed_fault = g.state.rules.typed_fault.clone();
+        assert!(g.state == exp && g.trace == init.trace && Arc::ptr_eq(&tok, &g.state_token));
     }
     for mode in [TraceMode::Off, TraceMode::Compact, TraceMode::Detailed] {
-        for event_counter in [false, true] {
-            let mut game = Game::with_trace(
-                FixtureCatalog::Base.admit(ScenarioConfig::land_return()),
-                mode,
-            );
-            if event_counter {
-                game.state.rules.next_event_sequence = u64::MAX;
+        for ev_cnt in [false, true] {
+            let mut g = Game::with_trace(prep.clone(), mode);
+            if ev_cnt {
+                g.state.rules.next_event_sequence = u64::MAX;
             } else {
-                game.state.rules.next_batch_id = u64::MAX;
+                g.state.rules.next_batch_id = u64::MAX;
             }
-            let state = game.state.clone();
-            let trace = game.trace.clone();
-            assert!(
-                game.commit_batch(BatchCause::Fixture, leaf(mana(1)))
-                    .is_err()
-            );
-            assert_eq!(game.state, state);
-            assert_eq!(game.trace, trace);
+            assert_commit_err(&mut g, |g| {
+                g.commit_batch(BatchCause::Fixture, leaf(mana(1)))
+            });
         }
     }
 }
-fn run(mode: TraceMode, units: u64) -> Game {
-    let expected: serde_json::Value = serde_json::from_str(include_str!(
+
+fn run_payment_inputs(mode: TraceMode, units: u64) -> Game {
+    let raw: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../../tests/fixtures/payment-inputs.json"
     ))
     .unwrap();
     let inputs: Vec<AcceptedInput> =
-        serde_json::from_value(expected["accepted_inputs"].clone()).unwrap();
-    let p = FixtureCatalog::Base.admit(ScenarioConfig::land_return());
-    let mut game = Game::with_trace(p.clone(), mode);
-    let mut index = 0;
+        serde_json::from_value(raw["accepted_inputs"].clone()).unwrap();
+    let mut g = Game::with_trace(
+        FixtureCatalog::Base.admit(ScenarioConfig::land_return()),
+        mode,
+    );
+    let mut idx = 0;
     loop {
-        match game.advance(Budget::new(units)) {
-            Advance::AwaitingDecision(_) if index == inputs.len() => break,
+        match g.advance(Budget::new(units)) {
+            Advance::AwaitingDecision(_) if idx == inputs.len() => break,
             Advance::AwaitingDecision(r) => {
-                let i = &inputs[index];
+                let i = &inputs[idx];
                 assert_eq!(r.id, i.decision_id);
-                game.respond(i.player, i.decision_id, i.answer.clone())
+                g.respond(i.player, i.decision_id, i.answer.clone())
                     .unwrap();
-                index += 1;
+                idx += 1;
             }
             Advance::Suspended { .. } => {}
-            other => panic!("unexpected scenario outcome: {other:?}"),
+            other => panic!("unexpected outcome: {other:?}"),
         }
-        let restored = Game::restore(p.clone(), &game.snapshot().unwrap()).unwrap();
-        assert_eq!(restored.state, game.state);
-        assert_eq!(restored.trace, game.trace);
-        game = restored;
+        let rest = restore(&g, &g.snapshot().unwrap()).unwrap();
+        assert!(rest.state == g.state && rest.trace == g.trace);
+        g = rest;
     }
-    game
+    g
 }
+
 #[test]
 fn every_trace_mode_and_budget_partition_preserves_semantics_queries_and_recovery() {
-    let detailed = run(TraceMode::Detailed, u64::MAX);
-    let view = detailed.observe_seat(1);
-    assert_eq!(detailed.trace().diagnostics().count(), 7);
-    assert_eq!(batches(&detailed).len(), 5);
+    let det = run_payment_inputs(TraceMode::Detailed, u64::MAX);
+    let view = det.observe_seat(1);
+    let bs = batches(&det);
+    assert!(det.trace().diagnostics().count() == 7 && bs.len() == 5);
     assert!(matches!(
-        batches(&detailed)[0].cause,
+        bs[0].cause,
         BatchCause::ManaActivation { decision_id: 0, .. }
     ));
-    assert!(matches!(
-        batches(&detailed)[0].group,
-        EventGroup::Ordered { .. }
-    ));
-    assert!(matches!(
-        batches(&detailed)[3].cause,
+    assert!(matches!(bs[0].group, EventGroup::Ordered { .. }));
+    let is_ins = matches!(
+        bs[3].cause,
         BatchCause::Instruction {
             source_block: 0,
             cursor: 0,
             ..
         }
-    ));
+    );
+    assert!(is_ins);
     for mode in [TraceMode::Off, TraceMode::Compact, TraceMode::Detailed] {
         for units in [1, 2, 3, u64::MAX] {
-            let game = run(mode, units);
-            assert_eq!(game.state, detailed.state);
-            assert_eq!(
-                game.state_digest().unwrap(),
-                detailed.state_digest().unwrap()
-            );
-            assert_eq!(game.observe_seat(1), view);
-            if mode == TraceMode::Off {
-                assert!(game.trace.verification.is_none());
-            } else {
-                assert_eq!(game.trace.verification, detailed.trace.verification);
-            }
-            if mode != TraceMode::Detailed {
-                assert!(game.trace().records.is_empty());
-            }
-            let replay = Game::replay_with_trace(
-                FixtureCatalog::Base.admit(ScenarioConfig::land_return()),
-                &game.replay_journal(),
-                mode,
-            )
-            .unwrap();
-            assert_eq!(replay.trace, game.trace);
-            assert_eq!(replay.state, game.state);
+            let g = run_payment_inputs(mode, units);
+            assert!(g.state == det.state && g.observe_seat(1) == view);
+            assert_eq!(g.state_digest().unwrap(), det.state_digest().unwrap());
+            let want_ver = (mode != TraceMode::Off)
+                .then(|| det.trace.verification.clone())
+                .flatten();
+            assert_eq!(g.trace.verification, want_ver);
+            assert!(mode == TraceMode::Detailed || g.trace().records.is_empty());
+            assert_replay_eq(&g);
         }
     }
-    let json: serde_json::Value = serde_json::from_str(&detailed.snapshot().unwrap()).unwrap();
-    assert!(json["state"].get("trace").is_none());
-    assert!(json["state"].get("events").is_none());
-    assert_eq!(
-        json["snapshot_version"],
-        mtg_core::testkit::formats::SNAPSHOT_VERSION
-    );
+    let json: serde_json::Value = serde_json::from_str(&det.snapshot().unwrap()).unwrap();
+    assert!(json["state"].get("trace").is_none() && json["state"].get("events").is_none());
+    assert_eq!(json["snapshot_version"], formats::SNAPSHOT_VERSION);
 }

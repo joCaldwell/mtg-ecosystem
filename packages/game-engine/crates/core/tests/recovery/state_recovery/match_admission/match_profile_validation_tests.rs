@@ -1,6 +1,4 @@
-//! Typed validation of every embedded match profile. Formerly ran in build.rs,
-//! which made mtg-contracts a build dependency compiled a second time. The
-//! runtime loader is the same `MatchProfile::load` these rows exercise.
+//! Typed validation of every embedded match profile and archive record legality.
 use super::*;
 use std::{fs, path::Path};
 
@@ -10,79 +8,45 @@ fn fixtures() -> &'static Path {
 
 #[test]
 fn every_profile_file_is_embedded_and_strictly_valid() {
-    let mut files = fs::read_dir(fixtures().join("profiles"))
-        .unwrap()
+    let dir = fs::read_dir(fixtures().join("profiles")).unwrap();
+    let mut names: Vec<_> = dir
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        .collect::<Vec<_>>();
-    files.sort();
-    let mut names = vec![];
-    for path in &files {
-        let raw = fs::read_to_string(path).unwrap();
-        let profile: MatchProfile = mtg_contracts::strict_read(&raw)
-            .unwrap_or_else(|e| panic!("invalid profile {}: {e}", path.display()));
-        names.push(profile.name);
-    }
+        .map(|p| {
+            strict_read::<MatchProfile>(&fs::read_to_string(&p).unwrap())
+                .unwrap()
+                .name
+        })
+        .collect();
     names.sort();
-    // Forces every embedded `MatchProfile::load` (panics on any invalid row).
-    let embedded = MATCH_PROFILES
-        .iter()
-        .map(|p| p.name.clone())
-        .collect::<Vec<_>>();
+    let embedded: Vec<_> = MATCH_PROFILES.iter().map(|p| p.name.clone()).collect();
     assert_eq!(embedded, names);
 }
 
 #[test]
 fn embedded_profiles_select_only_legal_unbanned_archive_records() {
-    for profile in MATCH_PROFILES.iter() {
-        let manifest_path = fixtures().join("profiles").join(&profile.catalog_manifest);
-        let manifest: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
-        let banned: serde_json::Value = serde_json::from_str(&profile.banned_list_raw).unwrap();
-        // Derive the old pool review from each authentic archive source record.
-        for record in manifest["records"].as_array().unwrap() {
-            let card: serde_json::Value = serde_json::from_str(
-                &fs::read_to_string(
-                    manifest_path
-                        .parent()
-                        .unwrap()
-                        .join(record.as_str().unwrap()),
-                )
-                .unwrap(),
-            )
-            .unwrap();
-            let source = &card["source"];
-            let id = card["oracleIdentity"].as_str().unwrap();
-            assert_eq!(
-                source["legalities"]["commander"], "legal",
-                "{}: Commander legality: {id}",
-                profile.name
-            );
+    for p in MATCH_PROFILES.iter() {
+        let mp = fixtures().join("profiles").join(&p.catalog_manifest);
+        let man: serde_json::Value = j(&fs::read_to_string(&mp).unwrap());
+        let ban: serde_json::Value = j(&p.banned_list_raw);
+        let nb = ban["named_bans"].as_array().unwrap();
+        let ob = ban["offensive_policy"]["records"].as_array().unwrap();
+        for rec in man["records"].as_array().unwrap() {
+            let cp = mp.parent().unwrap().join(rec.as_str().unwrap());
+            let card: serde_json::Value = j(&fs::read_to_string(cp).unwrap());
+            let (src, id) = (&card["source"], card["oracleIdentity"].as_str().unwrap());
+            assert_eq!(src["legalities"]["commander"], "legal", "{}: {id}", p.name);
+            let tl = src["type_line"].as_str().unwrap();
+            assert!(!tl.split_whitespace().any(|x| x == "Conspiracy"), "{id}");
+            let ot = src["oracle_text"].as_str().unwrap_or("");
+            let ante = ot
+                .split(|c: char| !c.is_alphabetic())
+                .any(|x| x.eq_ignore_ascii_case("ante"));
+            assert!(!ante, "{id}");
             assert!(
-                !source["type_line"]
-                    .as_str()
-                    .unwrap()
-                    .split_whitespace()
-                    .any(|x| x == "Conspiracy"),
-                "{id}"
-            );
-            assert!(
-                !source["oracle_text"]
-                    .as_str()
-                    .unwrap_or("")
-                    .split(|c: char| !c.is_alphabetic())
-                    .any(|x| x.eq_ignore_ascii_case("ante")),
-                "{id}"
-            );
-            assert!(
-                !banned["named_bans"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .chain(banned["offensive_policy"]["records"].as_array().unwrap())
-                    .any(|b| b["oracle_id"] == id),
-                "{}: banned card: {id}",
-                profile.name
+                !nb.iter().chain(ob).any(|b| b["oracle_id"] == id),
+                "{}: {id}",
+                p.name
             );
         }
     }

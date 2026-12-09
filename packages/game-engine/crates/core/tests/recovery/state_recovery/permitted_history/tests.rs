@@ -1,198 +1,75 @@
-//! Bounded independent old-owned serialization domain, not memory evidence.
+//! Independent array-oracle serialization checks for PermittedHistory.
 use super::*;
+use serde_json::json;
 
-fn fixture() -> PermittedView {
-    let g = Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()));
-    // Generic public serde is deliberately independent of stored to_public().
-    serde_json::from_value(
-        serde_json::to_value(g.state.knowledge.visibility[0].last_view.as_ref().unwrap()).unwrap(),
-    )
-    .unwrap()
-}
-fn rich_fixture() -> PermittedView {
-    // Untrusted serialization-domain values, never an admitted position/capture.
-    let mut v = fixture();
-    let row = v.objects.first_mut().unwrap();
-    row.oracle_id = "serialization:雪\n\u{0}".into();
-    row.marked_damage = (-7).into();
-    row.attack_ready = true;
-    row.tapped = true;
-    let h = row.handle.clone();
-    let target = VisibleTarget {
-        announced: h.clone(),
-        current: None,
-    };
-    v.setup = Some(VisibleSetup {
-        round: 3,
-        phase: VisibleSetupPhase::Bottom,
-        players: vec![VisibleSetupPlayer {
-            player: PlayerId(3),
-            kept: false,
-            mulligans_taken: 3,
-        }],
-    });
-    v.effects = vec![VisibleEffect::Continuous {
-        handle: EffectHandle("effect:雪".into()),
-        origin: VisibleEffectSource {
-            source: target.clone(),
-            oracle_id: "source:雪".into(),
-            controller: PlayerId(2),
-        },
-        targets: vec![target.clone()],
-        changes: vec![ResolvedChange::PowerToughness {
-            deltas: vec![VisiblePtDelta {
-                power: (-2).into(),
-                toughness: 3.into(),
-            }],
-        }],
-        duration: VisibleDuration::EndOfTurn { turn: 777 },
-    }];
-    v.combat = vec![VisibleAttacker {
-        planeswalker: None,
-        defender_removed: false,
-        attacker: h.clone(),
-        defender: PlayerId(3),
-        blocked: true,
-        blockers: vec![h.clone(), h.clone()],
-    }];
-    v.active = None;
-    v.priority = None;
-    v.live_turn_order = vec![PlayerId(3), PlayerId(1)];
-    v.commanders = vec![VisibleCommander {
-        designation: "past:雪".into(),
-        oracle_id: "commander".into(),
-        history: CommanderHistory {
-            owner: PlayerId(2),
-            color_identity: vec![Color::B, Color::G],
-            command_casts: BTreeMap::from([(PlayerId(2), 11.into()), (PlayerId(10), (-13).into())]),
-            combat_damage: BTreeMap::from([(PlayerId(3), 21.into())]),
-        },
-    }];
-    v.stack = vec![VisibleStackEntry {
-        mode_mask: None,
-        chosen_modes: None,
-        hybrid_colors: vec![],
-        selected_additional_costs: None,
-        x: None,
-        mana_value: None,
-        triggered: Some(VisibleTriggered {
-            handle: StackHandle("trigger".into()),
-            source: Some(target.clone()),
-            oracle_id: Some("trigger-source".into()),
-            ability: VisibleTriggerAbility::Intrinsic { index: 2 },
-        }),
-        entity_targets: vec![
-            VisibleEntityTarget::Player {
-                player: PlayerId(1),
-            },
-            VisibleEntityTarget::Object {
-                object: target.clone(),
-            },
-        ],
-        handle: Some(StackHandle("stack".into())),
-        stack_targets: vec![VisibleStackTarget {
-            announced: StackHandle("past-stack".into()),
-            current: None,
-        }],
-        spell: Some(h),
-        ability: Some(VisibleAbility {
-            handle: StackHandle("ability".into()),
-            source: target.clone(),
-            oracle_id: "ability-source".into(),
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        }),
-        player_targets: vec![PlayerId(2)],
-        controller: PlayerId(1),
-        cast_complete: true,
-        spell_copy: false,
-        flashback: false,
-        cant_be_countered: false,
-        targets: vec![target],
-    }];
-    v
-}
 #[test]
-fn permitted_history_old_array_oracle_keeps_all_fields_duplicates_order_and_owned_access() {
-    let rich = rich_fixture();
+fn permitted_history_array_oracle_and_strict_decoder() {
+    let rich = rich_view();
     for n in [0, 1, 75] {
         let mut old = vec![rich.clone(); n];
         for (i, v) in old.iter_mut().enumerate() {
-            v.viewer = PlayerId((i % 4) as u8); // Deliberately mixed, not a seal.
-            v.turn.number = i as u64 + 1;
+            (v.viewer, v.turn.number) = (PlayerId((i % 4) as u8), i as u64 + 1);
             if i % 3 == 0 {
                 v.objects.push(v.objects[0].clone());
-            }
-            if i % 3 == 1 {
+            } else if i % 3 == 1 {
                 v.objects.reverse();
             }
         }
-        let history = PermittedHistory::from_views(old.clone());
-        assert_eq!(history.len(), old.len());
-        assert_eq!(history.is_empty(), old.is_empty());
-        assert_eq!(
-            serde_json::to_string(&history).unwrap(),
-            serde_json::to_string(&old).unwrap()
+        let h = PermittedHistory::from_views(old.clone());
+        assert_eq!((h.len(), h.is_empty()), (old.len(), old.is_empty()));
+        let (s1, s2) = (
+            serde_json::to_string(&h).unwrap(),
+            serde_json::to_string(&old).unwrap(),
         );
-        assert_eq!(canonical(&history).unwrap(), canonical(&old).unwrap());
-        assert_eq!(history.iter().collect::<Vec<_>>(), old);
-        assert_eq!(
-            history.iter().rev().collect::<Vec<_>>(),
-            old.iter().rev().cloned().collect::<Vec<_>>()
-        );
-        assert!(history.get(n).is_none());
-        let cold: PermittedHistory = strict_read(&canonical(&old).unwrap()).unwrap();
-        assert_eq!(cold, history);
-        assert_eq!(format!("{cold:?}"), format!("{history:?}"));
-        let clone = history.clone();
-        if let Some(mut returned) = history.get(0) {
-            returned.objects[0].oracle_id.push_str("independent edit");
-            returned.objects.clear();
-            assert_eq!(history.get(0).unwrap(), old[0]);
-            assert_eq!(clone, history);
+        let (c1, c2) = (canonical(&h).unwrap(), canonical(&old).unwrap());
+        assert_eq!((s1, c1), (s2, c2.clone()));
+        assert_eq!(h.iter().collect::<Vec<_>>(), old);
+        let rev: Vec<_> = old.iter().rev().cloned().collect();
+        assert_eq!(h.iter().rev().collect::<Vec<_>>(), rev);
+        assert!(h.get(n).is_none());
+        let cold: PermittedHistory = strict_read(&c2).unwrap();
+        assert_eq!((&cold, format!("{cold:?}")), (&h, format!("{h:?}")));
+        let clone = h.clone();
+        if let Some(mut ret) = h.get(0) {
+            ret.objects[0].oracle_id.push_str("independent edit");
+            ret.objects.clear();
+            assert_eq!((h.get(0).unwrap(), &clone), (old[0].clone(), &h));
         }
     }
-}
-#[test]
-fn permitted_history_decoder_is_exact_array_not_an_alias_or_game_validator() {
-    let old = vec![rich_fixture()];
+
+    let old = vec![rich];
     let good = canonical(&old).unwrap();
-    let mut value: serde_json::Value = serde_json::from_str(&good).unwrap();
-    value[0]["cache"] = true.into();
-    assert!(strict_read::<PermittedHistory>(&value.to_string()).is_err());
-    let mut value: serde_json::Value = serde_json::from_str(&good).unwrap();
-    value[0]["objects"][0]["alias"] = 1.into();
-    assert!(strict_read::<PermittedHistory>(&value.to_string()).is_err());
-    for bad in [
+    let (mut b1, mut b2): (serde_json::Value, serde_json::Value) = (j(&good), j(&good));
+    (b1[0]["cache"], b2[0]["objects"][0]["alias"]) = (true.into(), 1.into());
+    let bads = [
+        b1.to_string(),
+        b2.to_string(),
         format!("{{\"history\":{good}}}"),
         format!("{good} null"),
         good.replacen("\"viewer\":0", "\"viewer\":0,\"viewer\":0", 1),
-    ] {
+    ];
+    for bad in bads {
         assert!(strict_read::<PermittedHistory>(&bad).is_err(), "{bad}");
     }
-    // Independently allocated equal values compare equal; a changed complete
-    // field must never be ignored because pointers/lengths/handles coincide.
-    for field in [
-        "setup",
-        "effects",
-        "combat",
-        "active",
-        "priority",
-        "commanders",
-        "stack",
-    ] {
-        let mut changed: serde_json::Value = serde_json::from_str(&good).unwrap();
-        let original = changed[0][field].clone();
-        changed[0][field] = match field {
-            "setup" => serde_json::Value::Null,
-            "active" | "priority" => 1.into(),
-            _ => serde_json::json!([]),
-        };
-        assert_ne!(original, changed[0][field]);
-        let changed: PermittedHistory = strict_read(&changed.to_string()).unwrap();
+    let base = PermittedHistory::from_views(old);
+    let alts = json!([
+        ["setup", null],
+        ["effects", []],
+        ["combat", []],
+        ["active", 1],
+        ["priority", 1],
+        ["commanders", []],
+        ["stack", []]
+    ]);
+    for row in alts.as_array().unwrap() {
+        let f = row[0].as_str().unwrap();
+        let mut ch: serde_json::Value = j(&good);
+        assert_ne!(ch[0][f], row[1]);
+        ch[0][f] = row[1].clone();
         assert_ne!(
-            changed,
-            PermittedHistory::from_views(old.clone()),
-            "ignored {field}"
+            strict_read::<PermittedHistory>(&ch.to_string()).unwrap(),
+            base,
+            "{f}"
         );
     }
 }
