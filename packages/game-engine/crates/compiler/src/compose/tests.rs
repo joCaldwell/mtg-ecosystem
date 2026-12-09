@@ -1146,12 +1146,28 @@ fn library_prefix_revealed_otherwise_shuffle_replacement_coin_flip_and_keyword_c
     };
     let prog = shuf(None, None).unwrap();
     assert!(prog.targets.len() == 1 && prog.targets[0].domain == TargetDomain::AnyPlayer);
-    assert!(dbg(&prog.instructions).contains("OwnerLibraryShuffled"));
+    assert_eq!(
+        prog.instructions,
+        [Instruction::act(
+            kir::Verb::Move {
+                what: kir::SetExpr::Matching {
+                    zone: kir::ZoneExpr::Graveyard {
+                        of: PlayerExpr::target(0)
+                    },
+                    filter: kir::Pred::default(),
+                },
+                to: kir::Destination::OwnerLibraryShuffled,
+            },
+            0,
+        )]
+    );
     for row in [
         r#"1|/who/selectionId|"another:0""#,
         r#"0|/what/0/owner|{"player":"that-player"}"#,
         r#"0|/library/owner|"your""#,
         r#"0|/who|{"player":"each-player"}"#,
+        r#"0|/what|[{"ref":"zone-cards","zone":"graveyard","owner":{"player":"they"}},{"ref":"zone-cards","zone":"hand","owner":{"player":"they"}}]"#,
+        r#"0|/what/0|{"ref":"target","filter":{"cls":"card","zone":{"zone":"graveyard","owner":"their"}},"count":{"amount":"fixed","value":3},"upTo":true,"selectionId":"line:0:6"}"#,
     ] {
         let p: Vec<_> = row.splitn(3, '|').collect();
         let f = shuf(Some((p[1], p[2])), (p[0] == "1").then_some("line:0:0")).unwrap_err();

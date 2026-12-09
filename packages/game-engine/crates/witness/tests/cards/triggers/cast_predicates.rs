@@ -19,6 +19,10 @@ const ASH_ZEALOT: &str = record!("ab9f03b4-eb67-4709-904d-abf4d491f0ee");
 const FLARING_PAIN: &str = record!("cad19ad2-3ea9-43f5-bb5a-b0793402fab0");
 const TACKLE_ARTIST: &str = record!("2e80d632-cf84-4562-8c93-5850cceb5bec");
 const MUSE_SEEKER: &str = record!("31f3d37f-e613-427f-b34c-cc87611ea078");
+const DELUGE_VIRTUOSO: &str = record!("416c70ab-f136-43e0-b5d5-9af8d4211c01");
+const THUNDERDRUM_SOLOIST: &str = record!("43b5794a-4ed6-471d-bc45-22fac486895d");
+const COLORSTORM_STALLION: &str = record!("47ee6837-2e2f-4344-ab9f-6b8887874f77");
+const SPECTACULAR_SKYWHALE: &str = record!("6a6b19db-cdeb-4922-8642-5d872f90e7a1");
 const EXHIBITION_TIDECALLER: &str = record!("d32c9439-4c97-412b-83cc-6d9acb48be3c");
 const EXPRESSIVE_FIREDANCER: &str = record!("f1812d69-c016-4bc3-b899-ed47f5e893e5");
 const ARCHMAGE_EMERITUS: &str = record!("8305d576-21d8-4ce7-8eda-a7cd9793aca5");
@@ -139,6 +143,25 @@ fn opus_magecraft_and_cast_from_zone_triggers() {
     for (raw, name, h_chk, fb_chk) in [
         (TACKLE_ARTIST, "Tackle Artist", "pt 0=5/4", "pt 0=7/6"),
         (MUSE_SEEKER, "Muse Seeker", "hand 0=0", "hand 0=1"),
+        (DELUGE_VIRTUOSO, "Deluge Virtuoso", "pt 0=3/3", "pt 0=5/5"),
+        (
+            THUNDERDRUM_SOLOIST,
+            "Thunderdrum Soloist",
+            "life 2=39; life 3=39",
+            "life 2=36; life 3=36",
+        ),
+        (
+            COLORSTORM_STALLION,
+            "Colorstorm Stallion",
+            "pt 0=4/4; tok 0=0",
+            "pt 0=5/5; tok 0:Colorstorm Stallion=1",
+        ),
+        (
+            SPECTACULAR_SKYWHALE,
+            "Spectacular Skywhale",
+            "pt 0=4/4; ctr 0:+1=0",
+            "pt 0=7/7; ctr 0:+1=3",
+        ),
         (
             EXHIBITION_TIDECALLER,
             "Exhibition Tidecaller",

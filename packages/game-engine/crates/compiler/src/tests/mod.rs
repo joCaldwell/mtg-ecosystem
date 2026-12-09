@@ -38,6 +38,17 @@ fn single_record_cut_integrity_and_cast_filter_audit() {
         CompileResult::Invalid { .. }
     ));
 
+    let witness =
+        include_str!("../../../../tests/fixtures/cards/416c70ab-f136-43e0-b5d5-9af8d4211c01.json");
+    assert!(matches!(
+        compile(CURRENT, witness),
+        CompileResult::Invalid { path, .. } if path == "record"
+    ));
+    assert!(matches!(
+        compile_frozen_witness(CURRENT, witness),
+        CompileResult::Lowered { .. }
+    ));
+
     let flt: ast::ObjectFilter =
         serde_json::from_str(r#"{"cls":"spell","anyOf":[{"types":["artifact"]},{"kicked":true}]}"#)
             .unwrap();
@@ -74,7 +85,7 @@ fn frozen_typed_blocks_encode_to_their_archived_json() {
             typed_blocks_round_trip(&serde_json::from_slice(&b).unwrap())
         })
         .sum();
-    assert!(n > 0);
+    assert!(n > 800, "{n} archived faces");
 }
 
 #[test]
