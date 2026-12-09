@@ -391,8 +391,20 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     canAct: (seat) => seat === own,
     // Live cards move only by core's answers: no manual edit.
     activate: () => true,
-    menu: ({ ids }) => {
-      if (!attacking) return [];
+    menu: ({ id, ids }) => {
+      // Right-click lists what core offers on the card, as its hover list
+      // does: the playtester's card menu, limited to the legal choices.
+      if (!attacking) {
+        if (run) return [];
+        if (current && sources) return paying(id).map((source): PlayMenuItem => ({ id: `source:${source.index}`, label: source.label, onSelect: () => respond(activateAnswer(source.index)) }));
+        if (!current || !pick || !asked) return [];
+        const here = [...new Map(offered(id).map((option) => [option.index, option])).values()];
+        return here.map((option): PlayMenuItem => {
+          const picked = state.picks[option.slot]?.includes(option.index) ?? false;
+          return { id: `offer:${option.index}`, label: optionText(option), ...(picked ? { detail: 'Chosen' } : {}),
+            disabled: !pick.single && !openingAction && !picked && !admitsTablePick(asked, state.picks, option), onSelect: () => take([option]) };
+        });
+      }
       const slots = ids.flatMap((id) => subjectSlots(attacking, id).slice(0, 1));
       if (!slots.length) return [];
       const ends = [...new Map(slots.flatMap((slot) => slot.allowed).filter((end) => end.handle).map((end) => [end.handle!, end])).values()];
@@ -706,6 +718,18 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     return bottom?.size ? { ...ordered, hand: { ...ordered.hand, cards: ordered.hand.cards.map((card) => bottom.has(card.id) ? { ...card, setAside: true } : card) } } : ordered;
   }, [current, ordered, pairing, asked, state.picks, bottoming, pick]);
   const effects = model.effects ?? [];
+  // Digit keys show a board, as in the playtester: 0 yours, then each chip's hint.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!/^[0-5]$/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || e.repeat) return;
+      if ((e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="menu"], dialog')) return;
+      if (e.key === '0') { setFocus(null); return; }
+      const seat = model.opponents?.find((s) => s.hint === e.key && !s.out);
+      if (seat) setFocus(seat.id);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [model.opponents]);
   // A right-click on empty table space opens the bar's Game menu there.
   const menuAt = useRef<((x: number, y: number) => void) | null>(null);
   const settings = useMemo(() => ({ ...SETTINGS, rows, cardMarks, ...(effectMarks ? { effectMarks } : {}) }), [cardMarks, effectMarks, rows]);
