@@ -93,7 +93,7 @@ function permanentPrefix(results: ParsedLine[]): ParsedLine[] {
 }
 
 /** The bar's costs and children are printed abilities at every Class level;
- * the current designation controls activation and application (716.2/3).
+ * the current designation controls activation and application (717.2/3).
  * Tokenization uses the original global line index, including cost targets.
  * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export function parseClassCard(lines: readonly string[], parseBlocks: BlockParser,

@@ -45,7 +45,7 @@ export type Ability =
    * its controller rolls to visit their Attractions (701.52, a turn-based
    * action of their precombat main phase) and the result equals a number lit
    * up on this Attraction; `effects` is its resolution text. Lit-up numbers
-   * belong to each printing (717.1), not to the Oracle text, so none are
+   * belong to each printing (718.1), not to the Oracle text, so none are
    * recorded here. A "Prize —" paragraph (702.159b) is part of the ability
    * and has no representation; those Attractions are rejected. */
   | { kind: "visit"; effects: Sentence[] }
@@ -82,7 +82,7 @@ export type Ability =
    * permanent is not solved, it becomes solved. Both clauses are checked
    * when the ability would trigger and again on resolution (603.4).
    * Solved is a designation, not an ability or a copiable value; it persists
-   * until the permanent leaves the battlefield (719.3b). */
+   * until the permanent leaves the battlefield (720.3b). */
   | { kind: "case-solve"; condition: Condition }
   /** CR702.169b-d: a static child applies while this source is
    * solved; a triggered child checks solved only when it would trigger;
@@ -595,7 +595,7 @@ export type Trigger = {
    * foretelling a card (CR 702.143c), discovering (701.57b), manifesting
    * dread (701.62b), waterbending (701.67c), opening an Attraction (701.51c),
    * an Attraction of theirs being visited (701.52a), giving a gift (702.174c),
-   * solving a Case (719.3a), choosing a Ring-bearer (701.54a). */
+   * solving a Case (720.3a), choosing a Ring-bearer (701.54a). */
   | { trigger: "foretells" | "discovers" | "manifests-dread" | "waterbends" | "opens-attraction" | "visits-attraction"
       | "gives-gift" | "solves-case" | "chooses-ring-bearer"; who: PlayerRef }
   /** The player turns a permanent face up (CR 116.2b, 701.40b), as opposed
@@ -624,7 +624,7 @@ export type Trigger = {
   /** The player completes the named action or event: proliferating (CR
    * 701.34a), completing a dungeon (309.7), searching or shuffling their own
    * library (701.23a, 701.24a/b), losing the game (104.3), becoming the
-   * monarch (725.3), being tempted by the Ring (701.54d), collecting
+   * monarch (726.3), being tempted by the Ring (701.54d), collecting
    * evidence (701.59a), foraging (701.61a), or investigating (701.16a). */
   | { trigger: "proliferates" | "investigates" | "completes-dungeon" | "searches-library" | "shuffles-library" | "loses-game"
       | "becomes-monarch" | "ring-tempts" | "collects-evidence" | "forages"; who: PlayerRef }
@@ -941,7 +941,7 @@ export type Effect = EffectBase &
     | { effect: "suspect" | "unsuspect"; what: ObjectRef }
     /** CR 723.3a-b: the permanent gains or loses the prepared designation.
      * Only a permanent with a prepare spell that isn't already prepared can
-     * gain it; gaining it creates the castable copy in exile (722.3c). */
+     * gain it; gaining it creates the castable copy in exile (723.3c). */
     | { effect: "prepare" | "unprepare"; what: ObjectRef }
     /** An effect gives the designation directly: a plotted (CR 702.170c-d)
      * or foretold (702.143d, no foretell cost unless one is given) card in
@@ -2160,7 +2160,7 @@ export type StaticEffect =
   | { static: "as-turned-face-up"; what: ObjectRef; effects: Sentence[]; alsoEnters?: true }
   /** "As this permanent transforms into ~, …": applied while the permanent
    * transforms into the face bearing this text, like a replacement choice
-   * (CR 701.27a, 701.27f, 614.1c), not as a trigger. */
+   * (CR 701.27a, 701.27i, 614.1c), not as a trigger. */
   | { static: "as-transforms"; what: ObjectRef; into: { face: "source-face" }; effects: Sentence[] }
   /** Optional payment/reveal before entry, with a declined-payment entry
    * modification. This is one replacement choice, not a tap instruction.
@@ -2522,7 +2522,7 @@ export interface CardPlayInstruction {
   usingKeyword?: "blitz" | "mutate" | "bestow" | "warp";
   /** "Cast it … as an Adventure": the adventurer card can be cast this way
    * only as an Adventure, with its alternative characteristics (CR 716.3,
-   * 715.3a–b). */
+   * 716.3a–b). */
   asAdventure?: true;
   /** "The next [spell] you cast this turn can be cast …": the permission
    * concerns only the first matching spell the player casts (or card the

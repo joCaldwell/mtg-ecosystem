@@ -2,7 +2,7 @@
 // ability gated on the source's charge counters, not several unconditional
 // printed abilities (CR 722.2). The Oracle text prints each symbol as
 // "N+ | <first ability>"; later lines up to the next symbol belong to the
-// same striation, and nothing printed above the symbols does (721.4).
+// same striation, and nothing printed above the symbols does (722.4).
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Ability, ParsedLine, StaticEffect } from '../ast.ts';
 import { finalizeCharacteristicDefinitions } from './characteristic-origin.ts';

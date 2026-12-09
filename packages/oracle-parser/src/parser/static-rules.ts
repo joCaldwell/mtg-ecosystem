@@ -17,7 +17,7 @@ function isWord(token: Token | undefined, ...values: string[]): boolean {
 
 /** "If it's neither day nor night, it becomes day as this creature enters."
  * The designation changes while the permanent is entering (CR 614.1c,
- * 731.1), exactly like "As ~ enters, …"; it is neither a trigger nor an
+ * 732.1), exactly like "As ~ enters, …"; it is neither a trigger nor an
  * instruction that resolves. Only day/night changes are known to be worded
  * with the entering clause last. */
 function parseTrailingAsEnters(c: Cursor): StaticEffect | null {

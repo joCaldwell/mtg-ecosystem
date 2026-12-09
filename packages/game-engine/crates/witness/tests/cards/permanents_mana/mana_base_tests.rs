@@ -2,7 +2,7 @@
 //! any-one-color, Signet, life-cost and life-gain mana sources in private
 //! configurations, driven only by accepted decisions.
 //! Pinned CR 106.1a, 106.7, 118.3, 119.4, 120.3a, 305.6, 601.2g-h, 605.1a,
-//! 605.3a-b, 608.2c, 733.1:
+//! 605.3a-b, 608.2c, 734.1:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_core::ManaAbilityIdentity;

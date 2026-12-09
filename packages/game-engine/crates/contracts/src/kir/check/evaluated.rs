@@ -216,7 +216,7 @@ impl Walk<'_, '_> {
                 self.audit_look(player, amount)?;
                 Ok(Tiers::EXECUTES)
             }
-            // CR 701.27a,f: a permanent's own ability transforms that permanent.
+            // CR 701.27a,g: a permanent's own ability transforms that permanent.
             Evaluated::ChangeFace {
                 what: Ref::Source,
                 change: FaceChange::OtherPrintedFace,

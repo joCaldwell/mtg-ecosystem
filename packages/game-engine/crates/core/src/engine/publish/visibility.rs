@@ -2153,7 +2153,7 @@ fn publish_full(
     // and back faces above; the object incarnation and its dirty chunk; active
     // effects, stack, turn number, mana uses, combat, and the designations,
     // life totals and live seats a static condition can read (CR 611.3a,
-    // 725.3, 800.4a).
+    // 726.3, 800.4a).
     // Static sources can read other permanents, so a dirty board with a static
     // source in either revision or an active effect invalidates the whole layer.
     // Reusing a viewer row also requires unchanged viewer knowledge, the same

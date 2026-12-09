@@ -5,7 +5,7 @@
 //! the order matters, transformed once per instance, recorded in lineage and
 //! committed as one atomic group.
 //! CR 111.1, 111.13, 122.6, 122.6a, 306.5b, 614.1a, 614.1c, 614.5, 614.6,
-//! 614.12, 614.16, 616.1, 616.1e-f, 616.2, 714.3a:
+//! 614.12, 614.16, 616.1, 616.1e-f, 616.2, 715.3a:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use history_query::HistoryFact;
 use mtg_contracts::kir::{self, StaticEffect, StaticRule};

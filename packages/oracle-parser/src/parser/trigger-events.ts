@@ -173,7 +173,7 @@ function parseEventObject(c: Cursor): { what: FilterRef; grouping?: "one-or-more
 
 /** Keyword-action and game events whose subject is the acting player, after
  * that player was parsed. CR 104.3, 309.7, 701.23, 701.24, 701.30, 701.34,
- * 701.43, 705.2, 725.3. */
+ * 701.43, 705.2, 726.3. */
 export function parsePlayerKeywordEvent(c: Cursor, who: PlayerRef): Trigger | null {
   return c.attempt((c): Trigger | null => {
     if (hasTarget(who) || isPluralPlayerRef(who)) return null;

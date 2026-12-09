@@ -7,7 +7,7 @@
 //! and replacement prefix. Only a positive, settled hit is damage dealt.
 //! The runtime invariants in `docs/game-engine-architecture.md#runtime-invariants` own the
 //! contract. CR 111.1-2, 111.13, 119.2–10, 120.4b, 120.8, 121.2, 121.6, 400.7, 508.1f, 603.2c, 603.6a,
-//! 603.10a, 700.4, 701.9, 701.17, 701.21, 701.26, 702.29, 733.1:
+//! 603.10a, 700.4, 701.9, 701.17, 701.21, 701.26, 702.29, 734.1:
 //! <https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt>
 use super::*;
 use history_query::{

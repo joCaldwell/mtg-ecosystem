@@ -375,7 +375,7 @@ impl RulesTxn {
 
     /// The physical card (or generated token) that represents an object,
     /// whatever its copiable values: whether it can transform
-    /// (CR 701.27d, 712.6), the hidden card of a face-down object (CR 708.8),
+    /// (CR 701.27d, 712.7), the hidden card of a face-down object (CR 708.8),
     /// layout gates, and invariants that a saved id names a card face.
     #[inline]
     pub(crate) fn physical_definition(&self, card: CardId) -> Result<&Definition, String> {

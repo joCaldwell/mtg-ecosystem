@@ -1,6 +1,6 @@
 // Controlling another player (CR 724): "You control target player during
-// that player's next turn." Only control of the player changes (723.3); the
-// controller makes that player's choices and decisions for the turn (723.5).
+// that player's next turn." Only control of the player changes (724.3); the
+// controller makes that player's choices and decisions for the turn (724.5).
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, PlayerRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";

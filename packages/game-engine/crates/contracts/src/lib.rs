@@ -327,7 +327,7 @@ impl Characteristics {
 }
 
 /// Rule-bearing subtype boundaries from CR 205.3g–k, 301.5–7, 303.4/7,
-/// 709.5, 714–720. Other subtype labels do not themselves supply abilities.
+/// 709.5, 715–721. Other subtype labels do not themselves supply abilities.
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 const UNSUPPORTED_RULES_SUBTYPES: &[&str] = &[
     "Saga",
@@ -445,7 +445,7 @@ pub enum Capability {
     AdventurerV1,
     /// CR 709.3–4: one split half on the stack, combined elsewhere.
     SplitV1,
-    /// CR 701.27a,f: an ability of a permanent transforms that permanent.
+    /// CR 701.27a,g: an ability of a permanent transforms that permanent.
     TransformSourceV1,
     /// CR 702.26: a resolving instruction phases permanents out.
     PhaseOutV1,
@@ -2467,7 +2467,7 @@ impl Definition {
     }
 
     /// Printed characteristics of the card outside the stack (CR 709.4,
-    /// 712.8a, 715.4). Spell proposals always look up the chosen face.
+    /// 712.6a, 716.4). Spell proposals always look up the chosen face.
     pub fn card_characteristics(&self) -> std::borrow::Cow<'_, Characteristics> {
         let Some(right) = self
             .back_face

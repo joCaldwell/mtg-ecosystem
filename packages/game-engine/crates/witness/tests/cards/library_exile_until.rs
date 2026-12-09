@@ -261,7 +261,7 @@ fn cascade_finding_nothing_returns_the_whole_library() {
 /// Bloodbraid Elf (4) finds Brazen Borrower (3). Its Adventure, Petty
 /// Theft (2), is offered beside the creature, since cascade lets you cast
 /// either face whose resulting spell has lesser mana value (CR 702.85a,
-/// 715.3). Petty Theft returns the opponent's Bears, and the Borrower goes
+/// 716.3). Petty Theft returns the opponent's Bears, and the Borrower goes
 /// on an adventure in exile (CR 716.4).
 #[test]
 fn cascade_offers_each_face_of_an_adventurer() {

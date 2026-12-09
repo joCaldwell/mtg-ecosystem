@@ -4,7 +4,7 @@
 //! checked for state validity and an exact snapshot round trip; every
 //! finished resolution replays from its journal.
 //! Pinned CR 107.3a, 107.4e-f, 109.1, 118.3, 119.4, 122.1, 601.2b/f-h,
-//! 602.2b, 608.2b, 701.21a, 702.29a, 702.33a/d, 702.34a, 733.1:
+//! 602.2b, 608.2b, 701.21a, 702.29a, 702.33a/d, 702.34a, 734.1:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::HybridPayment;
 use mtg_contracts::kir::{Tiers, definition_tiers};

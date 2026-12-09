@@ -489,7 +489,7 @@ impl RulesTxn {
     /// characteristic changes reach only battlefield permanents, so CR
     /// 601.3e's continuous effects add nothing. Admitting a cast choice
     /// that changes a read value (bestow, CR 702.103b; prototype, CR
-    /// 718.3b) or an off-battlefield characteristic change first moves
+    /// 719.3b) or an off-battlefield characteristic change first moves
     /// this read after that choice (CR 601.3a, 601.2e).
     #[inline]
     pub(in crate::engine) fn cast_prohibited(

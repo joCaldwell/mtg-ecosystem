@@ -4,7 +4,7 @@
 // keyword action with typed parameters, never a raw-text escape.
 // CR 701.35 (detain), 701.40 (manifest), 701.43 (exert), 701.58 (cloak),
 // 701.60 (suspect), 701.62 (manifest dread), 708 (face-down), 710 (flip),
-// 722 (preparation cards), 731 (day and night):
+// 723 (preparation cards), 732 (day and night):
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Ability, Amount, Effect, FaceDownCharacteristics, ObjectRef, PlayerRef, Sentence, StaticEffect } from "../ast.ts";
 import { CARD_TYPES, canonicalSubtypeName, singularize } from "../vocab.ts";
@@ -313,7 +313,7 @@ export function parseAsTurnedFaceUp(c: Cursor, parseBody: (c: Cursor) => Sentenc
   });
 }
 
-/** "As this creature transforms into ~, …" (CR 701.27f): `~` is the face
+/** "As this creature transforms into ~, …" (CR 701.27i): `~` is the face
  * that carries the text, as in the matching trigger event. */
 export function parseAsTransforms(c: Cursor, parseBody: (c: Cursor) => Sentence[] | null): StaticEffect | null {
   return c.attempt((c): StaticEffect | null => {

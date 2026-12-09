@@ -3,7 +3,7 @@
 //! each creature they control that's attacking you". The declaration's
 //! total is locked in, the chosen attackers are tapped while it is paid, and
 //! an unpaid declaration returns the game to the declaration (CR 508.1,
-//! 733.1). Witnessed from pinned Oracle text; every decision replays in all
+//! 734.1). Witnessed from pinned Oracle text; every decision replays in all
 //! trace modes at quanta 1 and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{StaticEffect, StaticRule, Tiers, definition_tiers};

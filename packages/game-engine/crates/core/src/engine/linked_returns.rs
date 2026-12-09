@@ -27,7 +27,7 @@ pub struct PendingReturn {
 }
 
 impl RulesTxn {
-    /// A face change or phasing does not make the source leave (CR 701.28d,
+    /// A face change or phasing does not make the source leave (CR 701.27c, 701.28c,
     /// 702.26d). The physical card and incarnation identify this permanent.
     #[inline]
     pub(in crate::engine) fn link_source_on_battlefield(&self, source: ObjectId) -> bool {

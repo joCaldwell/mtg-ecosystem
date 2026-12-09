@@ -168,7 +168,7 @@ impl GrantorFacts {
 
 /// CR 113.7a, 113.10a: what granted an activated ability on the stack: the
 /// values of the face that granted it, fixed at activation (CR 113.7a,
-/// 712.18), and its grantor or effect as announced.
+/// 712.15), and its grantor or effect as announced.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GrantorRecord {
