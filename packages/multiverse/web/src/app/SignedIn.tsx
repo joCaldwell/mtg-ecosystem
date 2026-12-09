@@ -24,6 +24,8 @@ const chunks = {
   servers: () => import("../features/servers/index.ts"),
   safety: () => import("../features/safety/index.ts"),
   playgroups: () => import("../features/playgroups/index.ts"),
+  shared: () => import("../features/public/PublicDeckPage.tsx"),
+  profile: () => import("../features/public/PublicProfilePage.tsx"),
 };
 const DeckPage = lazy(() => chunks.deck().then(m => ({ default: m.DeckPage })));
 const BrowsePage = lazy(() => chunks.browse().then(m => ({ default: m.BrowsePage })));
@@ -43,6 +45,8 @@ const ConnectServerPage = lazy(() => chunks.servers().then(m => ({ default: m.Co
 const ServersPage = lazy(() => chunks.servers().then(m => ({ default: m.ServersPage })));
 const PlaygroupsPage = lazy(() => chunks.playgroups().then(m => ({ default: m.PlaygroupsPage })));
 const PlaygroupPage = lazy(() => chunks.playgroups().then(m => ({ default: m.PlaygroupPage })));
+const PublicDeckPage = lazy(() => chunks.shared().then(m => ({ default: m.PublicDeckPage })));
+const PublicProfilePage = lazy(() => chunks.profile().then(m => ({ default: m.PublicProfilePage })));
 const LiveGamePage = lazy(() => chunks.live_game().then(m => ({ default: m.LiveGamePage })));
 
 // App.tsx loads this module while the session is checked; start the first
@@ -50,7 +54,7 @@ const LiveGamePage = lazy(() => chunks.live_game().then(m => ({ default: m.LiveG
 const FIRST_SCREEN: Partial<Record<Route["page"], keyof typeof chunks>> = {
   home: "home", play: "play", "live-game": "live_game", "server-connect": "servers", servers: "servers", playtest: "playtest", deck: "deck", decks: "decks", browse: "browse",
   inbox: "inbox", memories: "memories", activity: "activity", settings: "settings", moderation: "safety", design: "styleguide",
-  playgroups: "playgroups", playgroup: "playgroups",
+  playgroups: "playgroups", playgroup: "playgroups", shared: "shared", user: "profile",
 };
 if (typeof location !== "undefined") {
   const first = matchMedia(PHONE_QUERY).matches ? "phone" : FIRST_SCREEN[parseRoute(location.pathname, location.search).page];
@@ -93,7 +97,9 @@ function screen(route: Route): ReactNode {
     case "design":
       return <StyleguidePage />;
     case "shared":
+      return <PublicDeckPage slug={route.slug} comments={route.comments} inApp key={route.slug} />;
     case "user":
+      return <PublicProfilePage handle={route.handle} inApp key={route.handle} />;
     case "join":
     case "missing":
       return <NotFound />;

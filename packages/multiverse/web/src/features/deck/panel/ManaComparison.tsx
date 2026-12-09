@@ -47,10 +47,10 @@ export function ManaComparison({ mana, headingLevel = 2 }: { mana: Mana; heading
   ]} />;
   const coverageDetails = (
     <details className={warn ? `${styles.details} ${styles.coverageWarning}` : styles.details}>
-      <summary>{warn && <Icon name="warning" />}{limits.length ? `Source coverage · ${limits.join(" · ")}` : "Source recognition details"}</summary>
+      <summary>{warn && <Icon name="warning" />}{limits.length ? `Source coverage: ${limits.join(", ")}` : "Source recognition details"}</summary>
       <Stack gap={4}>
       {separateSources(face)}
-      <Text size="sm" tone="soft">Across printed faces: {coverage.recognized_source_copies} source copies recognized ({coverage.partial_source_copies} partial) · {coverage.no_supported_source_pattern_copies} without a supported pattern.</Text>
+      <Text size="sm" tone="soft">Across printed faces: {coverage.recognized_source_copies} source copies recognized ({coverage.partial_source_copies} partial), {coverage.no_supported_source_pattern_copies} without a supported pattern.</Text>
       <Text size="sm" tone="muted">Conditions, spells, fetches and granted production need review. No supported pattern means unrecognized, not a confirmed non-producer.</Text>
       <Text size="sm" tone="muted">Counts are not available mana or casting odds.</Text>
       <Stack gap={4}>{mana.issues.map((issue, index) => <div key={`${issue.oracle_id}/${issue.face_index}/${index}`} className={styles.issue}>
@@ -79,7 +79,7 @@ export function ManaComparison({ mana, headingLevel = 2 }: { mana: Mana; heading
       {otherCosts(face)}
     </details>
     {coverage.other_face_copies > 0 && <details className={styles.details}>
-      <summary>Other printed faces · {coverage.other_face_copies} {coverage.other_face_copies === 1 ? "copy" : "copies"}</summary>
+      <summary>Other printed faces, {coverage.other_face_copies} {coverage.other_face_copies === 1 ? "copy" : "copies"}</summary>
       <Stack gap={4}>
         <Text size="sm" tone="muted">Separate from the first face; not simultaneous resources.</Text>
         <ManaFaceTable face={mana.other_faces} caption="Exact colour counts for other printed faces" />

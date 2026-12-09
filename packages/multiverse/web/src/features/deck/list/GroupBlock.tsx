@@ -2,7 +2,7 @@
 // the pending proposals would add, after its own rows. While a filter is
 // active it draws only its matching rows, and nothing when none match.
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { DeckCard, ProposalItem } from "../../../api/client.ts";
 import { filterGroup, type DeckFilterMatches } from "../../../domain/deckSearch.ts";
 import type { GroupStatus } from "../../../domain/grouping.ts";
@@ -13,10 +13,22 @@ import { GroupHeader } from "./GroupHeader.tsx";
 import styles from "./GroupBlock.module.css";
 import { useDeckList } from "../DeckListStore.tsx";
 import { useDeckUi } from "../DeckUi.tsx";
+import { useIsPhone } from "../../../app/breakpoints.ts";
 
 // A group this long would leave the other columns empty if it stayed whole,
 // as in a deck with no slots where every card is unfiled.
 const LONG_GROUP = 30;
+// A reader's phone shows a long group's first rows and a way to the rest.
+const FOLD_OVER = 6, FOLD_TO = 5;
+
+/** The rows a reader's phone shows of a list, and the button to the rest. */
+export function useReaderFold<T>(rows: T[], filtering: boolean): { rows: T[]; more: ReactNode } {
+  const { viewer } = useDeckList();
+  const phone = useIsPhone();
+  const [unfolded, setUnfolded] = useState(false);
+  if (!viewer || !phone || unfolded || filtering || rows.length <= FOLD_OVER) return { rows, more: null };
+  return { rows: rows.slice(0, FOLD_TO), more: <button type="button" className={styles.unfold} onClick={() => setUnfolded(true)}>Show all {rows.length}</button> };
+}
 
 export interface GroupBlockProps {
   title: string;
@@ -46,21 +58,27 @@ export interface GroupBlockProps {
 }
 
 export function GroupBlock({ cards: allCards, secondaryCards = [], commandZoneCards = [], filter, adds: allAdds = [], cuts, current, marks, bold, empty, ...head }: GroupBlockProps) {
-  const { slots } = useDeckList().state;
+  const { state: { slots }, viewer } = useDeckList();
   const showPrimary = useDeckUi().groupBy === "slot";
   const slotName = (id: number) => slots.find(s => s.id === id)?.name ?? "";
   const filtered = filter?.active ? filterGroup({ cards: allCards, adds: allAdds }, filter, cuts) : undefined;
+  // Before the early returns: a hook runs on every render.
+  const fold = useReaderFold(filtered?.cards ?? allCards, !!filtered);
   if (filtered === null) return null;
   const { cards, adds } = filtered ?? { cards: allCards, adds: allAdds };
   // Contributors are drawn in their own primary group when they match.
   const contributors = !filtered;
+  // A reader sees neither empty groups nor the owner's targets.
+  const nothing = cards.length === 0 && secondaryCards.length === 0 && commandZoneCards.length === 0 && adds.length === 0;
+  if (viewer && nothing) return null;
+  const rows = fold.rows;
   const long = cards.length + adds.length > LONG_GROUP;
   return (
     // A long group may cross columns; DeckList names it again at the top of
     // each column it continues into (data-continues, useContinuedGroups).
     <section className={`${styles.group} ${long ? styles.long : ""}`} data-continues={long ? head.title : undefined}>
-      <GroupHeader {...head} matched={filtered?.matched} />
-      {cards.map((c) => (
+      <GroupHeader {...head} {...(viewer ? { target: null, status: "untargeted" as const } : {})} matched={filtered?.matched} />
+      {rows.map((c) => (
         <CardRow
           key={c.oracle_id}
           card={c}
@@ -73,6 +91,7 @@ export function GroupBlock({ cards: allCards, secondaryCards = [], commandZoneCa
           current={current.has(c.oracle_id)}
         />
       ))}
+      {fold.more}
       {adds.map((item) => (
         <CardRow
           key={`add-${item.id}`}
@@ -104,7 +123,7 @@ export function GroupBlock({ cards: allCards, secondaryCards = [], commandZoneCa
           ))}
         </details>
       )}
-      {cards.length === 0 && secondaryCards.length === 0 && commandZoneCards.length === 0 && adds.length === 0 && empty}
+      {nothing && empty}
     </section>
   );
 }

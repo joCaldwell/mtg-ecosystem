@@ -1,32 +1,41 @@
-/* A profile (contract §18.5): the person's banner, then Decks and Comments tabs. */
+/* A profile (contract §18.5): the person's banner plate and name, then Decks and Comments tabs. */
 .page {
   --page-width: var(--public-profile-w);
   --page-gutter: var(--s-6);
   padding-bottom: var(--s-8);
 }
 
-.hero { --art-feature-height: 14rem; margin-block-end: var(--s-5); }
-.heroContent {
-  display: flex;
-  flex-wrap: wrap;
+/* A banner is a plate beside the name; without one, the name stands alone. */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 440px) minmax(0, 1fr);
+  gap: var(--s-8);
   align-items: end;
-  gap: var(--s-4);
   width: 100%;
   max-width: var(--page-width);
-  margin-inline: auto;
-  padding: var(--s-7) var(--page-gutter);
+  margin: 0 auto var(--s-8);
+  padding: var(--s-8) var(--page-gutter) 0;
 }
-.face > span { inline-size: 4.5rem; block-size: 4.5rem; }
-.name { min-width: 0; }
+.hero.plain { grid-template-columns: minmax(0, 1fr); }
+.who { display: grid; gap: var(--s-2); justify-items: start; min-width: 0; }
+.name { display: flex; align-items: center; gap: var(--s-5); min-width: 0; }
+.face > span, .initial { inline-size: 3rem; block-size: 3rem; }
+.initial {
+  display: grid; place-items: center; flex: none; border-radius: 50%;
+  background: var(--raised); box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--text-soft); font-size: var(--text-xl); font-weight: 600;
+}
 .name h1 {
   margin: 0;
-  font-size: clamp(1.5rem, 1.1rem + 1.6vw, 2.25rem);
-  letter-spacing: -.03em;
-  line-height: 1.15;
+  font-family: var(--font-heading);
+  font-size: var(--text-display);
+  font-weight: var(--weight-heading);
+  letter-spacing: var(--tracking-heading);
+  line-height: var(--leading-display);
   overflow-wrap: anywhere;
 }
-.meta { margin: var(--s-1) 0 0; color: var(--text-soft); font-size: var(--text-sm); }
-.acts { margin-inline-start: auto; }
+.meta { margin: 0; color: var(--text-soft); font-size: var(--text-lg); }
+.acts { display: flex; align-items: center; gap: var(--s-3); }
 
 .content {
   width: 100%;
@@ -35,8 +44,6 @@
   padding-inline: var(--page-gutter);
 }
 .tabs { margin-block-end: var(--s-5); }
-
-.roster { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--deck-card-min)), 1fr)); gap: var(--s-5); padding: 0; margin: 0; list-style: none; }
 
 /* Comments: a plain list with rules between items, no boxes (like a playgroup feed). */
 .comments { max-width: 46rem; padding: 0; margin: 0; list-style: none; }
@@ -51,7 +58,7 @@
 
 @media (max-width: 719px) {
   .page { --page-gutter: var(--s-4); }
-  .hero { --art-feature-height: 12rem; }
-  .heroContent { padding-block: var(--s-5); }
-  .face > span { inline-size: 3.25rem; block-size: 3.25rem; }
+  .hero { grid-template-columns: minmax(0, 1fr); gap: var(--s-6); padding-top: var(--s-5); margin-bottom: var(--s-7); }
+  .name h1 { font-size: var(--text-2xl); }
+  .face > span, .initial { inline-size: 2.5rem; block-size: 2.5rem; }
 }

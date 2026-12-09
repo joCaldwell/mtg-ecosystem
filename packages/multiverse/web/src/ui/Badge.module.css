@@ -8,9 +8,12 @@
   line-height: 17px;
 }
 
+/* A waiting count: the number itself in ivory, no pill. */
 .agent {
-  background: var(--agent);
-  color: var(--bg);
+  padding-inline: 0;
+  background: none;
+  color: var(--sel);
+  font-weight: 600;
 }
 
 .warn {

@@ -253,7 +253,7 @@ test("public-read allowlist, sharing controls and per-user feed/search/credentia
       const edits = documents.listDocumentEdits(db2, ag);
       assert.equal(edits.length, 3);
       assert.ok(edits.every(e => e.author_user_id === ui.user_id));
-      for (const e of edits) assert.equal(e.author_display, `${ui.user_id === 1 ? "owner" : "second"} via test-agent`);
+      for (const e of edits) assert.equal(e.author_display, `test-agent for ${ui.user_id === 1 ? "owner" : "second"}`);
       assert.equal(log.unreviewedCount(db2, ag), 1);
       assert.ok(log.listLog(db2, ag).every(e => own.some(t => t.id === e.deck_id)));
       assert.ok(activity.listActivity(db2, ag).every(e => e.user_id === ui.user_id && e.actor_user_id === ui.user_id && e.actor_via === "agent"));

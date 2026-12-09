@@ -5,7 +5,7 @@
   gap: var(--s-3);
 }
 
-/* In-text links read as links in the surrounding colour; violet is for agents. */
+/* In-text links read as links in the surrounding colour; agents are marked by their square glyph, not colour. */
 .link {
   text-decoration: underline;
 }
