@@ -1,0 +1,5 @@
+.control { flex: none; white-space: nowrap; }
+.control span { color: var(--warn); font-variant-numeric: tabular-nums; }
+@media (max-width: 1099px), (pointer: coarse) {
+  .control { min-height: var(--tap); }
+}

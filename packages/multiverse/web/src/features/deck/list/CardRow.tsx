@@ -6,6 +6,7 @@ import type { CardMark } from "../../../domain/marks.ts";
 import { ManaCost, Price, useCardHover, useCardInspect, type CardInfo } from "../../../mtg/index.ts";
 import { useDeckList } from "../DeckListStore.tsx";
 import { useDeckUi } from "../DeckUi.tsx";
+import { useSharedDeckView } from "../DeckViewContext.ts";
 import { Mark } from "./Mark.tsx";
 import styles from "./CardRow.module.css";
 
@@ -30,6 +31,7 @@ export function CardRow({ card, quantity = 1, mark, bold, filterMatch, purpose }
   const selectable = !readOnly && state.deck.category !== "archived";
   const selected = selectable && ui.selected.includes(card.oracle_id);
   const open = ui.openCard?.oracleId === card.oracle_id;
+  const proposedCut = useSharedDeckView().reviewCuts?.has(card.oracle_id);
 
   function onClick(e: MouseEvent) {
     // On touch, the details action starts selection. Then taps can add or
@@ -84,6 +86,9 @@ export function CardRow({ card, quantity = 1, mark, bold, filterMatch, purpose }
         <span>{card.name}</span>
         {purpose && <span className={styles.purpose}>{purpose}</span>}
       </span>
+      {proposedCut && <span className={styles.cut} title="Proposed cut">
+        <span aria-hidden="true">−</span><span className="visually-hidden">Proposed cut</span>
+      </span>}
       {!!mark?.memories && <span className={styles.marks}><Mark kind="memory" /></span>}
       <span className={styles.cost} title="Inspect card (? on a focused row)" onClick={(e) => { e.stopPropagation(); inspect(card); }}>
         <ManaCost cost={card.mana_cost} />

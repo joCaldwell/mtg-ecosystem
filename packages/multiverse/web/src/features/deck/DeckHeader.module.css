@@ -46,7 +46,7 @@ button.name:hover { text-decoration: underline dotted var(--faint); text-underli
   margin-top: var(--s-4);
   font-variant-numeric: tabular-nums;
 }
-.count > button {
+.stat {
   display: inline-flex;
   align-items: baseline;
   gap: var(--s-2);
@@ -56,10 +56,10 @@ button.name:hover { text-decoration: underline dotted var(--faint); text-underli
   font-size: var(--text-md);
   white-space: nowrap;
 }
-.count > button:hover { color: var(--text); }
-.count b { color: var(--text); font-size: var(--text-xl); font-weight: var(--weight-heading); }
-.count b.warn { color: var(--warn); }
-.count b.error { color: var(--cut); }
+.stat:hover { color: var(--text); }
+.stat b { color: var(--text); font-size: var(--text-xl); font-weight: var(--weight-heading); }
+.stat b.warn { color: var(--warn); }
+.stat b.error { color: var(--cut); }
 .clear { align-self: center; color: var(--add); }
 
 .archiveNotice { margin-bottom: var(--s-4); color: var(--text-soft); font-size: var(--text-sm); }
@@ -107,7 +107,7 @@ button.name:hover { text-decoration: underline dotted var(--faint); text-underli
   .title { font-size: var(--text-2xl); }
   .actions { justify-self: start; }
   .count { margin-top: var(--s-4); }
-  .actions [role="group"] > :is(a, button), .count > button, .lifecycle [aria-haspopup="menu"], button.name, .powerLink { min-height: var(--tap); }
+  .actions [role="group"] > :is(a, button), .stat, .lifecycle [aria-haspopup="menu"], button.name, .powerLink { min-height: var(--tap); }
   .actions [role="group"] > :is(a, button) { min-width: var(--tap); }
   .sub .commander button {
     --commander-hit-pad: calc((var(--tap) - 1em * var(--leading)) / 2 + var(--s-1) / 2);

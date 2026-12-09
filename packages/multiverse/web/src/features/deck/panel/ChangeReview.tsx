@@ -1,22 +1,21 @@
 // The changes waiting on a deck, reviewed together (contract §8): every
 // proposal's changes grouped under who proposed them, Keep or Skip on each,
 // and one Apply that sends every decision at once. Nothing changes before
-// Apply, and one Undo takes the whole review back. The deck page's route and
-// the Inbox's detail pane both show this, inside a DeckProvider.
+// Apply, and one Undo takes the whole review back.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, type Proposal, type ProposalItem } from "../../api/client.ts";
-import { errorWords } from "../../api/transport.ts";
-import { useInbox } from "../../app/Inbox.tsx";
-import { href } from "../../app/routes.ts";
+import { api, type Proposal, type ProposalItem } from "../../../api/client.ts";
+import { errorWords } from "../../../api/transport.ts";
+import { useInbox } from "../../../app/Inbox.tsx";
+import { href } from "../../../app/routes.ts";
 import {
   changesOf, countNote, phrasesOf, proposer, reviewDecisions, tally, waitingProposals,
   type Change, type ChangePhrase, type Verdict,
-} from "../../domain/changeReview.ts";
-import { ago } from "../../domain/time.ts";
-import { CardRef, InlineText, ManaCost } from "../../mtg/index.ts";
-import { Button, Byline, TextField, useToast } from "../../ui/index.ts";
-import { useDeck, useDeckState } from "../deck/index.ts";
+} from "../../../domain/changeReview.ts";
+import { ago } from "../../../domain/time.ts";
+import { CardRef, InlineText, ManaCost } from "../../../mtg/index.ts";
+import { Button, Byline, TextField, useToast } from "../../../ui/index.ts";
+import { useDeck, useDeckState } from "../DeckStore.tsx";
 import styles from "./ChangeReview.module.css";
 
 interface Receipt {
@@ -28,7 +27,7 @@ interface Receipt {
   agents: string[];
 }
 
-export function ChangeReview({ heading = "h1" }: { heading?: "h1" | "h2" }) {
+export function ChangeReview({ heading = "h1", embedded = false }: { heading?: "h1" | "h2"; embedded?: boolean }) {
   const state = useDeckState();
   const { run, deckId } = useDeck();
   const inbox = useInbox();
@@ -118,8 +117,8 @@ export function ChangeReview({ heading = "h1" }: { heading?: "h1" | "h2" }) {
   const top = <div className={styles.top}><a href={href({ page: "deck", deckId })}>{state.deck.name}</a></div>;
 
   return (
-    <div className={styles.review} data-change-review>
-      {top}
+    <div className={embedded ? `${styles.review} ${styles.embedded}` : styles.review} data-change-review>
+      {!embedded && top}
       {changes.length === 0 ? <>
         <H className={styles.title}>Nothing waiting</H>
         <p className={styles.lede}>{receipt
@@ -216,6 +215,7 @@ function Cardlet({ item, out = false }: { item: ProposalItem; out?: boolean }) {
   return (
     <span className={styles.cardlet} data-out={out || undefined}>
       {item.image_art_crop ? <img src={item.image_art_crop} alt="" loading="lazy" decoding="async" /> : <span className={styles.blank} />}
+      <span className={styles.direction} aria-hidden="true">{out ? "−" : "+"}</span>
       <span className={styles.card}>
         <span className={styles.name}><CardRef name={item.card_name} card={{ ...item, name: item.card_name }} /></span>
         {item.mana_cost && <span className={styles.cost}><ManaCost cost={item.mana_cost} /></span>}

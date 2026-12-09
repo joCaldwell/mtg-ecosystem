@@ -1,12 +1,12 @@
 import { api } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
-// The deck view. The list is home: the header, the add bar, the line saying
-// changes are waiting and the side panel all sit around it and none covers it.
+// The deck view. The list stays in place beside the side panel, including
+// while the owner reviews proposals.
 // This file only composes — each region is its own component and reads the
 // deck through the two stores — and owns the keyboard shortcuts, since they
 // cut across regions.
 
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { href, navigate } from "../../app/routes.ts";
 import { CardOpenProvider, useCardLookup } from "../../mtg/index.ts";
 import { Button, ButtonLink, EmptyState, ErrorPanel, Loading, Page, pressesFocusedControl, useHotkeys } from "../../ui/index.ts";
@@ -21,11 +21,11 @@ import { DeckList } from "./list/DeckList.tsx";
 import { DeckListEditorEffects } from "./list/DeckListEditorEffects.ts";
 import { SelectionBar } from "./list/SelectionBar.tsx";
 import { DeckPanel } from "./panel/DeckPanel.tsx";
-import { WaitingStrip } from "./WaitingStrip.tsx";
+import { DeckReviewAction } from "./DeckReviewAction.tsx";
 import { DeckViewProvider } from "./DeckViewContext.ts";
 import { useDeckView } from "./useDeckView.ts";
 import { useReportFocus } from "../../app/useReportFocus.ts";
-import { changesOf, waitingProposals } from "../../domain/changeReview.ts";
+import { waitingDeckChanges } from "../../domain/changeReview.ts";
 import styles from "./DeckPage.module.css";
 import { useDeckHeaderScroll } from "./useDeckHeaderScroll.ts";
 import { useScrolledDeckHero } from "./useScrolledDeckHero.ts";
@@ -95,7 +95,11 @@ function DeckScreen() {
     [state.cards, lookup, openCardPanel],
   );
 
-  const pending = state.deck.category !== "archived" && waitingProposals(state.proposals).some((p) => changesOf(p).length > 0);
+  const waitingChanges = useMemo(() => waitingDeckChanges(state), [state]);
+  const reviewCuts = useMemo(() => ui.tab === "review"
+    ? new Set(waitingChanges.flatMap((change) => change.cuts.map((item) => item.oracle_id)))
+    : undefined, [ui.tab, waitingChanges]);
+  const review = <DeckReviewAction count={waitingChanges.length} onOpen={() => ui.setTab("review")} />;
 
   useHotkeys({
     // Escape backs out one layer at a time, innermost first.
@@ -110,7 +114,12 @@ function DeckScreen() {
       }
     },
     // Enter opens the review of waiting changes.
-    enter: (e) => pending && !pressesFocusedControl(e) && navigate({ page: "review", deckId: state.deck.id }),
+    enter: (e) => {
+      if (waitingChanges.length && !pressesFocusedControl(e)) {
+        e.preventDefault();
+        ui.setTab("review");
+      }
+    },
   });
 
   const { commanders: [leader], groups, maybe, companions } = view.layout;
@@ -123,14 +132,13 @@ function DeckScreen() {
 
   return (
     <CardOpenProvider onOpen={openByName}>
-      <DeckViewProvider value={view}>
+      <DeckViewProvider value={{ ...view, reviewCuts }}>
         <div ref={page} data-deck-page data-scrolled-heading={passed || undefined} className={styles.page}>
-          <DeckScrollHeading deck={state.deck} shown={passed} />
-          <div data-deck-compact className={styles.compact}><DeckHeader compact /></div>
-          <div ref={hero} data-deck-hero><DeckHeader /></div>
+          <DeckScrollHeading deck={state.deck} shown={passed} review={review} />
+          <div data-deck-compact className={styles.compact}><DeckHeader compact review={review} /></div>
+          <div ref={hero} data-deck-hero><DeckHeader review={review} /></div>
           <div data-deck-workspace className={styles.workspace}>
             <DeckToolbar />
-            <WaitingStrip />
             <DeckBody
               list={
                 <>

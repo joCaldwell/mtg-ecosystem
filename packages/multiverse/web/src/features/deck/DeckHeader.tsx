@@ -1,9 +1,8 @@
 // The deck's identity and its vital signs (contract §5.1): the commander's art
-// as a plate, the name, who may edit it, one quiet line of facts, and a count
-// box whose numbers open the tab explaining them. Slot counts are not here;
-// they live on the group headings, where they can be acted on.
+// art, the name, who may edit it, one line of facts and the counts that open
+// their corresponding panels.
 
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { api, type DeckCategory } from "../../api/client.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { canLeadDeck } from "../../domain/commander.ts";
@@ -17,7 +16,7 @@ import { useDeckUi } from "./DeckUi.tsx";
 import styles from "./DeckHeader.module.css";
 import { VISIBILITY_LABEL } from "../../domain/visibility.ts";
 
-export function DeckHeader({ compact = false }: { compact?: boolean }) {
+export function DeckHeader({ compact = false, review }: { compact?: boolean; review: ReactNode }) {
   const state = useDeckState();
   const { run } = useDeck();
   const ui = useDeckUi();
@@ -134,6 +133,7 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
               <p>Only you can change lifecycle. Agent edits to the brief and power target always need approval.</p>
             </Explainer>
           </div>
+          {compact && review}
         </div>
 
         {!compact && <>
@@ -160,16 +160,17 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
           </p>}
           {/* The figures open the tabs that explain them. */}
           <div className={styles.count} role="group" aria-label="Deck counts">
-            <button type="button" aria-description="Open stats" onClick={() => ui.setTab("stats")}>
+            <button type="button" className={styles.stat} aria-description="Open stats" onClick={() => ui.setTab("stats")}>
               <b className={count === 100 ? undefined : styles.warn}>{count}</b> / 100 cards
             </button>
-            {filled && <button type="button" aria-description="Open the checks" onClick={() => ui.setTab("checks")}>
+            {filled && <button type="button" className={styles.stat} aria-description="Open the checks" onClick={() => ui.setTab("checks")}>
               {checks.length === 0 ? <><Icon name="check" size={14} className={styles.clear} /> Checks clear</> : <>
                 {errors > 0 && <><b className={styles.error}>{errors}</b> {errors === 1 ? "problem" : "problems"}</>}
                 {errors > 0 && warnings > 0 && ", "}
                 {warnings > 0 && <><b className={styles.warn}>{warnings}</b> {warnings === 1 ? "warning" : "warnings"}</>}
               </>}
             </button>}
+            {review}
           </div>
         </>}
       </div>

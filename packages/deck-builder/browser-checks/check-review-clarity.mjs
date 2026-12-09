@@ -154,7 +154,20 @@ try {
   await page.getByRole("heading", { name: "5 changes waiting" }).waitFor();
   await bar.getByText("0 kept, 0 skipped, 5 open").waitFor();
 
-  // Keep all but the Dark Ritual cut this time; 100 → 100, applied in one act.
+  // Apply the second pass inside the deck editor, from the folded header.
+  await page.goto(`${origin}/deck/2`);
+  await settle(page, watch);
+  const list = page.getByRole("region", { name: "Deck list" });
+  const heroReview = page.locator("[data-deck-hero]").getByRole("button", { name: "Review 5 changes" });
+  await heroReview.waitFor();
+  if (out) await shoot(page, join(out, "deck-review-header-1280.png"), { full: false });
+  await list.evaluate((el) => { el.scrollTop = 250; });
+  await page.locator("[data-deck-compact]").getByRole("button", { name: "Review 5 changes" }).click();
+  await list.getByRole("button", { name: /Dark Ritual.*Proposed cut/ }).waitFor();
+  assert.equal(new URL(page.url()).pathname, "/deck/2");
+  if (out) await shoot(page, join(out, "deck-review-panel-1280.png"), { full: false });
+
+  // Keep all but the Dark Ritual cut; 100 → 100, applied in one act.
   await bar.getByRole("button", { name: "Keep all open" }).click();
   await row("Dark Ritual").getByRole("button", { name: "Skip" }).click();
   await bar.getByText("Deck 100 → 100").waitFor();
@@ -167,7 +180,7 @@ try {
   const receipt2 = page.getByLabel("What you applied");
   await receipt2.getByText(/Skipped cutting Dark Ritual/).waitFor();
   assert.notEqual(await badge(), badgeBefore, "the Inbox badge drops once the changes are decided");
-  if (out) await shoot(page, join(out, "receipt-inbox-1280.png"), { full: false });
+  if (out) await shoot(page, join(out, "receipt-deck-1280.png"), { full: false });
 
   // History says Kept / Skipped with the real pairs, no invented swaps.
   await page.goto(`${origin}/deck/2`);
@@ -184,11 +197,16 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await context.close();
 
-  // Phone: Kinnan's agent proposals wait; the deck page strip leads to the review page.
+  // Phone: Kinnan's agent proposals wait; the header leads to the review page.
   const kinnan = (await api("/api/decks")).find((d) => d.name === "Kinnan Midrange").id;
   const phone = await newContext(browser, { origin, vp: PHONE, user: 1, frozenNow: "2026-10-20T17:00:00Z", notes });
   const pp = await phone.newPage(), pw = watchPage(pp);
-  await pp.goto(`${origin}/deck/${kinnan}/review`);
+  await pp.goto(`${origin}/deck/${kinnan}`);
+  await settle(pp, pw);
+  const phoneReview = pp.getByRole("link", { name: /^Review \d+ changes?$/ });
+  await phoneReview.waitFor();
+  if (out) await shoot(pp, join(out, "deck-review-header-390.png"), { full: false });
+  await phoneReview.click();
   await settle(pp, pw);
   await pp.getByRole("heading", { name: /changes? waiting/ }).waitFor();
   await pp.getByRole("region", { name: "Apply" }).waitFor();
@@ -196,10 +214,6 @@ try {
   const keepAll = pp.getByRole("region", { name: "Apply" }).getByRole("button", { name: "Keep all open" });
   assert(await keepAll.evaluate((b) => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), "the bottom tabs do not cover the Apply bar");
   if (out) await shoot(pp, join(out, "review-390.png"), { full: true });
-  await pp.goto(`${origin}/deck/${kinnan}`);
-  await settle(pp, pw);
-  await pp.getByRole("link", { name: "Review" }).waitFor();
-  if (out) await shoot(pp, join(out, "deck-strip-390.png"), { full: false });
   assert.deepEqual(pw.errors, []);
   assert.equal(await pp.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await phone.close();

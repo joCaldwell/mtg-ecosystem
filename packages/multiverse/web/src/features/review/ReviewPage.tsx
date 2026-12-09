@@ -2,8 +2,7 @@
 
 import { href } from "../../app/routes.ts";
 import { ButtonLink, EmptyState, ErrorPanel, Loading, Page } from "../../ui/index.ts";
-import { DeckProvider, useDeck } from "../deck/index.ts";
-import { ChangeReview } from "./ChangeReview.tsx";
+import { ChangeReview, DeckProvider, useDeck } from "../deck/index.ts";
 
 export function ReviewPage({ deckId }: { deckId: number }) {
   return (
