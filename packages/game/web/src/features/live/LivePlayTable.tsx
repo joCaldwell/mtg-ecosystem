@@ -668,7 +668,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       ...(preview ? { title: `Auto-pay: ${preview}` } : {}),
       onSelect: () => { const next = startAutoPay(offeredAdvice, asked, view, revision); if (next) { setNote(null); setRun(next); } } }] : [];
     const stopped = note && note.stack === payStack ? note.text : null;
-    const line = `${costText(shape.cost)}, pool ${poolText(shape.pool)}`;
+    const line = `${costText(shape.cost)}; pool ${poolText(shape.pool)}`;
     if (!sources) return { title, note: line, about: instruction, alert: stopped, actions: auto,
       primary: auto.length ? 'auto' : null, busy: false,
       form: <LiveDecision draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} /> };

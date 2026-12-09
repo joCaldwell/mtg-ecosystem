@@ -133,9 +133,9 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
       <div className={styles.top}>
         {onShow ? <button type="button" className={styles.name} aria-pressed={showing}
           aria-label={self ? `Show your board` : `Show ${seat.name}'s board`}
-          title={[seat.commander && `${seat.name}, ${seat.commander}`, seat.hint ? `Show board (${seat.hint})` : 'Show board'].filter(Boolean).join('\n')}
+          title={[seat.commander && `${seat.name} (${seat.commander})`, seat.hint ? `Show board (${seat.hint})` : 'Show board'].filter(Boolean).join('\n')}
           onClick={onShow} data-active={seat.active || undefined}>{named}</button>
-          : <span className={styles.name} title={seat.commander && `${seat.name}, ${seat.commander}`} data-active={seat.active || undefined}>{named}</span>}
+          : <span className={styles.name} title={seat.commander && `${seat.name} (${seat.commander})`} data-active={seat.active || undefined}>{named}</span>}
         {attackers > 0 && <span className={styles.hidden}>{attackers} attacking</span>}
         {candidate && <button type="button" className={styles.choose} title={candidate.label} aria-pressed={candidate.picked ?? false}
           aria-label={`${candidate.label}: ${seat.name}`} onClick={() => host.choose?.(seat.id)}>{candidate.label}</button>}

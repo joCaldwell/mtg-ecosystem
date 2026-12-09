@@ -63,16 +63,16 @@
   --game-panel-label: 3.5rem;
   --game-panel-meta: .78125rem;
   --game-panel-tile: rgb(255 255 255 / .06);
-  --game-panel-head: var(--game-surface);
+  --game-panel-head: var(--game-dialog);
   /* Seat colours: each player's seat, the creatures attacking it and the mat
      under their board; 0 is the viewer, in the product's ivory. The others
      share one lightness and a muted chroma, so no seat outshines another, with
      no blue (nothing on the table is blue) and no violet (Plate). */
   --game-seat-0: #f2efe6;
   --game-seat-1: oklch(.77 .095 78);
-  --game-seat-2: oklch(.74 .1 355);
+  --game-seat-2: oklch(.72 .13 338);
   --game-seat-3: oklch(.77 .095 190);
-  --game-seat-4: oklch(.77 .085 118);
+  --game-seat-4: oklch(.86 .1 108);
   --game-seat-5: oklch(.73 .11 40);
 }
 

@@ -55,7 +55,7 @@ button.row:focus-visible { outline: 2px solid var(--game-accent); outline-offset
    boxes); a hairline closes it. Its heading stays where the folded row was;
    only the rows below move, a 1rem step down. */
 .group[data-open] {
-  margin-block-end: 8px;
+  margin-block-end: 15px;
   padding-block-end: 8px;
   border-block-end: 1px solid var(--game-line);
 }

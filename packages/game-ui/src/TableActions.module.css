@@ -43,11 +43,12 @@
   font-weight: 500;
 }
 .action[data-tone="quiet"]:hover:not(:disabled) { background: rgb(255 255 255 / .06); }
-/* A choice drafted into the answer, such as one of several targets: on, in ivory. */
+/* A choice drafted into the answer, such as one of several targets: raised
+   with an ivory ring, so the solid ivory primary stays the only one. */
 .action[data-tone="quiet"][aria-pressed="true"], .action[data-tone="quiet"][aria-pressed="true"]:hover:not(:disabled) {
-  background: var(--game-accent);
-  color: var(--game-ink);
-  box-shadow: none;
+  background: rgb(255 255 255 / .12);
+  color: var(--game-accent);
+  box-shadow: inset 0 0 0 1px var(--game-accent);
 }
 .action[data-tone="go"] {
   background: var(--game-action-go);
