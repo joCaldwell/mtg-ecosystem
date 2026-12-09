@@ -79,6 +79,13 @@ pub enum JointRule {
         min: u32,
         max: u32,
     },
+    /// The number of nonempty slots among `slots` lies in `[min, max]`; a
+    /// slot listed n times counts n times. It counts subjects, not picks.
+    Filled {
+        slots: Vec<u32>,
+        min: u32,
+        max: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

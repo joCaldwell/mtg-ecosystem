@@ -295,6 +295,11 @@ class SweepTests(unittest.TestCase):
                 enum EventPattern { Cast }
                 enum Payment { Mana }
                 enum Amount { Fixed }
+                enum SetExpr { Members }
+                enum Ref { Source }
+                enum Cond { Always }
+                enum Until { EndOfTurn }
+                enum InstallableRule { Static }
             ''',
             'contracts/src/kir/tiers.rs': 'enum Cell { Draw, Dash }',
             'contracts/src/kir/check/mod.rs': '''
@@ -744,7 +749,7 @@ mod tests { fn test() { let _ = Verb::Draw { amount: 2 }; } }
         self.write_guardrail_sources(self.out)
         nodes = self.out / 'contracts/src/kir/nodes.rs'
         verbs = self.out / 'contracts/src/kir/verbs.rs'
-        verbs.write_text(verbs.read_text().replace('enum Payment { Mana }', ''))
+        verbs.write_text(verbs.read_text().replace('enum Payment { Mana }', '').replace('enum Cond { Always }', ''))
         nodes.write_text('''
             enum Cond { OpponentControlsMore { kind: CardKind }, Exists { set: SetExpr } }
             enum Payment { Sacrifice {}, DiscardArtifact {} }
@@ -764,7 +769,7 @@ mod tests { fn test() { let _ = Verb::Draw { amount: 2 }; } }
             'count': 1, 'recognizers': ['optional_target_destroy'],
         })
         dispatch.write_text('fn execute_kernel() { node.verb(); }')
-        nodes.write_text('enum Payment { Mana }')
+        nodes.write_text('enum Payment { Mana } enum Cond { Always }')
         report = guardrails(self.out)
         self.assertEqual(report['closed_kir_vocabulary']['count'], 0)
         self.assertEqual(report['direct_kernel_routes']['count'], 0)

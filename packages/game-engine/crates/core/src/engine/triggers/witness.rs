@@ -439,7 +439,8 @@ fn collect_trigger_witness_staged(
                     // CR 113.7a: the grantor as the observers read it.
                     let grantor = ability
                         .granted()
-                        .map(|grant| observers.object_before(grant.grantor))
+                        .and_then(|grant| grant.grantor().copied())
+                        .map(|grantor| observers.object_before(grantor))
                         .transpose()?;
                     let rows = std::iter::repeat_n(
                         (

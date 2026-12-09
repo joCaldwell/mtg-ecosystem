@@ -195,7 +195,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     // CR 707.5: only a permanent whose own values enter as a copy is one,
     // and a copied key names a card face.
     for object in s.rules.objects.values() {
-        let Some(copy) = object.copy else {
+        let Some(copy) = &object.copy else {
             continue;
         };
         let own = txn.physical_definition(object.id.card)?;
@@ -205,7 +205,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                     .iter()
                     .any(|a| matches!(a.effect, StaticEffect::EnterAsCopy { .. }))
             })
-            || matches!(copy, CopiedValues::Card { key } if txn.face_definition(key).is_err())
+            || !copy.valid(txn)
         {
             return Err("snapshot has an impossible copy".into());
         }
@@ -303,6 +303,33 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         .any(|o| (o.exile_on_leave || o.entry_haste) && o.zone != Zone::Battlefield)
     {
         return Err("battlefield-only rule grant outside the battlefield".into());
+    }
+    // CR 500.1, 500.8: the turn's printed phases come in order from its
+    // beginning phase, the current phase holds the current step, and only
+    // combat and main phases are added.
+    let schedule = &s.rules.turn.schedule;
+    let printed = schedule
+        .begun
+        .iter()
+        .filter(|entry| !entry.added)
+        .collect::<Vec<_>>();
+    let addable = |phase: &Phase| matches!(phase, Phase::Combat | Phase::PostcombatMain);
+    if printed.last().is_none_or(|last| {
+        PhaseSchedule::printed_through(last.phase.first_step())
+            .begun
+            .iter()
+            .ne(printed.iter().copied())
+    }) || schedule
+        .begun
+        .last()
+        .is_none_or(|entry| entry.phase != s.rules.turn.step.phase())
+        || schedule
+            .begun
+            .iter()
+            .any(|entry| entry.added && !addable(&entry.phase))
+        || !schedule.to_come.iter().all(addable)
+    {
+        return Err("turn phase schedule invariant".into());
     }
     // Cleanup can remove land allowances before the next turn resets usage.
     // Replay proves the land count at the boundaries where it was incremented.

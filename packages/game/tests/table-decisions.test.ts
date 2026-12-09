@@ -194,6 +194,11 @@ test('trigger order, additional costs on stack aliases, and attack/block combat 
   const blkPair = tablePairing(blk, labels, null)!;
   assert.equal(blkPair.role, 'block');
   assert.equal(pairTablePick(blk, pairTablePick(blk, emptyTableDraft(blk), 0, 0)!, 0, 1), null);
+  // CR 509.1b: a block limit counts blockers, so a second blocker is refused but a blocker's second attacker is not.
+  const lim = combat('block_with', [{ subject: 3, allowed: [0, 1], max: 2 }, { subject: 2, allowed: [0], max: 1 }], [{ rule: 'filled', slots: [0, 1], min: 0, max: 1 }]);
+  const limDraft = pairTablePick(lim, emptyTableDraft(lim), 0, 0)!;
+  assert.equal(pairTablePick(lim, limDraft, 1, 0), null);
+  assert.deepEqual(pairTablePick(lim, limDraft, 0, 1), [[0, 1], []]);
 
   // The client declares nothing when nothing can, with no own combat stop or under a turn yield; Full control and a forced attack ask.
   const stops = STOP_PRESETS, none = { own: [] };
@@ -207,6 +212,7 @@ test('trigger order, additional costs on stack aliases, and attack/block combat 
     [atk, stops.standard, [{ kind: 'next', turn: 3 }], false, 'yield'],
     [blk, none, [{ kind: 'next', turn: 3 }], false, null],
     [{ ...atk, shape: { ...atk.shape, slots: [{ role: { role: 'attack_with' }, subject: 0, allowed: [2], min: 1, max: 1, repeat: false }] } } as Decision, none, [], false, null],
+    [{ ...atk, shape: { ...atk.shape, rules: [{ rule: 'filled', slots: [0, 1], min: 1, max: 1 }] } } as Decision, none, [], false, null],
   ] as const) assert.equal(declareNothing(request, own, yields, full), why);
 });
 
@@ -348,7 +354,7 @@ test('priority moments read the top object, its key, targets and attacks from th
     combat: [{ attacker: 'a1', defender: 2 }, { attacker: 'a2', defender: 3, planeswalker: 'p0' }],
     stack: [{ handle: 'h1', controller: 1 }, { spell: 'sp', controller: 0 },
       { handle: 'h3', controller: 1, targets: [{ announced: 'p0', current: 'p0' }], player_targets: [],
-        triggered: { oracle_id: 'o-x', ability: { origin: 'granted', grant: { grantor: 'g1', static_ability: 2, change: 0 } } } }],
+        triggered: { oracle_id: 'o-x', ability: { origin: 'granted', grant: { grant: 'static', grantor: 'g1', static_ability: 2, change: 0 } } } }],
   } as unknown as Parameters<typeof priorityMoment>[0];
   const moment = priorityMoment(view, { token: 'd7', candidates: [{ candidate: 'action', action: { action: 'pass' } }, { candidate: 'mana_ability' }] } as never);
   assert.deepEqual(moment, {

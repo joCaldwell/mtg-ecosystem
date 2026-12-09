@@ -68,6 +68,10 @@ impl Walk<'_, '_> {
         player: &PlayerExpr,
         search: &SearchSpec,
     ) -> Result<(), KirError> {
+        // CR 122.6: no search route gives its entrants counters.
+        if matches!(&search.to, Destination::Battlefield { counters, .. } if !counters.is_empty()) {
+            return unaudited("entry counters on a search");
+        }
         if search.from != SelectionZone::Library {
             return self.audit_selection(player, search);
         }
@@ -154,7 +158,8 @@ impl Walk<'_, '_> {
     /// CR 608.2c-d, 400.7: the controller chooses up to `maximum` cards of
     /// their own hand or graveyard with printed qualities while resolving
     /// and moves them together. A hand card goes only onto the battlefield
-    /// under its owner's control; a graveyard card onto the battlefield or
+    /// under its owner's control or, from an ability, into exile linked to
+    /// its source; a graveyard card onto the battlefield or
     /// into its owner's hand. Nothing is revealed, and only a "may" or "up
     /// to" choice may choose fewer than it can.
     fn audit_selection(&self, player: &PlayerExpr, search: &SearchSpec) -> Result<(), KirError> {
@@ -176,6 +181,13 @@ impl Walk<'_, '_> {
                 Destination::Battlefield { controller, .. },
             ) if controller == player => Ok(()),
             (SelectionZone::Graveyard, Destination::OwnerHand) => Ok(()),
+            // CR 607.2a: an ability exiles a chosen card from its
+            // controller's hand, linked to its source.
+            (SelectionZone::Hand, Destination::ExileLinkedToSource)
+                if matches!(self.env.context, Context::Triggered | Context::Activated) =>
+            {
+                Ok(())
+            }
             _ => unaudited("resolution card choice destination"),
         }
     }

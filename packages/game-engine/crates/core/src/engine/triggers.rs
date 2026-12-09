@@ -326,25 +326,25 @@ impl CreatureTypeSet {
 
 /// CR 106.6, 903.3: whether a mana-spent trigger's spell predicate holds of
 /// the cast spell. Set comparisons read the witness; every other
-/// atom reads the spell's frozen facts on the stack (CR 601.2i).
-fn spent_on(spell: &Pred, cast: &CastOccurrence, you: PlayerId) -> bool {
-    let facts = Frozen {
-        facts: &cast.spell,
-        token: false,
-        commander: None,
-        live: true,
-    };
+/// atom reads the spell's frozen facts on the stack (CR 601.2i), its mana
+/// value counting each X (CR 202.3e).
+fn spent_on(txn: &RulesTxn, spell: &Pred, cast: &CastOccurrence, you: PlayerId) -> bool {
+    // CR 707.12: a cast copy of a card is no card (`token`).
+    let copy = txn.state.rules.tokens.contains_key(&cast.spell.object.card);
+    let mana_value = cast.spell.characteristics.stack_mana_value(cast.x.as_ref());
     let identity = |_: &Ref| None;
     let mut comparisons = cast.comparison_types.iter();
     spell.0.iter().all(|atom| match atom {
         Atom::SharesCreatureTypeWith { .. } => comparisons
             .next()
             .is_some_and(|types| types.shared_by(&cast.spell.characteristics)),
-        atom => holds(
+        atom => spell_facts_hold(
             &Pred(vec![atom.clone()]),
-            Some(&facts),
+            &cast.spell,
+            Some(&mana_value),
+            copy,
             you,
-            cast.spell.object,
+            true,
             &identity,
         ),
     })
@@ -1607,7 +1607,9 @@ pub(in crate::engine) fn cast_facts_hold(
         .history
         .cast(stack_id)
         .map(|cast| &cast.mana_value);
-    spell_facts_hold(spell, facts, mana_value, you, live, identity)
+    // CR 707.12: a cast copy of a card is no card (`token`).
+    let copy = txn.state.rules.tokens.contains_key(&facts.object.card);
+    spell_facts_hold(spell, facts, mana_value, copy, you, live, identity)
 }
 
 /// CR 603.2c, 707.10: the copy matches on its stack characteristics as it
@@ -1619,24 +1621,30 @@ fn copy_spell_holds(
     live: bool,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
-    let mut mana_value = copy.spell.characteristics.printed_mana_value();
-    if let Some(x) = &copy.x {
-        mana_value.add(x);
-    }
-    spell_facts_hold(spell, &copy.spell, Some(&mana_value), you, live, identity)
+    let mana_value = copy.spell.characteristics.stack_mana_value(copy.x.as_ref());
+    spell_facts_hold(
+        spell,
+        &copy.spell,
+        Some(&mana_value),
+        true,
+        you,
+        live,
+        identity,
+    )
 }
 
 fn spell_facts_hold(
     spell: &Pred,
     facts: &ObjectBefore,
     mana_value: Option<&Quantity>,
+    copy: bool,
     you: PlayerId,
     live: bool,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
     let frozen = Frozen {
         facts,
-        token: false,
+        token: copy,
         commander: None,
         live,
     };
@@ -1806,8 +1814,16 @@ pub(super) fn beginning_step(step: BeginningStep) -> TurnStep {
         BeginningStep::End => TurnStep::End,
         BeginningStep::BeginningOfCombat => TurnStep::BeginningCombat,
         BeginningStep::EndOfCombat => TurnStep::EndCombat,
-        BeginningStep::PostcombatMain => TurnStep::PostcombatMain,
+        BeginningStep::PostcombatMain | BeginningStep::SecondMain => TurnStep::PostcombatMain,
     }
+}
+
+/// Whether `step` begins as the turn enters `turn`. CR 505.1b: the second
+/// main phase is the turn's second main phase, which an added main phase
+/// can be (CR 500.8).
+pub(super) fn step_begins(step: BeginningStep, turn: &TurnState) -> bool {
+    beginning_step(step) == turn.step
+        && (step != BeginningStep::SecondMain || turn.schedule.main_phases() == 2)
 }
 
 pub(super) fn step_pattern_holds(
@@ -1818,7 +1834,7 @@ pub(super) fn step_pattern_holds(
     matches!((pattern, witness), (
         EventPattern::StepBegins { step, active: player },
         TriggerEventWitness::StepBegan { turn, active, .. },
-    ) if beginning_step(*step) == turn.step && player_in(player, *active, controller))
+    ) if step_begins(*step, turn) && player_in(player, *active, controller))
 }
 
 // CR 109.5/603.3a/603.10: an ordinary trigger observes its source's
@@ -1907,11 +1923,7 @@ impl StackKind {
             } => (&copy.spell, &copy.x),
             _ => return Err("cast mana value outside a spell-cast trigger".into()),
         };
-        let mut value = spell.characteristics.printed_mana_value();
-        if let Some(x) = x {
-            value.add(x);
-        }
-        Ok(value)
+        Ok(spell.characteristics.stack_mana_value(x.as_ref()))
     }
 
     pub(super) fn event_binding(&self) -> Result<&EventBinding, String> {

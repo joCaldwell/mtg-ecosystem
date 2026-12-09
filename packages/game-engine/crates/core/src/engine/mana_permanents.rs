@@ -148,7 +148,7 @@ impl ManaActivation {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaSlot {
     Printed(u32),
-    Granted(mtg_view::GrantedAbilityId<ObjectId>),
+    Granted(ability_layers::GrantKey),
 }
 impl Default for ManaSlot {
     fn default() -> Self {
@@ -156,7 +156,7 @@ impl Default for ManaSlot {
     }
 }
 impl ManaSlot {
-    pub(crate) fn identity(self) -> ManaAbilityIdentity<ObjectId> {
+    pub(crate) fn identity(self) -> ManaAbilityIdentity<ObjectId, crate::EffectKey> {
         match self {
             Self::Printed(index) => ManaAbilityIdentity::Printed { index },
             Self::Granted(grant) => ManaAbilityIdentity::Granted { grant },
@@ -241,7 +241,7 @@ testkit_fields! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub counter_removal: Option<PaidCounterRemoval>,
         /// CR 605.3a: the ability this receipt's activation used.
-        pub ability: ManaAbilityIdentity<ObjectId>,
+        pub ability: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
         /// CR 733.1: every actual its costs published. A reversal removes
         /// the triggers and watcher firings of exactly these occurrences.
         pub cost_events: Vec<EventId>,

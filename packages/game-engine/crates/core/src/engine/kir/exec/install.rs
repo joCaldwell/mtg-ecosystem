@@ -106,6 +106,32 @@ fn installed_rule_kind(
             }
         }
         InstallableRule::SpellRule(_) => return Err("unaudited installed spell rule".into()),
+        // CR 608.2b, 400.7, 502.3: an announced permanent still legal, or
+        // the event's object still on the battlefield, binds as installed;
+        // a departed one installs nothing.
+        InstallableRule::UntapSkip { affects, next } => {
+            let entry = txn.entry(frame.stack_id)?;
+            let object = match affects {
+                Ref::Target { slot } => {
+                    let slot = *slot as usize;
+                    if frame.legal_targets.get(slot) != Some(&true) {
+                        return Ok(None);
+                    }
+                    Some(
+                        *txn.bound_object_target(entry, slot)
+                            .ok_or("missing untap skip target")?,
+                    )
+                }
+                Ref::EventObject { role } => entry.kind.event_binding()?.live_object(txn, *role),
+                _ => return Err("unaudited untap skip scope".into()),
+            };
+            object
+                .filter(|object| txn.is_battlefield_object(*object))
+                .map(|target| ResolvedEffectKind::UntapSkip {
+                    target,
+                    next: *next,
+                })
+        }
     })
 }
 

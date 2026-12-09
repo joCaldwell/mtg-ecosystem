@@ -59,6 +59,20 @@ const SKYBOX_FERRY: &str =
 /// "Destroy target artifact or enchantment."
 const DISENCHANT: &str =
     include_str!("../../../../tests/fixtures/cards/a7e97fa9-4b72-4548-b854-5be5f18a6f1a.json");
+/// "{T}: Add one mana of any color. Spend this mana only to cast a creature
+/// spell. / {T}: Until end of turn, target creature you control with power
+/// 4 or greater gains trample and \"Whenever this creature deals combat
+/// damage to a player, draw a card.\""
+const HERD_HEIRLOOM: &str =
+    include_str!("../../../../tests/fixtures/cards/78b6dd40-c182-4037-a4d3-9fd012b2c584.json");
+/// "Until end of turn, creatures you control gain \"{T}: This creature
+/// deals 1 damage to any target.\""
+const LIGHTNING_VOLLEY: &str =
+    include_str!("../../../../tests/fixtures/cards/93b6083b-f49a-4641-b76f-8ccbec22f91d.json");
+/// "Until end of turn, target creature loses all abilities and becomes a
+/// blue Frog with base power and toughness 1/1."
+const TURN_TO_FROG: &str =
+    include_str!("../../../../tests/fixtures/cards/74c4c1e2-c50d-4c8f-889a-0d5674dc6d67.json");
 
 fn lowered(raw: &str) -> Definition {
     let result = mtg_witness::compile_pinned(raw);
@@ -85,6 +99,9 @@ fn catalog() -> Catalog {
             WINGED_BOOTS,
             ORNITHOPTER,
             SKYBOX_FERRY,
+            HERD_HEIRLOOM,
+            LIGHTNING_VOLLEY,
+            TURN_TO_FROG,
         ]
         .map(lowered),
     );
@@ -113,7 +130,7 @@ fn checked(g: &Game) {
 }
 
 /// The grant of card `grantor`'s quoted ability (CR 113.10a, 613.1f).
-fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId> {
+fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg_core::EffectKey> {
     let d = g.definition(CardId(grantor)).unwrap();
     let (static_ability, change) = d
         .static_abilities
@@ -127,14 +144,17 @@ fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId> {
             _ => None,
         })
         .expect("a quoted grant");
-    GrantedAbilityId {
+    GrantedAbilityId::Static {
         grantor: Driver::object(g, grantor),
         static_ability,
         change,
     }
 }
 
-fn activate(object: ObjectId, grant: GrantedAbilityId<ObjectId>) -> Action<Rules> {
+fn activate(
+    object: ObjectId,
+    grant: GrantedAbilityId<ObjectId, mtg_core::EffectKey>,
+) -> Action<Rules> {
     Action::ActivateAbility {
         object,
         ability: ActivatedAbilityIdentity::Granted { grant },
@@ -251,7 +271,7 @@ fn ransomed(extra: &[(&str, u8, bool)]) -> (Game, ObjectId) {
 fn hold_for_ransom_controller_sacrifices_the_aura_and_draws() {
     let (mut g, bears) = ransomed(&[]);
     let grant = grant_of(&g, 0);
-    let aura = grant.grantor;
+    let aura = *grant.grantor().unwrap();
     main_phase_of(&mut g, PlayerId(1));
     assert_eq!(offered(&mut g), vec![activate(bears, grant)]);
     let (zero, one) = (hand(&g, 0), hand(&g, 1));
@@ -323,7 +343,7 @@ fn hermetic_study_grant_ends_with_the_aura_and_restores_exactly() {
     assert_eq!(g.current(theirs).unwrap().marked_damage, 1.into());
     Driver::cast(&mut g, CardId(5));
     let r = Driver::request(&mut g, u64::MAX);
-    g.respond(r.player, r.id, r.targets(vec![grant.grantor]))
+    g.respond(r.player, r.id, r.targets(vec![*grant.grantor().unwrap()]))
         .unwrap();
     Driver::pay(&mut g, &[6, 7]);
     settle_on(&mut g, None);
@@ -366,7 +386,7 @@ fn archery_training_shot(disenchant: bool) {
     Driver::pay(&mut g, &[1]);
     settle_on(&mut g, None);
     let grant = grant_of(&g, 0);
-    let aura = grant.grantor;
+    let aura = *grant.grantor().unwrap();
     main_phase_of(&mut g, PlayerId(1));
     main_phase_of(&mut g, PlayerId(0));
     main_phase_of(&mut g, PlayerId(1));
@@ -512,4 +532,189 @@ fn granted_equip_and_crew_resolve_once_announced() {
     assert!(g.current(kotori).is_err());
     let c = g.characteristics(ferry).unwrap();
     assert!(c.has_type(CardKind::Artifact) && c.has_type(CardKind::Creature));
+}
+
+/// The resolved-effect granted triggers on the stack (CR 113.10a, 611.2c).
+fn effect_triggers(g: &Game) -> usize {
+    g.state
+        .rules
+        .stack
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.kind,
+                StackKind::Triggered {
+                    ability: EffectiveTriggerAbility::Granted {
+                        grant: GrantedAbilityId::Effect { .. },
+                        ..
+                    },
+                    ..
+                }
+            )
+        })
+        .count()
+}
+
+/// Seat 0 attacks seat 1 with `attacker` unblocked and passes to its
+/// postcombat main phase. Whether a resolved grant's trigger was put on the
+/// stack, checked there.
+fn swing(g: &mut Game, attacker: ObjectId) -> bool {
+    let (mut attacked, mut triggered) = (false, false);
+    for _ in 0..80 {
+        let r = Driver::request(g, u64::MAX);
+        if effect_triggers(g) > 0 && !triggered {
+            triggered = true;
+            checked(g);
+        }
+        if attacked
+            && r.reason == Reason::Priority
+            && g.state.rules.turn.step == TurnStep::PostcombatMain
+            && g.state.rules.stack.is_empty()
+        {
+            return triggered;
+        }
+        let answer = match r.reason {
+            Reason::Attackers => {
+                attacked = true;
+                r.attack(vec![(attacker, PlayerId(1))])
+            }
+            Reason::Blockers => r.block(vec![]),
+            Reason::Priority => mtg_witness::temporary::pass(&r),
+            ref reason => panic!("unexpected combat decision {reason:?}"),
+        };
+        g.respond(r.player, r.id, answer).unwrap();
+    }
+    panic!("combat did not end");
+}
+
+/// Herd Heirloom's ability targets Yargle and Multani (18/6, no
+/// keywords); seat 0 also holds `spell` and the two `lands` that pay for it.
+fn heirloomed(spell: &str, lands: [&str; 2]) -> (Game, ObjectId, ObjectId) {
+    let mut g = game(&[
+        ("Herd Heirloom", 0, false),
+        ("Yargle and Multani", 0, false),
+        (spell, 0, true),
+        (lands[0], 0, false),
+        (lands[1], 0, false),
+    ]);
+    let (heirloom, yargle) = (Driver::object(&g, 0), Driver::object(&g, 1));
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: heirloom,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    let r = Driver::request(&mut g, u64::MAX);
+    g.respond(r.player, r.id, r.targets(vec![yargle])).unwrap();
+    settle_on(&mut g, None);
+    assert!(
+        g.current_keywords(yargle)
+            .contains(&KeywordAbility::Trample)
+    );
+    (g, heirloom, yargle)
+}
+
+/// CR 113.10a, 611.2c, 613.1f: a resolving step grants a quoted ability to
+/// the objects it captures, for its duration; the grant names its effect,
+/// so it outlives the spell or the permanent whose ability made it, and on
+/// the stack the ability stands alone (CR 113.7a).
+/// - Herd Heirloom: Yargle and Multani gains trample and the draw trigger; the
+///   Heirloom is destroyed and both stay; combat damage draws a card; next
+///   turn both are gone. A later "loses all abilities" (Turn to Frog,
+///   CR 613.7) takes both.
+/// - Lightning Volley: the Elves there at resolution each have the ability
+///   after the spell is gone, a later Elf and seat 1's Bears do not; an
+///   activation resolves after its Elf died; next turn none has it.
+#[test]
+fn resolved_grants_outlive_their_source_and_end_with_their_effect() {
+    let (mut g, heirloom, yargle) = heirloomed("Disenchant", ["Plains", "Plains"]);
+    Driver::cast(&mut g, CardId(2));
+    let r = Driver::request(&mut g, u64::MAX);
+    g.respond(r.player, r.id, r.targets(vec![heirloom]))
+        .unwrap();
+    Driver::pay(&mut g, &[3, 4]);
+    settle_on(&mut g, None);
+    assert!(g.current(heirloom).is_err());
+    assert!(
+        g.current_keywords(yargle)
+            .contains(&KeywordAbility::Trample)
+    );
+    let drawn = hand(&g, 0);
+    assert!(swing(&mut g, yargle));
+    assert_eq!(hand(&g, 0), drawn + 1);
+    main_phase_of(&mut g, PlayerId(1));
+    assert!(
+        !g.current_keywords(yargle)
+            .contains(&KeywordAbility::Trample)
+    );
+    assert!(g.state.rules.effects.is_empty());
+    checked(&g);
+
+    let (mut g, _, yargle) = heirloomed("Turn to Frog", ["Island", "Island"]);
+    Driver::cast(&mut g, CardId(2));
+    let r = Driver::request(&mut g, u64::MAX);
+    g.respond(r.player, r.id, r.targets(vec![yargle])).unwrap();
+    Driver::pay(&mut g, &[3, 4]);
+    settle_on(&mut g, None);
+    assert!(
+        !g.current_keywords(yargle)
+            .contains(&KeywordAbility::Trample)
+    );
+    let drawn = hand(&g, 0);
+    assert!(!swing(&mut g, yargle));
+    assert_eq!(hand(&g, 0), drawn);
+
+    let mut g = game(&[
+        ("Lightning Volley", 0, true),
+        ("Mountain", 0, false),
+        ("Mountain", 0, false),
+        ("Mountain", 0, false),
+        ("Mountain", 0, false),
+        ("Llanowar Elves", 0, false),
+        ("Llanowar Elves", 0, false),
+        ("Llanowar Elves", 0, true),
+        ("Forest", 0, false),
+        ("Grizzly Bears", 1, false),
+    ]);
+    let (first, second, later, bears) = (
+        Driver::object(&g, 5),
+        Driver::object(&g, 6),
+        Driver::object(&g, 7),
+        Driver::object(&g, 9),
+    );
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[1, 2, 3, 4]);
+    settle_on(&mut g, None);
+    Driver::cast(&mut g, CardId(7));
+    Driver::pay(&mut g, &[8]);
+    settle_on(&mut g, None);
+    let [shot, ping] = [first, second].map(|elf| {
+        let [grant] = <[_; 1]>::try_from(g.granted_activated_abilities(elf)).unwrap();
+        assert!(matches!(grant, GrantedAbilityId::Effect { .. }));
+        activate(elf, grant)
+    });
+    assert_eq!(offered(&mut g), vec![shot.clone(), ping.clone()]);
+    assert_eq!(g.granted_activated_abilities(later), vec![]);
+    assert_eq!(g.granted_activated_abilities(bears), vec![]);
+    Driver::action(&mut g, shot);
+    let r = Driver::request(&mut g, u64::MAX);
+    let seat = TargetEntity::Player {
+        player: PlayerId(1),
+    };
+    g.respond(r.player, r.id, r.entity_targets(vec![seat]))
+        .unwrap();
+    Driver::action(&mut g, ping);
+    let r = Driver::request(&mut g, u64::MAX);
+    let elf = TargetEntity::Object { object: first };
+    g.respond(r.player, r.id, r.entity_targets(vec![elf]))
+        .unwrap();
+    Driver::request(&mut g, u64::MAX);
+    checked(&g);
+    settle_on(&mut g, None);
+    assert!(g.current(first).is_err());
+    assert_eq!(g.state.rules.players[1].life, Quantity::from(39));
+    main_phase_of(&mut g, PlayerId(1));
+    assert_eq!(g.granted_activated_abilities(second), vec![]);
+    checked(&g);
 }

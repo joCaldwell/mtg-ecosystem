@@ -264,6 +264,12 @@ fn public_candidate_order(
                             JointRule::Distinct { slots }
                         }
                         rule @ JointRule::Total { .. } => rule,
+                        // A slot listed twice counts twice: sort, no dedup.
+                        JointRule::Filled { slots, min, max } => {
+                            let mut slots: Vec<u32> = slots.iter().map(s).collect();
+                            slots.sort_unstable();
+                            JointRule::Filled { slots, min, max }
+                        }
                     })
                     .collect(),
             }
@@ -497,12 +503,27 @@ fn beginning_candidates(
                     });
                 }
             }
+            // CR 707.9a: abilities copy exceptions added to its values.
+            for index in 0..txn.gained_abilities(obj).len() {
+                let ability = ActivatedAbilityIdentity::Gained {
+                    index: u32::try_from(index).map_err(|_| "gained ability index limit")?,
+                };
+                if txn.validate_activation(player, id, ability).is_ok() {
+                    actions.push(Action::ActivateAbility {
+                        object: id,
+                        ability,
+                    });
+                }
+            }
         }
         // CR 113.10a, 602.1: abilities a static grants this permanent.
         if priority && controlled {
             let mut grants = txn.granted_activated_abilities(id)?;
             ability_layers::order_grant_offers(txn, &mut grants, |(grant, _)| {
-                Some((*grant, txn.object_handle_id(player, grant.grantor).ok()))
+                let handle = grant
+                    .grantor()
+                    .and_then(|g| txn.object_handle_id(player, *g).ok());
+                Some((*grant, handle))
             });
             for (grant, _) in grants {
                 let ability = ActivatedAbilityIdentity::Granted { grant };

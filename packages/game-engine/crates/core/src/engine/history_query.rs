@@ -58,7 +58,7 @@ impl From<&ObjectBefore> for HistoryAppearance {
             controller: facts.controller,
             transforms: facts.transforms,
             face_down: facts.face_down,
-            copy: facts.copy,
+            copy: facts.copy.clone(),
             characteristics: facts.characteristics.clone(),
         }
     }
@@ -504,7 +504,7 @@ fn validate_history_appearance(
             source: object,
             transforms: fact.transforms,
             face_down: fact.face_down,
-            copy: fact.copy,
+            copy: fact.copy.as_ref(),
         },
         fact.zone,
         &fact.characteristics,
@@ -550,8 +550,7 @@ fn validate_completion(
             .zip(appearance.object)
             .ok_or_else(invalid)?;
         let (owner, face) = completion_owner(txn, previous, cast.spell.face_down)?;
-        let mut mana_value = cast.spell.characteristics.printed_mana_value();
-        mana_value.add(&spell.x);
+        let mana_value = cast.spell.characteristics.stack_mana_value(Some(&spell.x));
         if cast_turn != turn
             || previous.card != entrant.card
             || previous.incarnation.checked_add(1) != Some(entrant.incarnation)
@@ -1243,7 +1242,7 @@ fn history_matches(
                 participant,
                 defender,
                 counterpart: None,
-                candidate: false,
+                candidate,
             },
             HistoryFact::Declared {
                 role: actual_role,
@@ -1252,7 +1251,12 @@ fn history_matches(
                 ..
             },
         ) => {
-            (*role == HistoryCombatRole::Either || role == actual_role)
+            // CR 400.7: a candidate is the declared incarnation itself.
+            (!candidate
+                || appearance.object.is_some()
+                    && appearance.object.map(same_incarnation)
+                        == context.candidate.map(same_incarnation))
+                && (*role == HistoryCombatRole::Either || role == actual_role)
                 && defender.is_none_or(|selector| {
                     attacked.is_some_and(|player| context.player_matches(selector, player))
                 })

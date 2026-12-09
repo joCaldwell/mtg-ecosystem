@@ -97,8 +97,8 @@ export function sameKey(a: TriggerKey, b: TriggerKey): boolean {
 }
 
 /** A stack entry's trigger key: an intrinsic ability by its card and index,
- * a granted one by its grantor's card (only when the grantor is visible),
- * static ability and change, an effect-given one by its installer's card
+ * a static's grant by its grantor's card (only when the grantor is visible),
+ * static ability and change (a resolved effect's grant gets none), an effect-given one by its installer's card
  * (only when the installer is visible), a rule trigger by its label. */
 export function triggerKey(entry: Pick<StackEntry, 'triggered'>, objects: PermittedView['objects']): TriggerKey | null {
   const t = entry.triggered;
@@ -107,9 +107,12 @@ export function triggerKey(entry: Pick<StackEntry, 'triggered'>, objects: Permit
   if (ability.origin === 'intrinsic') return t.oracle_id ? { origin: 'intrinsic', oracle: t.oracle_id, index: ability.index } : null;
   if (ability.origin === 'rule') return { origin: 'rule', label: ability.label };
   if (ability.origin === 'granted') {
+    // A resolved effect's grant names no grantor card: no key then (CR 611.2).
+    const grant = ability.grant;
+    if (grant.grant !== 'static') return null;
     // The grantor's handle no longer resolves once it has left: no key then.
-    const oracle = objects.find((o) => o.handle === ability.grant.grantor)?.oracle_id;
-    return oracle ? { origin: 'granted', oracle, static: ability.grant.static_ability, change: ability.grant.change } : null;
+    const oracle = objects.find((o) => o.handle === grant.grantor)?.oracle_id;
+    return oracle ? { origin: 'granted', oracle, static: grant.static_ability, change: grant.change } : null;
   }
   if (ability.origin === 'effect') {
     const oracle = objects.find((o) => o.handle === ability.installer)?.oracle_id;

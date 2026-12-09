@@ -44,19 +44,19 @@ use std::collections::BTreeSet;
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "2c444f9a2362998e8a91b521dabdcfaaec54e0a5bf8be831d3b3bb71bf3bc504",
+    "187b87bb1574b709b15df4d5393b4edc3e9e51e6f674ad2b2084e507bf1f6192",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,
-    "95638e4982a922892ff12e411f48a9eefd437b12ccd70aa5b7339451fe253fa9",
+    "29fd8b209e74b14ad5770a51220b2a1712bd2b17db2433f2679d7d05e3bf2f59",
 );
 const WORK_PIN: (u32, &str) = (
     71,
-    "fd804fb9ec1e57e768a6c2bc4550c0a1cf8e1e51dab2b189d2b2b1e1827d823e",
+    "99c711c3f23fcbfb775fc8f04492c6fe13a4e92465ad3547f6da242edf8296b0",
 );
 const CAPTURE_PIN: (u32, &str) = (
     3,
-    "213bc32cc194a69f1a460831d315a85a99e8b7dee48cb63a04ea0dc553675f07",
+    "df04df2635d31dd1b74b94e0a73310122cbbdd4aa6bae2798bfaf89312a8be8b",
 );
 
 #[test]
@@ -320,7 +320,7 @@ fn granted_mana() -> Game {
     let answer = d
         .pick_one(&Candidate::ManaAbility {
             ability: ManaAbilityIdentity::Granted {
-                grant: mtg_core::GrantedAbilityId {
+                grant: mtg_core::GrantedAbilityId::Static {
                     grantor: Driver::object(&game, 0),
                     static_ability,
                     change: 0,
@@ -525,7 +525,10 @@ fn suspended_land_play_rejects_rehashed_tampering() {
             "cause" => frame["entry"]["cause"] = serde_json::json!(BatchCause::Fixture),
             "decision_id" => frame["entry"]["cause"]["decision_id"] = u64::MAX.into(),
             "resume" => forged.state.rules.frames[0] = Frame::Transition,
-            "timing" => forged.state.rules.turn.step = TurnStep::Upkeep,
+            "timing" => {
+                forged.state.rules.turn.step = TurnStep::Upkeep;
+                forged.state.rules.turn.schedule = PhaseSchedule::printed_through(TurnStep::Upkeep);
+            }
             "allowance" => forged.state.rules.turn.lands_played = 1,
             _ => unreachable!(),
         }
@@ -678,7 +681,7 @@ fn chosen_cost_shapes() -> Vec<Game> {
     for action in [ChosenCostAction::Discard, ChosenCostAction::Tap] {
         forest.activated.push(ActivatedAbility {
             keyword: None,
-            x_mana_cost: false,
+            x_mana: 0,
             hybrid_mana: vec![],
             modal: None,
             cost_changes: vec![],
@@ -862,7 +865,7 @@ fn activation_condition_shapes() -> Vec<Game> {
         if d.name == "Forest" {
             d.activated.push(ActivatedAbility {
                 keyword: None,
-                x_mana_cost: false,
+                x_mana: 0,
                 hybrid_mana: vec![],
                 cost: ActivationCost(vec![CostTerm::Mana {
                     cost: ManaCost {
@@ -1380,7 +1383,7 @@ fn suspended_activation_orders() -> Vec<Game> {
     ring.activated.push(ActivatedAbility {
         keyword: None,
         functioning_zone: FunctioningZone::Battlefield,
-        x_mana_cost: false,
+        x_mana: 0,
         hybrid_mana: vec![],
         restriction: None,
         cost,
@@ -1904,7 +1907,7 @@ fn loyalty_activation() -> String {
     walker.characteristics.loyalty = Some(3.into());
     walker.activated.push(ActivatedAbility {
         keyword: None,
-        x_mana_cost: false,
+        x_mana: 0,
         hybrid_mana: vec![],
         modal: None,
         cost_changes: vec![],
@@ -2497,6 +2500,7 @@ fn registered_exile_capture() -> Game {
                 to: Destination::Battlefield {
                     controller: PlayerExpr::OwnerOf { object },
                     tapped: false,
+                    counters: vec![],
                 },
             })),
         },
@@ -3374,6 +3378,7 @@ fn token_identity_shapes() -> String {
             source: original,
             origin: Some(TokenOrigin {
                 stack_id: StackId(42),
+                key: serde_json::from_value(serde_json::json!({ "card": original.card })).unwrap(),
                 instruction: 0,
                 path: Vec::new(),
             }),
@@ -3775,7 +3780,7 @@ fn linked_return_shapes() -> [String; 2] {
         "source": source,
         "exiled": exiled,
         "movement": OccurrenceId { batch: 1, path: vec![] },
-        "waits_for_trigger": true,
+        "linked_ability": true,
     });
     sample["state"]["linked_exile"] = serde_json::json!([link]);
     let retained = serde_json::to_string(&sample).unwrap();
@@ -3984,7 +3989,7 @@ fn damage_settlement_shape(redirected: bool) -> String {
     let mut applications = vec![DamageApplication {
         qualification: None,
         damage,
-        effect: effect.clone(),
+        effect,
         before: 4.into(),
         after: 3.into(),
         prevented: 1.into(),
@@ -4019,7 +4024,7 @@ fn damage_settlement_shape(redirected: bool) -> String {
                     recipient: final_recipient,
                     original_amount: 4.into(),
                     amount: 3.into(),
-                    applied: applications.iter().map(|row| row.effect.clone()).collect(),
+                    applied: applications.iter().map(|row| row.effect).collect(),
                 }],
                 applications,
             }),
@@ -4199,6 +4204,10 @@ fn settled_action_shapes() -> String {
                             destination: Zone::Exile,
                             applied: vec![MoveReplacementKey::Static {
                                 source: object,
+                                key: serde_json::from_value(
+                                    serde_json::json!({ "card": object.card })
+                                )
+                                .unwrap(),
                                 ability: 0
                             }],
                         }),

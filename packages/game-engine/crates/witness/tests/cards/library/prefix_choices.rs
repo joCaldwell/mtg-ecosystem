@@ -432,7 +432,7 @@ fn cor14_simultaneous_grants_keep_observer_order_independent_of_physical_ids() {
                                 .view
                                 .objects
                                 .iter()
-                                .find(|grantor| grantor.handle == ability.id.grantor)
+                                .find(|grantor| Some(&grantor.handle) == ability.id.grantor())
                                 .unwrap()
                                 .oracle_id
                                 .clone()
@@ -464,7 +464,9 @@ fn cor14_simultaneous_grants_keep_observer_order_independent_of_physical_ids() {
                 else {
                     panic!("expected a granted mana ability");
                 };
-                let grantor = game.handle_for(choice.player, grant.grantor).unwrap();
+                let grantor = game
+                    .handle_for(choice.player, *grant.grantor().unwrap())
+                    .unwrap();
                 let mut game = restored.fork();
                 Driver::answer(
                     &mut game,

@@ -85,12 +85,40 @@ impl RulesState {
     pub(in crate::engine) fn layer_cache(
         &self,
     ) -> &std::sync::OnceLock<Arc<crate::engine::layers::types::GlobalTypes>> {
-        &self.layers.0
+        &self.layers.types
+    }
+    /// CR 613.2a, 613.7b: each incarnation's latest resolved copy effect,
+    /// derived once from these tables; of one timestamp, the later created.
+    pub(in crate::engine) fn copy_effects(
+        &self,
+    ) -> &std::collections::BTreeMap<ObjectId, crate::engine::CopiedValues> {
+        self.layers.copies.get_or_init(|| {
+            let mut latest = std::collections::BTreeMap::new();
+            for effect in &self.tables.effects {
+                if let crate::engine::ResolvedEffectKind::Copy { target, values } = &effect.kind {
+                    latest
+                        .entry(*target)
+                        .and_modify(|(at, kept)| {
+                            if effect.timestamp >= *at {
+                                (*at, *kept) = (effect.timestamp, values);
+                            }
+                        })
+                        .or_insert((effect.timestamp, values));
+                }
+            }
+            latest
+                .into_iter()
+                .map(|(target, (_, values))| (target, values.clone()))
+                .collect()
+        })
     }
 }
 /// Equal for every pair, so the cache never distinguishes two states.
 #[derive(Clone, Default)]
-pub struct LayerCache(std::sync::OnceLock<Arc<crate::engine::layers::types::GlobalTypes>>);
+pub struct LayerCache {
+    types: std::sync::OnceLock<Arc<crate::engine::layers::types::GlobalTypes>>,
+    copies: std::sync::OnceLock<std::collections::BTreeMap<ObjectId, crate::engine::CopiedValues>>,
+}
 impl PartialEq for LayerCache {
     fn eq(&self, _: &Self) -> bool {
         true

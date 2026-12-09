@@ -20,16 +20,15 @@ pub(super) struct SpellCostChoices<'a> {
     pub without_mana_cost: bool,
     pub ordinary_graveyard: bool,
 }
-/// Pure construction: substitute only base, then X/additionals/increases.
+/// Pure construction: substitute only base, then the X part
+/// ([`mtg_contracts::x_part`]), additionals and increases.
 fn total_cost(
     mut base: ManaCost,
-    x: Option<&Quantity>,
+    x_part: &Quantity,
     additionals: &[ManaCost],
     increases: &Quantity,
 ) -> ManaCost {
-    if let Some(x) = x {
-        base.generic.add(x);
-    }
+    base.generic.add(x_part);
     for cost in additionals {
         base.generic.add(&cost.generic);
         base.colored.extend_from_slice(&cost.colored);
@@ -154,8 +153,9 @@ impl RulesTxn {
     }
 
     /// CR 601.2f: the tax and static changes for `source`'s total cost
-    /// with `targets` announced target instances: the count the lock
-    /// reads after CR 601.2c, zero in every quote before it.
+    /// with `targets` announced target instances (the count the lock
+    /// reads after CR 601.2c, zero in every quote before it) and the X
+    /// announced or quoted (CR 601.2b, 202.3e).
     #[inline]
     pub(super) fn cost_lock_inputs(
         &self,
@@ -163,8 +163,9 @@ impl RulesTxn {
         caster: PlayerId,
         from: Zone,
         targets: u32,
+        x: Option<&Quantity>,
     ) -> Result<CostLock, String> {
-        cost_lock_inputs(self, source, caster, from, targets)
+        cost_lock_inputs(self, source, caster, from, targets, x)
     }
 
     /// CR 601.2c, 601.2f: whether a static reduction to `source`'s cost
@@ -296,7 +297,7 @@ fn cost_reduced_by_targets(
     source: ObjectId,
     caster: PlayerId,
 ) -> Result<bool, String> {
-    Ok(txn.static_cost_changes(source, caster, 0)?.1)
+    Ok(txn.static_cost_changes(source, caster, 0, None)?.1)
 }
 #[inline]
 fn cast_cost_reduced_by_targets(
@@ -327,6 +328,7 @@ fn cost_lock_inputs(
     caster: PlayerId,
     from: Zone,
     targets: u32,
+    x: Option<&Quantity>,
 ) -> Result<CostLock, String> {
     let increases = if matches!(from, Zone::Command { .. }) {
         if from != (Zone::Command { owner: caster }) {
@@ -336,7 +338,7 @@ fn cost_lock_inputs(
     } else {
         Quantity::zero()
     };
-    let (static_changes, _) = txn.static_cost_changes(source, caster, targets)?;
+    let (static_changes, _) = txn.static_cost_changes(source, caster, targets, x)?;
     Ok(CostLock {
         increases,
         static_changes,
@@ -567,7 +569,8 @@ fn construct_spell_cost(
             }
             cost
         },
-        x,
+        // CR 107.3i, 202.3e: each X in the mana cost adds the announced X.
+        &mtg_contracts::x_part(definition.characteristics.mana_cost_x, x),
         &additional,
         &lock.increases,
     );
@@ -635,6 +638,7 @@ fn spell_lock_at(
         entry.controller,
         entry.cast_from,
         targets,
+        entry.x.as_ref(),
     )?;
     let total = txn.construct_spell_cost(
         entry.source_id()?,
@@ -718,7 +722,7 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
     let additional_pending = !txn.optional_cost_declarations(entry)?.is_empty()
         && entry.selected_additional_costs.is_none();
     let hybrid_pending = needs_choice && entry.hybrid_colors.is_empty();
-    let x_pending = definition.x_mana_cost && entry.x.is_none();
+    let x_pending = definition.announces_x() && entry.x.is_none();
     if (!entry.hybrid_colors.is_empty() && additional_pending)
         || (entry.x.is_some() && (additional_pending || hybrid_pending))
         || (entry.cost_lock.is_some() && (additional_pending || hybrid_pending || x_pending))
@@ -777,7 +781,7 @@ mod tests {
             colored: vec![Color::U],
         };
         assert_eq!(
-            total_cost(base, Some(&4.into()), &[additional], &2.into()),
+            total_cost(base, &4.into(), &[additional], &2.into()),
             ManaCost {
                 generic: 11.into(),
                 colored: vec![Color::W, Color::C, Color::U]

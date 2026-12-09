@@ -6,11 +6,13 @@
 use super::*;
 use crate::step_shape::{PlainMove, is_evaluated, plain_move, reads_x};
 
+mod add_phases;
 pub(crate) mod card_result;
 mod choose_object;
 mod coin;
 mod combat;
 mod continuous;
+mod copy_card;
 mod copy_spell;
 mod counter;
 mod counters;
@@ -303,7 +305,10 @@ pub(super) fn attached_host(
 fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Failure> {
     match object {
         // CR 201.5a: inside a quoted ability the card's name is the grantor.
-        ast::ObjectRef::SelfObject(_) if crate::references::grantor(object) => Ok(Ref::Grantor),
+        ast::ObjectRef::SelfObject(_) if crate::references::grantor(object) => {
+            grantor_allowed()?;
+            Ok(Ref::Grantor)
+        }
         ast::ObjectRef::SelfObject(_) if crate::references::in_quoted() => {
             Err(operand("object", "quoted:self"))
         }
@@ -744,6 +749,16 @@ fn pilot_x_binding(
         return Err(original);
     }
     Ok(Some(amount))
+}
+
+/// CR 201.5a: the card's name inside a quoted ability names the grantor.
+/// A resolving step's grant has none to read once its spell or ability has
+/// resolved (CR 113.7a, 611.2c), so the name is refused there.
+pub(crate) fn grantor_allowed() -> Result<(), Failure> {
+    if crate::references::in_resolving_quote() {
+        return Err(step("gain-abilities", "quoted:grantor"));
+    }
+    Ok(())
 }
 
 /// A step outside every verb module's rows: `verb:<effect>:<detail>`.
@@ -1296,6 +1311,13 @@ pub(crate) fn append_spell_effects(
             if let Some(from) = result_from {
                 card_result::join_instructions(program, from, instruction);
                 crate::references::joined(from);
+                if let Some(Instruction::Kernel {
+                    node: kir::Node::Seq(nodes),
+                    ..
+                }) = program.instructions.get(from)
+                {
+                    crate::references::joined_reader(s, from, nodes.len() - 1);
+                }
             } else {
                 program.instructions.push(instruction);
                 crate::references::lowered(s, program.instructions.len() - 1);
@@ -1465,6 +1487,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             reads_only(s, &["duration", "scope", "modifiers"])?;
             install::modify_spells_cast(cx, e)
         }
+        E::UntapStepSuppression(e) => {
+            reads_only(s, &["what", "step", "duration"])?;
+            install::untap_skip(cx, e)
+        }
         E::Choice(e) => {
             reads_only(s, &["who", "options"])?;
             instruction_choice(cx, e)
@@ -1556,6 +1582,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::Discard(action) => discard::lower(cx, action),
         E::Variant99(life) => life::lower(cx, life),
         E::Variant104(result) => game_result::lower(cx, result),
+        E::AddPhases(phases) => add_phases::lower(cx, phases),
         E::Sacrifice(action) => sacrifice::lower(cx, action),
         E::Damage(action) => damage::lower(cx, action),
         E::PutCounters(action) => counters::lower(cx, action),
@@ -1693,6 +1720,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             )?;
             copy_spell::lower(cx, e)
         }
+        E::CopyCard(e) => {
+            reads_only(s, &["what", "who", "count"])?;
+            copy_card::lower(cx, e)
+        }
         E::ChooseNewTargets(e) => {
             reads_only(s, &["what", "who", "timing", "optional"])?;
             retarget::choose_new(cx, e)
@@ -1708,7 +1739,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::SkipTime(_)
         | E::AddTurns(_)
         | E::AddSteps(_)
-        | E::AddPhases(_)
         | E::Variant4(_)
         | E::RollDice(_)
         | E::RollAgain(_)
@@ -1777,7 +1807,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::DoubleLifeTotal(_)
         | E::DoubleManaPool(_)
         | E::RemoveFromCombat(_)
-        | E::UntapStepSuppression(_)
         | E::Fateseal(_)
         | E::PutSticker(_)
         | E::DoubleCounters(_)
@@ -1792,7 +1821,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::LookTopMayRevealForMana(_)
         | E::FightEachOther(_)
         | E::Modal(_)
-        | E::CopyCard(_)
         | E::ChangeText(_)
         | E::RedirectDamage(_)
         | E::CastLimit(_)

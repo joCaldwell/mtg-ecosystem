@@ -202,7 +202,7 @@ pub(super) fn exile_source(
 /// activation has no announcement route for X or hybrid symbols.
 pub(super) fn lower(costs: &[ast::Cost]) -> Result<ActivationCost, Failure> {
     match announced_terms(costs)? {
-        (cost, hybrid, false) if hybrid.is_empty() => Ok(cost),
+        (cost, hybrid, 0) if hybrid.is_empty() => Ok(cost),
         _ => Err(unsupported(
             "source.mana_cost",
             "variable/hybrid/Phyrexian/special mana is not supported",
@@ -211,18 +211,18 @@ pub(super) fn lower(costs: &[ast::Cost]) -> Result<ActivationCost, Failure> {
 }
 
 /// CR 107.3a, 107.4e-f, 602.2b: the cost with its fixed mana, and the hybrid
-/// symbols and leading X its activation announces. Both routes read the
+/// symbols and the count of leading X symbols its activation announces. Both routes read the
 /// same printed terms. The caller supplies its own CR 602/605 announcement
 /// site and checks which bindings it can supply.
 pub(crate) fn announced_terms(
     costs: &[ast::Cost],
-) -> Result<(ActivationCost, Vec<ColorHybridSymbol>, bool), Failure> {
+) -> Result<(ActivationCost, Vec<ColorHybridSymbol>, u8), Failure> {
     if costs.is_empty() {
         return Err(unsupported("compose.cost", "missing activation cost"));
     }
     let mut terms = Vec::with_capacity(costs.len());
     let mut hybrid = Vec::new();
-    let mut x = false;
+    let mut x = 0;
     for cost in costs {
         let term = match cost {
             ast::Cost::TapSelf(_) => CostTerm::TapSource,

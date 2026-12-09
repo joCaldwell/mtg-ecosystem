@@ -343,7 +343,7 @@ fn damage_fact_matches(
             .any(|blocker| same_incarnation(*blocker, fact.object)),
         Atom::ManaValue { cmp, value } => value
             .as_fixed()
-            .is_some_and(|bound| compare(&c.printed_mana_value(), *cmp, bound)),
+            .is_some_and(|bound| compare(&txn.mana_value_of(fact.object, c), *cmp, bound)),
         Atom::Power { cmp, value } => stat(&c.power, cmp, value),
         Atom::Toughness { cmp, value } => stat(&c.toughness, cmp, value),
         Atom::Keyword { keyword } => fact.keywords.contains(keyword),

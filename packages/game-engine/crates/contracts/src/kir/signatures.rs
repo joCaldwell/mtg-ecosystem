@@ -21,6 +21,8 @@ pub enum EvaluatedVerb {
     /// CR 608.2g: cast or play exact cards during resolution.
     Play,
     CreateTokens,
+    /// CR 707.12: copies of cards, made in each card's zone.
+    CopyCard,
     /// CR 400.3, 400.7: a zone change.
     Move,
     AdditionalLandPlays,
@@ -119,9 +121,10 @@ impl OperandClass {
             SetExpr::Pool { pool } => Self::reference(pool),
             SetExpr::Targets { .. } => Some(Self::Target),
             SetExpr::EventMembers { .. } => Some(Self::EventObject),
-            SetExpr::Result { .. } | SetExpr::LiveResult { .. } | SetExpr::Captured {} => {
-                Some(Self::StepResult)
-            }
+            SetExpr::Result { .. }
+            | SetExpr::LiveResult { .. }
+            | SetExpr::Captured {}
+            | SetExpr::LinkedExile {} => Some(Self::StepResult),
             SetExpr::Revealed { .. } => Some(Self::Bound),
             // Each part is classified on its own (`sets`).
             SetExpr::Union { .. } => None,
@@ -642,6 +645,25 @@ const TOKENS: VerbSignature = VerbSignature {
     projections: &[StepRole::Objects],
 };
 
+/// CR 707.12, 608.2h: the cards an earlier step of the instruction (or the
+/// source's linked exile) holds, and how many copies of each; the step's
+/// objects are the copies.
+const COPY_CARD: VerbSignature = VerbSignature {
+    verb: EvaluatedVerb::CopyCard,
+    slots: &[
+        OperandSlot {
+            field: "what",
+            accepts: &[OperandClass::StepResult],
+            quantity: None,
+            absent: Absent::SkipVerb,
+        },
+        quantity(QuantityDomain::Positive),
+    ],
+    distribution: Distribution::Single,
+    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    projections: &[StepRole::Objects],
+};
+
 /// The operands of an evaluated verb, in signature slot order.
 #[derive(Clone, Copy, Debug)]
 pub enum Evaluated<'a> {
@@ -728,6 +750,10 @@ pub enum Evaluated<'a> {
         without_mana_cost: bool,
         any_number: bool,
     },
+    CopyCard {
+        what: &'a SetExpr,
+        count: &'a Amount,
+    },
 }
 
 impl<'a> Evaluated<'a> {
@@ -739,6 +765,7 @@ impl<'a> Evaluated<'a> {
             Self::PlayerAmount { amount, .. }
             | Self::ExistingCounters { amount, .. }
             | Self::Tokens { count: amount, .. }
+            | Self::CopyCard { count: amount, .. }
             | Self::PartitionLibrary { amount, .. } => Some(amount),
             Self::Discard { amount, .. } | Self::Sacrifice { count: amount, .. } => amount,
             Self::Search { search, .. } => Some(&search.maximum),
@@ -796,6 +823,10 @@ impl<'a> Evaluated<'a> {
             Self::GrantPlay { what, .. } | Self::Play { what, .. } => {
                 vec![(slot(0), OperandClass::set(what))]
             }
+            Self::CopyCard { what, count } => vec![
+                (slot(0), OperandClass::set(what)),
+                (slot(1), OperandClass::amount(count)),
+            ],
             Self::ChangeFace { what, .. } | Self::Counter { what } => {
                 vec![(slot(0), OperandClass::reference(what))]
             }
@@ -957,6 +988,9 @@ impl Verb {
                     any_number: *any_number,
                 },
             )),
+            Self::CopyCard { what, count } => {
+                Some((&COPY_CARD, Evaluated::CopyCard { what, count }))
+            }
             Self::GrantPlay {
                 what,
                 action,
@@ -1364,6 +1398,7 @@ pub fn optional_feasible(node: &Node) -> bool {
                 }
                 (
                     V::Draw
+                    | V::CopyCard
                     | V::GainLife
                     | V::LoseLife
                     | V::Mill

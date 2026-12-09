@@ -187,6 +187,9 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
     let entry_choices = entry_choices(&typed);
     let cost_sacrifice = cost_sacrifice(&typed);
     let linked_exile = linked_exile::pair(&typed);
+    let linked_reads: Vec<_> = (0..typed.len())
+        .map(|block| linked_exile::read_operands(&typed, block))
+        .collect();
     let mut blocks = Vec::with_capacity(typed.len());
     for (block, (typed, line)) in typed.iter().zip(&face.lines).enumerate() {
         super::probe::at_block(block);
@@ -212,6 +215,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
         if linked_exile.is_some_and(|(_, leave)| leave == block) {
             whole.extend(linked_exile::RETURN_OPERANDS.map(str::to_owned));
         }
+        whole.extend(linked_reads[block].iter().cloned());
         for operand in &whole {
             paths.omit_subtree(operand);
         }
@@ -950,12 +954,14 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::AdditionalLandPlays(_)
                 | E::Amass(_)
                 | E::Become(_)
+                | E::UntapStepSuppression(_)
                 | E::Cant(_)
                 | E::CardType(_)
                 | E::Choice(_)
                 | E::Color(_)
                 | E::CombatRule(_)
                 | E::CopyStackObject(_)
+                | E::CopyCard(_)
                 | E::ChooseNewTargets(_)
                 | E::ChangeTargets(_)
                 | E::Counter(_)
@@ -1014,6 +1020,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
                 | E::Variant52(_)
                 | E::Variant99(_)
                 | E::Variant104(_)
+                | E::AddPhases(_)
                 | E::Vote(_)
                 | E::Variant105(_)
                 | E::Variant111(_)
@@ -1084,6 +1091,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::Group(_)
             | S::Modify(_)
             | S::PlayPermission(_)
+            | S::PlayerCombatRule(_)
             | S::PlayerRule(_)
             | S::PreventDamage(_)
             | S::Reveal(_)
@@ -2714,10 +2722,13 @@ impl<'a> Walker<'a> {
             return Ok(());
         }
         // CR 502.3: "its controller's untap step" is fixed by the typed
-        // untap-step static and names no player of the block.
+        // untap-step static or effect and names no player of the block.
         if (field, word) == ("owner", "each-affected-objects-controller")
             && path.strip_suffix("/step/owner").is_some_and(|effect| {
-                self.tree.nodes(effect).any(|node| {
+                matches!(
+                    self.paths.effect(effect),
+                    Some(ast::Effect::UntapStepSuppression(_))
+                ) || self.tree.nodes(effect).any(|node| {
                     matches!(
                         node,
                         ast::AbilityNode::StaticEffect(ast::StaticEffect::UntapStepSuppression(_))
@@ -3479,6 +3490,12 @@ impl<'a> Walker<'a> {
                 {
                     self.refer(path.to_owned(), affected);
                 }
+                // CR 707.12: "the copy" / "the copies" are the objects of
+                // the one earlier copy-card step of this mode.
+                Reference::Object(ObjectRef::CopyResult(_)) => {
+                    let copy = self.copy_card_step(path)?;
+                    self.refer(path.to_owned(), step_result(&copy, StepResultRole::Objects));
+                }
                 _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
             }
         } else if printed_ref == Some("affected-object")
@@ -3973,6 +3990,30 @@ impl<'a> Walker<'a> {
     /// CR 608.2g, 614.1a: in "If that spell would be put into a graveyard,
     /// exile it instead." right after a sentence that casts a card while
     /// resolving, "that spell" is the spell that cast made.
+    /// The one copy-card step of `path`'s mode before `path`.
+    fn copy_card_step(&self, path: &str) -> Proof<String> {
+        let (mode, _) = mode_split(path);
+        let mut copies = vec![];
+        for sentence in (0..)
+            .map(|s| format!("{mode}/effects/{s}"))
+            .take_while(|sentence| self.paths.sentence(sentence).is_some())
+        {
+            for step in (0..)
+                .map(|k| format!("{sentence}/steps/{k}"))
+                .take_while(|step| self.paths.effect(step).is_some())
+            {
+                if matches!(self.paths.effect(&step), Some(ast::Effect::CopyCard(_)))
+                    && after(&step, path)
+                    && !path.starts_with(&format!("{step}/"))
+                {
+                    copies.push(step);
+                }
+            }
+        }
+        let [copy] = <[String; 1]>::try_from(copies).map_err(|_| no("ref:copy-result"))?;
+        Ok(copy)
+    }
+
     fn cast_spell(&self, path: &str) -> Option<String> {
         let step = path.strip_suffix("/replacement/event/what")?;
         let ast::Effect::CreateReplacement(replacement) = self.paths.effect(step)? else {

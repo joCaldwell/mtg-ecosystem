@@ -71,7 +71,15 @@ pub(super) fn funding(
             };
             let h = match action {
                 Action::Cast { card } | Action::CastBackFace { card } => card,
-                Action::ActivateAbility { object, .. } => object,
+                Action::ActivateAbility {
+                    object,
+                    ability:
+                        ActivatedAbilityIdentity::Printed { .. }
+                        | ActivatedAbilityIdentity::Gained { .. },
+                } => object,
+                // CR 113.10a: a granted ability's grantor is priced by the
+                // exact rules decision.
+                Action::ActivateAbility { .. } => return 2,
                 // The exact rules decision prices a face-down cast and the
                 // turn-face-up special action (CR 702.37a, e).
                 Action::CastFaceDown { .. } | Action::TurnFaceUp { .. } => return 2,
@@ -80,7 +88,29 @@ pub(super) fn funding(
             let Some(obj) = v.objects.iter().find(|obj| &obj.handle == h) else {
                 return 2;
             };
-            let Some(def) = c.definition_by_oracle_id(&obj.oracle_id) else {
+            // CR 707.2, 707.9a, 113.7a: an activated ability is read from
+            // the values that define it: a copy's copied card, or the card a
+            // gained ability is printed on, as that printed ability.
+            let (oracle_id, printed) = match action {
+                Action::ActivateAbility {
+                    ability: ActivatedAbilityIdentity::Printed { index },
+                    ..
+                } => (
+                    obj.copied_oracle_id.as_deref().unwrap_or(&obj.oracle_id),
+                    *index,
+                ),
+                Action::ActivateAbility {
+                    ability: ActivatedAbilityIdentity::Gained { index },
+                    ..
+                } => match obj.gained_abilities.get(*index as usize) {
+                    Some(gained) if gained.face.is_front() => {
+                        (gained.oracle_id.as_str(), gained.index)
+                    }
+                    _ => return 2,
+                },
+                _ => (obj.oracle_id.as_str(), 0),
+            };
+            let Some(def) = c.definition_by_oracle_id(oracle_id) else {
                 return 2;
             };
             // Alternate-face costs are handled by the exact rules decision.
@@ -131,11 +161,8 @@ pub(super) fn funding(
                     }
                     (cost, def.characteristics.hybrid_mana.as_slice())
                 }
-                Action::ActivateAbility {
-                    ability: ActivatedAbilityIdentity::Printed { index },
-                    ..
-                } => {
-                    let Some(a) = def.activated.get(*index as usize) else {
+                Action::ActivateAbility { .. } => {
+                    let Some(a) = def.activated.get(printed as usize) else {
                         return 2;
                     };
                     let terms = &a.cost;
@@ -207,11 +234,7 @@ mod tests {
             viewer: player,
             active: Some(player),
             turn_owner: player,
-            turn: TurnState {
-                number: 1,
-                step: TurnStep::PrecombatMain,
-                lands_played: 0,
-            },
+            turn: TurnState::new(1, TurnStep::PrecombatMain),
             live_turn_order: vec![player],
             commanders: vec![],
             priority: Some(player),

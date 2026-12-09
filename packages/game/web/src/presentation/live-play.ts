@@ -178,6 +178,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const effects = liveEffects(view.effects ?? [], {
     viewer: view.viewer, turn: view.turn.number, active: view.active, players: view.players.map((player) => player.player), player: name,
     object: (handle) => byHandle.has(handle) ? named(handle) : null,
+    oracle: (oracleId) => printed.get(oracleId)?.faces.map((f) => f.name).join(' // ') ?? null,
     source: (origin) => {
       const object = origin.source.current ? byHandle.get(origin.source.current) : undefined;
       const print = printed.get(origin.oracle_id);
@@ -190,8 +191,6 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
         ...(shown ? { id: aliases.get(object.handle) ?? object.handle } : {}),
       };
     },
-    creatures: () => view.objects.filter((object) => object.zone.zone === 'battlefield').filter((object) => object.characteristics?.kind === 'creature' || !!object.characteristics?.additional_types?.includes('creature'))
-      .map((object) => object.handle),
     card: (handle) => aliases.get(handle) ?? handle,
   });
   return {

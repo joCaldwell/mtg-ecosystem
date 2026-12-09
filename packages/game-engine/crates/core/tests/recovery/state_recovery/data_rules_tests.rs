@@ -10,9 +10,6 @@ fn profile_data_is_strict_and_every_default_pod_is_admitted() {
         )
         .unwrap();
         let mut raw = serde_json::to_value(profile).unwrap();
-        raw["commander_policy"]["eligibility"] = "any_card".into();
-        assert!(strict_read::<MatchProfile>(&raw.to_string()).is_err());
-        raw = serde_json::to_value(profile).unwrap();
         raw["commander_policy"]["color_identity"] = "ignore".into();
         assert!(strict_read::<MatchProfile>(&raw.to_string()).is_err());
         raw = serde_json::to_value(profile).unwrap();

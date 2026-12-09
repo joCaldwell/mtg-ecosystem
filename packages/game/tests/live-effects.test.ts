@@ -20,8 +20,8 @@ const names: EffectNames = {
   players: [0, 1, 2],
   player: (n) => n === 0 ? 'You' : `Seat ${n + 1}`,
   object: (handle) => OBJECTS[handle] ?? null,
+  oracle: (oracleId) => oracleId === 'copied' ? 'Copied Card' : null,
   source: () => ({ name: 'Source Card', image: null, id: 'src' }),
-  creatures: () => ['a', 'b'],
   card: (handle) => `card-${handle}`,
 };
 const origin = { source: { announced: 'src', current: 'src' }, oracle_id: 'oracle', controller: 0 };
@@ -42,6 +42,10 @@ test('every effect arm is said from its structure', () => {
 
   assert.equal(say(effect('activation_prohibition', { target: target('a'), abilities: 'all' })).text, 'Activated abilities can’t be activated');
   assert.equal(say(effect('activation_prohibition', { target: target('a'), abilities: 'non_mana' })).text, 'Non-mana activated abilities can’t be activated');
+  const skip = say(effect('untap_skip', { target: target('a'), next: true }, { duration: 'indefinite' }));
+  assert.deepEqual([skip.text, skip.endsLabel, skip.affects], ['Doesn’t untap during its controller’s next untap step', 'Through its controller’s next untap step', 'Alpha']);
+  const copy = say(effect('copy', { target: target('a'), copied_oracle_id: 'copied' }));
+  assert.deepEqual([copy.text, copy.affects], ['Copy of Copied Card', 'Alpha']);
 
   const exiled = say(effect('move_replacement', { target: target('a'), from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead: { to: 'exile' } }));
   assert.equal(exiled.text, 'If it would die, exile it instead');
@@ -53,13 +57,16 @@ test('every effect arm is said from its structure', () => {
   const one = say(effect('combat_prohibition', { affects: { scope: 'target', target: target('b') }, restriction: 'attack_each_combat' }));
   assert.equal(one.text, 'Attacks each combat if able');
   assert.deepEqual(one.cards, ['card-b']);
-  const all = say(effect('combat_prohibition', { affects: { scope: 'creatures' }, restriction: 'cant_block' }));
-  assert.equal(all.text, 'Creatures can’t block');
-  assert.deepEqual(all.cards, ['card-a', 'card-b']);
-  assert.equal(all.table, true);
-  const ground = say(effect('combat_prohibition', { affects: { scope: 'creatures_without_flying' }, restriction: 'cant_attack' }));
+  // CR 611.2c: a class names no cards; "you" is the effect's controller.
+  const opponents = { atom: 'controlled_by' as const, player: { player: 'opponents_of' as const, of: { player: 'is' as const, who: { ref: 'controller' as const, role: 'static_controller' as const } } } };
+  const yours = say(effect('combat_prohibition', { affects: { scope: 'matching', filter: [{ atom: 'type', kind: 'creature' }, opponents] }, restriction: 'cant_block' }, thisTurn, 1));
+  assert.equal(yours.text, 'Creatures Seat 2’s opponents control can’t block');
+  assert.deepEqual(yours.cards, []);
+  assert.equal(yours.table, true);
+  const ground = say(effect('combat_prohibition', { affects: { scope: 'matching', filter: [{ atom: 'type', kind: 'creature' }, { atom: 'not_keyword', keyword: 'flying' }] }, restriction: 'cant_attack' }));
   assert.equal(ground.text, 'Creatures without flying can’t attack');
-  assert.deepEqual(ground.cards, []);
+  assert.equal(say(effect('combat_prohibition', { affects: { scope: 'matching', filter: [{ atom: 'subtype', subtype: 'Coward' }] }, restriction: 'cant_block' })).text,
+    'Coward creatures can’t block');
 
   const pump = say(effect('continuous', { targets: [target('a')], changes: [{ change: 'power_toughness', deltas: [{ power: '2', toughness: '-1' }] }, { change: 'add_keywords', keywords: ['flying', 'trample'] }] }));
   assert.equal(pump.text, '+2/−1, gains flying and trample');
@@ -225,7 +232,6 @@ test('changes say each layer, or null when one cannot be said exactly', () => {
 test('combat requirements read singular and plural', () => {
   assert.equal(requirement('cant_attack_or_block', false), 'can’t attack or block');
   assert.equal(requirement('cant_be_blocked', false), 'can’t be blocked');
-  assert.equal(requirement('can_block_only_flying', true), 'can block only creatures with flying');
   assert.equal(requirement('assign_combat_damage_with_toughness', false), 'assigns combat damage equal to its toughness rather than its power');
   assert.equal(requirement('assign_combat_damage_with_toughness', true), 'assign combat damage equal to their toughness rather than their power');
   assert.equal(requirement('unlimited_blocks', false), 'can block any number of creatures');
@@ -310,8 +316,8 @@ test('review cases: next-turn durations, spent permissions and object-only preve
   assert.equal(say(effect('prevent_damage', { kind: 'combat', to_player: 1, remaining: '2' })).text, 'Prevent the next 2 combat damage');
   assert.equal(say(effect('combat_prohibition', { affects: { scope: 'target', target: target('a') }, restriction: { additional_blocks: 1 } })).text,
     'Can block an additional creature each combat');
-  assert.equal(say(effect('combat_prohibition', { affects: { scope: 'creatures' }, restriction: { additional_blocks: 2 } })).text,
-    'Creatures can block 2 additional creatures each combat');
+  assert.equal(say(effect('combat_prohibition', { affects: { scope: 'matching', filter: [{ atom: 'power', cmp: 'at_most', value: { amount: 'fixed', value: '1' } }] }, restriction: 'cant_block' })).text,
+    'Combat restriction from Source Card');
 });
 
 test('every replacement destination is said exactly or falls back', () => {
@@ -397,7 +403,7 @@ test('each arm takes a mark from its shape: raises, lowers, locks, bans, shields
   assert.equal(restricted({ cast: { spells: [] } }), 'ban/bad');
   assert.equal(restricted({ activate: { abilities: 'non_mana', sources: null } }), 'ban/bad');
   const combat = (restriction: Arm<'combat_prohibition'>['restriction']) => mark(effect('combat_prohibition', { affects: { scope: 'target', target: target('a') }, restriction }));
-  assert.deepEqual((['cant_attack', 'cant_block', 'cant_attack_or_block', 'can_block_only_flying'] as const).map(combat), ['ban/bad', 'ban/bad', 'ban/bad', 'ban/bad']);
+  assert.deepEqual((['cant_attack', 'cant_block', 'cant_attack_or_block'] as const).map(combat), ['ban/bad', 'ban/bad', 'ban/bad']);
   assert.deepEqual((['cant_be_blocked', 'unlimited_blocks', 'attack_as_though_no_defender'] as const).map(combat), ['attack/good', 'attack/good', 'attack/good']);
   assert.equal(combat({ additional_blocks: 1 }), 'attack/good');
   assert.equal(combat('attack_each_combat'), 'attack/bad');

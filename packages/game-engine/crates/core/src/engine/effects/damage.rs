@@ -277,7 +277,7 @@ fn expire_at_step_start(
     // CR 514.3a: another cleanup step does begin, but no bound names
     // cleanup (`BeginningStep` has none), so a repeated cleanup never ends
     // one here.
-    let step = next.step;
+    let next_turn = next.clone();
     let seats = txn.state.rules.players.len() as u8;
     let distance = |p: PlayerId| (p.0 + seats - previous_owner.0 + seats - 1) % seats;
     let boundary = distance(owner);
@@ -288,7 +288,7 @@ fn expire_at_step_start(
         // CR 500.4, 800.4j: the step begins in a turn its controller owns.
         if let Until::ControllerNextStep { step: bound } = effect.duration.until
             && owner == controller
-            && step == crate::engine::triggers::beginning_step(bound)
+            && crate::engine::triggers::step_begins(bound, &next_turn)
         {
             ended.push(effect.id);
             return false;
@@ -488,7 +488,7 @@ fn damage_application(
     Ok(DamageApplication {
         qualification,
         damage: d.id,
-        effect: pair.effect.clone(),
+        effect: pair.effect,
         before: d.amount.clone(),
         after,
         prevented,
@@ -551,7 +551,7 @@ fn damage_offer(
                 keys.iter()
                     .chain(intrinsic.iter())
                     .map(move |k| DamageEffectCandidate {
-                        effect: k.clone(),
+                        effect: *k,
                         damage: d.id,
                     })
             })
@@ -657,7 +657,8 @@ fn apply_effect_event(
                         node: Node::Do(verb),
                         source_block,
                     },
-                    kind @ ResolvedEffectKind::Continuous { .. },
+                    kind
+                    @ (ResolvedEffectKind::Continuous { .. } | ResolvedEffectKind::Copy { .. }),
                 ) if let Some(task) = member => {
                     verb.continuous_admits_until() == Some(true)
                         && *source_block == effect.origin.source_block
@@ -677,7 +678,8 @@ fn apply_effect_event(
                         node: Node::Do(verb),
                         source_block,
                     },
-                    kind @ ResolvedEffectKind::Continuous { .. },
+                    kind
+                    @ (ResolvedEffectKind::Continuous { .. } | ResolvedEffectKind::Copy { .. }),
                 ) => {
                     verb.continuous_admits_until() == Some(true)
                         && *source_block == effect.origin.source_block
@@ -728,6 +730,7 @@ fn apply_effect_event(
                     kind @ (ResolvedEffectKind::PlayerRestriction { .. }
                     | ResolvedEffectKind::DamageCantBePrevented { .. }
                     | ResolvedEffectKind::ActivationProhibition { .. }
+                    | ResolvedEffectKind::UntapSkip { .. }
                     | ResolvedEffectKind::SpellRule { .. }),
                 ) => {
                     rule.admits_until(until)
@@ -762,6 +765,8 @@ fn apply_effect_event(
                 ResolvedEffectKind::RegenerationShield { target }
                 | ResolvedEffectKind::MoveReplacement { target, .. }
                 | ResolvedEffectKind::ActivationProhibition { target, .. }
+                | ResolvedEffectKind::UntapSkip { target, .. }
+                | ResolvedEffectKind::Copy { target, .. }
                 | ResolvedEffectKind::CombatProhibition {
                     affects: CombatProhibitionScope::Target { target },
                     ..
@@ -785,9 +790,7 @@ fn apply_effect_event(
                     }
                 }
                 ResolvedEffectKind::CombatProhibition {
-                    affects:
-                        CombatProhibitionScope::Creatures {}
-                        | CombatProhibitionScope::CreaturesWithoutFlying {},
+                    affects: CombatProhibitionScope::Matching { .. },
                     ..
                 }
                 | ResolvedEffectKind::AdditionalLandPlays { .. }

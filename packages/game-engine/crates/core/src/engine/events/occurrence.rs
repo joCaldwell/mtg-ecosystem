@@ -210,7 +210,7 @@ fn apply_move(
         }
     }
     txn.remove_from_combat(*object);
-    txn.remove_regeneration_shields(*object);
+    txn.remove_object_bound_effects(*object);
     txn.remove_graveyard_member(*object, o.zone)?;
     for library in txn.rules_mut().libraries.values_mut() {
         library.retain(|c| *c != object.card);
@@ -579,8 +579,7 @@ fn apply_occurrence_leaf(
             spec,
             tapped,
         } => _txn.apply_token_creation(*controller, *source, *count, spec, *tapped, entry_state)?,
-        event @ (ProposedEvent::CeaseToken { object }
-        | ProposedEvent::CeaseSpellCopy { object }) => {
+        event @ (ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseCopy { object }) => {
             _txn.apply_token_cessation(*object, event)?
         }
         ProposedEvent::Setup { action } => {
@@ -1463,7 +1462,7 @@ fn apply_occurrence_leaf(
                 .commander_returns
                 .retain(|id| id.card != object.card);
             _txn.remove_from_combat(*object);
-            _txn.remove_regeneration_shields(*object);
+            _txn.remove_object_bound_effects(*object);
             _txn.remove_graveyard_member(*object, from)?;
             for library in _txn.rules_mut().libraries.values_mut() {
                 library.retain(|c| *c != object.card);
@@ -1525,6 +1524,7 @@ fn apply_occurrence_leaf(
                 movement,
                 battlefield_entry::EntryModifiers {
                     tapped: entry.tapped,
+                    counters: entry.counters,
                     accepted: entry.accepted,
                     attached_to: entry.attached_to,
                     resolving_spell: authority.resolving_spell(*object),

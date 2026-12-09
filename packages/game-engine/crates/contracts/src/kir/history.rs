@@ -491,8 +491,19 @@ impl HistoryQuery {
                             "block relation requires a bound candidate and declaration window",
                         ));
                     }
-                } else if *candidate {
-                    return Err(error("candidate selector requires a block relation"));
+                } else if *candidate
+                    // CR 400.7, 508.1, 509.1: the bound candidate itself was
+                    // declared in its role this turn.
+                    && (!binds_candidate
+                        || defender.is_some()
+                        || !participant.0.is_empty()
+                        || self.player != HistoryPlayer::Any
+                        || !matches!(self.aggregate, Exists {})
+                        || self.window != Turn)
+                {
+                    return Err(error(
+                        "candidate declaration requires a bound candidate this turn",
+                    ));
                 }
                 if defender.is_some() && *role != HistoryCombatRole::Attacker
                     || matches!(

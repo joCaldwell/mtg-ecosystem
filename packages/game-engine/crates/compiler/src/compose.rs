@@ -172,6 +172,92 @@ fn quoted_ability(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<Quote
     crate::references::quoted(|| quoted_frame(ability, site))
 }
 
+thread_local! {
+    /// CR 113.10a, 611.2c: the block's resolving quoted grants, lowered at
+    /// the block's site ([`ResolvingQuotes::install`]), by their typed
+    /// ability. A lowerer may read a registered copy of a step
+    /// (`references::Copied`), so a quote is found by value, not address.
+    static RESOLVING: std::cell::RefCell<Vec<(ast::Ability, Result<QuotedAbility, Failure>)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The block's resolving quoted grants while it lowers; dropped with it.
+struct ResolvingQuotes;
+
+impl ResolvingQuotes {
+    /// Lowers each quoted ability a resolving "gains" step of the block
+    /// grants, innermost first, so a quote's own resolving grants are
+    /// lowered before it. Two equal quotes in one block are refused by
+    /// name: a copy could not tell which one it reads.
+    fn install(site: &QuotedSite<'_>) -> Self {
+        let mut quotes = vec![];
+        site.tree.visit_steps(|_, effect| {
+            if let ast::Effect::GainAbilities(e) = effect {
+                quotes.extend(e.abilities.iter().filter_map(|grant| match grant {
+                    ast::GainedAbility::Quoted(quoted) => Some(&*quoted.ability),
+                    _ => None,
+                }));
+            }
+        });
+        RESOLVING.with(|lowered| lowered.borrow_mut().clear());
+        for ability in quotes.into_iter().rev() {
+            let repeated = RESOLVING.with(|lowered| {
+                let mut lowered = lowered.borrow_mut();
+                let found = lowered.iter_mut().find(|(quote, _)| quote == ability);
+                found.map(|(_, result)| {
+                    *result = Err(unsupported(
+                        "effects.steps",
+                        "verb:gain-abilities:quoted:repeated",
+                    ));
+                })
+            });
+            if repeated.is_none() {
+                let quote = resolving_quote(ability, site);
+                RESOLVING.with(|lowered| lowered.borrow_mut().push((ability.clone(), quote)));
+            }
+        }
+        Self
+    }
+}
+
+impl Drop for ResolvingQuotes {
+    fn drop(&mut self) {
+        RESOLVING.with(|lowered| lowered.borrow_mut().clear());
+    }
+}
+
+/// CR 113.10a, 611.2c: a quoted ability a resolving step grants lowers as
+/// a static's does, in the resolving quoted frame. A mana ability is
+/// refused by name (its grant has no saved mana row).
+fn resolving_quote(
+    ability: &ast::Ability,
+    site: &QuotedSite<'_>,
+) -> Result<QuotedAbility, Failure> {
+    if is_mana_activation(ability)? {
+        return Err(unsupported(
+            "effects.steps",
+            "verb:gain-abilities:quoted:mana",
+        ));
+    }
+    crate::references::resolving_quoted(|| quoted_frame(ability, site))
+}
+
+/// The lowered quoted ability a resolving step of the block grants.
+pub(crate) fn resolving_quoted(ability: &ast::Ability) -> Result<QuotedAbility, Failure> {
+    RESOLVING
+        .with(|lowered| {
+            let lowered = lowered.borrow();
+            let found = lowered.iter().find(|(quote, _)| quote == ability);
+            found.map(|(_, result)| result.clone())
+        })
+        .unwrap_or_else(|| {
+            Err(unsupported(
+                "effects.steps",
+                "verb:gain-abilities:quoted:unlowered",
+            ))
+        })
+}
+
 fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedAbility, Failure> {
     let quoted = || unsupported("static", "static:modifier:grant:quoted");
     if let ast::Ability::Triggered(triggered) = ability {
@@ -625,8 +711,8 @@ fn activation_header(
     printed: costs::PrintedCosts<'_>,
 ) -> Result<ActivatedAbility, Failure> {
     costs::printed(costs, printed)?;
-    let (cost, functioning_zone, hybrid_mana, x_mana_cost) = match costs::exile_source(costs)? {
-        Some((cost, zone)) => (cost, zone, vec![], false),
+    let (cost, functioning_zone, hybrid_mana, x_mana) = match costs::exile_source(costs)? {
+        Some((cost, zone)) => (cost, zone, vec![], 0),
         None => {
             let (cost, hybrid, x) = costs::announced_terms(costs)?;
             (cost, FunctioningZone::Battlefield, hybrid, x)
@@ -634,7 +720,7 @@ fn activation_header(
     };
     Ok(ActivatedAbility {
         keyword: None,
-        x_mana_cost,
+        x_mana,
         hybrid_mana,
         modal: None,
         cost_changes: vec![],
@@ -1183,6 +1269,10 @@ fn compose_face(
         // first failure of each block and goes on to the next.
         let lowered = (|| -> Result<(), Failure> {
             let label = source_block(block)?;
+            // CR 607.2a: a block that reads the face's linked exile, and the
+            // one block whose exile it reads.
+            let _reading = linked_exile::reading(&typed_blocks, block)?;
+            let producer = linked_exile::producer(&typed_blocks, block);
             let line = &result.lines[block].text;
             resolution.spans(block, line, &typed_blocks[block])?;
             let segments = resolution.segments(block)?;
@@ -1227,6 +1317,15 @@ fn compose_face(
             // it answers.
             let _references = crate::references::install(&ability, refs);
             let installed = &ability;
+            let _resolving_quotes = ResolvingQuotes::install(&QuotedSite {
+                card: &card,
+                resolution,
+                block,
+                tree: installed,
+                typed: &typed_blocks[block],
+                line: &result.lines[block],
+                vars: &vars,
+            });
             printed::numbers_printed(line, &typed_blocks[block], &segments)?;
             printed::amass_printed(line, &typed_blocks[block], &segments)?;
             let (activated, triggered) = (definition.activated.len(), definition.triggered.len());
@@ -1862,7 +1961,7 @@ fn compose_face(
                     )?;
                     definition.activated.push(ActivatedAbility {
                         keyword: None,
-                        x_mana_cost: false,
+                        x_mana: 0,
                         hybrid_mana: vec![],
                         modal: None,
                         cost_changes: vec![],
@@ -2090,6 +2189,9 @@ fn compose_face(
                                 None,
                             ),
                         )?;
+                        if producer {
+                            linked_exile::mark_producer(&mut ability.program.instructions)?;
+                        }
                         labels.activated.push(label);
                         definition.activated.push(ability);
                     }
@@ -2288,6 +2390,9 @@ fn compose_face(
                     let mut ability = ability;
                     if exile_pair.is_some_and(|(enter, _)| enter == block) {
                         linked_exile::mark_exile(&mut ability)?;
+                    }
+                    if producer {
+                        linked_exile::mark_producer(&mut ability.program.instructions)?;
                     }
                     limit_trigger(&mut ability, once_each_turn, modifiers.grouped)?;
                     labels.triggered.push(label);

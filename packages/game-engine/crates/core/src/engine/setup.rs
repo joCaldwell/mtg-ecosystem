@@ -904,7 +904,8 @@ fn apply_setup_action(txn: &mut RulesTxn, action: &SetupAction) -> Result<SetupO
             txn.rules_mut().turn_owner = player;
             txn.stamp_opening_hand_turn_owner(player);
             txn.rules_mut().priority = player;
-            txn.rules_mut().turn.step = TurnStep::Untap;
+            let number = txn.state.rules.turn.number;
+            txn.rules_mut().turn = TurnState::new(number, TurnStep::Untap);
             txn.rules_mut().frame = Frame::EnterStep;
             txn.rules_mut()
                 .match_state

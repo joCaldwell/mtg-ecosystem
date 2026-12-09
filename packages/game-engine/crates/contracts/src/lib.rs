@@ -214,6 +214,10 @@ pub struct Characteristics {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hybrid_mana: Vec<ColorHybridSymbol>,
     pub mana_cost: ManaCost,
+    /// CR 107.3, 202.3e: the number of `{X}` symbols in the mana cost. Each
+    /// is the announced X on the stack and 0 everywhere else. Omitted when 0.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub mana_cost_x: u8,
     pub colors: Vec<Color>,
     pub color_identity: Vec<Color>,
     pub power: Option<Quantity>,
@@ -229,7 +233,28 @@ pub struct Characteristics {
 fn is_false(value: &bool) -> bool {
     !*value
 }
+fn is_zero_u8(value: &u8) -> bool {
+    *value == 0
+}
+/// CR 107.3, 202.3e: the part of a cost or mana value its `{X}` symbols
+/// give: `count` × the announced X, or 0 when X was not announced. The one
+/// place a repeated X is multiplied.
+pub fn x_part(count: u8, x: Option<&Quantity>) -> Quantity {
+    let Some(x) = x else {
+        return Quantity::zero();
+    };
+    let mut part = Quantity::from(i64::from(count));
+    part.multiply(x);
+    part
+}
 impl Characteristics {
+    /// CR 202.3e: the mana value of this spell on the stack, where each X
+    /// in its mana cost is the announced `x`.
+    pub fn stack_mana_value(&self, x: Option<&Quantity>) -> Quantity {
+        let mut value = self.printed_mana_value();
+        value.add(&x_part(self.mana_cost_x, x));
+        value
+    }
     pub fn printed_mana_value(&self) -> Quantity {
         if let Some(value) = &self.front_face_mana_value {
             return value.clone();
@@ -887,6 +912,7 @@ impl CreatureToken {
             power: Some(self.power.clone()),
             toughness: Some(self.toughness.clone()),
             loyalty: None,
+            mana_cost_x: 0,
             front_face_mana_value: None,
         }
     }
@@ -1191,7 +1217,6 @@ pub enum CreatureRestriction {
     CantBlock,
     CantBeBlocked,
     CantAttackOrBlock,
-    CanBlockOnlyFlying,
 }
 /// Supported announcement timing; permissions are checked by the runtime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1760,10 +1785,11 @@ impl ActivationWindow {
 #[serde(deny_unknown_fields)]
 pub struct ActivatedAbility {
     pub functioning_zone: FunctioningZone,
-    /// CR 107.3a, 602.2b: the mana cost begins with one `{X}`, announced as
-    /// the ability is activated and added to its generic mana.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub x_mana_cost: bool,
+    /// CR 107.3a, 107.3i, 602.2b: the number of `{X}` symbols the mana cost
+    /// begins with. X is announced as the ability is activated, and each
+    /// symbol adds it to the generic mana.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub x_mana: u8,
     /// CR 107.4e-f, 602.2b: two-color hybrid and single-color Phyrexian
     /// symbols of the mana cost, in printed order, each announced as one of
     /// its alternatives before targets.
@@ -1838,9 +1864,7 @@ impl ActivatedAbility {
         for payment in hybrid {
             payment.add_to(&mut total);
         }
-        if let Some(x) = x {
-            total.generic.add(x);
-        }
+        total.generic.add(&x_part(self.x_mana, x));
         total
     }
     /// Executable versions of this ability's program: its selections when
@@ -1929,8 +1953,8 @@ impl TriggerCondition {
 /// Exact step predicates; delayed and conditional boundaries are excluded.
 /// CR 503-507, 511-513: the beginning of the upkeep, draw, beginning of
 /// combat, end of combat and end steps, and of the precombat and postcombat
-/// main phases. A turn has one combat phase, so its postcombat main phase is
-/// its second main phase (CR 505.1a).
+/// main phases. Added main phases are postcombat main phases (CR 505.1a);
+/// `SecondMain` is only the turn's second main phase (CR 505.1b).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BeginningStep {
@@ -1941,15 +1965,19 @@ pub enum BeginningStep {
     BeginningOfCombat,
     EndOfCombat,
     PostcombatMain,
+    SecondMain,
 }
 impl BeginningStep {
     /// CR 506.1: the step is part of a combat phase.
     pub fn in_combat(self) -> bool {
         match self {
             Self::BeginningOfCombat | Self::EndOfCombat => true,
-            Self::PrecombatMain | Self::Upkeep | Self::Draw | Self::End | Self::PostcombatMain => {
-                false
-            }
+            Self::PrecombatMain
+            | Self::Upkeep
+            | Self::Draw
+            | Self::End
+            | Self::PostcombatMain
+            | Self::SecondMain => false,
         }
     }
 }
@@ -2015,6 +2043,18 @@ impl TriggeredAbility {
     pub fn programs(&self) -> impl Iterator<Item = &SpellProgram> {
         modal_programs(&self.program, self.modal.as_ref())
     }
+}
+/// CR 113.10a: the quoted abilities one resolving grant step gives, in
+/// change order.
+pub fn step_grants(verb: &kir::Verb) -> impl Iterator<Item = &kir::GrantedAbility> {
+    let changes = match verb {
+        kir::Verb::Continuous { changes, .. } => changes.as_slice(),
+        _ => &[],
+    };
+    changes.iter().filter_map(|change| match change {
+        kir::Change::GrantAbility { ability } => Some(ability),
+        _ => None,
+    })
 }
 fn modal_programs<'a>(
     base: &'a SpellProgram,
@@ -2295,8 +2335,6 @@ pub struct Definition {
     /// Offline compiler-owned labels; absent on historical IR and synthetic definitions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_labels: Option<SourceLabels>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub x_mana_cost: bool,
     /// CR 702.34a: "Flashback [cost]": this instant or sorcery may be cast
     /// from its owner's graveyard for this mana instead of its mana cost,
     /// and is exiled whenever it would leave the stack.
@@ -2356,12 +2394,18 @@ pub struct Definition {
     pub provenance: SourceProvenance,
 }
 impl Definition {
+    /// CR 107.3, 601.2b: casting this card announces X: its mana cost has
+    /// at least one `{X}`.
+    pub fn announces_x(&self) -> bool {
+        self.characteristics.mana_cost_x > 0
+    }
+
     /// CR 107.3m: an ability that triggers when this permanent enters reads
     /// the X of the spell that became it as it resolved. Any other entry,
     /// and every other triggered ability, has no announced X.
     /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
     pub fn entry_trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
-        self.x_mana_cost
+        self.announces_x()
             && ability.functioning_zone == FunctioningZone::Battlefield
             && *ability.condition.pattern() == kir::EventPattern::self_enters()
     }
@@ -2414,6 +2458,7 @@ impl Definition {
         both.mana_cost.generic.add(&right.mana_cost.generic);
         both.mana_cost.colored.extend(&right.mana_cost.colored);
         both.hybrid_mana.extend_from_slice(&right.hybrid_mana);
+        both.mana_cost_x += right.mana_cost_x;
         both.colors.extend(&right.colors);
         both.colors.sort();
         both.colors.dedup();
@@ -2469,9 +2514,55 @@ impl Definition {
             .chain(&self.alternative_spell)
     }
 
-    /// CR 113.10a: the activated abilities this face's statics grant in
-    /// quotes, in static and change order.
-    pub fn granted_activated(&self) -> impl Iterator<Item = &ActivatedAbility> {
+    /// CR 113.10a, 611.2a: every resolving continuous instruction of this
+    /// face that grants a quoted ability, in one fixed order: the face's
+    /// own programs, then its statics' quoted grants, then the abilities
+    /// these instructions grant, each with its instruction's source block.
+    /// A resolved grant names its instruction by position here
+    /// (`ResolvedChange::GrantAbility`).
+    pub fn grant_steps(&self) -> Vec<(u32, &kir::Verb)> {
+        let mut programs: Vec<&SpellProgram> = self
+            .spell_programs()
+            .chain(self.activated.iter().flat_map(ActivatedAbility::programs))
+            .chain(self.triggered.iter().flat_map(TriggeredAbility::programs))
+            .chain(self.static_granted().flat_map(|ability| match ability {
+                kir::GrantedAbility::Activated(a) => a.programs().collect(),
+                kir::GrantedAbility::Triggered(a) => a.programs().collect(),
+                kir::GrantedAbility::Mana(_) => vec![],
+            }))
+            .collect();
+        programs.reverse();
+        let mut steps = vec![];
+        while let Some(program) = programs.pop() {
+            let mut found = vec![];
+            for Instruction::Kernel { node, source_block } in &program.instructions {
+                node.each_node(&mut |node| {
+                    if let kir::Node::Do(verb @ kir::Verb::Continuous { changes, .. }) = node
+                        && changes
+                            .iter()
+                            .any(|c| matches!(c, kir::Change::GrantAbility { .. }))
+                    {
+                        found.push((*source_block, verb));
+                    }
+                });
+            }
+            for (block, verb) in found {
+                steps.push((block, verb));
+                for ability in step_grants(verb) {
+                    match ability {
+                        kir::GrantedAbility::Activated(a) => programs.extend(a.programs()),
+                        kir::GrantedAbility::Triggered(a) => programs.extend(a.programs()),
+                        kir::GrantedAbility::Mana(_) => {}
+                    }
+                }
+            }
+        }
+        steps
+    }
+
+    /// CR 113.10a: the quoted abilities this face's statics grant, in
+    /// static and change order.
+    fn static_granted(&self) -> impl Iterator<Item = &kir::GrantedAbility> {
         self.static_abilities
             .iter()
             .filter_map(|s| match &s.effect {
@@ -2480,9 +2571,22 @@ impl Definition {
             })
             .flatten()
             .filter_map(|change| match change {
-                kir::Change::GrantAbility {
-                    ability: kir::GrantedAbility::Activated(a),
-                } => Some(a),
+                kir::Change::GrantAbility { ability } => Some(ability),
+                _ => None,
+            })
+    }
+
+    /// CR 113.10a: the activated abilities this face grants in quotes, by
+    /// its statics and then its resolving instructions (`grant_steps`).
+    pub fn granted_activated(&self) -> impl Iterator<Item = &ActivatedAbility> {
+        self.static_granted()
+            .chain(
+                self.grant_steps()
+                    .into_iter()
+                    .flat_map(|(_, verb)| step_grants(verb)),
+            )
+            .filter_map(|ability| match ability {
+                kir::GrantedAbility::Activated(a) => Some(a),
                 _ => None,
             })
     }
@@ -2512,6 +2616,16 @@ impl Definition {
                 _ => vec![],
             })
             .collect();
+        // CR 611.2a: the triggered abilities resolving instructions grant.
+        granted.extend(
+            self.grant_steps()
+                .into_iter()
+                .flat_map(|(_, verb)| step_grants(verb))
+                .filter_map(|ability| match ability {
+                    kir::GrantedAbility::Triggered(a) => Some(a),
+                    _ => None,
+                }),
+        );
         let mut programs: Vec<&SpellProgram> = self
             .spell_programs()
             .chain(self.activated.iter().flat_map(ActivatedAbility::programs))

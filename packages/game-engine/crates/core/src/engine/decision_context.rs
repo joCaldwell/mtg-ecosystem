@@ -202,7 +202,8 @@ fn described_face_source(
             .map(|labels| labels.text.clone())
             .filter(|text| !text.is_empty());
         ability_layers::order_grant_offers(txn, &mut granted, |(key, _)| {
-            Some((*key, txn.handle_for(viewer, key.grantor).ok()?))
+            let handle = key.grantor().and_then(|g| txn.handle_for(viewer, *g).ok());
+            Some((*key, handle))
         });
         let lines = granted
             .iter()
@@ -271,12 +272,45 @@ fn granted_line(
 ) -> Option<String> {
     let definition = match key {
         Some(key) => txn.face_definition(key).ok()?,
-        None => txn.copiable_definition(grant.grantor).ok()?,
+        None => live_grant_definition(txn, grant)?,
     };
     let labels = definition.source_labels.as_ref()?;
-    let index = grant.static_ability as usize;
-    let line = labels.blocks.get(*labels.statics.get(index)? as usize)?;
+    // CR 611.2c: an effect's grant reads its instruction's line.
+    let block = match grant {
+        ability_layers::GrantKey::Static { static_ability, .. } => {
+            *labels.statics.get(static_ability as usize)?
+        }
+        ability_layers::GrantKey::Effect { step, .. } => {
+            definition.grant_steps().get(step as usize)?.0
+        }
+    };
+    let line = labels.blocks.get(block as usize)?;
     Some(format!("Granted by {}: {line}", definition.name))
+}
+/// CR 113.10a: the face a live grant reads: its static grantor's, or the
+/// face whose instruction created the granting effect (CR 611.2c).
+fn live_grant_definition(txn: &RulesTxn, grant: ability_layers::GrantKey) -> Option<&Definition> {
+    match grant {
+        ability_layers::GrantKey::Static { grantor, .. } => txn.copiable_definition(grantor).ok(),
+        ability_layers::GrantKey::Effect { .. } => txn
+            .face_definition(ability_layers::grant_face_key(txn, grant).ok()?)
+            .ok(),
+    }
+}
+/// The card a grant names: its static grantor's, or the face `key`'s (an
+/// effect's grant has no grantor object, CR 113.7a).
+fn grant_oracle_id(
+    txn: &RulesTxn,
+    grant: ability_layers::GrantKey,
+    key: Option<copiable_identity::ValuesKey>,
+) -> Option<String> {
+    match (grant, key) {
+        (ability_layers::GrantKey::Static { grantor, .. }, _) => {
+            txn.visible_ability_oracle_id(grantor).ok().map(Into::into)
+        }
+        (_, Some(key)) => Some(txn.face_definition(key).ok()?.oracle_id.clone()),
+        (_, None) => Some(live_grant_definition(txn, grant)?.oracle_id.clone()),
+    }
 }
 fn stack_description(
     txn: &RulesTxn,
@@ -294,7 +328,7 @@ fn stack_description(
             let key = grantor.as_deref()?.key;
             return Some(DecisionSource {
                 kind: DecisionSourceKind::Activated,
-                oracle_id: txn.visible_ability_oracle_id(grant.grantor).ok()?.into(),
+                oracle_id: grant_oracle_id(txn, grant, Some(key))?,
                 // CR 113.7a: the grantor as announced; it may have left.
                 object: entry
                     .kind
@@ -320,7 +354,7 @@ fn stack_description(
         } => {
             return Some(DecisionSource {
                 kind: DecisionSourceKind::Triggered,
-                oracle_id: txn.visible_ability_oracle_id(grant.grantor).ok()?.into(),
+                oracle_id: grant_oracle_id(txn, grant, Some(key))?,
                 // CR 113.7a: the grantor as announced; it may have left.
                 object: entry
                     .kind
@@ -433,7 +467,7 @@ fn effect_candidate_source(
                 .origin;
             if let Some(granted) = origin.granted {
                 (
-                    granted.grant.grantor,
+                    granted.grant.grantor().copied().unwrap_or(origin.source),
                     None,
                     txn.granted_line(granted.grant, Some(granted.key))?,
                 )
@@ -492,13 +526,24 @@ fn trigger_candidate_source(
     let source = trigger.source?;
     let (oracle_id, object, ability) = match trigger.ability {
         EffectiveTriggerAbility::Rule { .. } => return None,
-        EffectiveTriggerAbility::Granted { grant, .. } => {
-            let record = trigger.grantor.as_deref()?;
-            if !public_permanent(&record.facts) {
-                identified_candidate_object(txn, viewer, grant.grantor)?;
-            }
+        EffectiveTriggerAbility::Granted { .. } => {
             let definition = txn.face_definition(trigger.ability.grantor_key()?).ok()?;
-            let object = record.handles.get(usize::from(viewer.0))?.into();
+            let object = match trigger.grantor.as_deref()? {
+                actions::GrantorFacts::Object { facts, handles } => {
+                    if !public_permanent(facts) {
+                        identified_candidate_object(txn, viewer, facts.object)?;
+                    }
+                    handles.get(usize::from(viewer.0))?.into()
+                }
+                // CR 113.7a: an effect's grant has no grantor; its source
+                // is the object that has it.
+                actions::GrantorFacts::Effect { .. } => {
+                    if !trigger.source_facts.as_ref().is_some_and(public_permanent) {
+                        identified_candidate_object(txn, viewer, source)?;
+                    }
+                    trigger.source_handles.get(usize::from(viewer.0))?.into()
+                }
+            };
             (definition.oracle_id.clone(), object, None)
         }
         ability => {
@@ -544,7 +589,7 @@ fn stack_candidate_label(
         | StackKind::Triggered {
             ability: EffectiveTriggerAbility::Granted { grant, .. },
             ..
-        } => Some(grant.grantor),
+        } => grant.grantor().copied().or(entry.source),
         _ => entry.source,
     };
     let object = source_id.and_then(|id| identified_candidate_object(txn, viewer, id));
@@ -668,28 +713,48 @@ fn candidate_label(
                 ability: ActivatedAbilityIdentity::Granted { grant },
                 ..
             } => {
-                let key = txn
-                    .resolve_handle(viewer, &grant.grantor)
-                    .ok()
-                    .map(|grantor| ability_layers::GrantKey {
-                        grantor,
-                        static_ability: grant.static_ability,
-                        change: grant.change,
-                    });
+                let key = grant
+                    .clone()
+                    .try_map_handles(
+                        |grantor| txn.resolve_handle(viewer, &grantor),
+                        |effect| txn.resolve_effect_handle(viewer, &effect),
+                    )
+                    .ok();
                 source = key.and_then(|key| {
                     Some(DecisionSource {
                         kind: DecisionSourceKind::Activated,
-                        oracle_id: txn.visible_ability_oracle_id(key.grantor).ok()?.into(),
-                        object: Some(grant.grantor.clone()),
+                        oracle_id: grant_oracle_id(txn, key, None)?,
+                        object: grant.grantor().cloned(),
                         ability: None,
                         text: txn.granted_line(key, None)?,
                     })
                 });
-                key.and_then(|key| txn.copiable_definition(key.grantor).ok())
+                key.and_then(|key| live_grant_definition(txn, key))
                     .map_or_else(
                         || "Activate granted ability".into(),
                         |d| format!("Activate ability granted by {}", d.name),
                     )
+            }
+            // CR 707.9a: a gained ability is described from the face it is
+            // printed on.
+            Action::ActivateAbility {
+                object,
+                ability: ActivatedAbilityIdentity::Gained { index },
+            } => {
+                source = txn.resolve_handle(viewer, object).ok().and_then(|id| {
+                    identified_candidate_object(txn, viewer, id)?;
+                    let (key, printed) = txn
+                        .activated_origin(id, ActivatedAbilityIdentity::Gained { index: *index })
+                        .ok()?;
+                    txn.described_face_source(
+                        viewer,
+                        id,
+                        Some(txn.face_definition(key).ok()?),
+                        DecisionSourceKind::Activated,
+                        printed.printed_index(),
+                    )
+                });
+                "Activate ability".into()
             }
             Action::ActivateAbility { object, ability } => {
                 source = describe(
@@ -829,24 +894,23 @@ fn candidate_label(
             ManaAbilityIdentity::Granted { grant } => {
                 // Grants from two same-named grantors differ by their
                 // source: the grantor's handle and its granting line.
-                let key = txn
-                    .resolve_handle(viewer, &grant.grantor)
-                    .ok()
-                    .map(|grantor| ability_layers::GrantKey {
-                        grantor,
-                        static_ability: grant.static_ability,
-                        change: grant.change,
-                    });
+                let key = grant
+                    .clone()
+                    .try_map_handles(
+                        |grantor| txn.resolve_handle(viewer, &grantor),
+                        |effect| txn.resolve_effect_handle(viewer, &effect),
+                    )
+                    .ok();
                 source = key.and_then(|key| {
                     Some(DecisionSource {
                         kind: DecisionSourceKind::ManaAbility,
-                        oracle_id: txn.visible_ability_oracle_id(key.grantor).ok()?.into(),
-                        object: Some(grant.grantor.clone()),
+                        oracle_id: grant_oracle_id(txn, key, None)?,
+                        object: grant.grantor().cloned(),
                         ability: None,
                         text: txn.granted_line(key, None)?,
                     })
                 });
-                key.and_then(|key| txn.copiable_definition(key.grantor).ok())
+                key.and_then(|key| live_grant_definition(txn, key))
                     .map_or_else(
                         || "Granted mana ability".into(),
                         |d| format!("Mana ability granted by {}", d.name),

@@ -204,6 +204,14 @@ fn check_picks(slots: &[Slot], rules: &[JointRule], picks: &[Vec<u32>]) -> Resul
                 picks.iter().flatten().filter(|i| *i == candidate).count() <= *count as usize
             }),
             JointRule::Total { min, max } => within(picks.iter().map(Vec::len).sum(), *min, *max),
+            JointRule::Filled { slots, min, max } => within(
+                slots
+                    .iter()
+                    .filter(|slot| picks.get(**slot as usize).is_some_and(|p| !p.is_empty()))
+                    .count(),
+                *min,
+                *max,
+            ),
         };
         if !satisfied {
             return Err("selection violates joint rule".into());

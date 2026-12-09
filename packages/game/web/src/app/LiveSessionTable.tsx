@@ -5,13 +5,16 @@ import { SessionStatus } from '../features/table/SessionStatus.tsx';
 import { GameSurface, TableActionNote, TableBar } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
 import { LiveBackControl, type LiveBack } from '../features/live/LiveBar.tsx';
-import { connectionDetail, connectionLabel, waitingTitle } from '../session/status.ts';
+import { connectionLabel, waitingTitle } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
 import { CommandStatus, commandMessage } from '../features/opening/CommandStatus.tsx';
 import { loadRules, loadStops, saveRules, saveStops, type PassRules } from '../session/effects/priority-stops.ts';
 import { loadCardMarks, loadEffectMarks, loadEffectsPanel, loadMoveSound, loadRows, saveCardMarks, saveEffectMarks, saveEffectsPanel, saveMoveSound, saveRows } from '../session/effects/table-display.ts';
 import { observeCoins, type CoinFeed } from '../presentation/coin-feed.ts';
 import { liveLogPanel, observeLog, type LiveLog } from '../presentation/live-log.ts';
+
+/** Connection states worth a line on a table that is already showing. */
+const TROUBLE = new Set(['retrying', 'rate-limited', 'unavailable', 'disconnected', 'unauthorized', 'incompatible', 'blocked', 'locks-unavailable']);
 import styles from './LiveSessionTable.module.css';
 
 /** Shared standalone/product composition. Host owns routing; one session owns
@@ -86,7 +89,9 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   // The row above the hand says what needs saying: a connection that is not
   // ready, the rules outcome and the choice status. The rest sits in ⋯.
   const notes = [
-    snapshot.connection !== 'ready' && <TableActionNote key="connection" className={styles.note}><b>{connectionLabel(snapshot)}</b> · {connectionDetail(snapshot)}</TableActionNote>,
+    // Only a connection problem shows on a table: the brief re-verify after
+    // each choice ('authenticating', 'pending') would blink on every move.
+    TROUBLE.has(snapshot.connection) && <TableActionNote key="connection" className={styles.note}><b>{connectionLabel(snapshot)}</b></TableActionNote>,
     outcome && <TableActionNote key="outcome">Rules outcome: <b>{outcome.outcome === 'draw' ? 'Draw' : `Seat ${outcome.player + 1} wins`}</b></TableActionNote>,
     commandMessage(snapshot.command, connected, true) !== null && <CommandStatus key="command" table command={snapshot.command} connected={connected} onRetry={onRetry} />,
   ].filter(Boolean);

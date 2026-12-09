@@ -30,8 +30,8 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn remove_regeneration_shields(&mut self, object: ObjectId) {
-        remove_regeneration_shields(self, object)
+    pub(super) fn remove_object_bound_effects(&mut self, object: ObjectId) {
+        remove_object_bound_effects(self, object)
     }
 
     #[inline]
@@ -76,10 +76,19 @@ fn regeneration_target(
         .is_ok_and(|o| o.present_on_battlefield())
         .then_some(target))
 }
-fn remove_regeneration_shields(txn: &mut RulesTxn, object: ObjectId) {
-    txn.rules_mut().effects.retain(|effect| {
-            !matches!(effect.kind, ResolvedEffectKind::RegenerationShield { target } if target == object)
-        });
+/// CR 400.7, 611.2c: a regeneration shield, an untap skip or a copy effect
+/// acts only on the incarnation it bound, so it ends as that incarnation
+/// moves, one still waiting for its "as long as" bound included.
+fn remove_object_bound_effects(txn: &mut RulesTxn, object: ObjectId) {
+    let bound = |effect: &ResolvedEffect| {
+        matches!(effect.kind,
+            ResolvedEffectKind::RegenerationShield { target }
+            | ResolvedEffectKind::UntapSkip { target, .. }
+            | ResolvedEffectKind::Copy { target, .. } if target == object)
+    };
+    let rules = txn.rules_mut();
+    rules.effects.retain(|effect| !bound(effect));
+    rules.pending_effects.retain(|effect| !bound(effect));
 }
 fn apply_regeneration(
     txn: &mut RulesTxn,

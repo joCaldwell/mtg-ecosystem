@@ -325,6 +325,9 @@ fn activated_condition(
         ActivatedAbilityIdentity::Granted { grant } => {
             ability_layers::granted_activated(txn.face_definition(defining)?, grant)?
         }
+        ActivatedAbilityIdentity::Gained { .. } => {
+            return Err("a gained ability's condition is read as printed".into());
+        }
     };
     Ok(defined
         .restriction
@@ -347,8 +350,11 @@ fn activation_restriction_allows(
         Some(ActivationWindow::Combat) => step.phase() == Phase::Combat,
         Some(ActivationWindow::EndOfCombat) => step == TurnStep::EndCombat,
         Some(ActivationWindow::NotYourTurn) => txn.state.rules.active.is_some() && !own_turn,
+        // CR 500.8: an earlier combat phase this turn declared attackers.
         Some(ActivationWindow::YourTurnBeforeAttackers) => {
             own_turn
+                && txn.state.rules.turn.schedule.combats()
+                    <= usize::from(step.phase() == Phase::Combat)
                 && matches!(
                     step,
                     TurnStep::Upkeep
@@ -364,12 +370,14 @@ fn activation_restriction_allows(
             .as_ref()
             .is_none_or(|c| txn.activation_condition_check(player, source, c).is_ok())
         && restriction.each_turn_limit().is_none_or(|limit| {
-            // Use rows are keyed by printed index (CR 602.5b).
-            txn.values_key(source).is_ok_and(|key| {
-                ability
-                    .printed_index()
-                    .is_some_and(|index| txn.activation_use_count(source, key, index) < limit)
-            })
+            // Use rows are keyed by the defining values and printed index
+            // (CR 602.5b, 707.9a).
+            txn.activated_origin(source, ability)
+                .is_ok_and(|(key, stacked)| {
+                    stacked
+                        .printed_index()
+                        .is_some_and(|index| txn.activation_use_count(source, key, index) < limit)
+                })
         })
 }
 fn activation_use_count(
@@ -590,14 +598,10 @@ fn announce_ability(
     }
     txn.validate_activation(player, object, ability)?;
     // CR 602.5: the condition is read once, as the activation begins,
-    // from the values of the object or grantor that defines the ability.
-    let defining = txn
-        .copiable_values(CopiableView::Live(
-            ability.granted().map_or(object, |grant| grant.grantor),
-        ))?
-        .key()?;
+    // from the values that define the ability (CR 113.7a, 707.9a).
+    let (defining, stacked) = txn.activated_origin(object, ability)?;
     let condition = txn
-        .activated_condition(defining, ability)?
+        .activated_condition(defining, stacked)?
         .map(|c| txn.activation_condition_check(player, object, &c))
         .transpose()?;
     let cost = txn.object_activated(object, ability)?.cost.clone();
@@ -606,9 +610,8 @@ fn announce_ability(
     // CR 113.7a: a granted ability keeps its grantor's face and facts.
     let grantor = match ability.granted() {
         Some(grant) => Some(Box::new(actions::GrantorRecord {
-            key: txn.values_key(grant.grantor)?,
-            facts: txn.object_before(grant.grantor)?,
-            handles: txn.capture_trigger_source_handles(grant.grantor)?,
+            key: ability_layers::grant_face_key(txn, *grant)?,
+            grantor: ability_layers::capture_grant(txn, *grant)?,
         })),
         None => None,
     };
@@ -625,7 +628,7 @@ fn announce_ability(
     let activated = txn.object_activated(object, ability)?;
     // CR 107.3a, 107.4e-f, 602.2b: hybrid symbols, then X, are announced
     // before targets and the mana window.
-    let announces = activated.x_mana_cost
+    let announces = activated.x_mana > 0
         || !activated.hybrid_mana.is_empty()
         || activated.cost.chosen_counter_removal().is_some();
     // CR 602.2b, 700.2a: modes are chosen first, then their targets.
@@ -651,14 +654,18 @@ fn announce_ability(
         entity_targets: vec![],
         announced_entity_targets: vec![],
         kind: StackKind::Activated {
-            ability,
+            ability: stacked,
             grantor,
             source_handles,
             condition,
         },
         // CR 602.2a, 113.7a: the activated values, fixed as it is put on
-        // the stack (CR 701.27f).
-        source_key: Some(txn.values_key(object)?),
+        // the stack (CR 701.27f); a gained ability's are the face it is
+        // printed on (CR 707.9a).
+        source_key: Some(match ability {
+            ActivatedAbilityIdentity::Gained { .. } => defining,
+            _ => txn.values_key(object)?,
+        }),
         source_transforms: txn.current(object)?.transforms,
         stack_targets: vec![],
         announced_stack_targets: vec![],
@@ -732,7 +739,7 @@ fn activated_announcement(txn: &mut RulesTxn, cast: Casting) -> Result<(), Strin
         Frame::ChooseModes { cast }
     } else if !activated.hybrid_mana.is_empty() && entry.hybrid_colors.is_empty() {
         Frame::HybridCost { cast }
-    } else if activated.x_mana_cost && entry.x.is_none() {
+    } else if activated.x_mana > 0 && entry.x.is_none() {
         Frame::AnnounceX { cast }
     } else if activated.cost.chosen_counter_removal().is_some() && entry.counter_removal.is_none() {
         Frame::AnnounceCounterRemoval { cast }
@@ -798,13 +805,11 @@ fn validate_activated_entry(
     source_handles: &[publish::StoredObjectHandle],
 ) -> Result<(), String> {
     // CR 113.7a: exactly a granted ability records its grantor.
-    if ability.granted().map(|grant| grant.grantor)
-        != entry.kind.grantor().map(|record| record.facts.object)
-        || entry
-            .kind
-            .grantor()
-            .is_some_and(|record| record.handles.len() != 4)
-    {
+    let record = match &entry.kind {
+        StackKind::Activated { grantor, .. } => grantor.as_deref().map(|r| &r.grantor),
+        _ => None,
+    };
+    if !ability_layers::valid_grant_record(txn, ability.granted().copied(), record) {
         return Err("snapshot granted activation grantor invariant".into());
     }
     let activated = txn.entry_activated(entry)?;
@@ -875,7 +880,7 @@ fn validate_activated_entry(
     let announcing = match stage {
         Frame::HybridCost { cast } | Frame::AnnounceX { cast }
             if cast.stack_id == entry.id
-                && !activated.x_mana_cost
+                && activated.x_mana == 0
                 && activated.hybrid_mana.is_empty() =>
         {
             return Err("snapshot activation announcement invariant".into());
@@ -1124,8 +1129,8 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
 
     // CR 107.3a, 602.2b: a spell or activated ability announces its X.
     let x_spell = match entry.kind {
-        StackKind::Spell => txn.stack_definition(entry)?.x_mana_cost,
-        StackKind::Activated { .. } => txn.entry_activated(entry)?.x_mana_cost,
+        StackKind::Spell => txn.stack_definition(entry)?.announces_x(),
+        StackKind::Activated { .. } => txn.entry_activated(entry)?.x_mana > 0,
         _ => false,
     };
     let announcing_x =

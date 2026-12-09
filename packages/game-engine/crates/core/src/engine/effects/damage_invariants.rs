@@ -206,7 +206,7 @@ fn validate_fact_identity(txn: &RulesTxn, fact: &ObjectBefore) -> Result<(), Str
             source: fact.object,
             transforms: fact.transforms,
             face_down: fact.face_down,
-            copy: fact.copy,
+            copy: fact.copy.as_ref(),
         },
         fact.zone,
         &fact.characteristics,
@@ -231,6 +231,10 @@ fn validate_characteristic_identity(
     // CR 707.5: an entry copy exists only on the battlefield.
     if copy.is_some() && zone != Zone::Battlefield {
         return Err("captured copy facts off the battlefield".into());
+    }
+    // CR 707.9a: captured copied values name real faces and gained abilities.
+    if copy.is_some_and(|copy| !copy.valid(txn)) {
+        return Err("captured copy facts name unknown values".into());
     }
     let definition = txn.physical_definition(source.card)?;
     if transforms > 0 && !definition.transforms() {
@@ -808,7 +812,7 @@ fn validate_damage_group(txn: &RulesTxn, tx: &DamageGroup) -> Result<(), String>
         if let Some(redirected) = redirected {
             *recipient = redirected;
         }
-        uses.push(a.effect.clone());
+        uses.push(a.effect);
     }
     for d in &tx.entries {
         if !proposals

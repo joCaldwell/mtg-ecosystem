@@ -456,8 +456,8 @@ fn characteristic_amount(
             let (_, object) = recipient
                 .filter(|(member, _)| member == id)
                 .ok_or("static member read without its recipient")?;
-            txn.copiable_characteristics(txn.current(object)?)?
-                .printed_mana_value()
+            let live = txn.current(object)?;
+            txn.mana_value_of(live.id, &*txn.copiable_characteristics(live)?)
         }
         Amount::History { query } if query.command_zone_casts() => txn.read_history(
             query,
@@ -575,7 +575,13 @@ fn characteristic_set(
             continue;
         }
         let characteristics = txn.color_layer(target.id)?;
-        if txn.static_predicate(filter, source, target, &characteristics, target.controller) {
+        if txn.static_predicate(
+            filter,
+            Holder::of(source),
+            target,
+            &characteristics,
+            target.controller,
+        ) {
             members.push((target.id, characteristics.into_owned()));
         }
     }
@@ -857,6 +863,8 @@ fn create_resolved_effect(
         ResolvedEffectKind::RegenerationShield { target }
         | ResolvedEffectKind::MoveReplacement { target, .. }
         | ResolvedEffectKind::ActivationProhibition { target, .. }
+        | ResolvedEffectKind::UntapSkip { target, .. }
+        | ResolvedEffectKind::Copy { target, .. }
         | ResolvedEffectKind::CombatProhibition {
             affects: CombatProhibitionScope::Target { target },
             ..
@@ -868,8 +876,7 @@ fn create_resolved_effect(
             }
         }
         ResolvedEffectKind::CombatProhibition {
-            affects:
-                CombatProhibitionScope::Creatures {} | CombatProhibitionScope::CreaturesWithoutFlying {},
+            affects: CombatProhibitionScope::Matching { .. },
             ..
         }
         | ResolvedEffectKind::AdditionalLandPlays { .. }

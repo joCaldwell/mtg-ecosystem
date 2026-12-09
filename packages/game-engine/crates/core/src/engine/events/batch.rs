@@ -356,7 +356,7 @@ fn facts(
             | ProposedEvent::RemoveCounters { object, .. } => {
                 objects.insert(*object);
             }
-            ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseSpellCopy { object } => {
+            ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseCopy { object } => {
                 objects.insert(*object);
                 if let Zone::Library { owner } = txn.current(*object)?.zone {
                     libraries.insert(owner);
@@ -463,6 +463,8 @@ fn facts(
                     ResolvedEffectKind::Continuous { targets, .. } => objects.extend(targets),
                     ResolvedEffectKind::RegenerationShield { target }
                     | ResolvedEffectKind::ActivationProhibition { target, .. }
+                    | ResolvedEffectKind::UntapSkip { target, .. }
+                    | ResolvedEffectKind::Copy { target, .. }
                     | ResolvedEffectKind::CombatProhibition {
                         affects: mtg_contracts::kir::CombatProhibitionScope::Target { target },
                         ..
@@ -1498,9 +1500,12 @@ fn apply_leaf(
                 .activated
                 .get(index as usize)
                 .is_some_and(hand_discard_activation),
-            // Grants reach only battlefield permanents, so a granted
-            // ability never discards its source from hand.
-            ActivatedAbilityIdentity::Granted { .. } => false,
+            // Grants and copy exceptions reach only battlefield
+            // permanents, so such an ability never discards its source
+            // from hand.
+            ActivatedAbilityIdentity::Granted { .. } | ActivatedAbilityIdentity::Gained { .. } => {
+                false
+            }
         };
     }
     let quantities = std::mem::take(&mut txn.quantity_log);
