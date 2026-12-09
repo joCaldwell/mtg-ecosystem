@@ -230,7 +230,7 @@
   --chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E");
   --check-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 8.5l3.2 3.2L13 4.8'/%3E%3C/svg%3E");
   --stepper-input-w: calc(var(--s-8) * 2);
-  --card-copies-input-w: calc(3ch + var(--s-5) * 2);
+  --card-copies-input-w: calc(3ch + var(--s-2) * 2);
   /* The brand mark (app/BrandMark): as tall as its wordmark's capitals, and
      a fixed size where it stands alone in the collapsed rail. */
   --brand-mark-h: 1.35cap;
