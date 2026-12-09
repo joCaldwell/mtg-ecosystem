@@ -144,10 +144,12 @@ test("Space takes the prompt's primary action only inside the table, bare and wi
   const { takesPrimaryKey } = await import("../src/prompt-key.ts");
   const doc = { open: false, querySelector: (q) => (q === "dialog[open]" && doc.open ? {} : null) };
   const el = (inside, control = false) => ({ closest: () => (control ? {} : null), inside });
-  const scope = { ownerDocument: doc, contains: (t) => !!t.inside };
+  const scope = { ownerDocument: doc, isConnected: true, contains: (t) => !!t.inside };
   const press = (target, extra = {}) => ({ key: " ", repeat: false, defaultPrevented: false, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, target, ...extra });
   assert.equal(takesPrimaryKey(press(el(true)), scope), true);
-  assert.equal(takesPrimaryKey(press(el(false)), scope), false, "focus elsewhere on the page, such as body scrolling");
+  assert.equal(takesPrimaryKey(press(el(false)), scope), false, "focus elsewhere on the page");
+  doc.body = el(false);
+  assert.equal(takesPrimaryKey(press(doc.body), scope), true, "focus on nothing: a played card left its zone");
   assert.equal(takesPrimaryKey(press(el(true, true)), scope), false, "a button or field answers Space itself");
   for (const mod of ["shiftKey", "altKey", "ctrlKey", "metaKey", "repeat", "defaultPrevented"])
     assert.equal(takesPrimaryKey(press(el(true), { [mod]: true }), scope), false, mod);
