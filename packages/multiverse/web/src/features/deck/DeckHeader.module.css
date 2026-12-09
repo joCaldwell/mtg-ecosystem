@@ -84,10 +84,17 @@ button.name:hover { text-decoration: underline dotted var(--faint); text-underli
   height: var(--deck-compact-h);
   min-height: 0;
   padding: var(--s-4) var(--s-6);
-  border-bottom: 1px solid var(--line);
-  background: var(--bg);
+  position: relative;
+  isolation: isolate;
 }
-.compact .actions { padding: 0; background: none; backdrop-filter: none; }
+/* The folded bar's canvas and title fade in with the fold; its actions are
+   the page's only actions on desktop and never move or fade, so the hero
+   hides its own copy there. */
+.compact::before { content: ""; position: absolute; inset: 0; z-index: -1; border-bottom: 1px solid var(--line); background: var(--bg); opacity: min(1, var(--deck-compact-opacity, 0) * 2); }
+.compact .main { opacity: var(--deck-compact-opacity, 0); }
+@media (min-width: 1100px) {
+  .header:not(.compact) .actions { display: none; }
+}
 .compact .top { flex-wrap: nowrap; min-width: 0; }
 .compact .title { font-family: inherit; font-size: var(--text-xl); font-weight: var(--weight-heading); letter-spacing: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .compact .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
