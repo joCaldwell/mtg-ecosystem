@@ -6,15 +6,12 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 
 export type PageName = "home" | "decks" | "browse" | "playgroups" | "inbox" | "memories" | "activity" | "settings" | "moderation" | "design";
-/** `review` opens the deck with its pending proposals already drawn into the
- *  list — the link the inbox hands a proposal off with. `proposal` names the
- *  one the inbox had selected, so the review starts at its first decision; the
- *  deck screen reads it back (domain/reviewStart.ts), which keeps the parse
- *  out of the public bundle. */
 export type Route =
   | { page: Exclude<PageName, "inbox"> }
   | { page: "inbox"; entry?: string }
-  | { page: "deck"; deckId: number; review?: boolean; proposal?: number; importing?: boolean }
+  | { page: "deck"; deckId: number; importing?: boolean }
+  /** Every change waiting on the deck, kept or skipped and applied at once. */
+  | { page: "review"; deckId: number }
   | { page: "playtest"; deckId: number }
   /** `server` is the picked host: one of the owner's servers, or "site". */
   | { page: "play"; deckId?: number; server?: string }
@@ -54,11 +51,13 @@ export function parseRoute(pathname: string, search = ""): Route {
   if (group) return { page: "playgroup", id: Number(group[1]) };
   const join = path.match(/^\/join\/([0-9A-Za-z]{12})$/);
   if (join) return { page: "join", code: join[1] };
-  const deck = path.match(/^\/deck\/(\d+)(\/review)?$/);
-  if (deck) return { page: "deck", deckId: Number(deck[1]), review: deck[2] != null, ...(new URLSearchParams(search).get("import") === "1" ? { importing: true } : {}) };
+  const review = path.match(/^\/deck\/(\d+)\/review$/);
+  if (review) return { page: "review", deckId: Number(review[1]) };
+  const deck = path.match(/^\/deck\/(\d+)$/);
+  if (deck) return { page: "deck", deckId: Number(deck[1]), ...(new URLSearchParams(search).get("import") === "1" ? { importing: true } : {}) };
   if (path === "/inbox") {
     const entry = new URLSearchParams(search).get("entry");
-    return { page: "inbox", ...(entry && /^(proposal|edit|invite|mention|comment)-[1-9]\d*$/.test(entry) ? { entry } : {}) };
+    return { page: "inbox", ...(entry && /^(changes|edit|invite|mention|comment)-[1-9]\d*$/.test(entry) ? { entry } : {}) };
   }
   // Both public paths share decoding and malformed-escape handling.
   const shared = path.match(/^\/([du])\/([^/]+)$/);
@@ -80,8 +79,8 @@ export function href(route: Route): string {
       const query = new URLSearchParams({ ...(route.deckId === undefined ? {} : { deck: String(route.deckId) }), ...(route.server ? { server: route.server } : {}) }).toString();
       return `/play${query ? `?${query}` : ""}`;
     }
-    // A review and an import never start together; only a review names a proposal.
-    case "deck": return `/deck/${route.deckId}${route.review ? "/review" : ""}${route.importing ? "?import=1" : route.review && route.proposal ? `?proposal=${route.proposal}` : ""}`;
+    case "deck": return `/deck/${route.deckId}${route.importing ? "?import=1" : ""}`;
+    case "review": return `/deck/${route.deckId}/review`;
     case "inbox": return `/inbox${route.entry ? `?${new URLSearchParams({ entry: route.entry })}` : ""}`;
     case "live-game": return `/play/games/${route.gameId}`;
     case "servers": return "/servers";

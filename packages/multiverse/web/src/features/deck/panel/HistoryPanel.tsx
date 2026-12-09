@@ -2,6 +2,7 @@
 // and any entry can be undone. Undo writes a new entry rather than erasing one.
 
 import { api, type LogEntry } from "../../../api/client.ts";
+import { useInbox } from "../../../app/Inbox.tsx";
 import { Eyebrow, Text, useToast } from "../../../ui/index.ts";
 import { LogRow } from "../../decisions/index.ts";
 import { useDeck, useDeckState } from "../DeckStore.tsx";
@@ -11,10 +12,13 @@ export function HistoryPanel() {
   const { log, deck } = useDeckState();
   const { deckId, run } = useDeck();
   const { toast } = useToast();
+  const inbox = useInbox();
 
   async function undo(entry: LogEntry) {
     const result = await run(() => api.undo(deckId, entry.id));
     if (!result) return;
+    // Undoing a kept or skipped change puts it back in front of the owner.
+    inbox.apply(result.inbox);
     if (result.skipped.length > 0)
       toast(`Undone, except what the deck had already moved past: ${result.skipped.join("; ")}.`, { duration: 12000 });
     else toast("Undone. The undo is in the log too.");

@@ -233,7 +233,6 @@ function Buttons() {
           <Row gap={4} wrap>
             <Button tone="add" icon={<Icon name="plus" />}>Add to deck</Button>
             <Button tone="cut" icon={<Icon name="trash" />}>Cut</Button>
-            <Button tone="agent">Review in the list</Button>
             <Button variant="primary" tone="add" icon={<Icon name="check" />}>Accept</Button>
             <Button variant="primary" tone="cut">Delete deck</Button>
           </Row>
@@ -382,7 +381,7 @@ function Navigation() {
           <Tabs
             tabs={[
               { id: "list", label: "Deck" },
-              { id: "review", label: "Review", badge: 4, tone: "agent" },
+              { id: "changes", label: "Changes", badge: 4 },
               { id: "notes", label: "Notes", badge: 2 },
               { id: "log", label: "Log" },
             ]}
@@ -594,9 +593,6 @@ function Feedback() {
       </Section>
       <Section title="Banner">
         <div className={styles.bannerFrame}>
-          <Banner tone="agent" actions={<><Button size="sm" variant="ghost">Reject all</Button><Button size="sm" variant="primary" tone="add" icon={<Icon name="check" />} kbd="A">Accept all</Button></>}>
-            <Text weight="medium">Claude Code</Text> proposed 6 changes to this deck.
-          </Banner>
           <Banner tone="warn" actions={<Button size="sm">Fork</Button>}>This Archived deck is read-only.</Banner>
           <Banner tone="neutral">Nothing is waiting on you.</Banner>
         </div>

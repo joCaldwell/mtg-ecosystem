@@ -1,13 +1,10 @@
 // The deck as a list (contract §5): commanders first, then the groups in columns,
-// then the maybe list, then the tokens the deck makes. In review mode it
-// shows the deck as it would be if every pending item were accepted, drawn in
-// place rather than in a side list, so the owner judges a swap by what the
-// list looks like after it. A find query or tag filter hides the rows, groups
+// then the maybe list, then the tokens the deck makes. A find query or tag
+// filter hides the rows, groups
 // and maybe cards that do not match, and the tokens no matching card makes;
 // totals elsewhere keep describing the whole deck.
 
 import { useMemo, useRef, type ComponentType, type ReactNode } from "react";
-import type { ProposalItem } from "../../../api/client.ts";
 import { matchCount, noMatchesLine } from "../../../domain/deckSearch.ts";
 import { costOf } from "../../../domain/price.ts";
 import { EmptyState, Text } from "../../../ui/index.ts";
@@ -22,10 +19,8 @@ import { TokenList } from "./TokenList.tsx";
 import { useContinuedGroups } from "./useContinuedGroups.ts";
 import styles from "./DeckList.module.css";
 
-const LEGEND: MarkKind[] = ["memory", "decision"];
+const LEGEND: MarkKind[] = ["memory"];
 
-const NONE = new Set<string>();
-const NO_ADDS = new Map<string, ProposalItem[]>();
 
 export function DeckList({ view, emptyAction, starter, EditorEffects }: {
   view: DeckViewModel;
@@ -38,19 +33,12 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
   const ui = useDeckUi();
   const scroll = useRef<HTMLDivElement>(null);
   const [cols, continued] = useContinuedGroups();
-  const { layout, overlay, marks, units, matches } = view;
-  const reviewing = ui.reviewing;
-  const addsByGroup = reviewing ? overlay.addsByGroup : NO_ADDS;
+  const { layout, marks, matches } = view;
   const filter = matches.active ? matches : undefined;
 
   // Totals always describe the full deck, independent of the filter.
   const commanderCost = useMemo(() => costOf(view.layout.commanders), [view.layout.commanders]);
   const companionCost = useMemo(() => costOf(view.layout.companions), [view.layout.companions]);
-
-  // Same clamp as useReview, so the outline and the panel agree on the unit.
-  const unit = reviewing && units.length ? units[Math.min(ui.cursor, units.length - 1)] : null;
-  const current = unit ? new Set(unit.items.map((i) => i.oracle_id)) : NONE;
-  const cuts = reviewing ? overlay.cuts : undefined;
 
   // The legend names only the markers drawn on the rows now in the list.
   const legend = useMemo(() => {
@@ -61,13 +49,11 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
       for (const c of g.cards) card(c.oracle_id);
       if (!filter) for (const c of [...(g.secondaryCards ?? []), ...(g.commandZoneCards ?? [])]) ids.add(c.oracle_id);
     }
-    for (const adds of addsByGroup.values())
-      for (const item of adds) if (!filter || filter.addIds.has(item.id)) ids.add(item.oracle_id);
     const shown = [...ids].map((id) => marks.get(id));
-    return LEGEND.filter((kind) => shown.some((m) => (kind === "memory" ? m?.memories : m?.decisions)));
-  }, [layout, addsByGroup, filter, marks]);
+    return LEGEND.filter(() => shown.some((m) => m?.memories));
+  }, [layout, filter, marks]);
 
-  const nothingToShow = state.cards.length === 0 && !(reviewing && overlay.addsByGroup.size > 0);
+  const nothingToShow = state.cards.length === 0;
   const nothingMatches = !!filter && matchCount(filter) === 0;
 
   return <>
@@ -93,8 +79,6 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
                   title="Commander"
                   cost={commanderCost}
                   cards={layout.commanders}
-                  cuts={cuts}
-                  current={current}
                   marks={marks}
                   bold
                   empty={
@@ -112,16 +96,12 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
                     target={g.target}
                     status={g.status}
                     delta={g.delta}
-                    projected={reviewing ? overlay.projected.get(g.key) : undefined}
                     cost={g.cost}
                     cards={g.cards}
                     secondaryCards={g.secondaryCards}
                     commandZoneCards={g.commandZoneCards}
                     primaryCount={g.primaryCount}
                     secondaryCount={g.secondaryCount}
-                    adds={addsByGroup.get(g.key)}
-                    cuts={cuts}
-                    current={current}
                     marks={marks}
                     empty={<p className={styles.hint}>Nothing filed here.</p>}
                   />
@@ -132,8 +112,6 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
                     title="Companion"
                     cost={companionCost}
                     cards={layout.companions}
-                    cuts={cuts}
-                    current={current}
                     marks={marks}
                   />
                 )}
@@ -164,6 +142,6 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
         </p>}
       </div>
     </div>
-    {EditorEffects && <EditorEffects scroll={scroll} unit={unit} filterActive={matches.active} />}
+    {EditorEffects && <EditorEffects scroll={scroll} filterActive={matches.active} />}
   </>;
 }

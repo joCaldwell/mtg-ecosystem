@@ -59,23 +59,9 @@ export function pendingOf(state: DeckListState): ProposalItem[] {
   return state.proposals.flatMap(pendingItems);
 }
 
-/**
- * The group a pending add would land in. In slot mode an add with no slot —
- * or whose slot no longer exists, which the server also files as unslotted on
- * accept — goes to the unfiled group.
- */
-export function groupKeyForAdd(item: ProposalItem, state: DeckListState, groupBy: GroupBy): string {
-  if (groupBy === "type") return `type-${primaryType(item.type_line)}`;
-  return item.slot_id != null && state.slots.some((s) => s.id === item.slot_id)
-    ? `slot-${item.slot_id}`
-    : UNFILED_KEY;
-}
-
 export function layoutDeck(state: DeckListState, groupBy: GroupBy, sortBy: SortBy = "curve"): DeckLayout {
   const inDeck = state.cards.filter((c) => !c.maybe);
   const listed = inDeck.filter((c) => c.role === "card").sort(CARD_ORDER[sortBy]);
-  const pendingAdds = pendingOf(state).filter((i) => i.action === "add");
-  const addKeys = new Set(pendingAdds.map((i) => groupKeyForAdd(i, state, groupBy)));
 
   const groups: DeckGroup[] = [];
   if (groupBy === "slot") {
@@ -101,7 +87,7 @@ export function layoutDeck(state: DeckListState, groupBy: GroupBy, sortBy: SortB
       });
     }
     const unfiled = listed.filter((c) => c.slot_id == null);
-    if (unfiled.length > 0 || addKeys.has(UNFILED_KEY))
+    if (unfiled.length > 0)
       groups.push({
         key: UNFILED_KEY,
         title: "Unfiled",
@@ -116,7 +102,7 @@ export function layoutDeck(state: DeckListState, groupBy: GroupBy, sortBy: SortB
   } else {
     for (const type of [...TYPE_GROUPS, "Other"]) {
       const cards = listed.filter((c) => primaryType(c.type_line) === type);
-      if (cards.length === 0 && !addKeys.has(`type-${type}`)) continue;
+      if (cards.length === 0) continue;
       groups.push({
         key: `type-${type}`,
         title: type,

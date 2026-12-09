@@ -49,7 +49,7 @@
 
 .author {
   flex: none;
-  color: var(--agent);
+  color: var(--text-soft);
 }
 
 .sub {

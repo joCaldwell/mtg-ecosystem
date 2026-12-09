@@ -139,6 +139,7 @@
 
 /* Waiting on the owner: an ivory dot sits on the thumbnail's corner. */
 .thumb + .pending {
+  --dot: var(--sel);
   position: absolute;
   right: calc(var(--s-1) * -1);
   bottom: calc(var(--s-1) * -1);

@@ -46,8 +46,7 @@ export function fromPublic(shared: PublicDeckState): ReadOnlyDeckModel {
   };
 }
 
-/** The owner's own deck, read on a phone: everything they may see, with
- *  pending proposals left in the list state so they are drawn in place. */
+/** The owner's own deck, read on a phone: everything they may see. */
 export function fromOwner(state: DeckState): ReadOnlyDeckModel {
   const t = state.power.target, a = state.power.assessment;
   return {
