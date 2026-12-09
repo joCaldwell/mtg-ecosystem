@@ -481,7 +481,27 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && node_rule.spells == *spells
                             && node_rule.from == *from
                             && node_rule.next == *next
-                            && node_rule.gives == **gives
+                            && match (&node_rule.gives, gives) {
+                                // CR 113.10a: the saved step is this
+                                // instruction on the effect's face.
+                                (
+                                    mtg_contracts::kir::SpellRuleGift::Trigger { .. },
+                                    SpellGift::Trigger { step },
+                                ) => txn.face_definition(e.origin.face_key()).is_ok_and(|face| {
+                                    matches!(
+                                        face.grant_steps().get(*step as usize),
+                                        Some((_, Verb::InstallRule {
+                                            rule: mtg_contracts::kir::InstallableRule::SpellRule(own),
+                                            ..
+                                        })) if own == node_rule
+                                    )
+                                }),
+                                (
+                                    mtg_contracts::kir::SpellRuleGift::CantBeCountered,
+                                    SpellGift::CantBeCountered,
+                                ) => true,
+                                _ => false,
+                            }
                             && txn.state.rules.original_seating.contains(caster)
                             && e.target_handles.is_empty()
                             && spent_by

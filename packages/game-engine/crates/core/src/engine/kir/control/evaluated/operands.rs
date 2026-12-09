@@ -1074,7 +1074,7 @@ fn nested_continuous_kind(
                 }
             }
             Change::GrantAbility { .. } => ResolvedChange::GrantAbility {
-                step: txn.grant_step(txn.kernel_root()?.stack_id, verb)?,
+                step: txn.grant_step(txn.kernel_root()?.stack_id, |step| step == verb)?,
             },
             change => RulesTxn::fixed_resolved_change(change, targets.len())?
                 .ok_or("nested continuous amount")?,

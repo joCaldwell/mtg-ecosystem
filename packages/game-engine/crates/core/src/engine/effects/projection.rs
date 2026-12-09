@@ -545,7 +545,16 @@ fn project_effect<
             spells: (!spells.is_empty()).then(|| spells.clone()),
             from: *from,
             next: *next,
-            gives: (**gives).clone(),
+            gives: match gives {
+                SpellGift::Trigger { step } => mtg_contracts::kir::SpellRuleGift::Trigger {
+                    ability: ability_layers::spell_rule_trigger(
+                        txn.face_definition(e.origin.face_key())?,
+                        *step,
+                    )?
+                    .clone(),
+                },
+                SpellGift::CantBeCountered => mtg_contracts::kir::SpellRuleGift::CantBeCountered,
+            },
             duration,
         },
         ResolvedEffectKind::DamageCantBePrevented { kind } => {

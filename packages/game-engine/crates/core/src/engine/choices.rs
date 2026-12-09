@@ -227,9 +227,7 @@ fn trigger_condition(
     key: Option<copiable_identity::ValuesKey>,
 ) -> Result<Option<Cond>, String> {
     match ability {
-        EffectiveTriggerAbility::Intrinsic { .. }
-        | EffectiveTriggerAbility::Granted { .. }
-        | EffectiveTriggerAbility::Effect { .. } => {
+        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
             intervening(&*txn.effective_trigger(key, ability)?)
         }
         EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => Ok(None),
@@ -241,9 +239,7 @@ fn trigger_match_condition(
     key: Option<copiable_identity::ValuesKey>,
 ) -> Result<Option<Cond>, String> {
     match ability {
-        EffectiveTriggerAbility::Intrinsic { .. }
-        | EffectiveTriggerAbility::Granted { .. }
-        | EffectiveTriggerAbility::Effect { .. } => {
+        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
             match_condition(&*txn.effective_trigger(key, ability)?)
         }
         EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => Ok(None),

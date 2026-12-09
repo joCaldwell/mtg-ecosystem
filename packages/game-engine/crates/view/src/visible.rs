@@ -112,16 +112,16 @@ pub enum VisibleTriggerAbility<O = ObjectHandle, E = EffectHandle> {
         index: u32,
     },
     /// CR 113.7a, 113.10a: a triggered ability a static or a resolved
-    /// effect grants; the grantor's or effect's handle is the one announced
-    /// as it triggered.
+    /// effect grants (CR 611.2a: a spell rule's cast trigger among them);
+    /// the grantor's or effect's handle is the one announced as it
+    /// triggered.
     Granted {
         grant: GrantedAbilityId<O, E>,
-    },
-    /// CR 113.10, 611.2a: a cast trigger a resolved effect grants; the
-    /// installer is the source of the instruction that installed the effect,
-    /// as the effect kept it.
-    Effect {
-        installer: O,
+        /// A resolved effect's grant only: the source of the instruction
+        /// that created the effect, as the effect kept it when it began; it
+        /// may have left since.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        installer: Option<O>,
     },
     Followup {},
     Rule {
@@ -136,11 +136,25 @@ impl<O, E> VisibleTriggerAbility<O, E> {
     ) -> VisibleTriggerAbility<T, F> {
         match self {
             Self::Intrinsic { index } => VisibleTriggerAbility::Intrinsic { index },
-            Self::Granted { grant } => VisibleTriggerAbility::Granted {
-                grant: grant.map_handles(convert, effect),
+            Self::Granted {
+                grant:
+                    GrantedAbilityId::Effect {
+                        effect: id,
+                        step,
+                        change,
+                    },
+                installer,
+            } => VisibleTriggerAbility::Granted {
+                grant: GrantedAbilityId::Effect {
+                    effect: effect(id),
+                    step,
+                    change,
+                },
+                installer: installer.map(convert),
             },
-            Self::Effect { installer } => VisibleTriggerAbility::Effect {
-                installer: convert(installer),
+            Self::Granted { grant, .. } => VisibleTriggerAbility::Granted {
+                grant: grant.map_handles(convert, effect),
+                installer: None,
             },
             Self::Followup {} => VisibleTriggerAbility::Followup {},
             Self::Rule { label } => VisibleTriggerAbility::Rule { label },

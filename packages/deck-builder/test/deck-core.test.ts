@@ -5,6 +5,7 @@ import { CardResolutionError, lintProse, resolveCard, resolveCards, suggestNames
 import { cardHistory, getLogEntry, markReviewed, unreviewedCount } from "../src/deck/log.ts";
 import { applyChanges, undo } from "../src/deck/membership.ts";
 import { acceptItems, createProposal, getProposal, listProposals, pendingItemIds, rejectItems } from "../src/deck/proposals.ts";
+import { toRow } from "../src/ingest.ts";
 import { createSlot, createTag, deleteSlot, getDeck, organizeCard, setDeckCategory } from "../src/deck/service.ts";
 import { OWNER } from "./actors.ts";
 import { AGENT, add, cut, newDeck, testDb } from "./helpers.ts";
@@ -148,4 +149,18 @@ test("proposals validate items/reasons/duplicates/prose, rule atomically as grou
   assert.throws(() => createProposal(db, AGENT, s, { items: [{ action: "add", oracle_id: "id-squadron-hawk", reason: "x" }] }), /already in the deck/);
   createProposal(db, AGENT, s, { items: [{ action: "add", oracle_id: "id-forest", reason: "Land." }, { action: "add", oracle_id: "id-relentless-rats", reason: "Rat." }] });
   assert.ok(listProposals(db, OWNER, { status: "open" }).length >= 2);
+});
+
+// CR 903.3: a legendary creature, Vehicle, or Spacecraft with a power/toughness box.
+// Fields are the 2026-12-08 Scryfall Oracle Cards values.
+test("commander eligibility admits legendary Vehicles and Spacecraft with a power/toughness box", () => {
+  const card = (name: string, type_line: string, power?: string, toughness?: string) =>
+    toRow({ oracle_id: name, name, type_line, oracle_text: "", power, toughness, color_identity: [], layout: "normal",
+      legalities: { commander: "legal" } })!.is_commander;
+  assert.deepEqual([
+    card("Weatherlight", "Legendary Artifact — Vehicle", "4", "5"),
+    card("Hearthhull, the Worldseed", "Legendary Artifact — Spacecraft", "6", "7"),
+    card("The Eternity Elevator", "Legendary Artifact — Spacecraft"),
+    card("The One Ring", "Legendary Artifact"),
+  ], [1, 1, 0, 0]);
 });

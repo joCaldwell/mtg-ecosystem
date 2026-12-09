@@ -43,16 +43,17 @@ impl RulesTxn {
         reads_announced_x(change)
     }
 
-    /// CR 611.2c, 113.10a: the position of the executing grant step `verb`
-    /// in the stack item's face's `Definition::grant_steps`. Equal steps
-    /// grant equal abilities, so the first equal one names it.
+    /// CR 611.2c, 113.10a: the position of the executing grant step that
+    /// `is_step` picks in the stack item's face's
+    /// `Definition::grant_steps`. Equal steps grant equal abilities, so
+    /// the first equal one names it.
     #[inline]
     pub(in crate::engine) fn grant_step(
         &self,
         stack_id: StackId,
-        verb: &Verb,
+        is_step: impl Fn(&Verb) -> bool,
     ) -> Result<u32, String> {
-        grant_step(self, stack_id, verb)
+        grant_step(self, stack_id, is_step)
     }
 
     /// CR 707.2, 707.2b, 611.2c: the one recipient becomes a copy of
@@ -157,7 +158,11 @@ fn fixed_resolved_change(
         }
     }))
 }
-fn grant_step(txn: &RulesTxn, stack_id: StackId, verb: &Verb) -> Result<u32, String> {
+fn grant_step(
+    txn: &RulesTxn,
+    stack_id: StackId,
+    is_step: impl Fn(&Verb) -> bool,
+) -> Result<u32, String> {
     let entry = txn.entry(stack_id)?;
     let face = match entry.kind.grantor_key() {
         Some(key) => key,
@@ -167,7 +172,7 @@ fn grant_step(txn: &RulesTxn, stack_id: StackId, verb: &Verb) -> Result<u32, Str
         .face_definition(face)?
         .grant_steps()
         .into_iter()
-        .position(|(_, step)| step == verb)
+        .position(|(_, step)| is_step(step))
         .ok_or("resolving grant step is not on its face")?;
     u32::try_from(step).map_err(|_| "grant step limit".into())
 }
@@ -343,7 +348,7 @@ fn continuous_kind(
             // CR 113.10a, 611.2c: the grant names its step; the ability
             // stays in the face's KIR.
             Change::GrantAbility { .. } => ResolvedChange::GrantAbility {
-                step: txn.grant_step(frame.stack_id, verb)?,
+                step: txn.grant_step(frame.stack_id, |step| step == verb)?,
             },
             change => RulesTxn::fixed_resolved_change(change, targets.len())?
                 .ok_or("unexpected continuous change operand")?,

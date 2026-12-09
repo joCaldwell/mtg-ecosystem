@@ -263,11 +263,6 @@ pub(in crate::engine) fn ability_program<'a>(
                     ability_layers::granted_triggered(txn.face_definition(grantor)?, *grant)?;
                 selected(&ability.program, ability.modal.as_ref(), mask)
             }
-            // CR 611.2a: the ability the live spell-grant effect saved.
-            EffectiveTriggerAbility::Effect { effect } => {
-                let ability = ability_layers::effect_granted_triggered(txn, *effect)?;
-                selected(&ability.program, ability.modal.as_ref(), mask)
-            }
             EffectiveTriggerAbility::Rule { ability } => Ok(ability.program()),
         },
         StackKind::Activated { .. } => {

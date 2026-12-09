@@ -1024,7 +1024,7 @@ fn announced_grant<
                 _ => Err("missing announced grantor"),
             },
             |_| match record {
-                Some(actions::GrantorFacts::Effect { handles }) => handles
+                Some(actions::GrantorFacts::Effect { handles, .. }) => handles
                     .get(seat)
                     .map(E::from)
                     .ok_or("missing announced granting effect"),
@@ -1037,7 +1037,7 @@ fn visible_trigger_ability<
     O: for<'a> From<&'a publish::StoredObjectHandle>,
     E: for<'a> From<&'a HandleId<b'e'>>,
 >(
-    txn: &RulesTxn,
+    _txn: &RulesTxn,
     ability: EffectiveTriggerAbility,
     grantor: Option<&actions::GrantorFacts>,
     viewer: PlayerId,
@@ -1046,24 +1046,23 @@ fn visible_trigger_ability<
         EffectiveTriggerAbility::Intrinsic { index } => VisibleTriggerAbility::Intrinsic { index },
         // CR 113.7a: the grantor as announced when it triggered; it may
         // have left since.
+        // CR 113.7a: an effect's grant also names the installer each seat
+        // was given as the effect began.
         EffectiveTriggerAbility::Granted { grant, .. } => VisibleTriggerAbility::Granted {
             grant: announced_grant(grant, grantor, viewer)?,
+            installer: match (grant, grantor) {
+                (ability_layers::GrantKey::Static { .. }, _) => None,
+                (
+                    ability_layers::GrantKey::Effect { .. },
+                    Some(actions::GrantorFacts::Effect { installers, .. }),
+                ) => Some(O::from(
+                    installers
+                        .get(viewer.0 as usize)
+                        .ok_or("missing announced installer")?,
+                )),
+                _ => return Err("missing announced installer".into()),
+            },
         },
-        // CR 611.2a: the source of the effect's installing instruction, as
-        // the effect kept it when it began; it may have left since.
-        EffectiveTriggerAbility::Effect { effect } => {
-            let handle = txn
-                .state
-                .rules
-                .effects
-                .iter()
-                .find(|e| e.id == effect)
-                .and_then(|e| e.origin.source_handles.get(viewer.0 as usize))
-                .ok_or("missing spell grant installer")?;
-            VisibleTriggerAbility::Effect {
-                installer: O::from(handle),
-            }
-        }
         EffectiveTriggerAbility::Followup { .. } => VisibleTriggerAbility::Followup {},
         EffectiveTriggerAbility::Rule { ability } => VisibleTriggerAbility::Rule {
             label: ability.label().into(),
