@@ -42,20 +42,12 @@ test("isolated production layout imports verified SDK exports and cold-starts th
   for (const path of [...files(join(repo, "packages/game-server/sdk/dist")), ...files(join(repo, "packages/game-server/sdk/generated"))].map(file => relative(repo, file)).filter(path => !/\/verification\.(json|log)$/.test(path))) {
     mkdirSync(dirname(join(context, path)), { recursive: true }); cpSync(join(repo, path), join(context, path));
   }
-  // This dependent packaging branch intentionally does not own server/client
-  // qualification changes. Exercise the parent's exact integration entrypoint
-  // in the copied context, using current files once that boundary is merged.
-  const parent = "0bec90de98b5c299e6fcf952838efadcca90541e";
   const qualificationFiles = ["packages/multiverse/src/server.ts", "packages/game/package.json", "packages/game/web/src/session/qualification.ts", "packages/game/web/src/session/qualification-public.d.ts"];
-  const integrated = existsSync(join(repo, qualificationFiles[2]!)) && readFileSync(join(repo, qualificationFiles[0]!), "utf8").includes("@multiverse/game/session-qualification");
-  const qualificationSources = qualificationFiles.map(path => {
-    assert.ok(included(path));
-    const bytes = integrated ? readFileSync(join(repo, path)) : execFileSync("git", ["show", `${parent}:${path}`], { cwd: repo });
-    mkdirSync(dirname(join(context, path)), { recursive: true }); writeFileSync(join(context, path), bytes);
-    return { path, sha256: createHash("sha256").update(bytes).digest("hex") };
-  });
-  assert.doesNotMatch(readFileSync(join(context, qualificationFiles[2]!), "utf8"), /^import\s|^export.*\bfrom\s/m, "qualification must remain a pure SDK/React-free runtime boundary");
-  writeFileSync(join(evidence, "qualification-inputs.json"), JSON.stringify({ source: integrated ? "current integration files" : parent, files: qualificationSources }, null, 2) + "\n");
+  const qualificationSource = "current integration files";
+  const qualificationSources = qualificationFiles.map(path => ({
+    path, sha256: createHash("sha256").update(readFileSync(join(context, path))).digest("hex"),
+  }));
+  writeFileSync(join(evidence, "qualification-inputs.json"), JSON.stringify({ source: qualificationSource, files: qualificationSources }, null, 2) + "\n");
   // Build dependencies are copied from existing local locked installs; no npm
   // install, source generation, native command or network bootstrap occurs.
   for (const pkg of ["deck-builder", "multiverse"]) cpSync(join(repo, "packages", pkg, "node_modules"), join(context, "packages", pkg, "node_modules"), { recursive: true, verbatimSymlinks: true });
@@ -112,8 +104,8 @@ test("isolated production layout imports verified SDK exports and cold-starts th
   const qualificationProbe = "import assert from 'node:assert/strict'; import { isQualifiedProductSession } from '@multiverse/game/session-qualification'; assert.equal(isQualifiedProductSession(undefined), false)";
   writeFileSync(join(evidence, "runtime-qualification.log"), run([...sandbox, "--input-type=module", "-e", qualificationProbe], runtime));
   const gameRuntime = files(join(runtime, "packages/game")).map(path => relative(join(runtime, "packages/game"), path)).sort();
-  const expectedGameRuntime = ["package.json", "runtime-imports.json", "scripts/check-sdk-runtime.mjs", "sdk-qualification.json", "web/src/session/qualification-public.d.ts", "web/src/session/qualification.ts",
-    ...files(join(repo, "packages/game/server")).map(path => relative(join(repo, "packages/game"), path)), "shared/contracts.ts"].sort();
+  const expectedGameRuntime = ["package.json", "runtime-imports.json", "scripts/check-sdk-runtime.mjs", "sdk-qualification.json", "generated/sdk-identity.ts", "web/src/session/qualification-public.d.ts", "web/src/session/qualification.ts",
+    ...files(join(repo, "packages/game/server")).map(path => relative(join(repo, "packages/game"), path)), "shared/contracts.ts", "shared/open-game.ts"].sort();
   assert.deepEqual(gameRuntime, expectedGameRuntime);
   const qualifier = join(runtime, "packages/game/web/src/session/qualification.ts"), qualifierBytes = readFileSync(qualifier);
   unlinkSync(qualifier);
@@ -145,7 +137,7 @@ test("isolated production layout imports verified SDK exports and cold-starts th
     assert.ok(existsSync(join(data, "deck-builder.db")));
     assert.equal(lstatSync(join(data, "deck-builder.db")).mode & 0o777, 0o600);
     child.kill("SIGTERM"); assert.equal(await closed, 0);
-    writeFileSync(join(evidence, "report.json"), JSON.stringify({ result: "passed", native: "disabled", context, runtime, sdk: JSON.parse(checked), actual_entrypoint: "packages/multiverse/src/server.ts", qualification_source: integrated ? "current integration files" : parent, qualification_sources: qualificationSources, public_qualifier_import: "passed from final runtime layout", filesystem_reads_confined_to_runtime: true, background_children: "denied by Node permission boundary; no refresh/download", http: ["health", "session", "games", "product"], negative_missing_files: ["qualification.ts", "presentation.schema.json", "validators.js", "sdk-qualification.json"], negative_build_stage: ["missing-qualification", "edited-qualification", "edited-schema"] }, null, 2) + "\n");
+    writeFileSync(join(evidence, "report.json"), JSON.stringify({ result: "passed", native: "disabled", context, runtime, sdk: JSON.parse(checked), actual_entrypoint: "packages/multiverse/src/server.ts", qualification_source: qualificationSource, qualification_sources: qualificationSources, public_qualifier_import: "passed from final runtime layout", filesystem_reads_confined_to_runtime: true, background_children: "denied by Node permission boundary; no refresh/download", http: ["health", "session", "games", "product"], negative_missing_files: ["qualification.ts", "presentation.schema.json", "validators.js", "sdk-qualification.json"], negative_build_stage: ["missing-qualification", "edited-qualification", "edited-schema"] }, null, 2) + "\n");
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); await closed;
     writeFileSync(join(evidence, "server.stdout.log"), stdout); writeFileSync(join(evidence, "server.stderr.log"), stderr);

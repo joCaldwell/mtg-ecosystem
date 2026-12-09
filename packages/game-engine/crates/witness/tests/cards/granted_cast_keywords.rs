@@ -9,7 +9,7 @@
 //! has triggered is independent of its grantor (CR 113.7a). Pinned CR
 //! 113.7a, 113.10, 202.3e, 601.2i, 611.3a, 702.40a, 702.85a, 702.85c:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::{Tiers, definition_tiers};
+use mtg_contracts::kir::Tiers;
 use mtg_core::testkit::*;
 use mtg_witness::record as r7;
 
@@ -74,27 +74,36 @@ const MODES: [TraceMode; 4] = [
 ];
 
 fn board() -> Board {
-    mtg_witness::board(&[
+    let grantors = [
         FIRST_SLIVER,
         IMOTI,
         PRISMARI,
         QUANDRIX,
-        MIND_SPRING,
-        MUSCLE_SLIVER,
         MAELSTROM_NEXUS,
         WILD_MAGIC_SORCERER,
-        ASHNODS_ALTAR,
-        BLOODBRAID_ELF,
         YIDRIS,
-        TRUE_CONVICTION,
         DARK_APOSTLE,
         CRACKLING_SPELLSLINGER,
-        COUNTERSPELL,
+        STORM_FORCE_OF_NATURE,
         INSIST,
         OVERMASTER,
         MISTRISE_VILLAGE,
+    ];
+    let other_cards = [
+        MIND_SPRING,
+        MUSCLE_SLIVER,
+        ASHNODS_ALTAR,
+        BLOODBRAID_ELF,
+        TRUE_CONVICTION,
+        COUNTERSPELL,
         RENDER_SILENT,
-    ])
+    ];
+    mtg_witness::board_defs(
+        grantors
+            .map(|raw| mtg_witness::lower_tiers(raw, Tiers::EXECUTES))
+            .into_iter()
+            .chain(other_cards.into_iter().map(mtg_witness::lower)),
+    )
     .seed([17; 32])
 }
 
@@ -202,33 +211,6 @@ fn mind_spring(g: &mut Game, card: u32, x: i64, lands: &[u32]) {
     g.play_spell(card).quantum(1).x(x).pay(lands).to_priority();
 }
 
-#[test]
-fn grantors_earn_the_executes_tier() {
-    for raw in [
-        FIRST_SLIVER,
-        IMOTI,
-        PRISMARI,
-        QUANDRIX,
-        MAELSTROM_NEXUS,
-        WILD_MAGIC_SORCERER,
-        YIDRIS,
-        DARK_APOSTLE,
-        CRACKLING_SPELLSLINGER,
-        STORM_FORCE_OF_NATURE,
-        INSIST,
-        OVERMASTER,
-        MISTRISE_VILLAGE,
-    ] {
-        let definition = mtg_witness::lower(raw);
-        assert_eq!(
-            definition_tiers(&definition).unwrap(),
-            Tiers::EXECUTES,
-            "{}",
-            definition.name
-        );
-    }
-}
-
 /// 0 The First Sliver, 1 Muscle Sliver and 2 Grizzly Bears in hand, 3-6
 /// Forests; Lightning Bolt (7) tops the library. Muscle Sliver (mana value
 /// 2) has cascade from The First Sliver and finds the Bolt; Grizzly Bears
@@ -287,31 +269,6 @@ fn cast_keyword_grants_respect_controller_and_spell_filters() {
         at_priority(&mut g, u64::MAX);
         assert_eq!(triggers(&g), [], "{grantor} and {spell}");
     }
-}
-
-/// Casting a second The First Sliver beside the first: its printed cascade
-/// and the granted one each trigger (CR 702.85c).
-#[test]
-fn printed_and_granted_cascade_each_trigger() {
-    let mut g = game(
-        &[
-            ("The First Sliver", 0, false),
-            ("The First Sliver", 0, true),
-            ("Plains", 0, false),
-            ("Island", 0, false),
-            ("Swamp", 0, false),
-            ("Mountain", 0, false),
-            ("Forest", 0, false),
-        ],
-        &[],
-        TraceMode::Detailed,
-    );
-    Driver::cast(&mut g, CardId(1));
-    Driver::pay(&mut g, &[2, 3, 4, 5, 6]);
-    at_priority(&mut g, u64::MAX);
-    let mut stacked = triggers(&g);
-    stacked.sort();
-    assert_eq!(stacked, [None, Some(CardId(0))]);
 }
 
 /// Imoti grants cascade to a spell with mana value 6 or greater, read from
@@ -606,30 +563,51 @@ fn the_nexus_ordinal_restarts_in_an_opponents_turn() {
     }
 }
 
-/// Two Maelstrom Nexuses and Bloodbraid Elf's printed cascade: the Elf, the
-/// first spell this turn, has three cascade triggers (CR 702.85c).
+/// Each printed and granted instance triggers separately (CR 702.85c).
+/// The First Sliver on the stack cannot give itself another instance.
 #[test]
-fn two_nexuses_and_a_printed_cascade_each_trigger() {
-    let mut g = game(
-        &[
-            ("Maelstrom Nexus", 0, false),
-            ("Maelstrom Nexus", 0, false),
-            ("Bloodbraid Elf", 0, true),
-            ("Mountain", 0, false),
-            ("Mountain", 0, false),
-            ("Forest", 0, false),
-            ("Forest", 0, false),
-        ],
-        &[],
-        TraceMode::Detailed,
-    );
-    Driver::cast(&mut g, CardId(2));
-    Driver::pay(&mut g, &[3, 4, 5, 6]);
-    at_priority(&mut g, u64::MAX);
-    let mut stacked = triggers(&g);
-    stacked.sort();
-    assert_eq!(stacked, [None, Some(CardId(0)), Some(CardId(1))]);
-    settle(&mut g, u64::MAX);
+fn printed_cascade_triggers_with_each_battlefield_grant() {
+    for (cards, spell, pay, expected, resolve) in [
+        (
+            [
+                ("Maelstrom Nexus", 0, false),
+                ("Maelstrom Nexus", 0, false),
+                ("Bloodbraid Elf", 0, true),
+                ("Mountain", 0, false),
+                ("Mountain", 0, false),
+                ("Forest", 0, false),
+                ("Forest", 0, false),
+            ],
+            2,
+            &[3, 4, 5, 6][..],
+            &[None, Some(CardId(0)), Some(CardId(1))][..],
+            true,
+        ),
+        (
+            [
+                ("The First Sliver", 0, false),
+                ("The First Sliver", 0, true),
+                ("Plains", 0, false),
+                ("Island", 0, false),
+                ("Swamp", 0, false),
+                ("Mountain", 0, false),
+                ("Forest", 0, false),
+            ],
+            1,
+            &[2, 3, 4, 5, 6][..],
+            &[None, Some(CardId(0))][..],
+            false,
+        ),
+    ] {
+        let mut g = game(&cards, &[], TraceMode::Detailed);
+        g.play_spell(spell).pay(pay).to_priority();
+        let mut stacked = triggers(&g);
+        stacked.sort();
+        assert_eq!(stacked, expected);
+        if resolve {
+            settle(&mut g, u64::MAX);
+        }
+    }
 }
 
 /// 0 Wild-Magic Sorcerer, 1 Bloodbraid Elf in hand, 2-5 lands; Grizzly
@@ -730,16 +708,6 @@ fn a_grantor_sacrificed_as_a_cost_grants_nothing() {
     }
 }
 
-/// Yidris's installed cascade is a granted triggered ability of its
-/// definition, so a walk over every granted program reads it (CR 113.10).
-#[test]
-fn yidris_installs_a_granted_cascade_ability() {
-    let definition = mtg_witness::lower(YIDRIS);
-    let granted: Vec<_> = definition.granted_triggered().collect();
-    assert_eq!(granted.len(), 1, "{granted:?}");
-    assert_eq!(granted[0].programs().count(), 1);
-}
-
 /// Attack seat 1 with Yidris (card 0) unblocked and stop at priority with
 /// its combat-damage trigger on the stack.
 fn yidris_hits(g: &mut Game, quantum: u64) {
@@ -771,6 +739,11 @@ fn yidris_hits(g: &mut Game, quantum: u64) {
 /// after the effect ended (CR 514.2), and has none either.
 #[test]
 fn yidris_gives_spells_from_hand_cascade_after_its_trigger_this_turn() {
+    assert!(
+        mtg_witness::lower(YIDRIS)
+            .capabilities
+            .contains(&Capability::CastTriggerV1)
+    );
     for respond in [true, false] {
         for mode in MODES {
             for quantum in [1, u64::MAX] {

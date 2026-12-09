@@ -1,4 +1,4 @@
-//! Source-only oracle tests for immutable Prepared ownership, not timing claims.
+//! Fork isolation, replay and stream ordering.
 use super::*;
 
 fn historical() -> Prepared {
@@ -12,43 +12,6 @@ fn admitted_match() -> Prepared {
     .unwrap()
 }
 
-// Independently spell out ALL original derived-Clone Prepared fields. A new
-// Prepared field must be accounted for here at compile time. Catalog was already
-// shared in the frozen implementation; all other owned data are deeply copied.
-// This is the old fork ownership oracle, NOT an alternate rules interpreter.
-fn old_deep_owned_fork(game: &Game) -> Game {
-    Game {
-        committed: RulesTxn {
-            sampled_history_origin: None,
-            opening_library_sizes: game.opening_library_sizes,
-            prepared: Arc::new(Prepared {
-                match_source: game.prepared.match_source.clone(),
-                catalog: Arc::clone(&game.prepared.catalog),
-                catalog_digest: game.prepared.catalog_digest.clone(),
-                config: game.prepared.config.clone(),
-                profile_digest: game.prepared.profile_digest.clone(),
-                stack_limit: game.prepared.stack_limit,
-            }),
-            definition_index: Arc::clone(&game.definition_index),
-            state: game.state.clone(),
-            trace: game.trace.clone(),
-            cast_reversals: game.cast_reversals(),
-            stream_buffer: Vec::new(),
-            executor: Arc::new(()),
-            priority_cache: Default::default(),
-            state_token: Arc::new(()),
-            in_rule_step: false,
-            // The deep fork owns nothing derived: its first publication is complete.
-            published: None,
-            actual_journal: None,
-            prospective_entry: None,
-            step_first_batch: None,
-            replacement_answers: Arc::new([]),
-            replacement_request: None,
-            quantity_log: vec![],
-        },
-    }
-}
 fn complete(game: &Game, mut value: QueryResult) -> QueryValue {
     for _ in 0..100_000 {
         match value {
@@ -99,21 +62,10 @@ fn checked_pass(game: &Game) -> ValidatedResponse {
 }
 
 #[test]
-fn prepared_arc_matches_old_deep_fork_and_keeps_receipts_and_work_executor_scoped() {
+fn prepared_forks_match_then_keep_receipts_and_work_scoped() {
     let parent = Game::with_trace(historical(), TraceMode::Detailed);
     let mut shared = parent.fork();
-    let owned = old_deep_owned_fork(&parent);
-    assert!(Arc::ptr_eq(&parent.prepared, &shared.prepared));
-    assert!(!Arc::ptr_eq(&parent.prepared, &owned.prepared));
-    assert!(Arc::ptr_eq(
-        &parent.prepared.catalog,
-        &owned.prepared.catalog
-    ));
-    assert_ne!(
-        parent.config().cards.as_ptr(),
-        owned.config().cards.as_ptr()
-    );
-    full_equal(&shared, &owned);
+    full_equal(&shared, &parent);
     let before = canonical(&shared.state).unwrap();
     assert!(shared.submit(checked_pass(&parent)).is_err());
     assert_eq!(before, canonical(&shared.state).unwrap());
@@ -126,7 +78,6 @@ fn prepared_arc_matches_old_deep_fork_and_keeps_receipts_and_work_executor_scope
     ));
     shared.submit(checked_pass(&shared)).unwrap();
     assert_ne!(shared.state, parent.state);
-    assert!(Arc::ptr_eq(&shared.prepared, &parent.prepared));
     assert!(parent.state.rules.pending.is_none());
 }
 

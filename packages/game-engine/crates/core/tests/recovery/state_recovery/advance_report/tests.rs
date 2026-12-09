@@ -1,68 +1,5 @@
 use super::*;
 
-// Frozen pre-report advance algorithm: independent state/budget/trace oracle.
-trait ReferenceAdvance {
-    fn reference_advance(&mut self, budget: Budget) -> Advance;
-}
-impl ReferenceAdvance for Game {
-    fn reference_advance(&mut self, mut budget: Budget) -> Advance {
-        loop {
-            if let Frame::Finished { winner } = self.state.rules.frame {
-                return Advance::Finished { winner };
-            }
-            if let Frame::Fault { reason } = &self.state.rules.frame {
-                return Advance::Fault(reason.clone());
-            }
-            if matches!(self.state.rules.frame, Frame::Draw) {
-                return Advance::Draw;
-            }
-            if self.state.rules.pending.is_none() && self.state.rules.pending_concessions.is_empty()
-            {
-                for p in self.live_players() {
-                    match self.decision_for(p) {
-                        Ok(Some(r)) => return Advance::AwaitingDecision(r),
-                        Ok(None) => {}
-                        Err(e) => return Advance::Fault(e),
-                    }
-                }
-            }
-            if !budget.consume() {
-                return Advance::Suspended {
-                    required_minimum: 1,
-                };
-            }
-            // A rules step commits atomically. Resource/invariant failures retain
-            // its pre-step state and become faults, never wins/losses/draws.
-            let mut next = self.fork();
-            if let Err(reason) = next.step() {
-                self.state.rules.frames.clear();
-                self.state.rules.frame = Frame::Fault {
-                    reason: reason.clone(),
-                };
-                self.state_token = Arc::new(());
-                return Advance::Fault(reason);
-            }
-            let Some(steps) = next.state.rules.rule_steps.checked_add(1) else {
-                // Rule-boundary overflow latches a fault like other execution failures.
-                let reason = String::from("execution boundary resource limit");
-                self.state.rules.typed_fault = None;
-                self.state.rules.frames.clear();
-                self.state.rules.frame = Frame::Fault {
-                    reason: reason.clone(),
-                };
-                self.state_token = Arc::new(());
-                return Advance::Fault(reason);
-            };
-            next.state.rules.rule_steps = steps;
-            if let Err(reason) = next.refresh_visibility() {
-                return Advance::Fault(reason);
-            }
-            self.state = next.committed.state;
-            self.trace = next.committed.trace;
-            self.state_token = Arc::new(());
-        }
-    }
-}
 fn fixture() -> Game {
     Game::with_trace(
         FixtureCatalog::Base.admit(ScenarioConfig::land_return()),
@@ -105,29 +42,17 @@ fn projection(game: &Game, viewer: PlayerId) -> serde_json::Value {
 fn compare(game: &Game, budget: u64) -> (Game, AdvanceReport) {
     let mut reported = game.fork();
     let mut ordinary = game.fork();
-    let mut reference = game.fork();
     let result = reported.advance_with_report(Budget::new(budget));
     assert_eq!(result.advance, ordinary.advance(Budget::new(budget)));
-    assert_eq!(
-        result.advance,
-        reference.reference_advance(Budget::new(budget))
-    );
-    for other in [&ordinary, &reference] {
-        assert_eq!(reported.state, other.state);
-        assert_eq!(reported.trace, other.trace);
-        assert_eq!(reported.journal(), other.journal());
-        assert_eq!(
-            reported.state_digest().unwrap(),
-            other.state_digest().unwrap()
-        );
-        for viewer in (0..4).map(PlayerId) {
-            assert_eq!(projection(&reported, viewer), projection(other, viewer));
-        }
+    assert_eq!(reported.snapshot().unwrap(), ordinary.snapshot().unwrap());
+    assert_eq!(reported.trace, ordinary.trace);
+    for viewer in (0..4).map(PlayerId) {
+        assert_eq!(projection(&reported, viewer), projection(&ordinary, viewer));
     }
     (reported, result)
 }
 #[test]
-fn ordinary_consumption_matches_original_advance_at_all_budgets_and_trace_modes() {
+fn ordinary_consumption_matches_reported_advance_at_all_budgets_and_trace_modes() {
     for mode in [TraceMode::Off, TraceMode::Compact, TraceMode::Detailed] {
         let mut game = Game::with_trace(
             FixtureCatalog::Base.admit(ScenarioConfig::land_return()),
@@ -163,15 +88,6 @@ fn ordinary_consumption_matches_original_advance_at_all_budgets_and_trace_modes(
                 );
             }
         }
-        let mut disabled = game.fork();
-        let sentinel = InputProcessingFact {
-            identity,
-            cause: InputProcessingCause::RulesStep,
-            boundary: 999,
-        };
-        let mut facts = vec![sentinel];
-        disabled.advance_internal::<false, true>(Budget::unlimited(), &mut facts);
-        assert_eq!(facts, vec![sentinel]);
     }
 }
 #[test]

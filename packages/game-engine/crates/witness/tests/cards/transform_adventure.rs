@@ -24,11 +24,6 @@ fn board(records: &[&str]) -> Board {
     Board::from_catalog(catalog, "transform-adventure")
 }
 
-fn lands(mut board: Board, name: &str, count: usize) -> Board {
-    board = board.battlefield_n(0, name, count);
-    board
-}
-
 fn row<'a>(view: &'a Observation, oracle_id: &str) -> Option<&'a VisibleObject> {
     view.view.objects.iter().find(|o| o.oracle_id == oracle_id)
 }
@@ -81,17 +76,15 @@ fn transform_activation_turns_the_same_permanent_over_once_then_it_attacks() {
     assert_eq!(back.characteristics.printed_mana_value(), 2.into());
     assert!(back.characteristics.colors.is_empty());
 
-    let board = lands(
-        board(&[CAPTIVE, BOOMERANG]).battlefield(0, "Ulvenwald Captive"),
-        "Forest",
-        14,
-    )
-    .hand(0, "Boomerang")
-    .battlefield(0, "Island")
-    .battlefield(0, "Island");
-    let mut game = Game::new(board.empty_libraries().prepare());
+    let mut game = board(&[CAPTIVE, BOOMERANG])
+        .battlefield(0, "Ulvenwald Captive")
+        .battlefield_n(0, "Forest", 14)
+        .hand(0, "Boomerang")
+        .battlefield_n(0, "Island", 2)
+        .empty_libraries()
+        .game(TraceMode::Detailed);
     let captive = game.obj(0);
-    let life = game.state.rules.players[1].life.clone();
+    let life = game.life(1);
     assert!(
         game.copiable_definition(captive)
             .unwrap()
@@ -100,32 +93,16 @@ fn transform_activation_turns_the_same_permanent_over_once_then_it_attacks() {
     );
 
     // Two activations; the second resolves first and transforms.
-    Driver::action(
-        &mut game,
-        Action::ActivateAbility {
-            object: captive,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    Driver::pay(&mut game, &[1, 2, 3, 4, 5, 6, 7]);
-    Driver::action(
-        &mut game,
-        Action::ActivateAbility {
-            object: captive,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    Driver::pay(&mut game, &[8, 9, 10, 11, 12, 13, 14]);
+    for pay in [&[1, 2, 3, 4, 5, 6, 7], &[8, 9, 10, 11, 12, 13, 14]] {
+        game.play_ability(0, 0).pay(pay).to_priority();
+    }
     assert_eq!(game.state.rules.stack.len(), 2);
     assert!(game.state.rules.stack.iter().all(|entry| {
         entry.source == Some(captive)
             && entry.program_face() == CardFace::Front
             && entry.source_transforms == 0
     }));
-    while game.state.rules.stack.len() == 2 {
-        Driver::pass(&mut game);
-        game.req();
-    }
+    game.pass_until(|game, _| game.state.rules.stack.len() < 2);
     assert_eq!(game.state.rules.stack.len(), 1);
     assert_eq!(game.current(captive).unwrap().transforms, 1);
     // The remaining activation is still the front face's ability
@@ -173,16 +150,14 @@ fn transform_activation_turns_the_same_permanent_over_once_then_it_attacks() {
 
     // The back face has no defender: it attacks for 4.
     attack(&mut game, &[captive]);
-    let mut expected = life;
-    expected.subtract(&4.into());
-    assert_eq!(game.state.rules.players[1].life, expected);
+    assert_eq!(game.life(1), plus(&life, -4));
 
     // CR 400.7, 712.11: a zone change makes a new front-face object.
     game.play_spell(15)
         .target_obj(captive)
         .pay(&[16, 17])
-        .to_priority();
-    game.settle_stack();
+        .resolve();
+    assert_restorable(&game);
     let returned = game.obj(0);
     assert_ne!(returned, captive);
     let object = game.current(returned).unwrap();
@@ -263,7 +238,9 @@ fn adventure_resolves_to_exile_and_its_creature_is_cast_from_exile() {
     );
 
     let mut game = Game::new(
-        lands(board(&[BORROWER]).hand(0, "Brazen Borrower"), "Island", 5)
+        board(&[BORROWER])
+            .hand(0, "Brazen Borrower")
+            .battlefield_n(0, "Island", 5)
             .battlefield(1, "Grizzly Bears")
             .empty_libraries()
             .prepare(),
@@ -382,21 +359,18 @@ fn adventurer_commander_casts_its_adventure_from_the_command_zone() {
     let facts = mtg_contracts::bulk_catalog::BulkCardFacts::from_source(&source).unwrap();
     assert!(facts.commander);
     let mut game = Game::new(
-        lands(
-            board(&[SMAUG])
-                .card(
-                    "Smaug, the Great Calamity",
-                    0,
-                    0,
-                    Zone::Command { owner: PlayerId(0) },
-                )
-                .commander(CardId(0)),
-            "Mountain",
-            5,
-        )
-        .battlefield(1, "Grizzly Bears")
-        .empty_libraries()
-        .prepare(),
+        board(&[SMAUG])
+            .card(
+                "Smaug, the Great Calamity",
+                0,
+                0,
+                Zone::Command { owner: PlayerId(0) },
+            )
+            .commander(CardId(0))
+            .battlefield_n(0, "Mountain", 5)
+            .battlefield(1, "Grizzly Bears")
+            .empty_libraries()
+            .prepare(),
     );
     let smaug = game.obj(0);
     let decision = game.req();
@@ -511,39 +485,26 @@ fn delayed_trigger_keeps_the_face_that_created_it() {
 fn pre_e2_transform_timestamp_refresh_changes_layer_order() {
     const ODDITY: &str = record!("90379825-1894-4b79-bf72-445175e97ffb");
     const SUBDUAL: &str = record!("fdd423d5-f19b-4bb2-98ca-75cc3c058d32");
-    let prepared = lands(
+    let mut game = Game::new(
         board(&[ODDITY, SUBDUAL])
             .battlefield(0, "Ulvenwald Oddity")
             .battlefield(0, "Grizzly Bears")
-            .hand(0, "Mystic Subdual"),
-        "Island",
-        2,
-    );
-    let mut game = Game::new(
-        lands(prepared, "Forest", 7)
+            .hand(0, "Mystic Subdual")
+            .battlefield_n(0, "Island", 2)
+            .battlefield_n(0, "Forest", 7)
             .libraries("Island", 2)
             .prepare(),
     );
     let (source, bears) = (game.obj(0), game.obj(1));
     let time = |game: &Game, object| game.object_before(object).unwrap().keyword_timestamp;
-    game.play_spell(2)
-        .target_obj(bears)
-        .pay(&[3, 4])
-        .to_priority();
-    game.settle_stack();
+    game.play_spell(2).target_obj(bears).pay(&[3, 4]).resolve();
     let aura = game.obj(2);
     assert!(time(&game, source) < time(&game, aura));
     assert!(game.current_keywords(bears).is_empty());
 
-    Driver::action(
-        &mut game,
-        Action::ActivateAbility {
-            object: source,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    Driver::pay(&mut game, &[5, 6, 7, 8, 9, 10, 11]);
-    game.settle_stack();
+    game.play_ability(0, 0)
+        .pay(&[5, 6, 7, 8, 9, 10, 11])
+        .resolve();
     assert_eq!(game.current(source).unwrap().face(), CardFace::Back);
     assert!(time(&game, source) > time(&game, aura));
     let keywords = game.current_keywords(bears);
