@@ -115,6 +115,7 @@ async fn paused_committed_http_resume_during_held_clock_ipc() {
             directory: directory.clone(),
             catalog: catalog_path,
             config: None,
+            automation: Default::default(),
         },
         Duration::from_secs(120),
     )

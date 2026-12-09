@@ -173,7 +173,7 @@ impl RulesTxn {
 fn initialize_commanders(txn: &mut RulesTxn) -> Result<(), String> {
     for card in txn.prepared.config.commanders.clone() {
         let d = txn.card_definition(card)?;
-        if !d.characteristics.legendary || d.characteristics.kind != CardKind::Creature {
+        if !super::match_admission::commander_eligible(&d.characteristics) {
             return Err("unsupported commander eligibility".into());
         }
         let history = CommanderHistory {

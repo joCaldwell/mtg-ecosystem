@@ -12,6 +12,13 @@ export function inputPath(name: string): string {
   return pythonInput("path", name);
 }
 
+/** Whether a snapshot file is a locked input with exactly these bytes. */
+export function lockedInput(snapshot: { snapshotFile: string; sha256: string; bytes: number }): boolean {
+  const lock = JSON.parse(readFileSync(new URL("../../inputs.lock.json", import.meta.url), "utf8"));
+  const pin = lock.inputs[snapshot.snapshotFile];
+  return pin?.sha256 === snapshot.sha256 && pin.bytes === snapshot.bytes;
+}
+
 export interface WriterPins {
   oracle: { path: string; sha256: string; bytes: number };
   paperEvidence: { path: string; sha256: string; bytes: number };

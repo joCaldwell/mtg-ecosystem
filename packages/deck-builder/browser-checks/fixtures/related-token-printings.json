@@ -1,5 +1,5 @@
 {
-  "about": "Related token printings that a card in the pinned Oracle snapshot links to (all_parts) but the pinned default-cards-20261010.jsonl lacks: non-English printings. Exact Scryfall card objects, read by browser-checks/seed.ts in place of the refresh's collection lookup.",
+  "about": "Related token printings that a card in the pinned Oracle snapshot links to (all_parts) but the pinned default-cards-20261208.jsonl lacks: non-English printings. Exact Scryfall card objects, read by browser-checks/seed.ts in place of the refresh's collection lookup.",
   "source": [
     "https://api.scryfall.com/cards/3a3cda49-3e96-47da-89ad-b961a889b8b5",
     "https://api.scryfall.com/cards/9195ca39-64af-4c7f-8d05-5106f7645a33",
