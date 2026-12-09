@@ -6,6 +6,7 @@ import { BrandMark } from "../../app/BrandMark.tsx";
 import { href, requestSignIn } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
 import { useWindowScroll } from "../../app/windowScroll.ts";
+import { Page } from "../../ui/index.ts";
 import styles from "./PublicShell.module.css";
 
 export function PublicShell({ children }: { children: ReactNode }) {
@@ -32,4 +33,9 @@ export function PublicShell({ children }: { children: ReactNode }) {
       </footer>
     </div>
   );
+}
+
+/** A shared page in the shared frame, or as one of the signed-in app's pages. */
+export function PublicFrame({ inApp, children }: { inApp: boolean; children: ReactNode }) {
+  return inApp ? <Page width="full" className={styles.inApp}>{children}</Page> : <PublicShell>{children}</PublicShell>;
 }

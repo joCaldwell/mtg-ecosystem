@@ -8,7 +8,7 @@ Kind: Architecture.
 2. **Colour carries meaning.** Neutral black surfaces carry structure; semantics carry colour.
 3. **Text first in the editor.** Images are on demand, not row art.
 4. **Density supports reading.** Compact desktop rows; touch rules win on narrow screens.
-5. **Every agent write is visibly an agent's.** Violet plus agent name; public views use generic attribution.
+5. **Every agent write is visibly an agent's.** A small square mark and plain words ("deckhelper for rowan"), never a colour; public views use generic attribution. Agent state stays off deck tiles and lists.
 6. **Reasons are cheap.** One optional field accepts Enter to commit.
 7. **Numbers use the sans with tabular figures and are server-supplied.** Monospace is for code and export text only.
 
@@ -16,14 +16,17 @@ Kind: Architecture.
 
 - `src/design/tokens.css` owns all tokens; component CSS never states raw values.
 - True black surfaces; text tiers meet ≥4.5:1 contrast.
-- Semantic palette: violet (`--agent`) = agent, green (`--add`) = add, red (`--cut`) = cut, amber (`--warn`) = warn.
+- Semantic palette: green (`--add`) = add, red (`--cut`) = cut, amber (`--warn`) = warn. Agents have no colour.
 - Nothing interactive is blue (`--mana-u` is a mana colour only). The primary, focus, selection, pressed toggles and filters that are on are ivory (`--action`, `--sel`) with black ink.
 - Edges: raised surfaces and controls take one hairline ring (`--edge`, `--elevation-*` when raised) over a transparent border for forced colours; text fields a border as faint; glass none. Focus is an outline (fields: ivory border, `--focus-halo`).
-- System font. Motion: dialogs fade and rise (`--enter`); art settles in; the primary never animates; reduced motion removes all of it.
+- Type: the system sans everywhere, numbers in tabular figures. One serif, `--font-heading` (self-hosted EB Garamond 600), sets page-sized headings only: a deck's name, the Home hero, a profile's name; pointing the token at `--font-sans` removes it. Scale `--text-sm` to `--text-3xl` (13, 14, 15, 18, 24, 36).
+- No template chrome: section heads are sentence case at 15–18px with any count beside them; no uppercase eyebrows, no middle dots in meta lines (commas), no zero counts, no boxes inside boxes.
+- Motion: dialogs fade and rise (`--enter`); art settles in; the primary never animates; reduced motion removes all of it.
 
 ## Responsive layout and navigation
 
 - Narrow screens and touch tablets use touch targets; the sheet is the touch form.
+- The rail is text: the current item has an ivory bar, counts are plain ivory numbers, then "Your decks" with thumbnails and the account at the foot. A phone has a top bar (mark, section, Inbox count) and bottom tabs: Home, Decks, Browse, Groups, Play.
 - Nav order: Home, My decks, Browse, Playgroups, Play, Inbox, Memories, Activity, Settings, then decks. Playgroups shows once you are in one or invited; Inbox while something waits; Memories and Activity once an agent is connected or they hold something; the open page keeps its item. Signed out, the rail is Home, Browse, Play and Sign in.
 - Deck panel views follow the same rule: Review and Memories with an agent or content; Power, Checks and History once the deck holds more than its commander.
 - Sign-in is a pop-up over the page that asked for it, never a page of its own. Agents are reached only from Settings ▸ Connections and a deck's More ▸ Work with an AI agent.
@@ -56,3 +59,8 @@ Kind: Architecture.
 ## Art
 
 Stored, credited card art only (`cards.scryfall.io/art_crop/` with nonblank artist). Never use generated, stock, bundled or uncredited art.
+
+- **Plate** (`DeckPlate`): art in a mat at its own size (at most 626px wide), never upscaled, dimmed or faded; the mat is the deck's identity colours at `--plate-mat` over the surface, with one hairline; the artist sits in a glass pill.
+- **Tiles** (`DeckCard` in `DeckGrid`, three columns, two on narrower screens): plate, name, commander, one meta row (identity, owner or facts, a number at the end). No agent state or badges.
+- **Public deck page**: a side column of plate, name, "Rowan Ellis's deck", one facts line (identity, cards, bracket, price), thesis and actions, beside the list grouped by type. On a phone the list follows the lead and long groups fold to their first rows.
+- `DeckArt` keeps the bands behind content: editor, phone deck, feature, backdrop and strip.

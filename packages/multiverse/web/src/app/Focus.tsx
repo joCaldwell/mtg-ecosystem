@@ -1,5 +1,5 @@
-// The sidebar shows the context the server would give an agent, including
-// when another tab owns it. A failed refresh preserves the last confirmed view.
+// The deck in view, reported as the context the server gives an agent,
+// including when another tab owns it. A failed refresh preserves the last confirmed view.
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
 import { api } from "../api/client.ts";
 import { useQuery } from "../api/useQuery.ts";

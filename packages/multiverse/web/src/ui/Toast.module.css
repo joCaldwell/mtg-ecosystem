@@ -61,6 +61,9 @@
   }
 }
 
+/* Above the phone's tab bar (marked data-phone-tabs). */
+:global(body:has([data-phone-tabs])) .region { bottom: calc(var(--phone-tabs-h) + env(safe-area-inset-bottom) + var(--s-4)); }
+
 /* A table page (marked data-toast-rail) has no sidebar: the bottom-left
    corner is the hand's. The toast sits at the bottom of the table's side
    rail instead (game-ui PlayTable: 9.375rem wide, .75rem in, 1rem up), below

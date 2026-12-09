@@ -133,12 +133,13 @@ export interface DeckUi extends DeckUiState {
 
 const DeckUiContext = /* @__PURE__ */ createContext<DeckUi | null>(null);
 
-export function DeckUiProvider({ children }: { children: ReactNode }) {
+/** `groupBy` fixes a reader's first grouping and keeps their choice out of the owner's saved one. */
+export function DeckUiProvider({ children, groupBy: fixedGroupBy }: { children: ReactNode; groupBy?: GroupBy }) {
   const cardOrigin = useRef<HTMLElement | null>(null);
   const currentCard = useRef<OpenCard | null>(null);
   const inspectionEpoch = useRef(0);
   const [ui, dispatch] = useReducer(reducer, null, (): DeckUiState => ({
-    groupBy: localStorage.getItem(GROUP_BY_KEY) === "type" ? "type" : "slot",
+    groupBy: fixedGroupBy ?? (localStorage.getItem(GROUP_BY_KEY) === "type" ? "type" : "slot"),
     sortBy: storedSortBy(),
     searchTerm: "",
     tagIds: [],
@@ -156,9 +157,10 @@ export function DeckUiProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => () => { inspectionEpoch.current++; }, []);
 
+  const persistGroupBy = fixedGroupBy === undefined;
   useEffect(() => {
-    localStorage.setItem(GROUP_BY_KEY, ui.groupBy);
-  }, [ui.groupBy]);
+    if (persistGroupBy) localStorage.setItem(GROUP_BY_KEY, ui.groupBy);
+  }, [ui.groupBy, persistGroupBy]);
 
   useEffect(() => {
     localStorage.setItem(SORT_BY_KEY, ui.sortBy);

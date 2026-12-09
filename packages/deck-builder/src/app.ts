@@ -93,7 +93,6 @@ import { answerInvite, createLink, createPlaygroup, createPost, deletePost, invi
   myPlaygroups, playgroupInbox, playgroupPage, previewLink, removeMember, updatePlaygroup } from "./playgroups.ts";
 import { linkPreview, withPreview } from "./preview.ts";
 import { readPlaytest, startPlaytest, changePlaytest, savePlaytestUi, saveObservation, tableCard } from "./playtest/service.ts";
-import { playerStats } from "./stats.ts";
 import { logging } from "./logging.ts";
 import { CARD_IMAGE_ROUTE, createCardImages, type CardImageOptions } from "./card-images.ts";
 
@@ -625,7 +624,6 @@ export function createApp(db: Database, opts: AppOptions = {}) {
       actorLabel: q.get("actor") || undefined,
     });
   });
-  route("GET", /^\/api\/stats$/, (actor) => playerStats(db, actor));
   route("GET", /^\/api\/focus$/, (actor) => ({ focus: getFocus(db, actor) }));
   const settings = (actor: Actor) => {
     const cards = db.prepare("SELECT COUNT(*) n FROM cards").get() as { n: number };

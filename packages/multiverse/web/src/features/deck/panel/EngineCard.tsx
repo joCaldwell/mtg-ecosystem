@@ -43,7 +43,7 @@ export function EngineCard({ engine, editRef, onEdit, onRemove }: { engine: Pick
                 {...hover(p.name)}
               >
                 {p.in_deck ? "✓" : "✗"} {p.name}
-                {parked && " · on maybe list"}
+                {parked && ", on maybe list"}
               </Chip>
             );
           })}

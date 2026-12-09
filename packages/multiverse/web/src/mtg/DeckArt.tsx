@@ -27,6 +27,5 @@ export function DeckArt({ cards, identity, variant = "strip", load = true, prior
       {load && <img src={c.image_art_crop} alt="" loading="eager" fetchPriority={priority} decoding="async" onError={e => { e.currentTarget.parentElement!.dataset.failed = ""; }} />}
       <span className={styles.credit}>{!named && ["strip", "editor", "banner", "feature"].includes(variant) ? <><span className="visually-hidden">Art by </span>{c.artist}</> : artCredit(c, !named && variant !== "backdrop")}</span>
     </div>)}</div>}
-    {(variant !== "feature" || identity !== undefined) && <div className={styles.identity} aria-hidden="true">{colors.map(c => <i key={c} data-color={c} />)}</div>}
   </div>;
 }

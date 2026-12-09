@@ -9,10 +9,10 @@ import { APP_TITLE, href, navigate, useScrollRestore } from "../../app/routes.ts
 import { useSession } from "../../app/Session.tsx";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { ago } from "../../domain/time.ts";
-import { DeckArt, DeckCard, DeckThumbnail } from "../../mtg/index.ts";
+import { DeckCard, DeckGrid, DeckPlate, DeckThumbnail } from "../../mtg/index.ts";
 import { EmptyState, ErrorPanel, Loading, Menu, type MenuItem, Tabs, Text, useToast } from "../../ui/index.ts";
 import { Avatar, PostBody } from "../playgroups/post.tsx";
-import { PublicShell } from "./PublicShell.tsx";
+import { PublicFrame } from "./PublicShell.tsx";
 import styles from "./PublicProfilePage.module.css";
 
 // Report and block ride in the shared-page dialogs chunk, fetched only for a signed-in reader.
@@ -21,7 +21,8 @@ const SafetyMenu = lazy(() => import("./SharedDialogs.tsx").then(m => ({ default
 const joinedWords = (month: string) =>
   new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en", { month: "long", year: "numeric", timeZone: "UTC" });
 
-export function PublicProfilePage({ handle }: { handle: string }) {
+/** `inApp` when signed in: the app's shell frames it instead of the shared one. */
+export function PublicProfilePage({ handle, inApp = false }: { handle: string; inApp?: boolean }) {
   const [attempt, setAttempt] = useState(0);
   const [response, setResponse] = useState<{ key: string; profile: PublicProfile | "missing" | null; error: string | null } | null>(null);
   const key = JSON.stringify([handle, attempt]);
@@ -47,12 +48,12 @@ export function PublicProfilePage({ handle }: { handle: string }) {
   useScrollRestore(profile !== null);
 
   return (
-    <PublicShell>
+    <PublicFrame inApp={inApp}>
       {error ? <ErrorPanel heading="h1" title="Couldn't load this profile" onRetry={() => setAttempt(n => n + 1)}>{error}</ErrorPanel>
         : profile === null ? <Loading />
         : profile === "missing" ? <EmptyState heading="h1" icon="profile" title="There is no one with that handle" />
         : <Profile profile={profile} />}
-    </PublicShell>
+    </PublicFrame>
   );
 }
 
@@ -74,42 +75,44 @@ function Profile({ profile }: { profile: PublicProfile }) {
   ];
   return (
     <div className={styles.page}>
-      <section className={styles.hero} aria-labelledby="profile-title">
-        <DeckArt cards={profile.banner ? [profile.banner] : null} variant="feature" priority="high" named>
-          <div className={styles.heroContent}>
-            {profile.avatar && <span className={styles.face}><Avatar art={profile.avatar} /></span>}
-            <div className={styles.name}>
-              <h1 id="profile-title">{profile.display_name}</h1>
-              <p className={styles.meta}>@{profile.handle} · joined {joinedWords(profile.joined)} · {count} public deck{count === 1 ? "" : "s"}</p>
-            </div>
-            <div className={styles.acts}>
-              {/* Report and block for a signed-in reader on someone else's profile (§19). */}
-              {hosted && session.user && !self
-                ? <Suspense fallback={<Menu icon="more" label="More" variant="glass" size={size} align="end" items={items} />}>
-                    <SafetyMenu handle={profile.handle} extra={items} variant="glass" size={size} />
-                  </Suspense>
-                : <Menu icon="more" label="More" variant="glass" size={size} align="end" items={items} />}
-            </div>
+      <section className={`${styles.hero} ${profile.banner ? "" : styles.plain}`} aria-labelledby="profile-title">
+        {profile.banner && <DeckPlate cards={[profile.banner]} identity="" priority="high" named />}
+        <div className={styles.who}>
+          <div className={styles.name}>
+            {profile.avatar ? <span className={styles.face}><Avatar art={profile.avatar} /></span>
+              : <span className={styles.initial} aria-hidden="true">{[...profile.display_name][0]?.toUpperCase()}</span>}
+            <h1 id="profile-title">{profile.display_name}</h1>
           </div>
-        </DeckArt>
+          <div className={styles.acts}>
+            <p className={styles.meta}>@{profile.handle}, joined {joinedWords(profile.joined)}</p>
+            {/* Report and block for a signed-in reader on someone else's profile (§19). */}
+            {hosted && session.user && !self
+              ? <Suspense fallback={<Menu icon="more" label="More" size={size} items={items} />}>
+                  <SafetyMenu handle={profile.handle} extra={items} size={size} />
+                </Suspense>
+              : <Menu icon="more" label="More" size={size} items={items} />}
+          </div>
+        </div>
       </section>
       <div className={styles.content}>
         <Tabs className={styles.tabs} value={tab} onChange={v => setTab(v as "decks" | "comments")}
-          tabs={[{ id: "decks", label: `Decks · ${count}` }, { id: "comments", label: "Comments" }]} />
+          tabs={[{ id: "decks", label: count ? `Decks ${count}` : "Decks" }, { id: "comments", label: "Comments" }]} />
         {tab === "decks" ? (count === 0 ? <EmptyState icon="decks" title="No public decks yet" /> : (
-          <ul className={styles.roster}>
+          <DeckGrid>
             {profile.decks.map(d => <DeckCard key={d.slug} name={d.name} href={href({ page: "shared", slug: d.slug })}
-              art={d.commander_art} identity={d.color_identity} category={d.category} count={d.card_count}
-              commanders={d.commanders.join(" + ") || <Text tone="faint">none yet</Text>}
-              lineage={d.parent && <>Fork of {d.parent.slug ? <a href={href({ page: "shared", slug: d.parent.slug })}>{d.parent.owner_handle}/{d.parent.name}</a> : `${d.parent.owner_handle}/${d.parent.name}`}</>} />)}
-          </ul>
+              art={d.commander_art} identity={d.color_identity}
+              commanders={d.commanders.join(" + ") || <Text tone="faint">No commander yet</Text>}
+              lineage={d.parent && <>Fork of {d.parent.slug ? <a href={href({ page: "shared", slug: d.parent.slug })}>{d.parent.owner_handle}/{d.parent.name}</a> : `${d.parent.owner_handle}/${d.parent.name}`}</>}>
+              {d.card_count !== 100 && <span data-wide>{d.card_count} of 100</span>}
+            </DeckCard>)}
+          </DeckGrid>
         )) : !profile.comments?.length ? <EmptyState icon="log" title="No comments on public decks" /> : (
           <ul className={styles.comments}>
             {profile.comments.map(c => <li key={c.id} className={styles.comment}>
               <a className={styles.deck} href={href({ page: "shared", slug: c.deck.slug, comments: true })}>
                 <DeckThumbnail cards={c.deck.commander_art} className={styles.thumb} />
                 <span className={styles.deckName}>{c.deck.name}</span>
-                <span className={styles.when}>by @{c.deck.owner_handle} · <time dateTime={c.created_at}>{ago(c.created_at)}</time></span>
+                <span className={styles.when}>{c.deck.owner_handle}’s deck, <time dateTime={c.created_at}>{ago(c.created_at)}</time></span>
               </a>
               <p className={styles.body}><PostBody body={c.body} /></p>
             </li>)}

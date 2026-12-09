@@ -42,5 +42,5 @@ export function creditedArt(cards: readonly ArtFacts[] | null | undefined): Cred
 
 /** "Art by …" alone where the card is named beside it; with the card where it is not. */
 export function artCredit(art: CreditedArt, cardNamed: boolean): string {
-  return cardNamed ? `Art by ${art.artist}` : `Art by ${art.artist} · ${art.name}`;
+  return cardNamed ? `Art by ${art.artist}` : `Art by ${art.artist}, ${art.name}`;
 }
