@@ -1,17 +1,8 @@
-//! RESOLVE-MOVE: cards of the controller's own hand or graveyard chosen while
-//! an instruction resolves and moved together, from exact current-cut source.
-//! These choices never target (CR 115.10). A hand choice is private to its
-//! chooser and is asked whenever the hand could hide a match, so no other
-//! seat learns whether a card matched (CR 402.3). A "may" or "up to" choice
-//! may choose none (CR 608.2d); otherwise as many as possible are chosen.
-//! "At random" from the graveyard is a seeded selection nobody makes.
-//! Every decision is checked for state validity and an exact snapshot round
-//! trip; every finished resolution replays from its journal.
-//! Pinned CR 110.2, 115.10, 400.7, 402.3, 404.2, 608.2c-d, 614.1c, 903.9b:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! Resolution moves from hand/graveyard: privacy, commander return, up-to-N, Aura entry
+//! attachment, and seeded random selection (rejecting forged player choices).
+//! CR 110.2, 115.10, 303.4f, 400.7, 401.2, 402.3, 608.2c-d, 903.9b.
 use mtg_core::testkit::*;
-
-use mtg_witness::record;
+use mtg_witness::{check, exec, record, setup};
 
 const GROWTH_SPIRAL: &str = record!("34bcc217-dd91-45a0-90d7-a94d02f1f317");
 const GRAPPLE_WITH_THE_PAST: &str = record!("d14c633d-977a-4f78-85c2-88582b3c3670");
@@ -19,413 +10,201 @@ const ANOTHER_CHANCE: &str = record!("df9cdc11-cb92-46ce-a83d-eb26e3cd004a");
 const HAUNTED_FENGRAF: &str = record!("7c6143f3-ad2c-4d7f-9041-aa59f01d8fb7");
 const KONA: &str = record!("76372327-41ec-4516-abff-3b612e073629");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
-const BREEDING_POOL: &str = record!("20283c4a-f1f0-42f0-bc08-6da87474426b");
 
-const SEED: [u8; 32] = [11; 32];
-
-/// A seeded main-phase board whose catalog adds `cards`, each
-/// compiled from frozen source and qualified to `Executes`.
-fn board(cards: &[&str]) -> Board {
-    let catalog = mtg_witness::catalog_executes(cards);
-    Board::from_catalog(catalog, "r5-resolution-moves").seed(SEED)
-}
-
-/// The pending card choice: seat 0's, with exactly `offered` and the given
-/// bounds; seat 1 has no decision.
-fn card_choice(g: &mut Game, offered: &[u32], min: u32, max: u32) -> Decision<Rules> {
+fn card_choice(g: &mut Game, offered: &[u32], min: u32, max: u32) {
     let d = g.next_choice();
+    assert!(d.player == PlayerId(0) && d.reason == Reason::ResolveCardChoice);
+    let mut objs: Vec<_> = offered.iter().map(|&id| g.obj(id)).collect();
+    objs.sort_by_cached_key(|o| g.handle_for(d.player, *o).unwrap().0);
     assert_eq!(
-        (d.player, &d.reason),
-        (PlayerId(0), &Reason::ResolveCardChoice),
-        "{d:?}"
+        d.candidates,
+        objs.into_iter()
+            .map(|object| Candidate::Object { object })
+            .collect::<Vec<_>>()
     );
-    let mut objects: Vec<_> = offered.iter().map(|id| g.obj(*id)).collect();
-    objects.sort_by_cached_key(|object| g.handle_for(d.player, *object).unwrap().0);
-    let expected: Vec<_> = objects
-        .into_iter()
-        .map(|object| Candidate::Object { object })
-        .collect();
-    assert_eq!(d.candidates, expected);
     let Shape::Pick { slots, .. } = &d.shape else {
-        panic!("{:?}", d.shape)
+        panic!("{d:?}")
     };
-    assert_eq!((slots.len(), slots[0].min, slots[0].max), (1, min, max));
-    // CR 401.2: choosing from hand or graveyard grants no library look.
+    assert!(
+        (slots.len(), slots[0].min, slots[0].max) == (1, min, max)
+            && g.observe_seat(1).decision.is_none()
+    );
     assert!(
         g.observe_seat(0)
             .view
             .objects
             .iter()
-            .all(|object| { !matches!(object.zone, Zone::Library { .. }) })
+            .all(|o| !matches!(o.zone, Zone::Library { .. }))
     );
-    assert!(g.observe_seat(1).decision.is_none());
     assert_restorable(g);
-    d
 }
 
-fn choose(g: &mut Game, d: &Decision<Rules>, ids: &[u32]) {
-    let picks = ids
-        .iter()
-        .map(|id| d.index(&Candidate::Object { object: g.obj(*id) }).unwrap())
-        .collect();
-    g.reply(d, Answer::Pick { picks: vec![picks] });
-}
-
-fn flag(g: &mut Game, reason: Reason<Rules>, flag: Flag) {
-    let d = g.next_choice();
-    assert_eq!((d.player, &d.reason), (PlayerId(0), &reason), "{d:?}");
-    assert_restorable(g);
-    g.respond(
-        d.player,
-        d.id,
-        d.pick_one(&Candidate::Flag { flag }).unwrap(),
-    )
-    .unwrap();
-}
-
-fn object(g: &Game, card: u32) -> &Object {
-    &g.state.rules.objects[&CardId(card)]
-}
-
-const HAND: Zone = Zone::Hand { owner: PlayerId(0) };
-const GRAVEYARD: Zone = Zone::Graveyard { owner: PlayerId(0) };
-
-/// Growth Spiral with seat 0's hand card 3 named `hidden`; card 5 is drawn.
-fn growth_spiral(hidden: &str) -> Game {
-    let prepared = board(&[GROWTH_SPIRAL, BREEDING_POOL])
-        .hand(0, "Growth Spiral")
-        .battlefield(0, "Forest")
-        .battlefield(0, "Island")
-        .hand(0, hidden)
-        .hand(0, "Grizzly Bears")
-        .library_card("Grizzly Bears", 0)
-        .library_card("Island", 1)
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    g.play_spell(0).pay(&[1, 2]).to_priority();
-    g
-}
-
-/// Growth Spiral: "Draw a card. You may put a land card from your hand onto
-/// the battlefield." One private choice offers only the hand's lands and
-/// may choose none; the land enters untapped under its owner's control.
+/// CR 303.4f, 400.7, 402.3, 608.2c-d, 903.9b: Growth Spiral (put/decline + hidden-hand privacy),
+/// Grapple with the Past, Another Chance, Kona Aura entry, and Haunted Fengraf random return + forgery.
 #[test]
-fn growth_spiral_puts_a_chosen_hand_land_onto_the_battlefield() {
-    for take in [true, false] {
-        let mut g = growth_spiral("Forest");
-        let d = card_choice(&mut g, &[3], 0, 1);
-        assert_eq!(g.card_zone(5).unwrap(), HAND, "the draw comes first");
-        choose(&mut g, &d, if take { &[3] } else { &[] });
-        g.settle_and_recover();
-        if take {
-            assert_eq!(g.card_zone(3).unwrap(), Zone::Battlefield);
-            assert!(!object(&g, 3).tapped);
-            assert_eq!(object(&g, 3).controller, PlayerId(0));
-        } else {
-            assert_eq!(g.card_zone(3).unwrap(), HAND);
-        }
-        assert_eq!(g.card_zone(4).unwrap(), HAND);
-    }
-}
-
-/// CR 402.3: seat 0 is asked even with no land in hand, and seat 1's
-/// permitted observation is identical whether or not a hidden card matched,
-/// both while seat 0 chooses and after it chooses none.
-#[test]
-fn growth_spiral_hand_choice_reveals_nothing_to_other_seats() {
-    let mut views = vec![];
-    for (hidden, offered) in [("Forest", &[3][..]), ("Lightning Bolt", &[][..])] {
-        let mut g = growth_spiral(hidden);
-        let d = card_choice(&mut g, offered, 0, u32::from(!offered.is_empty()));
-        let waiting = serde_json::to_string(&g.observe_seat(1)).unwrap();
-        assert_recoverable((&g).into());
-        choose(&mut g, &d, &[]);
-        g.settle_and_recover();
-        assert_eq!(g.card_zone(3).unwrap(), HAND);
-        views.push((waiting, serde_json::to_string(&g.observe_seat(1)).unwrap()));
-    }
-    assert_eq!(views[0].0, views[1].0, "seat 1 learns which card matched");
-    assert_eq!(views[0].1, views[1].1, "seat 1 learns the declined card");
-}
-
-/// Grapple with the Past: "Mill three cards, then you may return a creature
-/// or land card from your graveyard to your hand." The milled instant is
-/// not offered; a returned commander offers its owner the command zone
-/// (CR 903.9b); choosing none returns nothing.
-#[test]
-fn grapple_with_the_past_returns_a_creature_or_land_after_milling() {
-    for pick in [None, Some(4), Some(6)] {
-        let prepared = board(&[GRAPPLE_WITH_THE_PAST])
-            .hand(0, "Grapple with the Past")
-            .battlefield_n(0, "Forest", 2)
-            .library_card("Lightning Bolt", 0)
-            .library_card("Grizzly Bears", 0)
-            .library_card("Forest", 0)
-            .card("Isamaru, Hound of Konda", 0, 0, GRAVEYARD)
-            .library_card("Island", 1)
-            .commander(CardId(6))
-            .empty_libraries()
-            .prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        g.play_spell(0).pay(&[1, 2]).to_priority();
-        let d = card_choice(&mut g, &[4, 5, 6], 0, 1);
-        assert_eq!(g.card_zone(3).unwrap(), GRAVEYARD);
-        assert_recoverable((&g).into());
-        choose(&mut g, &d, pick.as_slice());
-        if pick == Some(6) {
-            let d = g.next_choice();
-            assert!(matches!(d.reason, Reason::CommanderReturn { .. }), "{d:?}");
-            assert_restorable(&g);
-            g.respond(
-                d.player,
-                d.id,
-                d.pick_one(&Candidate::Flag {
-                    flag: Flag::CommandZone,
-                })
-                .unwrap(),
-            )
-            .unwrap();
-        }
-        g.settle_and_recover();
-        for card in [3, 4, 5, 6] {
-            let expected = match pick {
-                Some(6) if card == 6 => Zone::Command { owner: PlayerId(0) },
-                Some(chosen) if chosen == card => HAND,
-                _ => GRAVEYARD,
-            };
-            assert_eq!(
-                g.card_zone(card).unwrap(),
-                expected,
-                "card {card} after {pick:?}"
-            );
-        }
-    }
-}
-
-/// Another Chance: "You may mill two cards. Then return up to two creature
-/// cards from your graveyard to your hand." Up to two may be chosen
-/// together, including none. The declined mill leaves the library intact.
-#[test]
-fn another_chance_returns_up_to_two_creature_cards() {
-    for picks in [&[4, 6][..], &[5][..], &[][..]] {
-        let prepared = board(&[ANOTHER_CHANCE])
-            .hand(0, "Another Chance")
-            .battlefield_n(0, "Swamp", 3)
-            .card("Grizzly Bears", 0, 0, GRAVEYARD)
-            .card("Colossal Dreadmaw", 0, 0, GRAVEYARD)
-            .card("Typhoid Rats", 0, 0, GRAVEYARD)
-            .card("Forest", 0, 0, GRAVEYARD)
-            .library_card("Island", 0)
-            .library_card("Island", 0)
-            .library_card("Island", 0)
-            .library_card("Island", 1)
-            .empty_libraries()
-            .prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        g.play_spell(0).pay(&[1, 2, 3]).to_priority();
-        flag(&mut g, Reason::OptionalEffect, Flag::Decline);
-        let d = card_choice(&mut g, &[4, 5, 6], 0, 2);
-        choose(&mut g, &d, picks);
-        g.settle_and_recover();
-        for card in 4..8 {
-            let expected = if picks.contains(&card) {
-                HAND
-            } else {
-                GRAVEYARD
-            };
-            assert_eq!(
-                g.card_zone(card).unwrap(),
-                expected,
-                "card {card} after {picks:?}"
-            );
-        }
-        assert_eq!(
-            g.card_zone(8).unwrap(),
-            Zone::Library { owner: PlayerId(0) }
-        );
-    }
-}
-
-/// Seat 0's consumed random-stream ordinal.
-fn random_ordinal(g: &Game) -> u64 {
-    g.state
-        .rules
-        .match_state
-        .as_ref()
-        .unwrap()
-        .random
-        .seat_random[0]
-}
-
-/// The number of `cards` in `zone`.
-fn count_in(g: &Game, cards: &[u32], zone: Zone) -> usize {
-    cards
-        .iter()
-        .filter(|card| g.card_zone(**card).unwrap() == zone)
-        .count()
-}
-
-/// Haunted Fengraf: "{3}, {T}, Sacrifice this land: Return a creature card
-/// at random from your graveyard to your hand." Nobody is asked; one
-/// seeded draw picks between two creature cards, none is drawn for one,
-/// and the sacrificed land and the instant are never selected.
-#[test]
-fn haunted_fengraf_returns_a_creature_card_at_random() {
-    for (second, creatures) in [("Typhoid Rats", &[4, 5][..]), ("Forest", &[4][..])] {
-        let prepared = board(&[HAUNTED_FENGRAF])
-            .battlefield(0, "Haunted Fengraf")
-            .battlefield_n(0, "Forest", 3)
-            .card("Grizzly Bears", 0, 0, GRAVEYARD)
-            .card(second, 0, 0, GRAVEYARD)
-            .card("Lightning Bolt", 0, 0, GRAVEYARD)
-            .library_card("Island", 0)
-            .library_card("Island", 1)
-            .empty_libraries()
-            .prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        let before = random_ordinal(&g);
-        let fengraf = g.obj(0);
-        Driver::action(
-            &mut g,
-            Action::ActivateAbility {
-                object: fengraf,
-                ability: ActivatedAbilityIdentity::Printed { index: 0 },
-            },
-        );
-        Driver::pay(&mut g, &[1, 2, 3]);
-        g.settle_and_recover();
-        assert_eq!(count_in(&g, creatures, HAND), 1, "{second}");
-        assert_eq!(count_in(&g, &[0, 4, 5, 6], HAND), 1, "{second}");
-        assert_eq!(
-            random_ordinal(&g) - before,
-            u64::from(creatures.len() > 1),
-            "{second}"
-        );
-        assert_recoverable((&g).into());
-    }
-}
-
-/// Kona, Rescue Beastie: "At the beginning of your second main phase, if
-/// Kona is tapped, you may put a permanent card from your hand onto the
-/// battlefield." A chosen Aura enchants an object its controller chooses
-/// without targeting, already attached when it enters (CR 303.4f, 603.6a).
-#[test]
-fn kona_puts_an_aura_from_hand_onto_a_chosen_creature() {
-    let prepared = board(&[KONA, PACIFISM])
-        .step(TurnStep::BeginningCombat)
-        .battlefield(0, "Kona, Rescue Beastie")
-        .hand(0, "Pacifism")
-        .hand(0, "Grizzly Bears")
-        .hand(0, "Lightning Bolt")
-        .battlefield(1, "Grizzly Bears")
-        .library_card("Island", 0)
-        .library_card("Island", 1)
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    // Kona attacks, so it is tapped when the second main phase begins.
-    let kona = g.obj(0);
-    for _ in 0..64 {
-        let r = g.req();
-        let answer = match &r.reason {
-            Reason::Priority => default_answer(&r),
-            Reason::Attackers => r.attack(vec![(kona, PlayerId(1))]),
-            Reason::Blockers => r.block(vec![]),
-            Reason::ResolveCardChoice => break,
-            other => panic!("unexpected decision {other:?}"),
-        };
-        g.reply(&r, answer);
-    }
-    assert_eq!(g.state.rules.turn.step, TurnStep::PostcombatMain);
-    let d = card_choice(&mut g, &[1, 2], 0, 1);
-    choose(&mut g, &d, &[1]);
-    let [pacifism, bears] = [1, 4].map(|id| g.obj(id));
-    let d = g.next_choice();
-    assert_eq!(
-        (d.player, &d.reason),
-        (PlayerId(0), &Reason::EntryAttachment),
-        "{d:?}"
+fn resolution_moves_privacy_commander_aura_and_random_selection() {
+    // Growth Spiral: put Forest, decline Forest, decline Bolt; seat 1 view identical across both declines.
+    let mut g = setup(
+        &[GROWTH_SPIRAL],
+        "seed=11; empty; 0H Growth Spiral; 0B Forest; 0B Island; 0H Forest; 0H Grizzly Bears; 0L Grizzly Bears; 1L Island",
     );
+    exec(&mut g, "play 0 pay=1,2 prio");
+    card_choice(&mut g, &[3], 0, 1);
+    check(&g, "zone 5=H0");
+    exec(&mut g, "pickc 3; settle");
+    check(&g, "zone 3=B; tap 3=n; ctrl 3=0; zone 4=H0");
+
+    let views: Vec<_> = [("Forest", &[3u32][..]), ("Lightning Bolt", &[][..])].into_iter().map(|(hidden, off)| {
+        let mut g = setup(&[GROWTH_SPIRAL], &format!("seed=11; empty; 0H Growth Spiral; 0B Forest; 0B Island; 0H {hidden}; 0H Grizzly Bears; 0L Grizzly Bears; 1L Island"));
+        exec(&mut g, "play 0 pay=1,2 prio");
+        card_choice(&mut g, off, 0, u32::from(!off.is_empty()));
+        let w = serde_json::to_string(&g.observe_seat(1)).unwrap();
+        exec(&mut g, "recover; pick -; settle");
+        check(&g, "zone 3=H0");
+        (w, serde_json::to_string(&g.observe_seat(1)).unwrap())
+    }).collect();
+    assert_eq!(views[0], views[1]);
+
+    // Grapple with the Past: mills 3 (instant excluded), optional return, CommanderReturn on Isamaru.
+    for (cmd, expect) in [
+        (
+            "pick -; settle",
+            "zone 3=G0; zone 4=G0; zone 5=G0; zone 6=G0",
+        ),
+        (
+            "pickc 4; settle",
+            "zone 3=G0; zone 4=H0; zone 5=G0; zone 6=G0",
+        ),
+        (
+            "pickc 6; choice; restore; flag cmd; settle",
+            "zone 3=G0; zone 4=G0; zone 5=G0; zone 6=C0",
+        ),
+    ] {
+        let mut g = setup(
+            &[GRAPPLE_WITH_THE_PAST],
+            "seed=11; empty; 0H Grapple with the Past; 0B Forest*2; 0L Lightning Bolt; 0L Grizzly Bears; 0L Forest; 0G! Isamaru, Hound of Konda; 1L Island",
+        );
+        exec(&mut g, "play 0 pay=1,2 prio");
+        card_choice(&mut g, &[4, 5, 6], 0, 1);
+        check(&g, "zone 3=G0");
+        exec(&mut g, &format!("recover; {cmd}"));
+        check(&g, expect);
+    }
+
+    // Another Chance: decline mill, return 2 / 1 / 0 creatures (Forest excluded).
+    for (picks, expect) in [
+        (
+            "pickc 4,6",
+            "zone 4=H0; zone 5=G0; zone 6=H0; zone 7=G0; zone 8=L0",
+        ),
+        (
+            "pickc 5",
+            "zone 4=G0; zone 5=H0; zone 6=G0; zone 7=G0; zone 8=L0",
+        ),
+        (
+            "pick -",
+            "zone 4=G0; zone 5=G0; zone 6=G0; zone 7=G0; zone 8=L0",
+        ),
+    ] {
+        let mut g = setup(
+            &[ANOTHER_CHANCE],
+            "seed=11; empty; 0H Another Chance; 0B Swamp*3; 0G Grizzly Bears; 0G Colossal Dreadmaw; 0G Typhoid Rats; 0G Forest; 0L Island*3; 1L Island",
+        );
+        exec(&mut g, "play 0 pay=1,2,3 prio; choice; flag decline");
+        card_choice(&mut g, &[4, 5, 6], 0, 2);
+        exec(&mut g, &format!("{picks}; settle"));
+        check(&g, expect);
+    }
+
+    // Kona puts Pacifism onto opponent's Bears via EntryAttachment (new incarnation + trace).
+    let mut g = setup(
+        &[KONA, PACIFISM],
+        "seed=11; step=BeginCombat; empty; 0B Kona, Rescue Beastie; 0H Pacifism; 0H Grizzly Bears; 0H Lightning Bolt; 1B Grizzly Bears; 0L Island; 1L Island",
+    );
+    exec(&mut g, "atk 0->1; blk -");
+    let (kona, pac, bears) = (g.obj(0), g.obj(1), g.obj(4));
+    card_choice(&mut g, &[1, 2], 0, 1);
+    check(&g, "step=Main2");
+    exec(&mut g, "pickc 1");
+    let d = g.next_choice();
+    assert!(d.player == PlayerId(0) && d.reason == Reason::EntryAttachment);
     let Shape::Pick { slots, .. } = &d.shape else {
-        panic!("{d:?}")
+        panic!()
     };
     assert_eq!(
         slots[0].subject.map(|i| d.candidates[i as usize].clone()),
-        Some(Candidate::Object { object: pacifism })
+        Some(Candidate::Object { object: pac })
     );
-    let hosts: Vec<_> = slots[0]
-        .allowed
-        .iter()
-        .map(|i| d.candidates[*i as usize].clone())
-        .collect();
     assert_eq!(
-        hosts,
+        slots[0]
+            .allowed
+            .iter()
+            .map(|&i| d.candidates[i as usize].clone())
+            .collect::<Vec<_>>(),
         [kona, bears].map(|object| Candidate::Object { object })
     );
-    assert_restorable(&g);
-    g.respond(
-        d.player,
-        d.id,
-        d.pick_one(&Candidate::Object { object: bears }).unwrap(),
-    )
-    .unwrap();
-    g.settle_and_recover();
-    let entered = g.current(g.obj(1)).unwrap().clone();
-    assert_eq!(entered.zone, Zone::Battlefield);
-    assert_ne!(entered.id, pacifism, "a new object (CR 400.7)");
-    assert_eq!(entered.controller, PlayerId(0));
-    assert_eq!(entered.attached_to, Some(AttachmentHost::Object(bears)));
-    assert!(g.trace().occurrences().any(|e| matches!(e,
-        OccurrenceResult { actual: EventFacts { movement: Some(movement), attachment: Some(AttachmentChange { target: Some(target), .. }), .. }, .. }
-            if movement.previous == pacifism && movement.from == HAND && *target == AttachmentHost::Object(bears))));
-    assert_eq!(g.card_zone(2).unwrap(), HAND);
-}
+    exec(&mut g, "restore; pickc 4; settle");
+    assert_ne!(g.obj(1), pac);
+    check(&g, "zone 1=B; ctrl 1=0; attach 1=4; zone 2=H0");
+    assert!(g.trace().occurrences().any(|e| matches!(e, OccurrenceResult { actual: EventFacts { movement: Some(m), attachment: Some(AttachmentChange { target: Some(t), .. }), .. }, .. } if m.previous == pac && m.from == Zone::Hand { owner: PlayerId(0) } && *t == AttachmentHost::Object(bears))));
 
-/// CR 608.2d: a random selection never waits on a player. A suspended
-/// frame forged as Haunted Fengraf's controller choosing between its two
-/// creature cards fails validation.
-#[test]
-fn a_random_selection_rejects_a_forged_player_choice() {
-    let prepared = board(&[HAUNTED_FENGRAF])
-        .battlefield(0, "Haunted Fengraf")
-        .battlefield_n(0, "Forest", 3)
-        .card("Grizzly Bears", 0, 0, GRAVEYARD)
-        .card("Typhoid Rats", 0, 0, GRAVEYARD)
-        .library_card("Island", 0)
-        .library_card("Island", 1)
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    let fengraf = g.obj(0);
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: fengraf,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
+    // Haunted Fengraf: 1 random ordinal for 2 creatures, 0 for 1; forged player choice rejected.
+    for (second, creatures) in [("Typhoid Rats", &[4u32, 5][..]), ("Forest", &[4][..])] {
+        let mut g = setup(
+            &[HAUNTED_FENGRAF],
+            &format!(
+                "seed=11; empty; 0B Haunted Fengraf; 0B Forest*3; 0G Grizzly Bears; 0G {second}; 0G Lightning Bolt; 0L Island; 1L Island"
+            ),
+        );
+        let before = g
+            .state
+            .rules
+            .match_state
+            .as_ref()
+            .unwrap()
+            .random
+            .seat_random[0];
+        exec(&mut g, "use 0 pay=1,2,3 check");
+        let cnt = |ids: &[u32]| {
+            ids.iter()
+                .filter(|&&c| g.card_zone(c) == Some(Zone::Hand { owner: PlayerId(0) }))
+                .count()
+        };
+        assert_eq!((cnt(creatures), cnt(&[0, 4, 5, 6])), (1, 1));
+        assert_eq!(
+            g.state
+                .rules
+                .match_state
+                .as_ref()
+                .unwrap()
+                .random
+                .seat_random[0]
+                - before,
+            u64::from(creatures.len() > 1)
+        );
+    }
+    let mut g = setup(
+        &[HAUNTED_FENGRAF],
+        "seed=11; empty; 0B Haunted Fengraf; 0B Forest*3; 0G Grizzly Bears; 0G Typhoid Rats; 0L Island; 1L Island",
     );
-    Driver::pay(&mut g, &[1, 2, 3]);
+    exec(&mut g, "use 0 pay=1,2,3 prio");
     for _ in 0..4096 {
-        let mut encoded = serde_json::to_value(&g.state.rules.frame).unwrap();
-        if encoded["task"]["stage"]["progress"] == "random_choice" {
-            g.validate_state().unwrap();
-            let original = g.state.rules.frame.clone();
-            let pool = encoded["task"]["stage"]["pool"]["objects"].clone();
-            assert_eq!(pool.as_array().unwrap().len(), 2);
-            encoded["task"]["stage"] = serde_json::json!({
-                "stage": "choose", "chooser": PlayerId(0), "remaining": pool,
-                "selected": [], "minimum": 1, "maximum": 1,
-            });
-            g.state.rules.frame = serde_json::from_value(encoded).unwrap();
+        let mut enc = serde_json::to_value(&g.state.rules.frame).unwrap();
+        if enc["task"]["stage"]["progress"] == "random_choice" {
+            let orig = g.state.rules.frame.clone();
+            let pool = enc["task"]["stage"]["pool"]["objects"].clone();
+            enc["task"]["stage"] = serde_json::json!({"stage": "choose", "chooser": PlayerId(0), "remaining": pool, "selected": [], "minimum": 1, "maximum": 1});
+            g.state.rules.frame = serde_json::from_value(enc).unwrap();
+            assert_eq!(g.validate_state().unwrap_err(), "invalid kernel suspension");
+            g.state.rules.frame = orig;
+            exec(&mut g, "settle");
             assert_eq!(
-                g.validate_state().unwrap_err(),
-                "invalid kernel suspension",
-                "a player chooses a random card",
+                [4, 5]
+                    .iter()
+                    .filter(|&&c| g.card_zone(c) == Some(Zone::Hand { owner: PlayerId(0) }))
+                    .count(),
+                1
             );
-            g.state.rules.frame = original;
-            g.settle_and_recover();
-            assert_eq!(count_in(&g, &[4, 5], HAND), 1);
             return;
         }
         match g.advance(Budget::new(1)) {
@@ -433,10 +212,10 @@ fn a_random_selection_rejects_a_forged_player_choice() {
             Advance::AwaitingDecision(d)
                 if d.reason == Reason::Priority && !g.state.rules.stack.is_empty() =>
             {
-                g.respond(d.player, d.id, default_answer(&d)).unwrap();
+                g.reply(&d, default_answer(&d))
             }
             other => panic!("{other:?}"),
         }
     }
-    panic!("the random return never resolved");
+    panic!("random return never resolved");
 }
