@@ -150,18 +150,23 @@ fn triggers(g: &Game) -> Vec<Option<CardId>> {
         .iter()
         .filter_map(|e| match &e.kind {
             StackKind::Triggered { ability, .. } => Some(match ability {
-                EffectiveTriggerAbility::Granted { grant, .. } => grant.grantor().map(|g| g.card),
-                EffectiveTriggerAbility::Effect { effect } => Some(
-                    g.state
-                        .rules
-                        .effects
-                        .iter()
-                        .find(|e| e.id == *effect)
-                        .expect("a live installing effect")
-                        .origin
-                        .source
-                        .card,
-                ),
+                EffectiveTriggerAbility::Granted { grant, .. } => match grant {
+                    mtg_core::GrantedAbilityId::Effect {
+                        effect: mtg_core::EffectKey::Resolved { id },
+                        ..
+                    } => Some(
+                        g.state
+                            .rules
+                            .effects
+                            .iter()
+                            .find(|e| e.id == *id)
+                            .expect("a live installing effect")
+                            .origin
+                            .source
+                            .card,
+                    ),
+                    grant => grant.grantor().map(|g| g.card),
+                },
                 EffectiveTriggerAbility::Intrinsic { .. } => None,
                 other => panic!("unexpected trigger {other:?}"),
             }),
@@ -955,9 +960,16 @@ fn yidris_leaving_keeps_the_grant_and_its_installer() {
             for (seat, handle) in [P0, P1].into_iter().zip(announced) {
                 let o = observe(&g, seat);
                 let triggered = o.view.stack[1].triggered.clone().unwrap();
-                assert_eq!(
-                    triggered.ability,
-                    VisibleTriggerAbility::Effect { installer: handle }
+                assert!(
+                    matches!(
+                        &triggered.ability,
+                        VisibleTriggerAbility::Granted {
+                            grant: mtg_core::GrantedAbilityId::Effect { change: 0, .. },
+                            installer: Some(installer),
+                        } if *installer == handle
+                    ),
+                    "{:?}",
+                    triggered.ability
                 );
                 assert!(
                     o.view.effects.iter().any(|e| matches!(

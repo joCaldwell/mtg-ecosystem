@@ -1981,19 +1981,13 @@ pub enum EffectiveTriggerAbility {
     Rule {
         ability: RuleTriggeredAbility,
     },
-    /// CR 113.10a, 613.1f: a triggered ability a static grants to the
-    /// source, read from the grantor's face as it was when the ability
+    /// CR 113.10a, 613.1f, 611.2a: a triggered ability a static or a
+    /// resolved effect grants to the source (a spell rule's cast trigger
+    /// among them), read from the granting face as it was when the ability
     /// triggered (CR 113.7a, 712.18).
     Granted {
         grant: ability_layers::GrantKey,
         key: copiable_identity::ValuesKey,
-    },
-    /// CR 113.10, 611.2a: a cast trigger a resolved effect grants to the
-    /// spell (`ResolvedEffectKind::SpellRule`). Its ability is the one
-    /// the effect saved; the effect lasts until cleanup, so it outlives the
-    /// trigger it grants (CR 514.2).
-    Effect {
-        effect: EffectId,
     },
 }
 impl EffectiveTriggerAbility {
@@ -2001,10 +1995,7 @@ impl EffectiveTriggerAbility {
     pub(in crate::engine) fn granted(self) -> Option<ability_layers::GrantKey> {
         match self {
             Self::Granted { grant, .. } => Some(grant),
-            Self::Intrinsic { .. }
-            | Self::Followup { .. }
-            | Self::Rule { .. }
-            | Self::Effect { .. } => None,
+            Self::Intrinsic { .. } | Self::Followup { .. } | Self::Rule { .. } => None,
         }
     }
 

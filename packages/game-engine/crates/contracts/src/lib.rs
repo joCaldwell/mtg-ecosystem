@@ -2044,6 +2044,29 @@ impl TriggeredAbility {
         modal_programs(&self.program, self.modal.as_ref())
     }
 }
+/// CR 113.10a, 611.2a: an ability a resolving instruction grants: a quoted
+/// one of a continuous change, or the cast trigger a spell rule gives.
+#[derive(Clone, Copy, Debug)]
+pub enum StepAbility<'a> {
+    Granted(&'a kir::GrantedAbility),
+    SpellTrigger(&'a TriggeredAbility),
+}
+/// The abilities the instruction `verb` grants, in change order: none
+/// unless it is a grant step (`Definition::grant_steps`).
+pub fn grant_step_abilities(verb: &kir::Verb) -> impl Iterator<Item = StepAbility<'_>> {
+    let trigger = match verb {
+        kir::Verb::InstallRule {
+            rule:
+                kir::InstallableRule::SpellRule(kir::SpellRule {
+                    gives: kir::SpellRuleGift::Trigger { ability },
+                    ..
+                }),
+            ..
+        } => Some(StepAbility::SpellTrigger(ability)),
+        _ => None,
+    };
+    step_grants(verb).map(StepAbility::Granted).chain(trigger)
+}
 /// CR 113.10a: the quoted abilities one resolving grant step gives, in
 /// change order.
 pub fn step_grants(verb: &kir::Verb) -> impl Iterator<Item = &kir::GrantedAbility> {
@@ -2514,12 +2537,13 @@ impl Definition {
             .chain(&self.alternative_spell)
     }
 
-    /// CR 113.10a, 611.2a: every resolving continuous instruction of this
-    /// face that grants a quoted ability, in one fixed order: the face's
-    /// own programs, then its statics' quoted grants, then the abilities
-    /// these instructions grant, each with its instruction's source block.
-    /// A resolved grant names its instruction by position here
-    /// (`ResolvedChange::GrantAbility`).
+    /// CR 113.10a, 611.2a: every resolving instruction of this face that
+    /// grants an ability (`grant_step_abilities`), in one fixed order: the
+    /// face's own programs, then its statics' quoted grants and spell
+    /// grants, then the abilities these instructions grant, each with its
+    /// instruction's source block. A resolved grant names its instruction
+    /// by position here (`ResolvedChange::GrantAbility`, a spell rule's
+    /// trigger).
     pub fn grant_steps(&self) -> Vec<(u32, &kir::Verb)> {
         let mut programs: Vec<&SpellProgram> = self
             .spell_programs()
@@ -2530,6 +2554,7 @@ impl Definition {
                 kir::GrantedAbility::Triggered(a) => a.programs().collect(),
                 kir::GrantedAbility::Mana(_) => vec![],
             }))
+            .chain(self.spell_granted().flat_map(TriggeredAbility::programs))
             .collect();
         programs.reverse();
         let mut steps = vec![];
@@ -2537,10 +2562,8 @@ impl Definition {
             let mut found = vec![];
             for Instruction::Kernel { node, source_block } in &program.instructions {
                 node.each_node(&mut |node| {
-                    if let kir::Node::Do(verb @ kir::Verb::Continuous { changes, .. }) = node
-                        && changes
-                            .iter()
-                            .any(|c| matches!(c, kir::Change::GrantAbility { .. }))
+                    if let kir::Node::Do(verb) = node
+                        && grant_step_abilities(verb).next().is_some()
                     {
                         found.push((*source_block, verb));
                     }
@@ -2548,11 +2571,14 @@ impl Definition {
             }
             for (block, verb) in found {
                 steps.push((block, verb));
-                for ability in step_grants(verb) {
+                for ability in grant_step_abilities(verb) {
                     match ability {
-                        kir::GrantedAbility::Activated(a) => programs.extend(a.programs()),
-                        kir::GrantedAbility::Triggered(a) => programs.extend(a.programs()),
-                        kir::GrantedAbility::Mana(_) => {}
+                        StepAbility::Granted(kir::GrantedAbility::Activated(a)) => {
+                            programs.extend(a.programs())
+                        }
+                        StepAbility::Granted(kir::GrantedAbility::Triggered(a))
+                        | StepAbility::SpellTrigger(a) => programs.extend(a.programs()),
+                        StepAbility::Granted(kir::GrantedAbility::Mana(_)) => {}
                     }
                 }
             }
@@ -2597,64 +2623,39 @@ impl Definition {
     /// instructions install (`InstallableRule::SpellRule`).
     pub fn granted_triggered(&self) -> impl Iterator<Item = &TriggeredAbility> {
         let mut granted: Vec<&TriggeredAbility> = self
-            .static_abilities
-            .iter()
-            .flat_map(|s| match &s.effect {
-                kir::StaticEffect::Continuous { changes, .. } => changes
-                    .iter()
-                    .filter_map(|change| match change {
-                        kir::Change::GrantAbility {
-                            ability: kir::GrantedAbility::Triggered(a),
-                        } => Some(a),
-                        _ => None,
-                    })
-                    .collect(),
-                kir::StaticEffect::Rule {
-                    rule: kir::StaticRule::SpellAbility(grant),
-                    ..
-                } => vec![&grant.ability],
-                _ => vec![],
+            .static_granted()
+            .filter_map(|ability| match ability {
+                kir::GrantedAbility::Triggered(a) => Some(a),
+                _ => None,
             })
+            .chain(self.spell_granted())
             .collect();
         // CR 611.2a: the triggered abilities resolving instructions grant.
         granted.extend(
             self.grant_steps()
                 .into_iter()
-                .flat_map(|(_, verb)| step_grants(verb))
+                .flat_map(|(_, verb)| grant_step_abilities(verb))
                 .filter_map(|ability| match ability {
-                    kir::GrantedAbility::Triggered(a) => Some(a),
+                    StepAbility::Granted(kir::GrantedAbility::Triggered(a))
+                    | StepAbility::SpellTrigger(a) => Some(a),
                     _ => None,
                 }),
         );
-        let mut programs: Vec<&SpellProgram> = self
-            .spell_programs()
-            .chain(self.activated.iter().flat_map(ActivatedAbility::programs))
-            .chain(self.triggered.iter().flat_map(TriggeredAbility::programs))
-            .chain(
-                self.granted_activated()
-                    .flat_map(ActivatedAbility::programs),
-            )
-            .chain(granted.iter().flat_map(|a| a.programs()))
-            .collect();
-        while let Some(program) = programs.pop() {
-            for Instruction::Kernel { node, .. } in &program.instructions {
-                node.each_node(&mut |node| {
-                    if let kir::Node::Do(kir::Verb::InstallRule {
-                        rule:
-                            kir::InstallableRule::SpellRule(kir::SpellRule {
-                                gives: kir::SpellRuleGift::Trigger { ability },
-                                ..
-                            }),
-                        ..
-                    }) = node
-                    {
-                        granted.push(ability);
-                        programs.extend(ability.programs());
-                    }
-                });
-            }
-        }
         granted.into_iter()
+    }
+
+    /// CR 702.85a: the cast keywords this face's statics give spells, in
+    /// static order (`StaticRule::SpellAbility`).
+    fn spell_granted(&self) -> impl Iterator<Item = &TriggeredAbility> {
+        self.static_abilities
+            .iter()
+            .filter_map(|s| match &s.effect {
+                kir::StaticEffect::Rule {
+                    rule: kir::StaticRule::SpellAbility(grant),
+                    ..
+                } => Some(&grant.ability),
+                _ => None,
+            })
     }
 
     pub fn requirements(&self) -> BTreeSet<Capability> {

@@ -83,7 +83,7 @@ function readChecks(db: Database, actor: Actor, deckId: number): Finding[] {
         key: `commander_ineligible:${c.oracle_id}`,
         severity: "error",
         title: `${c.name} cannot be your commander`,
-        detail: "Not a legendary creature and has no “can be your commander” text.",
+        detail: "Not a legendary creature, Vehicle, or Spacecraft with power/toughness, and has no “can be your commander” text.",
         oracle_id: c.oracle_id,
         card_name: c.name,
       });

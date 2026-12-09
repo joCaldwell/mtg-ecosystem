@@ -135,11 +135,14 @@ export function toRow(card: ScryfallCard): CardRow | null {
     card.colors ??
     [...new Set(faces.flatMap((f) => f.colors ?? []))];
 
-  // Commander eligibility is determined by the front face for multi-faced
-  // cards, or by explicit "can be your commander" text anywhere.
-  const frontTypeLine = front?.type_line ?? card.type_line ?? "";
+  // CR 903.3: a legendary creature, Vehicle, or Spacecraft with a power/toughness
+  // box, read from the front face; or explicit "can be your commander" text.
+  const frontFace = front ?? card;
+  const frontTypeLine = frontFace.type_line ?? card.type_line ?? "";
   const isCommander =
-    (/\bLegendary\b/.test(frontTypeLine) && /\bCreature\b/.test(frontTypeLine)) ||
+    (/\bLegendary\b/.test(frontTypeLine) &&
+      (/\b(?:Creature|Vehicle)\b/.test(frontTypeLine) ||
+        (/\bSpacecraft\b/.test(frontTypeLine) && frontFace.power != null && frontFace.toughness != null))) ||
     searchText.toLowerCase().includes("can be your commander");
 
   return {

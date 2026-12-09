@@ -200,9 +200,9 @@ fn validate_trigger_source(
     handles: &[publish::StoredObjectHandle],
 ) -> Result<(), String> {
     let intrinsic = match ability {
-        EffectiveTriggerAbility::Intrinsic { .. }
-        | EffectiveTriggerAbility::Granted { .. }
-        | EffectiveTriggerAbility::Effect { .. } => Some(txn.effective_trigger(key, ability)?),
+        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
+            Some(txn.effective_trigger(key, ability)?)
+        }
         EffectiveTriggerAbility::Followup { .. } => None,
         EffectiveTriggerAbility::Rule { .. } => {
             return Err("object source on a rule trigger".into());
@@ -271,9 +271,6 @@ fn validate_trigger_grantor(
                     .seen()
                     .is_none_or(|seen| seen.facts.zone == Zone::Battlefield)
                 && txn.face_definition(key).is_ok()
-        }
-        (EffectiveTriggerAbility::Effect { effect }, None) => {
-            ability_layers::effect_granted_triggered(txn, effect).is_ok()
         }
         (EffectiveTriggerAbility::Granted { .. }, None) | (_, Some(_)) => false,
         (_, None) => true,
@@ -2095,9 +2092,6 @@ fn effective_trigger(
             grant,
         )
         .map(std::borrow::Cow::Borrowed),
-        EffectiveTriggerAbility::Effect { effect } => {
-            ability_layers::effect_granted_triggered(txn, effect).map(std::borrow::Cow::Borrowed)
-        }
         EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => {
             Err("trigger has no intrinsic definition".into())
         }

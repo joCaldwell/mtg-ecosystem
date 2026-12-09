@@ -30,4 +30,5 @@
 .summary h2 { margin: 0; font-size: clamp(1.4rem, 1.08rem + 1.45vw, 2.25rem); letter-spacing: -.035em; }
 .summary p { margin: var(--s-2) 0 0; color: var(--text-soft); }
 .stateDetail:empty { margin: 0; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-block-start: var(--s-3); }
 .hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
