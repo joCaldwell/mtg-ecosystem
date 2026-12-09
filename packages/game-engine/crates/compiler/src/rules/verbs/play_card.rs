@@ -160,6 +160,16 @@ pub(super) fn lower(
                 false,
             )
         }
+        // CR 707.12a: "the copy" / "the copies" an earlier step made.
+        (copies @ ast::ObjectRef::CopyResult(mention), None, None) => {
+            let Some(set) = card_result::copy_result(cx, copies) else {
+                return Err(operand("play_card_subject", "copy_result"));
+            };
+            (
+                set,
+                mention.number == ast::ObjectRefCopyResultNumber::Plural,
+            )
+        }
         (other, _, _) => return Err(operand("play_card_subject", variant(other))),
     };
     Ok(cx.act(Verb::Play {

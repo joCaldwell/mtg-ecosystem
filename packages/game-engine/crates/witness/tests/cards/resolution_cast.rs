@@ -1,7 +1,8 @@
 //! Casting cards while an instruction resolves (CR 608.2g, 601.2a-i), without
 //! paying their mana costs (CR 118.9, 107.3b), and the "if that spell would
 //! be put into your graveyard, exile it instead" rider on such a cast
-//! (CR 614.1a), from pinned Oracle text. Every finished resolution replays in
+//! (CR 614.1a), and casting copies of cards (CR 707.12), from pinned Oracle
+//! text. Every finished resolution replays in
 //! all trace modes at quanta 1 and u64::MAX.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
@@ -18,6 +19,8 @@ const GOBLIN_DARK_DWELLERS: &str = r7!("bab0ab8d-74d2-49a3-b258-b93d19925d99");
 const TORRENTIAL_GEARHULK: &str = r7!("a6395447-677d-4c39-8eda-2d57e527c94e");
 const ETALI_PRIMAL_STORM: &str = r7!("078def07-ae5d-4591-8db6-d156834aab97");
 const MIND_SPRING: &str = r7!("3428287b-cfd5-45bc-b5f9-1e3f5a425a68");
+const ISOCHRON_SCEPTER: &str = r7!("ddd649f4-dbaf-48ec-8ff7-95581257772d");
+const MNEMONIC_DELUGE: &str = r7!("56de4cdc-4db0-48ec-8a16-f66086507233");
 const ASSAULT_BATTERY: &str =
     include_str!("../../../../tests/fixtures/cards/fcdeb83f-531c-4087-9254-7f19eb065f00.json");
 
@@ -32,6 +35,8 @@ fn board() -> Board {
         TORRENTIAL_GEARHULK,
         ETALI_PRIMAL_STORM,
         MIND_SPRING,
+        ISOCHRON_SCEPTER,
+        MNEMONIC_DELUGE,
     ] {
         let result = mtg_witness::compile_pinned(raw);
         let mtg_compiler::CompileResult::Lowered { definition } = result else {
@@ -407,4 +412,117 @@ fn etali_casts_spells_from_every_players_library() {
     assert_eq!(zone(&g, 2), Zone::Graveyard { owner: P0 });
     assert_eq!(zone(&g, 3), Zone::Battlefield);
     assert_eq!(g.current(Driver::object(&g, 3)).unwrap().controller, P0);
+}
+
+fn exiled(g: &Game) -> usize {
+    g.state
+        .rules
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Exile)
+        .count()
+}
+
+fn flag(g: &mut Game, d: &Decision<Rules>, flag: Flag) {
+    let answer = d.pick_one(&Candidate::Flag { flag }).unwrap();
+    g.respond(d.player, d.id, answer).unwrap();
+}
+
+/// CR 707.12, 704.5e: a copy of a card is made in exile and may be cast
+/// from there; one left uncast ceases to exist at the next check, with no
+/// zone change, and the card it copied stays where it was.
+/// Isochron Scepter imprints Lightning Bolt; its activation copies it and
+/// the copy is left uncast. Mnemonic Deluge exiles the opponent's Bolt and
+/// copies it three times; one copy is cast for free and deals 3, the other
+/// two cease, and the Deluge exiles itself. Every state on the way, with
+/// copies in exile and on the stack, restores exactly.
+#[test]
+fn copies_of_cards_are_cast_from_exile_and_cease_uncast() {
+    // 0 Isochron Scepter, 1 Lightning Bolt, 2-5 Island.
+    let mut b = board()
+        .permanent_or_hand("Isochron Scepter", 0, 0, true)
+        .permanent_or_hand("Lightning Bolt", 0, 0, true);
+    for _ in 0..4 {
+        b = b.permanent_or_hand("Island", 0, 0, false);
+    }
+    let mut g = Game::new(b.libraries("Island", 4).prepare());
+    Driver::cast(&mut g, CardId(0));
+    Driver::pay(&mut g, &[2, 3]);
+    let d = next_choice(&mut g);
+    let bolt = Driver::object(&g, 1);
+    g.respond(
+        d.player,
+        d.id,
+        d.pick_one(&Candidate::Object { object: bolt }).unwrap(),
+    )
+    .unwrap();
+    settle(&mut g);
+    assert_eq!(zone(&g, 1), Zone::Exile);
+    let scepter = Driver::object(&g, 0);
+    Driver::action(
+        &mut g,
+        Action::ActivateAbility {
+            object: scepter,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
+        },
+    );
+    Driver::pay(&mut g, &[4, 5]);
+    let d = next_choice(&mut g);
+    flag(&mut g, &d, Flag::Accept);
+    let d = next_choice(&mut g);
+    assert_eq!(exiled(&g), 2, "the copy is made in exile");
+    let [copy] = casts(&d)[..] else {
+        panic!("{d:?}");
+    };
+    assert_ne!(copy.card, CardId(1));
+    flag(&mut g, &d, Flag::Decline);
+    settle(&mut g);
+    assert!(
+        !g.state.rules.objects.contains_key(&copy.card),
+        "the uncast copy ceased"
+    );
+    assert_eq!((zone(&g, 1), exiled(&g)), (Zone::Exile, 1));
+
+    // 0 Mnemonic Deluge, 1-9 Island, 10 the opponent's Lightning Bolt.
+    let mut b = board().permanent_or_hand("Mnemonic Deluge", 0, 0, true);
+    for _ in 0..9 {
+        b = b.permanent_or_hand("Island", 0, 0, false);
+    }
+    let b = b
+        .card("Lightning Bolt", 1, 1, Zone::Graveyard { owner: P1 })
+        .libraries("Island", 4);
+    let mut g = Game::new(b.prepare());
+    let expected = life_after(&g, P1, 3);
+    Driver::cast(&mut g, CardId(0));
+    let graveyard_bolt = Driver::object(&g, 10);
+    Driver::pick_object(&mut g, graveyard_bolt);
+    Driver::pay(&mut g, &(1..=9).collect::<Vec<_>>());
+    let d = next_choice(&mut g);
+    assert_eq!(d.reason, Reason::OptionalEffect, "{d:?}");
+    let copies = casts(&d);
+    assert_eq!((copies.len(), zone(&g, 10)), (3, Zone::Exile));
+    g.respond(
+        d.player,
+        d.id,
+        d.pick_one(&Candidate::Action {
+            action: Action::Cast { card: copies[0] },
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    bolt_player(&mut g, P1);
+    let d = next_choice(&mut g);
+    assert_eq!(casts(&d), copies[1..]);
+    flag(&mut g, &d, Flag::Decline);
+    settle(&mut g);
+    assert_eq!(g.state.rules.players[1].life, expected);
+    assert!(
+        copies
+            .iter()
+            .all(|copy| !g.state.rules.objects.contains_key(&copy.card))
+    );
+    assert_eq!(
+        (zone(&g, 0), zone(&g, 10), exiled(&g)),
+        (Zone::Exile, Zone::Exile, 2)
+    );
 }

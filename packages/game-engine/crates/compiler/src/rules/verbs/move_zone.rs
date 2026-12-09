@@ -388,7 +388,7 @@ fn entry_counters(
         return Ok(vec![]);
     };
     let ast::BattlefieldEntryModifiers {
-        counters,
+        counters: Some(counters),
         attacking: None,
         blocking: None,
         attached_to: None,
@@ -398,10 +398,12 @@ fn entry_counters(
     else {
         return Err(step("move-zone", "entry_modifier"));
     };
+    if counters.is_empty() {
+        return Err(step("move-zone", "entry_modifier"));
+    }
     // `additional` reads the same: one sum with the entrant's own (CR 122.6).
     counters
         .iter()
-        .flatten()
         .map(|item| {
             if item.entrant_type.is_some() {
                 return Err(step("move-zone", "entry_counter_entrant_type"));
