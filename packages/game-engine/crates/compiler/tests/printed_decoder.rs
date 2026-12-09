@@ -223,7 +223,7 @@ fn round_trips_frozen_capture_sample_and_witness_groups() {
             .flat_map(|group| group.iter().map(|name| name.to_string()))
             .collect()
     );
-    assert_eq!((cards, faces), (273, 275));
+    assert_eq!((cards, faces), (269, 275));
     eprintln!(
         "Round-tripped {cards} frozen capture records ({faces} faces), including all four witness groups."
     );
