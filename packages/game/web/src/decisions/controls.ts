@@ -235,7 +235,7 @@ export function candidateOption(
     // A granted trigger names the object it is on, beside its source.
     const named = sourceName(labels, source);
     const bearer = label.trigger_source ? nameOf(label.trigger_source.object) : null;
-    const from = [named, bearer && bearer !== named ? `on ${bearer}` : null, triggerSaw(label, nameOf)].filter(Boolean).join(' · ');
+    const from = [named, bearer && bearer !== named ? `on ${bearer}` : null, triggerSaw(label, nameOf)].filter(Boolean).join(', ');
     return { id, label: label.text || candidateFallback(c), detail: from,
       ...(object ? { object } : {}), oracle: source.oracle_id };
   }
@@ -247,7 +247,7 @@ export function candidateOption(
     id,
     label: [label?.text || (c ? candidateFallback(c) : 'Option'), isBackFaceAction && label?.text ? null : name]
       .filter(Boolean)
-      .join(' · '),
+      .join(', '),
     detail: source?.text ?? identity ?? '',
     ...(identity ? { object: identity } : {}),
   };

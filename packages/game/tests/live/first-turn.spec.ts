@@ -167,7 +167,7 @@ test('native first turn: App keeps, discovers, pays, resolves commander and reim
     const join = async () => {
       await page.goto(`${origin}/join`);
       await page.getByLabel('Single-seat bootstrap file').setInputFiles(seats[0]!.path);
-      await expect(page.getByRole('heading', { name: 'Connected · Seat 1', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Connected, Seat 1', exact: true })).toBeVisible();
       await page.getByRole('link', { name: 'Open live table' }).click();
     };
     const current = (): Observation => {

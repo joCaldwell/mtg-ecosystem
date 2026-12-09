@@ -76,12 +76,12 @@ test('a card glows unless every action it offers activates a mana ability; its h
   const pick = tablePick(request, labels, ctx)!;
   const on = (handle: string) => cardOffers(request, pick.options.filter(o => o.handle === handle));
   // Mana only: offered, unlit, listed quietly.
-  assert.deepEqual(on('h-a'), { quiet: true, offers: [{ label: 'Activate mana ability · Card A', mana: true }] });
+  assert.deepEqual(on('h-a'), { quiet: true, offers: [{ label: 'Activate mana ability, Card A', mana: true }] });
   // An ability says what it does, in the row and the hover alike.
-  assert.equal(optionText(pick.options.find(o => o.index === 3)!), 'Activate ability · Card C: {T}, Sacrifice a creature: Scry 1.');
+  assert.equal(optionText(pick.options.find(o => o.index === 3)!), 'Activate ability, Card C: {T}, Sacrifice a creature: Scry 1.');
   // A mana source names no single ability unless two choices would read the same.
-  assert.equal(optionText(pick.options.find(o => o.index === 1)!), 'Activate mana ability · Card A');
-  assert.equal(optionText(pick.options.find(o => o.index === 2)!), 'Activate mana ability · Card C');
+  assert.equal(optionText(pick.options.find(o => o.index === 1)!), 'Activate mana ability, Card A');
+  assert.equal(optionText(pick.options.find(o => o.index === 2)!), 'Activate mana ability, Card C');
   // A mana ability beside another ability: lit, the other listed first, each with the row's text.
   const mixed = on('b-c');
   assert.equal(mixed.quiet, false);

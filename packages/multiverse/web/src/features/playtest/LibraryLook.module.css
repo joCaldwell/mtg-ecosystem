@@ -104,7 +104,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mark { color: var(--muted); font-family: var(--font-sans); font-weight: 500; }
+.mark { margin-inline-start: .35em; color: var(--muted); font-family: var(--font-sans); font-weight: 500; }
 .cell[data-selected] .position { color: var(--text); }
 .tools {
   position: relative;
