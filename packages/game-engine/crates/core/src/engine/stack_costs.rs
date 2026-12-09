@@ -1,6 +1,6 @@
 use super::*;
 use history_query::{HistoryFact, HistoryId};
-use mtg_contracts::kir::{Cond as KirCond, CondSite, SpellRuleGift, check_cond};
+use mtg_contracts::kir::{Cond as KirCond, CondSite, check_cond};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1237,7 +1237,7 @@ fn spell_cannot_be_countered(txn: &RulesTxn, entry: &StackInstance) -> Result<bo
         || txn.state.rules.effects.iter().any(|e| {
             matches!(&e.kind, ResolvedEffectKind::SpellRule { gives, spent_by, .. }
                 if *spent_by == Some(entry.id)
-                    && matches!(**gives, SpellRuleGift::CantBeCountered))
+                    && matches!(gives, SpellGift::CantBeCountered))
         })
         || txn.has_uncounterable_static(entry.source_id()?, entry.controller)?)
 }
