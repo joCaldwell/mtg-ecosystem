@@ -186,7 +186,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // opening-hand actions (CR 103.6) so no seat learns who holds one.
   const forced = !declareWhy && !!request && request.player === view.viewer && nothingToChoose(request);
   const auto = judged?.pass ? judged : null;
-  const inFlight = command.phase === 'persisting' || command.phase === 'sending' || command.phase === 'unresolved';
+  const inFlight = command.phase === 'sending' || command.phase === 'unresolved';
   const step = auto || declareWhy || forced ? autoPassStep(requestKey, sent.current,
     { ready: command.phase === 'ready' && current && passKey === requestKey, settled: inFlight ? null : command.disposition }) : null;
   const skipping = !!declareWhy && step !== 'player';
@@ -768,7 +768,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         : undefined })),
   } : null;
   const owner = view.turn_owner === view.viewer ? null : seatOf(view.turn_owner);
-  // First-strike damage shows in a combat only once core reaches it (CR 510.4);
+  // A combat has first-strike damage only once core reaches it (CR 510.4);
   // a turn can have several combats (CR 500.8), so this keys by combat.
   const combats = view.turn.schedule.begun.filter((p) => p.phase === 'combat').length;
   const combatKey = `${view.turn.number}:${combats}`;

@@ -168,6 +168,7 @@ function validateNumbers(body: Record<string, any>) {
 // accepts the coding (RFC 9110 §12.5.3).
 const PLAYTEST_PATH = /^\/api\/decks\/\d+\/playtest(?:\/|$)/;
 const PLAYTEST_WRITE = /^\/api\/decks\/\d+\/playtest\/(?:actions|ui)$/;
+const GAME_NATIVE = /^\/api\/games\/[a-f0-9]{32}\/native\//;
 /** What a suspended account may still write (§19.6): leave, cut off its
  * agents and servers, block people, leave a playgroup, mark mentions and
  * comments read, delete comments, report focus, make a deck private and turn its comments off. */
@@ -899,7 +900,8 @@ export function createApp(db: Database, opts: AppOptions = {}) {
         logging.actor(actor);
         if (!actor) return json(401, { error: "Sign in is required" });
         if (mode === "hosted") {
-          rateLimit("ui", String(actor.user_id));
+          // A live game's moves and reads are many and cheap, like table writes.
+          rateLimit(GAME_NATIVE.test(url.pathname) ? "game" : "ui", String(actor.user_id));
           if (!["GET", "HEAD"].includes(req.method ?? "")) await withDatabase(() => requireWritable(db, actor));
           if (!["GET", "HEAD"].includes(req.method ?? "") && req.headers.origin !== publicOrigin()) return json(403, { error: "Origin is required" });
         }

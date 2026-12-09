@@ -1,7 +1,8 @@
 import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
 import type { PlayBadge, PlayCard, PlayFace, PlayLane, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
-import { liveEffects } from './live-effects.ts';
+import { liveEffects, type EffectNames } from './live-effects.ts';
+import { livePool } from './live-mana.ts';
 
 /** A player's handle on the table: their seat, as PlaySeat.id. The decision
  * layer keeps a copy (decisions/table-choice.ts); a test pins them equal. */
@@ -143,7 +144,6 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     ...(player.poison_counters && player.poison_counters !== '0' ? [{ key: 'poison', short: 'Poison', label: 'Poison counters', value: player.poison_counters, icon: 'poison' as const, tone: 'bad' as const }] : []),
     ...(player.energy_counters && player.energy_counters !== '0' ? [{ key: 'energy', short: 'Energy', label: 'Energy counters', value: player.energy_counters, icon: 'energy' as const }] : []),
     { key: 'hand', short: 'Hand', label: 'Cards in hand', value: player.hand_count },
-    ...Object.entries(player.mana).filter(([, n]) => n && n !== '0').map(([color, n]) => ({ key: `mana-${color}`, short: color, label: `${color} mana in pool`, value: n, tone: 'accent' as const })),
   ];
   const designations = (player: View['players'][number]) => player.monarch ? [{ key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' as const, active: true }] : [];
   const seats: PlaySeat[] = ordered.map((player, i) => {
@@ -175,7 +175,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const graveyardTop = graveyard.at(-1);
   const exile = view.objects.filter((object) => object.zone.zone === 'exile' && object.owner === view.viewer);
   const aliases = stackAliases(view);
-  const effects = liveEffects(view.effects ?? [], {
+  const names: EffectNames = {
     viewer: view.viewer, turn: view.turn.number, active: view.active, players: view.players.map((player) => player.player), player: name,
     object: (handle) => byHandle.has(handle) ? named(handle) : null,
     oracle: (oracleId) => printed.get(oracleId)?.faces.map((f) => f.name).join(' // ') ?? null,
@@ -192,14 +192,17 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       };
     },
     card: (handle) => aliases.get(handle) ?? handle,
-  });
+  };
+  const effects = liveEffects(view.effects ?? [], names);
   return {
     player: {
       id: seatHandle(view.viewer), name: name(view.viewer), ...commander(view.viewer), life: viewer?.life ?? '0', counters: viewer ? badges(viewer) : [],
       designations: viewer ? designations(viewer) : [], zones: [zone('command', 'Command', inZone('command', view.viewer))],
       attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer, hint: '0',
+      ...(viewer ? { pool: livePool(viewer, names) } : {}),
     },
-    opponents: seats,
+    // Pools are public (CR 106.4): each seat's chip shows what it holds.
+    opponents: seats.map((seat, i) => ({ ...seat, pool: livePool(ordered[i]!, names) })),
     battlefield: lanes(view.viewer),
     hand: zone('hand', 'Hand', inZone('hand', view.viewer)),
     piles: [

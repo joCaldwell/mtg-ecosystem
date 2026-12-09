@@ -131,6 +131,22 @@ test("native typed completion persists and stops consumers; human clock expiry i
     assert.equal(game.state, "paused"); assert.equal(game.pause, "identity_mismatch");
   } finally { await g.coordinator.close(); g.db.close(); }
 });
+test("a reachable host's failed supervision is ridden out, then pauses as absence that the next good sweep resumes", async () => {
+  const f = fixture();
+  try {
+    const game = (await f.coordinator.launch(OWNER, f.id, f.revision(), key)).game!;
+    const status = f.adapter.status;
+    f.adapter.status = async () => { throw new Error("slow"); };
+    await f.coordinator.tick(); await f.coordinator.tick();
+    assert.equal((await f.coordinator.get(OWNER, game.id)).state, "active");
+    await f.coordinator.tick();
+    const paused = await f.coordinator.get(OWNER, game.id);
+    assert.deepEqual([paused.state, paused.pause, paused.absent_since != null], ["paused", "native_unavailable", true]);
+    f.adapter.status = status;
+    await f.coordinator.tick();
+    assert.equal((await f.coordinator.get(OWNER, game.id)).state, "active");
+  } finally { await f.coordinator.close(); f.db.close(); }
+});
 test("explicit resume waits for pending stop acknowledgment then reserves and restarts the same match", async () => {
   const f = fixture();
   try {

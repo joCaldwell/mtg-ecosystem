@@ -52,6 +52,62 @@ pub(crate) fn cast_trigger(cast: &ast::TriggerCast) -> Result<EventPattern, Fail
     })
 }
 
+/// CR 116.2a, 305.4: the event of a reviewed `plays` trigger. The played
+/// land is matched as the permanent it became, so its printed filter is an
+/// entering-object filter. Glossary "Play" 2: playing "a card" is playing
+/// it as a land or casting it, so that class is either event; a copy of a
+/// card that is cast is a spell and not a card (CR 108.2, 707.12).
+pub(crate) fn plays_trigger(plays: &ast::TriggerPlays) -> Result<EventPattern, Failure> {
+    let field = |field| trigger_field("plays", field);
+    let ast::TriggerCastWhat::ObjectFilter(what) = plays.what.as_ref() else {
+        return Err(field("what"));
+    };
+    let what = cast_object(what);
+    let card = match what.cls {
+        None => false,
+        Some(ast::ObjectFilterCls::Card) if present_fields(&what) == ["cls"] => true,
+        Some(_) => return Err(field("what")),
+    };
+    // CR 305.4: "your" zones are the ability controller's.
+    let zone = |zone: &Option<Box<ast::ZoneRef>>, name| {
+        zone.as_deref()
+            .map(|zone| cast_origin(zone).ok_or_else(|| field(name)))
+            .transpose()
+    };
+    let (from, not_from) = (
+        zone(&plays.from, "from")?,
+        zone(&plays.not_from, "notFrom")?,
+    );
+    if from.is_some() && not_from.is_some() {
+        return Err(field("notFrom"));
+    }
+    let player = event_caster(&plays.who)?;
+    if !card {
+        return Ok(EventPattern::LandPlayed {
+            player,
+            land: lower_event_filter(&what)?,
+            from,
+            not_from,
+        });
+    }
+    Ok(EventPattern::AnyOf {
+        first: Box::new(EventPattern::LandPlayed {
+            player: player.clone(),
+            land: Pred::default(),
+            from,
+            not_from,
+        }),
+        second: Box::new(EventPattern::Cast {
+            caster: player,
+            spell: move_subject(&what, false).ok_or_else(|| field("what"))?,
+            targets_source: false,
+            target: Pred::default(),
+            from,
+            not_from,
+        }),
+    })
+}
+
 /// CR 601.2a: the zone a spell is cast from, as printed. "Your" zones
 /// are the zones of the player the reader passes; an owner the vocabulary
 /// can't say, a library, or a position within a zone has none.
@@ -80,8 +136,8 @@ pub(crate) fn copy_trigger(copy: &ast::TriggerCopy) -> Result<EventPattern, Fail
     })
 }
 
-/// CR 601.2, 707.10: "you", "a player" or "an opponent" who casts or copies
-/// the spell.
+/// CR 601.2, 707.10, 305.1: "you", "a player" or "an opponent" who casts
+/// or copies the spell, or plays the land.
 fn event_caster(who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
     if selector(who) == Some(true) {
         return Err(unsupported("trigger.who", "unsupported caster qualifier"));
@@ -169,7 +225,10 @@ pub(crate) fn triggered_effects(
             effects,
             block,
             &mut BTreeMap::new(),
-            trigger_scope(condition),
+            Scope {
+                graveyard_source: crate::compose::moves_own_card_from_graveyard(effects),
+                ..trigger_scope(condition)
+            },
             Context::Triggered,
             vars,
         )?;

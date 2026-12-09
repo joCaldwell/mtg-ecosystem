@@ -54,7 +54,9 @@ format-1 sessions migrate or restart explicitly, never misread).
    attackers/blockers pair by clicking, and mana pays via source clicks or confirmed
    auto-pay of core advice. Top bar: Back; steps (clickable stop dots, Combat ▾);
    primary button (Resolve/Pass, ▾ yields/Always pass/Full control, held yield with
-   Cancel, or acting seat); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. Browser
+   Cancel, or acting seat); auto-pass `↷` chip; Log, Effects, Settings, `⋯`. The
+   steps hold the bar's midline and never move: the turn grows leftward, the
+   primary and notes rightward, and combat opens as a tray over the track. Browser
    owns stops (Standard; held Ctrl = full control) and trigger rules; host sees
    plain passes. `PlayLog` diffs seen views. Remaining: graveyard order (SDK-3),
    event list; Dice and Concede await client support.

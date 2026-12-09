@@ -16,6 +16,17 @@ export function amountIsZero(value: PlayAmount | undefined): boolean {
   return value === undefined || value === 0 || value === '0';
 }
 
+/** The five colours and colourless, in the pool's fixed order (CR 106.1b). */
+export const PLAY_MANA = ['W', 'U', 'B', 'R', 'G', 'C'] as const;
+export type PlayManaColor = (typeof PLAY_MANA)[number];
+/** A player's unspent mana; pools are public (CR 106.4). */
+export interface PlayManaPool {
+  /** Mana spendable on anything, by colour; absent is none. */
+  readonly mana: Partial<Record<PlayManaColor, PlayAmount>>;
+  /** Mana spendable only in some ways (CR 106.6), each with the host's words for how. */
+  readonly restricted?: readonly { readonly color: PlayManaColor; readonly amount: PlayAmount; readonly label: string }[];
+}
+
 /** A counter, mark or player counter: a short label and an optional value. */
 export interface PlayBadge {
   readonly key: string;
@@ -138,6 +149,8 @@ export interface PlayPlayer {
   /** Commander damage the viewer has taken, one badge per commander. */
   readonly damage?: readonly PlayBadge[];
   readonly designations: readonly (PlayBadge & { readonly active: boolean })[];
+  /** The player's unspent mana, shown always on the shelf beside the hand. */
+  readonly pool?: PlayManaPool;
   /** Command zone and similar small zones, in the rail above the piles. */
   readonly zones: readonly PlayZone[];
   /** How many creatures attack the viewer now, and what combat damage would
@@ -193,6 +206,8 @@ export interface PlaySeat {
   /** The table waits on this player now, such as for a priority answer:
    * the chip carries an Acting tag in its colour. */
   readonly acting?: boolean;
+  /** The player's unspent mana: the chip shows it while there is any. */
+  readonly pool?: PlayManaPool;
 }
 
 export type PlayIncoming =
@@ -314,6 +329,8 @@ export interface PlayAdapter {
   adjustPlayer?(key: string, delta: number, seat?: string): void;
   toggleDesignation?(key: string, seat?: string): void;
   setLife?(value: number, seat?: string): void;
+  /** Steps unspent mana by colour, never below zero; the pool keeps it by hand. */
+  adjustMana?(delta: Partial<Record<PlayManaColor, number>>, seat?: string): void;
   openPile?(id: string): void;
   /** A seat's menu, such as attacking it with every untapped creature. */
   seatMenu?(seat: string): readonly PlayMenuItem[];
@@ -552,7 +569,7 @@ export function guardAdapter(adapter: PlayAdapter, actable: (id: string) => bool
   if (!canAct) return adapter;
   const may = (seat: string | undefined) => seat === undefined || canAct(seat);
   const own = (ids: readonly string[]) => ids.filter(actable);
-  const { adjustCounter, adjustPlayer, toggleDesignation, setLife } = adapter;
+  const { adjustCounter, adjustPlayer, toggleDesignation, setLife, adjustMana } = adapter;
   return {
     ...adapter,
     activate: (id, zone, gesture, primary) => actable(id) ? adapter.activate(id, zone, gesture, primary) : true,
@@ -570,6 +587,7 @@ export function guardAdapter(adapter: PlayAdapter, actable: (id: string) => bool
     ...(adjustPlayer ? { adjustPlayer: (key: string, delta: number, seat?: string) => { if (may(seat)) adjustPlayer(key, delta, seat); } } : {}),
     ...(toggleDesignation ? { toggleDesignation: (key: string, seat?: string) => { if (may(seat)) toggleDesignation(key, seat); } } : {}),
     ...(setLife ? { setLife: (value: number, seat?: string) => { if (may(seat)) setLife(value, seat); } } : {}),
+    ...(adjustMana ? { adjustMana: (delta: Partial<Record<PlayManaColor, number>>, seat?: string) => { if (may(seat)) adjustMana(delta, seat); } } : {}),
   };
 }
 

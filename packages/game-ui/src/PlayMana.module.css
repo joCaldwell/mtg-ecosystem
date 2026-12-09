@@ -1,0 +1,112 @@
+/* Mana symbols: Scryfall's drawing over a disc in the colour, which stays
+   alone when the drawing cannot load. */
+.symbol {
+  --game-mana: #9aa1ab;
+  position: relative;
+  display: inline-block;
+  flex: none;
+  inline-size: var(--game-mana-size, 1rem);
+  block-size: var(--game-mana-size, 1rem);
+  border-radius: 50%;
+  background: var(--game-mana);
+}
+.symbol[data-color='W'] { --game-mana: #efe6c2; }
+.symbol[data-color='U'] { --game-mana: #74b0e8; }
+.symbol[data-color='B'] { --game-mana: #17131c; box-shadow: inset 0 0 0 1.5px #c9bcd6; }
+.symbol[data-color='R'] { --game-mana: #e8806c; }
+.symbol[data-color='G'] { --game-mana: #78bd86; }
+.symbol[data-color='C'] { --game-mana: #b9bec6; }
+.symbol > img { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; opacity: 0; }
+.symbol[data-loaded] { background: none; box-shadow: none; }
+.symbol[data-loaded] > img { opacity: 1; }
+
+.count {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 650 .8125rem/1 var(--game-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The viewer's pool: six fixed slots on the shelf right of the hand, under
+   the rail, where the hand leaves room (PlayTable.module.css .handRow). */
+.shelf {
+  grid-area: hand;
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block: 0;
+  inline-size: 9.375rem;
+  block-size: fit-content;
+  margin-block: auto;
+  z-index: 2;
+}
+.pool {
+  display: grid;
+  gap: .3125rem;
+  padding: .4375rem .5rem .5rem;
+  border-radius: .625rem;
+  background: rgb(255 255 255 / .035);
+  box-shadow: inset 0 0 0 1px var(--game-line);
+  color: var(--game-text);
+}
+.head { display: flex; align-items: center; justify-content: space-between; block-size: 1.125rem; }
+.caption {
+  color: var(--game-muted);
+  font: 650 .625rem/1 var(--game-sans);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.empty {
+  padding: .1875rem .375rem;
+  border: 0;
+  border-radius: .3125rem;
+  background: none;
+  color: var(--game-soft);
+  font: 600 .6875rem/1 var(--game-sans);
+  cursor: pointer;
+}
+.empty:hover:not(:disabled), .empty:focus-visible { background: rgb(255 255 255 / .09); color: var(--game-text); }
+.empty:disabled { visibility: hidden; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .25rem; }
+.slot {
+  --game-mana-size: 1.125rem;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: .3125rem;
+  min-inline-size: 0;
+  block-size: 1.625rem;
+  padding: 0 .3125rem;
+  border: 0;
+  border-radius: .375rem;
+  background: none;
+  color: inherit;
+}
+button.slot { cursor: pointer; }
+button.slot:hover, button.slot:focus-visible { background: rgb(255 255 255 / .08); }
+.slot[data-zero] > * { opacity: .3; }
+/* Restricted mana: a small mark on the symbol's shoulder. */
+.slot[data-restricted]::after, .chip[data-restricted]::after {
+  content: '';
+  position: absolute;
+  inset-block-start: .125rem;
+  inset-inline-start: calc(.3125rem + var(--game-mana-size) - .1875rem);
+  inline-size: .3125rem;
+  block-size: .3125rem;
+  border-radius: 50%;
+  background: var(--game-warn);
+}
+.slot[data-restricted] { cursor: help; }
+
+/* Another player's pool on their chip: only what they hold. */
+.chips { display: inline-flex; flex: none; align-items: center; gap: .375rem; }
+.chip {
+  --game-mana-size: .9375rem;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: .1875rem;
+}
+.chip[data-restricted] { cursor: help; }
+.chip[data-restricted]::after { inset-block-start: -.0625rem; inset-inline-start: calc(var(--game-mana-size) - .1875rem); }
