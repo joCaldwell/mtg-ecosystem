@@ -12,6 +12,8 @@ macro_rules! record {
 }
 
 const FALTER: &str = record!("d4b50749-a016-4aff-8d70-a1707cabf57b");
+const COSMOTRONIC_WAVE: &str = record!("079ac521-9414-46c1-acd9-2ff2ff047d22");
+const HERO_OF_OXID_RIDGE: &str = record!("f18799c4-ec54-4435-be51-03ea25809289");
 const AKROMA: &str = record!("107f204c-9fd3-490d-8887-be63d14fc6a4");
 const IRIDESCENT_ANGEL: &str = record!("28fa9211-96bb-4fef-81bf-8f58114a8df7");
 const AVACYN: &str = record!("216cb26e-8da9-478b-bfbc-8030f7adee72");
@@ -108,6 +110,9 @@ fn blockers(g: &mut Game, attackers: &[ObjectId]) -> Decision<Rules> {
                 }
                 r.attack(attackers.iter().map(|a| (*a, PlayerId(1))).collect())
             }
+            Reason::OrderTriggers => Answer::Order {
+                order: (0..r.candidates.len() as u32).collect(),
+            },
             Reason::Blockers => return r,
             ref x => panic!("combat {x:?}"),
         };
@@ -489,45 +494,107 @@ fn resolved_continuous_signed_announced_x_is_frozen() {
 // CR 205.2b, 601.2c, 613.1d: the simulator's permitted view retains the
 // creature type of the animated land, and the engine accepts its selection.
 
-// CR 611.2c, 613.11: Falter modifies the rules, so the class is read at the
-// block declaration; a flier is not restricted. CR 514.2 ends it at cleanup.
+// CR 611.2c, 613.11: a resolving "[class] can't block this turn" modifies the
+// rules, so the class is read at the block declaration, "your opponents"
+// from the saved controller (CR 109.5). Each row restores the game with its
+// saved class before declaring. CR 514.2 ends it at cleanup.
 #[test]
-fn falter_stops_only_nonflying_blockers_this_turn() {
-    let mut g = with(
-        board(&[FALTER]),
-        &[
-            ("Falter", 0, true),
-            ("Grizzly Bears", 0, false),
-            ("Grizzly Bears", 1, false),
-            ("Vampire Nighthawk", 1, false),
-            ("Mountain", 0, false),
-            ("Mountain", 0, false),
-        ],
+fn a_class_of_creatures_cant_block_this_turn() {
+    // (card, cast from hand, board, attacker, can't block, may block)
+    type Row = (
+        &'static str,
+        bool,
+        &'static [(&'static str, u8, bool)],
+        u32,
+        u32,
+        Option<u32>,
     );
-    let [attacker, ground, flier] = [1, 2, 3].map(|i| object(&g, i));
-    let before = blockers(&mut g.fork(), &[attacker]);
-    assert!(may_block(&before, ground, attacker));
-    Driver::cast(&mut g, CardId(0));
-    pay(&mut g);
-    settle(&mut g, &[]);
-    assert_eq!(g.state.rules.effects.len(), 1);
-    let r = blockers(&mut g, &[attacker]);
-    assert!(!may_block(&r, ground, attacker));
-    assert!(may_block(&r, flier, attacker));
-    g.respond(r.player, r.id, r.block(vec![(ground, attacker)]))
-        .unwrap_err();
-    let turn = g.state.rules.turn.number;
-    for _ in 0..80 {
-        if g.state.rules.turn.number != turn {
-            break;
+    let rows: [Row; 3] = [
+        // Falter: a flier is outside "creatures without flying".
+        (
+            FALTER,
+            true,
+            &[
+                ("Falter", 0, true),
+                ("Grizzly Bears", 0, false),
+                ("Grizzly Bears", 1, false),
+                ("Vampire Nighthawk", 1, false),
+                ("Mountain", 0, false),
+                ("Mountain", 0, false),
+            ],
+            1,
+            2,
+            Some(3),
+        ),
+        // Cosmotronic Wave: its caster's opponent's 2/2 survives the damage and can't block.
+        (
+            COSMOTRONIC_WAVE,
+            true,
+            &[
+                ("Cosmotronic Wave", 0, true),
+                ("Grizzly Bears", 0, false),
+                ("Grizzly Bears", 1, false),
+                ("Mountain", 0, false),
+                ("Mountain", 0, false),
+                ("Mountain", 0, false),
+                ("Mountain", 0, false),
+            ],
+            1,
+            2,
+            None,
+        ),
+        // Hero of Oxid Ridge's attack trigger: power 1 can't block, power 2 may.
+        (
+            HERO_OF_OXID_RIDGE,
+            false,
+            &[
+                ("Hero of Oxid Ridge", 0, false),
+                ("Llanowar Elves", 1, false),
+                ("Grizzly Bears", 1, false),
+            ],
+            0,
+            1,
+            Some(2),
+        ),
+    ];
+    for (raw, cast, cards, attacker, banned, free) in rows {
+        let mut g = with(board(&[raw]), cards);
+        let [attacker, banned] = [attacker, banned].map(|i| object(&g, i));
+        let free = free.map(|i| object(&g, i));
+        if cast {
+            assert!(may_block(
+                &blockers(&mut g.fork(), &[attacker]),
+                banned,
+                attacker
+            ));
+            Driver::cast(&mut g, CardId(0));
+            pay(&mut g);
+            settle(&mut g, &[]);
         }
+        blockers(&mut g, &[attacker]);
+        checked(&g);
+        let mut g = restore_snapshot(&g, &g.snapshot().unwrap());
         let r = Driver::request(&mut g, u64::MAX);
-        let answer = mtg_witness::temporary::pass(&r);
-        g.respond(r.player, r.id, answer).unwrap();
+        assert_eq!(r.reason, Reason::Blockers);
+        assert!(!may_block(&r, banned, attacker));
+        if let Some(free) = free {
+            assert!(may_block(&r, free, attacker));
+        }
+        g.respond(r.player, r.id, r.block(vec![(banned, attacker)]))
+            .unwrap_err();
+        let turn = g.state.rules.turn.number;
+        for _ in 0..80 {
+            if g.state.rules.turn.number != turn {
+                break;
+            }
+            let r = Driver::request(&mut g, u64::MAX);
+            let answer = mtg_witness::temporary::pass(&r);
+            g.respond(r.player, r.id, answer).unwrap();
+        }
+        assert_ne!(g.state.rules.turn.number, turn);
+        assert!(g.state.rules.effects.is_empty());
+        checked(&g);
     }
-    assert_ne!(g.state.rules.turn.number, turn);
-    assert!(g.state.rules.effects.is_empty());
-    checked(&g);
 }
 
 // CR 603.3d, 608.2b: the entry trigger's target cannot block this turn.

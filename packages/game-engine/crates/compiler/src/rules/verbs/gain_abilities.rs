@@ -71,9 +71,20 @@ pub(super) fn lower(
     // a grant's durations (`ContinuousKind::admits_until`).
     let unread = || operand("granted_ability_duration", variant(duration));
     let early = continuous::early_until(cx, Some(duration), &unread)?;
-    let mut keywords = Vec::new();
+    let (mut keywords, mut quoted) = (Vec::new(), Vec::new());
     for ability in abilities {
-        if let ast::GainedAbility::Keyword(grant) = ability
+        // CR 113.10a, 611.2c: a quoted ability, lowered at the block's site
+        // (`compose::resolving_quoted`).
+        if let ast::GainedAbility::Quoted(grant) = ability {
+            use crate::rules::statics::QuotedAbility;
+            quoted.push(kir::Change::GrantAbility {
+                ability: match crate::compose::resolving_quoted(&grant.ability)? {
+                    QuotedAbility::Activated(a) => kir::GrantedAbility::Activated(a),
+                    QuotedAbility::Triggered(a) => kir::GrantedAbility::Triggered(a),
+                    QuotedAbility::Mana(_) => return Err(step("gain-abilities", "quoted:mana")),
+                },
+            });
+        } else if let ast::GainedAbility::Keyword(grant) = ability
             && grant.keyword.keyword == "protection"
             && let Some(from) = &grant.keyword.from
             && !from.is_empty()
@@ -87,7 +98,9 @@ pub(super) fn lower(
             keywords.push(keyword(ability)?);
         }
     }
-    if !mtg_contracts::supported_temporary_keywords(&keywords) {
+    if !(keywords.is_empty() && !quoted.is_empty())
+        && !mtg_contracts::supported_temporary_keywords(&keywords)
+    {
         return Err(step("gain-abilities", "unsupported_keyword_list"));
     }
     let what = match what {
@@ -97,9 +110,10 @@ pub(super) fn lower(
             .and_then(|set| set.ok_or_else(|| operand("grant_recipient", "step_result"))),
     };
     let (what, until) = continuous::late_until(cx, Some(duration), early, what, &unread)?;
+    let keywords = (!keywords.is_empty()).then_some(kir::Change::AddKeywords { keywords });
     Ok(cx.act(continuous::effect(
         what,
-        vec![kir::Change::AddKeywords { keywords }],
+        keywords.into_iter().chain(quoted).collect(),
         until,
     )))
 }

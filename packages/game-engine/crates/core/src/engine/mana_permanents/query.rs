@@ -342,7 +342,8 @@ fn activation_matches(txn: &RulesTxn, a: &ManaActivation) -> Result<bool, String
         .filter(|paid| paid.source.object == a.source && paid.ability == a.slot.identity());
     let ability = match (a.slot(), paid) {
         (ManaSlot::Granted(grant), Some(_))
-            if txn.current(a.source).is_err() || txn.current(grant.grantor).is_err() =>
+            if txn.current(a.source).is_err()
+                || grant.grantor().is_some_and(|g| txn.current(*g).is_err()) =>
         {
             Some(a.ability.clone())
         }

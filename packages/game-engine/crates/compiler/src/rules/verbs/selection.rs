@@ -274,6 +274,7 @@ fn destination(cx: &StepCx<'_>, movement: &ast::EffectMoveZone) -> Result<Destin
         return Ok(Destination::Battlefield {
             controller: PlayerExpr::you(cx.context),
             tapped: *tapped == Some(true),
+            counters: vec![],
         });
     }
     if tapped.is_some() {

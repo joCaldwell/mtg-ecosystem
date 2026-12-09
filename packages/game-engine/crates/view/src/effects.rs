@@ -26,6 +26,10 @@ pub enum ResolvedChange {
     AddKeywords { keywords: Vec<KeywordAbility> },
     /// Layer 6 (CR 113.10, 613.1f).
     RemoveAllAbilities { except_own_grants: bool },
+    /// Layer 6 (CR 113.10a, 611.2c): the quoted ability the change of the
+    /// source face's `step`th resolving grant instruction names, at the same
+    /// change position (`Definition::grant_steps`).
+    GrantAbility { step: u32 },
     /// Layer 5.
     Colors { op: ChangeOp, colors: Vec<Color> },
     /// Layer 4.
@@ -89,7 +93,9 @@ pub enum VisibleDuration {
     /// No stated end.
     Indefinite {},
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(transparent)]
 pub struct EffectHandle(pub String);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -164,10 +170,9 @@ macro_rules! effect_field {
             CombatProhibitionScope::Target { target } => CombatProhibitionScope::Target {
                 target: target.convert(),
             },
-            CombatProhibitionScope::Creatures {} => CombatProhibitionScope::Creatures {},
-            CombatProhibitionScope::CreaturesWithoutFlying {} => {
-                CombatProhibitionScope::CreaturesWithoutFlying {}
-            }
+            CombatProhibitionScope::Matching { filter } => CombatProhibitionScope::Matching {
+                filter: filter.clone(),
+            },
         }
     };
 }

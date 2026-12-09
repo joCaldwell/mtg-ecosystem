@@ -180,8 +180,6 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
         ...(shown ? { id: aliases.get(object.handle) ?? object.handle } : {}),
       };
     },
-    creatures: () => view.objects.filter((object) => object.zone.zone === 'battlefield').filter((object) => object.characteristics?.kind === 'creature' || !!object.characteristics?.additional_types?.includes('creature'))
-      .map((object) => object.handle),
     card: (handle) => aliases.get(handle) ?? handle,
   });
   return {

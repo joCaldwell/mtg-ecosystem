@@ -6,7 +6,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::super::*;
 use crate::engine::battlefield_entry::EntryChoice;
-use mtg_contracts::kir::{SearchGroup, SearchSpec, SelectionZone};
+use mtg_contracts::kir::{CounterKind, SearchGroup, SearchSpec, SelectionZone};
 mod search_group;
 
 /// The bounds of a search: the cards that may be found, in object order, and
@@ -192,13 +192,14 @@ impl RulesTxn {
         payer: Option<PlayerId>,
         entering: &[(ObjectId, Option<AttachmentHost>)],
         tapped: bool,
+        counters: &[(CounterKind, Quantity)],
         foreign: Option<PlayerId>,
         paid: &[(ObjectId, bool)],
         revealed: &[(ObjectId, Option<ObjectId>)],
         extra: Vec<ProposedEvent>,
     ) -> Result<CommittedBatch, String> {
         commit_entry_group(
-            self, cause, payer, entering, tapped, foreign, paid, revealed, extra,
+            self, cause, payer, entering, tapped, counters, foreign, paid, revealed, extra,
         )
     }
 
@@ -729,6 +730,7 @@ fn commit_entry_group(
     payer: Option<PlayerId>,
     entering: &[(ObjectId, Option<AttachmentHost>)],
     tapped: bool,
+    counters: &[(CounterKind, Quantity)],
     foreign: Option<PlayerId>,
     paid: &[(ObjectId, bool)],
     revealed: &[(ObjectId, Option<ObjectId>)],
@@ -785,7 +787,12 @@ fn commit_entry_group(
             }
             None => false,
         };
-        if controller.is_some() || choice.is_some() || tapped || host.is_some() {
+        if controller.is_some()
+            || choice.is_some()
+            || tapped
+            || host.is_some()
+            || !counters.is_empty()
+        {
             overrides.push((
                 *object,
                 events::EntryOverride {
@@ -793,6 +800,7 @@ fn commit_entry_group(
                     controller,
                     attached_to: *host,
                     accepted: (!tapped && choice.is_some()).then_some(accepted),
+                    counters,
                 },
             ));
         }

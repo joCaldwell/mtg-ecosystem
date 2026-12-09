@@ -579,8 +579,7 @@ fn apply_occurrence_leaf(
             spec,
             tapped,
         } => _txn.apply_token_creation(*controller, *source, *count, spec, *tapped, entry_state)?,
-        event @ (ProposedEvent::CeaseToken { object }
-        | ProposedEvent::CeaseSpellCopy { object }) => {
+        event @ (ProposedEvent::CeaseToken { object } | ProposedEvent::CeaseCopy { object }) => {
             _txn.apply_token_cessation(*object, event)?
         }
         ProposedEvent::Setup { action } => {
@@ -1525,6 +1524,7 @@ fn apply_occurrence_leaf(
                 movement,
                 battlefield_entry::EntryModifiers {
                     tapped: entry.tapped,
+                    counters: entry.counters,
                     accepted: entry.accepted,
                     attached_to: entry.attached_to,
                     resolving_spell: authority.resolving_spell(*object),

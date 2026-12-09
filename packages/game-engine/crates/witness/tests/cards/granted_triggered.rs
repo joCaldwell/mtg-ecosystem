@@ -128,7 +128,7 @@ fn checked(g: &Game) {
 }
 
 /// The grant of card `grantor`'s quoted ability (CR 113.10a, 613.1f).
-fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId> {
+fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg_core::EffectKey> {
     let d = g.definition(CardId(grantor)).unwrap();
     let (static_ability, change) = d
         .static_abilities
@@ -142,14 +142,16 @@ fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId> {
             _ => None,
         })
         .expect("a quoted grant");
-    GrantedAbilityId {
+    GrantedAbilityId::Static {
         grantor: Driver::object(g, grantor),
         static_ability,
         change,
     }
 }
 
-fn granted(ability: EffectiveTriggerAbility) -> Option<GrantedAbilityId<ObjectId>> {
+fn granted(
+    ability: EffectiveTriggerAbility,
+) -> Option<GrantedAbilityId<ObjectId, mtg_core::EffectKey>> {
     match ability {
         EffectiveTriggerAbility::Granted { grant, .. } => Some(grant),
         _ => None,
@@ -158,7 +160,7 @@ fn granted(ability: EffectiveTriggerAbility) -> Option<GrantedAbilityId<ObjectId
 
 /// The grants of the granted triggers on the stack, bottom first, with
 /// their sources' controllers.
-fn stacked(g: &Game) -> Vec<(GrantedAbilityId<ObjectId>, PlayerId)> {
+fn stacked(g: &Game) -> Vec<(GrantedAbilityId<ObjectId, mtg_core::EffectKey>, PlayerId)> {
     g.state
         .rules
         .stack
@@ -170,7 +172,12 @@ fn stacked(g: &Game) -> Vec<(GrantedAbilityId<ObjectId>, PlayerId)> {
         .collect()
 }
 
-fn pending(g: &Game) -> Vec<(GrantedAbilityId<ObjectId>, Option<ObjectId>)> {
+fn pending(
+    g: &Game,
+) -> Vec<(
+    GrantedAbilityId<ObjectId, mtg_core::EffectKey>,
+    Option<ObjectId>,
+)> {
     g.state
         .rules
         .pending_triggers
@@ -273,7 +280,7 @@ fn infernal_scarring_draws_after_its_aura_has_gone() {
     let before = hand(&g, 0);
     drive(&mut g, |g, _| top_triggered(g), |_, _| None);
     assert_eq!(stacked(&g), vec![(grant, P0)]);
-    assert!(g.current(grant.grantor).is_err());
+    assert!(g.current(*grant.grantor().unwrap()).is_err());
     assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
     checked(&g);
     settle(&mut g);
@@ -318,14 +325,14 @@ fn dormant_slivers_trigger_once_per_grant() {
         |g, d| d.reason == Reason::Priority && stacked(g).len() == 2,
         |_, _| None,
     );
-    cast_on(&mut g, 6, first.grantor, &[7]);
+    cast_on(&mut g, 6, *first.grantor().unwrap(), &[7]);
     let before = hand(&g, 0);
     drive(
         &mut g,
         |g, d| d.reason == Reason::Priority && g.state.rules.stack.len() == 2,
         |_, _| None,
     );
-    assert!(g.current(first.grantor).is_err());
+    assert!(g.current(*first.grantor().unwrap()).is_err());
     assert_eq!(stacked(&g).len(), 2);
     checked(&g);
     settle(&mut g);
@@ -440,7 +447,7 @@ fn a_granted_trigger_reads_its_departed_grantor_as_last_known() {
         ],
     );
     let stolen = grant_of(&g, 0);
-    let grantor = stolen.grantor;
+    let grantor = *stolen.grantor().unwrap();
     Driver::cast(&mut g, CardId(1));
     Driver::pay(&mut g, &[2, 3, 4, 5]);
     let responds = |g: &Game, d: &Decision<Rules>| {
@@ -470,7 +477,8 @@ fn a_granted_trigger_reads_its_departed_grantor_as_last_known() {
                 ability,
                 grantor: Some(record),
                 ..
-            } => granted(*ability).map(|grant| (grant, e.controller, record.facts.controller)),
+            } => granted(*ability)
+                .map(|grant| (grant, e.controller, record.facts().unwrap().controller)),
             _ => None,
         })
         .collect();
@@ -485,14 +493,21 @@ fn a_granted_trigger_reads_its_departed_grantor_as_last_known() {
 
 /// The ability card `grantor`'s first grant gives (CR 113.10).
 fn granted_ability(g: &Game, grantor: u32) -> GrantedAbility {
-    let grant = grant_of(g, grantor);
-    let d = g.definition(CardId(grantor)).unwrap();
-    let StaticEffect::Continuous { changes, .. } =
-        &d.static_abilities[grant.static_ability as usize].effect
+    let GrantedAbilityId::Static {
+        static_ability,
+        change,
+        ..
+    } = grant_of(g, grantor)
     else {
         unreachable!()
     };
-    let Change::GrantAbility { ability } = &changes[grant.change as usize] else {
+    let d = g.definition(CardId(grantor)).unwrap();
+    let StaticEffect::Continuous { changes, .. } =
+        &d.static_abilities[static_ability as usize].effect
+    else {
+        unreachable!()
+    };
+    let Change::GrantAbility { ability } = &changes[change as usize] else {
         unreachable!()
     };
     ability.clone()

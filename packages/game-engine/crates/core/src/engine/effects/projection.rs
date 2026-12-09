@@ -8,6 +8,16 @@ impl RulesTxn {
         refresh_effect_handles(self)
     }
 
+    /// Each viewer's handle for the live effect `key`, reserving one a
+    /// viewer lacks, as a stack item records it when announced.
+    #[inline]
+    pub(in crate::engine) fn capture_effect_handles(
+        &mut self,
+        key: EffectKey,
+    ) -> Result<Vec<publish::HandleId<b'e'>>, String> {
+        capture_effect_handles(self, key)
+    }
+
     #[inline]
     pub(crate) fn effect_handle(
         &self,
@@ -84,6 +94,16 @@ impl RulesTxn {
         visible_damage_effect_candidate(self, viewer, pair)
     }
 
+    /// The live effect a viewer's effect handle names.
+    #[inline]
+    pub(crate) fn resolve_effect_handle(
+        &self,
+        viewer: PlayerId,
+        effect: &EffectHandle,
+    ) -> Result<EffectKey, String> {
+        resolve_effect_handle(self, viewer, effect)
+    }
+
     #[inline]
     pub(crate) fn resolve_damage_effect_pair(
         &self,
@@ -118,7 +138,7 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
                 .chain(statics.iter().cloned())
             {
                 let candidate = DamageEffectCandidate {
-                    effect: key.clone(),
+                    effect: key,
                     damage: d.id,
                 };
                 if !handles.contains(&key) && txn.damage_application(tx, &candidate).is_ok() {
@@ -145,7 +165,7 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
                     .next_effect_handle
                     .checked_add(1)
                     .ok_or("effect handle limit")?;
-                k.effect_handles.push((key.clone(), handle));
+                k.effect_handles.push((*key, handle));
             }
         }
         for key in &damages {
@@ -160,6 +180,27 @@ fn refresh_effect_handles(txn: &mut RulesTxn) -> Result<Vec<EffectKey>, String> 
         }
     }
     Ok(keys)
+}
+
+fn capture_effect_handles(
+    txn: &mut RulesTxn,
+    key: EffectKey,
+) -> Result<Vec<publish::HandleId<b'e'>>, String> {
+    let mut handles = Vec::with_capacity(4);
+    for (v, k) in txn.state.knowledge.visibility.iter_mut().enumerate() {
+        if let Some((_, handle)) = k.effect_handles.iter().find(|(id, _)| *id == key) {
+            handles.push(handle.clone());
+            continue;
+        }
+        let handle = publish::HandleId::new(v as u8, k.next_effect_handle, k.namespace.as_deref());
+        k.next_effect_handle = k
+            .next_effect_handle
+            .checked_add(1)
+            .ok_or("effect handle limit")?;
+        k.effect_handles.push((key, handle.clone()));
+        handles.push(handle);
+    }
+    Ok(handles)
 }
 
 fn effect_handle(
@@ -380,8 +421,9 @@ fn project_effect<
                     S::Target { target } => S::Target {
                         target: target_view(*target)?,
                     },
-                    S::Creatures {} => S::Creatures {},
-                    S::CreaturesWithoutFlying {} => S::CreaturesWithoutFlying {},
+                    S::Matching { filter } => S::Matching {
+                        filter: filter.clone(),
+                    },
                 },
                 restriction: *restriction,
                 duration,
@@ -673,6 +715,21 @@ fn visible_damage_effect_candidate(
     })
 }
 
+fn resolve_effect_handle(
+    txn: &RulesTxn,
+    viewer: PlayerId,
+    effect: &EffectHandle,
+) -> Result<EffectKey, String> {
+    let handle = publish::HandleId::parse(&effect.0);
+    txn.state
+        .knowledge
+        .visibility
+        .get(viewer.0 as usize)
+        .and_then(|k| k.effect_handles.iter().find(|(_, h)| *h == handle))
+        .map(|(key, _)| *key)
+        .ok_or_else(|| "invalid effect handle".into())
+}
+
 fn resolve_damage_effect_pair(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -690,7 +747,7 @@ fn resolve_damage_effect_pair(
         .effect_handles
         .iter()
         .find(|(_, h)| *h == handle)
-        .map(|(k, _)| k.clone())
+        .map(|(k, _)| *k)
         .ok_or("invalid effect handle")?;
     let tx = txn.pending_damage()?;
     let damage = k

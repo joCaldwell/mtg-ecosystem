@@ -599,6 +599,9 @@ impl StepProducer {
                 ..
             }
             | Verb::ExileLibraryTop { .. } => Some(ResultZone::Exile),
+            // CR 707.12: a card copy is made in its card's zone; the checker
+            // admits only exiled cards.
+            Verb::CopyCard { .. } => Some(ResultZone::Exile),
             // CR 111.1: a token is created on the battlefield.
             Verb::Move {
                 to: Destination::Battlefield { .. },
@@ -1641,7 +1644,16 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     fn destination(&mut self, to: &Destination) -> Result<(), KirError> {
         match to {
-            Destination::Battlefield { controller, .. } => self.player(controller),
+            Destination::Battlefield {
+                controller,
+                counters,
+                ..
+            } => {
+                self.player(controller)?;
+                counters
+                    .iter()
+                    .try_for_each(|entry| self.amount(&entry.amount))
+            }
             Destination::Exile
             | Destination::ExileUntilSourceLeaves
             | Destination::ExileLinkedToSource
@@ -2241,6 +2253,10 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Verb::PhaseOut { what }
             | Verb::GrantPlay { what, .. }
             | Verb::Play { what, .. } => self.set(what),
+            Verb::CopyCard { what, count } => {
+                self.set(what)?;
+                self.amount(count)
+            }
             Verb::InstallReplacement {
                 rule: ReplacementRule::Destruction { what },
                 ..
@@ -2458,8 +2474,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                     target: set @ SetExpr::Targets { .. },
                 } => self.set(set),
                 CombatProhibitionScope::Target { .. } => unaudited("restricted creature set"),
-                CombatProhibitionScope::Creatures {}
-                | CombatProhibitionScope::CreaturesWithoutFlying {} => Ok(()),
+                // Its filter binds only "you" (`audit_combat_prohibition`).
+                CombatProhibitionScope::Matching { .. } => Ok(()),
             },
             Verb::Continuous { what, changes, .. } => {
                 // CR 109.2b: a change can name a spell or permanent; the
@@ -2575,7 +2591,16 @@ impl<'a, 'e> Walk<'a, 'e> {
             } => kind("resolving type replacement"),
             // CR 613.1f: resolving keyword prohibition is not admitted.
             Change::ForbidKeywords { .. } => kind("resolving ability loss"),
-            // CR 113.10: resolving ability grants are not admitted.
+            // CR 113.10a, 611.2c: a resolving grant gives the captured
+            // recipients the quoted ability, checked as a static's grant is
+            // (`kir::statics`). Its recipients are fixed, so no filter
+            // re-reads them; it has no saved mana row.
+            Change::GrantAbility {
+                ability: GrantedAbility::Activated(a),
+            } if super::statics::granted_activated_supported(&Scope::Source, a) => Ok(()),
+            Change::GrantAbility {
+                ability: GrantedAbility::Triggered(a),
+            } if super::statics::granted_triggered_supported(None, a) => Ok(()),
             Change::GrantAbility { .. } => kind("resolving ability grant"),
         }
     }
@@ -4085,6 +4110,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Verb::ExileLibraryTop { .. }
             | Verb::GrantPlay { .. }
             | Verb::Play { .. }
+            | Verb::CopyCard { .. }
             | Verb::Discard { .. }
             | Verb::CreateTokens { .. }
             | Verb::AdditionalLandPlays { .. }
@@ -4678,6 +4704,7 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         | Verb::AdditionalLandPlays { .. }
         | Verb::Search { .. }
         | Verb::CopyStackObject { .. }
+        | Verb::CopyCard { .. }
         | Verb::GameResult { .. }
         | Verb::AddPhases { .. }
         | Verb::Shuffle { .. } => {}

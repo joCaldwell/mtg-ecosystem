@@ -105,7 +105,7 @@ fn granted_any_color_land_is_planned_by_its_granted_identity() {
     let (static_ability, change, ability) = cryptolith_rite(&mut c);
     let mut v = view();
     let rite = land(&c, "Cryptolith Rite", 3);
-    let grant = mtg_core::GrantedAbilityId {
+    let grant = mtg_core::GrantedAbilityId::Static {
         grantor: rite.handle.clone(),
         static_ability,
         change,

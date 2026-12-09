@@ -21,6 +21,16 @@ impl RulesTxn {
         resolved_changes(self, object)
     }
 
+    /// `resolved_changes` with each change's effect and its position in
+    /// the effect's changes.
+    #[inline]
+    pub(in crate::engine) fn resolved_effect_changes(
+        &self,
+        object: ObjectId,
+    ) -> impl Iterator<Item = (&ResolvedEffect, u32, &ResolvedChange)> {
+        resolved_effect_changes(self, object)
+    }
+
     #[inline]
     pub(in crate::engine) fn static_player(
         &self,
@@ -35,24 +45,24 @@ impl RulesTxn {
     pub(super) fn static_predicate(
         &self,
         filter: &Pred,
-        source: &Object,
+        holder: Holder<'_>,
         target: &Object,
         characteristics: &Characteristics,
         controller: PlayerId,
     ) -> bool {
-        static_predicate(self, filter, source, target, characteristics, controller)
+        static_predicate(self, filter, holder, target, characteristics, controller)
     }
 
     #[inline]
     pub(super) fn static_atom(
         &self,
         atom: &Atom,
-        source: &Object,
+        holder: Holder<'_>,
         target: &Object,
         characteristics: &Characteristics,
         controller: PlayerId,
     ) -> bool {
-        static_atom(self, atom, source, target, characteristics, controller)
+        static_atom(self, atom, holder, target, characteristics, controller)
     }
 
     /// CR 509.1b, 613.11: a combat restriction's filter against the current
@@ -68,16 +78,18 @@ impl RulesTxn {
         declaration_matches(self, filter, source, target)
     }
 
+    /// CR 509.1b, 611.2c: a combat filter against `target`'s values and
+    /// keywords as they are now. "You" is `holder`'s player (CR 109.5).
     #[inline]
-    pub(super) fn declaration_predicate(
+    pub(in crate::engine) fn declaration_predicate(
         &self,
         filter: &Pred,
-        source: &Object,
+        holder: Holder<'_>,
         target: &Object,
         characteristics: &Characteristics,
         keywords: &[KeywordAbility],
     ) -> bool {
-        declaration_predicate(self, filter, source, target, characteristics, keywords)
+        declaration_predicate(self, filter, holder, target, characteristics, keywords)
     }
 
     /// CR 601.2a, 601.2f, 208.2a: `object` as the spell `caster` casts or
@@ -545,14 +557,21 @@ impl RulesTxn {
     }
 }
 
-fn source_rank(txn: &RulesTxn, source: ObjectId) -> u8 {
-    txn.current(source).map_or(0, |o| o.keyword_rank)
-}
-
 fn resolved_changes(
     txn: &RulesTxn,
     object: ObjectId,
 ) -> impl Iterator<Item = (u64, &ResolvedChange)> {
+    resolved_effect_changes(txn, object).map(|(effect, _, change)| (effect.timestamp, change))
+}
+
+fn source_rank(txn: &RulesTxn, source: ObjectId) -> u8 {
+    txn.current(source).map_or(0, |o| o.keyword_rank)
+}
+
+fn resolved_effect_changes(
+    txn: &RulesTxn,
+    object: ObjectId,
+) -> impl Iterator<Item = (&ResolvedEffect, u32, &ResolvedChange)> {
     // CR 611.2c, 400.7a: a resolved change reaches a spell it named.
     let present = txn
         .current(object)
@@ -564,10 +583,14 @@ fn resolved_changes(
         .filter_map(move |effect| match &effect.kind {
             ResolvedEffectKind::Continuous {
                 targets, changes, ..
-            } if present && targets.contains(&object) => Some((effect.timestamp, changes)),
+            } if present && targets.contains(&object) => Some((effect, changes)),
             _ => None,
         })
-        .flat_map(|(time, changes)| changes.iter().map(move |change| (time, change)))
+        .flat_map(|(effect, changes)| {
+            (0u32..)
+                .zip(changes)
+                .map(move |(index, change)| (effect, index, change))
+        })
 }
 
 fn static_player(
@@ -586,10 +609,34 @@ fn static_player(
     }
 }
 
+/// Whose filter is read: "you" (CR 109.5) and the object the filter's
+/// source atoms name. A static ability's holder is its source, and "you"
+/// is that source's current controller. A resolved effect's holder has
+/// only the player saved as it was created, so its source atoms match
+/// nothing; the checker admits none there.
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct Holder<'a> {
+    you: PlayerId,
+    source: Option<&'a Object>,
+}
+
+impl<'a> Holder<'a> {
+    pub(in crate::engine) fn of(source: &'a Object) -> Self {
+        Self {
+            you: source.controller,
+            source: Some(source),
+        }
+    }
+
+    pub(in crate::engine) fn resolved(you: PlayerId) -> Self {
+        Self { you, source: None }
+    }
+}
+
 fn static_predicate(
     txn: &RulesTxn,
     filter: &Pred,
-    source: &Object,
+    holder: Holder<'_>,
     target: &Object,
     characteristics: &Characteristics,
     controller: PlayerId,
@@ -597,13 +644,13 @@ fn static_predicate(
     filter
         .0
         .iter()
-        .all(|atom| txn.static_atom(atom, source, target, characteristics, controller))
+        .all(|atom| txn.static_atom(atom, holder, target, characteristics, controller))
 }
 
 fn static_atom(
     txn: &RulesTxn,
     atom: &Atom,
-    source: &Object,
+    holder: Holder<'_>,
     target: &Object,
     characteristics: &Characteristics,
     controller: PlayerId,
@@ -627,16 +674,16 @@ fn static_atom(
         Atom::NotNamed { name } => txn
             .object_names(target)
             .is_ok_and(|names| !names.contains(&name.as_str())),
-        Atom::SourceChosenColor {} => matches!(source.entry_selection,
-                Some(EntrySelection::Color { color }) if characteristics.colors.contains(&color)),
+        Atom::SourceChosenColor {} => holder.source.is_some_and(|source| matches!(source.entry_selection,
+                Some(EntrySelection::Color { color }) if characteristics.colors.contains(&color))),
         // CR 205.3: a source-linked type choice is read through the one
         // membership mapping a resolution choice uses.
-        Atom::SourceChosenCreatureType {} => match source.entry_selection {
+        Atom::SourceChosenCreatureType {} => match holder.source.and_then(|source| source.entry_selection) {
             Some(EntrySelection::CreatureType { kind }) => {
                 mtg_contracts::kir::ChosenValue::CreatureType { kind }
                     .atom()
                     .is_some_and(|atom| {
-                        txn.static_atom(&atom, source, target, characteristics, controller)
+                        txn.static_atom(&atom, holder, target, characteristics, controller)
                     })
             }
             _ => false,
@@ -644,13 +691,13 @@ fn static_atom(
         // A resolution choice is bound before any filter is read; a
         // static reading never sees one.
         Atom::ChosenValue { .. } => false,
-        Atom::ControlledBy { player } => txn.static_player(player, source.controller, controller),
+        Atom::ControlledBy { player } => txn.static_player(player, holder.you, controller),
         Atom::OwnedBy { player } => txn
             .state
             .rules
             .cards
             .get(&target.id.card)
-            .is_some_and(|card| txn.static_player(player, source.controller, card.owner)),
+            .is_some_and(|card| txn.static_player(player, holder.you, card.owner)),
         // CR 903.3: commander designation belongs to the card and no
         // layer changes it.
         Atom::CommanderOf { player } => txn
@@ -658,7 +705,7 @@ fn static_atom(
             .rules
             .commanders
             .history(target.id.card)
-            .is_some_and(|history| txn.static_player(player, source.controller, history.owner)),
+            .is_some_and(|history| txn.static_player(player, holder.you, history.owner)),
         Atom::Token => txn.state.rules.tokens.contains_key(&target.id.card),
         Atom::NotToken => !txn.state.rules.tokens.contains_key(&target.id.card),
         Atom::Tapped => target.tapped,
@@ -678,27 +725,32 @@ fn static_atom(
             cmp,
             value,
         } => static_compare(&target.counters_of(counter.as_ref()), *cmp, value),
-        Atom::IsNot { object } => *object == Ref::Source && source.id != target.id,
+        Atom::IsNot { object } => {
+            *object == Ref::Source && holder.source.is_some_and(|source| source.id != target.id)
+        }
         // CR 301.5, 303.4: the object the source is attached to.
         Atom::Is {
             object: Ref::AttachedTo,
-        } => source.is_attached_to(target.id),
+        } => holder.source.is_some_and(|source| source.is_attached_to(target.id)),
         // CR 301.5a, 303.4b: a permanent attached to the source; the
         // checker admits this host in a static's own Exists and, with the
         // next host, at the top of a battlefield count.
-        Atom::AttachedTo { host: Ref::Source } => target.is_attached_to(source.id),
+        Atom::AttachedTo { host: Ref::Source } => {
+            holder.source.is_some_and(|source| target.is_attached_to(source.id))
+        }
         // CR 301.5, 303.4: a permanent attached to the object the source is
         // attached to ("each Equipment attached to equipped creature"); an
         // unattached source has no host, so nothing matches.
         Atom::AttachedTo {
             host: Ref::AttachedTo,
-        } => source
-            .attached_to
+        } => holder
+            .source
+            .and_then(|source| source.attached_to)
             .and_then(AttachmentHost::object)
             .is_some_and(|host| target.is_attached_to(host)),
         Atom::AnyOf { alternatives } => alternatives
             .iter()
-            .any(|p| txn.static_predicate(p, source, target, characteristics, controller)),
+            .any(|p| txn.static_predicate(p, holder, target, characteristics, controller)),
         Atom::Power { .. }
         | Atom::Toughness { .. }
         | Atom::Keyword { .. }
@@ -725,13 +777,19 @@ fn declaration_matches(
     }
     let characteristics = txn.characteristics(target)?;
     let keywords = txn.current_keywords(target)?;
-    Ok(txn.declaration_predicate(filter, source, object, &characteristics, &keywords))
+    Ok(txn.declaration_predicate(
+        filter,
+        Holder::of(source),
+        object,
+        &characteristics,
+        &keywords,
+    ))
 }
 
 fn declaration_predicate(
     txn: &RulesTxn,
     filter: &Pred,
-    source: &Object,
+    holder: Holder<'_>,
     target: &Object,
     characteristics: &Characteristics,
     keywords: &[KeywordAbility],
@@ -749,8 +807,8 @@ fn declaration_predicate(
         Atom::NotKeyword { keyword } => !keywords.contains(keyword),
         Atom::AnyOf { alternatives } => alternatives
             .iter()
-            .any(|p| txn.declaration_predicate(p, source, target, characteristics, keywords)),
-        other => txn.static_atom(other, source, target, characteristics, target.controller),
+            .any(|p| txn.declaration_predicate(p, holder, target, characteristics, keywords)),
+        other => txn.static_atom(other, holder, target, characteristics, target.controller),
     })
 }
 
@@ -788,9 +846,13 @@ fn action_scope_matches(
 ) -> bool {
     match scope {
         Scope::Source => source.id == target.id,
-        Scope::Matching { filter, .. } => {
-            txn.declaration_predicate(filter, source, target, characteristics, keywords)
-        }
+        Scope::Matching { filter, .. } => txn.declaration_predicate(
+            filter,
+            Holder::of(source),
+            target,
+            characteristics,
+            keywords,
+        ),
     }
 }
 
@@ -923,9 +985,13 @@ fn static_matches(
     }
     match scope {
         Scope::Source => source.id == target.id,
-        Scope::Matching { filter, .. } => {
-            txn.static_predicate(filter, source, target, characteristics, controller)
-        }
+        Scope::Matching { filter, .. } => txn.static_predicate(
+            filter,
+            Holder::of(source),
+            target,
+            characteristics,
+            controller,
+        ),
     }
 }
 
@@ -980,7 +1046,7 @@ fn static_count(
                     };
                     count += usize::from(txn.static_predicate(
                         filter,
-                        source,
+                        Holder::of(source),
                         target,
                         &characteristics,
                         target.controller,
@@ -1094,7 +1160,13 @@ fn entry_count(txn: &RulesTxn, entrant: &Object, set: &SetExpr) -> Result<usize,
         .filter(|target| target.id.card != entrant.id.card)
     {
         let characteristics = txn.structural_characteristics(target.id)?;
-        if txn.static_predicate(filter, entrant, target, &characteristics, target.controller) {
+        if txn.static_predicate(
+            filter,
+            Holder::of(entrant),
+            target,
+            &characteristics,
+            target.controller,
+        ) {
             count += 1;
         }
     }
@@ -1112,7 +1184,13 @@ fn entry_candidates(
         .filter(|target| target.id.card != entrant.id.card)
     {
         let characteristics = txn.structural_characteristics(target.id)?;
-        if txn.static_predicate(filter, entrant, target, &characteristics, target.controller) {
+        if txn.static_predicate(
+            filter,
+            Holder::of(entrant),
+            target,
+            &characteristics,
+            target.controller,
+        ) {
             candidates.push(target.id);
         }
     }

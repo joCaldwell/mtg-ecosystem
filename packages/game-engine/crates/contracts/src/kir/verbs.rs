@@ -43,14 +43,23 @@ pub struct CounterPart {
     pub amount: Amount,
 }
 
+/// CR 122.6: `amount` counters of `counter` an entering object is given.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EntryCounter {
+    pub counter: CounterKind,
+    pub amount: Amount,
+}
+
 /// CR 611.2c: a rules restriction can name one exact object or apply to a
-/// live class of creatures. It does not grant or remove an ability.
+/// live class of creatures. It does not grant or remove an ability. A
+/// class is every creature its filter takes at each declaration, "you"
+/// being the player who controlled the spell or ability (CR 109.5).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CombatProhibitionScope<T> {
     Target { target: T },
-    Creatures {},
-    CreaturesWithoutFlying {},
+    Matching { filter: Pred },
 }
 
 impl<T> CombatProhibitionScope<T> {
@@ -62,7 +71,7 @@ impl<T> CombatProhibitionScope<T> {
     pub fn admits_until(&self, until: &Until) -> bool {
         match self {
             Self::Target { .. } => matches!(until, Until::EndOfTurn | Until::ControllerNextTurn),
-            Self::Creatures {} | Self::CreaturesWithoutFlying {} => *until == Until::EndOfTurn,
+            Self::Matching { .. } => *until == Until::EndOfTurn,
         }
     }
 }
@@ -153,6 +162,10 @@ pub enum Destination {
         controller: PlayerExpr,
         #[serde(default, skip_serializing_if = "is_false")]
         tapped: bool,
+        /// CR 122.6, 614.1c: counters the entrant is given as it enters,
+        /// placed with its own entry counters.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<EntryCounter>,
     },
     /// CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.
     BattlefieldWithEffects {
@@ -607,7 +620,7 @@ pub enum ContinuousKind {
     Control,
     /// CR 613.4c: one signed power/toughness change alone.
     Pump,
-    /// CR 613.1f: one keyword grant alone.
+    /// CR 613.1f: one keyword grant, quoted ability grants, or both.
     Grant,
     /// CR 613.1d-f, 613.4b: fixed characteristic values over layers 4-7b.
     Setter,
@@ -627,9 +640,21 @@ impl ContinuousKind {
         match changes {
             [Change::Controller { .. }] => Self::Control,
             [Change::PowerToughness { .. }] => Self::Pump,
-            [Change::AddKeywords { .. }] => Self::Grant,
+            _ if Self::grants(changes) => Self::Grant,
             _ => Self::Setter,
         }
+    }
+
+    /// CR 113.10a, 613.1f: keywords first, if any, then quoted abilities.
+    pub fn grants(changes: &[Change]) -> bool {
+        let quotes = match changes {
+            [Change::AddKeywords { .. }, quotes @ ..] => quotes,
+            quotes => quotes,
+        };
+        !changes.is_empty()
+            && quotes
+                .iter()
+                .all(|c| matches!(c, Change::GrantAbility { .. }))
     }
 
     /// CR 611.2a-b, 514.2, 800.4m: the durations each kind is admitted with.
@@ -1073,6 +1098,14 @@ pub enum Verb {
         what: SetExpr,
         action: PlayAction,
         until: Until,
+    },
+    /// CR 707.12: the controller creates `count` copies of each card in
+    /// `what` in the zone that card is in. The step result is the copies,
+    /// which a later `Play` of this instruction may cast; an uncast copy
+    /// ceases to exist at the next check (CR 704.5e).
+    CopyCard {
+        what: SetExpr,
+        count: Amount,
     },
     /// CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one
     /// card of `what`, or with `any_number` each in turn, while this

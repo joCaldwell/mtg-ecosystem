@@ -1749,6 +1749,10 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 | kir::Verb::Move {
                     what: kir::SetExpr::LinkedExile {},
                     ..
+                }
+                | kir::Verb::CopyCard {
+                    what: kir::SetExpr::LinkedExile {},
+                    ..
                 } => linked_reads += 1,
                 _ => {}
             });
@@ -2954,6 +2958,7 @@ mod tests {
             to: kir::Destination::Battlefield {
                 controller: PlayerExpr::you(Context::Spell),
                 tapped: false,
+                counters: vec![],
             },
         };
         assert!(admit_spell(&program(leaf(enter, 2), cards), false).is_err());

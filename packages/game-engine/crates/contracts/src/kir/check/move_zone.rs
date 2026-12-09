@@ -7,6 +7,28 @@ use super::*;
 
 impl Walk<'_, '_> {
     pub(super) fn audit_move(&self, what: &SetExpr, to: &Destination) -> Result<Tiers, KirError> {
+        // CR 122.6, 614.1c: counters ride a printed target's entry; the
+        // arms below admit each shape.
+        if let Destination::Battlefield { counters, .. } = to
+            && !counters.is_empty()
+        {
+            if !matches!(
+                what,
+                SetExpr::Targets { .. }
+                    | SetExpr::One {
+                        object: Ref::Target { .. },
+                    }
+            ) {
+                return unaudited("entry counters on this move");
+            }
+            for entry in counters {
+                // CR 122.1, 306.5b: loyalty comes from the printed value.
+                if !entry.counter.admitted() {
+                    return unaudited("entry counter kind");
+                }
+                Self::fixed_at_least(&entry.amount, 1, "entry counter amount")?;
+            }
+        }
         match (what, to) {
             // CR 400.3, 608.2c, 700.1: "return A and B to their owners'
             // hands", "exile A and B": each battlefield part this audit
@@ -420,6 +442,11 @@ impl Walk<'_, '_> {
 /// capability (CR 404.1, 701.24c). Board-wide movement shares the reviewed
 /// wipe surface. A single object's capability follows its destination.
 pub(super) fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>) {
+    if let Destination::Battlefield { counters, .. } = to {
+        for entry in counters {
+            super::counters::capabilities(&entry.counter, &entry.amount, out);
+        }
+    }
     match what {
         SetExpr::Matching {
             zone: ZoneExpr::Graveyard { .. },

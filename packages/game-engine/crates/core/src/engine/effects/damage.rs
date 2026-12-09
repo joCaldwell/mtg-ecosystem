@@ -488,7 +488,7 @@ fn damage_application(
     Ok(DamageApplication {
         qualification,
         damage: d.id,
-        effect: pair.effect.clone(),
+        effect: pair.effect,
         before: d.amount.clone(),
         after,
         prevented,
@@ -551,7 +551,7 @@ fn damage_offer(
                 keys.iter()
                     .chain(intrinsic.iter())
                     .map(move |k| DamageEffectCandidate {
-                        effect: k.clone(),
+                        effect: *k,
                         damage: d.id,
                     })
             })
@@ -790,9 +790,7 @@ fn apply_effect_event(
                     }
                 }
                 ResolvedEffectKind::CombatProhibition {
-                    affects:
-                        CombatProhibitionScope::Creatures {}
-                        | CombatProhibitionScope::CreaturesWithoutFlying {},
+                    affects: CombatProhibitionScope::Matching { .. },
                     ..
                 }
                 | ResolvedEffectKind::AdditionalLandPlays { .. }
