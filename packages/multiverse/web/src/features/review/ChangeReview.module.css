@@ -310,6 +310,9 @@
     gap: var(--s-3);
   }
 
+  /* The swap's arrow turns down between the stacked cards; one glyph is enough. */
+  .change > .glyph[data-kind="swap"] { visibility: hidden; }
+
   .arrow {
     align-self: flex-start;
     margin-left: calc(var(--s-7) - var(--s-2));

@@ -60,7 +60,7 @@ try {
         await exact.press("Enter");
         const costs = comparison.locator("summary").filter({ hasText: "Other cost symbols" });
         await costs.focus(); await costs.press("Enter");
-        await comparison.getByText(`${before.computed.mana.first_face.costs.generic_units} generic units · ${before.computed.mana.first_face.costs.snow_symbols} snow symbols`, { exact: true }).waitFor();
+        await comparison.getByText(`${before.computed.mana.first_face.costs.generic_units} generic units, ${before.computed.mana.first_face.costs.snow_symbols} snow symbols`, { exact: true }).waitFor();
         const coverage = comparison.locator("summary").filter({ hasText: /^Source coverage/ });
         await coverage.focus(); await coverage.press("Space");
         await comparison.getByText(/Across printed faces:/).waitFor();
@@ -125,7 +125,7 @@ try {
     if (await page.getByRole("dialog").count() === 0) await page.getByRole("button", { name: "Deck details", exact: true }).click();
     const sheet = page.getByRole("dialog", { name: "Deck details", exact: true }); await sheet.waitFor();
     const back = panel.getByRole("button", { name: "Back to Brief", exact: true }); await back.focus(); await back.press("Escape"); await settle(page, watch);
-    await page.getByRole("dialog", { name: "Deck details · Brief", exact: true }).waitFor(); assert.equal(await draft.inputValue(), "Unsaved shared popup draft");
+    await page.getByRole("dialog", { name: "Brief", exact: true }).waitFor(); assert.equal(await draft.inputValue(), "Unsaved shared popup draft");
     await scrollUntilVisible(page, trigger, { width, height: 1024 }); await trigger.click(); await settle(page, watch);
   }
   await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click(); await settle(page, watch); assert.equal(await page.getByRole("dialog").count(), 0);

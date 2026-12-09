@@ -27,9 +27,10 @@ pub const COMMAND_CANCEL_ROUTE: &str = "/v1/matches/{match_id}/commands/{command
 pub const MANIFEST_ROUTE: &str = "/v1/matches/{match_id}/manifest";
 pub const RESUME_ROUTE: &str = "/v1/matches/{match_id}/resume";
 pub const PAYMENT_ADVICE_ROUTE: &str = "/v1/matches/{match_id}/payment-advice";
+pub const AUTOPILOT_ROUTE: &str = "/v1/matches/{match_id}/autopilot";
 pub const PRESENTATION_ROUTE: &str = "/v1/matches/{match_id}/presentation";
 pub const CLIENT_CONFIG_ROUTE: &str = "/client-config.json";
-pub const ROUTES: [RouteSpec; 9] = [
+pub const ROUTES: [RouteSpec; 10] = [
     RouteSpec {
         operation: "get_client_config",
         method: "GET",
@@ -53,6 +54,12 @@ pub const ROUTES: [RouteSpec; 9] = [
         method: "POST",
         path: PAYMENT_ADVICE_ROUTE,
         response_schema: "payment_advice",
+    },
+    RouteSpec {
+        operation: "set_autopilot",
+        method: "POST",
+        path: AUTOPILOT_ROUTE,
+        response_schema: "autopilot",
     },
     RouteSpec {
         operation: "get_manifest",
@@ -334,6 +341,68 @@ pub fn payment_advice_request_schema() -> Schema {
 
 pub fn payment_advice_schema() -> Schema {
     safe_numeric_schema(schema::<PaymentAdviceResponse>(true))
+}
+
+/// The answers a seat asks the host to give for it (autopilot.rs): its
+/// priority stops, replacing any earlier ones (absent: none), and auto-pay
+/// of the payment decision `pay` names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AutopilotRequest {
+    #[schemars(range(min = 2, max = 2))]
+    pub protocol_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stops: Option<PassStops>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pay: Option<AutoPay>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AutoPay {
+    pub expected_revision: Counter,
+    pub token: DecisionToken,
+}
+/// priority-stops.ts `PriorityStops`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PassStops {
+    pub own: Vec<mtg_core::TurnStep>,
+    pub others: Vec<mtg_core::TurnStep>,
+    pub stack: StackRule,
+    pub attacked: bool,
+    pub idle: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StackRule {
+    Always,
+    Others,
+}
+impl AutopilotRequest {
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self, String> {
+        let text = std::str::from_utf8(bytes).map_err(|_| "invalid autopilot request")?;
+        let request: Self = mtg_contracts::strict_read(text)?;
+        if request.protocol_version != PROTOCOL_VERSION {
+            return Err("unsupported protocol version".into());
+        }
+        Ok(request)
+    }
+}
+/// `paying`: the auto-pay started and the payment moved past the decision
+/// it was asked from; false when it was not asked for, the decision,
+/// revision or advice did not allow it, or its first answer was refused.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AutopilotResult {
+    #[schemars(range(min = 2, max = 2))]
+    pub protocol_version: u32,
+    pub paying: bool,
+}
+pub fn autopilot_request_schema() -> Schema {
+    schema::<AutopilotRequest>(false)
+}
+pub fn autopilot_schema() -> Schema {
+    schema::<AutopilotResult>(true)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

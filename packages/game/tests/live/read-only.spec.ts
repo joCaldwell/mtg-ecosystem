@@ -11,7 +11,7 @@ const baseURL = process.env.MTG_CLIENT_LIVE_ORIGIN!;
 async function join(page: Page, index = 0) {
   await page.goto('/join');
   await page.getByLabel('Single-seat bootstrap file').setInputFiles(seats[index]!.path);
-  await expect(page.getByRole('heading', { name: `Connected · Seat ${seats[index]!.bootstrap.viewer + 1}`, exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: `Connected, Seat ${seats[index]!.bootstrap.viewer + 1}`, exact: true })).toBeVisible();
 }
 async function storage(page: Page) {
   return page.evaluate(async () => ({ local: localStorage.length, session: sessionStorage.length, databases: (await indexedDB.databases()).length, caches: (await caches.keys()).length, workers: (await navigator.serviceWorker.getRegistrations()).length }));
@@ -73,7 +73,7 @@ test('four authenticated seats: native identity, permitted hands, CSP, empty com
         const url = printing?.faces.length === 1 ? printing.faces[0]?.image_url : null;
         if (url && /^https:\/\/cards\.scryfall\.io\/normal\/(front|back)\//.test(url)) publicPrints.add(url);
       }
-      await expect(page.getByRole('heading', { name: `Connected · Seat ${seat.bootstrap.viewer + 1}`, exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: `Connected, Seat ${seat.bootstrap.viewer + 1}`, exact: true })).toBeVisible();
       await page.getByRole('link', { name: 'Open live table' }).click();
       await expect(page.getByRole('heading', { name: 'Commander table', exact: true })).toBeVisible();
       await expect(page.getByRole('region', { name: 'Your hand', exact: true }).getByRole('button')).toHaveCount(hand.length);
@@ -117,7 +117,7 @@ test('same-profile duplicate tab is blocked, release allows explicit import, ref
   expect(seatReads).toBe(0);
   await page.getByRole('button', { name: 'Release seat and clear view' }).click();
   await second.getByLabel('Single-seat bootstrap file').setInputFiles(seats[0]!.path);
-  await expect(second.getByRole('heading', { name: 'Connected · Seat 1', exact: true })).toBeVisible();
+  await expect(second.getByRole('heading', { name: 'Connected, Seat 1', exact: true })).toBeVisible();
   await second.reload();
   await expect(second.getByRole('heading', { name: 'Not connected', exact: true })).toBeVisible();
   expect(await storage(second)).toEqual({ ...emptyStorage, databases: 1 });

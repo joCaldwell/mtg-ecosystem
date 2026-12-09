@@ -91,6 +91,7 @@ impl Host {
             .route(protocol::EVENTS_ROUTE, get(events))
             .route(protocol::COMMAND_STATUS_ROUTE, get(execution))
             .route(protocol::COMMAND_CANCEL_ROUTE, post(cancel))
+            .route(protocol::AUTOPILOT_ROUTE, post(autopilot))
             .route(protocol::MANIFEST_ROUTE, get(manifest))
             .route(protocol::RESUME_ROUTE, get(resume))
             .route(protocol::PRESENTATION_ROUTE, get(presentation))
@@ -257,6 +258,43 @@ async fn submit(State(host): State<Host>, Path(id): Path<String>, request: Reque
         .await
     {
         Ok(WorkerReply::Submission { result, .. }) => json(&result),
+        Ok(WorkerReply::Error { code }) => worker_failure(code),
+        Err(error) => broker_failure(error),
+        _ => failure(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+async fn autopilot(State(host): State<Host>, Path(id): Path<String>, request: Request) -> Response {
+    let (item, seat) = match host.authenticate(&id, request.headers()) {
+        Ok(value) => value,
+        Err(status) => return failure(status),
+    };
+    if request.uri().query().is_some()
+        || request
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_none_or(|v| v.split(';').next() != Some("application/json"))
+    {
+        return failure(StatusCode::BAD_REQUEST);
+    }
+    let body = match read_body(
+        request.into_body(),
+        protocol::MAX_PAYMENT_ADVICE_REQUEST_BYTES,
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(status) => return failure(status),
+    };
+    let Ok(request) = protocol::AutopilotRequest::decode(&body) else {
+        return failure(StatusCode::BAD_REQUEST);
+    };
+    match item
+        .broker
+        .call(WorkerCommand::Autopilot { seat, request })
+        .await
+    {
+        Ok(WorkerReply::Autopilot { result, .. }) => json(&result),
         Ok(WorkerReply::Error { code }) => worker_failure(code),
         Err(error) => broker_failure(error),
         _ => failure(StatusCode::SERVICE_UNAVAILABLE),

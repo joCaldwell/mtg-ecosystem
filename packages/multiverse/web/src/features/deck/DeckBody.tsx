@@ -104,7 +104,7 @@ export function DeckBody({ list, panel }: { list: ReactNode; panel: ReactNode })
         />
         <div ref={attach} className={styles.panelSlot} />
       </div>}
-      {tablet && sheet && <Dialog title={ui.openCard ? "Deck details" : `Deck details · ${panelViewLabel(ui.tab)}`} placement="sheet" onEscape={ui.openCard ? () => ui.openCardPanel(null) : undefined} onClose={() => { setSheet(false); ui.openCardPanel(null); }}>
+      {tablet && sheet && <Dialog title={ui.openCard ? "Deck details" : panelViewLabel(ui.tab)} placement="sheet" onEscape={ui.openCard ? () => ui.openCardPanel(null) : undefined} onClose={() => { setSheet(false); ui.openCardPanel(null); }}>
         <div ref={attach} className={styles.sheetPanel} />
       </Dialog>}
       {createPortal(panel, host)}

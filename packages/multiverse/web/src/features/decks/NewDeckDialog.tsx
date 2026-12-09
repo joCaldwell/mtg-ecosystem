@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { errorWords, type CardData } from "../../api/client.ts";
-import { Button, Dialog, ErrorLine, Eyebrow, Field, Text, TextField } from "../../ui/index.ts";
+import { Button, Dialog, ErrorLine, Field, Text, TextField } from "../../ui/index.ts";
 import { CommanderSearch } from "./CommanderSearch.tsx";
 import { nextFreeName, startDeck, takenDeckNames } from "./startDeck.ts";
 import styles from "./NewDeckDialog.module.css";
@@ -59,7 +59,6 @@ export function NewDeckDialog({ onClose }: { onClose: () => void }) {
         {!naming && <CommanderSearch autoFocus onPick={pick} />}
         {commander && <div className={styles.picked}>
           <div className={styles.pickedCard}>
-            <Eyebrow>Commander</Eyebrow>
             <strong>{commander.name}</strong>
             <Text size="sm" tone="muted" as="div">{commander.type_line}</Text>
           </div>

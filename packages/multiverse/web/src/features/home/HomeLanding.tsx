@@ -12,11 +12,10 @@ const RecentlyShared = lazy(() => import("../browse/index.ts").then(m => ({ defa
 /** Home for a visitor who is not signed in: the same page, before any decks. */
 export function HomeLanding() {
   const { session } = useSession();
-  return <Page>
+  return <Page footer={<LegalFooter />}>
     <HomeBanner art={session.backdrop ? [session.backdrop] : null} title="Build Commander decks. Play them with your playgroup.">
       <div className={styles.actions}><Button variant="primary" aria-haspopup="dialog" onClick={() => requestSignIn()}>Sign in</Button></div>
     </HomeBanner>
     <Suspense fallback={null}><RecentlyShared /></Suspense>
-    <div className={styles.legal}><LegalFooter /></div>
   </Page>;
 }

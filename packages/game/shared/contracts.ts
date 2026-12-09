@@ -32,6 +32,8 @@ export interface GameRecord {
   created_at: number;
   updated_at: number;
   human_waiting_since: number | null;
+  /** When the host published the outcome; its seats keep serving reads briefly. */
+  completed_at?: number;
   /** Durable acknowledgment that every automated consumer has stopped. */
   consumers_stopped: boolean;
   /** The owner's self-hosted server running this game; absent for the site's own host. */

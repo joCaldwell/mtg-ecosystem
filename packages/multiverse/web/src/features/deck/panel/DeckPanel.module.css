@@ -6,7 +6,7 @@
   min-width: 0;
   min-height: 0;
   border-left: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--bg);
   container-type: inline-size;
 }
 

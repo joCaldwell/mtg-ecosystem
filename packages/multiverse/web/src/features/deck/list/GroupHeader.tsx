@@ -1,7 +1,6 @@
 import type { GroupStatus } from "../../../domain/grouping.ts";
 import { type GroupCost, groupCostCaption } from "../../../domain/price.ts";
 import { Price } from "../../../mtg/index.ts";
-import { Icon } from "../../../ui/index.ts";
 import styles from "./GroupHeader.module.css";
 
 export interface GroupHeaderProps {
@@ -33,17 +32,11 @@ function describe(status: GroupStatus, delta: number, target: string | null | un
   return undefined;
 }
 
-/** The same signs as the slots dialog, so status never rests on colour alone:
- *  a tick on target, "!" outside it. The words are for assistive technology. */
+/** The count's colour carries the status on screen (Josh, 2026-12-08); the
+ *  words are for assistive technology, and the title says them on hover. */
 function StatusSign({ status, delta, target }: { status: GroupStatus; delta: number; target: string | null | undefined }) {
   const said = describe(status, delta, target);
-  if (!said) return null;
-  return (
-    <>
-      <span className={styles.sign} aria-hidden="true">{status === "ok" ? <Icon name="check" size={12} /> : "!"}</span>
-      <span className="visually-hidden">{said}: </span>
-    </>
-  );
+  return said ? <span className="visually-hidden">{said}: </span> : null;
 }
 
 export function GroupHeader({ board = false, title, count, primaryCount, secondaryCount, target, status = "untargeted", delta = 0, cost, matched }: GroupHeaderProps) {

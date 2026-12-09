@@ -46,14 +46,14 @@ export function CardDataCard({ cards, jobs, onChanged, canRefresh = true }: { ca
         </Row>
         <Text tone="muted" size="sm" as="p">
           {cards.prices.as_of
-            ? `${cards.prices.priced.toLocaleString()} priced cards · ${cards.prices.store === "tcgplayer" ? "TCGplayer" : "Cardmarket"} · ${cards.prices.currency} · ${cards.prices.as_of.slice(0,10)} · daily estimates`
+            ? `${cards.prices.priced.toLocaleString()} priced cards from ${cards.prices.store === "tcgplayer" ? "TCGplayer" : "Cardmarket"} in ${cards.prices.currency}, daily estimates as of ${cards.prices.as_of.slice(0,10)}`
             : "No prices loaded yet. Refresh to load them."}
         </Text>
         {jobs && <Stack gap={2}>
           {(["refresh", "backup"] as const).map(name => <Text key={name} tone={jobs[name].result === "error" ? "cut" : "muted"} size="sm">
             {name === "refresh" ? "Card refresh" : "Backup"}: {jobs.active === name ? "running" : jobs[name].result ?? "not run yet"}
-            {jobs[name].last_run ? ` · last run ${ago(jobs[name].last_run!)}` : ""}
-            {` · next ${new Date(jobs[name].next_run).toLocaleString()}`}
+            {jobs[name].last_run ? `, last run ${ago(jobs[name].last_run!)}` : ""}
+            {`, next ${new Date(jobs[name].next_run).toLocaleString()}`}
           </Text>)}
         </Stack>}
         {busy && (

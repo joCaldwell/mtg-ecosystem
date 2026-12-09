@@ -20,7 +20,7 @@ export function deckTokens(state: object): DeckTokens {
   return { tokens: s.tokens ?? [], status: s.tokens_status ?? NOT_READY };
 }
 
-/** "1/1 · Creature — Soldier", "Artifact — Treasure", or "Emblem". Scryfall
+/** "1/1, Creature — Soldier", "Artifact — Treasure", or "Emblem". Scryfall
  *  prefixes every token's type line with "Token"; the section already says so. */
 export function tokenSummary(token: Pick<DeckToken, "kind" | "type_line" | "power" | "toughness">): string {
   if (token.kind === "emblem") return "Emblem";

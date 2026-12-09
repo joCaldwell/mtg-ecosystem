@@ -8,6 +8,7 @@ import type { PublicDeckState } from "../../api/client.ts";
 import { href, requestSignIn } from "../../app/routes.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
 import { useSession } from "../../app/Session.tsx";
+import { wholePrice } from "../../domain/price.ts";
 import { priceSource } from "../../domain/readOnlyDeck.ts";
 import { ColorIdentity, DeckPlate, RichText } from "../../mtg/index.ts";
 import { Button, Icon, useToast } from "../../ui/index.ts";
@@ -54,7 +55,7 @@ export function SharedDeckLead({ shared, own }: { shared: PublicDeckState; own: 
     `${computed.card_count} card${computed.card_count === 1 ? "" : "s"}`,
     bracket != null && `bracket ${bracket}`,
   ].filter(Boolean).join(", ");
-  const whole = `${price.currency === "EUR" ? "€" : "$"}${Math.round(price.total_cents / 100).toLocaleString("en-US")}`;
+  const whole = wholePrice(price.total_cents, price.currency);
 
   return (
     <div className={styles.lead}>
