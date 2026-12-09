@@ -100,7 +100,7 @@ pub enum ProposedEvent {
         object: ObjectId,
         cost: CounterCost,
     },
-    CeaseSpellCopy {
+    CeaseCopy {
         object: ObjectId,
     },
     CeaseToken {

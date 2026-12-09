@@ -707,7 +707,7 @@ fn collect_mana_spent_triggers(txn: &mut RulesTxn, cast: CastOccurrence) -> Resu
         cast.comparison_types = type_comparison_sets(spell)
             .map(|set| txn.set_creature_types(cast.caster, set))
             .collect::<Result<_, _>>()?;
-        let matched = spent_on(spell, &cast, cast.caster);
+        let matched = spent_on(txn, spell, &cast, cast.caster);
         if !matched {
             continue;
         }

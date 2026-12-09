@@ -12,6 +12,7 @@ mod choose_object;
 mod coin;
 mod combat;
 mod continuous;
+mod copy_card;
 mod copy_spell;
 mod counter;
 mod counters;
@@ -1297,6 +1298,13 @@ pub(crate) fn append_spell_effects(
             if let Some(from) = result_from {
                 card_result::join_instructions(program, from, instruction);
                 crate::references::joined(from);
+                if let Some(Instruction::Kernel {
+                    node: kir::Node::Seq(nodes),
+                    ..
+                }) = program.instructions.get(from)
+                {
+                    crate::references::joined_reader(s, from, nodes.len() - 1);
+                }
             } else {
                 program.instructions.push(instruction);
                 crate::references::lowered(s, program.instructions.len() - 1);
@@ -1699,6 +1707,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             )?;
             copy_spell::lower(cx, e)
         }
+        E::CopyCard(e) => {
+            reads_only(s, &["what", "who", "count"])?;
+            copy_card::lower(cx, e)
+        }
         E::ChooseNewTargets(e) => {
             reads_only(s, &["what", "who", "timing", "optional"])?;
             retarget::choose_new(cx, e)
@@ -1796,7 +1808,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::LookTopMayRevealForMana(_)
         | E::FightEachOther(_)
         | E::Modal(_)
-        | E::CopyCard(_)
         | E::ChangeText(_)
         | E::RedirectDamage(_)
         | E::CastLimit(_)

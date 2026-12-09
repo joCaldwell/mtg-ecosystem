@@ -308,7 +308,7 @@ fn valid_entry_subject(
                 && m.previous.incarnation.checked_add(1) == Some(m.successor.incarnation)
         }
         None => {
-            token.is_some_and(|t| !t.is_copy())
+            token.is_some_and(|t| t.form() == tokens::IdentityForm::Token)
                 && entrant.object.incarnation == 0
                 && entrant.default_controller == entrant.owner
         }
@@ -370,7 +370,13 @@ fn valid_cast_facts(txn: &RulesTxn, cast: &CastOccurrence) -> Result<bool, Strin
         && cast.spell.controller == cast.caster
         && cast.spell.default_controller.0 < 4
         && cast.spell.zone == Zone::Stack
-        && !txn.state.rules.tokens.contains_key(&cast.spell.object.card)
+        // CR 707.12: a copy of a card is cast as a card is.
+        && txn
+            .state
+            .rules
+            .tokens
+            .get(&cast.spell.object.card)
+            .is_none_or(|t| t.form() == tokens::IdentityForm::CardCopy)
         && !cast.spell.characteristics.has_type(CardKind::Land)
         && txn
             .state
@@ -1034,7 +1040,7 @@ fn validate_trigger_branch(
                     EventPattern::ManaSpent { spell } => {
                         controller == cast.caster
                             && cast.comparison_types.len() == type_comparison_sets(spell).count()
-                            && spent_on(spell, cast, controller)
+                            && spent_on(txn, spell, cast, controller)
                     }
                     _ => {
                         cast.comparison_types.is_empty()
@@ -1077,7 +1083,7 @@ fn validate_trigger_branch(
                 .rules
                 .tokens
                 .get(&object.card)
-                .is_some_and(|t| !t.is_copy())
+                .is_some_and(|t| t.form() == tokens::IdentityForm::Token)
                 && object.incarnation == 0
                 && matches!(pattern, EventPattern::Enters { object: pred }
                         if !pred.reads_characteristics() && !binds_object

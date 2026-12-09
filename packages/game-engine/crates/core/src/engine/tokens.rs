@@ -104,6 +104,16 @@ pub enum TokenTemplate {
     Predefined {
         kind: PredefinedToken,
     },
+    /// CR 707.12: a copy of a card, made in that card's zone by the
+    /// resolving instruction its identity's `origin` names, which alone may
+    /// cast it (CR 707.12a). Not a token: it never enters the battlefield
+    /// here, and it ceases outside the stack (CR 704.5e). `card_oracle_id`
+    /// is the copied card's (CR 707.2); no other form names this field, so
+    /// the untagged form reads it unambiguously.
+    CardCopy {
+        original: ObjectId,
+        card_oracle_id: String,
+    },
     /// CR 707.2: a copy of a battlefield permanent. `original_face_down`:
     /// the original was a face-down nontoken permanent, so the copy has its
     /// face-down values, face up (CR 708.2, 110.5b). `original_copy`: the
@@ -136,7 +146,7 @@ impl TokenTemplate {
         match self {
             Self::Created(spec) => Some(TokenSpec::Creature { spec: spec.clone() }),
             Self::Predefined { kind } => Some(TokenSpec::Predefined { kind: *kind }),
-            Self::TokenCopy { .. } | Self::SpellCopy { .. } => None,
+            Self::TokenCopy { .. } | Self::SpellCopy { .. } | Self::CardCopy { .. } => None,
         }
     }
 
@@ -149,24 +159,58 @@ impl TokenTemplate {
             | Self::SpellCopy {
                 copied_oracle_id, ..
             } => copied_oracle_id.as_deref(),
+            Self::CardCopy { card_oracle_id, .. } => Some(card_oracle_id),
             Self::Created(_) | Self::Predefined { .. } => None,
         }
     }
 }
 
+/// What a generated identity is: a token created on the battlefield, a
+/// copy of a spell put on the stack (CR 707.10), or a copy of a card made
+/// in its zone (CR 707.12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum IdentityForm {
+    Token,
+    SpellCopy,
+    CardCopy,
+}
+
 impl TokenIdentity {
-    pub(super) fn is_copy(&self) -> bool {
-        matches!(self.spec, TokenTemplate::SpellCopy { .. })
+    pub(super) fn form(&self) -> IdentityForm {
+        match self.spec {
+            TokenTemplate::SpellCopy { .. } => IdentityForm::SpellCopy,
+            TokenTemplate::CardCopy { .. } => IdentityForm::CardCopy,
+            TokenTemplate::Created(_)
+            | TokenTemplate::Predefined { .. }
+            | TokenTemplate::TokenCopy { .. } => IdentityForm::Token,
+        }
     }
+    pub(super) fn is_copy(&self) -> bool {
+        self.form() == IdentityForm::SpellCopy
+    }
+    /// CR 111.1, 707.10, 707.12: a created token is one; a spell copy
+    /// becomes one as it resolves onto the battlefield (or once it has
+    /// left the stack); a card copy never is.
     pub(super) fn is_token(&self, object: &Object) -> bool {
-        !self.is_copy() || object.zone == Zone::Battlefield || object.id.incarnation == 2
+        match self.form() {
+            IdentityForm::Token => true,
+            IdentityForm::SpellCopy => {
+                object.zone == Zone::Battlefield || object.id.incarnation == 2
+            }
+            IdentityForm::CardCopy => false,
+        }
     }
     fn valid_incarnation(&self, object: &Object) -> bool {
-        match (self.is_copy(), object.zone) {
-            (false, Zone::Battlefield) | (true, Zone::Stack) => object.id.incarnation == 0,
-            (false, Zone::Stack) => false,
-            (true, Zone::Battlefield) | (false, _) => object.id.incarnation == 1,
-            (true, _) => matches!(object.id.incarnation, 1 | 2),
+        use IdentityForm as F;
+        let incarnation = object.id.incarnation;
+        match (self.form(), object.zone) {
+            (F::Token, Zone::Battlefield) | (F::SpellCopy, Zone::Stack) => incarnation == 0,
+            (F::Token, Zone::Stack) | (F::CardCopy, Zone::Battlefield) => false,
+            (F::SpellCopy, Zone::Battlefield) | (F::Token, _) | (F::CardCopy, Zone::Stack) => {
+                incarnation == 1
+            }
+            (F::SpellCopy, _) => matches!(incarnation, 1 | 2),
+            (F::CardCopy, _) => matches!(incarnation, 0 | 2),
         }
     }
 }
@@ -668,7 +712,7 @@ fn cessation(txn: &RulesTxn, object: &Object) -> Option<ProposedEvent> {
     Some(if identity.is_token(object) {
         ProposedEvent::CeaseToken { object: object.id }
     } else {
-        ProposedEvent::CeaseSpellCopy { object: object.id }
+        ProposedEvent::CeaseCopy { object: object.id }
     })
 }
 fn create_evaluated_tokens(
@@ -1008,6 +1052,8 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
             || t.origin.as_ref().is_some_and(|origin| {
                 origin.stack_id.0 >= txn.state.rules.next_stack_id || t.is_copy()
             })
+            // CR 707.12: a card copy always records the verb that made it.
+            || t.origin.is_none() && t.form() == IdentityForm::CardCopy
         {
             return Err("snapshot token physical identity invariant".into());
         }
@@ -1191,6 +1237,55 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                         return Err("snapshot spell copy stack appearance invariant".into());
                     }
                     token_copy_definition(definition, *id)
+                }
+                TokenTemplate::CardCopy {
+                    original,
+                    card_oracle_id,
+                } => {
+                    // CR 707.12: a copy of an earlier card of this game, made
+                    // by the `CopyCard` verb at the copy's origin address in
+                    // its source's own program, with that card's values.
+                    let copies = |program: &SpellProgram| {
+                        origin.is_some_and(|origin| {
+                            program
+                                .instructions
+                                .get(origin.instruction as usize)
+                                .is_some_and(|Instruction::Kernel { node, .. }| {
+                                    matches!(
+                                        node.performed_once_at(&origin.path),
+                                        Some(mtg_contracts::kir::Node::Do(
+                                            mtg_contracts::kir::Verb::CopyCard { .. }
+                                        ))
+                                    )
+                                })
+                        })
+                    };
+                    if !txn
+                        .prepared
+                        .config
+                        .cards
+                        .iter()
+                        .any(|c| c.id == original.card)
+                        || txn
+                            .state
+                            .rules
+                            .cards
+                            .get(&original.card)
+                            .is_none_or(|card| card.oracle_id != *card_oracle_id)
+                        || original.card >= *id
+                        || txn
+                            .state
+                            .rules
+                            .objects
+                            .get(&original.card)
+                            .is_none_or(|object| original.incarnation > object.id.incarnation)
+                        || !creator_program_holds(txn, t.origin.as_ref(), &mut |program| {
+                            copies(program)
+                        })?
+                    {
+                        return Err("snapshot card copy provenance invariant".into());
+                    }
+                    token_copy_definition(txn.physical_definition(original.card)?, *id)
                 }
             })
         };

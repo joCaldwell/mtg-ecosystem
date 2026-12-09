@@ -8,5 +8,6 @@
  {"variant": "Verb::GameResult", "item": "CAP-80"},
  {"variant": "StaticEffect::EnterAsCopy", "item": "CAP-73"},
  {"variant": "Verb::AddPhases", "item": "CAP-82"},
- {"variant": "InstallableRule::UntapSkip", "item": "CAP-83"}
+ {"variant": "InstallableRule::UntapSkip", "item": "CAP-83"},
+ {"variant": "Verb::CopyCard", "item": "CAP-76"}
 ]
