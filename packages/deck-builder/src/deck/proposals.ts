@@ -12,8 +12,8 @@ import { withTransaction } from "../db.ts";
 import { type Actor, authorOf, isAuthor, requireUi, PermissionError } from "../actor.ts";
 import { lintProse, requireCardById } from "../cards.ts";
 import { recordActivity, withActivity } from "../activity.ts";
-import { type LogCardInput, decisionReason, writeLog } from "./log.ts";
-import { type Change, applyChanges } from "./membership.ts";
+import { type LogCardInput, decisionReason, getLogEntry, writeLog } from "./log.ts";
+import { type Change, applyChanges, undo } from "./membership.ts";
 import { copyLimit, findDeckCard, requireDeck, requireEditableDeck, requireRevision, requireViewableDeck, listSlots, validateSlotAssignments } from "./service.ts";
 import { requireWritable, spendAction } from "../safety.ts";
 import { requireSuggester } from "../playgroups.ts";
@@ -147,24 +147,33 @@ function insertProposal(
   });
 }
 
-/** "Suggest changes" (§19.1): a fellow playgroup member proposes adds and
- * cuts to someone else's deck with one note. It lands in the owner's Review
- * and Inbox as a proposal by the suggester; only the app sends one. */
-export function suggestChanges(db: Database, actor: Actor, slug: string, input: { note?: unknown; add?: unknown; cut?: unknown }): { id: number | null; owner: number; deck_id: number } {
+/** "Suggest changes" (§19.1): a fellow playgroup member proposes changes to
+ * someone else's deck: adds, cuts, or a cut paired with an add (one swap,
+ * decided as one), each with an optional reason, plus an optional note. It
+ * lands in the owner's Review and Inbox as a proposal by the suggester; only
+ * the app sends one. */
+export function suggestChanges(db: Database, actor: Actor, slug: string, input: { note?: unknown; changes?: unknown }): { id: number | null; owner: number; deck_id: number } {
   requireUi(actor, "suggest changes");
   requireWritable(db, actor);
   const deck = requireViewableDeck(db, actor, slug);
   requireSuggester(db, actor, deck.id);
   if (deck.category === "archived") throw new ServiceError(`"${deck.name}" is archived, so it takes no suggestions`, 409);
-  const ids = (v: unknown) => Array.isArray(v) ? [...new Set(v.map(String))] : [];
   // A change already waiting for the owner is left out: the owner's pending
   // proposals are private, so a suggester is never told which ones exist.
   const waiting = db.prepare(`SELECT 1 FROM proposal_items pi JOIN proposals p ON p.id = pi.proposal_id
     WHERE p.deck_id = ? AND pi.oracle_id = ? AND pi.action = ? AND pi.status = 'pending' AND p.status = 'open'`);
-  const asked: ProposalItemInput[] = [
-    ...ids(input.add).map(oracle_id => ({ action: "add" as const, oracle_id, reason: "" })),
-    ...ids(input.cut).map(oracle_id => ({ action: "cut" as const, oracle_id, reason: "" })),
-  ];
+  const changes = Array.isArray(input.changes) ? input.changes : [];
+  const asked: ProposalItemInput[] = [];
+  changes.forEach((raw: unknown, index: number) => {
+    const c = (raw ?? {}) as { add?: unknown; cut?: unknown; reason?: unknown };
+    const reason = String(c.reason ?? "").trim();
+    if (reason.length > SUGGESTION_REASON) throw new ServiceError(`Keep each reason to ${SUGGESTION_REASON} characters`);
+    const add = typeof c.add === "string" && c.add ? c.add : null, cut = typeof c.cut === "string" && c.cut ? c.cut : null;
+    if (!add && !cut) throw new ServiceError("Each change adds a card, cuts one, or both");
+    const group = add && cut ? `swap-${index + 1}` : null;
+    if (cut) asked.push({ action: "cut", oracle_id: cut, reason, group });
+    if (add) asked.push({ action: "add", oracle_id: add, reason, group });
+  });
   if (!asked.length) throw new ServiceError("Suggest at least one card to add or cut");
   const note = String(input.note ?? "").trim();
   if (note.length > SUGGESTION_NOTE) throw new ServiceError(`Keep the note to ${SUGGESTION_NOTE} characters`);
@@ -186,6 +195,7 @@ export function suggestChanges(db: Database, actor: Actor, slug: string, input: 
 }
 export const SUGGESTION_NOTE = 1000;
 const SUGGESTION_ITEMS = 30;
+const SUGGESTION_REASON = 500;
 
 // ---------- reading ----------
 
@@ -232,7 +242,12 @@ export interface ProposalView {
   items: ProposalItemView[];
   base_revision: number | null;
   current_revision: number;
+  /** The deck changed since the proposal was made by something other than a
+   * decision on a proposal: an edit, an import, or the undo of one. The
+   * owner's own decisions during a review never make the rest stale. */
   stale: boolean;
+  /** The cards those changes touched, newest first. */
+  changed_since: Array<{ oracle_id: string; card_name: string; action: "add" | "cut" | "role" }>;
   disposition: "current" | "withdrawn" | "superseded";
   superseded_by: number | null;
   supersedes: number[];
@@ -248,6 +263,21 @@ const ITEM_SELECT = `SELECT pi.id, pi.proposal_id, pi.action, pi.oracle_id, c.na
 
 const PROPOSAL_SELECT = `SELECT p.id, p.deck_id, d.name AS deck_name, p.summary, p.author, p.author_user_id, p.author_via, p.author_label, p.author_token_id, p.author_oauth_client_id, p.status, p.created_at, p.base_revision, p.disposition, p.superseded_by
   FROM proposals p JOIN decks d ON d.id = p.deck_id`;
+
+// A change outside the review: an edit, an import, the undo of one, or the
+// undo of an acceptance the proposal was made after.
+const OUTSIDE = `l.deck_id = ? AND l.revision > ? AND (l.kind IN ('edit', 'import')
+  OR (l.kind = 'undo' AND EXISTS (SELECT 1 FROM log u WHERE u.id = l.undo_of
+    AND (u.kind IN ('edit', 'import') OR (u.kind = 'accept' AND u.revision <= ?)))))`;
+
+function changedSince(db: Database, deckId: number, base: number): ProposalView["changed_since"] {
+  return db.prepare(`SELECT lc.oracle_id, lc.card_name, lc.action FROM log_cards lc JOIN log l ON l.id = lc.log_id
+    WHERE ${OUTSIDE} ORDER BY lc.id DESC LIMIT 20`).all(deckId, base, base) as unknown as ProposalView["changed_since"];
+}
+
+function outsideChange(db: Database, deckId: number, base: number): boolean {
+  return !!db.prepare(`SELECT 1 FROM log l WHERE ${OUTSIDE} LIMIT 1`).get(deckId, base, base);
+}
 
 function withItems(db: Database, actor: Actor, rows: Array<Omit<ProposalView, "items">>): ProposalView[] {
   const stmt = db.prepare(ITEM_SELECT);
@@ -265,7 +295,9 @@ function withItems(db: Database, actor: Actor, rows: Array<Omit<ProposalView, "i
       return { ...item, slot_id: primary, slot_name: primary == null ? null : slots.get(primary)!, secondary_slot_ids, secondary_slot_names: secondary_slot_ids.map(id => slots.get(id)!) };
     });
     const currentRevision = requireDeck(db, actor, p.deck_id).revision;
-    return { ...p, author_display: displayAuthor(db, p), items, current_revision: currentRevision, stale: p.base_revision !== currentRevision,
+    const changed = p.base_revision == null ? [] : changedSince(db, p.deck_id, p.base_revision);
+    return { ...p, author_display: displayAuthor(db, p), items, current_revision: currentRevision,
+      stale: p.base_revision == null ? currentRevision > 0 : changed.length > 0 || outsideChange(db, p.deck_id, p.base_revision), changed_since: changed,
       is_current: p.status === "open" && p.disposition === "current",
       supersedes: (db.prepare("SELECT p.id FROM proposals p JOIN decks d ON d.id = p.deck_id WHERE p.superseded_by = ? AND d.user_id = ? ORDER BY p.id").all(p.id, actor.user_id) as unknown as { id: number }[]).map(r => r.id) };
   });
@@ -420,39 +452,6 @@ export function acceptItems(
   });
 }
 
-/** Validate the click's entire revision/acknowledgement snapshot before any
- * membership changes. Subsequent revisions are produced only by this batch. */
-export function acceptProposals(
-  db: Database, actor: Actor, deckId: number,
-  approvals: Array<{ proposal_id: number; acknowledge_stale?: boolean }>, expectedRevision: number,
-  /** The owner's optional reason, recorded on each acceptance (§11). */
-  reason = "",
-): void {
-  requireEditableDeck(db, actor, deckId);
-  requireUi(actor, "decide proposals");
-  reason = decisionReason(reason);
-  withTransaction(db, () => {
-    requireRevision(db, actor, deckId, expectedRevision);
-    if (!approvals.length || new Set(approvals.map(a => a.proposal_id)).size !== approvals.length)
-      throw new ServiceError("Select each open proposal once");
-    const pending = approvals.map(approval => {
-      const proposal = getProposal(db, actor, approval.proposal_id);
-      if (!proposal || proposal.deck_id !== deckId) throw new ServiceError("Every proposal must belong to this deck");
-      if (proposal.stale && approval.acknowledge_stale !== true)
-        throw new ServiceError("Proposal is stale; review changes and acknowledge_stale with expected_revision, or amend it", 409);
-      const ids = pendingItemIds(db, actor, proposal.id);
-      if (!ids.length) throw new ServiceError("Proposal has no pending items", 409);
-      return ids;
-    });
-    for (const ids of pending) acceptItems(db, actor, ids, reason, {
-      expected_revision: requireDeck(db, actor, deckId).revision,
-      // All original bases were checked above, within this transaction. Only
-      // this batch can have advanced the revision since that check.
-      acknowledge_stale: true,
-    });
-  });
-}
-
 /** Reject items. Nothing changes; the decision and its optional reason are logged. */
 export function rejectItems(
   db: Database,
@@ -482,8 +481,8 @@ export function rejectItems(
         kind: "reject",
         summary:
           cards.length === 1
-            ? `Rejected ${cards[0].action === "add" ? "adding" : "cutting"} ${cards[0].card_name}`
-            : `Rejected ${cards.length} proposed changes`,
+            ? `Skipped ${cards[0].action === "add" ? "adding" : "cutting"} ${cards[0].card_name}`
+            : `Skipped ${cards.length} proposed changes`,
         decision_reason: reason,
         proposal_id: items[0].proposal_id,
       },
@@ -492,6 +491,113 @@ export function rejectItems(
     markItems(db, actor, items, "rejected");
     resolveProposalIfDone(db, actor, items[0].proposal_id);
     return logId;
+  });
+}
+
+export interface ReviewDecision {
+  item_id: number;
+  keep: boolean;
+  /** The owner's optional reason; kept with a skip so the proposer can read it. */
+  reason?: string;
+}
+
+/** The owner applies a review in one act (contract §8): every kept change of
+ * every proposal named lands, every skipped one is declined, or nothing
+ * happens. Per proposal, the kept changes are one logged acceptance and each
+ * skipped change (a swap is one change) its own rejection, so its reason stays
+ * beside it. Returns the log entries written; `undoReview` reverses them all. */
+export function applyReview(db: Database, actor: Actor, deckId: number, expectedRevision: number, decisions: ReviewDecision[]): number[] {
+  requireUi(actor, "decide proposals");
+  requireEditableDeck(db, actor, deckId);
+  if (!Array.isArray(decisions) || !decisions.length) throw new ServiceError("Decide at least one change");
+  return withTransaction(db, () => {
+    requireRevision(db, actor, deckId, expectedRevision);
+    const byId = new Map<number, ReviewDecision & { row: ItemRow }>();
+    for (const d of decisions) {
+      if (!Number.isSafeInteger(d?.item_id) || typeof d.keep !== "boolean")
+        throw new ServiceError("Each decision is an item_id with keep true or false");
+      if (byId.has(d.item_id)) throw new ServiceError(`Item ${d.item_id} is decided twice`);
+      const row = db.prepare(`${ITEM_ROW} WHERE pi.id = ?`).get(d.item_id) as ItemRow | undefined;
+      if (!row || row.deck_id !== deckId) throw new ServiceError(`Proposal item ${d.item_id} is not in this deck`, 404);
+      byId.set(d.item_id, { ...d, reason: decisionReason(d.reason), row });
+    }
+    // A swap or other group is one change: every pending part, one verdict.
+    for (const { row, keep } of byId.values()) {
+      if (!row.group_id) continue;
+      const parts = db.prepare(`${ITEM_ROW} WHERE pi.proposal_id = ? AND pi.group_id = ? AND pi.status = 'pending'`).all(row.proposal_id, row.group_id) as unknown as ItemRow[];
+      if (parts.some(p => byId.get(p.id)?.keep !== keep))
+        throw new ServiceError("A swap is decided as one change: keep or skip both of its cards");
+    }
+    const proposals = [...new Set([...byId.values()].map(d => d.row.proposal_id))].sort((a, b) => a - b);
+    const logIds: number[] = [];
+    for (const proposalId of proposals) {
+      const mine = [...byId.values()].filter(d => d.row.proposal_id === proposalId);
+      const kept = mine.filter(d => d.keep).map(d => d.row.id);
+      if (kept.length) logIds.push(acceptItems(db, actor, kept, "", {
+        expected_revision: requireDeck(db, actor, deckId).revision,
+        // The owner decided against the deck at expectedRevision, checked
+        // above; only this batch has moved it since.
+        acknowledge_stale: true,
+      }));
+      const skipped = new Map<string, typeof mine>();
+      for (const d of mine.filter(d => !d.keep)) {
+        const key = d.row.group_id ?? `item-${d.row.id}`;
+        skipped.set(key, [...(skipped.get(key) ?? []), d]);
+      }
+      for (const change of skipped.values())
+        logIds.push(rejectItems(db, actor, change.map(d => d.row.id), change.find(d => d.reason)?.reason ?? ""));
+    }
+    return logIds;
+  });
+}
+
+/** Undo a review (contract §8): reverse what its acceptances changed, and put
+ * every change it decided, kept or skipped, back in front of the owner, except
+ * a change whose proposal was since amended or withdrawn, or one already
+ * waiting again in another proposal. Returns what it could not put back. */
+export function undoReview(db: Database, actor: Actor, deckId: number, logIds: number[]): string[] {
+  requireUi(actor, "undo a decision");
+  requireEditableDeck(db, actor, deckId);
+  if (!Array.isArray(logIds) || !logIds.length || !logIds.every(Number.isSafeInteger))
+    throw new ServiceError("log_ids must be a non-empty array of decision IDs");
+  return withTransaction(db, () => {
+    const skipped: string[] = [];
+    for (const id of [...new Set(logIds)].sort((a, b) => b - a)) {
+      const entry = getLogEntry(db, actor, id);
+      if (!entry || entry.deck_id !== deckId || entry.proposal_id == null || (entry.kind !== "accept" && entry.kind !== "reject"))
+        throw new ServiceError(`Decision ${id} is not a decision on this deck's proposals`, 404);
+      if (entry.undone_by != null) throw new ServiceError("This decision has already been undone");
+      if (entry.kind === "accept") skipped.push(...undo(db, actor, id, { partial: true }).skipped);
+      else {
+        const undoId = writeLog(db, actor, { deck_id: deckId, kind: "undo", summary: `Undo of #${id}: ${entry.summary}`, undo_of: id });
+        db.prepare("UPDATE log SET undone_by = ? WHERE id = ?").run(undoId, id);
+      }
+      const proposal = db.prepare("SELECT disposition FROM proposals WHERE id = ?").get(entry.proposal_id) as { disposition: string };
+      const items = entry.cards.filter(c => c.item_id != null);
+      if (proposal.disposition !== "current") {
+        skipped.push(...items.map(c => `${c.card_name} was in a proposal since ${proposal.disposition === "withdrawn" ? "withdrawn" : "replaced"}`));
+        continue;
+      }
+      // A change is reopened whole (both cards of a swap) unless one of its
+      // cards is already waiting with the same action elsewhere on this deck.
+      const rows = db.prepare(`SELECT id, group_id, action, oracle_id FROM proposal_items WHERE proposal_id = ? AND id IN (${items.map(() => "?").join(",")})`)
+        .all(entry.proposal_id, ...items.map(c => c.item_id!)) as unknown as Array<{ id: number; group_id: string | null; action: string; oracle_id: string }>;
+      const waiting = db.prepare(`SELECT 1 FROM proposal_items pi JOIN proposals p ON p.id = pi.proposal_id
+        WHERE p.deck_id = ? AND p.status = 'open' AND p.disposition = 'current' AND pi.status = 'pending'
+          AND pi.action = ? AND pi.oracle_id = ? AND pi.id != ? LIMIT 1`);
+      const name = new Map(items.map(c => [c.item_id!, c.card_name]));
+      const changes = new Map<string, typeof rows>();
+      for (const r of rows) changes.set(r.group_id ?? `item-${r.id}`, [...(changes.get(r.group_id ?? `item-${r.id}`) ?? []), r]);
+      const reopen = db.prepare("UPDATE proposal_items SET status = 'pending', resolved_at = NULL WHERE id = ?");
+      for (const parts of changes.values()) {
+        const dup = parts.find(r => waiting.get(deckId, r.action, r.oracle_id, r.id));
+        if (dup) { skipped.push(`${name.get(dup.id)} is already waiting in another proposal`); continue; }
+        for (const r of parts) reopen.run(r.id);
+      }
+      db.prepare(`UPDATE proposals SET status = 'open' WHERE id = ?
+        AND EXISTS (SELECT 1 FROM proposal_items WHERE proposal_id = proposals.id AND status = 'pending')`).run(entry.proposal_id);
+    }
+    return skipped;
   });
 }
 

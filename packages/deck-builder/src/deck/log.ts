@@ -125,6 +125,9 @@ export interface LogCard {
   quantity: number;
   item_id: number | null;
   reason: string;
+  /** The proposal change this card belonged to: a swap shares one group. */
+  group_id: string | null;
+  to_maybe: number;
 }
 
 export interface LogEntry {
@@ -159,7 +162,8 @@ const ENTRY_SELECT = `SELECT l.id, l.deck_id, (d.category = 'archived') AS read_
 
 function withCards(db: Database, actor: Actor, rows: Array<Omit<LogEntry, "cards">>): LogEntry[] {
   const stmt = db.prepare(
-    "SELECT oracle_id, card_name, action, quantity, item_id, reason FROM log_cards WHERE log_id = ? ORDER BY id",
+    `SELECT lc.oracle_id, lc.card_name, lc.action, lc.quantity, lc.item_id, lc.reason, pi.group_id, COALESCE(pi.to_maybe, 0) to_maybe
+       FROM log_cards lc LEFT JOIN proposal_items pi ON pi.id = lc.item_id WHERE lc.log_id = ? ORDER BY lc.id`,
   );
   return rows.map((r) => ({ ...r, author_display: displayAuthor(db, r), read_only: !!r.read_only, cards: stmt.all(r.id) as unknown as LogCard[] }));
 }
