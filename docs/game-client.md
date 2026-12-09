@@ -22,7 +22,8 @@ Browser client contract for authorized game sessions, command journaling and nat
 ## Durable command journal
 
 - IndexedDB database `multiverse-command-journal`, store `commands`, keyed by `[origin, match, seat]`.
-- Commit every command record before sending over the network.
+- Write each command record beside its send, never ahead of it; a failed write does not block play.
+- One move is one host round trip: the open long poll brings the new view, and an accepted decision counts as consumed once a read passes its expected revision without offering its token. Ask the host for execution status only for a recovered record or an accepted one no read has settled.
 - Cap unresolved records at ≤64 entries.
 
 ## Core action discovery
