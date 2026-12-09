@@ -454,7 +454,7 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
 [aria-checked="true"] > .switch { background: var(--game-text); }
 [aria-checked="true"] > .switch::after { left: 14px; background: var(--game-ink); }
 
-/* Settings: sentence-case section headings over grouped rows, each control
+/* Settings: grouped rows (a heading only where it says something), each control
    at its row's end, and dividers between groups. Black like the other menus. */
 .menuPanel[data-variant="settings"] { min-width: 300px; padding: 6px 12px 8px; font-size: var(--game-text-body); }
 .heading {
