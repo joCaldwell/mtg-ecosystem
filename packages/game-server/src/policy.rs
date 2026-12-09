@@ -35,10 +35,7 @@ pub struct Scripted;
 impl SeatPolicy for Scripted {
     fn decide(&mut self, input: &PolicyInput<'_>) -> Result<Answer, String> {
         let observation = input.observation;
-        let decision = observation
-            .decision
-            .as_ref()
-            .ok_or("no pending decision")?;
+        let decision = observation.decision.as_ref().ok_or("no pending decision")?;
         if observation.view.viewer.0 != input.seat || decision.player.0 != input.seat {
             return Err("foreign observation".into());
         }
@@ -56,7 +53,10 @@ impl SeatPolicy for Scripted {
             return Err("unexpected decision shape".into());
         };
         let index = decision.index(&wanted).ok_or("candidate not offered")?;
-        if !slots.first().is_some_and(|slot| slot.allowed.contains(&index)) {
+        if !slots
+            .first()
+            .is_some_and(|slot| slot.allowed.contains(&index))
+        {
             return Err("candidate not allowed".into());
         }
         Ok(Answer::Pick {
@@ -192,8 +192,7 @@ impl Automation {
 /// fallback used when the policy errs, overruns or offers an off-shape answer.
 pub struct Seats {
     pub automation: Automation,
-    policies: [Option<Box<dyn SeatPolicy>>; 4],
-    budget: Duration,
+    policies: [Option<(Box<dyn SeatPolicy>, Duration)>; 4],
 }
 impl Seats {
     pub const BUDGET: Duration = Duration::from_millis(200);
@@ -201,9 +200,9 @@ impl Seats {
         Self {
             automation,
             policies: std::array::from_fn(|seat| {
-                automation.seats[seat].then(|| Box::new(Scripted) as Box<dyn SeatPolicy>)
+                automation.seats[seat]
+                    .then(|| (Box::new(Scripted) as Box<dyn SeatPolicy>, Self::BUDGET))
             }),
-            budget: Self::BUDGET,
         }
     }
     /// Replace an automated seat's policy (a model, a local service).
@@ -211,8 +210,7 @@ impl Seats {
         if let Some(slot) = self.policies.get_mut(usize::from(seat))
             && slot.is_some()
         {
-            *slot = Some(policy);
-            self.budget = budget;
+            *slot = Some((policy, budget));
         }
         self
     }
@@ -221,8 +219,13 @@ impl Seats {
             .get(usize::from(seat))
             .is_some_and(Option::is_some)
     }
-    pub fn decide(&mut self, seat: u8, observation: &Observation, seed: u64) -> Result<Answer, String> {
-        let policy = self
+    pub fn decide(
+        &mut self,
+        seat: u8,
+        observation: &Observation,
+        seed: u64,
+    ) -> Result<Answer, String> {
+        let (policy, budget) = self
             .policies
             .get_mut(usize::from(seat))
             .and_then(Option::as_mut)
@@ -231,9 +234,13 @@ impl Seats {
             seat,
             observation,
             seed,
-            deadline: Instant::now() + self.budget,
+            deadline: Instant::now() + *budget,
         };
-        let shape = &observation.decision.as_ref().ok_or("no pending decision")?.shape;
+        let shape = &observation
+            .decision
+            .as_ref()
+            .ok_or("no pending decision")?
+            .shape;
         match policy.decide(&input) {
             Ok(answer) if Instant::now() <= input.deadline && shape.check(&answer).is_ok() => {
                 Ok(answer)

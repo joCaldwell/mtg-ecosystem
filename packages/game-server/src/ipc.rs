@@ -363,28 +363,28 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                 },
             }
         }
-        WorkerCommand::Clock { control } => match worker.step(Instant::now(), |worker, now| {
-            worker.clock(control, now)
-        }) {
-            Ok(status) => WorkerReply::Clocked {
-                status,
-                heads: worker.host_state().viewer_cursors,
-            },
-            Err(reason)
-                if [
-                    "worker is not paused",
-                    "exhausted clock cannot be refilled by resume",
-                    "terminal/faulted worker cannot change clock state",
-                    "invalid resource pause cause",
-                ]
-                .contains(&reason.as_str()) =>
-            {
-                WorkerReply::Error {
-                    code: WorkerErrorCode::InvalidRequest,
+        WorkerCommand::Clock { control } => {
+            match worker.step(Instant::now(), |worker, now| worker.clock(control, now)) {
+                Ok(status) => WorkerReply::Clocked {
+                    status,
+                    heads: worker.host_state().viewer_cursors,
+                },
+                Err(reason)
+                    if [
+                        "worker is not paused",
+                        "exhausted clock cannot be refilled by resume",
+                        "terminal/faulted worker cannot change clock state",
+                        "invalid resource pause cause",
+                    ]
+                    .contains(&reason.as_str()) =>
+                {
+                    WorkerReply::Error {
+                        code: WorkerErrorCode::InvalidRequest,
+                    }
                 }
+                Err(reason) => failure(&reason),
             }
-            Err(reason) => failure(&reason),
-        },
+        }
         WorkerCommand::Shutdown => match worker.flush_clock(Instant::now()) {
             Ok(()) => WorkerReply::Stopped,
             Err(reason) => failure(&reason),

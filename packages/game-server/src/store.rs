@@ -498,7 +498,8 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
         u64::try_from(cursor).map_err(error)
     }
     /// Group commit: until `end_batch`, observable commits are written to the
-    /// WAL without fsync. The caller replies to no one before `end_batch`.
+    /// WAL without fsync. Readers may see them first; power loss can take
+    /// them back (docs/game-engine-server.md, durable ownership).
     pub fn begin_batch(&mut self) {
         self.batch = true;
     }

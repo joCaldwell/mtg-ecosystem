@@ -26,7 +26,7 @@ function fixture(sink?: GameDiagnosticSink) {
   fs.writeFileSync(seat, JSON.stringify({ protocol_version: 2, bootstrap_version: 1, match_id: game.id, viewer: 0,
     engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id, catalog_sha256: identity.catalog_sha256,
     server_origin: state.origin, capability: "c".repeat(64) }), { mode: 0o600 });
-  const setStatus = (human_decision_token: string | null) => fs.writeFileSync(status, JSON.stringify({ version: 1, human_waiting_since: null, human_decision_token, human_clock_expired: false, automation_failed: false }), { mode: 0o600 });
+  const setStatus = (human_decision_token: string | null) => fs.writeFileSync(status, JSON.stringify({ version: 1, human_waiting_since: null, human_decision_token, human_clock_expired: false, stalled: false }), { mode: 0o600 });
   setStatus(null);
   const events: GameDiagnosticEvent[] = [];
   const input = { identity, state,

@@ -288,20 +288,20 @@ impl ResumeReader {
         }
         self.live.check()
     }
-    /// Why the committed head paused, read for `seat`.
-    pub(crate) fn head_pause(&self, seat: u8) -> Result<crate::worker::HeadPause, String> {
+    /// Whether the committed head paused on `seat`'s exhausted clock.
+    pub(crate) fn clock_expired(&self, seat: u8) -> Result<bool, String> {
         self.check()?;
         let record = {
             let reader = self.reader.lock().map_err(|_| "reader poisoned")?;
             self.check()?;
             reader.pinned(|| {}, |tx| store::head_record(tx))?
         };
-        let pause = match record {
-            Some(record) => crate::worker::head_pause(&record, usize::from(seat))?,
-            None => Default::default(),
+        let expired = match record {
+            Some(record) => crate::worker::clock_expired(&record, usize::from(seat))?,
+            None => false,
         };
         self.check()?;
-        Ok(pause)
+        Ok(expired)
     }
     pub(crate) fn read(&self, seat: u8) -> Result<SeatResume, String> {
         self.check()?;

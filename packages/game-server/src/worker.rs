@@ -355,29 +355,15 @@ fn debit(host: &mut HostState, elapsed: u64) {
 }
 /// Whether a committed worker record paused the game because `seat`'s own
 /// clock ran out while it held a decision. Resume cannot refill that clock.
-/// Why a committed head paused, as the lifecycle reports it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct HeadPause {
-    /// Paused on `seat`'s exhausted clock.
-    pub clock_expired: bool,
-    /// Paused because an automated seat could not answer.
-    pub automation_failed: bool,
-}
-pub(crate) fn head_pause(record: &serde_json::Value, seat: usize) -> Result<HeadPause, String> {
+pub(crate) fn clock_expired(record: &serde_json::Value, seat: usize) -> Result<bool, String> {
     let record: WorkerRecord = strict_read(&canonical(record)?)?;
     let host = record.after_host;
-    Ok(HeadPause {
-        clock_expired: host.phase
-            == (WorkerPhase::Paused {
-                reason: PauseReason::ClockExpired,
-            })
-            && host.ready.get(seat) == Some(&true)
-            && host.remaining_ns.get(seat) == Some(&0),
-        automation_failed: host.phase
-            == (WorkerPhase::Paused {
-                reason: PauseReason::AutomationFailed,
-            }),
-    })
+    Ok(host.phase
+        == (WorkerPhase::Paused {
+            reason: PauseReason::ClockExpired,
+        })
+        && host.ready.get(seat) == Some(&true)
+        && host.remaining_ns.get(seat) == Some(&0))
 }
 fn publications(
     game: &Game,
@@ -1218,65 +1204,89 @@ impl Worker {
                 WorkerPhase::Waiting => {}
                 _ => break,
             }
-            let Some(seat) = (0..4u8).find(|&s| seats.automated(s) && self.host.ready[usize::from(s)])
+            let Some(seat) =
+                (0..4u8).find(|&s| seats.automated(s) && self.host.ready[usize::from(s)])
             else {
                 break;
             };
-            if !pace.is_zero() {
+            if !pace.is_zero() && answered > 0 {
                 // Paced: one decision per step, so each one is published.
-                if answered > 0 {
-                    break;
-                }
-                if let Some(last) = self.last_automated {
-                    std::thread::sleep((last + pace).saturating_duration_since(Instant::now()));
-                }
+                break;
             }
-            let observation = observe(&self.game, seat)?;
-            let token = observation
-                .decision
-                .as_ref()
-                .ok_or("automated seat lost its decision")?
-                .id
-                .clone();
-            // Command ID and policy seed derive from the public decision
-            // token, never from the match's private seed.
-            let key = sha256(
-                format!(
-                    "mtg-server automated seat\0{}\0{seat}\0{}",
-                    self.identity.match_id,
-                    canonical(&token)?
-                )
-                .as_bytes(),
-            );
-            let seed = u64::from_str_radix(&key[32..48], 16).map_err(|e| e.to_string())?;
-            let accepted = match seats.decide(seat, &observation, seed) {
-                Ok(answer) => {
-                    let request = CommandEnvelope {
-                        protocol_version: crate::protocol::PROTOCOL_VERSION,
-                        command_id: key[..32].into(),
-                        expected_revision: Counter::new(self.host.viewer_cursors[usize::from(seat)]),
-                        command: CommandBody::Decision { token, answer },
-                    };
-                    matches!(
-                        self.submit(seat, request, Instant::now())?,
-                        SubmissionResult::Accepted { .. }
-                    )
-                }
-                Err(_) => false,
-            };
+            let accepted = self.automated_answer(seats, seat, pace);
             self.last_automated = Some(Instant::now());
             answered += 1;
-            if !accepted {
-                self.clock(
-                    ClockControl::ResourcePause {
-                        reason: PauseReason::AutomationFailed,
-                    },
-                    Instant::now(),
-                )?;
-                break;
+            match accepted {
+                Ok(true) => {}
+                // A storage failure halts the worker; recovery owns it.
+                Err(error) if self.halted => return Err(error),
+                // Anything else would repeat after recovery: pause instead.
+                Ok(false) | Err(_) => {
+                    self.clock(
+                        ClockControl::ResourcePause {
+                            reason: PauseReason::AutomationFailed,
+                        },
+                        Instant::now(),
+                    )?;
+                    break;
+                }
             }
         }
         Ok(())
+    }
+    /// One automated answer, submitted as the seat's own command. Pacing and
+    /// policy time are host time, charged to no seat's clock.
+    fn automated_answer(
+        &mut self,
+        seats: &mut crate::policy::Seats,
+        seat: u8,
+        pace: std::time::Duration,
+    ) -> Result<bool, String> {
+        let busy = Instant::now();
+        if !pace.is_zero()
+            && let Some(last) = self.last_automated
+        {
+            std::thread::sleep((last + pace).saturating_duration_since(Instant::now()));
+        }
+        let observation = observe(&self.game, seat)?;
+        let token = observation
+            .decision
+            .as_ref()
+            .ok_or("automated seat lost its decision")?
+            .id
+            .clone();
+        // Command ID and policy seed derive from the public decision
+        // token, never from the match's private seed.
+        let key = sha256(
+            format!(
+                "mtg-server automated seat\0{}\0{seat}\0{}",
+                self.identity.match_id,
+                canonical(&token)?
+            )
+            .as_bytes(),
+        );
+        let seed = u64::from_str_radix(&key[32..48], 16).map_err(|e| e.to_string())?;
+        let answer = seats.decide(seat, &observation, seed);
+        if let Some(anchor) = self.last_sample {
+            self.last_sample = Some(
+                anchor
+                    .checked_add(busy.elapsed())
+                    .ok_or("clock anchor overflow")?,
+            );
+        }
+        let request = CommandEnvelope {
+            protocol_version: crate::protocol::PROTOCOL_VERSION,
+            command_id: key[..32].into(),
+            expected_revision: Counter::new(self.host.viewer_cursors[usize::from(seat)]),
+            command: CommandBody::Decision {
+                token,
+                answer: answer?,
+            },
+        };
+        Ok(matches!(
+            self.submit(seat, request, Instant::now())?,
+            SubmissionResult::Accepted { .. }
+        ))
     }
     pub fn clock(
         &mut self,
@@ -1878,7 +1888,10 @@ mod tests {
             }
         }
         let (temp, mut worker) = create();
-        let automation = Automation { seats: [false, true, true, true], pace: Duration::ZERO };
+        let automation = Automation {
+            seats: [false, true, true, true],
+            pace: Duration::ZERO,
+        };
         worker.set_automation(
             Seats::scripted(automation)
                 .with_policy(1, Box::new(Threaded::spawn(Slow)), Duration::from_millis(2))
@@ -1894,7 +1907,12 @@ mod tests {
             assert_eq!(worker.host.ready, [true, false, false, false]);
             let observation = observe(&worker.game, 0).unwrap();
             let token = observation.decision.as_ref().unwrap().id.clone();
-            let input = PolicyInput { seat: 0, observation: &observation, seed: 0, deadline: Instant::now() };
+            let input = PolicyInput {
+                seat: 0,
+                observation: &observation,
+                seed: 0,
+                deadline: Instant::now(),
+            };
             let answer = Scripted.decide(&input).unwrap();
             let request = request(&worker, 0, id, CommandBody::Decision { token, answer });
             assert!(matches!(
@@ -2099,8 +2117,8 @@ mod tests {
         // The lifecycle reads the expired seat from the committed head.
         let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
         let record = crate::store::head_record(&db).unwrap().unwrap();
-        assert!(head_pause(&record, index).unwrap().clock_expired);
-        assert!(!head_pause(&record, (index + 1) % 4).unwrap().clock_expired);
+        assert!(clock_expired(&record, index).unwrap());
+        assert!(!clock_expired(&record, (index + 1) % 4).unwrap());
         drop(db);
         for seat in 0..4u8 {
             assert!(
