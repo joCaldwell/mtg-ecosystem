@@ -14,6 +14,7 @@ export const validatorTypes = {
   execution: 'CommandExecution', manifest: 'PublicManifest',
   resume: 'SeatResume', bootstrap: 'SeatBootstrap',
   payment_advice_request: 'PaymentAdviceRequest', payment_advice: 'PaymentAdviceResponse',
+  autopilot_request: 'AutopilotRequest', autopilot: 'AutopilotResult',
   presentation_descriptor: 'PresentationDescriptor', presentation: 'PresentationArtifact', client_config: 'ClientConfig',
 };
 

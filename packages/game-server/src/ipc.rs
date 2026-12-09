@@ -1,7 +1,10 @@
 //! Host-private, length-prefixed stdio protocol. Never route these DTOs to HTTP.
 pub use crate::worker::WorkerIdentity;
 use crate::{
-    protocol::{CommandEnvelope, CommandExecution, ExecutionStatus, StreamPage, SubmissionResult},
+    protocol::{
+        AutopilotRequest, AutopilotResult, CommandEnvelope, CommandExecution, ExecutionStatus,
+        StreamPage, SubmissionResult,
+    },
     worker::{ClockControl, Worker},
 };
 use mtg_contracts::{Catalog, strict_read};
@@ -28,6 +31,7 @@ pub enum WorkerCommand {
     Page { seat: u8, after: u64, limit: u32 },
     Execution { seat: u8, command_id: String },
     Clock { control: ClockControl },
+    Autopilot { seat: u8, request: AutopilotRequest },
     Shutdown,
 }
 impl WorkerCommand {
@@ -36,7 +40,8 @@ impl WorkerCommand {
             Self::Submit { seat, .. }
             | Self::CancelQueued { seat, .. }
             | Self::Page { seat, .. }
-            | Self::Execution { seat, .. } => Some(*seat),
+            | Self::Execution { seat, .. }
+            | Self::Autopilot { seat, .. } => Some(*seat),
             _ => None,
         };
         if seat.is_some_and(|seat| seat >= 4)
@@ -97,6 +102,11 @@ pub enum WorkerReply {
         status: ExecutionStatus,
         heads: Heads,
     },
+    Autopilot {
+        result: AutopilotResult,
+        status: ExecutionStatus,
+        heads: Heads,
+    },
     Page {
         page: Box<StreamPage>,
     },
@@ -114,7 +124,8 @@ impl WorkerReply {
             Self::Ready { ready } => Some(&ready.status),
             Self::Submission { status, .. }
             | Self::Advanced { status, .. }
-            | Self::Clocked { status, .. } => Some(status),
+            | Self::Clocked { status, .. }
+            | Self::Autopilot { status, .. } => Some(status),
             _ => None,
         }
     }
@@ -123,7 +134,8 @@ impl WorkerReply {
             Self::Ready { ready } => Some(ready.heads),
             Self::Submission { heads, .. }
             | Self::Advanced { heads, .. }
-            | Self::Clocked { heads, .. } => Some(*heads),
+            | Self::Clocked { heads, .. }
+            | Self::Autopilot { heads, .. } => Some(*heads),
             _ => None,
         }
     }
@@ -382,6 +394,26 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                         code: WorkerErrorCode::InvalidRequest,
                     }
                 }
+                Err(reason) => failure(&reason),
+            }
+        }
+        WorkerCommand::Autopilot { seat, request } => {
+            let token = request.pay.as_ref().map(|pay| pay.token.clone());
+            let mut paying = false;
+            match worker.step(Instant::now(), |worker, _| {
+                paying = worker.set_autopilot(seat, request)?;
+                Ok(worker.host_state().phase.execution_status())
+            }) {
+                // The step ran the payment: it is paying only once it moved
+                // past the decision the client asked from.
+                Ok(status) => WorkerReply::Autopilot {
+                    result: AutopilotResult {
+                        protocol_version: crate::protocol::PROTOCOL_VERSION,
+                        paying: paying && worker.open_decision(seat) != token,
+                    },
+                    status,
+                    heads: worker.host_state().viewer_cursors,
+                },
                 Err(reason) => failure(&reason),
             }
         }

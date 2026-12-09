@@ -274,6 +274,9 @@ pub struct Worker {
     halted: bool,
     automation: Option<crate::policy::Seats>,
     last_automated: Option<Instant>,
+    /// Answers each seat asked the host to give (autopilot.rs); volatile.
+    autopilot: [crate::autopilot::Autopilot; 4],
+    catalog: std::sync::Arc<Catalog>,
 }
 
 fn bounded_read(path: &Path, limit: u64) -> Result<String, String> {
@@ -520,6 +523,7 @@ impl Worker {
         {
             return Err("worker storage requires Unix private directories".into());
         }
+        let kept = std::sync::Arc::new(catalog.clone());
         let prepared = Prepared::admit_pod(catalog.clone(), config.clone())
             .map_err(|e| format!("match admission: {e:?}"))?;
         let identity = WorkerIdentity::from_prepared(&prepared, match_id);
@@ -567,6 +571,8 @@ impl Worker {
             ),
             automation: None,
             last_automated: None,
+            autopilot: Default::default(),
+            catalog: kept.clone(),
             halted: false,
         })
     }
@@ -603,6 +609,7 @@ impl Worker {
         if sha256(checkpoint.as_bytes()) != bootstrap.checkpoint_sha256 {
             return Err("initial checkpoint file hash mismatch".into());
         }
+        let kept = std::sync::Arc::new(catalog.clone());
         let prepared = Prepared::admit_pod(catalog, bootstrap.config.clone())
             .map_err(|e| format!("match admission: {e:?}"))?;
         let identity = WorkerIdentity::from_prepared(&prepared, &bootstrap.match_id);
@@ -716,6 +723,8 @@ impl Worker {
             halted: false,
             automation: None,
             last_automated: None,
+            autopilot: Default::default(),
+            catalog: kept.clone(),
         })
     }
     /// Pure worker-owned query. No durable writes, publication or action-clock charge.
@@ -1184,9 +1193,10 @@ impl Worker {
     /// Each answer is the seat's own submission: same decoder, revision check
     /// and core validation as a human command.
     fn automate(&mut self) -> Result<(), String> {
-        let Some(mut seats) = self.automation.take() else {
-            return Ok(());
-        };
+        let mut seats = self
+            .automation
+            .take()
+            .unwrap_or_else(|| crate::policy::Seats::scripted(Default::default()));
         let result = self.automate_with(&mut seats);
         self.automation = Some(seats);
         result
@@ -1203,6 +1213,17 @@ impl Worker {
                 }
                 WorkerPhase::Waiting => {}
                 _ => break,
+            }
+            // A seat's own autopilot answers first and is never paced: the
+            // decisions it answers never reach a step boundary.
+            if let Some((seat, token, answer)) = self.piloted(seats)? {
+                answered += 1;
+                if !self.piloted_answer(seat, token.clone(), answer)? {
+                    let pilot = &mut self.autopilot[usize::from(seat)];
+                    pilot.pay = None;
+                    pilot.skip = Some(token);
+                }
+                continue;
             }
             let Some(seat) =
                 (0..4u8).find(|&s| seats.automated(s) && self.host.ready[usize::from(s)])
@@ -1233,6 +1254,108 @@ impl Worker {
             }
         }
         Ok(())
+    }
+    /// The first non-automated ready seat whose autopilot answers its decision.
+    fn piloted(
+        &mut self,
+        seats: &crate::policy::Seats,
+    ) -> Result<Option<(u8, mtg_core::DecisionToken, Answer)>, String> {
+        for seat in 0..4u8 {
+            let index = usize::from(seat);
+            let pilot = &self.autopilot[index];
+            if seats.automated(seat)
+                || !self.host.ready[index]
+                || (pilot.stops.is_none() && pilot.pay.is_none())
+            {
+                continue;
+            }
+            let Ok(observation) = observe(&self.game, seat) else {
+                continue;
+            };
+            let Some(token) = observation.decision.as_ref().map(|d| d.id.clone()) else {
+                continue;
+            };
+            if let Some(answer) = self.autopilot[index].answer(&self.catalog, &observation) {
+                return Ok(Some((seat, token, answer)));
+            }
+        }
+        Ok(None)
+    }
+    /// An autopilot answer, submitted as the seat's own command.
+    fn piloted_answer(
+        &mut self,
+        seat: u8,
+        token: mtg_core::DecisionToken,
+        answer: Answer,
+    ) -> Result<bool, String> {
+        let key = sha256(
+            format!(
+                "mtg-server autopilot\0{}\0{seat}\0{}",
+                self.identity.match_id,
+                canonical(&token)?
+            )
+            .as_bytes(),
+        );
+        let request = CommandEnvelope {
+            protocol_version: crate::protocol::PROTOCOL_VERSION,
+            command_id: key[..32].into(),
+            expected_revision: Counter::new(self.host.viewer_cursors[usize::from(seat)]),
+            command: CommandBody::Decision { token, answer },
+        };
+        Ok(matches!(
+            self.submit(seat, request, Instant::now())?,
+            SubmissionResult::Accepted { .. }
+        ))
+    }
+    /// The id of the seat's open decision, if any.
+    pub fn open_decision(&self, seat: u8) -> Option<mtg_core::DecisionToken> {
+        observe(&self.game, seat)
+            .ok()?
+            .decision
+            .filter(|d| d.player.0 == seat)
+            .map(|d| d.id)
+    }
+    /// Replaces the seat's stops and starts auto-pay when asked for the open
+    /// payment decision at the seat's current revision and core advises one.
+    /// The decision open now is never answered by new stops: the client may
+    /// be answering it. True when auto-pay started.
+    pub fn set_autopilot(
+        &mut self,
+        seat: u8,
+        request: crate::protocol::AutopilotRequest,
+    ) -> Result<bool, String> {
+        if seat >= 4 || self.halted {
+            return Err("invalid autopilot seat".into());
+        }
+        // Setup has no observation yet: the stops wait for the first decision.
+        let observation = observe(&self.game, seat).ok();
+        let open = self.open_decision(seat);
+        let revision = self.store.viewer_cursor(seat)?;
+        let pilot = &mut self.autopilot[usize::from(seat)];
+        pilot.stops = request.stops;
+        pilot.skip = open.clone();
+        pilot.pay = None;
+        let Some(pay) = request.pay else {
+            return Ok(false);
+        };
+        let Some(observation) = observation else {
+            return Ok(false);
+        };
+        if !matches!(self.host.phase, WorkerPhase::Waiting)
+            || pay.expected_revision.get() != revision
+            || open.as_ref() != Some(&pay.token)
+        {
+            return Ok(false);
+        }
+        use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
+        let (PaymentAdvice::Answer { stack, .. } | PaymentAdvice::Plan { stack, .. }) =
+            match payment_advice(&self.catalog, &observation) {
+                Some(advice) => advice,
+                None => return Ok(false),
+            };
+        pilot.skip = None;
+        pilot.pay = Some(crate::autopilot::Paying::new(stack));
+        Ok(true)
     }
     /// One automated answer, submitted as the seat's own command. Pacing and
     /// policy time are host time, charged to no seat's clock.
@@ -1946,6 +2069,110 @@ mod tests {
         drop(worker);
         let recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
         assert_eq!(recovered.head, head);
+    }
+    #[test]
+    fn autopilot_passes_and_pays_for_the_human_inside_one_step() {
+        use crate::policy::{Automation, PolicyInput, Scripted, SeatPolicy, Seats};
+        use crate::protocol::{AutoPay, AutopilotRequest, PassStops, StackRule};
+        use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
+        use mtg_core::{Reason, TurnStep};
+        let (_temp, mut worker) = create();
+        worker.set_automation(Seats::scripted(Automation {
+            seats: [false, true, true, true],
+            pace: Duration::ZERO,
+        }));
+        let pilot = |worker: &mut Worker, pay: Option<AutoPay>| {
+            let mut paying = false;
+            let request = AutopilotRequest {
+                protocol_version: crate::protocol::PROTOCOL_VERSION,
+                stops: Some(PassStops {
+                    own: vec![TurnStep::PrecombatMain],
+                    others: vec![],
+                    stack: StackRule::Always,
+                    attacked: false,
+                    idle: false,
+                }),
+                pay,
+            };
+            let status = worker
+                .step(Instant::now(), |worker, _| {
+                    paying = worker.set_autopilot(0, request)?;
+                    Ok(worker.host_state().phase.execution_status())
+                })
+                .unwrap();
+            (status, paying)
+        };
+        let run = |worker: &mut Worker, mut status: ExecutionStatus| {
+            for _ in 0..1000 {
+                if !matches!(status, ExecutionStatus::Running) {
+                    return status;
+                }
+                status = worker.step(Instant::now(), Worker::advance).unwrap();
+            }
+            panic!("worker progress limit");
+        };
+        let mut human = Scripted::default();
+        let mut status = pilot(&mut worker, None).0;
+        for id in 0..60 {
+            status = run(&mut worker, status);
+            assert!(matches!(status, ExecutionStatus::Waiting));
+            let observation = observe(&worker.game, 0).unwrap();
+            let decision = observation.decision.clone().unwrap();
+            let view = &observation.view;
+            // One stop: an empty-stack priority reaches the human only there.
+            if id > 0 && matches!(decision.reason, Reason::Priority) && view.stack.is_empty() {
+                assert_eq!(
+                    (view.turn.step, view.turn_owner),
+                    (TurnStep::PrecombatMain, view.viewer)
+                );
+            }
+            if let Some(PaymentAdvice::Answer { stack, .. } | PaymentAdvice::Plan { stack, .. }) =
+                payment_advice(&worker.catalog, &observation)
+            {
+                let expected_revision = Counter::new(worker.host.viewer_cursors[0]);
+                let (next, paying) = pilot(
+                    &mut worker,
+                    Some(AutoPay {
+                        expected_revision,
+                        token: decision.id,
+                    }),
+                );
+                assert!(paying);
+                // One request finished the payment, by any number of host steps.
+                run(&mut worker, next);
+                let after = observe(&worker.game, 0).unwrap();
+                assert!(
+                    after
+                        .view
+                        .stack
+                        .iter()
+                        .any(|row| row.handle.as_ref() == Some(&stack) && row.cast_complete)
+                );
+                return;
+            }
+            let input = PolicyInput {
+                seat: 0,
+                observation: &observation,
+                seed: 0,
+                deadline: Instant::now(),
+            };
+            let answer = human.decide(&input).unwrap();
+            let request = request(
+                &worker,
+                0,
+                id,
+                CommandBody::Decision {
+                    token: decision.id.clone(),
+                    answer,
+                },
+            );
+            assert!(matches!(
+                worker.submit(0, request, Instant::now()).unwrap(),
+                SubmissionResult::Accepted { .. }
+            ));
+            status = ExecutionStatus::Running;
+        }
+        panic!("the human never paid for a spell");
     }
     #[test]
     fn seat_resume_is_committed_pure_private_and_survives_recovery() {

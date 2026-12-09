@@ -58,7 +58,7 @@ const generatorOptions = {
   unknownAny: true, unreachableDefinitions: true,
 };
 const files = [];
-for (const [key, title] of [['command', 'CommandEnvelope'], ['stream', 'StreamPage'], ['submission', 'SubmissionResult'], ['execution', 'CommandExecution'], ['manifest', 'PublicManifest'], ['resume', 'SeatResume'], ['payment_advice_request', 'PaymentAdviceRequest'], ['payment_advice', 'PaymentAdviceResponse'], ['bootstrap', 'SeatBootstrap'], ['presentation_descriptor', 'PresentationDescriptor'], ['client_config', 'ClientConfig'], ['presentation', 'PresentationArtifact']]) {
+for (const [key, title] of [['command', 'CommandEnvelope'], ['stream', 'StreamPage'], ['submission', 'SubmissionResult'], ['execution', 'CommandExecution'], ['manifest', 'PublicManifest'], ['resume', 'SeatResume'], ['payment_advice_request', 'PaymentAdviceRequest'], ['payment_advice', 'PaymentAdviceResponse'], ['autopilot_request', 'AutopilotRequest'], ['autopilot', 'AutopilotResult'], ['bootstrap', 'SeatBootstrap'], ['presentation_descriptor', 'PresentationDescriptor'], ['client_config', 'ClientConfig'], ['presentation', 'PresentationArtifact']]) {
   const schema = allSchemas[key];
   if (schema.$schema !== 'http://json-schema.org/draft-07/schema#') throw new Error(`Unexpected ${key} schema dialect`);
   localOnly(schema);

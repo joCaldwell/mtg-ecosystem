@@ -277,6 +277,10 @@ fn reply_matches(command: &WorkerCommand, reply: &WorkerReply) -> bool {
                 WorkerReply::Execution { .. }
             )
             | (WorkerCommand::Clock { .. }, WorkerReply::Clocked { .. })
+            | (
+                WorkerCommand::Autopilot { .. },
+                WorkerReply::Autopilot { .. }
+            )
             | (WorkerCommand::Shutdown, WorkerReply::Stopped)
     )
 }
