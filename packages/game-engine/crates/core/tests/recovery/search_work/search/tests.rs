@@ -148,9 +148,13 @@ fn reconstruction_budget_forks_restore_and_complete_accounting_are_strict() {
     let (mut big, mut short, mut dup) = (p.clone(), p.clone(), p);
     big.seats[1].ordered_library[0].symbol = "x".repeat(129);
     assert!(big.assignment_digest().is_err());
+    assert!(matches!(
+        SampledGame::build(cat(), &c, big, Budget::new(0)),
+        SampleBuildOutcome::Rejected(SearchRejection::InvalidProposal(_))
+    ));
     short.seats[1].ordered_library.pop();
     dup.seats[1].ordered_library[0].symbol = dup.seats[2].ordered_library[0].symbol.clone();
-    for bad in [big, short, dup] {
+    for bad in [short, dup] {
         let r = SampledGame::build(cat(), &c, bad, Budget::unlimited());
         assert!(matches!(
             r,
