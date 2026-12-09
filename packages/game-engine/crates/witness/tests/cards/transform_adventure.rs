@@ -420,7 +420,7 @@ fn adventurer_commander_casts_its_adventure_from_the_command_zone() {
     assert!(printed.characteristics.legendary);
     let source: serde_json::Value = serde_json::from_str(&printed.provenance.source_json).unwrap();
     let facts = mtg_contracts::bulk_catalog::BulkCardFacts::from_source(&source).unwrap();
-    assert!(facts.legendary_creature);
+    assert!(facts.commander);
     let mut game = Game::new(
         lands(
             board(&[SMAUG])

@@ -43,7 +43,8 @@ pub(super) fn lower(
     if !counters.is_empty() && !library::zone_is(to, ast::Zone::Battlefield, None, None) {
         return Err(step("move-zone", "entry_modifier"));
     }
-    // CR 122.6: only a printed target carries entry counters.
+    // CR 122.6: only a printed target or a dies trigger's returned card
+    // carries entry counters.
     let uncountered = || {
         if counters.is_empty() {
             Ok(())
@@ -157,13 +158,12 @@ pub(super) fn lower(
                 Some(ast::EffectMoveZoneController::Owner) => PlayerExpr::OwnerOf { object },
                 None | Some(ast::EffectMoveZoneController::You) => PlayerExpr::you(cx.context),
             };
-            uncountered()?;
             return Ok(cx.act(Verb::Move {
                 what: SetExpr::One { object },
                 to: Destination::Battlefield {
                     controller,
                     tapped: tapped_entry,
-                    counters: vec![],
+                    counters,
                 },
             }));
         }
