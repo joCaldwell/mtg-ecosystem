@@ -1,7 +1,7 @@
 // Searching multiple zones is one instruction. The number and qualities of
 // found cards apply across those zones, while hidden/public search rules are
 // applied to each source zone (CR 701.23a-d, 701.23h).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { SearchZones, ZoneRef } from '../ast.ts';
 import { Cursor } from './cursor.ts';
 import { parseZoneRef } from './refs.ts';

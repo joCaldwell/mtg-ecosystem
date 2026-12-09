@@ -1,7 +1,7 @@
 //! CR 305.9: a land that is also an artifact is only played, never cast.
 //! CR 205.2b: on the battlefield it meets an artifact filter and a land
 //! filter, and fails a nonland one.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::definition_tiers;
 use mtg_core::testkit::*;
 use mtg_witness::equipped::pay_and_resolve;

@@ -1,6 +1,6 @@
 //! CR 707.10: one player copies a spell or ability on the stack, or a spell
 //! in a cast event.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 fn player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {

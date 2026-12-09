@@ -81,7 +81,7 @@ export function MemoriesPage() {
             options={[
               { value: "all", label: "All scopes" },
               { value: "global", label: "Global" },
-              ...scopes.map(deck => ({ value: String(deck.id), label: `${deck.name}${deck.category === "archived" ? " · Archived" : ""}` })),
+              ...scopes.map(deck => ({ value: String(deck.id), label: `${deck.name}${deck.category === "archived" ? ", archived" : ""}` })),
             ]}
             value={String(scope)}
             onChange={value => setScope(value === "all" || value === "global" ? value : Number(value))}

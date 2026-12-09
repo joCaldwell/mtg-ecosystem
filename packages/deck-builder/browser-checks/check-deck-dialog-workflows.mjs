@@ -119,7 +119,7 @@ try {
   await button(slots, "Close").last().click();
 
   await page.goto(`/deck/${shared.deck.id}`);
-  await page.getByRole("button", { name: /^Share(?: ·|$)/ }).click();
+  await page.getByRole("button", { name: /^Share(?:,|$)/ }).click();
   const sharing = page.getByRole("dialog", { name: "Share this deck", exact: true });
   const pendingShare = await holdFailure(`**/api/decks/${shared.deck.id}/sharing`, "PATCH");
   await button(sharing, "Private").click();

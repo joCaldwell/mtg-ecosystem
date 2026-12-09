@@ -1,7 +1,7 @@
 // Putting stickers on objects (CR 123.3). The sticker itself is chosen by
 // the acting player from the sheets they have access to as the instruction
 // is performed; the text only says which kind and which object.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, ObjectRef, PlayerRef, StickerKind } from '../ast.ts';
 import type { Cursor } from './cursor.ts';
 

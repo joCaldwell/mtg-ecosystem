@@ -3,7 +3,7 @@
 //! owner's zone, or enters under the mover's control (CR 110.2a). Entry
 //! questions precede the move proposal. The batch settles the proposed
 //! destinations together, including a commander's owner choice.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::Destination;
 

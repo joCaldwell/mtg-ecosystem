@@ -38,7 +38,7 @@ impl RulesTxn {
 
     // CR 903.8 / 601.2f: use completed prior command-origin casts of this
     // physical commander by this caster. Pinned official rules:
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(crate) fn casting_cost(
         &self,

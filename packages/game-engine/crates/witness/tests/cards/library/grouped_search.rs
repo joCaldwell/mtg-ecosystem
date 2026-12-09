@@ -1,6 +1,6 @@
 //! CR 201.2b, 608.2c, 701.23a–b, h: one private search, a legal group,
 //! and one simultaneous move and shuffle.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 macro_rules! records {

@@ -1,6 +1,6 @@
 //! CR 615.1, 615.7, 611.2a: prevention effects created by a resolving spell
 //! or ability, lasting this turn.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{DamageKindFilter, PreventionShield, PreventionSources, ResolvedPrevention};
 

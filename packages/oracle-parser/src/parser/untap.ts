@@ -1,7 +1,7 @@
 // Turn-step untapping restrictions, distinct from an unconditional "can't
 // untap" instruction. CR 502.3, 611.2a and 611.3 govern the affected action,
 // durations, and the difference between resolution-created and static effects.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, ObjectRef, StaticEffect, UntapStepWindow } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { isTargetedPlayerRef, parseCondition, parseDuration, parseObjectRef, targetSelectionProvenance } from "./refs.ts";

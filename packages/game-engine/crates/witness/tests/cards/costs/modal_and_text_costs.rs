@@ -1,5 +1,5 @@
 //! CR 601.2b/f–h, 702.41, 702.42, 702.96, 702.114, 702.120 and 702.138.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 const R7: &str = mtg_witness::CURRENT_MANIFEST;

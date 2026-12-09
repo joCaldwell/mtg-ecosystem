@@ -1,7 +1,7 @@
 //! CR 500.8: effects that add combat and main phases. An added main phase
 //! is a postcombat main phase (CR 505.1a); "your second main phase" is the
 //! turn's second main phase only (CR 505.1b).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;
 use mtg_witness::equipped::pay_to_priority;

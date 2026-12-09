@@ -1,6 +1,6 @@
 //! Upkeep keywords lowered to their defining triggers, from exact current-cut
 //! source on private boards: CR 702.30a (echo), 603.4, 118.12.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 const MOGG_WAR_MARSHAL: &str = record!("7b8f4879-578e-40e4-863a-41d0c32c6bdd");

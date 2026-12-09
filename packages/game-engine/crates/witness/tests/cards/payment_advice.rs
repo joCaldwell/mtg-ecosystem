@@ -1,5 +1,5 @@
 //! CR 601.2g–h, 605.3: a preview of the offered spell payment is read-only.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::HybridPayment;
 use mtg_core::mana_advice::{
     ActivationAdvice, PaymentAdvice, payment_advice, payment_advice_with_limit,

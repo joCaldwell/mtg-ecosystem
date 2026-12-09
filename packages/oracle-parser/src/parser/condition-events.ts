@@ -1,7 +1,7 @@
 // Conditions about one particular earlier event of an identified object:
 // how it entered the battlefield, what an instruction did "this way".
 // CR 400.7, 603.4, 603.6a, 608.2c/h:
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Comparison, Condition, ObjectRef, PlayerHistoryAction, PlayerRef } from "../ast.ts";
 import type { ConditionGrammar } from "./conditions.ts";
 import { Cursor } from "./cursor.ts";

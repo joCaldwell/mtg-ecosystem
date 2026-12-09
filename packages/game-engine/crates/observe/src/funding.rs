@@ -1,6 +1,6 @@
 //! Funding codes certify what the choosing player can establish from the
 //! published pool and fixed-color intrinsic lands (CR 106, 302.6, 305.6).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::{
     CardKind, Catalog, ChosenCostAction, Color, KeywordAbility, Quantity, basic_land_color,
 };

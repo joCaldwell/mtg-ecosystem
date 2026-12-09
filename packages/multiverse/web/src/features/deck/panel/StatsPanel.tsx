@@ -25,7 +25,7 @@ export function StatsPanel({ headingLevel = 2 }: { headingLevel?: 2 | 3 }) {
           <div><dt>Lands</dt><dd>{computed.land_count}</dd></div>
           <div><dt>Avg. nonland MV</dt><dd>{computed.average_mana_value == null ? "—" : computed.average_mana_value.toFixed(1)}</dd></div>
         </dl>
-        {!viewer && <Text size="md" tone="soft">{computed.unslotted_count} unfiled · {computed.maybe_count} on the maybe list</Text>}
+        {!viewer && <Text size="md" tone="soft">{computed.unslotted_count} unfiled, {computed.maybe_count} on the maybe list</Text>}
       </section>
 
       <section className={styles.section}>

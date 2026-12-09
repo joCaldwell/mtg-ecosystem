@@ -414,7 +414,7 @@ impl Walk<'_, '_> {
         // CR 113.6, 400.7, 611.2c: the executor captures battlefield
         // incarnations. An ability's off-battlefield source requires a
         // different capture, even if the card later enters the battlefield.
-        // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+        // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
         if *what == SetExpr::source() && self.env.source_zone != FunctioningZone::Battlefield {
             return unaudited("continuous effect on a source outside the battlefield");
         }

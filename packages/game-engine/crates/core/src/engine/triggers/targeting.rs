@@ -1,7 +1,7 @@
-//! CR 115.1, 601.2c/i, 602.2b, 603.3d, 733.1: choosing targets captures
+//! CR 115.1, 601.2c/i, 602.2b, 603.3d, 734.1: choosing targets captures
 //! observers before the costs are paid. Successful announcements publish the
 //! triggers; reversing an announcement drops its captured matches.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

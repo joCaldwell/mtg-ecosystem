@@ -1,6 +1,6 @@
 //! CR 601.2b/f and 702.33d/e: announcement declarations persist on this exact
 //! invocation. A spell copy retains those decisions under CR 707.10.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 pub(super) fn alternative_cost_in_zone(

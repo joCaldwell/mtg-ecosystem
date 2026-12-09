@@ -1,7 +1,7 @@
 // Purposes other than casting a spell or activating an ability that produced
 // mana can be limited to (CR 106.6): special-action costs (116.2), costs of a
 // named keyword, and costs described by a symbol they contain.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ManaSpendingUse } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseFilter } from "./refs.ts";

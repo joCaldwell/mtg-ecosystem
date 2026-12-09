@@ -18,7 +18,7 @@ const TABS: Array<{ tab: Tab; label: string }> = [
 function section(route: Route): Tab | "inbox" | null {
   switch (route.page) {
     case "home": case "browse": case "inbox": return route.page;
-    case "decks": case "deck": return "decks";
+    case "decks": case "deck": case "review": return "decks";
     case "shared": case "user": return "browse";
     case "playgroups": case "playgroup": return "playgroups";
     case "play": case "live-game": case "servers": return "play";

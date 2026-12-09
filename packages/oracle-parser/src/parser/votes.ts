@@ -2,7 +2,7 @@
 // A result clause is only meaningful after a vote that offered that choice
 // in the same instruction sequence, so every reference is validated by
 // `voteReferencesResolved` (called from parseSentences).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Condition, Effect, ObjectFilter, ObjectRef, PlayerFilter, PlayerRef, Sentence, VoteChoices } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";

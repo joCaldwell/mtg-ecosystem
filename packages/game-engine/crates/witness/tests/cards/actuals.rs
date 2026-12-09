@@ -5,8 +5,8 @@
 //! modes (state digest, pending and placed triggers, ledger, the next
 //! authorized decision and the published actuals), with and without a
 //! matching listener, and replays, restores and forks at every quantum.
-//! CR 111.1-2, 111.13, 400.7, 603.2c, 603.6a, 603.10a, 608.3, 700.4, 733.1:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! CR 111.1-2, 111.13, 400.7, 603.2c, 603.6a, 603.10a, 608.3, 700.4, 734.1:
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use history_query::HistoryFact;
 use mtg_contracts::kir::CounterKind;
 use mtg_core::testkit::*;
@@ -413,7 +413,7 @@ fn counter_members(journal: &ActualJournal) -> Vec<(&Actual, &CounterChange)> {
         .collect()
 }
 
-/// CR 122.6, 701.34a, 714.2b: the Saga and planeswalker get counters at
+/// CR 122.6, 701.34a, 715.2b: the Saga and planeswalker get counters at
 /// the same time. Only the Saga has a counter trigger. The following draw
 /// and its private card stay outside the other three viewers' observations.
 fn proliferate_actuals(mode: TraceMode, include_saga: bool) -> (Game, ActualJournal) {

@@ -1,7 +1,7 @@
 //! Finite permanent removal. Pinned CR 115, 202.3a, 406.1–3, 601.2c/h,
 //! 602.2b, 603.3d/5, 608.2b/c/h, 701.6a/8a-b/13a/19c, 704.5d/m/n,
 //! 903.9a and 903.10a:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 // See docs/game-engine-architecture.md#runtime-invariants.

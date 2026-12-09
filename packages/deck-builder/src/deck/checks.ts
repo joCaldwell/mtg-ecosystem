@@ -57,7 +57,7 @@ function readChecks(db: Database, actor: Actor, deckId: number): Finding[] {
       title: `Deck is ${computed.card_count}/100`,
       detail:
         computed.delta_to_100 < 0
-          ? `${cardCount(-computed.delta_to_100)} short of 100 · commanders count, companions don't`
+          ? `${cardCount(-computed.delta_to_100)} short of 100. Commanders count toward it; companions don't.`
           : `${cardCount(computed.delta_to_100)} over 100`,
     });
   }
@@ -142,8 +142,8 @@ function readChecks(db: Database, actor: Actor, deckId: number): Finding[] {
       findings.push({
         key: `slot_${s.status}:${s.slot_id}`,
         severity: "warn",
-        title: `${s.name} is ${s.status} target (${s.count}/${s.target_min ?? 0}–${s.target_max ?? "∞"})`,
-        detail: `${cardCount(Math.abs(s.delta))} ${s.status === "under" ? "below the minimum" : "above the maximum"}. Targets are soft — adjust the slot target if this count is deliberate.`,
+        title: `${s.name} is ${s.status} target, ${s.count} of ${s.target_min ?? 0}–${s.target_max ?? "∞"}`,
+        detail: `${cardCount(Math.abs(s.delta))} ${s.status === "under" ? "below the minimum" : "above the maximum"}. Targets are soft, so change the target if this count is deliberate.`,
       });
     }
   }

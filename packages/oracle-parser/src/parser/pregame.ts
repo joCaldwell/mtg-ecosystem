@@ -2,7 +2,7 @@
 // (CR 103.6) and deck-construction rules (CR 100.2a, 113.6n). They are
 // neither resolving instructions nor battlefield statics, so each complete
 // sentence is matched as a whole and anything else stays unparsed.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectRef, Sentence, StaticEffect } from "../ast.ts";
 import { wordNumber } from "../vocab.ts";
 import type { Cursor } from "./cursor.ts";

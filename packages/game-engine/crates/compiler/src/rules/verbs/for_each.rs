@@ -1,5 +1,5 @@
 //! "For each [object], [instruction]" (CR 608.2c, 608.2f, 608.2h).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 /// CR 608.2f: an action taken on multiple objects is processed

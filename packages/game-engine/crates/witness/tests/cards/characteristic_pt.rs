@@ -1,6 +1,6 @@
 //! Characteristic-defining power and toughness from exact current-cut source.
 //! Pinned CR 107.3, 208.2a, 604.3, 613.4a, 613.4c, 704.5f:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {

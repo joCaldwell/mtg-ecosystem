@@ -1,7 +1,7 @@
 // Trigger event productions, called from triggers.ts after the
 // When/Whenever opener. Each production consumes one complete event phrase or
 // leaves the cursor untouched; no word is skipped.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Comparison, ObjectFilter, ObjectRef, PlayerRef, Trigger, ZoneRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { isPluralPlayerRef, parseComparison, parseFilter, parseObjectRef, parsePlayerRef, parseZoneRef } from "./refs.ts";
@@ -173,7 +173,7 @@ function parseEventObject(c: Cursor): { what: FilterRef; grouping?: "one-or-more
 
 /** Keyword-action and game events whose subject is the acting player, after
  * that player was parsed. CR 104.3, 309.7, 701.23, 701.24, 701.30, 701.34,
- * 701.43, 705.2, 725.3. */
+ * 701.43, 705.2, 726.3. */
 export function parsePlayerKeywordEvent(c: Cursor, who: PlayerRef): Trigger | null {
   return c.attempt((c): Trigger | null => {
     if (hasTarget(who) || isPluralPlayerRef(who)) return null;
@@ -215,7 +215,7 @@ export function parsePlayerKeywordEvent(c: Cursor, who: PlayerRef): Trigger | nu
     if (payment) return payment;
     // CR 119.4. Only the bare "pay life" is the event; a quantity is not.
     if (c.word("pay", "pays") !== null) return c.word("life") !== null ? { trigger: "pays-life", who } : null;
-    // CR 702.143c, 701.57b, 701.62b, 701.67c, 701.51c, 701.52a, 702.174c, 719.3a, 701.54a.
+    // CR 702.143c, 701.57b, 701.62b, 701.67c, 701.51c, 701.52a, 702.174c, 720.3a, 701.54a.
     const action = c.attempt((c): Trigger | null => {
       if (c.word("foretell", "foretells") !== null) return c.words("a", "card") ? { trigger: "foretells", who } : null;
       if (c.word("discover", "discovers") !== null) return { trigger: "discovers", who };
@@ -324,7 +324,7 @@ export function parsePlayerKeywordEvent(c: Cursor, who: PlayerRef): Trigger | nu
  * you" happens once the tempted player has completed the 701.54a actions. */
 export function parseGameEvent(c: Cursor): Trigger | null {
   return c.attempt((c): Trigger | null => {
-    // CR 714.2e: "the final chapter ability of a Saga you control triggers / resolves".
+    // CR 715.2e: "the final chapter ability of a Saga you control triggers / resolves".
     const chapter = c.attempt((c): Trigger | null => {
       if (!c.words("the", "final", "chapter", "ability", "of") || c.word("a", "an") === null) return null;
       const filter = parseFilter(c);
@@ -362,7 +362,7 @@ export function parseGameEvent(c: Cursor): Trigger | null {
     if (upkeep) return upkeep;
     if (c.words("the", "ring", "tempts", "you")) return { trigger: "ring-tempts", who: { player: "you" } };
     if (c.words("players", "finish", "voting")) return { trigger: "players-finish-voting" };
-    // CR 731.1a. The usual pair "day becomes night or night becomes day" is
+    // CR 732.1a. The usual pair "day becomes night or night becomes day" is
     // two alternative events joined by the caller.
     if (c.words("day", "becomes", "night")) return { trigger: "day-night-changes", to: "night" };
     if (c.words("night", "becomes", "day")) return { trigger: "day-night-changes", to: "day" };

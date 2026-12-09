@@ -198,9 +198,9 @@ fn incomplete_parse() -> Failure {
     unsupported("status", "complete-card parsing is required")
 }
 
-/// CR 712.3, 712.8, 715.2: each face of a double-faced card, and each part
+/// CR 712.3, 712.6, 716.2: each face of a double-faced card, and each part
 /// of an adventurer, is an independent printed set of characteristics.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
     if row.exclusion.is_some() {
         return Err(invalid("printed.P1", "excluded record has no parse"));
@@ -281,9 +281,9 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
                     "card name does not match its printed parts",
                 ));
             }
-            // CR 709.4b, 715.2, 202.2: split and adventurer parts have no color indicator,
+            // CR 709.4b, 716.2, 202.2: split and adventurer parts have no color indicator,
             // and each part's colors follow its own mana cost; double-faced
-            // faces print their colors (CR 712.8).
+            // faces print their colors (CR 712.6).
             let colors_from_cost = matches!(layout, FaceLayout::Adventurer | FaceLayout::Split);
             if faces.iter().any(|face| {
                 face.colors.is_some() == colors_from_cost
@@ -298,7 +298,7 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
             faces.into()
         }
     };
-    // CR 714.1a, 702.155: these variants require independent mechanics.
+    // CR 715.1a, 702.155: these variants require independent mechanics.
     for face in &printed {
         let (types, subtypes) = face.type_line.split_once(" — ").unwrap_or(("", ""));
         if !subtypes.split_whitespace().any(|s| s == "Saga") {

@@ -4,7 +4,7 @@
 //! annihilation, keyword counters in layer 6. Every decision is checked for state validity and an exact
 //! snapshot round trip; every finished resolution replays from its journal.
 //! Pinned CR 107.3, 122.1a-b, 122.3, 613.1f, 613.7c, 602.2b, 701.34a, 704.5f, 704.5q:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::HybridPayment;
 use mtg_contracts::kir::{CounterKind, Tiers, definition_tiers};
 use mtg_core::testkit::*;

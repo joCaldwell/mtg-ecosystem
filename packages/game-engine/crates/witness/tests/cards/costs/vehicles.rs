@@ -1,6 +1,6 @@
 //! CR 301.7, 302.6, 702.122: Vehicles use the stack and retain their
 //! printed power and toughness while animated by Crew.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 const FERRY: &str =

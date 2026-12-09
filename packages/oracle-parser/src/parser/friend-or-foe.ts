@@ -2,7 +2,7 @@
 // (Battlebond). The controller labels every player; the later sentences
 // address the players by their label. No player is targeted (CR 115.1), and
 // the labels are chosen as the instruction resolves (CR 608.2d).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, PlayerRef, Sentence } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

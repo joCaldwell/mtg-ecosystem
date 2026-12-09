@@ -1,5 +1,5 @@
 //! Equipment-owned triggered blocks. CR 109.5, 301.5, 603.3, 603.10a.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 pub fn count(text: &str) -> Option<u32> {

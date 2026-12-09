@@ -1,5 +1,5 @@
 import { editTitle } from "../../domain/documents.ts";
-import { reviewUnits } from "../../domain/review.ts";
+import { proposer } from "../../domain/changeReview.ts";
 import { ago } from "../../domain/time.ts";
 import type { MouseEvent } from "react";
 import { Chip } from "../../ui/index.ts";
@@ -7,16 +7,15 @@ import { describeEdit, plainText, type Entry } from "./entries.ts";
 import styles from "./InboxEntry.module.css";
 
 function parts(entry: Entry) {
-  if (entry.type === "proposal") {
-    const { proposal } = entry;
-    const units = reviewUnits([proposal]);
-    const changes = units.reduce((n, u) => n + u.items.length, 0);
+  if (entry.type === "changes") {
+    const names = [...new Set(entry.proposals.map((p) => proposer(p).name))];
+    const latest = entry.proposals[entry.proposals.length - 1];
     return {
-      chip: "Proposal",
-      where: proposal.deck_name,
-      author: proposal.author_display ?? proposal.author,
-      title: proposal.summary ? plainText(proposal.summary) : "No summary given",
-      sub: `${changes} ${changes === 1 ? "change" : "changes"} in ${units.length} ${units.length === 1 ? "decision" : "decisions"}`,
+      chip: "Changes",
+      where: entry.deckName,
+      author: names.length > 2 ? `${names[0]} and ${names.length - 1} others` : names.join(" and "),
+      title: `${entry.count} ${entry.count === 1 ? "change" : "changes"} waiting`,
+      sub: latest.summary ? plainText(latest.summary) : "no summary given",
     };
   }
   if (entry.type === "invite") {
@@ -65,8 +64,8 @@ export function InboxEntry({ entry, selected, onSelect, href }: { entry: Entry; 
       </span>
       <span className={styles.title}>{p.title}</span>
       <span className={styles.top}>
-        <span className={styles.author_display ?? styles.author}>{p.author}</span>
-        <span className={styles.sub}>· {p.sub}</span>
+        <span className={styles.author}>{p.author},</span>
+        <span className={styles.sub}>{p.sub}</span>
       </span>
     </Tag>
   );

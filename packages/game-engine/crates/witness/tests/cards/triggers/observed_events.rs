@@ -1,5 +1,5 @@
 //! current-cut witnesses for CR 121.2, 509.3g, 601.2c, 603.4 and 608.2h.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 const WARSTORM_SURGE: &str = record!("42fb1a1c-ab3d-4cdc-a6ff-a591f7481583");

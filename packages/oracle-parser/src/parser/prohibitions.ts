@@ -1,6 +1,6 @@
 // Rule prohibitions retain action, actor, eligible object/source, recurring
 // window, and stated lifetime independently. CR 101.2, 601.3, 602.1c, 611.2c,
-// 611.3, 615.12: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// 611.3, 615.12: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type {
   CastLimit, Condition, Duration, Effect, GameProhibition, ObjectFilter, ObjectRef,
   PlayerRef, ProhibitionSource, ProhibitionWindow, StaticEffect, Zone,

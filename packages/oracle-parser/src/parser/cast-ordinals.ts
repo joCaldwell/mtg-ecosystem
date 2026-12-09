@@ -2,7 +2,7 @@
 // permanent it became, CR 400.7d) is that ordinal among the matching spells
 // its caster cast this turn. Spells are counted as they were cast (601.2i);
 // copies are not cast (707.10).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Condition, ObjectRef } from "../ast.ts";
 import type { ConditionGrammar } from "./conditions.ts";
 import { Cursor } from "./cursor.ts";

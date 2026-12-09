@@ -4,7 +4,7 @@ Kind: Architecture.
 
 ## Principles
 
-1. **The deck list anchors editing.** Details use the side panel, banner or hover.
+1. **The deck list anchors editing.** Details use the side panel or hover.
 2. **Colour carries meaning.** Neutral black surfaces carry structure; semantics carry colour.
 3. **Text first in the editor.** Images are on demand, not row art.
 4. **Density supports reading.** Compact desktop rows; touch rules win on narrow screens.
@@ -28,14 +28,14 @@ Kind: Architecture.
 - Narrow screens and touch tablets use touch targets; the sheet is the touch form.
 - The rail is text: the current item has an ivory bar, counts are plain ivory numbers, then "Your decks" with thumbnails and the account at the foot. A phone has a top bar (mark, section, Inbox count) and bottom tabs: Home, Decks, Browse, Groups, Play.
 - Nav order: Home, My decks, Browse, Playgroups, Play, Inbox, Memories, Activity, Settings, then decks. Playgroups shows once you are in one or invited; Inbox while something waits; Memories and Activity once an agent is connected or they hold something; the open page keeps its item. Signed out, the rail is Home, Browse, Play and Sign in.
-- Deck panel views follow the same rule: Review and Memories with an agent or content; Power, Checks and History once the deck holds more than its commander.
+- Deck panel views follow the same rule: Memories with an agent or content; Power, Checks and History once the deck holds more than its commander.
 - Sign-in is a pop-up over the page that asked for it, never a page of its own. Agents are reached only from Settings ▸ Connections and a deck's More ▸ Work with an AI agent.
 
 ## Components
 
 - Every `ui/` component needs a `/design` example.
 - No native `<select>`.
-- Individual decisions come before Review all.
+- Waiting changes are reviewed on one page per deck (Inbox detail or `/deck/:id/review`): Keep or Skip each change (a swap is one), Keep the rest per proposal, one Apply with one Undo and a receipt. A skip reason is promised only to an agent, which reads it.
 - No coloured outlines on buttons; label chips may keep a tint without one. Meaning goes in `Button tone` (the leading icon, or a primary's fill). Accept/reject: rows with room use tone + icon on secondary buttons; one decision in a dialog or banner is a ghost Reject then a green primary Accept; tight rows, panels and phone use round `IconButton`s.
 - Everything on card art, credits included, is lineless frosted glass (`--glass*`; contrast and fallbacks in tokens.css): grouped as a `Toolbar` (ivory primary, ghost text actions, a separator, labelled icons), alone as `Button variant="glass"`.
 - `Dialog` has two layouts. With `art`, the stored commander or card crop stands beside the form (a band on narrow screens), only on dialogs about one deck or card that already has credited art (Share, Fork, Rename, Lifecycle); every other dialog is plain. `ConfirmDialog` asks a question, states one line of consequence and offers a ghost "Keep …" before a solid red action. A toast is a pill with the deck or card's round art, else a neutral mark.
@@ -63,4 +63,5 @@ Stored, credited card art only (`cards.scryfall.io/art_crop/` with nonblank arti
 - **Plate** (`DeckPlate`): art in a mat at its own size (at most 626px wide), never upscaled, dimmed or faded; the mat is the deck's identity colours at `--plate-mat` over the surface, with one hairline; the artist sits in a glass pill.
 - **Tiles** (`DeckCard` in `DeckGrid`, three columns, two on narrower screens): plate, name, commander, one meta row (identity, owner or facts, a number at the end). No agent state or badges.
 - **Public deck page**: a side column of plate, name, "Rowan Ellis's deck", one facts line (identity, cards, bracket, price), thesis and actions, beside the list grouped by type. On a phone the list follows the lead and long groups fold to their first rows.
-- `DeckArt` keeps the bands behind content: editor, phone deck, feature, backdrop and strip.
+- **Deck editor**: the header keeps the editor's structure (title row, add bar and filters, list, tabbed panel) with a plate beside the serif name, the commander, one facts line (identity, price, power) and a count box of cards and checks; it folds to one sans line as the list scrolls. The phone deck uses the same plate head.
+- `DeckArt` keeps the bands behind content: feature, backdrop and strip.

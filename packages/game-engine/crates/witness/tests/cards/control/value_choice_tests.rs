@@ -6,7 +6,7 @@
 //! creature (CR 301.7). "You may choose ... If you do" performs nothing
 //! when the choice is declined (CR 608.2c, 608.2d). Every boundary replays
 //! in all trace modes at quanta 1 and u64::MAX.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{CardTypeName, Tiers, ValueKind, definition_tiers};
 

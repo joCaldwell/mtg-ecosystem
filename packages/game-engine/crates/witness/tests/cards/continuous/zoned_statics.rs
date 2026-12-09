@@ -4,7 +4,7 @@
 //! zone (CR 109.2a-b, 611.3a, 613.1d), so a spell is an artifact spell as it
 //! is cast (CR 601.2f, 601.3e) and a card in a graveyard is every creature
 //! type. The effect ends when its source leaves (CR 611.3b).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 macro_rules! fixture {

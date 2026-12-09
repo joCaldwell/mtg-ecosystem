@@ -1,7 +1,7 @@
 // CR 702.167: "Craft with [materials] [cost]" is an activated ability whose
 // cost also exiles this permanent and the described materials. The materials
 // stay a typed description; their zones are the keyword's own rule.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Cost, CraftMaterial, KeywordInstance } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseCount, parseFilter } from "./refs.ts";

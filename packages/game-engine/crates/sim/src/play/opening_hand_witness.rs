@@ -4,7 +4,7 @@
 //! lower whole, Darksteel Relic, Raise the Alarm, Yoked Ox and basics. Each
 //! seed below was found once by a seed search and is pinned with an assertion
 //! on the opening hands it deals.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::capacity_witness::{DeckRow, bulk_artifact, witness_catalog};
 use super::*;
 use mtg_contracts::bulk_catalog::BulkArtifact;

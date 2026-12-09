@@ -4,7 +4,7 @@
 //! resolves is a mana ability if it needs no target and moves no cards to
 //! or from a library. Production, costs and riders lower here. Riders are
 //! Kernel nodes that `kir::mana_rider` admits. CR 106.1, 106.7, 118.3, 119.4.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 /// CR 605.1a: classify before choosing a stack or immediate route. The
@@ -175,7 +175,7 @@ fn collect_bundles(
 }
 
 /// CR 106.4, 608.2h: a repeated bundle of one mana type counts the set once.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn repeated_production(
     mana: &ast::ManaProduction,
     for_each: &ast::ObjectFilter,

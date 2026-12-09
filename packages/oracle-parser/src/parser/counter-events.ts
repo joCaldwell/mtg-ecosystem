@@ -2,7 +2,7 @@
 // CR122.2 distinguishes removal from counters ceasing to exist; 122.6 includes
 // entering with counters and specifies the placing actor; 122.7 defines Nth
 // counter threshold crossings. CR603.2c/700.1 distinguish event groupings.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 // https://magic.wizards.com/en/news/feature/phyrexia-all-will-be-one-release-notes
 import type { CounterChangeMatch, CounterChangeRecipient, CounterChangeSingleRecipient, CounterSpec, ObjectRef, Trigger } from '../ast.ts';
 import { Cursor } from './cursor.ts';

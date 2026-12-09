@@ -7,7 +7,7 @@ import type { Cursor } from "./cursor.ts";
  * Signed power contributes to a total without clamping (107.1b). Different
  * names means every object has a name and no pair shares any name (201.2b),
  * not merely a count of distinct strings (split cards can have two names).
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export function parseGroupConstraint(c: Cursor, parseComparison: (c: Cursor) => Comparison | null): GroupConstraint | null {
   return c.attempt((c): GroupConstraint | null => {
     const shared = parseSharedGroupConstraint(c);
@@ -52,7 +52,7 @@ interface SubsetGrammar {
  * creatures nor captures them. Names likewise require a pairwise-compatible
  * subset under CR201.2b, not the union of all printed names.
  * https://magic.wizards.com/en/news/feature/innistrad-midnight-hunt-mechanics
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export function parseControlledSubset(c: Cursor, g: SubsetGrammar): Condition | null {
   return c.attempt(c => {
     const who = g.parsePlayerRef(c);

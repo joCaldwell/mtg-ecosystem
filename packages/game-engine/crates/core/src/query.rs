@@ -5,7 +5,7 @@
 //! core's own target legality selects; the core does not yet call it.
 //!
 //! Pinned CR 109.5, 110.5, 205.2b, 400.7, 506.4, 601.2c, 608.2b and 702.26b:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
 //! A predicate reads facts only through [`ObjectFacts`]. The core implements
 //! it privately over derived state; this module implements it over the public

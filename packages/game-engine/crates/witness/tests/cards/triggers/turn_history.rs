@@ -1,7 +1,7 @@
 //! current-cut witnesses for trigger ordinals, the once-each-turn limit and
 //! the life-gain, draw and sacrifice events counted in the turn ledger
 //! (CR 119.9, 121.2, 400.7, 601.2i, 603.2, 603.2c, 603.10a, 701.21a).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_core::HistoryFact;
 

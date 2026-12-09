@@ -1,6 +1,6 @@
 // Static abilities that determine a permanent's controller. CR 110.2 (default
 // controller), 613.1b (layer 2), 614.1d/614.12a (entering under control).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { PlayerRef, StaticEffect } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseObjectRef } from "./refs.ts";
@@ -11,7 +11,7 @@ import { parseObjectRef } from "./refs.ts";
 function parseAttachedControl(c: Cursor): StaticEffect | null {
   return c.attempt((c): StaticEffect | null => {
     // "The monarch controls enchanted creature" (Fealty to the Realm): the
-    // designated player, continuously re-evaluated (CR 724.1, 613.1b).
+    // designated player, continuously re-evaluated (CR 725.1, 613.1b).
     const who: PlayerRef | null = c.words("you", "control") ? { player: "you" }
       : c.words("the", "monarch", "controls") ? { player: "the-monarch" } : null;
     if (!who) return null;

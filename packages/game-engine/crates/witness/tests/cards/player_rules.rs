@@ -1,7 +1,7 @@
 //! CR 101.2: static rules that forbid players an action. Gaining life,
 //! losing or paying life (CR 119.7, 119.8) and losing or winning the game
 //! (CR 104.2, 104.3).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{PlayerAction, Tiers, definition_tiers};
 use mtg_core::testkit::*;
 use mtg_witness::equipped::cast;

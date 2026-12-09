@@ -1,6 +1,6 @@
-//! CR 106.1b/4, 106.7, 119.4, 302.6, 602.5a, 605.1a/3a-c, 702.10c, 733.1-2,
+//! CR 106.1b/4, 106.7, 119.4, 302.6, 602.5a, 605.1a/3a-c, 702.10c, 734.1-2,
 //! 903.4a:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 mod activate;
 mod children;
@@ -184,7 +184,7 @@ pub enum ManaAbilityKind {
 #[serde(deny_unknown_fields)]
 pub struct ManaAbilityUse {
     pub source: ObjectId,
-    /// CR 113.7a, 712.18: the values whose ability was used; a transformed
+    /// CR 113.7a, 712.15: the values whose ability was used; a transformed
     /// permanent's other face, or a copy, has different abilities.
     pub key: copiable_identity::ValuesKey,
     pub kind: ManaAbilityKind,
@@ -231,7 +231,7 @@ testkit_fields! {
         /// Per-seat aliases already issued for the sacrificed incarnation.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub sacrifice_handles: Option<Box<[Option<publish::StoredObjectHandle>; 4]>>,
-        /// CR 701.21a, 733.1: the committed departure of a chosen permanent.
+        /// CR 701.21a, 734.1: the committed departure of a chosen permanent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub chosen_sacrifice: Option<Box<ChosenSacrifice>>,
         /// CR 602.2b, 605.3a: the exact simultaneous written tap payment.
@@ -242,14 +242,14 @@ testkit_fields! {
         pub counter_removal: Option<PaidCounterRemoval>,
         /// CR 605.3a: the ability this receipt's activation used.
         pub ability: ManaAbilityIdentity<ObjectId, crate::EffectKey>,
-        /// CR 733.1: every actual its costs published. A reversal removes
+        /// CR 734.1: every actual its costs published. A reversal removes
         /// the triggers and watcher firings of exactly these occurrences.
         pub cost_events: Vec<EventId>,
-        /// CR 733.1: the settled activation includes a change without an
+        /// CR 734.1: the settled activation includes a change without an
         /// exact inverse, so reversal keeps the whole payment set.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub kept: bool,
-        /// CR 733.1: the ledger change its costs published, whose exact
+        /// CR 734.1: the ledger change its costs published, whose exact
         /// inverse a reversal applies.
         #[serde(default, skip_serializing_if = "LedgerDelta::is_empty")]
         pub ledger: LedgerDelta,
@@ -282,7 +282,7 @@ pub struct ManaCredit {
 }
 
 impl ManaActivationReceipt {
-    // CR 701.21a, 733.1: the cost was a sacrifice even if a replacement
+    // CR 701.21a, 734.1: the cost was a sacrifice even if a replacement
     // diverted its move. The published departure records the actual zone.
     fn sacrifice_destination(&self) -> Result<Option<Zone>, String> {
         if self.chosen_sacrifice.is_some() {
@@ -409,7 +409,7 @@ pub struct ManaConditionEvidence {
     pub check: ConditionEvidence,
 }
 
-/// CR 733.1: whether every receipt can be reversed. A set with a kept
+/// CR 734.1: whether every receipt can be reversed. A set with a kept
 /// activation is kept whole, which the bounded keep-all/undo-all choice
 /// allows: no reversed ability's mana was spent on a kept one.
 pub(super) fn reversible_receipts(receipts: &[ManaActivationReceipt]) -> bool {
@@ -425,7 +425,7 @@ impl RulesTxn {
         mana_receipt_printed_ability(self, receipt)
     }
 
-    /// CR 605.3a, 733.1: the receipt names exactly the ability it used:
+    /// CR 605.3a, 734.1: the receipt names exactly the ability it used:
     /// that ability's tap evidence and condition evidence hold. A granted
     /// ability pays its own tap (`granted_mana_supported`).
     #[inline]

@@ -11,7 +11,7 @@ use mtg_core::{
 use std::cmp::Reverse;
 
 /// CR 607.2d, 613.4c: only the linked choice feeds this fixed stat reduction.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn harmful_filter<'a>(source: &'a Definition, choice: &Atom) -> Option<&'a [Atom]> {
     source.static_abilities.iter().find_map(|ability| {
         let StaticEffect::Continuous {

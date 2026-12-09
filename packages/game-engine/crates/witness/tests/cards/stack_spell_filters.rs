@@ -1,7 +1,7 @@
 //! CR 105.2b–c, 109.5, 115.1, 202.3e, 608.2b, 700.2a, 707.10, 708.4: a
 //! stack target chosen by a spell's colour, mana value or controller reads
 //! the spell as it is on the stack.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {

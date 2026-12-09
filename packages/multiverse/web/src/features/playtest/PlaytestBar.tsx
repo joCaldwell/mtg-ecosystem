@@ -170,7 +170,7 @@ function useTrack(p: TableBarProps & { seat: number; attacking: boolean | null }
   };
 }
 
-/** The game's day or night (CR 731.1), named beside the turn once set. */
+/** The game's day or night (CR 732.1), named beside the turn once set. */
 function DayNightMark({ value }: { value: DayNight }) {
   if (value === "neither") return null;
   return <span className={styles.dayNight} data-state={value}><TableBarIcon name={value === "day" ? "sun" : "moon"} />{value === "day" ? "Day" : "Night"}</span>;
@@ -305,7 +305,7 @@ function Settings(p: TableBarProps) {
         onChange: (value) => p.onSettings({ ...p.settings, rows: value === "2" ? 2 : value === "3" ? 3 : "auto" }) },
       { kind: "switch", id: "card-marks", label: "Card marks", checked: p.settings.cardMarks,
         onToggle: () => p.onSettings({ ...p.settings, cardMarks: !p.settings.cardMarks }) },
-      // Day and night are the game's, not a player's (CR 731.1). Like the
+      // Day and night are the game's, not a player's (CR 732.1). Like the
       // rule above, a pending save ignores presses rather than dropping focus.
       { kind: "radio", id: "day", label: "Day / night", value: day, options: DAY_NIGHT, disabled: !started,
         onChange: (value) => { if (!p.busy) p.onDayNight(value as DayNight); } },

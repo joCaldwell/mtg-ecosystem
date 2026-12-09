@@ -3,7 +3,7 @@
 //! ability belongs to its recipient, which taps itself; "you" is the player
 //! who activates it. Pinned CR 106.7, 109.5, 113.10, 113.10a, 302.6,
 //! 605.1a, 605.3a, 613.1f, 613.7a:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{Change, GrantedAbility, StaticEffect};
 use mtg_core::{GrantedAbilityId, ManaAbilityIdentity};

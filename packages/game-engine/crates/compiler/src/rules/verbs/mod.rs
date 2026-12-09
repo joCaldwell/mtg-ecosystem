@@ -281,7 +281,7 @@ fn check_optional_chooser(
 /// last-known host once its trigger event or a cost moved it (CR 113.7a,
 /// 608.2h). A spell is attached to nothing. A creature requirement is
 /// checked against the printed noun.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn attached_host(
     cx: &StepCx<'_>,
     object: &ast::ObjectRef,

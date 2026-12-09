@@ -10,7 +10,7 @@
 //! Four seats in seat 0's first precombat main phase, each with a library of
 //! six Forests; every witness stays in that one turn. Every decision replays
 //! in all trace modes at quanta 1 and u64::MAX.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::Definition;
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;

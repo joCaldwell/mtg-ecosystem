@@ -251,7 +251,7 @@ fn lore_from_the_turn_action_uses_the_active_player_and_keeps_chapter_crossings(
                     assert_eq!(g.state.rules.stack.len(), 1);
                     assert_eq!(g.top().unwrap().source, Some(other));
                     saw_placement(&g, other, PlayerId(1), CounterKind::Lore, "main_phase_lore");
-                    // CR 714.3b: a lore counter on a noncreature Saga.
+                    // CR 715.3b: a lore counter on a noncreature Saga.
                     assert!(!crate::placed_on_creature(&g, 1));
                     opponent_chapter = true;
                 }

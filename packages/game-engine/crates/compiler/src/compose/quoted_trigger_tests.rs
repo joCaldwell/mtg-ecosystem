@@ -2,7 +2,7 @@
 //! rejects at its located code (CR 113.10a, 603.4, 603.7, 201.5a, 303.4):
 //! the exact Infernal Scarring row lowers, and each neighbour edits only its
 //! quoted ability.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::tests::{EditedSource, changed, composed};
 use super::*;
 use crate::tests::CURRENT;

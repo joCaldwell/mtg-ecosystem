@@ -1,7 +1,7 @@
 //! current-cut witnesses for static ability loss, type replacement and
 //! land type grants. CR 113.10, 205.1a-b, 205.3d, 205.4b, 302.6, 305.6-7,
 //! 604.3a, 613.1d, 613.1f, 613.4a-b, 613.6, 613.7, 613.8, 614.12, 700.5.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::definition_tiers;
 use mtg_core::testkit::*;
 

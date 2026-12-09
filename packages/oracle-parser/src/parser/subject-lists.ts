@@ -3,7 +3,7 @@
 // turn", "~ and Drakes you control each get +X/+X", "You and permanents you
 // control gain hexproof". Every subject receives the same modification at
 // once (CR 608.2c, 611.2c); players and objects stay separate recipients
-// (109.1, 113.1). https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// (109.1, 113.1). https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Effect, GainedAbility, ObjectRef, PlayerRef, Sentence, SignedAmount, StaticEffect, StaticModifier } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { splitsSharedScope } from "./shared-scope.ts";

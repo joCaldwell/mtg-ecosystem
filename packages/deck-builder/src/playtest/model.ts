@@ -135,7 +135,7 @@ export interface PlayerState {
    * dummy's control, by object id (CR 903.10a). */
   commander_damage: Record<string, number>;
 }
-/** The game's day/night designation (CR 731.1). */
+/** The game's day/night designation (CR 732.1). */
 export const DAY_NIGHT = ["neither", "day", "night"] as const;
 export type DayNight = (typeof DAY_NIGHT)[number];
 /** The steps of a turn the table tracks, as a record and a convenience: the
@@ -560,8 +560,8 @@ export function makeOpponent(seat: number): Opponent {
     deck: null, opening: null, top_revealed: false };
 }
 function openingState(f: Frame, opening: Opening): OpeningState {
-  // CR 103.5, 103.5c (2026-09-25): seven cards each time, first multiplayer mulligan free.
-  // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+  // CR 103.5, 103.5c (2026-11-06): seven cards each time, first multiplayer mulligan free.
+  // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
   const required = f.opening.mode === "practice" ? 0 : Math.max(0, opening.mulligans - 1);
   return {
     bottom_required: required,
@@ -715,7 +715,7 @@ function move(
   for (const id of ids) {
     const obj = object(frame, id),
       source = zoneOf(frame, id);
-    // CR 903.8 (2026-09-25): commander tax counts each cast from the command
+    // CR 903.8 (2026-11-06): commander tax counts each cast from the command
     // zone. Putting a commander onto the battlefield is not a cast.
     if (cast && obj.role === "commander" && source === "command" && (zone === "stack" || zone === "battlefield"))
       obj.cast_count++;
@@ -1205,9 +1205,9 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       break;
     }
     case "proliferate": {
-      // CR 701.34a (2026-09-25): choose any number of permanents and/or
+      // CR 701.34a (2026-11-06): choose any number of permanents and/or
       // players; each chosen one gets one more counter of each kind it
-      // already has. https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+      // already has. https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
       const hit: string[] = [];
       for (const id of action.ids) {
         if (zoneOf(f, id) !== "battlefield")
@@ -1259,7 +1259,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const seat = action.seat ?? 0, holder = livePlayer(f, seat);
       if (holder[action.name] !== action.value)
         log.push({ kind: "designation", name: action.name, on: action.value, ...(seat ? { target: seat } : {}) });
-      // Only one player is the monarch or has the initiative (CR 725.3, 726.3).
+      // Only one player is the monarch or has the initiative (CR 726.3, 727.3).
       if (action.value) for (const other of [f.player, ...f.opponents]) other[action.name] = false;
       holder[action.name] = action.value;
       break;

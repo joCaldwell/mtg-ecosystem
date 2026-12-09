@@ -2,7 +2,7 @@
 //! exiled by the proved linked ability of this permanent incarnation.
 //! CR 607.2a, 607.3: so does a later ability that reads "the exiled card"
 //! or "cards exiled with this", linked to the one ability that exiles.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use std::cell::Cell;
 

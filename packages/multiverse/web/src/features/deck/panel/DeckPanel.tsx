@@ -1,35 +1,29 @@
 // One explicit destination drives the header, content region and shared sheet.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePreferences } from "../../../app/Preferences.tsx";
-import { Badge } from "../../../ui/index.ts";
 import { useDeckState } from "../DeckStore.tsx";
 import { useDeckUi } from "../DeckUi.tsx";
 import { PANEL_VIEWS, panelViewLabel } from "../panelViews.ts";
-import type { DeckViewModel } from "../useDeckView.ts";
-import type { Review } from "../useReview.tsx";
 import { BriefPanel } from "./BriefPanel.tsx";
 import { CardPanel } from "./CardPanel.tsx";
 import { ChecksPanel } from "./ChecksPanel.tsx";
 import { HistoryPanel } from "./HistoryPanel.tsx";
 import { MemoriesPanel } from "./MemoriesPanel.tsx";
 import { PowerPanel } from "./PowerPanel.tsx";
-import { ReviewPanel } from "./ReviewPanel.tsx";
 import { StatsPanel } from "./StatsPanel.tsx";
 import { TokenPanel } from "./TokenPanel.tsx";
 import styles from "./DeckPanel.module.css";
 
-export function DeckPanel({ view, review }: { view: DeckViewModel; review: Review }) {
+export function DeckPanel() {
   const ui = useDeckUi();
   const state = useDeckState();
-  const pending = view.units.length;
   // Tabs appear once they have something to say (DESIGN.md, Deck panel): checks,
-  // power and history once the deck holds more than its commander, review and
-  // memories once an agent is connected or they hold something. The open tab stays.
+  // power and history once the deck holds more than its commander, memories
+  // once an agent is connected or they hold something. The open tab stays.
   const { hasAgent, hasMemories } = usePreferences();
   const filled = state.cards.some(card => card.role !== "commander");
   const shown = PANEL_VIEWS.filter(item => item.id === ui.tab || (
     item.id === "checks" || item.id === "power" || item.id === "history" ? filled
-      : item.id === "review" ? hasAgent || pending > 0
       : item.id === "memories" ? hasAgent || hasMemories : true));
   const [briefVisited, setBriefVisited] = useState(ui.tab === "brief");
   const panel = useRef<HTMLElement>(null);
@@ -75,9 +69,6 @@ export function DeckPanel({ view, review }: { view: DeckViewModel; review: Revie
     if (!openId && body.current) body.current.scrollTop = deckScroll.current;
     previous.current = { tab: ui.tab, card: openId };
   }, [ui.tab, openId, ui.cardOrigin]);
-  useEffect(() => {
-    if (pending === 0 && ui.tab === "review" && !openId && document.activeElement === document.body) links.current.get("review")?.focus({ preventScroll: true });
-  }, [pending, ui.tab, openId]);
 
   return <aside ref={panel} className={styles.panel} aria-label="Deck panel" data-deck-panel onKeyDown={event => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -88,14 +79,13 @@ export function DeckPanel({ view, review }: { view: DeckViewModel; review: Revie
     {!ui.openCard && <div className={styles.navigation}>
       <nav ref={navigation} className={styles.links} aria-label="Deck panel views">
         {shown.map(item => <button key={item.id} type="button" ref={node => { if (node) links.current.set(item.id, node); else links.current.delete(item.id); }} aria-current={ui.tab === item.id ? "true" : undefined} onClick={() => ui.setTab(item.id)}>
-          {item.label}{item.id === "review" && pending > 0 && <Badge className={styles.count} tone="agent">{pending}</Badge>}
+          {item.label}
         </button>)}
       </nav>
     </div>}
     <div ref={body} className={styles.body} role="region" aria-label={panelViewLabel(ui.tab)} tabIndex={0} hidden={!!ui.openCard} inert={!!ui.openCard} data-panel-body={ui.openCard ? undefined : true} onScroll={() => { if (!ui.openCard && body.current) deckScroll.current = body.current.scrollTop; }}>
       {(briefVisited || ui.tab === "brief") && <div className={styles.retained} hidden={ui.tab !== "brief"} inert={ui.tab !== "brief"}><BriefPanel /></div>}
-      {ui.tab === "review" ? <ReviewPanel view={view} review={review} />
-        : ui.tab === "brief" ? null
+      {ui.tab === "brief" ? null
         : ui.tab === "power" ? <PowerPanel />
         : ui.tab === "stats" ? <StatsPanel />
         : ui.tab === "checks" ? <ChecksPanel checks={state.checks} />

@@ -1,6 +1,6 @@
 //! CR 701.6 and 701.19: counter an announced stack object or protect
 //! a battlefield incarnation from destruction.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 impl Walk<'_, '_> {

@@ -9,7 +9,7 @@
 // quantity of a single referent with another supplies it; anything else
 // (no condition, a quantified player, a history or result test) blocks
 // "the difference", so it fails instead of reaching an outer condition.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Condition, PlayerRef, ZoneRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { isPluralPlayerRef } from "./refs.ts";

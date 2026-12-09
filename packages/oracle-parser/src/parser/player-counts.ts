@@ -1,6 +1,6 @@
 // Counts of players rather than objects. CR 102.2–102.3: a player's
 // opponents are the other players still in the game who aren't teammates.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, PlayerFilter, PlayerRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

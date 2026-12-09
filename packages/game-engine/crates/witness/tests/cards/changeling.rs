@@ -1,6 +1,6 @@
 //! Changeling and "is every creature type" from exact current-cut source.
 //! Pinned CR 205.3d, 205.3m, 604.3, 613.1d, 613.3, 702.73a:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {

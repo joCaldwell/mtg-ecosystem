@@ -3,7 +3,7 @@
 //! (retired Myriad), 702.105 (dethrone), 702.149 (training), 702.130 (afflict),
 //! 702.23 (rampage), 702.121 (melee), 702.91 (battle cry) and 702.25
 //! (flanking).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_core::HistoryFact;
 

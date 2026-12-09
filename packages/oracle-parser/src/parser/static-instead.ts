@@ -3,7 +3,7 @@
 // same static ability applies while the condition holds, in place of the
 // first one (not in addition to it). CR 611.3a: a static ability's effect
 // applies at any given time to whatever its text indicates at that time.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Condition, ObjectRef, StaticEffect, StaticModifier } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseCondition } from "./refs.ts";

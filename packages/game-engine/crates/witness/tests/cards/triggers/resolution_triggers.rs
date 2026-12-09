@@ -1,6 +1,6 @@
 //! current-cut delayed and reflexive trigger witnesses.
 //! CR 400.7j, 513.2, 603.3b, 603.7, 603.12.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 const LIBERATE: &str = record!("f17e6c85-4813-4b0f-a0e9-d295822e9bb5");

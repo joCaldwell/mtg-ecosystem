@@ -1,5 +1,4 @@
 import { lazy, Suspense } from "react";
-import { proposalParam } from "../../domain/reviewStart.ts";
 import type { Route } from "../../app/routes.ts";
 import { Loading } from "../../ui/index.ts";
 import { LargerScreen } from "./LargerScreen.tsx";
@@ -17,6 +16,7 @@ const PlaygroupsPage = lazy(() => import("../playgroups/index.ts").then(module =
 const PlaygroupPage = lazy(() => import("../playgroups/index.ts").then(module => ({ default: module.PlaygroupPage })));
 const PublicDeckPage = lazy(() => import("../public/PublicDeckPage.tsx").then(module => ({ default: module.PublicDeckPage })));
 const PublicProfilePage = lazy(() => import("../public/PublicProfilePage.tsx").then(module => ({ default: module.PublicProfilePage })));
+const ReviewPage = lazy(() => import("../review/index.ts").then(module => ({ default: module.ReviewPage })));
 const ServersPage = lazy(() => import("../servers/index.ts").then(module => ({ default: module.ServersPage })));
 
 /** The signed-in app below 720 px (contract §11): read and rule. Only the
@@ -29,7 +29,8 @@ export function PhoneApp({ route }: { route: Route }) {
         : route.page === "play" ? <PlayPage deckId={route.deckId} server={route.server} />
         : route.page === "servers" ? <ServersPage />
         : route.page === "decks" || route.page === "privacy" || route.page === "terms" ? <PhoneDecks />
-        : route.page === "deck" ? <PhoneDeck deckId={route.deckId} proposalId={route.proposal ?? (route.review && typeof location !== "undefined" ? proposalParam(location.search) : undefined)} />
+        : route.page === "deck" ? <PhoneDeck deckId={route.deckId} />
+        : route.page === "review" ? <ReviewPage deckId={route.deckId} key={route.deckId} />
         : route.page === "inbox" ? <PhoneInbox />
         : route.page === "browse" ? <BrowsePage />
         : route.page === "moderation" ? <ModerationPage />

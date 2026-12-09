@@ -3,7 +3,7 @@ import { carryPrintedOrigin } from "../printed/capture.ts";
 // even for hybrid, Phyrexian, generic, and snow symbols; keep their validated
 // symbols so those rules determine the produced color/type and quantity.
 // CR 106.6 governs spending restrictions, 106.7 "could produce" choices.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, ManaProduction, ManaSpendingRestriction, ManaSpendingRider, ManaSpendingUse, ObjectFilter, PlayerRef, Sentence } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { isManaSymbol } from "../symbols.ts";

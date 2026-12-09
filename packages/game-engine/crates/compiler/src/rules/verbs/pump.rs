@@ -9,7 +9,7 @@ use super::*;
 /// "whenever this creature attacks, it gets ..."): fixed, by announced X, or (CR 608.2h)
 /// by a resolution count read once as the effect begins, either the
 /// sentence's bound X or "+1/+1 for each [filter]".
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     what: &ast::ObjectRef,

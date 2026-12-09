@@ -2,7 +2,7 @@
 //! (intervening "if"), 602.5 and 605.3a (activation conditions), 604.1 and
 //! 611.3a (static abilities), 614.12 (entry replacement), 608.2h (last-known
 //! information). Pinned rules:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 //!
 //! A leaf is admitted at a site only if that site's reader in the rules
 //! core supplies every read it needs: the players, the bound objects, the
@@ -140,7 +140,7 @@ fn unread(what: &str) -> KirError {
     KirError::Unaudited(format!("condition:{what}"))
 }
 
-/// CR 725.3: a designation read over a domain of players ("an opponent",
+/// CR 726.3: a designation read over a domain of players ("an opponent",
 /// "a player"): true when any member holds it, false when none does.
 fn designation_domain(players: &PlayerExpr) -> bool {
     players.is_opponents_of_you() || matches!(players, PlayerExpr::EachPlayer)
@@ -227,8 +227,8 @@ impl Checker<'_> {
                 CondSite::Resolution { scope } => scope.membership(player, players, negated),
                 _ => Err(unread("player_membership")),
             },
-            // CR 725.3: the holder set is read at every admitting site; it
-            // may be empty, a definite false (CR 725.1). Activation and
+            // CR 726.3: the holder set is read at every admitting site; it
+            // may be empty, a definite false (CR 726.1). Activation and
             // entry have no consumer; a duration's (Garland, Royal
             // Kidnapper's "as long as they're the monarch") reads an event
             // player the effect does not bind yet (CAP-5 PR 3).
@@ -293,7 +293,7 @@ impl Checker<'_> {
         require(bound, "player")
     }
 
-    /// CR 725.3, 800.4a: the players a designation read tests at a
+    /// CR 726.3, 800.4a: the players a designation read tests at a
     /// trigger: a domain, or one bound player. An event player can have
     /// left the game, where no rule says what "isn't the monarch" means.
     fn designation_players(&self, players: &PlayerExpr, negated: bool) -> Result<(), KirError> {
@@ -889,7 +889,7 @@ fn card_pred(filter: &Pred) -> bool {
         | Atom::NotType { .. }
         | Atom::AnyType { .. }
         | Atom::Subtype { .. }
-        // CR 201.2: a graveyard card's names (CR 709.4a, 712.8a).
+        // CR 201.2: a graveyard card's names (CR 709.4a, 712.6a).
         | Atom::Named { .. }
         | Atom::NotNamed { .. } => true,
         Atom::AnyOf { alternatives } => {

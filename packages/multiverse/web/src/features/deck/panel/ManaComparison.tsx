@@ -35,14 +35,14 @@ export function ManaComparison({ mana, headingLevel = 2 }: { mana: Mana; heading
   const flexible = (value: Mana["first_face"]) => Object.entries(value.costs.flexible_symbols).length
     ? <span className={styles.flexible}>{Object.entries(value.costs.flexible_symbols).map(([symbol, count]) => <span key={symbol}><ManaCost cost={symbol} /> × {count}</span>)}</span> : "None";
   const separateSources = (value: Mana["first_face"]) => <KeyValue items={[
-    ...(value.sources.land.any_color_copies || value.sources.nonland.any_color_copies ? [["Any-colour sources", `${value.sources.land.any_color_copies} lands · ${value.sources.nonland.any_color_copies} other permanents`] as [string, string]] : []),
-    ...(value.costs.fixed_symbols.C || value.sources.land.by_type.C || value.sources.nonland.by_type.C ? [["Colourless C", `${value.costs.fixed_symbols.C} cost symbols · ${value.sources.land.by_type.C} lands · ${value.sources.nonland.by_type.C} other permanents`] as [string, string]] : []),
+    ...(value.sources.land.any_color_copies || value.sources.nonland.any_color_copies ? [["Any-colour sources", `${value.sources.land.any_color_copies} lands, ${value.sources.nonland.any_color_copies} other permanents`] as [string, string]] : []),
+    ...(value.costs.fixed_symbols.C || value.sources.land.by_type.C || value.sources.nonland.by_type.C ? [["Colourless C", `${value.costs.fixed_symbols.C} cost symbols, ${value.sources.land.by_type.C} lands, ${value.sources.nonland.by_type.C} other permanents`] as [string, string]] : []),
     ...(Object.keys(value.costs.flexible_symbols).length ? [["Flexible costs", flexible(value)] as [string, ReturnType<typeof flexible>]] : []),
-    ...(Object.values(value.costs.variable_symbols).some(Boolean) ? [["Variable symbols", Object.entries(value.costs.variable_symbols).filter(([, count]) => count > 0).map(([symbol, count]) => `${symbol} × ${count}`).join(" · ")] as [string, string]] : []),
+    ...(Object.values(value.costs.variable_symbols).some(Boolean) ? [["Variable symbols", Object.entries(value.costs.variable_symbols).filter(([, count]) => count > 0).map(([symbol, count]) => `${symbol} × ${count}`).join(", ")] as [string, string]] : []),
   ]} />;
   const otherCosts = (value: Mana["first_face"]) => <KeyValue items={[
-    ["Generic / snow", `${value.costs.generic_units} generic units · ${value.costs.snow_symbols} snow symbols`],
-    ["Variable symbols", Object.entries(value.costs.variable_symbols).filter(([, count]) => count > 0).map(([symbol, count]) => `${symbol} × ${count}`).join(" · ") || "None"],
+    ["Generic / snow", `${value.costs.generic_units} generic units, ${value.costs.snow_symbols} snow symbols`],
+    ["Variable symbols", Object.entries(value.costs.variable_symbols).filter(([, count]) => count > 0).map(([symbol, count]) => `${symbol} × ${count}`).join(", ") || "None"],
     ["No printed cost", `${value.costs.no_printed_cost_nonland_copies} nonland copies`],
   ]} />;
   const coverageDetails = (
@@ -55,7 +55,7 @@ export function ManaComparison({ mana, headingLevel = 2 }: { mana: Mana; heading
       <Text size="sm" tone="muted">Counts are not available mana or casting odds.</Text>
       <Stack gap={4}>{mana.issues.map((issue, index) => <div key={`${issue.oracle_id}/${issue.face_index}/${index}`} className={styles.issue}>
         <div><CardRef name={issue.name} />{issue.quantity > 1 ? ` × ${issue.quantity}` : ""}</div>
-        <Text tone="muted" size="sm">{REASONS[issue.reason] ?? issue.reason}{issue.face_index > 0 ? ` · face ${issue.face_index + 1}` : ""}{issue.excerpt ? `: ${issue.excerpt}` : ""}</Text>
+        <Text tone="muted" size="sm">{REASONS[issue.reason] ?? issue.reason}{issue.face_index > 0 ? `, face ${issue.face_index + 1}` : ""}{issue.excerpt ? `: ${issue.excerpt}` : ""}</Text>
       </div>)}</Stack>
       <Text tone="faint" size="sm">Main deck and commanders only; maybe cards and the companion are excluded.</Text>
       </Stack>

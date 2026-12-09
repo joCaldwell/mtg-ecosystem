@@ -6,7 +6,7 @@
 //! is countered to its owner's graveyard, an ability leaves the stack
 //! (CR 701.6). Each board is checked for state validity, a snapshot round trip
 //! and journal recovery at both quanta in every trace mode.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::EventPattern;
 use mtg_core::testkit::*;
 

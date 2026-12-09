@@ -3,7 +3,7 @@
 //!
 //! CAP-61 cell 1: a resolved colour change reaches a spell (CR 611.2c, 109.2b) and
 //! continues on the permanent it becomes (CR 400.7a).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 
 macro_rules! record {

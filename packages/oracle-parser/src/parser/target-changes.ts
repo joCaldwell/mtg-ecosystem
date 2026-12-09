@@ -1,7 +1,7 @@
 // Changing the targets of a spell or ability on the stack. CR 115.7a–c
 // distinguish "the target(s)" (all or none), "a target" (one) and "any
 // targets" (any number); each differs from choosing new targets (115.7d).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, ObjectFilter, ObjectRef, PlayerRef, Sentence } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseFilter, parseObjectRef, parsePlayerRef, targetSelectionProvenance } from "./refs.ts";

@@ -1,7 +1,7 @@
 //! CR 701.14a–d: check both current creatures, then prepare one noncombat
 //! damage group from their powers. A creature fighting itself deals one
 //! occurrence for twice its power.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use crate::engine::*;
 use mtg_contracts::kir::Ref;
 

@@ -1,5 +1,5 @@
 //! CR 305.2, 508.1c–d, 509.1b, 514.1, 601.2f, 611.3, 613 and 700.5.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{
     Atom, Change, ChangeOp, Cmp, CombatRequirement, Cond, Pred, Scope, SpellCostChange, StaticRule,

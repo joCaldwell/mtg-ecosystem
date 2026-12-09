@@ -1,5 +1,5 @@
 //! Frozen witnesses for settled turn history at CR 602.5 and 603.4.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_compiler::CompileResult;
 use mtg_contracts::kir::{ExecutionTier, definition_tiers};
 use mtg_core::{HistoryFact, testkit::*};

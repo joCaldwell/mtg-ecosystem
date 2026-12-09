@@ -2,7 +2,7 @@
 // the When/Whenever opener. Each production consumes the complete event
 // phrase or leaves the cursor untouched; no word is skipped.
 // CR 603.2, 603.8, 700.13, 700.14, 701.18, 709.5h, 106.12.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Condition, ObjectFilter, ObjectRef, PlayerRef, Trigger } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseDamageAmount } from "./trigger-events.ts";

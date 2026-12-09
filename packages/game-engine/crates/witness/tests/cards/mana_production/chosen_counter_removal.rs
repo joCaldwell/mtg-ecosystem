@@ -1,6 +1,6 @@
-//! CR 601.2b/h, 602.2b, 605.3, 106.12a, 733.1: pay an announced
+//! CR 601.2b/h, 602.2b, 605.3, 106.12a, 734.1: pay an announced
 //! counter count during a mana activation and read the settled cost.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::CounterKind;
 use serde_json::{Value, json};

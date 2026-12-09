@@ -3,7 +3,7 @@
 // deck." A pregame action taken just before the deck is shuffled and becomes
 // the library (CR 103.3); the drafted cards not in the deck are the rest of
 // that player's card pool (905.1d, 100.4).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectRef, StaticEffect } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseObjectRef } from "./refs.ts";

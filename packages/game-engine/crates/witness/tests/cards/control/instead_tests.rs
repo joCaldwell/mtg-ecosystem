@@ -4,7 +4,7 @@
 //! announces and binds only what the original does (CR 601.2b-d, 608.2c):
 //! its anaphor names the original's target, and one sentence's steps are
 //! replaced as one branch. A new announcement keeps its located rejection.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{Tiers, definition_tiers};
 

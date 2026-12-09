@@ -1,7 +1,7 @@
 // After "pay": an object's mana cost as the amount paid ("sacrifice this
 // creature unless you pay its mana cost"). The mana cost is the one printed
 // on that object (CR 202.1); paying it is paying that mana (CR 118.1).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Cost } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parsePossessiveObject } from "./refs.ts";

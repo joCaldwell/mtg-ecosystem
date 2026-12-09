@@ -449,7 +449,7 @@ fn beginning_candidates(
         let hand = obj.zone == (Zone::Hand { owner: player });
         let command = obj.zone == (Zone::Command { owner: player });
         let controlled = obj.present_on_battlefield() && obj.controller == player;
-        // CR 712.11b-c, 712.12: evaluate each candidate using its chosen
+        // CR 712.8b-c, 712.9: evaluate each candidate using its chosen
         // face, including when the front and back have different types.
         let graveyard = obj.zone == (Zone::Graveyard { owner: player });
         let exile = obj.zone == Zone::Exile && txn.state.rules.cards[&id.card].owner == player;

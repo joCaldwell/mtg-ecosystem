@@ -1,7 +1,7 @@
 // Quantity and exchange operations: doubling/tripling, counter distribution
 // and movement, exchanges, power/toughness switches, coin flips and random
 // selection. Each production returns a complete node or null.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type {
   Amount, CoinFlipOutcome, CounterSpec, Effect, ExchangeValue, ObjectRef, PlayerRef, Sentence, ZoneRef,
 } from "../ast.ts";

@@ -1,6 +1,6 @@
 // CR 702.16n/p narrow the attachment SBA consequence of a particular granted
 // protection ability. They do not exempt future attachments or targeting.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { GainedAbility, ObjectRef, ProtectionAttachmentException, StaticModifier } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

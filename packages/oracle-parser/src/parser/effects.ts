@@ -602,7 +602,7 @@ function otherwiseScope(previous: Sentence, fallback: Effect[]): NonNullable<Sen
 
 /** CR 608.2c explicitly names this look-ahead interpretation. The ban applies
  * to the destruction event itself; it is not a later continuous effect.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 function foldRegenerationRider(c: Cursor, previous: Effect | undefined, what: ObjectRef, clause: number | Effect): boolean {
   if (!previous) return false;
   const steps = previous.effect === "simultaneous" ? previous.steps : [previous];
@@ -1378,7 +1378,7 @@ function attachRiders(c: Cursor, effects: Effect[]): void {
 /** One-shot actions do not acquire continuous-effect semantics just because
  * a duration follows them. Delayed triggers with a stated lifetime recur
  * during that lifetime rather than firing only once (CR 603.7b, 611.2a).
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 function setDuration(effect: Effect, duration: Duration): boolean {
   if (effect.effect === "simultaneous" || effect.effect === "optional-group") {
     const children = carryClonedGrants(effect.steps, structuredClone(effect.steps));
@@ -1659,7 +1659,7 @@ const parseDraw: StepParser = transactionalStep((c, ctx) => {
 
 // Energy/ticket symbols represent counters on players (CR 107.14, 107.17,
 // 122). Emblems live in the command zone with the stated abilities (CR 114).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 const parseGet: StepParser = transactionalStep((c, ctx) => {
   const who = parseActor(c, ctx, "get", "gets");
   if (!who) return null;
@@ -2209,7 +2209,7 @@ const parseScrySurveil: StepParser = transactionalStep((c, ctx) => {
 
 // Keyword actions have closed, rules-defined semantics (CR 701). Keeping
 // their names typed is analogous to keyword abilities, not a raw-text escape.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 const parseKeywordAction: StepParser = transactionalStep((c, ctx) => {
   // "Each opponent may investigate": the player whose "may" governs it acts.
   const plain = c.word("proliferate", "populate", "investigate");
@@ -2292,7 +2292,7 @@ const parsePut: StepParser = transactionalStep((c, ctx) => {
 
   // Shared put verb: each group has its own destination. All groups remain
   // one instruction, unlike an explicit "then put" (CR 608.2c).
-  // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+  // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
   const first = parsePutGroup(c, [], who);
   if (!first) return null;
   const moves = first;
@@ -2674,7 +2674,7 @@ export function parseBasePt(c: Cursor): { power: Amount; toughness: Amount } | n
 
 /** CR 613.1f: removing all abilities or specified abilities, not suppressing
  * their effects retroactively. Choices are made by the stated player.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export function parseAbilityRemoval(c: Cursor): AbilityRemoval | null {
   return c.attempt((c): AbilityRemoval | null => {
     if (c.words("all", "abilities")) return { removal: "all" };
@@ -2719,7 +2719,7 @@ const parsePlayerGainAbilities: StepParser = transactionalStep((c, ctx, options)
     // A bare pronoun cannot choose a player/object semantic domain. Preserve
     // it for binding; neither the last noun nor parser ordering proves it.
     // CR 109.1, 113.1: players are not objects and both may have abilities.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     delete ctx.lastSubject;
     delete ctx.lastPlayer;
     return [{ effect: "gain-abilities", what: { recipient: "they" }, abilities }];

@@ -10,7 +10,7 @@
 //! Goblin Tinkerer's destroyed target deals damage as it last existed
 //! (CR 608.2h, last sentence), with its last controller's lifelink; a
 //! clause-only kernel reads a returned creature's last-known power.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_core::testkit::*;
 use serde_json::{Value, json};
 

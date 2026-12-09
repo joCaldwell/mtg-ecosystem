@@ -1,10 +1,10 @@
-//! CR 602.1b, 602.5, 602.5b-d, 307.5 and 508.1 (2026-09-25). The printed
+//! CR 602.1b, 602.5, 602.5b-d, 307.5 and 508.1 (2026-11-06). The printed
 //! restriction is a permission gate, separate from the cost and effect.
 //! "Activate only if [condition]" reads the current game state as the
 //! activation begins (CR 602.5). The block account proves the restriction
 //! sentence is printed exactly when the typed restriction is present; this
 //! module lowers that typed reading or rejects it.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::Cond;
 

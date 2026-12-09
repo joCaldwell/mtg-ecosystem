@@ -1,6 +1,6 @@
 //! CR 115.7a/d–f, 603.2: in-place target changes of a spell or ability on
 //! the stack, and their restore evidence.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 /// An update is issued by one completed instruction of one spell or ability.

@@ -6,7 +6,7 @@
 //! from current-cut source; spell "other", an "other" pump subject and
 //! unproved exclusions reject by name. Targeted abilities enforce the same
 //! source identity at announcement and resolution (CR 601.2c, 608.2b).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_compiler::CompileResult;
 use mtg_contracts::kir::{Tiers, definition_tiers};
 use mtg_core::testkit::*;

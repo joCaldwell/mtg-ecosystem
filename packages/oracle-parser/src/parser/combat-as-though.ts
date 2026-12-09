@@ -2,7 +2,7 @@
 // combat damage. CR 609.4: "as though" applies only to the stated action; for
 // every other purpose the game is unchanged. CR 510.1a–c: how much combat
 // damage a creature assigns and to what.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { CombatDefender, CombatPretense, CombatRule, Duration, KeywordInstance, ObjectRef, PlayerRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseKeywordName, parseLandwalkName } from "./keywords.ts";

@@ -15,10 +15,10 @@
 //! A rule may forbid only some spells (Steel Golem's "creature spells",
 //! Llawan's "blue creature spells", Permission Denied's "noncreature
 //! spells"). It reads the characteristics of the face being cast: an
-//! Adventure (CR 715.3b), a modal double-faced card's chosen face (CR
-//! 712.11c) or a face-down spell's (CR 708.4); a land face is played, not
+//! Adventure (CR 716.3b), a modal double-faced card's chosen face (CR
+//! 712.8c) or a face-down spell's (CR 708.4); a land face is played, not
 //! cast (CR 305.1).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Atom, PlayerAction, Pred, Tiers, definition_tiers};
 use mtg_contracts::{CardKind, Color};
 use mtg_core::testkit::*;
@@ -407,7 +407,7 @@ fn candidate(action: Action<Rules>) -> Candidate<Rules> {
 /// Steel Golem: seat 0 can't cast a creature spell, by any face. Grizzly
 /// Bears, Twining Twins' creature face, Tangled Florahedron's creature
 /// face and Sagu Mauler face down (CR 708.4: a 2/2 creature) are refused;
-/// Lightning Bolt and the Adventure Swift Spiral (CR 715.3b: an instant)
+/// Lightning Bolt and the Adventure Swift Spiral (CR 716.3b: an instant)
 /// are offered, and Tangled Vale is played (CR 305.1). Only seat 0's view
 /// shows the rule. Swift Spiral exiles Steel Golem, and Grizzly Bears is
 /// offered again.

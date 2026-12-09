@@ -5,7 +5,7 @@
 //! battlefield incarnation the target names (CR 400.7), whoever controls it,
 //! and end as the detaining player's next turn begins, or would have begun
 //! once they have left the game (CR 800.4m).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{
     ActivationBan, CombatProhibitionScope, CombatRequirement, Tiers, Until, definition_tiers,
 };

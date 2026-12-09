@@ -36,7 +36,7 @@ testkit_fields! {
 impl CommanderLedger {
     // CR 903.3, 903.8, 903.10a: physical designation, per-caster command
     // casts, and per-recipient damage from the same physical commander.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     pub(super) fn new() -> Self {
         Self::default()
     }
@@ -256,7 +256,7 @@ fn begin_resolution(txn: &mut RulesTxn) -> Result<(), String> {
 impl Game {
     /// Queued at an explicit boundary; advance applies it before ordinary work.
     /// CR 104.3a, 800.4a/j. Pinned official rules:
-    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     pub fn concede(&mut self, player: PlayerId) -> Result<(), String> {
         if !self.is_live(player)
             || self.state.rules.pending_concessions.contains(&player)
@@ -300,7 +300,7 @@ impl RulesTxn {
 
     /// CR 800.4i: capture information immediately before the player leaves.
     /// CR 402.3, 404.2: a hand contributes only its size; graveyards are public.
-    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     fn capture_player_departure(&self, player: PlayerId) -> Result<PlayerLastKnown, String> {
         capture_player_departure(self, player)

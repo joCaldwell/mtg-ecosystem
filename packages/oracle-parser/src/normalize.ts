@@ -39,7 +39,7 @@ function applyRewrites(text: string, rewrites: Rewrite[], tracked?: TrackedText,
 }
 
 // CR 207.2a. Preserve line boundaries and keep malformed parentheses visible.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 function reminderRewrites(text: string): Rewrite[] {
   const rewrites: Rewrite[] = [];
   for (let i = 0; i < text.length; i++) {

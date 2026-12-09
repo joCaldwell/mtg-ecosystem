@@ -5,7 +5,7 @@
 //! step" adds permanents to another player's step. "Players can't untap
 //! more than N" limits what the active player picks (CR 101.2). Pinned
 //! CR 101.2, 502.3, 502.4:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::CounterKind;
 use mtg_core::ActivatedAbilityIdentity;
 use mtg_core::testkit::*;

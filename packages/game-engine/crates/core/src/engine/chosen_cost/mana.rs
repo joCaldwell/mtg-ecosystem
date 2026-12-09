@@ -1,5 +1,5 @@
 //! CR 118.3, 601.2g-h, 602.2b: preflight the mana and chosen taps together.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::payments::ManaUse;
 

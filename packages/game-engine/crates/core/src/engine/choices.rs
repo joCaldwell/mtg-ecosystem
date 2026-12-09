@@ -1,6 +1,6 @@
 //! Finite mode selection, independent target occurrences and intervening-if.
 //! CR 601.2b-c, 603.3d/603.4/603.10a and 608.2a-b, pinned official rules:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{Cond, CondSite, HistoryQuery, check_cond, check_trigger_gate};
 #[cfg(feature = "testkit")]
@@ -119,7 +119,7 @@ impl RulesTxn {
     // The existing per-invocation ObjectBefore is refreshed at departure by
     // retain_source_lki, including taps AFTER collection. Its lifetime is
     // bounded by outstanding stack/pending entries, independent of tracing.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     /// CR 603.2, 603.4: the condition a trigger of any kind read as its
     /// event occurred ([`match_condition`]).
     #[inline]

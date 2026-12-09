@@ -1,7 +1,7 @@
 //! General board filters: every printed filter term of a destroy, exile or
 //! return-all step becomes one kernel predicate atom, or the step rejects.
-//! CR 205, 208.1, 202.3, 608.2h (pinned 2026-09-25).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! CR 205, 208.1, 202.3, 608.2h (pinned 2026-11-06).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use serde_json::json;
 

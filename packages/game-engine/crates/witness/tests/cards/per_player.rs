@@ -4,7 +4,7 @@
 //! creatures you control" sacrifices every qualifying permanent at once
 //! without a choice (CR 701.21a). Witnessed from pinned Oracle text; every
 //! decision replays in all trace modes at quanta 1 and u64::MAX.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::kir::{Node, PlayerExpr, Tiers, Verb, definition_tiers};
 use mtg_contracts::{Definition, Instruction};
 use mtg_core::testkit::*;

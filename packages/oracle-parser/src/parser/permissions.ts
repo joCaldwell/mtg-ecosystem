@@ -2,7 +2,7 @@
 // permission applies while the ability functions; a resolving instruction
 // without a duration casts now (CR 608.2g); a stated duration creates a
 // permission used later under the normal timing rules (CR 611.2a).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 import type {
   CardPlayInstruction, Condition, Cost, Duration, Effect, ObjectRef,
@@ -610,7 +610,7 @@ function playCardEffect(instruction: CardPlayInstruction, optional: boolean | un
  * ability. CR 608.2c, 601.2f, 702.41, 400.7a. Quoted captures, different
  * actors, plural ambiguous references and further sentences are unsupported.
  * The caller must establish one immediately preceding duration permission.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export function parsePermissionSpellAbilities(c: Cursor, permission: CardPlayInstruction): CardPlayInstruction | null {
   return c.attempt(c => {
     if (permission.action !== "cast" || permission.who.player !== "you" || permission.spellAbilities) return null;

@@ -125,7 +125,7 @@ pub(super) fn lower(
         }));
     }
     // CR 109.5, 115.1d, 400.3, 608.2c-d: choose the permanent when returning it.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     if let ast::ObjectRef::Filter(selection) = what
         && matches!(&*selection.count, ast::Amount::Fixed(count) if count.value == 1)
         && selection.up_to.is_none()

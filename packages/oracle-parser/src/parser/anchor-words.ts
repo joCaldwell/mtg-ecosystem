@@ -2,7 +2,7 @@
 // Khans or Dragons." followed by "• Khans — [ability]" bullets. The bullets
 // are abilities the permanent has while their word is the chosen one; they
 // are not modes of a spell or ability (700.2).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Ability } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";

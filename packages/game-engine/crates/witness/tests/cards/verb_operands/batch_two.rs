@@ -1,6 +1,6 @@
 //! Frozen-source checks for color predicates, player antecedents, and result
 //! and counter amounts (CR 105.2, 121.2, 122.1, 400.7, 608.2b,c,h, 701.17c).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 macro_rules! frozen {

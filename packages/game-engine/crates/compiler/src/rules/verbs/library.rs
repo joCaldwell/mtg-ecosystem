@@ -15,8 +15,8 @@
 //!
 //! Other search arrangements reject under `verb:search:<detail>`.
 //!
-//! Pinned Comprehensive Rules 2026-09-25:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! Pinned Comprehensive Rules 2026-11-06:
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
 use ast::ObjectFilterZoneChangeHistoryFromZoneRefPosition as Position;

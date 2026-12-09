@@ -1,7 +1,7 @@
-// Keyword actions and player designations as effects (CR 701, 725, 726).
+// Keyword actions and player designations as effects (CR 701, 726, 727).
 // Every production returns a complete typed node or null; the actor, the
 // object acted on and each quantity stay in the node.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Condition, Effect, ObjectRef, PlayerRef, RoleName, Sentence } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import type { EffectContext } from "./effects.ts";
@@ -50,9 +50,9 @@ const SIMPLE_ACTIONS: {
   effect: "become-monarch" | "take-initiative" | "learn" | "forage" | "time-travel" | "open-attraction" | "venture" | "planeswalk";
   imperative: string[]; conjugated: string[]; rest: string[]; explicitOnly?: true;
 }[] = [
-  // CR 725.2: a player becomes the monarch.
+  // CR 726.2: a player becomes the monarch.
   { effect: "become-monarch", imperative: ["become"], conjugated: ["becomes"], rest: ["the", "monarch"], explicitOnly: true },
-  // CR 726.2: a player takes the initiative.
+  // CR 727.2: a player takes the initiative.
   { effect: "take-initiative", imperative: ["take"], conjugated: ["takes"], rest: ["the", "initiative"], explicitOnly: true },
   { effect: "learn", imperative: ["learn"], conjugated: ["learns"], rest: [] },
   { effect: "forage", imperative: ["forage"], conjugated: ["forages"], rest: [] },
