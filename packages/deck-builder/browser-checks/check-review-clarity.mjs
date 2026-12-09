@@ -179,6 +179,10 @@ try {
 
   // Keep all but the Dark Ritual cut; 100 → 100, applied in one act.
   await bar.getByRole("button", { name: "Keep all open" }).click();
+  const kept = row("Path to Exile").getByRole("button", { name: "Keep", pressed: true });
+  const ink = await kept.evaluate(button => getComputedStyle(button).color);
+  await kept.hover();
+  assert.equal(await kept.evaluate(button => getComputedStyle(button).color), ink, "selected Keep retains its ink on hover");
   await row("Dark Ritual").getByRole("button", { name: "Skip" }).click();
   await bar.getByText("Deck 100 → 100").waitFor();
   await bar.getByRole("button", { name: "Apply 4 kept, skip 1" }).click();
