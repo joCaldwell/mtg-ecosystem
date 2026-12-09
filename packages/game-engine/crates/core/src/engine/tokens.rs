@@ -1166,6 +1166,11 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
                     // original's identity with no face (`copied_definition`);
                     // the face up is the token's own, and a back face is up
                     // only on a copy of a two-faced card.
+                    // CR 707.3, 707.9a: the original's copied values name
+                    // real faces and gained abilities.
+                    if original_copy.as_ref().is_some_and(|copy| !copy.valid(txn)) {
+                        return Err("snapshot token copy provenance invariant".into());
+                    }
                     let copied = match txn.copied_definition(
                         *original,
                         *original_face_down,

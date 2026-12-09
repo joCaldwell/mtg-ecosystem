@@ -232,6 +232,10 @@ fn validate_characteristic_identity(
     if copy.is_some() && zone != Zone::Battlefield {
         return Err("captured copy facts off the battlefield".into());
     }
+    // CR 707.9a: captured copied values name real faces and gained abilities.
+    if copy.is_some_and(|copy| !copy.valid(txn)) {
+        return Err("captured copy facts name unknown values".into());
+    }
     let definition = txn.physical_definition(source.card)?;
     if transforms > 0 && !definition.transforms() {
         return Err("captured facts transformed a card that does not transform".into());
