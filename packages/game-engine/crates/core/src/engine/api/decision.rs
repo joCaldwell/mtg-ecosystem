@@ -222,7 +222,11 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             let mut choices = txn.mixed_mana_choices(*player, *source)?;
             ability_layers::order_grant_offers(txn, &mut choices, |ability| match ability {
                 ManaAbilityIdentity::Granted { grant } => {
-                    Some((*grant, txn.object_handle_id(*player, grant.grantor).ok()))
+                    let grantor = grant.grantor();
+                    Some((
+                        *grant,
+                        grantor.and_then(|g| txn.object_handle_id(*player, *g).ok()),
+                    ))
                 }
                 ManaAbilityIdentity::Intrinsic { .. } | ManaAbilityIdentity::Printed { .. } => None,
             });

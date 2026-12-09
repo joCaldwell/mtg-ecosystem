@@ -27,10 +27,10 @@ impl<T: Clone> Clone for Row<T> {
 }
 #[derive(Clone)]
 pub struct StoredRow<T>(pub Arc<Row<T>>);
-pub type StoredObject = StoredRow<VisibleObject<super::HandleId<b'o'>>>;
+pub type StoredObject = StoredRow<VisibleObject<super::HandleId<b'o'>, super::HandleId<b'e'>>>;
 impl From<VisibleObject> for StoredObject {
     fn from(object: VisibleObject) -> Self {
-        Self::new(object.map_handles(|h| super::HandleId::from(&h)))
+        Self::new(object.map_handles(|h| super::HandleId::from(&h), |h| super::HandleId::from(&h)))
     }
 }
 pub(in crate::engine) type StoredPlayer = StoredRow<VisiblePlayer<super::StoredObjectHandle>>;
@@ -619,7 +619,11 @@ impl StoredPermittedView {
                 .collect(),
             objects: objects
                 .iter()
-                .map(|r| r.0.value.clone().map_handles(|h| ObjectHandle::from(&h)))
+                .map(|r| {
+                    r.0.value
+                        .clone()
+                        .map_handles(|h| ObjectHandle::from(&h), |h| EffectHandle::from(&h))
+                })
                 .collect(),
             stack: stack.to_public(),
         }
@@ -703,9 +707,11 @@ impl StoredPermittedView {
                 .all(|(r, p)| r.0.value == p.clone().convert())
             && k.matches_public(stack)
             && r.len() == objects.len()
-            && r.iter()
-                .zip(objects)
-                .all(|(r, o)| r.0.value == o.clone().map_handles(|h| super::HandleId::from(&h)))
+            && r.iter().zip(objects).all(|(r, o)| {
+                r.0.value
+                    == o.clone()
+                        .map_handles(|h| super::HandleId::from(&h), |h| super::HandleId::from(&h))
+            })
     }
     pub fn reuse_previous(&mut self, previous: Option<&Self>) {
         let Some(previous) = previous.filter(|p| p.viewer == self.viewer) else {
@@ -885,9 +891,15 @@ impl StoredPermittedView {
         // row cache while retaining its mutable underlying VisibleObject.
         self.standalone_charge.take();
         let row = &mut Arc::make_mut(&mut self.data.objects)[index];
-        let mut public = row.0.value.clone().map_handles(|h| ObjectHandle::from(&h));
+        let mut public = row
+            .0
+            .value
+            .clone()
+            .map_handles(|h| ObjectHandle::from(&h), |h| EffectHandle::from(&h));
         edit(&mut public);
-        *row = StoredObject::new(public.map_handles(|h| super::HandleId::from(&h)));
+        *row = StoredObject::new(
+            public.map_handles(|h| super::HandleId::from(&h), |h| super::HandleId::from(&h)),
+        );
     }
 }
 

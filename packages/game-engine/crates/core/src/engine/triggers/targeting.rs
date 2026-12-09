@@ -178,7 +178,8 @@ fn collect_target_drafts(
                         ability: effective,
                         grantor: effective
                             .granted()
-                            .map(|grant| txn.object_before(grant.grantor).map(Box::new))
+                            .and_then(|grant| grant.grantor().copied())
+                            .map(|grantor| txn.object_before(grantor).map(Box::new))
                             .transpose()?,
                         witness: TriggerEventWitness::BecameTarget {
                             target: Box::new(target.clone()),
@@ -349,7 +350,10 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
         txn.validate_fact_identity(&draft.source)?;
         // CR 113.7a, 113.10a: exactly a granted draft records its grantor,
         // as it was on the battlefield when the trigger was staged.
-        if draft.ability.granted().map(|grant| grant.grantor)
+        if draft
+            .ability
+            .granted()
+            .and_then(|grant| grant.grantor().copied())
             != draft.grantor.as_ref().map(|grantor| grantor.object)
             || draft
                 .grantor

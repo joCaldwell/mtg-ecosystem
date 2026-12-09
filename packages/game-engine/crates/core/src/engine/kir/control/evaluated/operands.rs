@@ -1073,6 +1073,9 @@ fn nested_continuous_kind(
                     colors: colors.clone(),
                 }
             }
+            Change::GrantAbility { .. } => ResolvedChange::GrantAbility {
+                step: txn.grant_step(txn.kernel_root()?.stack_id, verb)?,
+            },
             change => RulesTxn::fixed_resolved_change(change, targets.len())?
                 .ok_or("nested continuous amount")?,
         });

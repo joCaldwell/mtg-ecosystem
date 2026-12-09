@@ -520,7 +520,10 @@ fn beginning_candidates(
         if priority && controlled {
             let mut grants = txn.granted_activated_abilities(id)?;
             ability_layers::order_grant_offers(txn, &mut grants, |(grant, _)| {
-                Some((*grant, txn.object_handle_id(player, grant.grantor).ok()))
+                let handle = grant
+                    .grantor()
+                    .and_then(|g| txn.object_handle_id(player, *g).ok());
+                Some((*grant, handle))
             });
             for (grant, _) in grants {
                 let ability = ActivatedAbilityIdentity::Granted { grant };

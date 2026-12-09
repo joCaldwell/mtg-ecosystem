@@ -31,8 +31,10 @@ const THESPIANS_STAGE: &str = record!("b01e698b-608a-4fc7-8073-b01d044743ec");
 /// "Create a token that's a copy of target artifact, creature, or land."
 const RELMS_SKETCHING: &str = record!("dd6601c6-810d-4883-89d2-5d31419fb1cc");
 
-const PRINTED: ActivatedAbilityIdentity<ObjectId> = ActivatedAbilityIdentity::Printed { index: 0 };
-const GAINED: ActivatedAbilityIdentity<ObjectId> = ActivatedAbilityIdentity::Gained { index: 0 };
+const PRINTED: ActivatedAbilityIdentity<ObjectId, EffectKey> =
+    ActivatedAbilityIdentity::Printed { index: 0 };
+const GAINED: ActivatedAbilityIdentity<ObjectId, EffectKey> =
+    ActivatedAbilityIdentity::Gained { index: 0 };
 const BEARS: &str = "14c8f55d-d177-4c25-a931-ebeb9e6062a0";
 const P0: PlayerId = PlayerId(0);
 const P1: PlayerId = PlayerId(1);
@@ -126,7 +128,7 @@ fn settled(g: &mut Game, targets: &[ObjectId], step: TurnStep) {
 fn activate(
     g: &mut Game,
     object: ObjectId,
-    ability: ActivatedAbilityIdentity<ObjectId>,
+    ability: ActivatedAbilityIdentity<ObjectId, EffectKey>,
     target: Option<ObjectId>,
     lands: &[u32],
     discard: Option<ObjectId>,

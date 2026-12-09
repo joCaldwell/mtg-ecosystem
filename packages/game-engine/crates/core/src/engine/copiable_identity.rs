@@ -691,7 +691,9 @@ fn activated_origin(
 ) -> Result<(ValuesKey, ability_layers::ActivatedKey), String> {
     Ok(match ability {
         ActivatedAbilityIdentity::Printed { .. } => (txn.values_key(object)?, ability),
-        ActivatedAbilityIdentity::Granted { grant } => (txn.values_key(grant.grantor)?, ability),
+        ActivatedAbilityIdentity::Granted { grant } => {
+            (ability_layers::grant_face_key(txn, grant)?, ability)
+        }
         ActivatedAbilityIdentity::Gained { index } => {
             let gained = *txn
                 .gained_abilities(txn.current(object)?)
