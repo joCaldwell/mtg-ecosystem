@@ -130,7 +130,7 @@ test("durable outcomes disable only commands; transport failure does not invent 
     r.nextPoll(); r.reads[2]!.resolve(r.status("completed", { kind: "win", winner: 0 })); await flush();
     const view = r.render(), session = elements(view).find(node => node.type === "GameSession")!;
     assert.match(text(view), /Game complete/); assert.match(text(view), /You won/);
-    assert.equal(session.props.interactive, false);
+    assert.equal(session.props.stopped, "You win");
     assert.equal(session.props.bootstrapFile, originalFile, "Result updates preserve the independent session/journal lifetime");
     assert.equal(r.timers.size, 0);
   } finally { r.stop(); }

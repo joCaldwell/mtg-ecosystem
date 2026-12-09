@@ -4,8 +4,9 @@ export interface GameSessionProps {
   readonly gameId: string;
   readonly bootstrapFile: File;
   readonly headingLevel?: 1 | 2;
-  /** Disable command controls when the host confirms a pause/result. */
-  readonly interactive?: boolean;
+  /** The host's word for a paused or finished game ("Paused", "Seat 4 wins");
+   * disables command controls and shows in the table's bar. */
+  readonly stopped?: string | undefined;
   /** Host transport for the app-selected same-origin game proxy. */
   readonly requestFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   /** Same-origin card image route, such as `/api/card-images`; every zone,

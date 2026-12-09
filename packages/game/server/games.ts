@@ -35,6 +35,10 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   // it a fault that waits for Resume.
   const failures = new Map<string, number>();
   const TOLERATED = 3, RETRIED = 12;
+  // A finished game's host keeps serving reads this long, so the human seat's
+  // open long poll (≤20 s) and its retries still bring the final view and outcome.
+  const FINAL_READS_MS = 30_000;
+  const finalReads = (game: GameRecord) => game.state === "completed" && !game.consumers_stopped && now() - (game.completed_at ?? 0) < FINAL_READS_MS;
   const sql = <T>(work: () => T) => ports.sql(work);
   function capture(actor: Actor, deckId: number, revision: number): GameDeck | Extract<GameAdmission, { state: "stale_revision" }> {
     const body = ports.captureOwnedDeck(actor, deckId, revision);
@@ -159,7 +163,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     try {
       if (!sameIdentity(record.identity, native.identity)) { diagnostic({ source: "coordinator", game_id: record.id, stage: "ensure", phase: "operation", cause: "identity_failure" }); owned.set(record.id, record); await pause(native, record, "identity_mismatch"); return record; }
       if (record.state === "paused" || record.state === "completed" || record.state === "interrupted") {
-        if (record.consumers_stopped) return record;
+        if (record.consumers_stopped || finalReads(record)) return record;
         await pause(native, record, record.state === "completed" ? "completed" : record.pause!); return record;
       }
       record.consumers_stopped = false;
@@ -180,8 +184,8 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       }
       if (status.outcome) {
         record.outcome = status.outcome.kind === "draw" ? { kind: "draw" } : { kind: "win", winner: status.outcome.winner };
-        record.state = "completed"; record.pause = null;
-        await pause(native, record, "completed"); return record;
+        record.state = "completed"; record.pause = null; record.completed_at = now();
+        await save(record); return record;
       }
       // The native clock is the human's decision limit; its seats stop on it,
       // so read it before their exit looks like a consumer failure.
@@ -471,7 +475,9 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     async nativeProxy(actor: Actor, id: string, request: NativeGameProxyRequest): Promise<NativeGameProxyResponse> {
       const game = await sql(() => read(actor, id));
       const native = adapterFor(game);
-      if (closed || !native?.lifecycle_qualified || !native.proxy || game.state !== "active" || !sameIdentity(game.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
+      // A finished game still answers the human seat's reads for a moment.
+      const readable = (record: GameRecord) => record.state === "active" || request.method === "GET" && finalReads(record);
+      if (closed || !native?.lifecycle_qualified || !native.proxy || !readable(game) || !sameIdentity(game.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
       if (!["GET", "POST"].includes(request.method) || typeof request.path !== "string" || request.path.length > 2048 || typeof request.body !== "string" || Buffer.byteLength(request.body) > 65_536 || typeof request.authorization !== "string" || request.authorization.length > 4096) throw new ServiceError("This game request was not valid. Reload the page and try again.", 400);
       let response: NativeGameProxyResponse;
       try {
@@ -482,7 +488,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         if (!Number.isInteger(response.status) || response.status < 200 || response.status > 599 || typeof response.body !== "string" || Buffer.byteLength(response.body) > 8 * 1024 * 1024) throw Error("Invalid native reply");
       } catch { throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503); }
       const current = await sql(() => read(actor, id));
-      if (closed || current.state !== "active" || adapterFor(current) !== native || !sameIdentity(current.identity, game.identity) || !sameIdentity(current.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
+      if (closed || !readable(current) || adapterFor(current) !== native || !sameIdentity(current.identity, game.identity) || !sameIdentity(current.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
       return { status: response.status, body: response.body };
     },
     async humanSeat(actor: Actor, id: string): Promise<{ bootstrap_file: string }> {
