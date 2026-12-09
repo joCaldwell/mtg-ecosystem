@@ -39,9 +39,18 @@ pub(super) fn lower(
     if from.is_some() {
         return Err(step("move-zone", "from"));
     }
-    if entry.is_some() {
+    let counters = entry_counters(entry.as_deref())?;
+    if !counters.is_empty() && !library::zone_is(to, ast::Zone::Battlefield, None, None) {
         return Err(step("move-zone", "entry_modifier"));
     }
+    // CR 122.6: only a printed target carries entry counters.
+    let uncountered = || {
+        if counters.is_empty() {
+            Ok(())
+        } else {
+            Err(step("move-zone", "entry_modifier"))
+        }
+    };
     uncounted(cx)?;
     let what = what.as_ref();
     // CR 110.2a and 614.1c: a permanent card from your graveyard enters
@@ -51,16 +60,37 @@ pub(super) fn lower(
         if order.is_some() || who.is_some() || *tapped == Some(false) {
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
+        // CR 607.2a, 110.2a: the cards linked to the source enter under
+        // your control.
+        if crate::compose::linked_exile::read(what) {
+            // A tapped entry from exile is not executed (exec/library.rs).
+            if matches!(controller, Some(ast::EffectMoveZoneController::Owner))
+                || *tapped == Some(true)
+            {
+                return Err(step("move-zone", "battlefield_entry_modifier"));
+            }
+            uncountered()?;
+            return Ok(cx.act(Verb::Move {
+                what: SetExpr::LinkedExile {},
+                to: Destination::Battlefield {
+                    controller: PlayerExpr::you(cx.context),
+                    tapped: false,
+                    counters: vec![],
+                },
+            }));
+        }
         // CR 701.20a, 110.2a: an inspected card enters under your control.
         if let Some(set) = referent::inspected(what) {
             if matches!(controller, Some(ast::EffectMoveZoneController::Owner)) {
                 return Err(step("move-zone", "battlefield_entry_modifier"));
             }
+            uncountered()?;
             return Ok(cx.act(Verb::Move {
                 what: set,
                 to: Destination::Battlefield {
                     controller: PlayerExpr::you(cx.context),
                     tapped: *tapped == Some(true),
+                    counters: vec![],
                 },
             }));
         }
@@ -74,6 +104,7 @@ pub(super) fn lower(
             }
             let member = cx.vars.bind();
             let object = Ref::BoundVar { id: member.id() };
+            uncountered()?;
             return Ok(Instruction::Kernel {
                 node: kir::Node::ForEach {
                     var: member.id(),
@@ -85,6 +116,7 @@ pub(super) fn lower(
                         to: Destination::Battlefield {
                             controller: PlayerExpr::OwnerOf { object },
                             tapped: *tapped == Some(true),
+                            counters: vec![],
                         },
                     })),
                 },
@@ -101,11 +133,37 @@ pub(super) fn lower(
                 },
                 None | Some(ast::EffectMoveZoneController::You) => PlayerExpr::you(cx.context),
             };
+            uncountered()?;
             return Ok(cx.act(Verb::Move {
                 what,
                 to: Destination::Battlefield {
                     controller,
                     tapped: *tapped == Some(true),
+                    counters: vec![],
+                },
+            }));
+        }
+        // CR 400.7e, 603.6c, 110.2a: a dies trigger returns the card the
+        // creature became, under the trigger's controller or, as printed,
+        // under that card's owner.
+        let tapped_entry = *tapped == Some(true);
+        let probe = Destination::Battlefield {
+            controller: PlayerExpr::you(cx.context),
+            tapped: tapped_entry,
+            counters: vec![],
+        };
+        if let Some(object) = referent::successor(cx, what, &probe)? {
+            let controller = match controller {
+                Some(ast::EffectMoveZoneController::Owner) => PlayerExpr::OwnerOf { object },
+                None | Some(ast::EffectMoveZoneController::You) => PlayerExpr::you(cx.context),
+            };
+            uncountered()?;
+            return Ok(cx.act(Verb::Move {
+                what: SetExpr::One { object },
+                to: Destination::Battlefield {
+                    controller,
+                    tapped: tapped_entry,
+                    counters: vec![],
                 },
             }));
         }
@@ -115,18 +173,21 @@ pub(super) fn lower(
         let entry = Destination::Battlefield {
             controller: PlayerExpr::you(cx.context),
             tapped: *tapped == Some(true),
+            counters: vec![],
         };
         if let Some(set) = graveyard_set(cx, what)? {
             if !matches!(&set, SetExpr::Matching { zone: kir::ZoneExpr::Graveyard { of }, .. } if of.is_you())
             {
                 return Err(operand("set", "graveyard_entry_owner"));
             }
+            uncountered()?;
             return Ok(cx.act(Verb::Move {
                 what: set,
                 to: entry,
             }));
         }
         if let Some(choice) = chosen(cx, what, entry.clone())? {
+            uncountered()?;
             return Ok(choice);
         }
         // CR 608.2c: "that card" names the card the account resolved it to,
@@ -138,6 +199,7 @@ pub(super) fn lower(
         // card" filter's battle type (`CardTypeName::PERMANENT`) matches no
         // admitted card, so no battle is announced here.
         if let Some(slot) = referent::own_graveyard_card(cx, what)? {
+            uncountered()?;
             return Ok(Instruction::move_target(slot, entry, cx.source_block));
         }
         let slot = bind_graveyard_target(cx.program, cx.slots, what, false)?;
@@ -154,6 +216,7 @@ pub(super) fn lower(
             Destination::Battlefield {
                 controller: PlayerExpr::you(cx.context),
                 tapped: *tapped == Some(true),
+                counters,
             },
             cx.source_block,
         ));
@@ -314,6 +377,46 @@ pub(super) fn chosen(
             optional: up_to,
         },
     })))
+}
+
+/// CR 122.6, 614.1c: the counters a battlefield move gives its entrant.
+/// Every other entry modifier stays refused.
+fn entry_counters(
+    entry: Option<&ast::BattlefieldEntryModifiers>,
+) -> Result<Vec<kir::EntryCounter>, Failure> {
+    let Some(entry) = entry else {
+        return Ok(vec![]);
+    };
+    let ast::BattlefieldEntryModifiers {
+        counters: Some(counters),
+        attacking: None,
+        blocking: None,
+        attached_to: None,
+        face: None,
+        face_down: None,
+    } = entry
+    else {
+        return Err(step("move-zone", "entry_modifier"));
+    };
+    if counters.is_empty() {
+        return Err(step("move-zone", "entry_modifier"));
+    }
+    // `additional` reads the same: one sum with the entrant's own (CR 122.6).
+    counters
+        .iter()
+        .map(|item| {
+            if item.entrant_type.is_some() {
+                return Err(step("move-zone", "entry_counter_entrant_type"));
+            }
+            let count = crate::operands::fixed_count(&item.count)
+                .filter(|count| *count > 0)
+                .ok_or_else(|| step("move-zone", "entry_counter_count"))?;
+            Ok(kir::EntryCounter {
+                counter: crate::operands::object_counter_kind(&item.counter.r#type)?,
+                amount: kir::Amount::fixed(i64::from(count)),
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

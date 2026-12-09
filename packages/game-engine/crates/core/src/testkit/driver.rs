@@ -54,7 +54,7 @@ impl Driver {
         definition.activated.push(ActivatedAbility {
             keyword: None,
             functioning_zone: FunctioningZone::Battlefield,
-            x_mana_cost: false,
+            x_mana: 0,
             hybrid_mana: vec![],
             restriction: None,
             cost: ActivationCost(vec![CostTerm::TapSource]),
@@ -96,7 +96,7 @@ impl Driver {
     pub fn prepare_damage_activation(
         game: &mut Game,
         source: ObjectId,
-        ability: ActivatedAbilityIdentity<ObjectId>,
+        ability: ActivatedAbilityIdentity<ObjectId, crate::EffectKey>,
         recipient: DamageRecipient,
     ) {
         Self::action(

@@ -885,6 +885,7 @@ fn library_checks_admit_own_library_searches_shuffles_and_looks() {
     let battlefield = |controller: &PlayerExpr| Destination::Battlefield {
         controller: controller.clone(),
         tapped: true,
+        counters: vec![],
     };
     // CR 701.23a: your own library, into a public zone or your hand.
     for to in [
@@ -2106,6 +2107,7 @@ fn cast_spell_filter_admission_is_what_the_reader_reads() {
         power: Some(Quantity::from(3)),
         toughness: Some(Quantity::from(4)),
         loyalty: None,
+        mana_cost_x: 0,
         front_face_mana_value: None,
     };
     let read = [

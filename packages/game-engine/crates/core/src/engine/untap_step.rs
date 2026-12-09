@@ -124,6 +124,25 @@ fn commit(txn: &mut RulesTxn, set: Vec<ObjectId>) -> Result<(), String> {
             },
         )?;
     }
+    // CR 502.3, 611.2a: this was its controller's next untap step, read
+    // now, whether or not the permanent was tapped.
+    let active = txn.state.rules.active;
+    let spent: BTreeSet<EffectId> = txn
+        .state
+        .rules
+        .effects
+        .iter()
+        .filter(|effect| match effect.kind {
+            ResolvedEffectKind::UntapSkip { target, next: true } => txn
+                .current(target)
+                .is_ok_and(|o| Some(o.controller) == active),
+            _ => false,
+        })
+        .map(|effect| effect.id)
+        .collect();
+    txn.rules_mut()
+        .effects
+        .retain(|effect| !spent.contains(&effect.id));
     txn.rules_mut().frame = Frame::Transition;
     Ok(())
 }

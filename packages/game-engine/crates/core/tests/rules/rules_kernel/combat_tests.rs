@@ -190,6 +190,7 @@ fn damage_aggregate_sums_shared_recipients_and_preserves_pre_state_facts() {
 fn cleanup_sba_exception_grants_priority_then_repeats_cleanup_and_clears_damage() {
     let mut g = game();
     g.state.rules.turn.step = TurnStep::Cleanup;
+    g.state.rules.turn.schedule = PhaseSchedule::printed_through(TurnStep::Cleanup);
     g.state.rules.frame = Frame::CleanupClear;
     g.state.rules.players[1].life = Quantity::zero();
     g.state

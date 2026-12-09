@@ -257,7 +257,8 @@ pub(super) fn captured_event_object(cx: &StepCx<'_>, object: &ast::ObjectRef) ->
 /// public zone finds the new object it became there. A move of the event
 /// object (the source included) acts on that successor, when the event
 /// supplies one (a death, CR 700.4) and the move takes it on from its public
-/// zone: to exile or its owner's hand or graveyard. The operand must name
+/// zone: to exile, its owner's hand or graveyard, or the battlefield (CR
+/// 603.6c: found only in the zone it first went to). The operand must name
 /// the card ("it", "that card", "this card"); "that creature" names the
 /// permanent, which no longer exists. `None` leaves every other operand to
 /// the move's own lowering.
@@ -294,7 +295,10 @@ pub(super) fn successor(
     }
     if !matches!(
         to,
-        Destination::Exile | Destination::OwnerHand | Destination::OwnerGraveyard
+        Destination::Exile
+            | Destination::OwnerHand
+            | Destination::OwnerGraveyard
+            | Destination::Battlefield { .. }
     ) {
         return Err(operand("destination", "successor"));
     }
@@ -470,7 +474,10 @@ fn convert(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref
     let reference = referent(&resolved)?;
     Ok(match reference {
         // CR 201.5a: the card's name inside a quoted ability.
-        ResolvedRef::Source(_) if references::grantor(object) => Ref::Grantor,
+        ResolvedRef::Source(_) if references::grantor(object) => {
+            super::grantor_allowed()?;
+            Ref::Grantor
+        }
         ResolvedRef::Source(_) => Ref::Source,
         ResolvedRef::Target(target) => Ref::Target {
             slot: slot(cx, target.slot)?,

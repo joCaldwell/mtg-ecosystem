@@ -345,7 +345,7 @@ fn chosen_funding_options(
             continue;
         }
 
-        let bundles = match txn.active_mana_production(player, &ability.production)? {
+        let bundles = match txn.active_mana_production(player, Some(source), &ability.production)? {
             ManaProduction::Fixed { symbols } => vec![symbols.clone()],
             ManaProduction::Bundles { options } => options.clone(),
             ManaProduction::Choose {

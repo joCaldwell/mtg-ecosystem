@@ -35,7 +35,7 @@ impl EntrySelection {
     }
 }
 
-impl<H> VisibleObject<H> {
+impl<H, E> VisibleObject<H, E> {
     pub fn can_remove_counters(&self, cost: &mtg_contracts::RemoveCounterCost) -> bool {
         self.counter_count(&cost.kind) >= *cost.amount.minimum()
     }
@@ -76,23 +76,25 @@ pub struct StackHandle(pub String);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleAbility")]
-#[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>"))]
-pub struct VisibleAbility<H = StackHandle, O = ObjectHandle> {
+#[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>, E: Deserialize<'de>"))]
+pub struct VisibleAbility<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
     pub handle: H,
     pub source: VisibleTarget<O>,
     pub oracle_id: String,
-    pub ability: ActivatedAbilityIdentity<O>,
+    pub ability: ActivatedAbilityIdentity<O, E>,
 }
-impl<H, O> VisibleAbility<H, O> {
-    pub fn map_handles<T, P: for<'a> From<&'a O>>(
+impl<H, O, E> VisibleAbility<H, O, E> {
+    pub fn map_handles<T, P: for<'a> From<&'a O>, F: for<'a> From<&'a E>>(
         self,
         mut convert: impl FnMut(H) -> T,
-    ) -> VisibleAbility<T, P> {
+    ) -> VisibleAbility<T, P, F> {
         VisibleAbility {
             handle: convert(self.handle),
             source: self.source.convert(),
             oracle_id: self.oracle_id,
-            ability: self.ability.map_handles(|object| P::from(&object)),
+            ability: self
+                .ability
+                .map_handles(|object| P::from(&object), |effect| F::from(&effect)),
         }
     }
 }
@@ -103,16 +105,17 @@ pub struct TriggerHandle(pub String);
 /// Public origin uses only already captured public/historical handles.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
-#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+#[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
 #[schemars(rename = "VisibleTriggerAbility")]
-pub enum VisibleTriggerAbility<O = ObjectHandle> {
+pub enum VisibleTriggerAbility<O = ObjectHandle, E = EffectHandle> {
     Intrinsic {
         index: u32,
     },
-    /// CR 113.7a, 113.10a: a triggered ability a static grants; the
-    /// grantor's handle is the one announced as it triggered.
+    /// CR 113.7a, 113.10a: a triggered ability a static or a resolved
+    /// effect grants; the grantor's or effect's handle is the one announced
+    /// as it triggered.
     Granted {
-        grant: GrantedAbilityId<O>,
+        grant: GrantedAbilityId<O, E>,
     },
     /// CR 113.10, 611.2a: a cast trigger a resolved effect grants; the
     /// installer is the source of the instruction that installed the effect,
@@ -125,12 +128,16 @@ pub enum VisibleTriggerAbility<O = ObjectHandle> {
         label: String,
     },
 }
-impl<O> VisibleTriggerAbility<O> {
-    pub fn map_handles<T>(self, convert: impl FnOnce(O) -> T) -> VisibleTriggerAbility<T> {
+impl<O, E> VisibleTriggerAbility<O, E> {
+    pub fn map_handles<T, F>(
+        self,
+        convert: impl FnOnce(O) -> T,
+        effect: impl FnOnce(E) -> F,
+    ) -> VisibleTriggerAbility<T, F> {
         match self {
             Self::Intrinsic { index } => VisibleTriggerAbility::Intrinsic { index },
             Self::Granted { grant } => VisibleTriggerAbility::Granted {
-                grant: grant.map_handles(convert),
+                grant: grant.map_handles(convert, effect),
             },
             Self::Effect { installer } => VisibleTriggerAbility::Effect {
                 installer: convert(installer),
@@ -143,25 +150,27 @@ impl<O> VisibleTriggerAbility<O> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleTriggered")]
-#[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>"))]
-pub struct VisibleTriggered<H = StackHandle, O = ObjectHandle> {
+#[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>, E: Deserialize<'de>"))]
+pub struct VisibleTriggered<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
     pub handle: H,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<VisibleTarget<O>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oracle_id: Option<String>,
-    pub ability: VisibleTriggerAbility<O>,
+    pub ability: VisibleTriggerAbility<O, E>,
 }
-impl<H, O> VisibleTriggered<H, O> {
-    pub fn map_handles<T, P: for<'a> From<&'a O>>(
+impl<H, O, E> VisibleTriggered<H, O, E> {
+    pub fn map_handles<T, P: for<'a> From<&'a O>, F: for<'a> From<&'a E>>(
         self,
         mut convert: impl FnMut(H) -> T,
-    ) -> VisibleTriggered<T, P> {
+    ) -> VisibleTriggered<T, P, F> {
         VisibleTriggered {
             handle: convert(self.handle),
             source: self.source.map(VisibleTarget::convert),
             oracle_id: self.oracle_id,
-            ability: self.ability.map_handles(|object| P::from(&object)),
+            ability: self
+                .ability
+                .map_handles(|object| P::from(&object), |effect| F::from(&effect)),
         }
     }
 }
@@ -267,12 +276,14 @@ pub struct VisibleFaces {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleObject")]
-#[serde(bound(deserialize = "H: Deserialize<'de>"))]
-pub struct VisibleObject<H = ObjectHandle> {
+#[serde(bound(deserialize = "H: Deserialize<'de>, E: Deserialize<'de>"))]
+pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub faces: Option<VisibleFaces>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub face_down: bool,
+    /// CR 607.2a: the permanent whose linked ability exiled this face-up
+    /// card. Face-down and unidentified rows never carry it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exiled_by: Option<H>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -291,11 +302,16 @@ pub struct VisibleObject<H = ObjectHandle> {
     pub attachments: Vec<H>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<KeywordAbility>,
-    /// CR 113.10a, 613.1f: abilities battlefield statics grant this
-    /// permanent now, in timestamp order; public like its keywords. Each
-    /// names its grant and carries the granted ability.
+    /// CR 113.10a, 613.1f: abilities battlefield statics and resolved
+    /// effects grant this permanent now, in timestamp order; public like
+    /// its keywords. Each names its grant and carries the granted ability.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub granted_abilities: Vec<VisibleGrantedAbility<H>>,
+    pub granted_abilities: Vec<VisibleGrantedAbility<H, E>>,
+    /// CR 707.9a: activated abilities this permanent's copiable values
+    /// gained from copy exceptions, in order; public like its copied card.
+    /// `ActivatedAbilityIdentity::Gained` indexes this list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gained_abilities: Vec<VisibleGainedAbility>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restrictions: Vec<CreatureRestriction>,
     /// CR 602.5, 605.1a: the activated abilities of this battlefield
@@ -348,14 +364,18 @@ pub struct VisibleObject<H = ObjectHandle> {
     pub tapped: bool,
 }
 
-impl<H> VisibleObject<H> {
+impl<H, E> VisibleObject<H, E> {
     /// The printed card whose values this object has: `copied_oracle_id`
     /// for a copy, else `oracle_id`.
     pub fn values_oracle_id(&self) -> &str {
         self.copied_oracle_id.as_deref().unwrap_or(&self.oracle_id)
     }
 
-    pub fn map_handles<T>(self, mut convert: impl FnMut(H) -> T) -> VisibleObject<T> {
+    pub fn map_handles<T, F>(
+        self,
+        mut convert: impl FnMut(H) -> T,
+        mut effect: impl FnMut(E) -> F,
+    ) -> VisibleObject<T, F> {
         VisibleObject {
             faces: self.faces,
             face_down: self.face_down,
@@ -371,8 +391,9 @@ impl<H> VisibleObject<H> {
             granted_abilities: self
                 .granted_abilities
                 .into_iter()
-                .map(|a| a.map_handles(&mut convert))
+                .map(|a| a.map_handles(&mut convert, &mut effect))
                 .collect(),
+            gained_abilities: self.gained_abilities,
             restrictions: self.restrictions,
             activation_ban: self.activation_ban,
             token: self.token,
@@ -461,8 +482,8 @@ impl<O> VisibleEntityTarget<O> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(rename = "VisibleStackEntry")]
-#[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>"))]
-pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle> {
+#[serde(bound(deserialize = "H: Deserialize<'de>, O: Deserialize<'de>, E: Deserialize<'de>"))]
+pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
     /// Union of chosen modes. Bit zero is the first printed mode.
     /// Absent until modes are announced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -480,7 +501,7 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mana_value: Option<Quantity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub triggered: Option<VisibleTriggered<H, O>>,
+    pub triggered: Option<VisibleTriggered<H, O, E>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entity_targets: Vec<VisibleEntityTarget<O>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -489,7 +510,7 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle> {
     pub stack_targets: Vec<VisibleStackTarget<H>>,
     pub spell: Option<O>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ability: Option<VisibleAbility<H, O>>,
+    pub ability: Option<VisibleAbility<H, O, E>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub player_targets: Vec<PlayerId>,
     pub controller: PlayerId,
@@ -505,11 +526,11 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle> {
     pub cant_be_countered: bool,
     pub targets: Vec<VisibleTarget<O>>,
 }
-impl<H, O> VisibleStackEntry<H, O> {
-    pub fn map_handles<T, P: for<'a> From<&'a O>>(
+impl<H, O, E> VisibleStackEntry<H, O, E> {
+    pub fn map_handles<T, P: for<'a> From<&'a O>, F: for<'a> From<&'a E>>(
         self,
         mut convert: impl FnMut(H) -> T,
-    ) -> VisibleStackEntry<T, P> {
+    ) -> VisibleStackEntry<T, P, F> {
         VisibleStackEntry {
             mode_mask: self.mode_mask,
             chosen_modes: self.chosen_modes,
@@ -646,7 +667,7 @@ pub struct Observation {
 fn quantity_is_zero(value: &Quantity) -> bool {
     *value == Quantity::zero()
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
     Beginning,
@@ -655,7 +676,86 @@ pub enum Phase {
     PostcombatMain,
     Ending,
 }
-// Steps in their chronological order within one supported turn.
+impl Phase {
+    const PRINTED: [Self; 5] = [
+        Self::Beginning,
+        Self::PrecombatMain,
+        Self::Combat,
+        Self::PostcombatMain,
+        Self::Ending,
+    ];
+    /// CR 501-505, 511-512: the step or main phase that begins this phase.
+    pub fn first_step(self) -> TurnStep {
+        match self {
+            Self::Beginning => TurnStep::Untap,
+            Self::PrecombatMain => TurnStep::PrecombatMain,
+            Self::Combat => TurnStep::BeginningCombat,
+            Self::PostcombatMain => TurnStep::PostcombatMain,
+            Self::Ending => TurnStep::End,
+        }
+    }
+    /// CR 500.1: the printed phase after this one; the ending phase is
+    /// followed by the next turn's beginning phase.
+    pub fn printed_successor(self) -> Self {
+        let index = Self::PRINTED.iter().position(|phase| *phase == self);
+        Self::PRINTED[index.map_or(0, |index| (index + 1) % Self::PRINTED.len())]
+    }
+}
+/// CR 500.8: a phase of the current turn; `added` when an effect created it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TurnPhase {
+    pub phase: Phase,
+    pub added: bool,
+}
+/// CR 500.1, 500.8: the phases of the current turn that have begun, the
+/// current one last, and the added phases still to come, the next first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PhaseSchedule {
+    pub begun: Vec<TurnPhase>,
+    pub to_come: Vec<Phase>,
+}
+impl PhaseSchedule {
+    /// The printed phases of a turn through the one that holds `step`.
+    pub fn printed_through(step: TurnStep) -> Self {
+        let last = step.phase();
+        let count = Phase::PRINTED
+            .iter()
+            .position(|phase| *phase == last)
+            .unwrap_or(0)
+            + 1;
+        Self {
+            begun: Phase::PRINTED[..count]
+                .iter()
+                .map(|phase| TurnPhase {
+                    phase: *phase,
+                    added: false,
+                })
+                .collect(),
+            to_come: vec![],
+        }
+    }
+    /// The index of the current phase in `begun`.
+    pub fn current(&self) -> usize {
+        self.begun.len().saturating_sub(1)
+    }
+    /// CR 505.1b: how many main phases of this turn have begun.
+    pub fn main_phases(&self) -> usize {
+        self.begun
+            .iter()
+            .filter(|entry| matches!(entry.phase, Phase::PrecombatMain | Phase::PostcombatMain))
+            .count()
+    }
+    /// How many combat phases of this turn have begun.
+    pub fn combats(&self) -> usize {
+        self.begun
+            .iter()
+            .filter(|entry| entry.phase == Phase::Combat)
+            .count()
+    }
+}
+// Steps in their chronological order within one phase.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -714,6 +814,22 @@ pub struct TurnState {
     pub number: u64,
     pub step: TurnStep,
     pub lands_played: u32,
+    pub schedule: PhaseSchedule,
+}
+impl TurnState {
+    /// A turn at `step` that has had only its printed phases.
+    pub fn new(number: u64, step: TurnStep) -> Self {
+        Self {
+            number,
+            step,
+            lands_played: 0,
+            schedule: PhaseSchedule::printed_through(step),
+        }
+    }
+    /// Step beginnings in strict game order: turn, phase of the turn, step.
+    pub fn position(&self) -> (u64, usize, TurnStep) {
+        (self.number, self.schedule.current(), self.step)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1034,20 +1150,24 @@ pub enum PlayerStatus {
 /// now, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "ability", rename_all = "snake_case", deny_unknown_fields)]
-#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+#[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
 #[schemars(rename = "ManaAbilityIdentity")]
-pub enum ManaAbilityIdentity<O = ObjectHandle> {
+pub enum ManaAbilityIdentity<O = ObjectHandle, E = EffectHandle> {
     Intrinsic { color: Color },
     Printed { index: u32 },
-    Granted { grant: GrantedAbilityId<O> },
+    Granted { grant: GrantedAbilityId<O, E> },
 }
-impl<O> ManaAbilityIdentity<O> {
-    pub fn map_handles<T>(self, convert: impl FnOnce(O) -> T) -> ManaAbilityIdentity<T> {
+impl<O, E> ManaAbilityIdentity<O, E> {
+    pub fn map_handles<T, F>(
+        self,
+        convert: impl FnOnce(O) -> T,
+        effect: impl FnOnce(E) -> F,
+    ) -> ManaAbilityIdentity<T, F> {
         match self {
             Self::Intrinsic { color } => ManaAbilityIdentity::Intrinsic { color },
             Self::Printed { index } => ManaAbilityIdentity::Printed { index },
             Self::Granted { grant } => ManaAbilityIdentity::Granted {
-                grant: grant.map_handles(convert),
+                grant: grant.map_handles(convert, effect),
             },
         }
     }
@@ -1055,103 +1175,191 @@ impl<O> ManaAbilityIdentity<O> {
 
 /// CR 602.1, 602.2: the activated ability an action activates or a stack
 /// item came from: an index into its source's printed activated abilities,
-/// or an activated ability a battlefield static grants it, named by its
-/// grant (`VisibleObject::granted_abilities`, CR 113.10a).
+/// an activated ability a battlefield static or a resolved effect grants
+/// it, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a),
+/// or one its copiable values gained from a copy exception, an index into
+/// `VisibleObject::gained_abilities` (CR 707.9a). A gained ability is part
+/// of the copiable values (layer 1), not a grant (layer 6); only an action
+/// names one, and its stack item names the printed ability it is.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(tag = "ability", rename_all = "snake_case", deny_unknown_fields)]
-#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+#[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
 #[schemars(rename = "ActivatedAbilityIdentity")]
-pub enum ActivatedAbilityIdentity<O = ObjectHandle> {
+pub enum ActivatedAbilityIdentity<O = ObjectHandle, E = EffectHandle> {
     Printed { index: u32 },
-    Granted { grant: GrantedAbilityId<O> },
+    Granted { grant: GrantedAbilityId<O, E> },
+    Gained { index: u32 },
 }
-impl<O> ActivatedAbilityIdentity<O> {
+impl<O, E> ActivatedAbilityIdentity<O, E> {
     /// The printed index this identity names.
     pub fn printed_index(&self) -> Option<u32> {
         match self {
             Self::Printed { index } => Some(*index),
-            Self::Granted { .. } => None,
+            Self::Granted { .. } | Self::Gained { .. } => None,
         }
     }
     /// The grant this identity names.
-    pub fn granted(&self) -> Option<&GrantedAbilityId<O>> {
+    pub fn granted(&self) -> Option<&GrantedAbilityId<O, E>> {
         match self {
-            Self::Printed { .. } => None,
             Self::Granted { grant } => Some(grant),
+            Self::Printed { .. } | Self::Gained { .. } => None,
         }
     }
-    pub fn map_handles<T>(self, convert: impl FnOnce(O) -> T) -> ActivatedAbilityIdentity<T> {
+    pub fn map_handles<T, F>(
+        self,
+        convert: impl FnOnce(O) -> T,
+        effect: impl FnOnce(E) -> F,
+    ) -> ActivatedAbilityIdentity<T, F> {
         match self {
             Self::Printed { index } => ActivatedAbilityIdentity::Printed { index },
+            Self::Gained { index } => ActivatedAbilityIdentity::Gained { index },
             Self::Granted { grant } => ActivatedAbilityIdentity::Granted {
-                grant: grant.map_handles(convert),
+                grant: grant.map_handles(convert, effect),
             },
         }
     }
-    pub fn try_map_handles<T, E>(
+    pub fn try_map_handles<T, F, X>(
         self,
-        convert: impl FnOnce(O) -> Result<T, E>,
-    ) -> Result<ActivatedAbilityIdentity<T>, E> {
+        convert: impl FnOnce(O) -> Result<T, X>,
+        effect: impl FnOnce(E) -> Result<F, X>,
+    ) -> Result<ActivatedAbilityIdentity<T, F>, X> {
         Ok(match self {
             Self::Printed { index } => ActivatedAbilityIdentity::Printed { index },
+            Self::Gained { index } => ActivatedAbilityIdentity::Gained { index },
             Self::Granted { grant } => ActivatedAbilityIdentity::Granted {
-                grant: GrantedAbilityId {
-                    grantor: convert(grant.grantor)?,
-                    static_ability: grant.static_ability,
-                    change: grant.change,
-                },
+                grant: grant.try_map_handles(convert, effect)?,
             },
         })
     }
 }
 
-/// CR 113.10a, 613.1f: a granted ability named by its grant: the granting
-/// object, the index of its printed static ability and that static's
-/// change. It is not a position in the recipient's current list, so
-/// another grant leaving never renames it; once the grantor leaves, its
-/// handle no longer resolves.
+/// CR 113.10a, 613.1f: a granted ability named by its grant, never by a
+/// position in the recipient's current list, so another grant leaving
+/// never renames it.
+/// - `Static`: the granting object, the index of its printed static
+///   ability and that static's change. Once the grantor leaves, its handle
+///   no longer resolves.
+/// - `Effect`: a resolved continuous effect (CR 611.2c), the grant step
+///   of the face whose instruction created it, and that step's change.
+///   Once the effect ends, its handle no longer resolves; an ability on the
+///   stack still stands alone (CR 113.7a).
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
-#[serde(deny_unknown_fields)]
-#[serde(bound(deserialize = "O: Deserialize<'de>"))]
+#[serde(tag = "grant", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
 #[schemars(rename = "GrantedAbilityId")]
-pub struct GrantedAbilityId<O = ObjectHandle> {
-    pub grantor: O,
-    pub static_ability: u32,
-    pub change: u32,
+pub enum GrantedAbilityId<O = ObjectHandle, E = EffectHandle> {
+    Static {
+        grantor: O,
+        static_ability: u32,
+        change: u32,
+    },
+    Effect {
+        effect: E,
+        step: u32,
+        change: u32,
+    },
 }
-impl<O> GrantedAbilityId<O> {
-    pub fn map_handles<T>(self, convert: impl FnOnce(O) -> T) -> GrantedAbilityId<T> {
-        GrantedAbilityId {
-            grantor: convert(self.grantor),
-            static_ability: self.static_ability,
-            change: self.change,
+impl<O, E> GrantedAbilityId<O, E> {
+    /// The granting object of a static's grant.
+    pub fn grantor(&self) -> Option<&O> {
+        match self {
+            Self::Static { grantor, .. } => Some(grantor),
+            Self::Effect { .. } => None,
+        }
+    }
+    pub fn map_handles<T, F>(
+        self,
+        convert: impl FnOnce(O) -> T,
+        effect: impl FnOnce(E) -> F,
+    ) -> GrantedAbilityId<T, F> {
+        match self {
+            Self::Static {
+                grantor,
+                static_ability,
+                change,
+            } => GrantedAbilityId::Static {
+                grantor: convert(grantor),
+                static_ability,
+                change,
+            },
+            Self::Effect {
+                effect: id,
+                step,
+                change,
+            } => GrantedAbilityId::Effect {
+                effect: effect(id),
+                step,
+                change,
+            },
+        }
+    }
+    pub fn try_map_handles<T, F, X>(
+        self,
+        convert: impl FnOnce(O) -> Result<T, X>,
+        effect: impl FnOnce(E) -> Result<F, X>,
+    ) -> Result<GrantedAbilityId<T, F>, X> {
+        Ok(match self {
+            Self::Static {
+                grantor,
+                static_ability,
+                change,
+            } => GrantedAbilityId::Static {
+                grantor: convert(grantor)?,
+                static_ability,
+                change,
+            },
+            Self::Effect {
+                effect: id,
+                step,
+                change,
+            } => GrantedAbilityId::Effect {
+                effect: effect(id)?,
+                step,
+                change,
+            },
+        })
+    }
+}
+
+/// One ability a battlefield static or a resolved effect grants an object
+/// (CR 113.10a, 613.1f): its grant and the ability itself. The ability is
+/// published because a grantor need not have a catalog Oracle ID: a token
+/// copy (CR 111.1, 707.2) publishes none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[serde(bound(deserialize = "O: Deserialize<'de>, E: Deserialize<'de>"))]
+#[schemars(rename = "VisibleGrantedAbility")]
+pub struct VisibleGrantedAbility<O = ObjectHandle, E = EffectHandle> {
+    pub id: GrantedAbilityId<O, E>,
+    pub ability: mtg_contracts::kir::GrantedAbility,
+}
+impl<O, E> VisibleGrantedAbility<O, E> {
+    pub fn map_handles<T, F>(
+        self,
+        convert: impl FnOnce(O) -> T,
+        effect: impl FnOnce(E) -> F,
+    ) -> VisibleGrantedAbility<T, F> {
+        VisibleGrantedAbility {
+            id: self.id.map_handles(convert, effect),
+            ability: self.ability,
         }
     }
 }
 
-/// One ability a battlefield static grants an object (CR 113.10a, 613.1f):
-/// its grant and the ability itself. The ability is published because a
-/// grantor need not have a catalog Oracle ID: a token copy (CR 111.1,
-/// 707.2) publishes none.
+/// CR 707.9a: an activated ability a copy exception added to copiable
+/// values: the printed ability `index` of the card `oracle_id`'s `face`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-#[serde(bound(deserialize = "O: Deserialize<'de>"))]
-#[schemars(rename = "VisibleGrantedAbility")]
-pub struct VisibleGrantedAbility<O = ObjectHandle> {
-    pub id: GrantedAbilityId<O>,
-    pub ability: mtg_contracts::kir::GrantedAbility,
-}
-impl<O> VisibleGrantedAbility<O> {
-    pub fn map_handles<T>(self, convert: impl FnOnce(O) -> T) -> VisibleGrantedAbility<T> {
-        VisibleGrantedAbility {
-            id: self.id.map_handles(convert),
-            ability: self.ability,
-        }
-    }
+#[schemars(rename = "VisibleGainedAbility")]
+pub struct VisibleGainedAbility {
+    pub oracle_id: String,
+    #[serde(default, skip_serializing_if = "CardFace::is_front")]
+    pub face: CardFace,
+    pub index: u32,
 }
 
 #[derive(

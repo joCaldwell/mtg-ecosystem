@@ -43,14 +43,23 @@ pub struct CounterPart {
     pub amount: Amount,
 }
 
+/// CR 122.6: `amount` counters of `counter` an entering object is given.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EntryCounter {
+    pub counter: CounterKind,
+    pub amount: Amount,
+}
+
 /// CR 611.2c: a rules restriction can name one exact object or apply to a
-/// live class of creatures. It does not grant or remove an ability.
+/// live class of creatures. It does not grant or remove an ability. A
+/// class is every creature its filter takes at each declaration, "you"
+/// being the player who controlled the spell or ability (CR 109.5).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CombatProhibitionScope<T> {
     Target { target: T },
-    Creatures {},
-    CreaturesWithoutFlying {},
+    Matching { filter: Pred },
 }
 
 impl<T> CombatProhibitionScope<T> {
@@ -62,7 +71,7 @@ impl<T> CombatProhibitionScope<T> {
     pub fn admits_until(&self, until: &Until) -> bool {
         match self {
             Self::Target { .. } => matches!(until, Until::EndOfTurn | Until::ControllerNextTurn),
-            Self::Creatures {} | Self::CreaturesWithoutFlying {} => *until == Until::EndOfTurn,
+            Self::Matching { .. } => *until == Until::EndOfTurn,
         }
     }
 }
@@ -153,6 +162,10 @@ pub enum Destination {
         controller: PlayerExpr,
         #[serde(default, skip_serializing_if = "is_false")]
         tapped: bool,
+        /// CR 122.6, 614.1c: counters the entrant is given as it enters,
+        /// placed with its own entry counters.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<EntryCounter>,
     },
     /// CR 400.7, 611.2c, 614.1a: effects on the entrant's incarnation.
     BattlefieldWithEffects {
@@ -381,6 +394,25 @@ pub enum Change {
     AllCreatureTypes,
     /// Layer 2.
     Controller { player: PlayerExpr },
+    /// Layer 1 (CR 613.2a, 707.2): the recipient's copiable values become
+    /// those `of` has as the effect begins, and stay fixed while it lasts
+    /// (CR 707.2b, 611.2c), with `exceptions` (CR 707.9). The change list
+    /// holds nothing else.
+    Copy {
+        of: Ref,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        exceptions: Vec<CopyException>,
+    },
+}
+
+/// CR 707.9: what a copy effect changes in the values it copies; the
+/// exception is part of the copiable values (CR 707.9a).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "exception", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CopyException {
+    /// CR 707.9a: "except it has this ability": the copy also has the
+    /// printed activated ability that made it.
+    ThisAbility {},
 }
 
 /// CR 105.3, 105.4: the colors a [`Change::Colors`] sets or adds.
@@ -441,6 +473,7 @@ impl Change {
             | Self::SetCardTypes { .. }
             | Self::RemoveCardTypes { .. } => Layer::Type,
             Self::Controller { .. } => Layer::Control,
+            Self::Copy { .. } => Layer::Copy,
         }
     }
 }
@@ -602,7 +635,7 @@ pub enum ContinuousKind {
     Control,
     /// CR 613.4c: one signed power/toughness change alone.
     Pump,
-    /// CR 613.1f: one keyword grant alone.
+    /// CR 613.1f: one keyword grant, quoted ability grants, or both.
     Grant,
     /// CR 613.1d-f, 613.4b: fixed characteristic values over layers 4-7b.
     Setter,
@@ -622,9 +655,21 @@ impl ContinuousKind {
         match changes {
             [Change::Controller { .. }] => Self::Control,
             [Change::PowerToughness { .. }] => Self::Pump,
-            [Change::AddKeywords { .. }] => Self::Grant,
+            _ if Self::grants(changes) => Self::Grant,
             _ => Self::Setter,
         }
+    }
+
+    /// CR 113.10a, 613.1f: keywords first, if any, then quoted abilities.
+    pub fn grants(changes: &[Change]) -> bool {
+        let quotes = match changes {
+            [Change::AddKeywords { .. }, quotes @ ..] => quotes,
+            quotes => quotes,
+        };
+        !changes.is_empty()
+            && quotes
+                .iter()
+                .all(|c| matches!(c, Change::GrantAbility { .. }))
     }
 
     /// CR 611.2a-b, 514.2, 800.4m: the durations each kind is admitted with.
@@ -895,13 +940,19 @@ pub enum InstallableRule {
     /// they gain cascade"; "the next noncreature spell you cast this turn
     /// has cascade").
     SpellRule(SpellRule),
+    /// CR 502.3, 400.7: the permanent `affects` names as the rule is
+    /// installed doesn't untap during its controller's untap step. A `next`
+    /// rule is spent by the first such step to begin (Vorinclex, Voice of
+    /// Hunger); otherwise it lasts its "as long as" bound (Tidebinder Mage).
+    UntapSkip { affects: Ref, next: bool },
 }
 
 impl InstallableRule {
     /// CR 611.2a, 514.2, 800.4m: the durations each installed rule is
     /// admitted with. A player or damage rule lasts until cleanup; an
     /// activation ban lasts until its controller's next turn begins (detain,
-    /// CR 701.35a). The checker, the stored-effect invariant and restore read
+    /// CR 701.35a); an untap skip has its `next` step or an "as long as"
+    /// bound (CR 611.2b). The checker, the stored-effect invariant and restore read
     /// this one predicate.
     pub fn admits_until(&self, until: &Until) -> bool {
         match self {
@@ -909,6 +960,9 @@ impl InstallableRule {
                 *until == Until::EndOfTurn
             }
             Self::Activation(_) => *until == Until::ControllerNextTurn,
+            // A `next` rule ends at its step or as its permanent leaves.
+            Self::UntapSkip { next: true, .. } => *until == Until::Indefinite,
+            Self::UntapSkip { next: false, .. } => matches!(until, Until::AsLongAs { .. }),
         }
     }
 }
@@ -957,6 +1011,13 @@ pub enum Verb {
     GameResult {
         player: PlayerExpr,
         result: PlayerResult,
+    },
+    /// CR 500.8: `phases`, in order, directly after the current phase.
+    /// With `during`, only while the current phase is of that kind ("after
+    /// this main phase"); otherwise nothing is added.
+    AddPhases {
+        during: Option<AddedPhase>,
+        phases: Vec<AddedPhase>,
     },
     Fight {
         first: Ref,
@@ -1052,6 +1113,14 @@ pub enum Verb {
         what: SetExpr,
         action: PlayAction,
         until: Until,
+    },
+    /// CR 707.12: the controller creates `count` copies of each card in
+    /// `what` in the zone that card is in. The step result is the copies,
+    /// which a later `Play` of this instruction may cast; an uncast copy
+    /// ceases to exist at the next check (CR 704.5e).
+    CopyCard {
+        what: SetExpr,
+        count: Amount,
     },
     /// CR 608.2g, 601.2a-i, 305.2a-b: the controller may cast (or play) one
     /// card of `what`, or with `any_number` each in turn, while this
@@ -1185,6 +1254,15 @@ pub enum PlayerResult {
     Wins,
     /// CR 104.3e, 104.5: the player leaves the game (CR 800.4a).
     Loses,
+}
+
+/// A phase kind [`Verb::AddPhases`] adds or anchors to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AddedPhase {
+    /// CR 505.1a: an added main phase is a postcombat main phase.
+    Main,
+    Combat,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

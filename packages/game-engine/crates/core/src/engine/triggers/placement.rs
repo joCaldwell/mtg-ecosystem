@@ -196,7 +196,7 @@ fn trigger_order_options(txn: &RulesTxn, player: PlayerId) -> Vec<TriggerId> {
                 .source
                 .as_ref()
                 .and_then(|_| trigger.ability.granted())
-                .map(|grant| (grant.static_ability, grant.change));
+                .map(ability_layers::grant_place);
             ((label, printed_place), trigger.id)
         })
         .collect::<Vec<_>>();
@@ -281,8 +281,11 @@ fn enqueue_trigger(
         u32,
     ),
 ) -> Result<TriggerId, String> {
-    // CR 113.7a, 113.10a: exactly a granted trigger records its grantor.
-    if ability.granted().map(|grant| grant.grantor) != grantor.as_ref().map(|facts| facts.object) {
+    // CR 113.7a, 113.10a: exactly a static's granted trigger records its
+    // grantor; an effect's records none.
+    if ability.granted().and_then(|grant| grant.grantor().copied())
+        != grantor.as_ref().map(|facts| facts.object)
+    {
         return Err("granted trigger grantor mismatch".into());
     }
     // CR 603.3a: a triggered ability is controlled by whoever controlled its
@@ -330,14 +333,18 @@ fn enqueue_trigger(
         .map(|source| txn.capture_trigger_source_handles(source))
         .transpose()?
         .unwrap_or_default();
-    let grantor = grantor
-        .map(|facts| -> Result<_, String> {
-            Ok(Box::new(actions::GrantorFacts {
-                handles: txn.capture_trigger_source_handles(facts.object)?,
-                facts,
+    let grantor = match (ability.granted(), grantor) {
+        (Some(ability_layers::GrantKey::Effect { effect, .. }), _) => {
+            Some(Box::new(actions::GrantorFacts::Effect {
+                handles: txn.capture_effect_handles(effect)?,
             }))
-        })
-        .transpose()?;
+        }
+        (_, Some(facts)) => Some(Box::new(actions::GrantorFacts::Object {
+            handles: txn.capture_trigger_source_handles(facts.object)?,
+            facts,
+        })),
+        (_, None) => None,
+    };
     if let TriggerEventWitness::SpellCast { cast } = &witness
         && let Some(announcement) = &cast.announcement
     {

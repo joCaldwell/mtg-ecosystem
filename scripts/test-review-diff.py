@@ -15,6 +15,7 @@ def counts(single=None, closed=0, closed_names=(), groups=None):
     single = dict(single or {})
     return {
         'source_sha256': 'x',
+        'kir_variants': {enum: sorted(members) for enum, members in groups.items()},
         'closed_kir_vocabulary': {'count': closed, 'names': list(closed_names)},
         'binder_fields': {'count': 0, 'fields': []},
         'mechanic_named_variants': {
@@ -61,9 +62,16 @@ class AcceptedTests(unittest.TestCase):
 
 class ListingTests(unittest.TestCase):
     def test_kir_variants_added_and_removed(self):
-        head = copy.deepcopy(counts())
-        head['mechanic_named_variants']['Node']['all_variants'] = ['Choose', 'Repeat']
-        self.assertEqual(rd.kir_variant_changes(counts(), head), (['Node::Repeat'], ['Node::Seq']))
+        # (enum, head variants, expected (added, removed)); the base is counts().
+        for enum, members, expected in [
+            ('Node', ['Choose', 'Repeat'], (['Node::Repeat'], ['Node::Seq'])),
+            # An enum outside the guardrail rows, absent from base: #893's SetExpr::LinkedExile.
+            ('SetExpr', ['LinkedExile'], (['SetExpr::LinkedExile'], [])),
+        ]:
+            with self.subTest(enum):
+                head = copy.deepcopy(counts())
+                head['kir_variants'][enum] = members
+                self.assertEqual(rd.kir_variant_changes(counts(), head), expected)
 
     def test_sdk_names_cover_types_fields_and_tags(self):
         def export(extra_tag=None, field='amount'):

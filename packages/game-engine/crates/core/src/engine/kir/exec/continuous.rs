@@ -24,7 +24,7 @@
 //!
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::super::*;
-use mtg_contracts::kir::{Amount, Change, Stat};
+use mtg_contracts::kir::{Amount, Change, CopyException, Stat};
 
 impl RulesTxn {
     /// A change with nothing to read, as it resolves for `members`
@@ -41,6 +41,33 @@ impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn reads_announced_x(change: &Change) -> bool {
         reads_announced_x(change)
+    }
+
+    /// CR 611.2c, 113.10a: the position of the executing grant step `verb`
+    /// in the stack item's face's `Definition::grant_steps`. Equal steps
+    /// grant equal abilities, so the first equal one names it.
+    #[inline]
+    pub(in crate::engine) fn grant_step(
+        &self,
+        stack_id: StackId,
+        verb: &Verb,
+    ) -> Result<u32, String> {
+        grant_step(self, stack_id, verb)
+    }
+
+    /// CR 707.2, 707.2b, 611.2c: the one recipient becomes a copy of
+    /// `original`'s copiable values as they are now, with the resolving
+    /// `entry`'s `exceptions` (CR 707.9); an original no longer on the
+    /// battlefield is not copied.
+    #[inline]
+    pub(in crate::engine) fn copy_effect(
+        &self,
+        targets: &[ObjectId],
+        original: Option<ObjectId>,
+        exceptions: &[CopyException],
+        entry: &StackInstance,
+    ) -> Result<Option<ResolvedEffectKind>, String> {
+        copy_effect(self, targets, original, exceptions, entry)
     }
 
     #[inline]
@@ -120,7 +147,7 @@ fn fixed_resolved_change(
             subtypes: subtypes.clone(),
         },
         Change::AllCreatureTypes => ResolvedChange::AllCreatureTypes,
-        Change::Controller { .. } => return Ok(None),
+        Change::Controller { .. } | Change::Copy { .. } => return Ok(None),
         Change::RemoveKeywords { .. }
         | Change::ForbidKeywords { .. }
         | Change::GrantAbility { .. }
@@ -129,6 +156,20 @@ fn fixed_resolved_change(
             return Err("resolving continuous change has no audited executor".into());
         }
     }))
+}
+fn grant_step(txn: &RulesTxn, stack_id: StackId, verb: &Verb) -> Result<u32, String> {
+    let entry = txn.entry(stack_id)?;
+    let face = match entry.kind.grantor_key() {
+        Some(key) => key,
+        None => entry.program_key()?,
+    };
+    let step = txn
+        .face_definition(face)?
+        .grant_steps()
+        .into_iter()
+        .position(|(_, step)| step == verb)
+        .ok_or("resolving grant step is not on its face")?;
+    u32::try_from(step).map_err(|_| "grant step limit".into())
 }
 fn reads_announced_x(change: &Change) -> bool {
     fn reads(amount: &Amount) -> bool {
@@ -210,6 +251,25 @@ fn continuous_kind(
     if targets.is_empty() {
         return Ok(None);
     }
+    // CR 608.2b, 400.7: an announced original still legal, or the source,
+    // still on the battlefield, is copied.
+    if let [Change::Copy { of, exceptions }] = changes.as_slice() {
+        let original = match of {
+            Ref::Target { slot } => {
+                let slot = *slot as usize;
+                if frame.legal_targets.get(slot) != Some(&true) {
+                    return Ok(None);
+                }
+                Some(
+                    *txn.bound_object_target(entry, slot)
+                        .ok_or("missing copy original")?,
+                )
+            }
+            Ref::Source => Some(entry.source_id()?),
+            _ => return Err("unaudited copy original".into()),
+        };
+        return txn.copy_effect(&targets, original, exceptions, entry);
+    }
     let announced_x = if changes.iter().any(RulesTxn::reads_announced_x) {
         let x = txn.announced_x(entry)?.ok_or("missing announced X")?;
         if x.is_negative() {
@@ -280,6 +340,11 @@ fn continuous_kind(
                     toughness: stat(toughness)?,
                 }
             }
+            // CR 113.10a, 611.2c: the grant names its step; the ability
+            // stays in the face's KIR.
+            Change::GrantAbility { .. } => ResolvedChange::GrantAbility {
+                step: txn.grant_step(frame.stack_id, verb)?,
+            },
             change => RulesTxn::fixed_resolved_change(change, targets.len())?
                 .ok_or("unexpected continuous change operand")?,
         });
@@ -288,6 +353,48 @@ fn continuous_kind(
         targets,
         changes: resolved,
         announced_x,
+    }))
+}
+fn copy_effect(
+    txn: &RulesTxn,
+    targets: &[ObjectId],
+    original: Option<ObjectId>,
+    exceptions: &[CopyException],
+    entry: &StackInstance,
+) -> Result<Option<ResolvedEffectKind>, String> {
+    let [target] = targets else {
+        return Err("copy effect names one recipient".into());
+    };
+    let Some(original) = original.filter(|&o| txn.is_battlefield_object(o)) else {
+        return Ok(None);
+    };
+    let mut values = CopiedValues::of(txn, original)?;
+    for exception in exceptions {
+        match exception {
+            // CR 707.9a, 113.7a: the printed activated ability resolving,
+            // read from the values it was activated from.
+            CopyException::ThisAbility {} => {
+                let StackKind::Activated {
+                    ability: ActivatedAbilityIdentity::Printed { index },
+                    ..
+                } = entry.kind
+                else {
+                    return Err("this ability names no printed activated ability".into());
+                };
+                let ability = AbilityKey {
+                    key: entry.program_key()?,
+                    index,
+                };
+                // CR 708.2: face-down values have no abilities to add to.
+                if let CopiedValues::Card { gained, .. } = &mut values {
+                    gained.push(ability);
+                }
+            }
+        }
+    }
+    Ok(Some(ResolvedEffectKind::Copy {
+        target: *target,
+        values,
     }))
 }
 fn continuous_amount(

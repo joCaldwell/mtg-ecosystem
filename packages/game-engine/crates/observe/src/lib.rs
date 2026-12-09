@@ -132,6 +132,22 @@ fn zone(z: Zone) -> i32 {
 
 /// One three-bit digit per choice, first choice least significant. Zero
 /// pads the list; a digit of one denotes the first printed mode.
+/// CR 113.10a: a granted ability's grantor (a static's), its kind (0 a
+/// static's grant, 1 a resolved effect's), and its static ability or grant
+/// step and change packed in fixed width.
+fn granted(grant: &GrantedAbilityId) -> (Option<&ObjectHandle>, i32, i32) {
+    let (kind, slot, change) = match grant {
+        GrantedAbilityId::Static {
+            static_ability,
+            change,
+            ..
+        } => (0, *static_ability, *change),
+        GrantedAbilityId::Effect { step, change, .. } => (1, *step, *change),
+    };
+    let packed = i32::try_from(slot.min(0x7fff) << 16 | change.min(0xffff)).unwrap_or(i32::MAX);
+    (grant.grantor(), kind, packed)
+}
+
 fn packed_modes(indices: &[u8]) -> i32 {
     indices
         .iter()
@@ -435,16 +451,10 @@ pub fn encode(
                 ManaAbilityIdentity::Printed { index } => (5, -1, -1, 1, *index as i32),
                 // CR 113.10a: the grantor's entity row, and its static
                 // ability and change packed in fixed width.
-                ManaAbilityIdentity::Granted { grant } => (
-                    5,
-                    object(&grant.grantor),
-                    -1,
-                    2,
-                    i32::try_from(
-                        grant.static_ability.min(0x7fff) << 16 | grant.change.min(0xffff),
-                    )
-                    .unwrap_or(i32::MAX),
-                ),
+                ManaAbilityIdentity::Granted { grant } => {
+                    let (grantor, kind, packed) = granted(grant);
+                    (5, grantor.map_or(-1, object), -1, 2 + kind, packed)
+                }
                 ManaAbilityIdentity::Intrinsic { color: c } => (5, -1, -1, 0, color(*c) as i32),
             },
             Candidate::AdditionalCost { mana, .. } => {
@@ -487,22 +497,22 @@ pub fn encode(
                     object: h,
                     ability: ActivatedAbilityIdentity::Printed { index },
                 } => (13, object(h), -1, *index as i32, 0),
+                // CR 707.9a: a gained ability, by its index into the holder's
+                // gained abilities, apart from the printed ones.
+                Action::ActivateAbility {
+                    object: h,
+                    ability: ActivatedAbilityIdentity::Gained { index },
+                } => (13, object(h), -1, -1, -2 - *index as i32),
                 // CR 113.10a: the grantor's entity row beside the holder's,
                 // as a granted cast's source; its static ability and
                 // change packed as for a granted mana ability.
                 Action::ActivateAbility {
                     object: h,
                     ability: ActivatedAbilityIdentity::Granted { grant },
-                } => (
-                    13,
-                    object(h),
-                    object(&grant.grantor),
-                    -1,
-                    i32::try_from(
-                        grant.static_ability.min(0x7fff) << 16 | grant.change.min(0xffff),
-                    )
-                    .unwrap_or(i32::MAX),
-                ),
+                } => {
+                    let (grantor, kind, packed) = granted(grant);
+                    (13, object(h), grantor.map_or(-1, object), -1 - kind, packed)
+                }
             },
         };
         let funding = funding[offset + i];

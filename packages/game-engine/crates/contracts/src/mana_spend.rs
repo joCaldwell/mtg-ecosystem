@@ -391,6 +391,7 @@ mod tests {
             power: None,
             toughness: None,
             loyalty: None,
+            mana_cost_x: 0,
             front_face_mana_value: None,
         };
         assert!(subtypes.permits_spell(&spell(CardKind::Creature, "Dwarf", vec![Color::R])));

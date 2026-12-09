@@ -1035,7 +1035,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
     // CR 107.3a, 107.4e-f, 602.2b: a battlefield ability's X and hybrid or
     // Phyrexian symbols are announced before its targets and paid in its
     // mana window; a modal ability or another zone has no announcement.
-    if (a.x_mana_cost || !a.hybrid_mana.is_empty())
+    if (a.x_mana > 0 || !a.hybrid_mana.is_empty())
         && (a.functioning_zone != FunctioningZone::Battlefield
             || a.modal.is_some()
             || a.cost.mana().is_none()
@@ -1211,7 +1211,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 Context::Activated,
                 a.functioning_zone,
                 None,
-                a.x_mana_cost,
+                a.x_mana > 0,
                 false,
                 super::activation_cost_object(a),
                 a.cost.chosen_counter_removal().is_some(),
@@ -1561,11 +1561,12 @@ pub(crate) fn validate<T>(
                 && c.mana_cost.generic == Quantity::zero()
                 && c.mana_cost.colored.is_empty()
                 && c.hybrid_mana.is_empty()
-                && !back.x_mana_cost
-                && !d.x_mana_cost
+                && !back.announces_x()
+                && !d.announces_x()
                 && c.front_face_mana_value.as_ref()
                     == Some(
                         &Characteristics {
+                            mana_cost_x: 0,
                             front_face_mana_value: None,
                             ..d.characteristics.clone()
                         }
@@ -1679,6 +1680,25 @@ fn hybrid_symbol(symbol: &ColorHybridSymbol) -> bool {
     }
 }
 
+/// CR 607.2a: a condition that asks about the cards linked to its source.
+fn reads_linked(condition: &kir::Cond) -> bool {
+    match condition {
+        kir::Cond::Exists {
+            set: kir::SetExpr::LinkedExile {},
+        }
+        | kir::Cond::Compare {
+            left:
+                kir::Amount::Count {
+                    set: kir::SetExpr::LinkedExile {},
+                },
+            ..
+        } => true,
+        kir::Cond::Not { condition } => reads_linked(condition),
+        kir::Cond::All { conditions } => conditions.iter().any(reads_linked),
+        _ => false,
+    }
+}
+
 /// The surface rows alone: card shell, keywords, statics, mana abilities,
 /// activated and triggered abilities and the spell program. The public tier
 /// queries run these, so a definition whose surface no runtime executes
@@ -1701,21 +1721,65 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     {
         return cell("static", "multiple_static_play_permissions");
     }
+    // CR 607.2a: one exiling ability links its cards to the source, and at
+    // least one other ability reads them; neither occurs alone.
     let mut linked_exiles = 0;
-    let mut linked_returns = 0;
-    for ability in &d.triggered {
-        for program in ability.programs() {
-            for Instruction::Kernel { node, .. } in &program.instructions {
-                kir::visit_verbs(node, &mut |verb| match verb {
-                    kir::Verb::Move {
-                        to: kir::Destination::ExileLinkedToSource,
-                        ..
-                    } => linked_exiles += 1,
-                    kir::Verb::ReturnFromLinkedExile => linked_returns += 1,
-                    _ => {}
-                });
-            }
+    let mut linked_reads = 0;
+    let programs = d
+        .triggered
+        .iter()
+        .flat_map(|ability| ability.programs())
+        .chain(d.activated.iter().flat_map(|ability| ability.programs()));
+    for program in programs {
+        for Instruction::Kernel { node, .. } in &program.instructions {
+            kir::visit_verbs(node, &mut |verb| match verb {
+                kir::Verb::Move {
+                    to: kir::Destination::ExileLinkedToSource,
+                    ..
+                }
+                | kir::Verb::Search {
+                    search:
+                        kir::SearchSpec {
+                            to: kir::Destination::ExileLinkedToSource,
+                            ..
+                        },
+                    ..
+                } => linked_exiles += 1,
+                kir::Verb::ReturnFromLinkedExile
+                | kir::Verb::Move {
+                    what: kir::SetExpr::LinkedExile {},
+                    ..
+                }
+                | kir::Verb::CopyCard {
+                    what: kir::SetExpr::LinkedExile {},
+                    ..
+                } => linked_reads += 1,
+                _ => {}
+            });
         }
+    }
+    let conditions = d
+        .mana_abilities
+        .iter()
+        .flat_map(|ability| {
+            let replacement = match &ability.production {
+                crate::ManaProduction::Instead {
+                    condition: crate::ManaReplacementCondition::Controlled { condition },
+                    ..
+                } => Some(condition),
+                _ => None,
+            };
+            replacement.into_iter().chain(&ability.condition)
+        })
+        .chain(
+            d.activated
+                .iter()
+                .filter_map(|ability| ability.restriction.as_ref()?.condition.as_ref()),
+        );
+    linked_reads += conditions
+        .filter(|condition| reads_linked(condition))
+        .count();
+    for ability in &d.triggered {
         if ability.condition.pattern().casts_source()
             && (ability.condition.once_each_turn()
                 || ability.condition.your_turn()
@@ -1738,7 +1802,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     {
         return cell("shell", "saga");
     }
-    if (linked_exiles, linked_returns) != (0, 0) && (linked_exiles, linked_returns) != (1, 1) {
+    if (linked_exiles, linked_reads) != (0, 0) && (linked_exiles != 1 || linked_reads == 0) {
         return cell("trigger", "linked_exile_pair");
     }
     // CR 103.6b, 603.7: a reveal creates exactly its one delayed step
@@ -1772,7 +1836,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     // below then requires the land's intrinsic mana (CR 305.6).
     // CR 107.4e-f: a two-color hybrid symbol names two distinct colors and a
     // Phyrexian symbol one color and its 2-life alternative.
-    if ((!c.hybrid_mana.is_empty() || d.x_mana_cost) && d.spell.is_none())
+    if ((!c.hybrid_mana.is_empty() || d.announces_x()) && d.spell.is_none())
         || !c.hybrid_mana.iter().all(hybrid_symbol)
         || (c.kind == CardKind::Planeswalker) != c.loyalty.is_some()
         || c.loyalty.as_ref().is_some_and(Quantity::is_negative)
@@ -1797,8 +1861,12 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             .iter()
             .any(|k| !matches!(k, CardKind::Artifact | CardKind::Enchantment) || *k == c.kind)
         || c.additional_types.windows(2).any(|w| w[0] >= w[1])
+        // CR 205.2b, 305.9: an artifact land keeps Land as its primary kind.
         || (!c.additional_types.is_empty()
-            && !matches!(c.kind, CardKind::Creature | CardKind::Artifact))
+            && !matches!(
+                c.kind,
+                CardKind::Creature | CardKind::Artifact | CardKind::Land
+            ))
     {
         return cell("shell", "characteristics");
     }
@@ -1866,7 +1934,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                             ability.effect,
                             kir::StaticEffect::EntersWithAnnouncedXCounters {
                                 kind: kir::CounterKind::PlusOnePlusOne,
-                            } if d.x_mana_cost
+                            } if d.announces_x()
                         ) {
                             return true;
                         }
@@ -1906,7 +1974,9 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 .filter(|s| basic_land_color(s).is_some())
                 .count();
             (typed == 0 || (typed == c.subtypes.len() && d.mana_abilities.is_empty()))
-                && c.additional_types.is_empty()
+                // CR 305.9: a land may also be exactly an artifact; it is
+                // still only played, never cast.
+                && matches!(c.additional_types.as_slice(), [] | [CardKind::Artifact])
                 && c.mana_cost.generic == Quantity::zero()
                 && c.mana_cost.colored.is_empty()
                 && c.power.is_none()
@@ -1974,7 +2044,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     // or sorcery whose own cost announces no X or hybrid choice.
     if let Some(cost) = &d.flashback
         && (!matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
-            || d.x_mana_cost
+            || d.announces_x()
             || !c.hybrid_mana.is_empty()
             || cost.generic.is_negative()
             || cost.colored.contains(&Color::C))
@@ -2043,7 +2113,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     if d.retrace
         && (!matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
             || d.flashback.is_some()
-            || d.x_mana_cost
+            || d.announces_x()
             || d.spell.is_none())
     {
         return cell("keyword", "retrace");
@@ -2055,7 +2125,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             || d.retrace
             || d.delve
             || d.spell.is_none()
-            || d.x_mana_cost
+            || d.announces_x()
             || !c.hybrid_mana.is_empty()
             || cost.exile_other == 0
             || cost.mana.generic.is_negative()
@@ -2099,7 +2169,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     c.kind,
                     CardKind::Creature | CardKind::Artifact | CardKind::Enchantment
                 )
-                && !d.x_mana_cost
+                && !d.announces_x()
                 && c.hybrid_mana.is_empty()
                 && cost.mana_only().is_some_and(valid_alternative_mana)
                 && matches!(evoke_triggers.as_slice(), [t]
@@ -2113,7 +2183,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && cost.condition.is_none()
                 && evoke_triggers.is_empty()
                 && c.kind == CardKind::Creature
-                && !d.x_mana_cost
+                && !d.announces_x()
                 && c.hybrid_mana.is_empty()
                 && cost.mana_only().is_some_and(valid_alternative_mana)
                 && cost
@@ -2139,7 +2209,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && cost.permanent_completion.is_none()
                 && evoke_triggers.is_empty()
                 && matches!(c.kind, CardKind::Instant | CardKind::Sorcery)
-                && !d.x_mana_cost
+                && !d.announces_x()
                 && c.hybrid_mana.is_empty()
                 && d.modal_spell.is_none()
                 && cost
@@ -2181,7 +2251,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && cost.permanent_completion.is_none()
                 && evoke_triggers.is_empty()
                 && d.spell.is_some()
-                && !d.x_mana_cost
+                && !d.announces_x()
                 && c.hybrid_mana.is_empty()
                 && cost.mana_only().is_some_and(valid_alternative_mana)
                 && cost.condition.as_ref().is_some_and(announced) => {}
@@ -2197,7 +2267,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                 && cost.permanent_completion.is_none()
                 && evoke_triggers.is_empty()
                 && d.spell.is_some()
-                && !d.x_mana_cost
+                && !d.announces_x()
                 && c.hybrid_mana.is_empty()
                 && printed_alternative_terms(&cost.terms, d.spell.as_ref())
                 && cost.condition.as_ref().is_none_or(announced) => {}
@@ -2262,7 +2332,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     Context::Spell,
                     FunctioningZone::Stack,
                     None,
-                    d.x_mana_cost,
+                    d.announces_x(),
                     d.modal_spell.is_some(),
                     super::spell_cost_object(variant),
                     false,
@@ -2526,7 +2596,7 @@ mod tests {
     fn ability(cost: ActivationCost, program: SpellProgram) -> ActivatedAbility {
         ActivatedAbility {
             keyword: None,
-            x_mana_cost: false,
+            x_mana: 0,
             hybrid_mana: vec![],
             modal: None,
             cost_changes: vec![],
@@ -2888,6 +2958,7 @@ mod tests {
             to: kir::Destination::Battlefield {
                 controller: PlayerExpr::you(Context::Spell),
                 tapped: false,
+                counters: vec![],
             },
         };
         assert!(admit_spell(&program(leaf(enter, 2), cards), false).is_err());

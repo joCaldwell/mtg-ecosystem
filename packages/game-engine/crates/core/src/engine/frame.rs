@@ -445,6 +445,7 @@ fn release_detached(txn: &mut RulesTxn) {
     for cast in frozen_casts {
         txn.retire_frozen_cast(cast);
     }
+    txn.prune_linked_reads();
 }
 
 impl RulesTxn {

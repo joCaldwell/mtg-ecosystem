@@ -7,6 +7,28 @@ use super::*;
 
 impl Walk<'_, '_> {
     pub(super) fn audit_move(&self, what: &SetExpr, to: &Destination) -> Result<Tiers, KirError> {
+        // CR 122.6, 614.1c: counters ride a printed target's entry; the
+        // arms below admit each shape.
+        if let Destination::Battlefield { counters, .. } = to
+            && !counters.is_empty()
+        {
+            if !matches!(
+                what,
+                SetExpr::Targets { .. }
+                    | SetExpr::One {
+                        object: Ref::Target { .. },
+                    }
+            ) {
+                return unaudited("entry counters on this move");
+            }
+            for entry in counters {
+                // CR 122.1, 306.5b: loyalty comes from the printed value.
+                if !entry.counter.admitted() {
+                    return unaudited("entry counter kind");
+                }
+                Self::fixed_at_least(&entry.amount, 1, "entry counter amount")?;
+            }
+        }
         match (what, to) {
             // CR 400.3, 608.2c, 700.1: "return A and B to their owners'
             // hands", "exile A and B": each battlefield part this audit
@@ -133,6 +155,28 @@ impl Walk<'_, '_> {
                 },
                 Destination::Exile | Destination::OwnerHand | Destination::OwnerGraveyard,
             ) => Ok(Tiers::EXECUTES),
+            // CR 400.7e, 603.6c, 110.2a: a dies trigger returns the card the
+            // creature became from its graveyard, under the trigger's
+            // controller or that card's owner. An Enters event's successor
+            // is already on the battlefield.
+            (
+                SetExpr::One {
+                    object:
+                        object @ Ref::EventObject {
+                            role: EventObjectRole::ZoneChangeSuccessor,
+                        },
+                },
+                Destination::Battlefield { controller, .. },
+            ) if self.env.event.is_some_and(|event| {
+                event
+                    .pattern()
+                    .alternatives()
+                    .all(|event| matches!(event, EventPattern::Dies { .. }))
+            }) && (*controller == PlayerExpr::you(self.env.context)
+                || *controller == PlayerExpr::OwnerOf { object: *object }) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             (
                 SetExpr::LiveResult { .. } | SetExpr::Revealed { .. },
                 Destination::Exile | Destination::OwnerHand | Destination::OwnerGraveyard,
@@ -156,6 +200,14 @@ impl Walk<'_, '_> {
                 },
                 Destination::OwnerLibraryBottomRandom,
             ) => Ok(Tiers::EXECUTES),
+            // CR 607.2a, 400.3: the cards linked to the source go to their
+            // owners' hands or onto the battlefield under its controller.
+            (SetExpr::LinkedExile {}, Destination::OwnerHand) => Ok(Tiers::EXECUTES),
+            (SetExpr::LinkedExile {}, Destination::Battlefield { controller, .. })
+                if *controller == PlayerExpr::you(self.env.context) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
             (
                 SetExpr::LiveResult {
                     zone: ResultZone::Exile,
@@ -318,6 +370,12 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
+            // CR 607.2a: an activated ability's exile is linked to its source;
+            // an until-leaves exile stays trigger-only (CR 610.3a-b).
+            (
+                Destination::ExileLinkedToSource,
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
+            ) if self.env.context == Context::Activated => Ok(Tiers::EXECUTES),
             (
                 Destination::ExileUntilSourceLeaves | Destination::ExileLinkedToSource,
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
@@ -384,6 +442,11 @@ impl Walk<'_, '_> {
 /// capability (CR 404.1, 701.24c). Board-wide movement shares the reviewed
 /// wipe surface. A single object's capability follows its destination.
 pub(super) fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>) {
+    if let Destination::Battlefield { counters, .. } = to {
+        for entry in counters {
+            super::counters::capabilities(&entry.counter, &entry.amount, out);
+        }
+    }
     match what {
         SetExpr::Matching {
             zone: ZoneExpr::Graveyard { .. },
@@ -396,6 +459,10 @@ pub(super) fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<
         }
         SetExpr::Matching { .. } => {
             out.insert(Capability::BoardWipesV1);
+        }
+        // CR 607.2a: a linked ability moves the cards its pair exiled.
+        SetExpr::LinkedExile {} => {
+            out.insert(Capability::LinkedZoneReturnV1);
         }
         SetExpr::One { .. } => {
             if matches!(to, Destination::BattlefieldWithEffects { .. }) {

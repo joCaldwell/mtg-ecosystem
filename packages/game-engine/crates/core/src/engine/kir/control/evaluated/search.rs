@@ -628,6 +628,7 @@ fn settle_found_cards(
             Some(player),
             &entering,
             tapped,
+            &[],
             None,
             &answers.paid,
             &answers.revealed,
@@ -637,6 +638,7 @@ fn settle_found_cards(
         let to = match destination {
             Destination::OwnerHand => Zone::Hand { owner: player },
             Destination::OwnerGraveyard => Zone::Graveyard { owner: player },
+            Destination::ExileLinkedToSource => Zone::Exile,
             _ => return Err("missing search destination".into()),
         };
         let mut occurrences: Vec<_> = entering
@@ -656,6 +658,18 @@ fn settle_found_cards(
         .collect::<Vec<_>>();
     if movements.len() != entering.len() + split_hand.len() {
         return Err("search movement invariant".into());
+    }
+    // CR 607.2a, 608.2c: each card this choice actually put into exile is
+    // linked to the ability's source; one a replacement sent elsewhere is not.
+    if *destination == Destination::ExileLinkedToSource {
+        let source = txn.entry(txn.kernel_root()?.stack_id)?.source_id()?;
+        for occurrence in &batch.occurrences {
+            if let Some(movement) = &occurrence.actual.movement
+                && movement.destination == Zone::Exile
+            {
+                txn.link_exile_return(source, movement.successor, occurrence.id.clone(), true);
+            }
+        }
     }
     if search.reveal {
         let revealed: Vec<_> = movements

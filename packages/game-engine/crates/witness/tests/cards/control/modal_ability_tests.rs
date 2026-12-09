@@ -312,7 +312,7 @@ fn modal_activator() -> Definition {
     d.activated.push(ActivatedAbility {
         keyword: None,
         functioning_zone: FunctioningZone::Battlefield,
-        x_mana_cost: false,
+        x_mana: 0,
         hybrid_mana: vec![],
         restriction: None,
         cost: ActivationCost(vec![CostTerm::Mana {

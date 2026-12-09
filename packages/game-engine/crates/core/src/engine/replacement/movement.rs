@@ -452,6 +452,7 @@ fn printed_moves(
                 add(
                     MoveReplacementKey::Static {
                         source: source.id,
+                        key: txn.values_key(source.id)?,
                         ability: u32::try_from(index).map_err(|_| "static ability index")?,
                     },
                     instead,
@@ -507,8 +508,14 @@ pub(in crate::engine) fn paid_move_destination(
     }
     // CR 614.5: the admitted rules replace the graveyard move with exile,
     // where neither another exile redirect nor the commander rule applies.
-    let (source, ability) = match redirect.applied.as_slice() {
-        [MoveReplacementKey::Static { source, ability }] => (source, ability),
+    let (source, key, ability) = match redirect.applied.as_slice() {
+        [
+            MoveReplacementKey::Static {
+                source,
+                key,
+                ability,
+            },
+        ] => (source, key, ability),
         [MoveReplacementKey::ExileOnLeave]
             if before.zone == Zone::Battlefield && matches!(proposed, Zone::Graveyard { .. }) =>
         {
@@ -527,48 +534,36 @@ pub(in crate::engine) fn paid_move_destination(
         }
         _ => return Ok(false),
     };
-    // CAP-73 1b: `MoveReplacementKey::Static` keeps its source's values
-    // key, so a copied static's replacement is found.
-    let source_definition = txn.physical_definition(source.card)?;
-    let faces = if source_definition.transforms() {
-        &[CardFace::Front, CardFace::Back][..]
-    } else {
-        std::slice::from_ref(&source.face)
+    // CR 113.7a, 707.2: the static ability of the values the source had
+    // as it applied, a copied one's included.
+    let Some((affects, destination)) = txn
+        .face_definition(*key)?
+        .static_abilities
+        .get(*ability as usize)
+        .and_then(|ability| printed_move(ability, before.zone, proposed))
+    else {
+        return Ok(false);
     };
-    for &face in faces {
-        let Some((affects, destination)) = source_definition
-            .face(face)
-            .and_then(|face| face.static_abilities.get(*ability as usize))
-            .and_then(|ability| printed_move(ability, before.zone, proposed))
-        else {
-            continue;
-        };
-        if destination != redirect.destination {
-            continue;
-        }
-        let matches = match affects {
-            Scope::Source => *source == before.object,
-            Scope::Matching {
-                member: None,
-                filter,
-                zone: ZoneExpr::Battlefield,
-            } if matches!(proposed, Zone::Graveyard { .. })
-                && (*source != before.object || before.zone == Zone::Battlefield) =>
-            {
-                let token = txn.state.rules.tokens.contains_key(&before.object.card);
-                matches_subject(filter, token, &|kind| {
-                    Ok(before.characteristics.has_type(kind))
-                })?
-            }
-            _ => false,
-        };
-        if matches {
-            return Ok(true);
-        }
+    if destination != redirect.destination {
+        return Ok(false);
     }
-    Ok(false)
+    Ok(match affects {
+        Scope::Source => *source == before.object,
+        Scope::Matching {
+            member: None,
+            filter,
+            zone: ZoneExpr::Battlefield,
+        } if matches!(proposed, Zone::Graveyard { .. })
+            && (*source != before.object || before.zone == Zone::Battlefield) =>
+        {
+            let token = txn.state.rules.tokens.contains_key(&before.object.card);
+            matches_subject(filter, token, &|kind| {
+                Ok(before.characteristics.has_type(kind))
+            })?
+        }
+        _ => false,
+    })
 }
-
 fn zone_matches(proposed: Zone, zone: &ZoneExpr) -> bool {
     matches!(
         (proposed, zone),

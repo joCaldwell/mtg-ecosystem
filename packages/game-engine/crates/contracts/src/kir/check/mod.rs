@@ -599,6 +599,9 @@ impl StepProducer {
                 ..
             }
             | Verb::ExileLibraryTop { .. } => Some(ResultZone::Exile),
+            // CR 707.12: a card copy is made in its card's zone; the checker
+            // admits only exiled cards.
+            Verb::CopyCard { .. } => Some(ResultZone::Exile),
             // CR 111.1: a token is created on the battlefield.
             Verb::Move {
                 to: Destination::Battlefield { .. },
@@ -1272,6 +1275,19 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
             SetExpr::Captured {} if self.capture || self.scan => Ok(()),
             SetExpr::Captured {} => scope("captured objects outside a delayed ability"),
+            // CR 607.2a: only an ability of the linked object reads its
+            // exiled cards; a delayed or reflexive ability it creates later
+            // is not one of the pair.
+            SetExpr::LinkedExile {} if self.nested_trigger => {
+                scope("linked exile read inside a delayed or reflexive ability")
+            }
+            SetExpr::LinkedExile {}
+                if self.scan
+                    || matches!(self.env.context, Context::Activated | Context::Triggered) =>
+            {
+                Ok(())
+            }
+            SetExpr::LinkedExile {} => scope("linked exile read outside an ability of its object"),
             SetExpr::One { object } => self
                 .expect(
                     object,
@@ -1628,7 +1644,16 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     fn destination(&mut self, to: &Destination) -> Result<(), KirError> {
         match to {
-            Destination::Battlefield { controller, .. } => self.player(controller),
+            Destination::Battlefield {
+                controller,
+                counters,
+                ..
+            } => {
+                self.player(controller)?;
+                counters
+                    .iter()
+                    .try_for_each(|entry| self.amount(&entry.amount))
+            }
             Destination::Exile
             | Destination::ExileUntilSourceLeaves
             | Destination::ExileLinkedToSource
@@ -1941,6 +1966,37 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
+    /// CR 608.2c, 608.2h: a battlefield set reads each history atom per
+    /// member as the instruction is performed, given the member's
+    /// controller or, for a declaration, the member itself (CR 400.7).
+    /// Returns the rest of the filter for the verb's ordinary audit.
+    fn battlefield_set_history(&self, filter: &Pred) -> Result<Pred, KirError> {
+        let mut ordinary = Pred::default();
+        for atom in &filter.0 {
+            let Atom::History { query, value, .. } = atom else {
+                ordinary.0.push(atom.clone());
+                continue;
+            };
+            if value.is_negative() {
+                return unaudited("history requires a nonnegative threshold");
+            }
+            if matches!(
+                query.event,
+                HistoryEvent::CombatDeclaration {
+                    candidate: true,
+                    ..
+                }
+            ) {
+                query.check_at(super::HistoryReader::Candidate)?;
+            } else if query.player == HistoryPlayer::CandidateController {
+                self.history_query(query, true)?;
+            } else {
+                return unaudited("history requires a candidate or its controller");
+            }
+        }
+        Ok(ordinary)
+    }
+
     fn history_query(&self, query: &HistoryQuery, candidate: bool) -> Result<(), KirError> {
         query.check()?;
         if self.scan {
@@ -2171,12 +2227,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 self.player(player)?;
                 self.amount(amount)
             }
-            // CR 104.2a: a game has one winner, so "wins the game" names one player.
+            // CR 104.2b: a game has one winner, so "wins the game" names one player.
             Verb::GameResult {
                 player,
                 result: PlayerResult::Wins,
             } => self.single_player(player),
             Verb::GameResult { player, .. } => self.player(player),
+            Verb::AddPhases { .. } => Ok(()),
             Verb::Fight { first, second } => {
                 self.expect(first, &[RefKind::Object], "first fighter")?;
                 self.expect(second, &[RefKind::Object], "second fighter")
@@ -2196,6 +2253,10 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Verb::PhaseOut { what }
             | Verb::GrantPlay { what, .. }
             | Verb::Play { what, .. } => self.set(what),
+            Verb::CopyCard { what, count } => {
+                self.set(what)?;
+                self.amount(count)
+            }
             Verb::InstallReplacement {
                 rule: ReplacementRule::Destruction { what },
                 ..
@@ -2398,6 +2459,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 InstallableRule::Activation(ActivationProhibition { affects, .. }) => self
                     .expect(affects, &[RefKind::Object], "activation-banned permanent")
                     .map(drop),
+                InstallableRule::UntapSkip { affects, .. } => self
+                    .expect(affects, &[RefKind::Object], "untap-skipped permanent")
+                    .map(drop),
                 InstallableRule::SpellRule(rule) => self.player(&rule.caster),
             },
             Verb::RestrictCombat { affects, .. } => match affects {
@@ -2410,8 +2474,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                     target: set @ SetExpr::Targets { .. },
                 } => self.set(set),
                 CombatProhibitionScope::Target { .. } => unaudited("restricted creature set"),
-                CombatProhibitionScope::Creatures {}
-                | CombatProhibitionScope::CreaturesWithoutFlying {} => Ok(()),
+                // Its filter binds only "you" (`audit_combat_prohibition`).
+                CombatProhibitionScope::Matching { .. } => Ok(()),
             },
             Verb::Continuous { what, changes, .. } => {
                 // CR 109.2b: a change can name a spell or permanent; the
@@ -2434,6 +2498,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 if changes.is_empty() {
                     return kind("empty continuous effect");
+                }
+                // CR 707.2, 613.2a: a copy effect makes one object a copy of
+                // one permanent, and no other change shares its effect.
+                if changes.iter().any(|c| matches!(c, Change::Copy { .. })) {
+                    let (SetExpr::One { object }, [_]) = (what, changes.as_slice()) else {
+                        return kind("copy effect shape");
+                    };
+                    self.expect(object, &[RefKind::Object], "copy recipient")?;
                 }
                 for change in changes {
                     self.resolving_change(change)?;
@@ -2506,6 +2578,33 @@ impl<'a, 'e> Walk<'a, 'e> {
                 ..
             } => Ok(()),
             Change::Controller { player } => self.player(player),
+            Change::Copy { of, exceptions } => {
+                // CR 608.2b, 707.2: both executors read the original as an
+                // announced target or the source, and nothing else.
+                if !matches!(of, Ref::Target { .. } | Ref::Source) {
+                    return unaudited("copied permanent reference");
+                }
+                self.expect(of, &[RefKind::Object], "copied permanent")?;
+                for exception in exceptions {
+                    match exception {
+                        // CR 707.9a, 602.1: "this ability" names a printed
+                        // activated ability resolving from its source's
+                        // values; a granted, triggered, delayed or
+                        // reflexive one is refused.
+                        CopyException::ThisAbility {} => {
+                            if self.env.context != Context::Activated
+                                || self.env.granted
+                                || self.nested_trigger
+                            {
+                                return kind(
+                                    "copy exception: this ability outside a printed activated ability",
+                                );
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }
             Change::RemoveAllAbilities { .. } => Ok(()),
             // CR 205.1a, 305.7: resolving type replacement is not admitted.
             Change::SetCardTypes { .. }
@@ -2516,7 +2615,16 @@ impl<'a, 'e> Walk<'a, 'e> {
             } => kind("resolving type replacement"),
             // CR 613.1f: resolving keyword prohibition is not admitted.
             Change::ForbidKeywords { .. } => kind("resolving ability loss"),
-            // CR 113.10: resolving ability grants are not admitted.
+            // CR 113.10a, 611.2c: a resolving grant gives the captured
+            // recipients the quoted ability, checked as a static's grant is
+            // (`kir::statics`). Its recipients are fixed, so no filter
+            // re-reads them; it has no saved mana row.
+            Change::GrantAbility {
+                ability: GrantedAbility::Activated(a),
+            } if super::statics::granted_activated_supported(&Scope::Source, a) => Ok(()),
+            Change::GrantAbility {
+                ability: GrantedAbility::Triggered(a),
+            } if super::statics::granted_triggered_supported(None, a) => Ok(()),
             Change::GrantAbility { .. } => kind("resolving ability grant"),
         }
     }
@@ -3860,7 +3968,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 unaudited("keyword action needs a top-level instruction")
             }
             Verb::RemoveCounters { .. } => unaudited("counter removal needs a direct instruction"),
-            Verb::CopyStackObject { .. } => Ok(()),
+            Verb::CopyStackObject { .. } | Verb::AddPhases { .. } => Ok(()),
             _ if verb.is_evaluated() => Ok(()),
             _ => unaudited("nested verb requires an evaluated signature"),
         }
@@ -4012,6 +4120,9 @@ impl<'a, 'e> Walk<'a, 'e> {
             // CR 104.2b, 104.3e: any denoted player; the core reads "can't
             // win" and "can't lose" where the result lands.
             Verb::GameResult { .. } => Ok(()),
+            // CR 500.8: one or more whole combat or main phases.
+            Verb::AddPhases { phases, .. } if !phases.is_empty() => Ok(()),
+            Verb::AddPhases { .. } => kind("no phase added"),
             Verb::GainLife { .. }
             | Verb::LoseLife { .. }
             | Verb::Draw { .. }
@@ -4023,6 +4134,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             | Verb::ExileLibraryTop { .. }
             | Verb::GrantPlay { .. }
             | Verb::Play { .. }
+            | Verb::CopyCard { .. }
             | Verb::Discard { .. }
             | Verb::CreateTokens { .. }
             | Verb::AdditionalLandPlays { .. }
@@ -4527,7 +4639,9 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
                 InstallableRule::Player(_) => Capability::PlayerRestrictionV1,
                 InstallableRule::DamageCantBePrevented { .. } => Capability::UnpreventableDamageV1,
                 InstallableRule::Activation(_) => Capability::ActivationProhibitionV1,
-                InstallableRule::SpellRule(_) => Capability::RuleStaticsV1,
+                InstallableRule::SpellRule(_) | InstallableRule::UntapSkip { .. } => {
+                    Capability::RuleStaticsV1
+                }
             });
         }
         Verb::InstallReplacement {
@@ -4614,7 +4728,9 @@ fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
         | Verb::AdditionalLandPlays { .. }
         | Verb::Search { .. }
         | Verb::CopyStackObject { .. }
+        | Verb::CopyCard { .. }
         | Verb::GameResult { .. }
+        | Verb::AddPhases { .. }
         | Verb::Shuffle { .. } => {}
     }
 }

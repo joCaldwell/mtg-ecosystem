@@ -26,6 +26,10 @@ pub enum ResolvedChange {
     AddKeywords { keywords: Vec<KeywordAbility> },
     /// Layer 6 (CR 113.10, 613.1f).
     RemoveAllAbilities { except_own_grants: bool },
+    /// Layer 6 (CR 113.10a, 611.2c): the quoted ability the change of the
+    /// source face's `step`th resolving grant instruction names, at the same
+    /// change position (`Definition::grant_steps`).
+    GrantAbility { step: u32 },
     /// Layer 5.
     Colors { op: ChangeOp, colors: Vec<Color> },
     /// Layer 4.
@@ -89,7 +93,9 @@ pub enum VisibleDuration {
     /// No stated end.
     Indefinite {},
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(transparent)]
 pub struct EffectHandle(pub String);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -164,10 +170,9 @@ macro_rules! effect_field {
             CombatProhibitionScope::Target { target } => CombatProhibitionScope::Target {
                 target: target.convert(),
             },
-            CombatProhibitionScope::Creatures {} => CombatProhibitionScope::Creatures {},
-            CombatProhibitionScope::CreaturesWithoutFlying {} => {
-                CombatProhibitionScope::CreaturesWithoutFlying {}
-            }
+            CombatProhibitionScope::Matching { filter } => CombatProhibitionScope::Matching {
+                filter: filter.clone(),
+            },
         }
     };
 }
@@ -204,6 +209,23 @@ visible_effects! {
         origin: VisibleEffectSource<O> => nested,
         target: VisibleTarget<O> => nested,
         abilities: mtg_contracts::kir::ActivationBan,
+        duration: VisibleDuration,
+    },
+    // CR 502.3, 400.7: the incarnation doesn't untap during its
+    // controller's untap step; a `next` skip is spent by the first one.
+    UntapSkip(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        target: VisibleTarget<O> => nested,
+        next: bool,
+        duration: VisibleDuration,
+    },
+    // CR 707.2, 613.2a, 400.7: the incarnation's copiable values are the
+    // card `copied_oracle_id` names, or face-down values with none.
+    Copy(handle) {
+        origin: VisibleEffectSource<O> => nested,
+        target: VisibleTarget<O> => nested,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        copied_oracle_id: Option<String>,
         duration: VisibleDuration,
     },
     // CR 614.1a, 400.7: a move of the announced incarnation is redirected.

@@ -57,9 +57,10 @@ fn combat_prohibition_kinds(
                 .map(|target| kind(Scope::Target { target }))
                 .collect());
         }
-        Scope::Creatures {} => return Ok(vec![kind(Scope::Creatures {})]),
-        Scope::CreaturesWithoutFlying {} => {
-            return Ok(vec![kind(Scope::CreaturesWithoutFlying {})]);
+        Scope::Matching { filter } => {
+            return Ok(vec![kind(Scope::Matching {
+                filter: filter.clone(),
+            })]);
         }
         Scope::Target { .. } => return Err("unaudited combat prohibition target".into()),
     };

@@ -138,6 +138,7 @@ impl PredefinedToken {
                 power: None,
                 toughness: None,
                 loyalty: None,
+                mana_cost_x: 0,
                 front_face_mana_value: None,
             },
         );
@@ -176,7 +177,6 @@ fn token_definition(
         layout: FaceLayout::Single,
         back_face: None,
         source_labels: None,
-        x_mana_cost: false,
         flashback: None,
         graveyard_costs: vec![],
         face_down: None,
@@ -264,7 +264,7 @@ fn activated(terms: impl Into<Vec<CostTerm>>, verb: Verb) -> PrintedAbilities {
     PrintedAbilities {
         activated: vec![ActivatedAbility {
             keyword: None,
-            x_mana_cost: false,
+            x_mana: 0,
             hybrid_mana: vec![],
             modal: None,
             cost_changes: vec![],

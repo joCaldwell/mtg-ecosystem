@@ -271,6 +271,7 @@ struct ObjectCore {
     activation_ban: Option<mtg_contracts::kir::ActivationBan>,
     token: Option<VisibleToken>,
     copied_oracle_id: Option<String>,
+    gained: Vec<mtg_view::VisibleGainedAbility>,
     mana_ability_used: Option<bool>,
     characteristics: Characteristics,
     names: Vec<String>,
@@ -379,12 +380,15 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn visible_trigger_ability<O: for<'a> From<&'a publish::StoredObjectHandle>>(
+    fn visible_trigger_ability<
+        O: for<'a> From<&'a publish::StoredObjectHandle>,
+        E: for<'a> From<&'a HandleId<b'e'>>,
+    >(
         &self,
         ability: EffectiveTriggerAbility,
         grantor: Option<&actions::GrantorFacts>,
         viewer: PlayerId,
-    ) -> Result<VisibleTriggerAbility<O>, String> {
+    ) -> Result<VisibleTriggerAbility<O, E>, String> {
         visible_trigger_ability(self, ability, grantor, viewer)
     }
 
@@ -526,15 +530,16 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn project_visible_object<H>(
+    fn project_visible_object<H, E>(
         &self,
         viewer: PlayerId,
         object: &Object,
         index: Option<&ProjectionIndex>,
         cores: Option<&ObjectCores>,
-    ) -> Result<VisibleObject<H>, String>
+    ) -> Result<VisibleObject<H, E>, String>
     where
         H: Clone + Ord + for<'a> From<&'a HandleId<b'o'>>,
+        E: for<'a> From<&'a HandleId<b'e'>>,
     {
         project_visible_object_with_handles(self, viewer, object, index, cores)
     }
@@ -569,12 +574,13 @@ impl RulesTxn {
     fn project_stack_entry<
         H: for<'a> From<&'a HandleId<b's'>>,
         O: for<'a> From<&'a HandleId<b'o'>>,
+        E: for<'a> From<&'a HandleId<b'e'>>,
     >(
         &self,
         viewer: PlayerId,
         index: usize,
-    ) -> Result<VisibleStackEntry<H, O>, String> {
-        project_stack_entry::<H, O>(self, viewer, index)
+    ) -> Result<VisibleStackEntry<H, O, E>, String> {
+        project_stack_entry::<H, O, E>(self, viewer, index)
     }
 
     #[inline]
@@ -995,24 +1001,53 @@ fn visible_pending_trigger(
         )?,
     })
 }
-fn visible_trigger_ability<O: for<'a> From<&'a publish::StoredObjectHandle>>(
+/// CR 113.7a: a granted ability's grant as announced, with the handles its
+/// record kept: a static's grantor, or the granting effect. Either may be
+/// gone since.
+fn announced_grant<
+    O: for<'a> From<&'a publish::StoredObjectHandle>,
+    E: for<'a> From<&'a HandleId<b'e'>>,
+>(
+    grant: ability_layers::GrantKey,
+    record: Option<&actions::GrantorFacts>,
+    viewer: PlayerId,
+) -> Result<mtg_view::GrantedAbilityId<O, E>, String> {
+    let seat = viewer.0 as usize;
+    grant
+        .try_map_handles(
+            |_| match record {
+                Some(actions::GrantorFacts::Object { handles, .. }) => handles
+                    .get(seat)
+                    .map(O::from)
+                    .ok_or("missing announced grantor"),
+                _ => Err("missing announced grantor"),
+            },
+            |_| match record {
+                Some(actions::GrantorFacts::Effect { handles }) => handles
+                    .get(seat)
+                    .map(E::from)
+                    .ok_or("missing announced granting effect"),
+                _ => Err("missing announced granting effect"),
+            },
+        )
+        .map_err(Into::into)
+}
+fn visible_trigger_ability<
+    O: for<'a> From<&'a publish::StoredObjectHandle>,
+    E: for<'a> From<&'a HandleId<b'e'>>,
+>(
     txn: &RulesTxn,
     ability: EffectiveTriggerAbility,
     grantor: Option<&actions::GrantorFacts>,
     viewer: PlayerId,
-) -> Result<VisibleTriggerAbility<O>, String> {
+) -> Result<VisibleTriggerAbility<O, E>, String> {
     Ok(match ability {
         EffectiveTriggerAbility::Intrinsic { index } => VisibleTriggerAbility::Intrinsic { index },
         // CR 113.7a: the grantor as announced when it triggered; it may
         // have left since.
-        EffectiveTriggerAbility::Granted { grant, .. } => {
-            let handle = grantor
-                .and_then(|record| record.handles.get(viewer.0 as usize))
-                .ok_or("missing announced trigger grantor")?;
-            VisibleTriggerAbility::Granted {
-                grant: grant.map_handles(|_| O::from(handle)),
-            }
-        }
+        EffectiveTriggerAbility::Granted { grant, .. } => VisibleTriggerAbility::Granted {
+            grant: announced_grant(grant, grantor, viewer)?,
+        },
         // CR 611.2a: the source of the effect's installing instruction, as
         // the effect kept it when it began; it may have left since.
         EffectiveTriggerAbility::Effect { effect } => {
@@ -1303,7 +1338,9 @@ pub(in crate::engine) fn reserve_battlefield_arrivals(
                         txn.current(id)?,
                         Some(&index),
                         Some(&cores),
-                        handle,
+                        (handle, |key: EffectKey| {
+                            txn.effect_handle_id(viewer, &key).cloned()
+                        }),
                         |prior| ArrivalHandle::Known(prior.clone()),
                     )?;
                     let key = serde_json::to_vec(&row).map_err(|e| e.to_string())?;
@@ -1331,15 +1368,16 @@ pub(in crate::engine) fn reserve_battlefield_arrivals(
     Ok(())
 }
 
-fn project_visible_object_with_handles<H>(
+fn project_visible_object_with_handles<H, E>(
     txn: &RulesTxn,
     viewer: PlayerId,
     object: &Object,
     index: Option<&ProjectionIndex>,
     cores: Option<&ObjectCores>,
-) -> Result<VisibleObject<H>, String>
+) -> Result<VisibleObject<H, E>, String>
 where
     H: Clone + Ord + for<'a> From<&'a HandleId<b'o'>>,
+    E: for<'a> From<&'a HandleId<b'e'>>,
 {
     project_visible_object(
         txn,
@@ -1347,20 +1385,26 @@ where
         object,
         index,
         cores,
-        |id| txn.object_handle_id(viewer, id).map(H::from),
+        (
+            |id| txn.object_handle_id(viewer, id).map(H::from),
+            |key: EffectKey| txn.effect_handle_id(viewer, &key).map(E::from),
+        ),
         |handle| H::from(handle),
     )
 }
 
-fn project_visible_object<H: Clone + Ord>(
+fn project_visible_object<H: Clone + Ord, E>(
     txn: &RulesTxn,
     viewer: PlayerId,
     object: &Object,
     index: Option<&ProjectionIndex>,
     cores: Option<&ObjectCores>,
-    handle: impl Fn(ObjectId) -> Result<H, String>,
+    (handle, effect_handle): (
+        impl Fn(ObjectId) -> Result<H, String>,
+        impl Fn(EffectKey) -> Result<E, String>,
+    ),
     prior_handle: impl Fn(&HandleId<b'o'>) -> H,
-) -> Result<VisibleObject<H>, String> {
+) -> Result<VisibleObject<H, E>, String> {
     let physical = txn
         .state
         .rules
@@ -1396,6 +1440,7 @@ fn project_visible_object<H: Clone + Ord>(
             token: None,
             keywords: vec![],
             granted_abilities: vec![],
+            gained_abilities: vec![],
             restrictions: vec![],
             activation_ban: None,
             attachments: vec![],
@@ -1448,6 +1493,7 @@ fn project_visible_object<H: Clone + Ord>(
         activation_ban,
         token,
         copied_oracle_id,
+        gained,
         mana_ability_used,
         characteristics,
         names,
@@ -1466,17 +1512,29 @@ fn project_visible_object<H: Clone + Ord>(
     };
     let mut offered = granted
         .into_iter()
-        .map(|(grant, ability)| Ok((grant, handle(grant.grantor)?, ability)))
+        .map(|(grant, ability)| {
+            let id = grant.try_map_handles(&handle, &effect_handle)?;
+            Ok((grant, id, ability))
+        })
         .collect::<Result<Vec<_>, String>>()?;
-    ability_layers::order_grant_offers(txn, &mut offered, |(grant, handle, _)| {
-        Some((*grant, handle.clone()))
+    ability_layers::order_grant_offers(txn, &mut offered, |(grant, id, _)| {
+        Some((*grant, id.grantor().cloned()))
     });
     let identified = txn.object_identity_visible(viewer, object);
+    // CR 607.2a, 406.3: a face-up exiled card names the permanent it is
+    // linked to; a face-down or unidentified row leaks nothing.
+    let exiled_by = if object.zone == Zone::Exile && !object.face_down && identified {
+        txn.readable_link_source(object.id)
+            .map(&handle)
+            .transpose()?
+    } else {
+        None
+    };
     Ok(VisibleObject {
         entry_selection: object.entry_selection,
         faces: faces.filter(|_| identified),
         face_down: object.face_down,
-        exiled_by: None,
+        exiled_by,
         phased_out: object.phased_out.is_some(),
         entered_this_turn: object.battlefield_entry_turn == Some(txn.state.rules.turn.number),
         attached_to,
@@ -1485,16 +1543,7 @@ fn project_visible_object<H: Clone + Ord>(
         keywords,
         granted_abilities: offered
             .into_iter()
-            .map(
-                |(grant, grantor, ability)| mtg_view::VisibleGrantedAbility {
-                    id: mtg_view::GrantedAbilityId {
-                        grantor,
-                        static_ability: grant.static_ability,
-                        change: grant.change,
-                    },
-                    ability,
-                },
-            )
+            .map(|(_, id, ability)| mtg_view::VisibleGrantedAbility { id, ability })
             .collect(),
         restrictions,
         activation_ban,
@@ -1502,6 +1551,7 @@ fn project_visible_object<H: Clone + Ord>(
         // CR 708.2a: the printed card a copy shows goes with identity, like
         // `oracle_id` and `faces`.
         copied_oracle_id: copied_oracle_id.filter(|_| identified),
+        gained_abilities: gained.into_iter().filter(|_| identified).collect(),
         mana_ability_used,
         plus_one_counters: object.plus_one_counters.clone(),
         loyalty_counters: object.loyalty_counters.clone(),
@@ -1589,14 +1639,17 @@ fn object_core(
     } else {
         None
     };
-    // CR 707.2, 707.3: the printed card a copy's values came from: a token
-    // or spell copy's saved card, or what an entry copy reads.
-    let copied_oracle_id = match txn.state.rules.tokens.get(&object.id.card) {
-        Some(copy) => copy.spec.copied_oracle_id().map(str::to_owned),
-        None if object.copy.is_some() => {
-            txn.copied_oracle_id(&txn.copiable_values(CopiableView::Live(object.id))?)?
-        }
-        None => None,
+    // CR 707.2, 707.3, 613.2a: the printed card a copy's values came from:
+    // what a copy effect it has now reads, or a token or spell copy's saved
+    // card.
+    let copied_oracle_id = if txn.effective_copy(object).is_some() {
+        txn.copied_oracle_id(&txn.copiable_values(CopiableView::Live(object.id))?)?
+    } else {
+        txn.state
+            .rules
+            .tokens
+            .get(&object.id.card)
+            .and_then(|copy| copy.spec.copied_oracle_id().map(str::to_owned))
     };
     Ok(ObjectCore {
         names: txn
@@ -1621,7 +1674,6 @@ fn object_core(
                 CreatureRestriction::CantBeBlocked,
                 CreatureRestriction::CantAttackOrBlock,
                 CreatureRestriction::CantBlock,
-                CreatureRestriction::CanBlockOnlyFlying,
             ]
             .into_iter()
             .filter(|r| current.contains(r))
@@ -1632,6 +1684,18 @@ fn object_core(
         activation_ban: txn.activation_ban_with_sources(object.id, static_sources)?,
         token,
         copied_oracle_id,
+        // CR 707.9a: abilities copy exceptions added, by their printed card.
+        gained: txn
+            .gained_abilities(object)
+            .iter()
+            .map(|ability| {
+                Ok(mtg_view::VisibleGainedAbility {
+                    oracle_id: txn.key_oracle_id(ability.key)?.unwrap_or_default(),
+                    face: ability.key.face(),
+                    index: ability.index,
+                })
+            })
+            .collect::<Result<_, String>>()?,
         granted: txn
             .granted_abilities(object.id, static_sources)?
             .into_iter()
@@ -1651,11 +1715,15 @@ fn visible_stack(
 ) -> Result<VisibleStackEntry, String> {
     txn.project_stack_entry(viewer, index)
 }
-fn project_stack_entry<H: for<'a> From<&'a HandleId<b's'>>, O: for<'a> From<&'a HandleId<b'o'>>>(
+fn project_stack_entry<
+    H: for<'a> From<&'a HandleId<b's'>>,
+    O: for<'a> From<&'a HandleId<b'o'>>,
+    E: for<'a> From<&'a HandleId<b'e'>>,
+>(
     txn: &RulesTxn,
     viewer: PlayerId,
     index: usize,
-) -> Result<VisibleStackEntry<H, O>, String> {
+) -> Result<VisibleStackEntry<H, O, E>, String> {
     let instance = txn
         .state
         .rules
@@ -1737,15 +1805,33 @@ fn project_stack_entry<H: for<'a> From<&'a HandleId<b's'>>, O: for<'a> From<&'a 
                         .map(O::from)
                         .ok(),
                 },
-                oracle_id: txn.visible_ability_oracle_id(instance.source_id()?)?.into(),
+                // CR 113.7a, 707.9a: a printed ability names the card whose
+                // values it was activated from, which a copy exception's
+                // ability is printed on.
+                oracle_id: match ability {
+                    ActivatedAbilityIdentity::Printed { .. } => txn
+                        .key_oracle_id(instance.program_key()?)?
+                        .unwrap_or_default(),
+                    _ => txn.visible_ability_oracle_id(instance.source_id()?)?.into(),
+                },
                 // CR 113.7a: the grantor as announced; it may have left.
-                ability: ability.try_map_handles(|_| -> Result<O, String> {
-                    Ok(grantor
-                        .as_deref()
-                        .and_then(|record| record.handles.get(viewer.0 as usize))
-                        .ok_or("missing announced ability grantor")?
-                        .into())
-                })?,
+                ability: match ability {
+                    ActivatedAbilityIdentity::Printed { index } => {
+                        ActivatedAbilityIdentity::Printed { index: *index }
+                    }
+                    ActivatedAbilityIdentity::Granted { grant } => {
+                        ActivatedAbilityIdentity::Granted {
+                            grant: announced_grant(
+                                *grant,
+                                grantor.as_deref().map(|record| &record.grantor),
+                                viewer,
+                            )?,
+                        }
+                    }
+                    ActivatedAbilityIdentity::Gained { .. } => {
+                        return Err("a stack item holds a gained ability".into());
+                    }
+                },
             }),
             None,
         ),
@@ -1997,7 +2083,7 @@ fn stored_view(
                 row.clone()
             }
             _ => {
-                let projected: VisibleObject<HandleId<b'o'>> =
+                let projected: VisibleObject<HandleId<b'o'>, HandleId<b'e'>> =
                     txn.project_visible_object(viewer, object, Some(index), Some(cores))?;
                 match old {
                     Some(row) if **row == projected => row.clone(),
@@ -2037,9 +2123,25 @@ fn publish_full(
 ) -> Result<ProjectionCache, String> {
     let previous = _txn.published.clone();
     let rules = &_txn.state.rules;
-    let dirty = previous
-        .as_ref()
-        .map(|old| rules.objects.changed_cards(&old.rules.objects));
+    let dirty = previous.as_ref().map(|old| {
+        let mut dirty = rules.objects.changed_cards(&old.rules.objects);
+        // CR 613.2a: a copy effect that begins or ends changes its target's
+        // copiable values, its static abilities included, while the object
+        // itself is unchanged.
+        if !Shared::same(&rules.effects, &old.rules.effects) {
+            let (now, was) = (rules.copy_effects(), old.rules.copy_effects());
+            let changed = |a: &BTreeMap<ObjectId, CopiedValues>,
+                           b: &BTreeMap<ObjectId, CopiedValues>| {
+                a.iter()
+                    .filter(|(id, values)| b.get(id) != Some(values))
+                    .map(|(id, _)| id.card)
+                    .collect::<Vec<_>>()
+            };
+            dirty.extend(changed(now, was));
+            dirty.extend(changed(was, now));
+        }
+        dirty
+    });
     let same_definitions = previous.as_ref().is_some_and(|old| {
         Arc::ptr_eq(&rules.cards, &old.rules.cards) && Arc::ptr_eq(&rules.tokens, &old.rules.tokens)
     });

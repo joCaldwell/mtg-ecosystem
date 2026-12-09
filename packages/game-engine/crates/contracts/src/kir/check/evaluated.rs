@@ -181,12 +181,26 @@ impl Walk<'_, '_> {
                     SetExpr::Matching { .. }
                     | SetExpr::Revealed { .. }
                     | SetExpr::Captured {}
+                    | SetExpr::LinkedExile {}
                     | SetExpr::EventMembers { .. }
                     | SetExpr::Result { .. }
                     | SetExpr::Union { .. } => false,
                 };
                 if !admitted {
                     return unaudited("resolution cast subject");
+                }
+                Ok(Tiers::EXECUTES)
+            }
+            // CR 707.12: the cards an earlier exile of this instruction
+            // moved, or the source's linked exile, a fixed number of times.
+            Evaluated::CopyCard { what, count } => {
+                let exiled = match what {
+                    SetExpr::LiveResult { zone, .. } => *zone == ResultZone::Exile,
+                    SetExpr::LinkedExile {} => true,
+                    _ => false,
+                };
+                if !exiled || count.as_fixed().is_none() {
+                    return unaudited("card copy subject or count");
                 }
                 Ok(Tiers::EXECUTES)
             }

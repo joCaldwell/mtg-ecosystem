@@ -188,9 +188,10 @@ fn continue_mana_children(
                 };
                 return Ok(());
             }
-            let units = txn.mana_production_units(recipient, &production, chosen.take(), |_| {
-                Err("immediate mana output cannot read another production".into())
-            })?;
+            let units =
+                txn.mana_production_units(recipient, None, &production, chosen.take(), |_| {
+                    Err("immediate mana output cannot read another production".into())
+                })?;
             let parent = mana
                 .receipt
                 .credits

@@ -100,7 +100,7 @@ pub enum ProposedEvent {
         object: ObjectId,
         cost: CounterCost,
     },
-    CeaseSpellCopy {
+    CeaseCopy {
         object: ObjectId,
     },
     CeaseToken {
@@ -230,11 +230,25 @@ pub struct ZoneRedirect {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MoveReplacementKey {
-    Static { source: ObjectId, ability: u32 },
-    Resolved { effect: EffectId },
-    StackDeparture { stack: StackId },
-    Buyback { stack: StackId },
-    Adventure { stack: StackId },
+    /// `key`: the values whose static ability `ability` indexes (CR 113.7a,
+    /// 707.2), a copied static's included.
+    Static {
+        source: ObjectId,
+        key: crate::engine::copiable_identity::ValuesKey,
+        ability: u32,
+    },
+    Resolved {
+        effect: EffectId,
+    },
+    StackDeparture {
+        stack: StackId,
+    },
+    Buyback {
+        stack: StackId,
+    },
+    Adventure {
+        stack: StackId,
+    },
     ExileOnLeave,
     Commander,
 }

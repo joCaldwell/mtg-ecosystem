@@ -104,8 +104,13 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
             return Err("effect state identity invariant".into());
         }
         if e.origin.stack_id.0 >= txn.state.rules.next_stack_id
-            // CR 113.7a: the saved key names a printed face.
+            // CR 113.7a: the saved key names a printed face, and a copy
+            // exception's ability is saved as the printed one it is.
             || txn.face_definition(e.origin.source_key).is_err()
+            || matches!(
+                e.origin.activated_ability,
+                Some(ActivatedAbilityIdentity::Gained { .. })
+            )
         {
             return Err("effect origin stack identity invariant".into());
         }
@@ -506,6 +511,49 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && e.target_handles.len() == 4
                             && txn.state.rules.cards.contains_key(&target.card)
                     }
+                    // CR 707.2, 613.2a, 400.7: a copy effect on the one
+                    // incarnation it captured, dropped as that one leaves;
+                    // its saved values name a printed face (CR 707.2b).
+                    (
+                        Node::Do(
+                            verb @ Verb::Continuous {
+                                what,
+                                changes,
+                                until,
+                            },
+                        ),
+                        ResolvedEffectKind::Copy { target, values },
+                    ) => {
+                        once && *until == e.duration.until
+                            && verb.continuous_admits_until() == Some(true)
+                            && matches!(changes.as_slice(), [Change::Copy { .. }])
+                            && txn.valid_continuous_capture(e, what, std::slice::from_ref(target))
+                            && txn
+                                .current(*target)
+                                .is_ok_and(|o| o.zone == Zone::Battlefield)
+                            && values.valid(txn)
+                    }
+                    // CR 502.3, 400.7: a skip of the incarnation bound as it
+                    // was installed; it is dropped as that one leaves. Phasing
+                    // out is not leaving (CR 702.26d), so the skip stays.
+                    (
+                        Node::Do(Verb::InstallRule {
+                            rule: rule @ mtg_contracts::kir::InstallableRule::UntapSkip { next, .. },
+                            until,
+                        }),
+                        ResolvedEffectKind::UntapSkip {
+                            target,
+                            next: saved,
+                        },
+                    ) => {
+                        once && *until == e.duration.until
+                            && rule.admits_until(until)
+                            && next == saved
+                            && e.target_handles.len() == 4
+                            && txn
+                                .current(*target)
+                                .is_ok_and(|o| o.zone == Zone::Battlefield)
+                    }
                     (
                         Node::Do(Verb::RestrictCombat {
                             affects,
@@ -561,9 +609,8 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                         && e.target_handles.len() == 4
                                         && txn.state.rules.cards.contains_key(&target.card)
                                 }
-                                (S::Creatures {}, S::Creatures {})
-                                | (S::CreaturesWithoutFlying {}, S::CreaturesWithoutFlying {}) => {
-                                    e.target_handles.is_empty()
+                                (S::Matching { filter }, S::Matching { filter: saved }) => {
+                                    filter == saved && e.target_handles.is_empty()
                                 }
                                 _ => false,
                             }
@@ -678,7 +725,7 @@ fn validate_durations(txn: &RulesTxn) -> Result<(), String> {
         _ => Ok(None),
     };
     // CR 500.5a, 511.2: an effect "until end of combat" exists only inside
-    // the one combat phase of its turn; the checker admits it only from a
+    // the combat phase that made it; the checker admits it only from a
     // program that runs there, and the phase's end removes it.
     let in_combat = rules.turn.step.phase() == Phase::Combat;
     for effect in rules.effects.iter().chain(&rules.pending_effects) {
@@ -840,6 +887,16 @@ fn valid_resolved_changes(
                 ) if op == saved => color_bounds(*var).is_some_and(|(minimum, maximum)| {
                     mtg_contracts::kir::colors_within(colors, minimum, maximum)
                 }),
+                // CR 113.10a, 611.2c: the saved step is this instruction
+                // on the effect's face.
+                (Change::GrantAbility { .. }, ResolvedChange::GrantAbility { step }) => txn
+                    .face_definition(effect.origin.face_key())
+                    .is_ok_and(|face| {
+                        matches!(
+                            face.grant_steps().get(*step as usize),
+                            Some((_, Verb::Continuous { changes: own, .. })) if own == changes
+                        )
+                    }),
                 (change, saved) => RulesTxn::fixed_resolved_change(change, targets.len())
                     .is_ok_and(|c| c.as_ref() == Some(saved)),
             })

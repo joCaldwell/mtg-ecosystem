@@ -707,13 +707,19 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         : undefined })),
   } : null;
   const owner = view.turn_owner === view.viewer ? null : seatOf(view.turn_owner);
-  // First-strike damage shows in a combat only once core reaches it (CR 510.4).
-  const [firstStrike, setFirstStrike] = useState<number | null>(null);
-  if (view.turn.step === 'first_strike_damage' && firstStrike !== view.turn.number) setFirstStrike(view.turn.number);
+  // First-strike damage shows in a combat only once core reaches it (CR 510.4);
+  // a turn can have several combats (CR 500.8), so this keys by combat.
+  const combats = view.turn.schedule.begun.filter((p) => p.phase === 'combat').length;
+  const combatKey = `${view.turn.number}:${combats}`;
+  // A combat is ahead if one was added, or the printed combat hasn't begun.
+  const printedPhase = view.turn.schedule.begun.filter((p) => !p.added).at(-1)?.phase;
+  const combatToCome = view.turn.schedule.to_come.includes('combat') || printedPhase === 'beginning' || printedPhase === 'precombat_main';
+  const [firstStrike, setFirstStrike] = useState<string | null>(null);
+  if (view.turn.step === 'first_strike_damage' && firstStrike !== combatKey) setFirstStrike(combatKey);
   return <div ref={scope} className={styles.live}>
-    <LiveBar turn={view.turn.number} step={view.turn.step} own={view.turn_owner === view.viewer} setup={!!view.setup}
+    <LiveBar turn={view.turn.number} round={log.round} step={view.turn.step} own={view.turn_owner === view.viewer} setup={!!view.setup}
       owner={view.setup ? 'Opening hands' : owner ? `${owner.name}'s turn` : view.turn_owner === view.viewer ? 'Your turn' : `Seat ${view.turn_owner + 1}'s turn`}
-      firstStrike={firstStrike === view.turn.number} stops={stops} onStopsChange={onStopsChange} primary={primary} back={back}
+      firstStrike={firstStrike === combatKey} combats={combats} combatToCome={combatToCome} stops={stops} onStopsChange={onStopsChange} primary={primary} back={back}
       rules={{ every: rules.every, game: rules.game, onChange: (next) => onRulesChange?.(next),
         image: (rule) => rule.key.origin === 'rule' ? null : printed.get(rule.key.oracle)?.image ?? null }}
       passed={passed} notice={notice} full={full || fullTurn === view.turn.number}

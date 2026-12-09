@@ -35,10 +35,10 @@ export interface EffectNames {
   player(player: number): string;
   /** A visible object's name, or null when it is gone or unseen. */
   object(handle: string): string | null;
+  /** A printed card's name by `oracle_id`, or null when it is unknown. */
+  oracle(oracleId: string): string | null;
   /** An effect's source as the table shows it. */
   source(origin: Origin): PlayEffect['source'];
-  /** The battlefield's creatures, for an effect on every creature. */
-  creatures(): readonly string[];
   /** A handle's card on the table, for lighting. */
   card?(handle: string): string;
 }
@@ -80,11 +80,13 @@ export function effectMark(effect: VisibleEffect): PlayEffectMark {
     case 'regeneration_shield': return mark('shield', 'accent');
     case 'prevent_damage': return mark('shield', 'good');
     case 'activation_prohibition': return mark('lock', 'bad');
+    case 'untap_skip': return mark('lock', 'bad');
     case 'move_replacement': return mark('shift', 'accent');
     case 'additional_land_plays': return mark('plus', 'good');
     case 'damage_cant_be_prevented': return mark('bolt', 'bad');
     case 'play_permission': return mark('play', 'accent');
     case 'spell_rule': return mark('plus', 'good');
+    case 'copy': return mark('shift', 'neutral');
     case 'player_restriction':
       if (typeof effect.action === 'object') return mark('ban', 'bad');
       return effect.action === 'gain_life' ? mark('nolife', 'bad') : effect.action === 'win_game' ? mark('close', 'bad') : mark('shield', 'good');
@@ -118,6 +120,7 @@ function direction(change: Change): 'up' | 'down' | 'control' | 'other' {
       return ways.size === 1 && only ? only : 'other';
     }
     case 'add_keywords': return change.keywords.length ? 'up' : 'other';
+    case 'grant_ability': return 'up';
     case 'remove_all_abilities': return 'down';
     case 'controller': return 'control';
     default: return 'other';
@@ -145,6 +148,12 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
     case 'activation_prohibition':
       return { text: effect.abilities === 'all' ? 'Activated abilities can’t be activated' : 'Non-mana activated abilities can’t be activated',
         ...one(effect.target) };
+    case 'copy': {
+      const copied = effect.copied_oracle_id ? names.oracle(effect.copied_oracle_id) : null;
+      return { text: copied ? `Copy of ${copied}` : fallback('Copy', source), ...one(effect.target) };
+    }
+    case 'untap_skip':
+      return { text: `Doesn’t untap during its controller’s ${effect.next ? 'next ' : ''}untap step`, ...one(effect.target) };
     case 'move_replacement': {
       const text = moveReplacement(effect, source);
       return { text: text ?? fallback('Replacement', source), ...one(effect.target) };
@@ -152,9 +161,10 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
     case 'combat_prohibition': {
       const scope = effect.affects;
       if (scope.scope === 'target') return { text: capital(requirement(effect.restriction, false)), ...one(scope.target) };
-      const subject = scope.scope === 'creatures' ? 'Creatures' : 'Creatures without flying';
-      return { text: `${subject} ${requirement(effect.restriction, true)}`, affects: subject.toLowerCase(), table: true,
-        ...(scope.scope === 'creatures' ? { cards: names.creatures() } : {}) };
+      // CR 611.2c: a class is read at each declaration, so it lights no cards.
+      const noun = nounPhrase(scope.filter, 'creatures', names, effect.origin.controller);
+      if (noun === null) return { text: fallback('Combat restriction', source), affects: null, table: true };
+      return { text: `${capital(noun)} ${requirement(effect.restriction, true)}`, affects: noun, table: true };
     }
     case 'continuous': {
       const cards = effect.targets.flatMap((target) => target.current ? [target.current] : []);
@@ -238,6 +248,8 @@ function effectDuration(effect: VisibleEffect, names: EffectNames, source: strin
       return at('while', `While ${said ?? 'a condition holds'}`);
     }
     case 'indefinite':
+      // CR 502.3: a `next` untap skip is spent by that step.
+      if (effect.effect === 'untap_skip' && effect.next) return at('until', 'Through its controller’s next untap step');
       return at('ongoing', 'Ongoing');
     default: {
       const unknown: never = d;
@@ -261,7 +273,7 @@ function stepName(step: Extract<Duration, { duration: 'until_step_of' }>['step']
  * affected set, not necessarily what was announced, so it names none. */
 function recipientOf(effect: VisibleEffect): Target | null {
   switch (effect.effect) {
-    case 'regeneration_shield': case 'activation_prohibition': case 'move_replacement': return effect.target;
+    case 'regeneration_shield': case 'activation_prohibition': case 'move_replacement': case 'untap_skip': case 'copy': return effect.target;
     case 'combat_prohibition': return effect.affects.scope === 'target' ? effect.affects.target : null;
     default: return null;
   }
@@ -365,7 +377,6 @@ export function requirement(rule: Requirement, plural: boolean): string {
     case 'cant_block': return 'can’t block';
     case 'cant_attack_or_block': return 'can’t attack or block';
     case 'cant_be_blocked': return 'can’t be blocked';
-    case 'can_block_only_flying': return 'can block only creatures with flying';
     case 'attack_each_combat': return plural ? 'attack each combat if able' : 'attacks each combat if able';
     case 'assign_combat_damage_with_toughness': return plural
       ? 'assign combat damage equal to their toughness rather than their power'
@@ -395,9 +406,11 @@ export function changeText(change: Change, names: EffectNames, all: readonly Cha
     }
     case 'add_keywords':
       return change.keywords.length ? `${verb('gains', 'gain')} ${list(change.keywords.map(keyword))}` : null;
+    case 'grant_ability':
+      return `${verb('gains', 'gain')} an ability`;
     case 'remove_all_abilities':
       // Abilities this same effect grants stay (CR 613.1f).
-      return `${verb('loses', 'lose')} all ${change.except_own_grants && all.some((c) => c.change === 'add_keywords') ? 'other ' : ''}abilities`;
+      return `${verb('loses', 'lose')} all ${change.except_own_grants && all.some((c) => c.change === 'add_keywords' || c.change === 'grant_ability') ? 'other ' : ''}abilities`;
     case 'colors':
       if (change.op === 'add') {
         return change.colors.length && !change.colors.includes('C') ? `${verb('is', 'are')} also ${list(change.colors.map(color))}` : null;
@@ -451,7 +464,7 @@ const PLURAL: Record<CardKind, string> = {
 /** A plural noun phrase for a simple predicate ("green creatures", "instant
  * or sorcery spells"), or null for any atom it cannot say exactly. `base`
  * is the noun when no card type is named. */
-export function nounPhrase(pred: Pred, base: 'sources' | 'spells' | 'spell' | 'cards', names: EffectNames, controller: number): string | null {
+export function nounPhrase(pred: Pred, base: 'sources' | 'creatures' | 'spells' | 'spell' | 'cards', names: EffectNames, controller: number): string | null {
   const before: string[] = [], subtypes: string[] = [], after: string[] = [], kinds: CardKind[] = [];
   let either: readonly CardKind[] | null = null, token = false;
   for (const atom of pred) {
@@ -479,9 +492,11 @@ export function nounPhrase(pred: Pred, base: 'sources' | 'spells' | 'spell' | 'c
       case 'not_keyword': after.push(`without ${keyword(atom.keyword)}`); break;
       case 'named': after.push(`named ${atom.name}`); break;
       case 'controlled_by': {
-        const who = controllerOf(atom.player, { controller });
+        // CR 102.2: "your opponents" are every other player in the game.
+        const player = atom.player;
+        const who = controllerOf(player.player === 'opponents_of' ? player.of : player, { controller });
         if (who === null) return null;
-        after.push(controls(who, names));
+        after.push(player.player === 'opponents_of' ? `${who === names.viewer ? 'your' : `${names.player(who)}’s`} opponents control` : controls(who, names));
         break;
       }
       default: return null;
@@ -493,7 +508,7 @@ export function nounPhrase(pred: Pred, base: 'sources' | 'spells' | 'spell' | 'c
   const head = [...subtypes, ...(either !== null ? [alternatives(either)] : []), ...kinds];
   const last = kinds.at(-1);
   const noun = token ? [...head, 'tokens'].join(' ')
-    : base === 'sources' && last && either === null ? [...subtypes, ...kinds.slice(0, -1), PLURAL[last]].join(' ')
+    : (base === 'sources' || base === 'creatures') && last && either === null ? [...subtypes, ...kinds.slice(0, -1), PLURAL[last]].join(' ')
     : base === 'sources' && either !== null && !kinds.length && !subtypes.length ? alternatives(either.map((kind) => PLURAL[kind]))
     : [...head, base].join(' ');
   return [...before, noun, ...after].join(' ');

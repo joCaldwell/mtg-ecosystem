@@ -183,6 +183,16 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn nested_add_phases(
+        &mut self,
+        task: Task,
+        during: Option<mtg_contracts::kir::AddedPhase>,
+        phases: &[mtg_contracts::kir::AddedPhase],
+    ) -> Result<(), String> {
+        nested_add_phases(self, task, during, phases)
+    }
+
+    #[inline]
     pub(in crate::engine) fn nested_attach(
         &mut self,
         task: Task,
@@ -876,6 +886,9 @@ fn evaluated_objects(
             result.objects.iter().map(|object| object.prior).collect()
         }
         SetExpr::Pool { .. } => txn.control_objects(task, set)?,
+        // CR 607.2a, 113.7a: the invocation's source, even one gone since
+        // it was activated, names the incarnation whose cards it reads.
+        SetExpr::LinkedExile {} => super::movement::linked_members(txn)?,
         // CR 608.2b: an unchosen or illegal member is simply not acted on.
         SetExpr::Targets { slots } => txn.legal_kernel_object_targets(txn.kernel_root()?, slots)?,
         SetExpr::EventMembers { role } => {
@@ -1024,6 +1037,15 @@ fn nested_continuous_kind(
     if targets.is_empty() {
         return Ok(None);
     }
+    // CR 608.2b, 400.7: the original as the step is performed.
+    if let [Change::Copy { of, exceptions }] = changes.as_slice() {
+        let original = match txn.evaluated_object(task, of)? {
+            Resolved::Present(object) => Some(object),
+            Resolved::Absent(_) => None,
+        };
+        let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+        return txn.copy_effect(&targets, original, exceptions, entry);
+    }
     let mut resolved = Vec::with_capacity(changes.len());
     for change in changes {
         resolved.push(match change {
@@ -1051,6 +1073,9 @@ fn nested_continuous_kind(
                     colors: colors.clone(),
                 }
             }
+            Change::GrantAbility { .. } => ResolvedChange::GrantAbility {
+                step: txn.grant_step(txn.kernel_root()?.stack_id, verb)?,
+            },
             change => RulesTxn::fixed_resolved_change(change, targets.len())?
                 .ok_or("nested continuous amount")?,
         });
@@ -1076,8 +1101,10 @@ fn nested_continuous(
     };
     // CR 608.2c, 611.2c: the step's objects are the set the effect
     // captured ("them"), all on the battlefield as it begins.
-    let ResolvedEffectKind::Continuous { targets, .. } = &kind else {
-        return Err("unexpected nested continuous effect".into());
+    let targets = match &kind {
+        ResolvedEffectKind::Continuous { targets, .. } => targets.as_slice(),
+        ResolvedEffectKind::Copy { target, .. } => std::slice::from_ref(target),
+        _ => return Err("unexpected nested continuous effect".into()),
     };
     let mut result = StepResult {
         amount: Some(Quantity::from(targets.len() as i64)),
@@ -1137,6 +1164,18 @@ fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
         None => None,
     };
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual }])
+}
+
+/// CR 500.8: "if you do, ... after this phase, there is an additional
+/// combat phase".
+fn nested_add_phases(
+    txn: &mut RulesTxn,
+    task: Task,
+    during: Option<mtg_contracts::kir::AddedPhase>,
+    phases: &[mtg_contracts::kir::AddedPhase],
+) -> Result<(), String> {
+    txn.add_phases(during, phases);
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }
 
 /// CR 701.3a-b: attach the source to the object an enclosing choice
@@ -1533,7 +1572,7 @@ fn evaluated_amount(
             match stat {
                 Stat::Power => facts.characteristics.power.unwrap_or_default(),
                 Stat::Toughness => facts.characteristics.toughness.unwrap_or_default(),
-                Stat::ManaValue => facts.characteristics.printed_mana_value(),
+                Stat::ManaValue => txn.mana_value_of(facts.object, &facts.characteristics),
             }
         }
         Amount::Count { set }
@@ -1706,7 +1745,9 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
             }
             false
         }
-        Evaluated::GrantPlay { what, .. } | Evaluated::Play { what, .. } => {
+        Evaluated::GrantPlay { what, .. }
+        | Evaluated::Play { what, .. }
+        | Evaluated::CopyCard { what, .. } => {
             matches!(txn.evaluated_objects(task, what)?, Resolved::Present(objects) if !objects.is_empty())
         }
         Evaluated::Counter { .. }
@@ -1795,6 +1836,9 @@ fn evaluate_step(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Res
     }
     if let Evaluated::Shuffle { player } = operands {
         return txn.evaluate_shuffle(task, player, block);
+    }
+    if let Evaluated::CopyCard { what, count } = operands {
+        return super::perform::perform_card_copies(txn, &task, what, count, block);
     }
     if let Evaluated::Play { what, .. } = operands {
         return txn.begin_plays(task, what);

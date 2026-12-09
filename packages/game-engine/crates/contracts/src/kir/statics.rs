@@ -192,6 +192,17 @@ pub enum StaticRule {
         affects: Scope,
         defender: PlayerExpr,
     },
+    /// CR 508.1c, 509.1b: no more than `maximum` creatures can be declared
+    /// attacking or blocking in each player's declaration. With `defender`
+    /// (attacks only), it counts only creatures attacking that player, not
+    /// that player's planeswalkers (CR 802.3a). CR 802.4b: a block limit
+    /// counts one defending player's blockers, each creature once.
+    DeclarationLimit {
+        declaration: Declaration,
+        maximum: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        defender: Option<PlayerExpr>,
+    },
     /// CR 508.1d, 508.1h-j: the affected creatures can't attack `defender`
     /// or, when printed, a planeswalker that player controls, unless the
     /// attacking player pays `mana` (times `multiplier`, read as the cost is
@@ -462,6 +473,23 @@ pub fn cast_trigger_admitted(a: &crate::TriggeredAbility) -> bool {
                 not_from: None,
             }
         && !granted_program_creates_trigger(&a.program)
+        // A quote a resolving step of the trigger grants is read from the
+        // face (`Definition::grant_steps`), which this gift is not.
+        && !program_grants_ability(&a.program)
+}
+
+/// CR 113.10a: whether a program has a resolving step granting a quoted
+/// ability.
+pub fn program_grants_ability(program: &crate::SpellProgram) -> bool {
+    program
+        .instructions
+        .iter()
+        .any(|crate::Instruction::Kernel { node, .. }| {
+            node.any_node(&mut |node| {
+                matches!(node, Node::Do(super::Verb::Continuous { changes, .. })
+                    if changes.iter().any(|c| matches!(c, Change::GrantAbility { .. })))
+            })
+        })
 }
 
 /// CR 113.10, 611.2a, 611.2f: a rule a resolving instruction installs over
@@ -761,6 +789,14 @@ fn damage_event_valid(event: &DamageEvent, d: &crate::Definition) -> bool {
         && (event.involving.is_none() || (event.by.is_none() && event.to.is_none()))
 }
 
+/// The declaration a `StaticRule::DeclarationLimit` counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Declaration {
+    Attack,
+    Block,
+}
+
 /// CR 509.1b: per-pair and per-attacker block restrictions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "restriction", rename_all = "snake_case", deny_unknown_fields)]
@@ -786,7 +822,6 @@ pub enum CombatRequirement {
     CantBlock,
     CantAttackOrBlock,
     CantBeBlocked,
-    CanBlockOnlyFlying,
     AttackEachCombat,
     AssignCombatDamageWithToughness,
     AdditionalBlocks(u32),
@@ -1001,7 +1036,8 @@ impl StaticRule {
             } => vec![affects],
             Self::UntapStep {
                 step: UntapStepRule::Limit { .. },
-            } => vec![],
+            }
+            | Self::DeclarationLimit { .. } => vec![],
             Self::ActivationCost {
                 affects, targets, ..
             } => std::iter::once(affects).chain(targets).collect(),
@@ -1257,6 +1293,7 @@ pub(super) fn condition_set(set: &SetExpr) -> bool {
         | SetExpr::Result { .. }
         | SetExpr::LiveResult { .. }
         | SetExpr::Captured {}
+        | SetExpr::LinkedExile {}
         | SetExpr::EventMembers { .. }
         | SetExpr::Revealed { .. }
         | SetExpr::Union { .. } => false,
@@ -1530,7 +1567,7 @@ pub(super) fn entry_pred(filter: &Pred) -> bool {
 /// its filters may test keywords, fixed power, toughness or mana value,
 /// names, counters and the source's choice. They bind no other object than
 /// the source.
-fn declaration_pred_valid(filter: &Pred) -> bool {
+pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
         Atom::Type { .. }
         | Atom::NotType { .. }
@@ -1927,7 +1964,7 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
         && a.functioning_zone == crate::FunctioningZone::Battlefield
         && a.restriction.is_none()
         && a.cost_changes.is_empty()
-        && !a.x_mana_cost
+        && a.x_mana == 0
         && a.hybrid_mana.is_empty()
         && a.modal.is_none()
         && a.cost
@@ -2322,7 +2359,7 @@ impl crate::StaticAbility {
                         Change::GrantAbility {
                             ability: GrantedAbility::Triggered(ability),
                         } => granted_triggered_supported(condition.as_ref(), ability),
-                        Change::Controller { .. } => false,
+                        Change::Controller { .. } | Change::Copy { .. } => false,
                         Change::RemoveKeywords { keywords }
                         | Change::ForbidKeywords { keywords } => {
                             removable_keywords(keywords) && creature_scope(affects, kind)
@@ -2675,6 +2712,21 @@ impl crate::StaticAbility {
                         on_battlefield
                             && declaration_scope_valid(affects, definition, kind)
                             && *defender == PlayerExpr::static_controller()
+                    }
+                    StaticRule::DeclarationLimit {
+                        declaration,
+                        maximum,
+                        defender,
+                    } => {
+                        on_battlefield
+                            && *maximum >= 1
+                            && match defender {
+                                None => true,
+                                Some(defender) => {
+                                    *declaration == Declaration::Attack
+                                        && *defender == PlayerExpr::static_controller()
+                                }
+                            }
                     }
                     StaticRule::AttackCost {
                         affects,

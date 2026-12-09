@@ -286,7 +286,8 @@ fn move_members(
     if let SetExpr::LiveResult { step, zone, filter } = what {
         return txn.live_result(task, *step, *zone, filter);
     }
-    if matches!(what, SetExpr::Revealed { .. }) {
+    // CR 607.2a: the linked cards, read by the source incarnation.
+    if matches!(what, SetExpr::Revealed { .. } | SetExpr::LinkedExile {}) {
         return txn.evaluated_objects(task, what);
     }
     // CR 400.7, 603.7c: the checked singleton move reads the member of
@@ -392,6 +393,10 @@ fn move_members(
             })
             .collect(),
     ))
+}
+/// CR 607.2a, 400.7: the cards linked to the resolving object's source.
+pub(super) fn linked_members(txn: &RulesTxn) -> Result<Vec<ObjectId>, String> {
+    Ok(txn.linked_cards(txn.entry(txn.kernel_root()?.stack_id)?.source_id()?))
 }
 fn present_entrants(txn: &RulesTxn, objects: &[ObjectId]) -> Vec<ObjectId> {
     objects
@@ -642,10 +647,23 @@ fn commit_moves(
         .map(|o| Ok((*o, rules_txn.move_zone(*o, &to)?)))
         .collect::<Result<_, String>>()?;
     let (batch, journal) = rules_txn.with_actual_journal(|txn| {
-        if let Destination::Battlefield { tapped, controller } = &to {
+        if let Destination::Battlefield {
+            tapped,
+            controller,
+            counters,
+        } = &to
+        {
             let Resolved::Present(player) = txn.measured_player(task, controller)? else {
                 return Err("battlefield move lost its controller".into());
             };
+            // CR 122.6: the counters the effect gives each entrant.
+            let counters = counters
+                .iter()
+                .map(|entry| match txn.evaluated_amount(task, &entry.amount)? {
+                    Resolved::Present(count) => Ok((entry.counter.clone(), count)),
+                    _ => Err("entry counter amount is unmeasured".to_string()),
+                })
+                .collect::<Result<Vec<_>, String>>()?;
             let entering = txn.search_entrants(&live, hosts, Some(player))?;
             if entering.is_empty() {
                 Ok(None)
@@ -655,6 +673,7 @@ fn commit_moves(
                     Some(player),
                     &entering,
                     *tapped,
+                    &counters,
                     Some(player),
                     paid,
                     revealed,
@@ -847,15 +866,12 @@ fn surviving_move_members(
 ) -> Result<Vec<ObjectId>, String> {
     let graveyard = txn.moves_graveyard_cards(task, what)?;
     let spell = stack_spell_target(txn, txn.kernel_root()?, what)?.and_then(|spell| spell.source);
-    let captured = if matches!(
-        what,
+    let captured = match what {
         SetExpr::One {
-            object: Ref::BoundVar { .. }
-        }
-    ) {
-        txn.resolution_capture_members(txn.kernel_root()?)?
-    } else {
-        vec![]
+            object: Ref::BoundVar { .. },
+        } => txn.resolution_capture_members(txn.kernel_root()?)?,
+        SetExpr::LinkedExile {} => linked_members(txn)?,
+        _ => vec![],
     };
     Ok(objects
         .iter()
@@ -874,7 +890,8 @@ fn surviving_move_members(
                 }),
                 SetExpr::One {
                     object: Ref::BoundVar { .. },
-                } => captured.contains(o),
+                }
+                | SetExpr::LinkedExile {} => captured.contains(o),
                 SetExpr::One {
                     object:
                         Ref::EventObject {
@@ -1068,6 +1085,11 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
     } else {
         &[]
     };
+    let linked = if matches!(what, SetExpr::LinkedExile {}) {
+        linked_members(txn)?
+    } else {
+        vec![]
+    };
     let named = |object: &ObjectId| match what {
         SetExpr::Captured {} => captured
             .iter()
@@ -1095,6 +1117,16 @@ fn validate_moves(txn: &RulesTxn, task: &Task, progress: &StepProgress) -> Resul
         }),
         SetExpr::Revealed { var, .. } => matches!(task.bindings.get(var),
                 Some(Binding::Inspected { cards, .. }) if cards.contains(object)),
+        SetExpr::LinkedExile {} => linked.contains(object),
+        // CR 400.7e: the card the event object became, and only it.
+        SetExpr::One {
+            object:
+                successor @ Ref::EventObject {
+                    role: mtg_contracts::kir::EventObjectRole::ZoneChangeSuccessor,
+                },
+        } => {
+            matches!(txn.evaluated_object(task, successor), Ok(Resolved::Present(id)) if id == *object)
+        }
         _ => true,
     };
     if objects.is_empty()

@@ -44,7 +44,7 @@ impl Walk<'_, '_> {
         }
         // CR 500.5a, 511.2: an effect "until end of combat" ends as its
         // combat phase ends. It is made only where the program runs inside
-        // a combat phase, so the turn it names is the one combat it ends in.
+        // a combat phase, so it ends as that combat phase ends.
         if *until == Until::EndOfCombat && !self.env.in_combat {
             return unaudited("end of combat outside a combat phase");
         }
@@ -177,6 +177,10 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         if let Until::AsLongAs { cond } = until {
             self.audit_as_long_as(cond, what, "characteristic setter values or duration")?;
+        }
+        // CR 707.2, 613.2a: a copy effect's shape is checked with its verb.
+        if let [Change::Copy { .. }] = changes {
+            return self.audit_continuous_objects(what);
         }
         let mut animation = None;
         let mut subtypes = None;
@@ -320,7 +324,8 @@ impl Walk<'_, '_> {
         what: &SetExpr,
         keywords: &[KeywordAbility],
     ) -> Result<Tiers, KirError> {
-        if !crate::supported_temporary_keywords(keywords) {
+        // An empty list is a grant of quoted abilities alone.
+        if !keywords.is_empty() && !crate::supported_temporary_keywords(keywords) {
             return unaudited("keyword grant targets");
         }
         match what {
@@ -558,11 +563,15 @@ impl Walk<'_, '_> {
                 | R::AttackEachCombat
                 | R::AttackAsThoughNoDefender,
             ) => Ok(()),
-            (
-                CombatProhibitionScope::Creatures {}
-                | CombatProhibitionScope::CreaturesWithoutFlying {},
-                R::CantBlock,
-            ) => Ok(()),
+            // CR 611.2c, 109.5: a class read at each declaration, its "you"
+            // the saved controller; it names no source object.
+            (CombatProhibitionScope::Matching { filter }, R::CantBlock)
+                if !filter.0.is_empty()
+                    && super::super::statics::declaration_pred_valid(filter)
+                    && !names_object(filter) =>
+            {
+                Ok(())
+            }
             _ => unaudited("combat prohibition recipient or action"),
         }
     }
@@ -574,7 +583,8 @@ impl Walk<'_, '_> {
     /// CR 701.35a); no resolving producer forbids only nonmana abilities.
     /// An installed spell grant names one caster, read as it is installed,
     /// and neither a spell filter nor an ordinal: the turn's casts before it
-    /// was installed are not its to count.
+    /// was installed are not its to count. An untap skip names one
+    /// battlefield permanent.
     pub(super) fn audit_installed_rule(
         &self,
         rule: &InstallableRule,
@@ -608,6 +618,23 @@ impl Walk<'_, '_> {
                 Ok(())
             }
             InstallableRule::SpellRule(_) => unaudited("installed spell rule scope"),
+            // CR 400.7, 502.3: one announced permanent, or the battlefield
+            // object its trigger event names.
+            InstallableRule::UntapSkip {
+                affects: Ref::Target { slot },
+                ..
+            } if self.permanent_target(*slot)? => Ok(()),
+            InstallableRule::UntapSkip {
+                affects: Ref::EventObject { role },
+                ..
+            } if self
+                .env
+                .event
+                .is_some_and(|event| event.pattern().supplies_battlefield_object(*role)) =>
+            {
+                Ok(())
+            }
+            InstallableRule::UntapSkip { .. } => unaudited("installed untap skip scope"),
         }
     }
 
@@ -792,7 +819,10 @@ impl<'a> Shape<'a> {
         match changes {
             [Change::Controller { player }] => Self::Control(player),
             [Change::PowerToughness { power, toughness }] => Self::Pump(power, toughness),
-            [Change::AddKeywords { keywords }] => Self::Grant(keywords),
+            [Change::AddKeywords { keywords }, ..] if ContinuousKind::grants(changes) => {
+                Self::Grant(keywords)
+            }
+            _ if ContinuousKind::grants(changes) => Self::Grant(&[]),
             _ => Self::Setter,
         }
     }
@@ -824,8 +854,15 @@ pub(super) fn capabilities(
     out: &mut BTreeSet<Capability>,
 ) {
     for change in changes {
-        if let Change::AddKeywords { keywords } = change {
-            grant_capabilities(keywords, out);
+        match change {
+            Change::AddKeywords { keywords } => grant_capabilities(keywords, out),
+            // CR 113.10a: the surface a static's activated grant names.
+            Change::GrantAbility {
+                ability: GrantedAbility::Activated(_),
+            } => {
+                out.insert(Capability::GrantedActivatedAbilitiesV1);
+            }
+            _ => {}
         }
     }
     match (Shape::of(changes), what) {
@@ -893,12 +930,16 @@ pub(super) fn prevention_capabilities(
     });
 }
 
-/// A resolved prevention outlives its stack object, so its damage-time
-/// source filter has no source identity to compare: an `Is`/`IsNot`
-/// reference at any depth is unaudited.
+/// Whether a filter reads its source object: names it, or reads the
+/// choice it made on entry. A resolved prevention or combat class outlives
+/// its stack object, so it has no source to read: such an atom at any depth
+/// is unaudited.
 fn names_object(filter: &Pred) -> bool {
     filter.0.iter().any(|atom| match atom {
-        Atom::Is { .. } | Atom::IsNot { .. } => true,
+        Atom::Is { .. }
+        | Atom::IsNot { .. }
+        | Atom::SourceChosenColor {}
+        | Atom::SourceChosenCreatureType {} => true,
         Atom::AnyOf { alternatives } => alternatives.iter().any(names_object),
         _ => false,
     })

@@ -452,6 +452,17 @@ fn stable_production(
                     return Some(false);
                 }
             }
+            // CR 707.2, 613.2a: a copy effect replaces an offered source's
+            // abilities; the advice leaves that source to the live engine.
+            VisibleEffect::Copy { target, .. } => {
+                if target
+                    .current
+                    .as_ref()
+                    .is_some_and(|h| offered.contains(&h.0))
+                {
+                    return Some(false);
+                }
+            }
             // CR 602.5, 109.2: a resolved player rule that bans activating
             // abilities of described permanents reads them live, as each
             // activation begins; its ban is published on each source
@@ -474,8 +485,10 @@ fn stable_production(
             // object state a tap changes; each life payment it forbids is
             // already unoffered. A resolved activation ban is fixed to one
             // incarnation and published on it (`activation_ban`). A spell
-            // grant reads each spell as it is cast, not a tapped object.
+            // grant reads each spell as it is cast, not a tapped object. An
+            // untap skip is read only at the untap step (CR 502.3).
             VisibleEffect::RegenerationShield { .. }
+            | VisibleEffect::UntapSkip { .. }
             | VisibleEffect::SpellRule { .. }
             | VisibleEffect::ActivationProhibition { .. }
             | VisibleEffect::MoveReplacement { .. }
@@ -540,6 +553,7 @@ fn static_interference(
                     | Change::RemoveCardTypes { .. }
                     | Change::AllCreatureTypes
                     | Change::Controller { .. }
+                    | Change::Copy { .. }
                     | Change::PowerToughness { .. }
                     | Change::SetPowerToughness { .. } => reaches_source,
                     Change::AddKeywords { keywords }
@@ -617,6 +631,7 @@ fn static_interference(
             | StaticRule::Block { .. }
             | StaticRule::AttackRestriction { .. }
             | StaticRule::AttackCost { .. }
+            | StaticRule::DeclarationLimit { .. }
             | StaticRule::PreventDamage { .. }
             | StaticRule::RedirectDamage { .. }
             | StaticRule::ModifyDamage { .. }
@@ -647,7 +662,7 @@ fn source_change(change: &ResolvedChange) -> bool {
         | ResolvedChange::Colors { .. }
         | ResolvedChange::Controller { .. } => true,
         ResolvedChange::PowerToughness { .. } | ResolvedChange::SetPowerToughness { .. } => true,
-        ResolvedChange::AddKeywords { .. } => true,
+        ResolvedChange::AddKeywords { .. } | ResolvedChange::GrantAbility { .. } => true,
     }
 }
 

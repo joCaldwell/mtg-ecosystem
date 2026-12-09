@@ -515,6 +515,13 @@ impl Checker<'_> {
                     // CR 402.3: a hand's size is public, its cards are not.
                     require(filter.0.is_empty(), "hidden_zone")
                 }
+                // CR 607.2a, 406.3: the cards in exile linked to the source
+                // of a mana ability; a face-down card is counted, unseen.
+                SetExpr::LinkedExile {}
+                    if matches!(self.site, CondSite::Activation { source: true }) =>
+                {
+                    Ok(())
+                }
                 _ => Err(unread("set")),
             },
         }
