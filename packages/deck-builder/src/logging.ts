@@ -36,7 +36,7 @@ function routeShape(path: string) {
       "profile memories activity focus stats jobs refresh backup tokens clients disconnect proposals items " +
       "rule brief engines slots tags power compare fork import preview log review undo category sourcing " +
       "ownership maybe shortlist quantity playtest table observations ui budgets read retire revise " +
-      "oauth actions history inbox proposal-history document-edits target assessments demo latest resolve " +
+      "oauth gemini-client actions history inbox proposal-history document-edits target assessments demo latest resolve " +
       // Sharing (§18): public, users, sharing. logging.test.ts derives every
       // literal segment of app.ts's routes and fails if one is missing here.
       "public users sharing").split(" "));

@@ -1,50 +1,22 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { api, errorWords, type Settings } from "../../api/client.ts";
-import { Button, ErrorLine, Field, Row, Stack, Table, Text, TextField } from "../../ui/index.ts";
+import { useId, useState } from "react";
+import { api, type Settings } from "../../api/client.ts";
+import { ErrorLine, Field, Stack, Table, Text, TextField } from "../../ui/index.ts";
 import styles from "./BudgetsCard.module.css";
+import { useSettingsAutosave } from "./useSettingsAutosave.ts";
 
 // The server's own bounds (setBudgets in memory.ts); stated here so a bad value is caught before the request.
 const MIN = 100;
 const MAX = 20000;
+const validBudget = (value: string) => Number.isInteger(Number(value)) && Number(value) >= MIN && Number(value) <= MAX;
+const range = `Enter a whole number from ${MIN.toLocaleString()} to ${MAX.toLocaleString()}.`;
 
 /** How much memory an agent is handed without asking (contract §7), in estimated tokens. */
 export function BudgetsCard({ budgets, usage, onSaved }: { budgets: Settings["budgets"]; usage: Settings["memory_usage"]; onSaved: () => void }) {
   const headingId = useId();
-  const previous = useRef(budgets);
-  const [global, setGlobal] = useState(String(budgets.global));
-  const [deck, setDeck] = useState(String(budgets.deck));
-  const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  // Follow the server when it changes (another tab, an agent), unless the fields are being edited.
-  const dirty = global !== String(budgets.global) || deck !== String(budgets.deck);
-  useEffect(() => {
-    const before = previous.current;
-    setGlobal(current => current === String(before.global) ? String(budgets.global) : current);
-    setDeck(current => current === String(before.deck) ? String(budgets.deck) : current);
-    previous.current = budgets;
-  }, [budgets.global, budgets.deck]);
-
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    if (busy || !dirty) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.updateSettings({ budgets: { global: Number(global), deck: Number(deck) } });
-      setSaved(true);
-      onSaved();
-    } catch (e) {
-      setError(`Couldn't save the budgets. ${errorWords(e)}`);
-    } finally {
-      setBusy(false);
-    }
-  }
 
   return (
     <section>
-      <form method="post" onSubmit={save} aria-labelledby={headingId}><Stack gap={5}>
+      <form method="post" onSubmit={e => e.preventDefault()} aria-labelledby={headingId}><Stack gap={5}>
         <Text as="h2" id={headingId} size="lg" weight="bold">
           Memory budgets
         </Text>
@@ -52,42 +24,9 @@ export function BudgetsCard({ budgets, usage, onSaved }: { budgets: Settings["bu
           Estimated tokens; newest memories load first. Omitted notes stay searchable.
         </Text>
         <div className={styles.fields}>
-          <Field label="Global limit (tokens)" hint={`Whole number from ${MIN.toLocaleString()} to ${MAX.toLocaleString()}.`}>
-            <TextField
-              type="number" min={MIN} max={MAX} step={1} required disabled={busy}
-              inputMode="numeric"
-              value={global}
-              name="global"
-              onChange={(e) => {
-                setGlobal(e.target.value);
-                setSaved(false);
-              }}
-            />
-          </Field>
-          <Field label="Per-deck limit (tokens)" hint={`Whole number from ${MIN.toLocaleString()} to ${MAX.toLocaleString()}.`}>
-            <TextField
-              type="number" min={MIN} max={MAX} step={1} required disabled={busy}
-              inputMode="numeric"
-              value={deck}
-              name="deck"
-              onChange={(e) => {
-                setDeck(e.target.value);
-                setSaved(false);
-              }}
-            />
-          </Field>
+          <BudgetField name="global" label="Global limit" budget={budgets.global} onSaved={onSaved} />
+          <BudgetField name="deck" label="Per-deck limit" budget={budgets.deck} onSaved={onSaved} />
         </div>
-        <Row gap={4}>
-          <Button type="submit" variant="primary" disabled={busy || !dirty}>
-            {busy ? "Saving…" : "Save"}
-          </Button>
-          {saved && !dirty && (
-            <Text tone="add" size="sm" role="status">
-              Saved.
-            </Text>
-          )}
-        </Row>
-        {error && <ErrorLine>{error}</ErrorLine>}
         <details className={styles.usage}>
           <summary>Memory usage by deck</summary>
           <Table aria-label="Memory usage">
@@ -102,4 +41,30 @@ export function BudgetsCard({ budgets, usage, onSaved }: { budgets: Settings["bu
       </Stack></form>
     </section>
   );
+}
+
+function BudgetField({ name, label, budget, onSaved }: { name: "global" | "deck"; label: string; budget: number; onSaved: () => void }) {
+  const field = useSettingsAutosave({
+    saved: String(budget),
+    label,
+    normalize: value => validBudget(value) ? String(Number(value)) : undefined,
+    write: async value => {
+      const settings = await api.updateSettings({ budgets: { [name]: Number(value) } });
+      onSaved();
+      return String(settings.budgets[name]);
+    },
+  });
+  const [checked, setChecked] = useState(false);
+  const invalid = checked && !validBudget(field.value);
+  const errorId = useId();
+  return <Stack gap={2}>
+    <Field label={`${label} (tokens)`} hint={invalid ? undefined : range}>
+      <TextField type="number" name={name} min={MIN} max={MAX} step={1} required inputMode="numeric"
+        value={field.value} invalid={invalid} aria-describedby={invalid || field.error ? errorId : undefined}
+        onFocus={field.focus} onBlur={() => { setChecked(true); field.blur(); }}
+        onChange={e => { setChecked(false); field.edit(e.target.value); }} />
+    </Field>
+    {invalid && <ErrorLine id={errorId}>{range}</ErrorLine>}
+    {field.error && <ErrorLine id={errorId} action={{ label: "Try again", onAction: field.flush }}>{field.error}</ErrorLine>}
+  </Stack>;
 }
