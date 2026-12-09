@@ -17,7 +17,6 @@ function tableLine(command: CommandSnapshot): string | null {
     case 'ready': return command.disposition === 'rejected' ? 'Choice refused · choose again' : null;
     // Accepted and pending is the normal path: the table's own busy state says it.
     case 'unresolved': return command.failure === 'transport' ? 'Choice not confirmed' : null;
-    case 'awaiting-refresh': return command.disposition === 'rejected' ? 'Choice refused · refreshing' : null;
     case 'blocked': return command.failure === 'binding' ? 'Sending blocked: saved choice is for another table' : 'Sending blocked: browser storage unavailable';
     default: return null;
   }
@@ -26,13 +25,11 @@ function commandLine(command: CommandSnapshot): string | null {
   switch (command.phase) {
     case 'disabled': return null;
     case 'scanning': return 'Checking for a saved choice before enabling actions.';
-    case 'ready': return command.disposition === 'rejected' ? 'The table rejected the previous choice. The view has refreshed. Review and explicitly confirm a new choice.'
+    case 'ready': return command.disposition === 'rejected' ? 'The table rejected the previous choice. Review and explicitly confirm a new choice.'
       : command.disposition === 'consumed' ? 'The table used your choice. Review the next decision.' : 'Choices are ready. Nothing is sent until you confirm.';
-    case 'persisting': return 'Saving your choice safely. Please wait.';
-    case 'sending': return 'Sending your saved choice. Further choices are disabled.';
+    case 'sending': return 'Sending your choice. Further choices are disabled.';
     case 'unresolved': return command.failure === 'transport' ? 'The result is uncertain. Your saved choice is retained; reconnect or retry to check it.'
       : 'Your choice is pending. Waiting for the table to confirm whether it was used.';
-    case 'awaiting-refresh': return command.disposition === 'rejected' ? 'The table rejected this choice. Refreshing the view before a new confirmation.' : 'Choice confirmed. Refreshing the table before enabling another choice.';
     case 'blocked': return command.failure === 'binding' ? 'A saved choice belongs to a different table build. Sending is blocked; keep the original seat file and ask the operator to restore that table.'
       : 'Safe choice storage is unavailable or damaged. Sending is blocked. Restore browser storage, then release and reimport your seat file. Saved uncertain choices must be preserved.';
   }

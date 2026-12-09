@@ -40,6 +40,7 @@ export interface ReadSnapshot {
 }
 const empty = (): ReadSnapshot => immutable({ command: disabledCommand(), connection: 'idle', binding: null, read: null, trail: [], metadata: null, metadataMissing: false, retry: 0, failure: null });
 let nextIncarnation = 0;
+const position = (read: SeatResume) => ({ revision: read.next, token: read.state.status === 'available' ? read.state.observation.decision?.token ?? null : null });
 interface VerifiedReads { readonly manifest: PublicManifest; readonly metadata: PresentationArtifact | null }
 interface Run {
   readonly cancel: ReturnType<SessionEffects<unknown>['cancellation']>;
@@ -49,7 +50,6 @@ interface Run {
   transport?: ReadTransport;
   commandsBinding?: import('./contracts.ts').JournalBinding;
   finishing: boolean;
-  refresh: boolean;
   incarnation: number;
 }
 
@@ -101,7 +101,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     this.stop();
     const intent = this.#joinIntent;
     if (intent !== this.#joinIntent) return;
-    const run: Run = { cancel: this.#effects.cancellation(), pollCancel: null, release: null, commands: null, finishing: false, refresh: false, incarnation: ++nextIncarnation };
+    const run: Run = { cancel: this.#effects.cancellation(), pollCancel: null, release: null, commands: null, finishing: false, incarnation: ++nextIncarnation };
     this.#run = run;
     this.#update({ connection: 'importing' });
     const signal = run.cancel.signal;
@@ -115,9 +115,6 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
       if (!release) { this.#update({ connection: 'blocked' }); return; }
       run.release = release;
       let initialized = false;
-      // Only a command refresh in this original authorization may reuse these
-      // verified immutable reads. Reconnects invalidate them before retrying.
-      let verified: VerifiedReads | null = null;
       // Keep completed stages of the current verification across a hinted 429.
       // A sliding window may allow only one request after each cooldown.
       let verification: { manifest: PublicManifest; reads?: VerifiedReads } | null = null;
@@ -126,13 +123,12 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
       let rateLimitFailures = 0;
       let cooledDown = false;
       while (this.#current(run)) {
-        if (run.refresh) initialized = false;
         const polling = initialized;
-        let commandWakeup = false;
+        let empty = false;
         try {
           if (!initialized) {
             this.#update({ connection: 'authenticating' });
-            let assets: VerifiedReads | undefined = (run.refresh ? verified : null) ?? verification?.reads;
+            let assets: VerifiedReads | undefined = verification?.reads;
             if (!assets) {
               if (!verification) {
                 const manifest = await transport.manifest(signal);
@@ -145,27 +141,18 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
               if (metadata && metadata.catalog_sha256 !== binding.catalog_sha256) throw new SessionFailure('incompatible');
               assets = verification.reads = immutable({ manifest: verification.manifest, metadata });
             }
-            const refreshing = run.refresh;
             const read = resumeRead(binding, this.#snapshot.read, await transport.resume(signal));
             if (!this.#current(run)) return;
-            verified = assets;
             const { metadata } = assets;
             this.#update({ read, trail: extendTrail(this.#snapshot.trail, read), metadata, metadataMissing: metadata === null });
             if (commands && !run.commands) {
               run.commandsBinding = journalBinding(binding, commands.protocol);
               run.commands = new CommandLifecycle({ effects: commands, binding: run.commandsBinding, signal,
                 active: () => this.#current(run), context: this.commandContext,
-                publish: command => this.#update({ command }), refresh: () => {
-                  run.refresh = true; run.incarnation = ++nextIncarnation;
-                  // A terminal command needs a new coherent resume. Do not wait
-                  // for an otherwise idle 20s poll; abort is only a read wakeup,
-                  // never evidence that any command was cancelled or consumed.
-                  run.pollCancel?.abort();
-                } });
+                publish: command => this.#update({ command }), position: () => this.#snapshot.read && position(this.#snapshot.read) });
               await run.commands.recover();
               if (!this.#current(run)) return;
             }
-            if (refreshing) { run.refresh = false; run.commands?.refreshed(); }
             if (!cooledDown) verification = null;
             initialized = true;
           } else {
@@ -174,17 +161,13 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
             run.pollCancel = pollCancel;
             let page: StreamPage;
             try { page = await transport.poll(current.next, pollCancel.signal); }
-            catch (error) {
-              // An HTTP/protocol failure may finish after command refresh has
-              // aborted this signal. Only an explicit abort result is a wakeup;
-              // preserve genuine failures for classification and revalidation.
-              commandWakeup = pollCancel.signal.aborted && error instanceof Error && error.name === 'AbortError';
-              throw error;
-            }
             finally { if (run.pollCancel === pollCancel) run.pollCancel = null; }
             if (!this.#current(run)) return;
+            empty = page.entries.length === 0;
             const read = streamRead(binding, current, page);
-            this.#update({ read, trail: extendTrail(this.#snapshot.trail, read, page) });
+            // One publish (one render) carries the view and the move it settled.
+            const command = run.commands?.settle(position(read));
+            this.#update({ read, trail: extendTrail(this.#snapshot.trail, read, page), ...(command ? { command } : {}) });
           }
           // A successful recovery resume alone cannot renew the retry budget:
           // the next poll may still fail. Only a successful stream read does.
@@ -197,16 +180,15 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
           }
           const read = this.#snapshot.read!;
           this.#update({ connection: read.outcome ? 'ended' : read.state.status === 'pending' ? 'pending' : 'ready', retry: 0, failure: null });
-          await run.commands?.reconcile();
+          await run.commands?.read();
           if (!this.#current(run)) return;
           if (read.outcome) return;
-          // Long poll is bounded at 20s in the adapter. A minimum 100ms between
-          // responses also bounds immediate empty/backlog loops and background work.
-          await this.#effects.wait(100, signal);
+          // Long poll is bounded at 20s in the adapter. An empty page (the
+          // bound elapsed, or a host that answers at once) waits 100ms first;
+          // a page with news goes straight back to the open poll.
+          if (empty) await this.#effects.wait(100, signal);
         } catch (error) {
           if (!this.#current(run)) return;
-          if (polling && run.refresh && commandWakeup) { initialized = false; continue; }
-          verified = null;
           const kind = error instanceof SessionFailure ? error.kind : this.#effects.classify(error);
           if (!['rate-limited', 'unavailable', 'disconnected'].includes(kind)) throw new SessionFailure(kind);
           consecutiveFailures += 1;

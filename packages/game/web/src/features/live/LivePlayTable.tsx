@@ -186,7 +186,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // opening-hand actions (CR 103.6) so no seat learns who holds one.
   const forced = !declareWhy && !!request && request.player === view.viewer && nothingToChoose(request);
   const auto = judged?.pass ? judged : null;
-  const inFlight = command.phase === 'persisting' || command.phase === 'sending' || command.phase === 'unresolved';
+  const inFlight = command.phase === 'sending' || command.phase === 'unresolved';
   const step = auto || declareWhy || forced ? autoPassStep(requestKey, sent.current,
     { ready: command.phase === 'ready' && current && passKey === requestKey, settled: inFlight ? null : command.disposition }) : null;
   const skipping = !!declareWhy && step !== 'player';
