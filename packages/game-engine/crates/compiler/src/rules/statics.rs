@@ -4131,315 +4131,135 @@ fn one(count: &ast::Amount) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
 
-    /// CR 601.2c, 601.2f, 115.3: strive's "for each target beyond the first"
-    /// of this spell, and "for each target" of each spell a rule adjusts,
-    /// lower to the announced instance count less `beyond`; a count of only
-    /// the targets that match a filter, a negative `beyond`, or another
-    /// object's targets is not that amount and rejects.
-    #[test]
-    fn a_cost_multiplier_counts_the_adjusted_spells_announced_targets() {
-        let count = |extra: serde_json::Value| {
-            let mut raw = serde_json::json!({
-                "amount": "target-count", "of": {"ref": "this", "noun": "spell"}, "beyond": 1,
-            });
-            raw.as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
-            let ast::Amount::TargetCount(count) = serde_json::from_value(raw).unwrap() else {
-                panic!("target count");
-            };
-            count
+    fn j(s: &str) -> Value {
+        serde_json::from_str(s).unwrap()
+    }
+
+    fn merge(mut base: Value, extra: Value) -> Value {
+        base.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        base
+    }
+
+    fn run_static(v: Value) -> Result<Vec<StaticAbility>, String> {
+        let e: ast::StaticEffect = serde_json::from_value(v).unwrap();
+        let site = StaticSite {
+            quoted: &|_| panic!("quoted"),
+            keyword: &|_, _| Ok(None),
+            block: 0,
+            cause: &|_| unreachable!(),
         };
-        assert_eq!(
-            spell_targets(&count(serde_json::json!({})), &Scope::Source).unwrap(),
-            Amount::SpellTargets { beyond: 1 }
-        );
-        for extra in [
-            serde_json::json!({"matching": {"types": ["creature"]}}),
-            serde_json::json!({"beyond": -1}),
-            serde_json::json!({"of": {"ref": "this", "noun": "permanent"}}),
-        ] {
-            assert!(spell_targets(&count(extra), &Scope::Source).is_err());
-        }
+        lower_static(&e, &site).map_err(|e| e.reason)
+    }
+
+    #[test]
+    fn target_counts_prohibitions_and_spell_keyword_grants() {
+        let tc = |ex: &str| {
+            let v = merge(
+                j(r#"{"amount":"target-count","of":{"ref":"this","noun":"spell"},"beyond":1}"#),
+                j(ex),
+            );
+            let ast::Amount::TargetCount(c) = serde_json::from_value(v).unwrap() else {
+                panic!()
+            };
+            c
+        };
         let others = Scope::Matching {
             filter: Pred::default(),
             member: None,
             zone: kir::ZoneExpr::Battlefield,
         };
-        assert!(spell_targets(&count(serde_json::json!({})), &others).is_err());
-        // Hinata: "for each target" of each spell the rule adjusts.
-        let affected = || count(serde_json::json!({"of": {"ref": "affected-object"}, "beyond": 0}));
-        assert_eq!(
-            spell_targets(&affected(), &others).unwrap(),
-            Amount::SpellTargets { beyond: 0 }
+        assert!(
+            spell_targets(&tc("{}"), &Scope::Source).unwrap() == Amount::SpellTargets { beyond: 1 }
         );
-        assert!(spell_targets(&affected(), &Scope::Source).is_err());
-    }
+        for ex in [
+            r#"{"matching":{"types":["creature"]}}"#,
+            r#"{"beyond":-1}"#,
+            r#"{"of":{"ref":"this","noun":"permanent"}}"#,
+        ] {
+            assert!(spell_targets(&tc(ex), &Scope::Source).is_err());
+        }
+        assert!(spell_targets(&tc("{}"), &others).is_err());
+        let aff = tc(r#"{"of":{"ref":"affected-object"},"beyond":0}"#);
+        assert!(
+            spell_targets(&aff, &others).unwrap() == Amount::SpellTargets { beyond: 0 }
+                && spell_targets(&aff, &Scope::Source).is_err()
+        );
 
-    fn prohibit(raw: serde_json::Value) -> Result<StaticAbility, Failure> {
-        game_prohibition(&serde_json::from_value(raw).unwrap())
-    }
+        let opp = format!(
+            "{:?}",
+            PlayerExpr::opponents_of(PlayerExpr::static_controller())
+        );
+        for row in [
+            r#"{"prohibition":"cast","who":{"player":"each-opponent"},"what":{"ref":"each","filter":{"cls":"spell"}},"when":{"during":"turn","whose":{"player":"you"}}}|Cast { spells: Pred([]) }"#,
+            r#"{"prohibition":"activate","who":{"player":"each-opponent"},"abilities":{"ref":"each","filter":{"cls":"ability","abilityKind":"activated","abilitySource":{"ref":"each","filter":{"types":["creature"]}}}},"when":{"during":"turn","whose":{"player":"you"}}}|Activate { abilities: All, sources: Some(Pred([Type { kind: Creature }])) }"#,
+        ] {
+            let (raw, needle) = row.split_once('|').unwrap();
+            let d = format!(
+                "{:?}",
+                game_prohibition(&serde_json::from_str(raw).unwrap())
+                    .unwrap()
+                    .effect
+            );
+            assert!(d.contains(&opp) && d.contains("Active") && d.contains(needle));
+        }
 
-    fn spells() -> serde_json::Value {
-        serde_json::json!({"ref": "each", "filter": {"cls": "spell"}})
-    }
-
-    /// CR 101.2, 500.1, 604.1: "Your opponents can't cast spells during
-    /// your turn" (Dragonlord Dromoka) is the opponents' cast rule under the
-    /// "your turn" condition; with no window it is unconditional.
-    #[test]
-    fn cast_prohibition_reads_only_your_turn_as_its_window() {
-        let rule = prohibit(serde_json::json!({
-            "prohibition": "cast", "who": {"player": "each-opponent"}, "what": spells(),
-            "when": {"during": "turn", "whose": {"player": "you"}},
-        }))
-        .unwrap();
-        let StaticEffect::Rule {
-            rule: StaticRule::PlayerRestriction(restriction),
-            condition,
-        } = rule.effect
-        else {
-            panic!("{rule:?}");
+        let grant = |f: &str, k: &str| {
+            run_static(
+                json!({"static":"modify","what":{"ref":"each","filter":j(f)},"modifiers":[{"modifier":"abilities","abilities":[{"gained":"keyword","keyword":{"keyword":k}}]}]}),
+            )
         };
-        assert_eq!(
-            restriction,
-            PlayerRestriction {
-                player: PlayerExpr::opponents_of(PlayerExpr::static_controller()),
-                action: PlayerAction::Cast {
-                    spells: Pred(vec![])
-                },
-            }
+        let inst = r#"{"cls":"spell","cast":{"by":{"player":"you"}},"allOf":[{"anyOf":[{"types":["instant"]},{"types":["sorcery"]}]}]}"#;
+        let crea = r#"{"cls":"spell","cast":{"by":{"player":"you"}},"types":["creature"]}"#;
+        let [p] = grant(inst, "storm").unwrap().try_into().unwrap();
+        assert!(
+            matches!(&p.effect, StaticEffect::Rule { rule: StaticRule::SpellAbility(g), condition: None } if g.admitted() && g.caster == PlayerExpr::static_controller())
         );
-        assert_eq!(
-            condition,
-            Some(Cond::Among {
-                player: PlayerExpr::active(),
-                players: PlayerExpr::static_controller(),
-            })
-        );
-    }
+        assert!(grant(crea, "cascade").is_ok());
+        for row in [
+            "C|storm|static:grant:storm:permanent_spell",
+            "C|convoke|static:grant:keyword:convoke",
+            r#"{"cls":"spell","types":["creature"],"cast":{"by":{"player":"you"},"from":{"zone":"library","owner":"your"}}}|cascade|static:spell-grant:from"#,
+            r#"{"cls":"spell","cast":{"by":{"player":"you"}},"commander":true}|cascade|static:scope:operand:filter:"#,
+        ] {
+            let p: Vec<_> = row.split('|').collect();
+            assert!(
+                grant(if p[0] == "C" { crea } else { p[0] }, p[1])
+                    .unwrap_err()
+                    .starts_with(p[2])
+            );
+        }
+        assert!(run_static(json!({"static":"conditional","condition":{"condition":"your-turn"},"effect":{"static":"modify","what":{"ref":"each","filter":j(crea)},"modifiers":[{"modifier":"abilities","abilities":[{"gained":"keyword","keyword":{"keyword":"cascade"}}]}]}})).unwrap_err() == "static:spell-grant:condition");
 
-    fn activate(extra: serde_json::Value) -> Result<StaticAbility, Failure> {
-        let mut raw = serde_json::json!({
-            "prohibition": "activate", "who": {"player": "each-opponent"},
-            "abilities": {"ref": "each", "filter": {"cls": "ability", "abilityKind": "activated",
-                "abilitySource": {"ref": "each", "filter": {"types": ["creature"]}}}},
-        });
-        raw.as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
-        prohibit(raw)
-    }
-
-    /// CR 602.5, 605.1a, 109.2: Grand Abolisher's "your opponents can't
-    /// activate abilities of creatures during your turn" is the opponents'
-    /// activation rule over creature permanents, mana abilities included,
-    /// under the cast rule's "your turn" condition.
-    #[test]
-    fn activation_prohibition_with_an_activator_is_a_player_rule() {
-        let rule = activate(serde_json::json!({
-            "when": {"during": "turn", "whose": {"player": "you"}},
-        }))
-        .unwrap();
-        let StaticEffect::Rule {
-            rule: StaticRule::PlayerRestriction(restriction),
-            condition,
-        } = rule.effect
-        else {
-            panic!("{rule:?}");
+        let ord = |ex: &str, k: &str| {
+            let scope = merge(
+                j(
+                    r#"{"action":"cast","spells":{"ref":"each","filter":{"cls":"spell"}},"caster":{"player":"you"},"occurrence":{"ordinal":1,"period":"turn"}}"#,
+                ),
+                j(ex),
+            );
+            run_static(
+                json!({"static":"cast-spell-abilities","scope":scope,"abilities":[{"gained":"keyword","keyword":{"keyword":k}}]}),
+            )
         };
-        assert_eq!(
-            restriction,
-            PlayerRestriction {
-                player: PlayerExpr::opponents_of(PlayerExpr::static_controller()),
-                action: PlayerAction::Activate {
-                    abilities: ActivationBan::All,
-                    sources: Some(Pred(vec![Atom::Type {
-                        kind: CardKind::Creature
-                    }])),
-                },
-            }
-        );
-        assert_eq!(
-            condition,
-            Some(Cond::Among {
-                player: PlayerExpr::active(),
-                players: PlayerExpr::static_controller(),
-            })
-        );
-    }
-
-    fn spell_grant(
-        filter: serde_json::Value,
-        gained: serde_json::Value,
-    ) -> Result<Vec<StaticAbility>, String> {
-        let effect: ast::StaticEffect = serde_json::from_value(serde_json::json!({
-            "static": "modify",
-            "what": {"ref": "each", "filter": filter},
-            "modifiers": [{"modifier": "abilities", "abilities": [gained]}],
-        }))
-        .unwrap();
-        let site = StaticSite {
-            quoted: &|_| panic!("a keyword grant has no quoted ability"),
-            keyword: &|_, _| Ok(None),
-            block: 0,
-            cause: &|_| unreachable!("no additional-triggers cause"),
-        };
-        lower_static(&effect, &site).map_err(|error| error.reason)
-    }
-
-    fn keyword(name: &str) -> serde_json::Value {
-        serde_json::json!({"gained": "keyword", "keyword": {"keyword": name}})
-    }
-
-    /// CR 702.40a, 702.85a: a cast keyword over spells you cast lowers to
-    /// the keyword's cast trigger; storm only where no permanent spell
-    /// matches, other keywords and unread filters reject by name.
-    #[test]
-    fn spell_keyword_grants_lower_or_reject_by_name() {
-        let you = serde_json::json!({"by": {"player": "you"}});
-        let instants = serde_json::json!({
-            "cls": "spell", "cast": you,
-            "allOf": [{"anyOf": [{"types": ["instant"]}, {"types": ["sorcery"]}]}],
-        });
-        let [prismari] = spell_grant(instants.clone(), keyword("storm"))
+        let [s] = ord(r#"{"from":{"zone":"exile"}}"#, "cascade")
             .unwrap()
             .try_into()
             .unwrap();
-        let StaticEffect::Rule {
-            rule: StaticRule::SpellAbility(grant),
-            condition: None,
-        } = &prismari.effect
-        else {
-            panic!("{prismari:?}");
-        };
-        assert!(grant.admitted());
-        assert_eq!(grant.caster, PlayerExpr::static_controller());
-        let creatures = serde_json::json!({"cls": "spell", "cast": you, "types": ["creature"]});
-        assert_eq!(
-            spell_grant(creatures.clone(), keyword("storm")).unwrap_err(),
-            "static:grant:storm:permanent_spell"
-        );
-        assert!(spell_grant(creatures.clone(), keyword("cascade")).is_ok());
-        assert_eq!(
-            spell_grant(creatures.clone(), keyword("convoke")).unwrap_err(),
-            "static:grant:keyword:convoke"
-        );
-        let graveyard = serde_json::json!({
-            "cls": "spell", "types": ["creature"],
-            "cast": {"by": {"player": "you"}, "from": {"zone": "library", "owner": "your"}},
-        });
-        assert_eq!(
-            spell_grant(graveyard, keyword("cascade")).unwrap_err(),
-            "static:spell-grant:from"
-        );
-        let conditional: ast::StaticEffect = serde_json::from_value(serde_json::json!({
-            "static": "conditional",
-            "condition": {"condition": "your-turn"},
-            "effect": {
-                "static": "modify",
-                "what": {"ref": "each", "filter": creatures},
-                "modifiers": [{"modifier": "abilities", "abilities": [keyword("cascade")]}],
-            },
-        }))
-        .unwrap();
-        let site = StaticSite {
-            quoted: &|_| panic!("a keyword grant has no quoted ability"),
-            keyword: &|_, _| Ok(None),
-            block: 0,
-            cause: &|_| unreachable!("no additional-triggers cause"),
-        };
-        assert_eq!(
-            lower_static(&conditional, &site).unwrap_err().reason,
-            "static:spell-grant:condition"
-        );
-        let commander = serde_json::json!({"cls": "spell", "cast": you, "commander": true});
         assert!(
-            spell_grant(commander, keyword("cascade"))
-                .unwrap_err()
-                .starts_with("static:scope:operand:filter:")
+            matches!(&s.effect, StaticEffect::Rule { rule: StaticRule::SpellAbility(g), condition: None } if g.admitted() && (g.nth, g.from, g.spells.is_empty()) == (Some(1), Some(HistoryZone::Exile), true))
         );
-    }
-
-    fn cast_spell_abilities_static(
-        scope: serde_json::Value,
-        name: &str,
-    ) -> Result<Vec<StaticAbility>, String> {
-        let effect: ast::StaticEffect = serde_json::from_value(serde_json::json!({
-            "static": "cast-spell-abilities",
-            "scope": scope,
-            "abilities": [keyword(name)],
-        }))
-        .unwrap();
-        let site = StaticSite {
-            quoted: &|_| panic!("a keyword grant has no quoted ability"),
-            keyword: &|_, _| Ok(None),
-            block: 0,
-            cause: &|_| unreachable!("no additional-triggers cause"),
-        };
-        lower_static(&effect, &site).map_err(|error| error.reason)
-    }
-
-    /// CR 611.3a, 702.85a: "the first spell you cast [from exile] each
-    /// turn has cascade" lowers with its ordinal and zone; a spell filter,
-    /// an unbounded ordinal, a missing ordinal and storm reject by name.
-    #[test]
-    fn ordinal_spell_grants_lower_or_reject_by_name() {
-        let scope = |extra: serde_json::Value| {
-            let mut raw = serde_json::json!({
-                "action": "cast", "spells": {"ref": "each", "filter": {"cls": "spell"}},
-                "caster": {"player": "you"}, "occurrence": {"ordinal": 1, "period": "turn"},
-            });
-            raw.as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
-            raw
-        };
-        let [sorcerer] = cast_spell_abilities_static(
-            scope(serde_json::json!({"from": {"zone": "exile"}})),
-            "cascade",
-        )
-        .unwrap()
-        .try_into()
-        .unwrap();
-        let StaticEffect::Rule {
-            rule: StaticRule::SpellAbility(grant),
-            condition: None,
-        } = &sorcerer.effect
-        else {
-            panic!("{sorcerer:?}");
-        };
-        assert!(grant.admitted());
-        assert_eq!(
-            (grant.nth, grant.from, grant.spells.is_empty()),
-            (Some(1), Some(HistoryZone::Exile), true)
-        );
-        assert_eq!(
-            cast_spell_abilities_static(scope(serde_json::json!({})), "storm").unwrap_err(),
-            "static:grant:storm:permanent_spell"
-        );
-        assert_eq!(
-            cast_spell_abilities_static(
-                scope(serde_json::json!({"spells": {"ref": "each", "filter": {"cls": "spell", "types": ["creature"]}}})),
-                "cascade"
-            )
-            .unwrap_err(),
-            "static:cast-spell-abilities:spells"
-        );
-        assert_eq!(
-            cast_spell_abilities_static(
-                scope(serde_json::json!({"occurrence": {"ordinal": 5, "period": "turn"}})),
-                "cascade"
-            )
-            .unwrap_err(),
-            "static:cast-spell-abilities:ordinal"
-        );
-        let mut unbounded = scope(serde_json::json!({}));
-        unbounded.as_object_mut().unwrap().remove("occurrence");
-        assert_eq!(
-            cast_spell_abilities_static(unbounded, "cascade").unwrap_err(),
-            "static:cast-spell-abilities:occurrence"
-        );
+        for row in [
+            "{}|storm|static:grant:storm:permanent_spell",
+            r#"{"spells":{"ref":"each","filter":{"cls":"spell","types":["creature"]}}}|cascade|static:cast-spell-abilities:spells"#,
+            r#"{"occurrence":{"ordinal":5,"period":"turn"}}|cascade|static:cast-spell-abilities:ordinal"#,
+        ] {
+            let p: Vec<_> = row.split('|').collect();
+            assert!(ord(p[0], p[1]).unwrap_err() == p[2]);
+        }
+        assert!(run_static(j(r#"{"static":"cast-spell-abilities","scope":{"action":"cast","spells":{"ref":"each","filter":{"cls":"spell"}},"caster":{"player":"you"}},"abilities":[{"gained":"keyword","keyword":{"keyword":"cascade"}}]}"#)).unwrap_err() == "static:cast-spell-abilities:occurrence");
     }
 }

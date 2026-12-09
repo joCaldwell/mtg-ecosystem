@@ -1,122 +1,94 @@
-//! CR 118.9a, 601.2b: the printed alternative cost lowers to the one
-//! alternative declaration, and each departure rejects by name: at
-//! lowering, or at the tier for a shape the core does not pay.
-use super::super::tests::{card_fixture, compile, edit_source, lowered_fixture as lowered};
-use crate::CompileResult;
-use crate::tests::CURRENT;
-use mtg_contracts::kir::definition_tiers;
+use super::super::tests::{
+    card_fixture as fx, edit_source, lowered_fixture as lowered, reject_reason as reason,
+};
+use mtg_contracts::{
+    Color, ColorHybridSymbol, HybridPayment, OptionalCostDeclaration, kir::definition_tiers,
+};
 use serde_json::json;
-
-const FIERCE_GUARDIANSHIP: &str = card_fixture!("d09c9cba-fdd2-479b-ad5d-d05181c3e3f9");
-const SKEWER_THE_CRITICS: &str = card_fixture!("c43b616e-ef87-4c12-810b-a1a3260168fa");
-const SNUFF_OUT: &str = card_fixture!("324824cb-f938-401c-b9b5-d8908b431ef0");
-const FLARE_OF_CULTIVATION: &str = card_fixture!("1766f1f4-0924-4436-8379-94030adcccc5");
 
 #[test]
 fn printed_alternative_departures_reject_by_name() {
-    // Lowering: one alternative cost per card (CR 118.9a), in either
-    // printed order, and only "you" casts it.
-    let spectacle = json!({"kind": "keywords", "keywords": [
-        {"keyword": "spectacle", "cost": [{"cost": "mana", "symbols": ["R"]}]}
-    ]});
-    for (edit, expected) in [
+    let guard = fx!("d09c9cba-fdd2-479b-ad5d-d05181c3e3f9");
+    let spec = json!({"kind":"keywords","keywords":[{"keyword":"spectacle","cost":[{"cost":"mana","symbols":["R"]}]}]});
+    for (edit, exp) in [
         (0, "static:alternative-cost:second"),
         (1, "keyword:spectacle:source"),
         (2, "static:alternative-cost:player"),
     ] {
-        let edited = edit_source(FIERCE_GUARDIANSHIP, |row| {
-            let line = json!({"text": "Spectacle {R}", "ok": true, "ability": spectacle});
-            let text = row["source"]["oracle_text"].as_str().unwrap().to_owned();
-            let text = match edit {
-                0 => format!("Spectacle {{R}}\n{text}"),
-                1 => format!("{text}\nSpectacle {{R}}"),
-                _ => text,
-            };
-            row["source"]["oracle_text"] = json!(text);
-            let result = &mut row["faces"][0]["result"];
-            for (key, value) in [("abilities", spectacle.clone()), ("lines", line)] {
-                let list = result[key].as_array_mut().unwrap();
+        let ed = edit_source(guard, |r| {
+            let line = json!({"text":"Spectacle {R}","ok":true,"ability":spec});
+            let t = r["source"]["oracle_text"].as_str().unwrap().to_owned();
+            r["source"]["oracle_text"] = json!(match edit {
+                0 => format!("Spectacle {{R}}\n{t}"),
+                1 => format!("{t}\nSpectacle {{R}}"),
+                _ => t,
+            });
+            let res = &mut r["faces"][0]["result"];
+            for (k, v) in [("abilities", spec.clone()), ("lines", line)] {
+                let list = res[k].as_array_mut().unwrap();
                 match edit {
-                    0 => list.insert(0, value),
-                    1 => list.push(value),
+                    0 => list.insert(0, v),
+                    1 => list.push(v),
                     _ => {
-                        let ability = if key == "lines" {
+                        (if k == "lines" {
                             &mut list[0]["ability"]
                         } else {
                             &mut list[0]
-                        };
-                        ability["effect"]["permission"]["who"] = json!({"player": "each-opponent"});
+                        })["effect"]["permission"]["who"] = json!({"player":"each-opponent"})
                     }
                 }
             }
         });
-        let result = compile(CURRENT, &edited);
-        let CompileResult::Unsupported { reason, .. } = result else {
-            panic!("edit {edit}: {result:?}");
-        };
-        assert_eq!(reason, expected);
+        assert!(reason(&ed) == exp);
     }
-    // "... rather than pay the mana cost for [other] spells you cast" is
-    // another spell's alternative cost, not this spell's own.
-    let others = edit_source(SNUFF_OUT, |row| {
-        let result = &mut row["faces"][0]["result"];
-        let spells = json!({"ref": "each", "filter": {"types": ["creature"], "cls": "spell", "cast": {"by": {"player": "you"}}}});
-        result["abilities"][0]["effect"]["spells"] = spells.clone();
-        result["lines"][0]["ability"]["effect"]["spells"] = spells;
+
+    let others = edit_source(fx!("324824cb-f938-401c-b9b5-d8908b431ef0"), |r| {
+        let sp = json!({"ref":"each","filter":{"types":["creature"],"cls":"spell","cast":{"by":{"player":"you"}}}});
+        let res = &mut r["faces"][0]["result"];
+        (
+            res["abilities"][0]["effect"]["spells"],
+            res["lines"][0]["ability"]["effect"]["spells"],
+        ) = (sp.clone(), sp);
     });
-    let result = compile(CURRENT, &others);
+    assert!(reason(&others) == "static:alternative-cost:spells");
+
+    let g_def = lowered(guard);
+    let printed = g_def.alternative_cost.clone().unwrap();
     assert!(
-        matches!(&result, CompileResult::Unsupported { reason, .. }
-            if reason == "static:alternative-cost:spells"),
-        "{result:?}"
+        printed.identity == mtg_contracts::PRINTED_ALTERNATIVE_COST && printed.terms.is_empty()
     );
-    // Tier: a condition only on the printed and spectacle alternatives, the
-    // printed one has no X or hybrid mana (CR 107.3b), and spectacle carries
-    // its condition as data.
-    let guardianship = lowered(FIERCE_GUARDIANSHIP);
-    let printed = guardianship.alternative_cost.clone().unwrap();
-    assert_eq!(printed.identity, mtg_contracts::PRINTED_ALTERNATIVE_COST);
-    assert!(printed.terms.is_empty() && printed.condition.is_some());
-    assert!(definition_tiers(&guardianship).is_ok());
-    let kicker = |condition: Option<mtg_contracts::kir::Cond>| {
-        let mut d = guardianship.clone();
-        d.spell.as_mut().unwrap().optional_additional_costs.push(
-            mtg_contracts::OptionalCostDeclaration {
+    assert!(printed.condition.is_some() && definition_tiers(&g_def).is_ok());
+
+    let mut skewer = lowered(fx!("c43b616e-ef87-4c12-810b-a1a3260168fa"));
+    assert!(definition_tiers(&skewer).is_ok());
+    let sk_alt = skewer.alternative_cost.clone().unwrap();
+    let with_kicker = |condition| {
+        let mut d = g_def.clone();
+        d.spell
+            .as_mut()
+            .unwrap()
+            .optional_additional_costs
+            .push(OptionalCostDeclaration {
                 identity: mtg_contracts::KICKER_COST.into(),
                 condition,
-                ..skewer_alternative()
-            },
-        );
+                ..sk_alt.clone()
+            });
         d
     };
-    assert!(definition_tiers(&kicker(None)).is_ok());
-    let mut skewer = lowered(SKEWER_THE_CRITICS);
-    assert!(definition_tiers(&skewer).is_ok());
+    assert!(definition_tiers(&with_kicker(None)).is_ok());
     skewer.alternative_cost.as_mut().unwrap().condition = None;
-    let mut x = guardianship.clone();
+    let (mut x, mut hyb) = (g_def.clone(), g_def.clone());
     x.characteristics.mana_cost_x = 1;
-    let mut hybrid = guardianship.clone();
-    hybrid.characteristics.hybrid_mana = vec![mtg_contracts::ColorHybridSymbol {
-        colors: [
-            mtg_contracts::HybridPayment::Mana(mtg_contracts::Color::U),
-            mtg_contracts::HybridPayment::Mana(mtg_contracts::Color::R),
-        ],
+    hyb.characteristics.hybrid_mana = vec![ColorHybridSymbol {
+        colors: [HybridPayment::Mana(Color::U), HybridPayment::Mana(Color::R)],
     }];
-    // A chosen-object alternative is the cast's only chosen objects (CR
-    // 601.2h): the spell's own sacrifice cost would be a second.
-    let mut flare = lowered(FLARE_OF_CULTIVATION);
+    let mut flare = lowered(fx!("1766f1f4-0924-4436-8379-94030adcccc5"));
     assert!(definition_tiers(&flare).is_ok());
-    let sacrifice = flare.alternative_cost.as_ref().unwrap().terms.clone();
-    flare.spell.as_mut().unwrap().additional_costs = sacrifice;
-    for (row, refused) in [kicker(printed.condition.clone()), skewer, x, hybrid, flare]
-        .iter()
-        .enumerate()
-    {
-        assert!(definition_tiers(refused).is_err(), "tier row {row}");
-    }
-}
-
-/// Skewer the Critics' spectacle declaration: one mana term.
-fn skewer_alternative() -> mtg_contracts::OptionalCostDeclaration {
-    lowered(SKEWER_THE_CRITICS).alternative_cost.unwrap()
+    flare.spell.as_mut().unwrap().additional_costs =
+        flare.alternative_cost.as_ref().unwrap().terms.clone();
+    assert!(
+        [with_kicker(printed.condition), skewer, x, hyb, flare]
+            .iter()
+            .all(|b| definition_tiers(b).is_err())
+    );
 }

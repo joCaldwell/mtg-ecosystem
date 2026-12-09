@@ -1,460 +1,153 @@
 use super::*;
 use serde_json::json;
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader};
-
-const RETURN: &str = "/effects/0/steps/0";
-const COUNT: &str = "/effects/0/steps/0/what/count";
-const FILTER: &str = "/effects/0/steps/0/what/filter";
-const RESTRICTION: &str = "/effects/0/steps/0/restriction";
-const RIDER: &str = "/effects/0/steps/0/riders/0";
-const ITERATION: &str = "/effects/1/steps/0/each/filter/relation";
-const CREATE: &str = "/effects/1/steps/0/effects/0/steps/0";
-
-const SAHEELI: usize = 35;
-const SPARA: usize = 406;
-const ERTHA: usize = 1589;
-const JUNK: usize = 1344;
-const TERA: usize = 3602;
-const SECRET: usize = 7870;
-const BOSEIJU: usize = 8135;
-const SHELKIN: usize = 12096;
-const MIRROR_GALLERY: usize = 18777;
-const HALL_OF_ECHOES: usize = 33217;
-const HALFLING: usize = 37759;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Command, Stdio};
 
 fn verified(raw: &str) -> Result<(), Failure> {
     verify_schema5_row(raw, &mut printed::NameClaims::default()).map(drop)
 }
 
-fn block_mut(row: &mut Value, index: usize) -> &mut Value {
-    &mut row["printed"]["faces"][0]["blocks"][index]
-}
-
-fn ability(row: &Value, index: usize) -> &Value {
-    &row["faces"][0]["result"]["lines"][index]["ability"]
-}
-
-fn fact_mut<'a>(row: &'a mut Value, index: usize, key: &str, value: &str) -> &'a mut Value {
-    block_mut(row, index)["facts"]
+fn fact_mut<'a>(row: &'a mut Value, blk: usize, k: &str, v: &str) -> &'a mut Value {
+    let facts = row["printed"]["faces"][0]["blocks"][blk]["facts"]
         .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|fact| fact[key] == value)
-        .unwrap()
+        .unwrap();
+    facts.iter_mut().find(|f| f[k] == v).unwrap()
 }
 
 fn rehash(row: &mut Value) -> String {
-    let result = &mut row["faces"][0]["result"];
-    if result["ok"] == true {
-        let ast: Vec<_> = result["lines"]
+    let res = &mut row["faces"][0]["result"];
+    if res["ok"] == true {
+        let ast: Vec<_> = res["lines"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|line| line["ability"].clone())
+            .map(|l| l["ability"].clone())
             .collect();
-        result["abilities"] = json!(ast);
+        res["abilities"] = json!(ast);
         row["astSha256"] = sha256(json!([ast]).to_string().as_bytes()).into();
     }
-    for (value, hash) in [("source", "sourceSha256"), ("printed", "printedSha256")] {
-        row[hash] = sha256(row[value].to_string().as_bytes()).into();
+    for (v, h) in [("source", "sourceSha256"), ("printed", "printedSha256")] {
+        row[h] = sha256(row[v].to_string().as_bytes()).into();
     }
     row.to_string()
 }
 
-fn expect_check(label: &str, row: &mut Value, expected: &str) {
-    let raw = rehash(row);
-    let failure = verified(&raw).expect_err("mutation passed the verifier");
-    assert!(
-        !failure.unsupported && failure.path.ends_with(expected),
-        "{label}: {failure:?}"
-    );
-    println!("{label}\t{expected}\t{}", super::failure(failure));
-}
-
-fn check_mutations(rows: &BTreeMap<usize, String>) {
-    let get = |line: usize| serde_json::from_str::<Value>(&rows[&line]).unwrap();
-    let mut row = get(JUNK);
-    row["printed"]["faces"][0]["lines"][1]["tokens"][7]["o"] = json!([48, 54]);
-    expect_check("shift token O", &mut row, "P4");
-    let mut row = get(BOSEIJU);
-    row["printed"]["faces"][0]["edits"][0]["o"] = json!([0, 6]);
-    expect_check("shrink Boseiju name edit", &mut row, "P3");
-
-    let mut row = get(TERA);
-    fact_mut(&mut row, 0, "form", "this-way")["at"] = json!("/effects/0");
-    expect_check("reassign this way", &mut row, "P7");
-    let mut row = get(HALFLING);
-    fact_mut(&mut row, 1, "form", "this")["tok"] = json!([0, 3, 4]);
-    expect_check(
-        "cross Halfling mana mention into first activation",
-        &mut row,
-        "P7",
-    );
-    let mut row = get(JUNK);
-    fact_mut(&mut row, 1, "fact", "exception")["at"] = json!("/trigger/what");
-    expect_check("attach another to wrong child", &mut row, "P7");
-    let mut row = get(HALFLING);
-    fact_mut(&mut row, 1, "form", "only")["at"] = json!(format!("{RESTRICTION}/uses/0"));
-    expect_check("attach only to wrong child", &mut row, "P7");
+fn expect_err(label: &str, row: &mut Value, suffix: &str) {
+    let f = verified(&rehash(row)).expect_err(label);
+    assert!(!f.unsupported && f.path.ends_with(suffix), "{label}: {f:?}");
 }
 
 #[test]
 #[ignore = "opt-in frozen R7 candidate; set MTG_PRINTED_VERIFIER_ROWS"]
 fn frozen_printed_verifier() {
-    let archive =
+    let path =
         std::env::var_os("MTG_PRINTED_VERIFIER_ROWS").expect("set MTG_PRINTED_VERIFIER_ROWS");
-    let mut reader = BufReader::new(std::fs::File::open(archive).unwrap());
+    let mut reader = BufReader::new(std::fs::File::open(path).unwrap());
     let mut header = String::new();
     reader.read_line(&mut header).unwrap();
-    assert_eq!(
+    assert!(
         mtg_contracts::accepted_manifest(header.trim_end())
             .unwrap()
-            .cut,
-        mtg_contracts::ArchiveCut::R7
+            .cut
+            == mtg_contracts::ArchiveCut::R7
     );
-    let rows: BTreeMap<_, _> = reader
+    let wanted = [
+        35, 406, 1589, 1344, 3602, 7870, 8135, 12096, 18777, 33217, 37759,
+    ];
+    let rows: BTreeMap<usize, String> = reader
         .lines()
         .enumerate()
-        .take(HALFLING - 1)
-        .filter_map(|(index, line)| {
-            let number = index + 2;
-            let line = line.unwrap();
-            [
-                SAHEELI,
-                SPARA,
-                ERTHA,
-                JUNK,
-                TERA,
-                SECRET,
-                BOSEIJU,
-                SHELKIN,
-                MIRROR_GALLERY,
-                HALL_OF_ECHOES,
-                HALFLING,
-            ]
-            .contains(&number)
-            .then_some((number, line))
-        })
+        .take(37758)
+        .filter_map(|(i, l)| wanted.contains(&(i + 2)).then(|| (i + 2, l.unwrap())))
         .collect();
     for raw in rows.values() {
         verified(raw).unwrap();
     }
-    check_mutations(&rows);
-    check_source_edits(&rows);
-}
 
-struct SourceEdit {
-    label: &'static str,
-    row: usize,
-    block: usize,
-    from: &'static str,
-    to: &'static str,
-    field: String,
-    expected: Option<Value>,
-}
+    let get = |n: usize| serde_json::from_str::<Value>(&rows[&n]).unwrap();
+    let mut r = get(1344);
+    r["printed"]["faces"][0]["lines"][1]["tokens"][7]["o"] = json!([48, 54]);
+    expect_err("shift token O", &mut r, "P4");
+    let mut r = get(8135);
+    r["printed"]["faces"][0]["edits"][0]["o"] = json!([0, 6]);
+    expect_err("shrink Boseiju name edit", &mut r, "P3");
+    for (id, blk, k, v, fld, val) in [
+        (3602, 0, "form", "this-way", "at", json!("/effects/0")),
+        (37759, 1, "form", "this", "tok", json!([0, 3, 4])),
+        (1344, 1, "fact", "exception", "at", json!("/trigger/what")),
+        (
+            37759,
+            1,
+            "form",
+            "only",
+            "at",
+            json!("/effects/0/steps/0/restriction/uses/0"),
+        ),
+    ] {
+        let mut r = get(id);
+        fact_mut(&mut r, blk, k, v)[fld] = val;
+        expect_err(v, &mut r, "P7");
+    }
 
-/// Exercise real text changes separately from fixed-O verifier mutations. A
-/// failed block must still pass the intake verifier's located failure checks.
-fn check_source_edits(rows: &BTreeMap<usize, String>) {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
-    let read = |label, row, block, from, to, field, expected| SourceEdit {
-        label,
-        row,
-        block,
-        from,
-        to,
-        field,
-        expected,
-    };
-    let edits = [
-        read(
-            "shift token O",
-            JUNK,
-            1,
-            "Flying\n",
-            "Flying (Reminder text.)\n",
-            format!("{RETURN}/what/selectionId"),
-            Some(json!("line:1:7")),
-        ),
-        read(
-            "shrink Boseiju name edit",
-            BOSEIJU,
-            0,
-            "Boseiju enters",
-            "Boseij enters",
-            "/effect/what/ref".into(),
-            None,
-        ),
-        read(
-            "change Junk Diver selectionId",
-            JUNK,
-            1,
-            "another target",
-            "target",
-            format!("{RETURN}/what/selectionId"),
-            Some(json!("line:1:6")),
-        ),
-        read(
-            "swap target indices",
-            SAHEELI,
-            0,
-            "target artifact.\n• Create a token that's a copy of target creature",
-            "target creature.\n• Create a token that's a copy of target artifact",
-            "/effects/0/steps/0/options/0/effects/0/steps/0/token/copyOf/filter/types".into(),
-            Some(json!(["creature"])),
-        ),
-        read(
-            "move target to nested scope",
-            JUNK,
-            1,
-            "another target artifact card from your graveyard to your hand.",
-            "another artifact card from your graveyard to your hand if you control target artifact.",
-            "/effects/0/condition/what/selectionId".into(),
-            Some(json!("line:1:18")),
-        ),
-        read(
-            "reassign this way",
-            TERA,
-            0,
-            "permanents. For each permanent put into a graveyard this way,",
-            "permanents this way. For each permanent put into a graveyard,",
-            format!("{ITERATION}/scope"),
-            None,
-        ),
-        read(
-            "change Terastodon AST three to two",
-            TERA,
-            0,
-            "up to three",
-            "up to two",
-            format!("{COUNT}/value"),
-            Some(json!(2)),
-        ),
-        read(
-            "change Terastodon fact three to two",
-            TERA,
-            0,
-            "up to three",
-            "up to two",
-            format!("{COUNT}/value"),
-            Some(json!(2)),
-        ),
-        read(
-            "change Boseiju life to three",
-            BOSEIJU,
-            1,
-            "Pay 2 life",
-            "Pay 3 life",
-            "/costs/1/amount/value".into(),
-            Some(json!(3)),
-        ),
-        read(
-            "invent Junk Diver count two",
-            JUNK,
-            1,
-            "another target artifact card",
-            "two target artifact cards",
-            format!("{COUNT}/value"),
-            Some(json!(2)),
-        ),
-        read(
-            "invert noncreature polarity",
-            TERA,
-            0,
-            "noncreature permanents",
-            "creature permanents",
-            format!("{FILTER}/types"),
-            Some(json!(["creature"])),
-        ),
-        read(
-            "omit Halfling restriction",
-            HALFLING,
-            1,
-            "only to cast",
-            "to cast",
-            format!("{RESTRICTION}/restriction"),
-            None,
-        ),
-        read(
-            "invent Boseiju restriction",
-            BOSEIJU,
-            1,
-            "If that mana is spent on an instant or sorcery spell, that spell can't be countered.",
-            "Spend this mana only to cast an instant or sorcery spell, and that spell can't be countered.",
-            format!("{RESTRICTION}/restriction"),
-            Some(json!("only")),
-        ),
-        read(
-            "omit Terastodon may",
-            TERA,
-            0,
-            "you may destroy",
-            "destroy",
-            format!("{RETURN}/optional"),
-            None,
-        ),
-        read(
-            "omit Terastodon may and delete fact",
-            TERA,
-            0,
-            "you may destroy",
-            "destroy",
-            format!("{RETURN}/optional"),
-            None,
-        ),
-        read(
-            "invent Junk Diver may",
-            JUNK,
-            1,
-            "dies, return",
-            "dies, you may return",
-            format!("{RETURN}/optional"),
-            Some(json!(true)),
-        ),
-        read(
-            "omit Junk Diver another",
-            JUNK,
-            1,
-            "another target",
-            "target",
-            format!("{FILTER}/other"),
-            None,
-        ),
-        read(
-            "invent Terastodon other",
-            TERA,
-            0,
-            "three target",
-            "three other target",
-            format!("{FILTER}/other"),
-            Some(json!(true)),
-        ),
-        read(
-            "cross Halfling mana mention into first activation",
-            HALFLING,
-            0,
-            "Add {C}.\n{T}: Add one mana of any color. Spend this mana only to cast a legendary spell, and that spell can't be countered.",
-            "Add {C}. Spend this mana only to cast a legendary spell, and that spell can't be countered.\n{T}: Add one mana of any color.",
-            format!("{RESTRICTION}/restriction"),
-            Some(json!("only")),
-        ),
-        read(
-            "attach another to wrong child",
-            JUNK,
-            1,
-            "this creature dies, return another target",
-            "another creature dies, return target",
-            "/trigger/what/filter/other".into(),
-            Some(json!(true)),
-        ),
-        read(
-            "attach only to wrong child",
-            HALFLING,
-            1,
-            "only to cast a legendary spell, and that spell",
-            "to cast a legendary spell, and only that spell",
-            format!("{RESTRICTION}/restriction"),
-            None,
-        ),
-        read(
-            "clear can't polarity",
-            HALFLING,
-            1,
-            "can't be countered",
-            "can be countered",
-            format!("{RIDER}/effects/0/steps/0/effect"),
-            None,
-        ),
-        read(
-            "use announced target controller",
-            TERA,
-            0,
-            "its controller creates",
-            "each target's controller creates",
-            format!("{CREATE}/who/player"),
-            None,
-        ),
-        read(
-            "use graveyard object controller",
-            TERA,
-            0,
-            "its controller creates",
-            "its controller in that graveyard creates",
-            format!("{CREATE}/who/player"),
-            None,
-        ),
-        read(
-            "duplicate Flying with same token",
-            JUNK,
-            0,
-            "Flying\n",
-            "Flying, flying\n",
-            "/keywords/1/keyword".into(),
-            Some(json!("flying")),
-        ),
-        read(
-            "duplicate Halfling rider",
-            HALFLING,
-            1,
-            "and that spell can't be countered.",
-            "and that spell can't be countered. That spell can't be countered.",
-            "/effects/1/steps/0/effect".into(),
-            Some(json!("cant")),
-        ),
-        read(
-            "diverge Halfling alias",
-            HALFLING,
-            1,
-            "legendary spell",
-            "snow spell",
-            format!("{RESTRICTION}/uses/0/filter/supertypes"),
-            Some(json!(["snow"])),
-        ),
-        read(
-            "legend rule inside an ability quote",
-            SPARA,
-            1,
-            "{T}: Add {G}, {W}, or {U}",
-            "The 'legend rule' doesn't apply.",
-            "/effects/0/steps/0/abilities/0/ability/effect/static".into(),
-            Some(json!("legend-rule-exemption")),
-        ),
+    // Format: row|blk|from|to|pointer|expected_json_or_empty (escaped \n decoded)
+    const EDITS: &[&str] = &[
+        r#"1344|1|Flying\n|Flying (Reminder text.)\n|/effects/0/steps/0/what/selectionId|"line:1:7""#,
+        r#"8135|0|Boseiju enters|Boseij enters|/effect/what/ref|"#,
+        r#"1344|1|another target|target|/effects/0/steps/0/what/selectionId|"line:1:6""#,
+        r#"35|0|target artifact.\n• Create a token that's a copy of target creature|target creature.\n• Create a token that's a copy of target artifact|/effects/0/steps/0/options/0/effects/0/steps/0/token/copyOf/filter/types|["creature"]"#,
+        r#"1344|1|another target artifact card from your graveyard to your hand.|another artifact card from your graveyard to your hand if you control target artifact.|/effects/0/condition/what/selectionId|"line:1:18""#,
+        r#"3602|0|permanents. For each permanent put into a graveyard this way,|permanents this way. For each permanent put into a graveyard,|/effects/1/steps/0/each/filter/relation/scope|"#,
+        r#"3602|0|up to three|up to two|/effects/0/steps/0/what/count/value|2"#,
+        r#"8135|1|Pay 2 life|Pay 3 life|/costs/1/amount/value|3"#,
+        r#"1344|1|another target artifact card|two target artifact cards|/effects/0/steps/0/what/count/value|2"#,
+        r#"3602|0|noncreature permanents|creature permanents|/effects/0/steps/0/what/filter/types|["creature"]"#,
+        r#"37759|1|only to cast|to cast|/effects/0/steps/0/restriction/restriction|"#,
+        r#"8135|1|If that mana is spent on an instant or sorcery spell, that spell can't be countered.|Spend this mana only to cast an instant or sorcery spell, and that spell can't be countered.|/effects/0/steps/0/restriction/restriction|"only""#,
+        r#"3602|0|you may destroy|destroy|/effects/0/steps/0/optional|"#,
+        r#"1344|1|dies, return|dies, you may return|/effects/0/steps/0/optional|true"#,
+        r#"1344|1|another target|target|/effects/0/steps/0/what/filter/other|"#,
+        r#"3602|0|three target|three other target|/effects/0/steps/0/what/filter/other|true"#,
+        r#"37759|0|Add {C}.\n{T}: Add one mana of any color. Spend this mana only to cast a legendary spell, and that spell can't be countered.|Add {C}. Spend this mana only to cast a legendary spell, and that spell can't be countered.\n{T}: Add one mana of any color.|/effects/0/steps/0/restriction/restriction|"only""#,
+        r#"1344|1|this creature dies, return another target|another creature dies, return target|/trigger/what/filter/other|true"#,
+        r#"37759|1|only to cast a legendary spell, and that spell|to cast a legendary spell, and only that spell|/effects/0/steps/0/restriction/restriction|"#,
+        r#"37759|1|can't be countered|can be countered|/effects/0/steps/0/riders/0/effects/0/steps/0/effect|"#,
+        r#"3602|0|its controller creates|each target's controller creates|/effects/1/steps/0/effects/0/steps/0/who/player|"#,
+        r#"3602|0|its controller creates|its controller in that graveyard creates|/effects/1/steps/0/effects/0/steps/0/who/player|"#,
+        r#"1344|0|Flying\n|Flying, flying\n|/keywords/1/keyword|"flying""#,
+        r#"37759|1|and that spell can't be countered.|and that spell can't be countered. That spell can't be countered.|/effects/1/steps/0/effect|"cant""#,
+        r#"37759|1|legendary spell|snow spell|/effects/0/steps/0/restriction/uses/0/filter/supertypes|["snow"]"#,
+        r#"406|1|{T}: Add {G}, {W}, or {U}|The 'legend rule' doesn't apply.|/effects/0/steps/0/abilities/0/ability/effect/static|"legend-rule-exemption""#,
     ];
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    // Spawn once per edit, with small detached inputs. The archive is
-    // never opened for writing and verifier-only corruptions never reach TS.
-    for edit in edits {
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/reread-printed-evidence.ts");
+    for spec in EDITS {
+        let p: Vec<_> = spec.splitn(6, '|').collect();
+        let (id, blk): (usize, usize) = (p[0].parse().unwrap(), p[1].parse().unwrap());
+        let (from, to) = (p[2].replace("\\n", "\n"), p[3].replace("\\n", "\n"));
         let mut child = Command::new("node")
-            .arg(root.join("../../tests/reread-printed-evidence.ts"))
+            .arg(&script)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let row: Value = serde_json::from_str(&rows[&edit.row]).unwrap();
-        let mut input = child.stdin.take().unwrap();
         writeln!(
-            input,
+            child.stdin.take().unwrap(),
             "{}",
-            json!({"row":row, "from":edit.from, "to":edit.to})
+            json!({"row": get(id), "from": from, "to": to})
         )
         .unwrap();
-        drop(input);
-        let output = child.wait_with_output().unwrap();
-        assert!(output.status.success(), "{}", edit.label);
-        let raw = std::str::from_utf8(&output.stdout)
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{from} -> {to}");
+        let raw = std::str::from_utf8(&out.stdout)
             .unwrap()
             .trim_end_matches('\n');
+        verified(raw).unwrap();
         let altered: Value = serde_json::from_str(raw).unwrap();
-        verified(raw).unwrap_or_else(|error| panic!("{}: {error:?}", edit.label));
-        let actual = ability(&altered, edit.block);
+        let exp = (!p[5].is_empty()).then(|| serde_json::from_str::<Value>(p[5]).unwrap());
         assert_eq!(
-            actual.pointer(&edit.field),
-            edit.expected.as_ref(),
-            "{}: {actual}",
-            edit.label
+            altered["faces"][0]["result"]["lines"][blk]["ability"].pointer(p[4]),
+            exp.as_ref()
         );
     }
 }
