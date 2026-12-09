@@ -82,9 +82,13 @@ pub(in crate::engine) fn capture_grant(
             facts: txn.object_before(grantor)?,
             handles: txn.capture_trigger_source_handles(grantor)?,
         },
-        GrantKey::Effect { effect, .. } => actions::GrantorFacts::Effect {
-            handles: txn.capture_effect_handles(effect)?,
-        },
+        GrantKey::Effect { effect, .. } => {
+            let installers = grant_effect(txn, effect)?.origin.source_handles.clone();
+            actions::GrantorFacts::Effect {
+                handles: txn.capture_effect_handles(effect)?,
+                installers,
+            }
+        }
     })
 }
 
@@ -110,15 +114,23 @@ pub(in crate::engine) fn valid_grant_record(
                 step,
                 change,
             }),
-            Some(actions::GrantorFacts::Effect { handles }),
+            Some(actions::GrantorFacts::Effect {
+                handles,
+                installers,
+            }),
         ) => {
             handles.len() == 4
+                && installers.len() == 4
                 && matches!(effect, EffectKey::Resolved { .. })
                 && grant_effect(txn, effect).map_or(true, |e| match &e.kind {
                     ResolvedEffectKind::Continuous { changes, .. } => matches!(
                         changes.get(change as usize),
                         Some(ResolvedChange::GrantAbility { step: saved }) if *saved == step
                     ),
+                    ResolvedEffectKind::SpellRule {
+                        gives: SpellGift::Trigger { step: saved },
+                        ..
+                    } => *saved == step && change == 0,
                     _ => false,
                 })
         }
@@ -647,8 +659,10 @@ fn object_triggered_abilities(
         let key = grant_face_key(txn, grant)?;
         abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
     }
-    for (effect, ability) in effect_granted_triggers(txn, object)? {
-        abilities.push((EffectiveTriggerAbility::Effect { effect }, ability));
+    for grant in effect_granted_triggers(txn, object)? {
+        let key = grant_face_key(txn, grant)?;
+        let ability = granted_triggered(txn.face_definition(key)?, grant)?;
+        abilities.push((EffectiveTriggerAbility::Granted { grant, key }, ability));
     }
     Ok(abilities)
 }
@@ -684,10 +698,7 @@ fn cast_spell_entry(
 /// zone, and each `next` rule this spell spent (CR 611.2f). CR 702.85a: the
 /// ability triggers only on its own spell's cast, so a spell cast before
 /// the effect began never fires it.
-fn effect_granted_triggers(
-    txn: &RulesTxn,
-    object: ObjectId,
-) -> Result<Vec<(EffectId, &mtg_contracts::TriggeredAbility)>, String> {
+fn effect_granted_triggers(txn: &RulesTxn, object: ObjectId) -> Result<Vec<GrantKey>, String> {
     let Some((entry, cast)) = cast_spell_entry(txn, object)? else {
         return Ok(vec![]);
     };
@@ -706,7 +717,7 @@ fn effect_granted_triggers(
                 gives,
                 spent_by,
             } => {
-                let SpellRuleGift::Trigger { ability } = &**gives else {
+                let SpellGift::Trigger { step } = *gives else {
                     return None;
                 };
                 let applies = if *next {
@@ -718,7 +729,11 @@ fn effect_granted_triggers(
                             history_query::zone_matches(zone, Some(cast.from), caster)
                         })
                 };
-                applies.then_some((e.id, ability))
+                applies.then_some(GrantKey::Effect {
+                    effect: EffectKey::Resolved { id: e.id },
+                    step,
+                    change: 0,
+                })
             }
             _ => None,
         })
@@ -880,25 +895,26 @@ pub(in crate::engine) fn granted_programs(
     Ok(granted_triggered(definition, grant)?.programs().collect())
 }
 
-/// CR 113.10, 611.2a: the cast trigger the live resolved effect `effect`
-/// grants (`ResolvedEffectKind::SpellRule`), spent or not.
-pub(in crate::engine) fn effect_granted_triggered(
-    txn: &RulesTxn,
-    effect: EffectId,
+/// CR 113.10, 611.2a: the cast trigger the spell rule of the install
+/// step `step` of the face `definition` gives (`Definition::grant_steps`).
+pub(in crate::engine) fn spell_rule_trigger(
+    definition: &Definition,
+    step: u32,
 ) -> Result<&mtg_contracts::TriggeredAbility, String> {
-    txn.state
-        .rules
-        .effects
-        .iter()
-        .find(|e| e.id == effect)
-        .and_then(|e| match &e.kind {
-            ResolvedEffectKind::SpellRule { gives, .. } => match &**gives {
-                SpellRuleGift::Trigger { ability } => Some(ability),
-                SpellRuleGift::CantBeCountered => None,
+    match definition.grant_steps().get(step as usize) {
+        Some((
+            _,
+            mtg_contracts::kir::Verb::InstallRule {
+                rule:
+                    mtg_contracts::kir::InstallableRule::SpellRule(mtg_contracts::kir::SpellRule {
+                        gives: SpellRuleGift::Trigger { ability },
+                        ..
+                    }),
+                ..
             },
-            _ => None,
-        })
-        .ok_or_else(|| "missing spell grant effect".into())
+        )) => Ok(ability),
+        _ => Err("missing spell rule install step".into()),
+    }
 }
 
 /// CR 113.7a, 113.10a: the triggered ability `grant` names in the face
@@ -913,6 +929,13 @@ pub(in crate::engine) fn granted_triggered(
         ..
     } = grant
     else {
+        if let GrantKey::Effect {
+            step, change: 0, ..
+        } = grant
+            && let Ok(ability) = spell_rule_trigger(definition, step)
+        {
+            return Ok(ability);
+        }
         return match granted_ability(definition, grant)? {
             GrantedAbility::Triggered(ability) => Ok(ability),
             _ => Err("grant names no triggered ability".into()),

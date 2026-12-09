@@ -73,9 +73,9 @@ export function presetName(stops: PriorityStops): string {
 export type TriggerKey =
   | { readonly origin: 'intrinsic'; readonly oracle: string; readonly index: number }
   | { readonly origin: 'granted'; readonly oracle: string; readonly static: number; readonly change: number }
-  /** A cast trigger a resolved effect gave, by its installer's card. The
-   * wire names no instruction, so two such effects of one card share a key. */
-  | { readonly origin: 'effect'; readonly oracle: string }
+  /** A trigger a resolved effect grants, by its installer's card and the
+   * grant step and change of that card's face. */
+  | { readonly origin: 'effect'; readonly oracle: string; readonly step: number; readonly change: number }
   | { readonly origin: 'rule'; readonly label: string };
 export type RuleWhose = 'anyone' | 'opponents' | 'mine';
 /** Always pass this trigger when it is on top of the stack. How long it is
@@ -92,14 +92,14 @@ export interface PassRule {
 export function sameKey(a: TriggerKey, b: TriggerKey): boolean {
   if (a.origin === 'intrinsic') return b.origin === 'intrinsic' && a.oracle === b.oracle && a.index === b.index;
   if (a.origin === 'granted') return b.origin === 'granted' && a.oracle === b.oracle && a.static === b.static && a.change === b.change;
-  if (a.origin === 'effect') return b.origin === 'effect' && a.oracle === b.oracle;
+  if (a.origin === 'effect') return b.origin === 'effect' && a.oracle === b.oracle && a.step === b.step && a.change === b.change;
   return b.origin === 'rule' && a.label === b.label;
 }
 
 /** A stack entry's trigger key: an intrinsic ability by its card and index,
- * a static's grant by its grantor's card (only when the grantor is visible),
- * static ability and change (a resolved effect's grant gets none), an effect-given one by its installer's card
- * (only when the installer is visible), a rule trigger by its label. */
+ * a static's grant by its grantor's card, static ability and change, a
+ * resolved effect's grant by its installer's card, step and change (each
+ * only while that card is visible), a rule trigger by its label. */
 export function triggerKey(entry: Pick<StackEntry, 'triggered'>, objects: PermittedView['objects']): TriggerKey | null {
   const t = entry.triggered;
   if (!t) return null;
@@ -107,16 +107,14 @@ export function triggerKey(entry: Pick<StackEntry, 'triggered'>, objects: Permit
   if (ability.origin === 'intrinsic') return t.oracle_id ? { origin: 'intrinsic', oracle: t.oracle_id, index: ability.index } : null;
   if (ability.origin === 'rule') return { origin: 'rule', label: ability.label };
   if (ability.origin === 'granted') {
-    // A resolved effect's grant names no grantor card: no key then (CR 611.2).
     const grant = ability.grant;
-    if (grant.grant !== 'static') return null;
-    // The grantor's handle no longer resolves once it has left: no key then.
+    // The grantor's or installer's handle no longer resolves once it has left: no key then.
+    if (grant.grant === 'effect') {
+      const oracle = objects.find((o) => o.handle === ability.installer)?.oracle_id;
+      return oracle ? { origin: 'effect', oracle, step: grant.step, change: grant.change } : null;
+    }
     const oracle = objects.find((o) => o.handle === grant.grantor)?.oracle_id;
     return oracle ? { origin: 'granted', oracle, static: grant.static_ability, change: grant.change } : null;
-  }
-  if (ability.origin === 'effect') {
-    const oracle = objects.find((o) => o.handle === ability.installer)?.oracle_id;
-    return oracle ? { origin: 'effect', oracle } : null;
   }
   return null;
 }
@@ -437,7 +435,10 @@ function parseKey(value: unknown): TriggerKey | null {
   if (r.origin === 'granted' && typeof r.oracle === 'string' && Number.isInteger(r.static) && (r.static as number) >= 0
     && Number.isInteger(r.change) && (r.change as number) >= 0)
     return { origin: 'granted', oracle: r.oracle, static: r.static as number, change: r.change as number };
-  if (r.origin === 'effect' && typeof r.oracle === 'string' && r.oracle) return { origin: 'effect', oracle: r.oracle };
+  // A saved effect rule without its step and change is of an older shape: dropped.
+  if (r.origin === 'effect' && typeof r.oracle === 'string' && r.oracle && Number.isInteger(r.step) && (r.step as number) >= 0
+    && Number.isInteger(r.change) && (r.change as number) >= 0)
+    return { origin: 'effect', oracle: r.oracle, step: r.step as number, change: r.change as number };
   if (r.origin === 'rule' && typeof r.label === 'string' && r.label) return { origin: 'rule', label: r.label };
   return null;
 }
