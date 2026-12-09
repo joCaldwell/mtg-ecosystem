@@ -322,7 +322,7 @@ impl RulesTxn {
     /// saved as it was made (`copied_oracle_id`). Display only (CR 203.1).
     #[inline]
     pub(crate) fn key_oracle_id(&self, key: ValuesKey) -> Result<Option<String>, String> {
-        card_oracle_id(self, Some(key.card))
+        key_oracle_id(self, key)
     }
 
     /// CR 707.2, 707.3, 708.2: the Oracle ID of the printed card a copy made
@@ -423,6 +423,10 @@ fn fact_key(txn: &RulesTxn, fact: &ObjectBefore) -> Result<Option<ValuesKey>, St
 fn copied_oracle_id(txn: &RulesTxn, values: &CopiableValues<'_>) -> Result<Option<String>, String> {
     card_oracle_id(txn, values.card)
 }
+fn key_oracle_id(txn: &RulesTxn, key: ValuesKey) -> Result<Option<String>, String> {
+    card_oracle_id(txn, Some(key.card))
+}
+
 fn card_oracle_id(txn: &RulesTxn, card: Option<CardId>) -> Result<Option<String>, String> {
     let Some(card) = card else {
         return Ok(None);
