@@ -61,9 +61,6 @@
   color: var(--text-soft);
 }
 
-.projected {
-  color: var(--agent);
-}
 
 /* A heading is never stranded at the foot of a column. */
 .head {

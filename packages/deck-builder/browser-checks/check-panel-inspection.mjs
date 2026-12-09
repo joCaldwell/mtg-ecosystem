@@ -26,11 +26,11 @@ try {
     const back = async label => { await panel.getByRole("button", { name: `Back to ${label}`, exact: true }).click(); await settle(page, watch); assert.equal(await current(label).getAttribute("aria-current"), "true"); };
     // Agent views appear once preferences say an agent or memories exist.
     await page.goto(`${origin}/deck/${deckId}`); await current("Brief").waitFor(); await current("Memories").waitFor();
-    assert.deepEqual(await nav.getByRole("button").allTextContents(), ["Review3", "Brief", "Power", "Stats", "Checks", "Memories", "History"]);
+    assert.deepEqual(await nav.getByRole("button").allTextContents(), ["Brief", "Power", "Stats", "Checks", "Memories", "History"]);
     assert.equal(await panel.getByRole("combobox", { name: "Panel view" }).count(), 0);
     const bounds = await nav.getByRole("button").evaluateAll(nodes => nodes.map(node => ({ label: node.textContent, top: Math.round(node.getBoundingClientRect().top) })));
     assert.equal(new Set(bounds.map(item => item.top)).size, 1, "all default-width destinations stay on one line");
-    for (const label of ["Review", "Brief", "Power", "Stats", "Checks", "Memories", "History"]) {
+    for (const label of ["Brief", "Power", "Stats", "Checks", "Memories", "History"]) {
       const link = current(label);
       await link.focus(); await link.press("Enter"); await settle(page, watch);
       assert.equal(await link.getAttribute("aria-current"), "true");
@@ -88,21 +88,6 @@ try {
     await scrollUntilVisible(page, trigger, VIEWPORTS[width]); await trigger.focus(); await trigger.press("Enter"); await settle(page, watch);
     assert.equal(await panel.getByRole("button", { name: "Back to Brief", exact: true }).evaluate(node => node === document.activeElement), true, "hidden panel trigger hands focus to Back");
     await back("Brief"); assert.equal(await trigger.evaluate(node => node === document.activeElement), true); assert.equal(await draft.inputValue(), text);
-    await page.getByRole("button", { name: /^Review in the list/ }).click(); await settle(page, watch); await page.keyboard.press("j"); await settle(page, watch);
-    const cursor = await page.locator('[data-deck-list="true"] [data-current="true"]').evaluateAll(nodes => nodes.map(node => node.dataset.oracleId));
-    const reason = panel.getByRole("textbox", { name: /Reason for decision .*optional/ }).first();
-    await scrollUntilVisible(page, reason, VIEWPORTS[width]); await reason.fill("Unsaved inspection reason");
-    await page.evaluate(() => { window.__inspectionReason = document.querySelector('[data-panel-body] input'); });
-    const reviewScroll = await body().evaluate(node => node.scrollTop);
-    await open(cards[0]); await back("Review"); assert.equal(await reason.inputValue(), "Unsaved inspection reason");
-    assert.deepEqual(await page.locator('[data-deck-list="true"] [data-current="true"]').evaluateAll(nodes => nodes.map(node => node.dataset.oracleId)), cursor);
-    assert(Math.abs(await body().evaluate(node => node.scrollTop) - reviewScroll) <= 1, "review scroll survives card inspection");
-    await page.keyboard.press("r");
-    const rejecting = panel.getByRole("textbox", { name: "Reason for rejecting, optional", exact: true });
-    await rejecting.fill("Unsaved rejection draft");
-    await open(cards[0]); await page.keyboard.press("Escape"); await settle(page, watch);
-    assert.equal(await rejecting.inputValue(), "Unsaved rejection draft", "list Escape leaves card before cancelling rejection");
-    await panel.getByRole("button", { name: "Cancel", exact: true }).click();
     await current("Brief").click(); await panel.getByRole("button", { name: "Add an engine", exact: true }).click();
     const engine = panel.getByRole("textbox", { name: "Name", exact: true }); await engine.fill("Unsaved engine"); await open(cards[0]); await back("Brief"); assert.equal(await engine.inputValue(), "Unsaved engine");
     // Move focus off the list row so a delayed card tooltip portal does not race axe's region rule.
@@ -117,7 +102,7 @@ try {
     await resize.press("End");
     const roomy = await nav.getByRole("button").evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().top)));
     assert.equal(new Set(roomy).size, 1, "roomy panel has one navigation row");
-    results.push({ width, visible_navigation: true, single_row_at_min_default_wide: true, keyboard_activation: true, draft_dom_scroll_preserved: true, reason_scroll_preserved: true, rejection_draft_escape_preserved: true, engine_form_preserved: true, first_card_origin_return: true, panel_trigger_focus_return: true, hidden_content_inaccessible: true });
+    results.push({ width, visible_navigation: true, single_row_at_min_default_wide: true, keyboard_activation: true, draft_dom_scroll_preserved: true, engine_form_preserved: true, first_card_origin_return: true, panel_trigger_focus_return: true, hidden_content_inaccessible: true });
     await context.close(); console.log(`Panel inspection ${width} passed`);
   }
   const context = await newContext(browser, { origin, vp: VIEWPORTS[1440], user: 1, frozenNow: "2026-10-20T17:00:00Z", notes: { blocked: new Set(), imageFailures: new Set() } });

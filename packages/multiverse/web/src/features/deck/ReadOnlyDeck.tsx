@@ -2,13 +2,13 @@
 // or type, checks, the brief and engines, power, the price and its source, and
 // the decisions when there are any. The public page and the phone view are
 // both this component: the public page feeds it a shared deck, the phone the
-// owner's own deck with its pending proposals drawn in place.
+// owner's own deck.
 //
 // No sidebar, no focus reporting, no hotkeys. A card opens as a sheet on tap.
 // With a lead (the public page) the lead and the about tabs make a narrow
 // column beside the list; on a phone the lead comes first, then the list.
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState, type ReactNode } from "react";
 import type { CardInfo } from "../../mtg/index.ts";
 import { CardOpenProvider, InlineText, RichText, useCardLookup } from "../../mtg/index.ts";
 import { bracketLabel } from "../../domain/power.ts";
@@ -35,16 +35,14 @@ const ChecksPanel = lazy(() => import("./panel/ChecksPanel.tsx").then(m => ({ de
 
 export interface ReadOnlyDeckProps {
   model: ReadOnlyDeckModel;
-  /** Owner phone views provide the full proposal-aware view. */
+  /** Owner phone views provide the view with memory marks. */
   useView?: () => DeckViewModel;
   /** Drawn above everything: the phone's title, the owner's preview note. */
   header?: ReactNode;
   /** The public page's lead: heads the side column, which then carries no price or thesis of its own. */
   lead?: ReactNode;
-  /** The phone view's decision controls; given the units it draws in place. */
-  decisions?: (view: DeckViewModel) => ReactNode;
-  /** Optional phone link back to the decisions above the list. */
-  listNavigation?: ReactNode;
+  /** Drawn between the header and the list: the phone's waiting-changes strip. */
+  notice?: ReactNode;
   /** A shared deck's comments (§19.3): the side panel becomes Brief, Stats and this tab. */
   comments?: { label: string; open?: boolean; panel: ReactNode };
 }
@@ -60,7 +58,7 @@ export function ReadOnlyDeck(props: ReadOnlyDeckProps) {
 }
 
 // Public states contain neither proposals nor private activity, and expose no
-// search or tag controls. Avoid loading the editor's review and filter logic.
+// search or tag controls. Avoid loading the editor's filter logic.
 function usePublicView(): DeckViewModel {
   const { state } = useDeckList();
   const { groupBy, sortBy } = useDeckUi();
@@ -70,13 +68,12 @@ function usePublicView(): DeckViewModel {
     return l.groups.length === 1 && l.groups[0].key === UNFILED_KEY ? { ...l, groups: [{ ...l.groups[0], title: "Main deck" }] } : l;
   }, [state, groupBy, sortBy]);
   return useMemo(() => ({
-    layout, units: [], marks: new Map(),
-    overlay: { cuts: new Set(), addsByGroup: new Map(), projected: new Map(), projectedTotal: state.computed.card_count },
-    matches: { active: false, cardIds: new Set(), addIds: new Set() },
-  }), [layout, state.computed.card_count]);
+    layout, marks: new Map(),
+    matches: { active: false, cardIds: new Set() },
+  }), [layout]);
 }
 
-function ReadOnlyBody({ model, header, lead, decisions, listNavigation, comments, useView = usePublicView }: ReadOnlyDeckProps) {
+function ReadOnlyBody({ model, header, lead, notice, comments, useView = usePublicView }: ReadOnlyDeckProps) {
   const ui = useDeckUi();
   // With the lead holding the thesis and price, a reader's Brief may have nothing left.
   const briefEmpty = !!lead && model.viewer && !model.brief.constraints_md.trim() && model.engines.length === 0
@@ -86,18 +83,9 @@ function ReadOnlyBody({ model, header, lead, decisions, listNavigation, comments
   const phone = useIsPhone();
   const { lookup } = useCardLookup();
 
-  // Pending proposals (the owner's phone only) are drawn into the list as on
-  // desktop; a shared deck has none.
-  const pending = view.units.length > 0;
-  const { reviewing, startReview } = ui;
-  useEffect(() => {
-    if (pending && !reviewing) startReview();
-  }, [pending, reviewing, startReview]);
-
   const known = useMemo(() => {
     const cards = new Map<string, CardInfo>();
     for (const c of model.list.cards) cards.set(c.oracle_id, c);
-    for (const p of model.list.proposals) for (const i of p.items) if (!cards.has(i.oracle_id)) cards.set(i.oracle_id, { ...i, name: i.card_name });
     return cards;
   }, [model.list]);
   const open = ui.openCard && !ui.openCard.token ? known.get(ui.openCard.oracleId) ?? ui.openCard.info : null;
@@ -121,11 +109,10 @@ function ReadOnlyBody({ model, header, lead, decisions, listNavigation, comments
           if (event.key === "Escape" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) ui.cancelCardLookup();
         }}>
           {header}
-          {decisions?.(view)}
+          {notice}
           <div className={styles.body} data-lead={lead ? "" : undefined}>
             {lead && <div className={styles.lead}>{lead}</div>}
             <section id="deck-list" tabIndex={-1} className={styles.list} aria-label="Deck list">
-              {listNavigation}
               {lead ? <div className={styles.listHead}>
                 {/* A Segmented, not a Select: the list box would add to the public page's first load. */}
                 <Segmented label="Group by" value={ui.groupBy} onChange={ui.setGroupBy}

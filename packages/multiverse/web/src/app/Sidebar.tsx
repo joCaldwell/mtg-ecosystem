@@ -47,7 +47,7 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
   const query = canFilter ? deckQuery.trim().toLocaleLowerCase() : "";
   const orderedDecks = familyOrder(decks.data ?? []);
   const shownDecks = orderedDecks.filter(({ deck }) => !query || [deck.name, ...deck.commanders].some(name => name.toLocaleLowerCase().includes(query)));
-  const currentDeckId = route.page === "deck" || route.page === "playtest" ? route.deckId : null;
+  const currentDeckId = route.page === "deck" || route.page === "review" || route.page === "playtest" ? route.deckId : null;
   useLayoutEffect(() => {
     if (!brand || currentDeckId == null) return;
     const nav = deckNav.current;
@@ -119,12 +119,12 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
       </div>}
       <nav ref={deckNav} className={styles.decks} aria-label="Decks">
         {shownDecks.map(({ deck, fork }) => {
-          const open = (route.page === "deck" || route.page === "playtest") && route.deckId === deck.id;
-          // The count matches the Inbox badge (proposals and edit groups); the
+          const open = (route.page === "deck" || route.page === "review" || route.page === "playtest") && route.deckId === deck.id;
+          // The count matches the Inbox badge (waiting changes and edit groups); the
           // summary's own flag covers the moment before the inbox has loaded.
           const count = deckWaiting.get(deck.id) ?? 0;
           const pending = count > 0 || deck.pending_items + deck.pending_document_edits > 0;
-          const waitingText = count > 0 ? `${count} ${count === 1 ? "proposal" : "proposals"} waiting` : "waiting on you";
+          const waitingText = count > 0 ? `${count} ${count === 1 ? "change" : "changes"} waiting` : "waiting on you";
           return (
             <a
               key={deck.id}
@@ -139,7 +139,7 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
                   keeps an ivory dot on the thumbnail's corner there. */}
               <span className={styles.lead}>
                 <DeckThumbnail cards={deck.commander_art} className={styles.thumb} />
-                <Dot tone={collapsed && pending ? "agent" : "neutral"} className={collapsed && pending ? styles.pending : styles.fallback} />
+                <Dot tone="neutral" className={collapsed && pending ? styles.pending : styles.fallback} />
               </span>
               <span className={styles.name}>{deck.name}</span>
               {!collapsed && pending && (count > 0

@@ -28,14 +28,14 @@ Kind: Architecture.
 - Narrow screens and touch tablets use touch targets; the sheet is the touch form.
 - The rail is text: the current item has an ivory bar, counts are plain ivory numbers, then "Your decks" with thumbnails and the account at the foot. A phone has a top bar (mark, section, Inbox count) and bottom tabs: Home, Decks, Browse, Groups, Play.
 - Nav order: Home, My decks, Browse, Playgroups, Play, Inbox, Memories, Activity, Settings, then decks. Playgroups shows once you are in one or invited; Inbox while something waits; Memories and Activity once an agent is connected or they hold something; the open page keeps its item. Signed out, the rail is Home, Browse, Play and Sign in.
-- Deck panel views follow the same rule: Review and Memories with an agent or content; Power, Checks and History once the deck holds more than its commander.
+- Deck panel views follow the same rule: Memories with an agent or content; Power, Checks and History once the deck holds more than its commander.
 - Sign-in is a pop-up over the page that asked for it, never a page of its own. Agents are reached only from Settings ▸ Connections and a deck's More ▸ Work with an AI agent.
 
 ## Components
 
 - Every `ui/` component needs a `/design` example.
 - No native `<select>`.
-- Individual decisions come before Review all.
+- Waiting changes are reviewed on one page per deck (Inbox detail or `/deck/:id/review`): Keep or Skip each change (a swap is one), Keep the rest per proposal, one Apply with one Undo and a receipt. No violet there; an agent is a square glyph plus "agent for owner".
 - No coloured outlines on buttons; label chips may keep a tint without one. Meaning goes in `Button tone` (the leading icon, or a primary's fill). Accept/reject: rows with room use tone + icon on secondary buttons; one decision in a dialog or banner is a ghost Reject then a green primary Accept; tight rows, panels and phone use round `IconButton`s.
 - Everything on card art, credits included, is lineless frosted glass (`--glass*`; contrast and fallbacks in tokens.css): grouped as a `Toolbar` (ivory primary, ghost text actions, a separator, labelled icons), alone as `Button variant="glass"`.
 - `Dialog` has two layouts. With `art`, the stored commander or card crop stands beside the form (a band on narrow screens), only on dialogs about one deck or card that already has credited art (Share, Fork, Rename, Lifecycle); every other dialog is plain. `ConfirmDialog` asks a question, states one line of consequence and offers a ghost "Keep …" before a solid red action. A toast is a pill with the deck or card's round art, else a neutral mark.

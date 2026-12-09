@@ -5,16 +5,17 @@ import { useMediaQuery, PANEL_QUERY } from "../../app/breakpoints.ts";
 import { useInbox } from "../../app/Inbox.tsx";
 import { Button, ButtonLink, EmptyState, Loading, Page, PageHeader, SplitPane, useHotkeys } from "../../ui/index.ts";
 import { DocumentEditCard } from "../decisions/index.ts";
-import { inboxEntries } from "./entries.ts";
+import { inboxEntries, type Entry } from "./entries.ts";
 import { InboxEntry } from "./InboxEntry.tsx";
 import { CommentDetail, InviteDetail, MentionDetail } from "./PlaygroupEntry.tsx";
 import { ProposalHistory } from "./ProposalHistory.tsx";
-import { ProposalSummary } from "./ProposalSummary.tsx";
+import { DeckProvider } from "../deck/index.ts";
+import { ReviewGate } from "../review/index.ts";
 import styles from "./InboxPage.module.css";
 
 /**
- * Everything waiting on the owner, across decks (contract §8, §11). Decide a
- * whole proposal here or review individual changes among the cards in the deck.
+ * Everything waiting on the owner, across decks (contract §8, §11). A deck's
+ * waiting changes are reviewed here, the same review as on the deck's own page.
  */
 export function InboxPage({ entryKey }: { entryKey?: string }) {
   const tablet = useMediaQuery(PANEL_QUERY);
@@ -30,6 +31,13 @@ export function InboxPage({ entryKey }: { entryKey?: string }) {
   const index = found >= 0 ? found : Math.min(lastIndex.current, entries.length - 1);
   const selected = entryKey && found < 0 ? null : entries[index] ?? null;
   const detailOpen = entryKey != null;
+  // A deck's review stays open after Apply empties it, so its receipt and
+  // Undo remain until the owner picks something else.
+  const reviewed = useRef<Extract<Entry, { type: "changes" }> | null>(null);
+  if (selected?.type === "changes") reviewed.current = selected;
+  const wanted = entryKey ?? selectedKey;
+  const held = reviewed.current && !entries.some((e) => e.key === reviewed.current!.key) && (wanted == null || wanted === reviewed.current.key)
+    ? reviewed.current : null;
   useScrollRestore(inbox != null);
   useEffect(() => {
     if (index >= 0) lastIndex.current = index;
@@ -53,9 +61,6 @@ export function InboxPage({ entryKey }: { entryKey?: string }) {
       if (tablet && !detailOpen) {
         e.preventDefault();
         navigate({ page: "inbox", entry: selected.key });
-      } else if (selected.type === "proposal") {
-        e.preventDefault();
-        navigate({ page: "deck", deckId: selected.proposal.deck_id, review: true, proposal: selected.proposal.id });
       }
     },
   });
@@ -64,7 +69,7 @@ export function InboxPage({ entryKey }: { entryKey?: string }) {
     <>
       <a className={styles.back} href={href({ page: "inbox" })}>← Back to inbox</a>
       <PageHeader
-        title={tablet && detailOpen && selected ? { proposal: "Proposal", edit: "Document edit", invite: "Invite", mention: "Mention", comment: "Comment" }[selected.type] : "Inbox"}
+        title={tablet && detailOpen && selected ? { changes: "Changes waiting", edit: "Document edit", invite: "Invite", mention: "Mention", comment: "Comment" }[selected.type] : "Inbox"}
         actions={inbox != null && !(tablet && detailOpen) ?
           <Button variant="ghost" aria-expanded={history} onClick={() => setHistory(!history)}>{history ? "Hide proposal history" : "Show proposal history"}</Button> : undefined}
       />
@@ -81,14 +86,14 @@ export function InboxPage({ entryKey }: { entryKey?: string }) {
 
   return (
     <div className={styles.page} data-detail={detailOpen || undefined}>
-      <Page scroll={entries.length === 0} header={header}>
+      <Page scroll={entries.length === 0 && !held} header={header}>
         {history && <div className={styles.history}><ProposalHistory unreviewed={inbox.unreviewed} /></div>}
-        {entries.length === 0 ? <EmptyState heading="h2" icon="inbox" title={detailOpen ? "This item is no longer waiting" : "Nothing is waiting on you"}
+        {entries.length === 0 && !held ? <EmptyState heading="h2" icon="inbox" title={detailOpen ? "This item is no longer waiting" : "Nothing is waiting on you"}
           action={detailOpen ? <ButtonLink href={href({ page: "inbox" })}>Back to inbox</ButtonLink>
             : undefined} /> :
         <SplitPane
           className={styles.panes}
-          list={entries.length === 0 && tablet ? <EmptyState icon="inbox" title="Nothing is waiting on you" /> : entries.map((entry) => (
+          list={entries.length === 0 ? <EmptyState icon="inbox" title="Nothing is waiting on you" /> : entries.map((entry) => (
             <InboxEntry
               key={entry.key}
               entry={entry}
@@ -98,8 +103,10 @@ export function InboxPage({ entryKey }: { entryKey?: string }) {
             />
           ))}
           detail={
-            selected?.type === "proposal" ? (
-              <ProposalSummary key={selected.key} proposal={selected.proposal} />
+            held ? (
+              <DeckProvider key={held.key} deckId={held.deckId}><ReviewGate heading="h2" /></DeckProvider>
+            ) : selected?.type === "changes" ? (
+              <DeckProvider key={selected.key} deckId={selected.deckId}><ReviewGate heading="h2" /></DeckProvider>
             ) : selected?.type === "edit" ? (
               <DocumentEditCard key={selected.key} edit={selected.edit} showDeck onRuled={(result) => apply(result.inbox)} />
             ) : selected?.type === "invite" ? (

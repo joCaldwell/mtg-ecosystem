@@ -1,9 +1,8 @@
-// One heading and its rows. In review mode the group also draws the cards
-// the pending proposals would add, after its own rows. While a filter is
-// active it draws only its matching rows, and nothing when none match.
+// One heading and its rows. While a filter is active it draws only its
+// matching rows, and nothing when none match.
 
 import { useState, type ReactNode } from "react";
-import type { DeckCard, ProposalItem } from "../../../api/client.ts";
+import type { DeckCard } from "../../../api/client.ts";
 import { filterGroup, type DeckFilterMatches } from "../../../domain/deckSearch.ts";
 import type { GroupStatus } from "../../../domain/grouping.ts";
 import type { CardMark } from "../../../domain/marks.ts";
@@ -42,41 +41,34 @@ export interface GroupBlockProps {
   target?: string | null;
   status?: GroupStatus;
   delta?: number;
-  projected?: number;
   cost?: GroupCost;
   cards: DeckCard[];
   secondaryCards?: DeckCard[];
   commandZoneCards?: DeckCard[];
   /** The active filter, if any; unfiltered when omitted or inactive. */
   filter?: DeckFilterMatches;
-  /** Pending adds, drawn only while reviewing. */
-  adds?: ProposalItem[];
-  /** oracle_ids with a pending cut, drawn only while reviewing. */
-  cuts?: Set<string>;
-  /** oracle_ids belonging to the decision under the review cursor. */
-  current: Set<string>;
   marks: Map<string, CardMark>;
   bold?: boolean;
   /** Shown when the group has nothing in it. */
   empty?: ReactNode;
 }
 
-export function GroupBlock({ cards: allCards, secondaryCards = [], commandZoneCards = [], filter, adds: allAdds = [], cuts, current, marks, bold, empty, ...head }: GroupBlockProps) {
+export function GroupBlock({ cards: allCards, secondaryCards = [], commandZoneCards = [], filter, marks, bold, empty, ...head }: GroupBlockProps) {
   const { state: { slots }, viewer } = useDeckList();
   const showPrimary = useDeckUi().groupBy === "slot";
   const slotName = (id: number) => slots.find(s => s.id === id)?.name ?? "";
-  const filtered = filter?.active ? filterGroup({ cards: allCards, adds: allAdds }, filter, cuts) : undefined;
+  const filtered = filter?.active ? filterGroup(allCards, filter) : undefined;
   // Before the early returns: a hook runs on every render.
   const fold = useReaderFold(filtered?.cards ?? allCards, !!filtered);
   if (filtered === null) return null;
-  const { cards, adds } = filtered ?? { cards: allCards, adds: allAdds };
+  const cards = filtered?.cards ?? allCards;
   // Contributors are drawn in their own primary group when they match.
   const contributors = !filtered;
   // A reader sees neither empty groups nor the owner's targets.
-  const nothing = cards.length === 0 && secondaryCards.length === 0 && commandZoneCards.length === 0 && adds.length === 0;
+  const nothing = cards.length === 0 && secondaryCards.length === 0 && commandZoneCards.length === 0;
   if (viewer && nothing) return null;
   const rows = fold.rows;
-  const long = cards.length + adds.length > LONG_GROUP;
+  const long = cards.length > LONG_GROUP;
   return (
     // A long group may cross columns; DeckList names it again at the top of
     // each column it continues into (data-continues, useContinuedGroups).
@@ -89,21 +81,11 @@ export function GroupBlock({ cards: allCards, secondaryCards = [], commandZoneCa
           purpose={showPrimary && c.role !== "card" && c.slot_id != null ? `Primary: ${slotName(c.slot_id)}` : undefined}
           filterMatch={!!filtered}
           quantity={c.quantity}
-          change={cuts?.has(c.oracle_id) ? "cut" : undefined}
           mark={marks.get(c.oracle_id)}
           bold={bold}
-          current={current.has(c.oracle_id)}
         />
       ))}
       {fold.more}
-      {adds.map((item) => (
-        <CardRow
-          key={`add-${item.id}`}
-          card={{ ...item, name: item.card_name }}
-          filterMatch={!!filtered}
-          change="add"
-          mark={marks.get(item.oracle_id)}
-          current={current.has(item.oracle_id)}
         />
       ))}
       {contributors && commandZoneCards.length > 0 && (
@@ -111,8 +93,7 @@ export function GroupBlock({ cards: allCards, secondaryCards = [], commandZoneCa
           <summary>Primary contributors in the command zone</summary>
           {commandZoneCards.map(c => (
             <CardRow key={`command-${c.oracle_id}`} card={c} quantity={c.quantity} purpose="Primary purpose, command zone"
-              change={cuts?.has(c.oracle_id) ? "cut" : undefined}
-              mark={marks.get(c.oracle_id)} current={current.has(c.oracle_id)} />
+              mark={marks.get(c.oracle_id)} />
           ))}
         </details>
       )}
@@ -122,8 +103,7 @@ export function GroupBlock({ cards: allCards, secondaryCards = [], commandZoneCa
           {secondaryCards.map(c => (
             <CardRow key={`secondary-${c.oracle_id}`} card={c} quantity={c.quantity}
               purpose={c.slot_id == null ? "Secondary purpose, no primary slot" : `Secondary purpose, primary: ${slotName(c.slot_id)}`}
-              change={cuts?.has(c.oracle_id) ? "cut" : undefined}
-              mark={marks.get(c.oracle_id)} current={current.has(c.oracle_id)} />
+              mark={marks.get(c.oracle_id)} />
           ))}
         </details>
       )}

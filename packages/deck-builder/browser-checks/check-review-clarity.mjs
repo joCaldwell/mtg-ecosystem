@@ -1,103 +1,48 @@
 #!/usr/bin/env node
-// Inbox proposal clarity, collection colour scale, review shortcuts, and mixed
-// Maybe provenance against a disposable serve.ts fixture.
+// The change review (contract §8, §19.1), collection colour scale and mixed
+// Maybe provenance against a disposable serve.ts fixture. Najeela (deck 2) is
+// brought to 100 cards; its three agent proposals (a swap, an add, a move to
+// Maybe) wait beside a playgroup member's suggestion sent from the Suggest
+// composer (a swap and a cut). The owner keeps and skips, applies at 101 past
+// the warning, undoes, applies again at 100, and reads the receipt, History
+// and the Inbox badge. --out <dir> saves 1280 and 390 screenshots.
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { formatPrice } from "../../multiverse/web/src/domain/price.ts";
 import { BROWSER_ARGS, VIEWPORTS, axe, newContext, opt, originArg, scrollUntilVisible, settle, shoot, watchPage, closeBrowser } from "./lib/browser.mjs";
 
 const origin = originArg("http://127.0.0.1:8854");
 const out = opt("out");
 if (out) mkdirSync(out, { recursive: true });
-const api = async (path, init) => {
+const api = async (path, init = {}, user = 1) => {
   const res = await fetch(origin + path, {
-    headers: { Cookie: "checks_user=1", Origin: origin, "Content-Type": "application/json" },
     ...init,
+    headers: { Cookie: `checks_user=${user}`, Origin: origin, "Content-Type": "application/json" },
   });
-  assert.equal(res.status, 200, path);
+  assert.equal(res.status, 200, `${path}: ${await res.clone().text()}`);
   return res.json();
 };
-const membership = (state) => state.cards.map((c) => ({
-  id: c.oracle_id, maybe: c.maybe, slot: c.slot_id, secondary: c.secondary_slot_ids,
-  quantity: c.quantity, role: c.role, note: c.maybe_note,
-}));
-const before = (await api("/api/decks/2")).state;
-const selected = before.proposals.find((p) => p.items.length === 1);
+const post = (path, body, user = 1) => api(path, { method: "POST", body: JSON.stringify(body) }, user);
+const deck = async () => (await api("/api/decks/2")).state;
+const oracle = async (name) => (await api(`/api/search?q=${encodeURIComponent(name)}`)).find((c) => c.name === name).oracle_id;
+const PHONE = { width: 390, height: 844, touch: true, mobile: true };
+const notes = { blocked: new Set(), imageFailures: new Set() };
+
+const before = await deck();
 const originNote = "From the pasted list's Sideboard";
 const imported = before.cards.filter((c) => c.maybe && c.maybe_note === originNote);
-assert(selected && before.proposals.length > 1 && imported.length > 1);
-
-const checkForecastSummary = async (page, state) => {
-  const summary = page.locator("summary").filter({ hasText: `Deck impact if all ${state.proposals.length} pending proposals are accepted` });
-  await summary.waitFor();
-  const text = (await summary.textContent()).replace(/\s+/g, " ");
-  assert(text.includes(`Cards ${state.computed.card_count} → ${state.computed.pending.projected_count}`));
-  if (state.computed.cost.as_of) {
-    assert(text.includes(`Est. ${formatPrice(state.computed.cost.cents, state.computed.cost.currency)} → ${formatPrice(state.computed.pending.projected_cost.cents, state.computed.cost.currency)}`));
-  }
-  if (state.computed.cost.unpriced || state.computed.pending.projected_cost.unpriced) {
-    assert(text.includes(`Unpriced ${state.computed.cost.unpriced} → ${state.computed.pending.projected_cost.unpriced}`));
-  }
-  return summary;
-};
+assert(imported.length > 1);
 
 const browser = await chromium.launch({ args: BROWSER_ARGS });
 try {
-  const vp = VIEWPORTS[1440];
-  const context = await newContext(browser, {
-    origin, vp, user: 1, frozenNow: "2026-10-20T17:00:00Z",
-    notes: { blocked: new Set(), imageFailures: new Set() },
-  });
+  const vp = VIEWPORTS[1280];
+  const context = await newContext(browser, { origin, vp, user: 1, frozenNow: "2026-10-20T17:00:00Z", notes });
   const page = await context.newPage(), watch = watchPage(page);
 
-  // 1. Inbox proposal scope, aggregate forecast disclosure & keyboard Enter/Space without firing screen shortcuts.
-  await page.goto(`${origin}/inbox?entry=proposal-${selected.id}`);
-  await settle(page, watch);
-  const entry = page.locator(`a[href*="proposal-${selected.id}"]`).first();
-  if (await entry.count()) { await entry.click(); await settle(page, watch); }
-  const changes = page.getByText("Changes in this proposal", { exact: true });
-  await changes.waitFor();
-  for (const reason of new Set(selected.items.map((item) => item.reason).filter(Boolean))) {
-    const actual = page.getByText(reason.replace(/\[\[|\]\]/g, ""), { exact: true });
-    await actual.waitFor();
-    assert.equal(await actual.count(), 1);
-  }
-  const summary = await checkForecastSummary(page, before);
-  const aggregate = summary.locator("..");
-  assert.equal(await aggregate.getAttribute("open"), null);
-  const reason = page.getByRole("textbox", { name: "Reason for this proposal, optional", exact: true });
-  await reason.fill("Keep this selected scope");
-  await summary.focus();
-  await summary.press("Enter");
-  await settle(page, watch);
-  assert.notEqual(await aggregate.getAttribute("open"), null);
-  assert(page.url().includes("/inbox"), "native disclosure Enter does not trigger screen navigation");
-  await summary.press("Space");
-  await settle(page, watch);
-  assert.equal(await aggregate.getAttribute("open"), null);
-  assert.equal(await reason.inputValue(), "Keep this selected scope");
-  assert.deepEqual(await axe(page), []);
-  if (out) await shoot(page, join(out, "inbox-1440.png"), { full: false });
-
-  // 3. Deck review banner j/k cursor navigation & Maybe shared provenance.
+  // 1. Mixed Maybe provenance: per-card aria-describedby before edits, then custom + blank note.
   await page.goto(`${origin}/deck/2`);
   await settle(page, watch);
-  await page.getByRole("button", { name: /^Review in the list/ }).first().click();
-  await settle(page, watch);
-  const currentIds = () => page.locator('[data-deck-list="true"] [data-current="true"]').evaluateAll((ns) => ns.map((n) => n.dataset.oracleId));
-  const firstIds = await currentIds();
-  await page.locator("body").click({ position: { x: 1, y: 1 } });
-  await page.keyboard.press("j");
-  await settle(page, watch);
-  const secondIds = await currentIds();
-  assert(secondIds.length > 0 && JSON.stringify(secondIds) !== JSON.stringify(firstIds), "j advances the review cursor");
-  await page.keyboard.press("k");
-  await settle(page, watch);
-  assert.deepEqual(await currentIds(), firstIds, "k returns the review cursor");
-
-  // Mixed Maybe provenance: verify per-card aria-describedby before edits, then custom + blank note.
   const maybeBefore = page.getByRole("region", { name: "Maybe list" });
   await scrollUntilVisible(page, maybeBefore, vp);
   const importedHit = maybeBefore.locator(`[data-oracle-id="${imported[0].oracle_id}"]`).getByRole("button", { name: imported[0].name, exact: true });
@@ -125,34 +70,136 @@ try {
   await settle(page, watch);
   await page.getByRole("heading", { name: linked.name, exact: true }).waitFor();
 
-  // 4. Rejecting a single proposal affects only that proposal, sends reason & expected_revision, and updates forecast.
-  let sent;
-  page.on("request", (r) => {
-    if (r.method() === "POST" && r.url().includes("/proposals/") && r.url().includes("/rule")) {
-      sent = { url: r.url(), body: r.postDataJSON() };
+
+  // 2. Change review. Najeela to 100 cards, public, shared with Sam in a playgroup.
+  for (const name of ["Lightning Bolt", "Counterspell"]) await post("/api/decks/2/cards", { oracle_id: await oracle(name) });
+  await api("/api/decks/2/sharing", { method: "PATCH", body: JSON.stringify({ visibility: "public" }) });
+  const { slug } = (await deck()).deck;
+  assert.equal((await deck()).computed.card_count, 100);
+  const group = await post("/api/playgroups", { name: "Thursday" });
+  const { link } = await post(`/api/playgroups/${group.id ?? group.playgroup_id}/links`, {});
+  await post("/api/playgroups/join", { code: link.code }, 2);
+
+  // Sam suggests from the composer: Path to Exile paired with a searched cut of
+  // Swords to Plowshares, and a plain cut of Dark Ritual, each with a reason.
+  for (const [ctx, size, name] of [[null, vp, "1280"], ["phone", PHONE, "390"]]) {
+    const sam = await newContext(browser, { origin, vp: size, user: 2, frozenNow: "2026-10-20T17:00:00Z", notes });
+    const sp = await sam.newPage(), sw = watchPage(sp);
+    await sp.goto(`${origin}/d/${slug}`);
+    await settle(sp, sw);
+    await sp.getByRole("button", { name: "Suggest changes" }).first().click();
+    const dialog = sp.getByRole("dialog");
+    await dialog.getByPlaceholder("Search for a card").fill("Path to Exile");
+    await dialog.getByRole("option", { name: /Path to Exile/ }).first().click();
+    await dialog.getByRole("button", { name: "Cut a card for it" }).click();
+    await dialog.getByRole("combobox", { name: "Cut which card for Path to Exile?" }).fill("swords to");
+    await dialog.getByRole("option", { name: /Swords to Plowshares/ }).click();
+    await dialog.getByRole("textbox", { name: /Why add Path to Exile and cut Swords to Plowshares/ }).fill("Same job, and it leaves Swords for the cube.");
+    await dialog.getByRole("combobox", { name: "Find a card in the deck" }).fill("dark rit");
+    await dialog.getByRole("option", { name: /Dark Ritual/ }).click();
+    await dialog.getByRole("textbox", { name: /Why cut Dark Ritual/ }).fill("One-shot mana; the deck wants permanent rocks.");
+    await dialog.getByRole("textbox", { name: "Note" }).fill("Two cleanups from Thursday's games.");
+    if (out) await shoot(sp, join(out, `suggest-${name}.png`), { full: false });
+    if (ctx === null) {
+      await dialog.getByRole("button", { name: "Send 2 changes" }).click();
+      await settle(sp, sw);
+      assert.deepEqual(sw.errors, []);
     }
-  });
-  await page.goto(`${origin}/inbox?entry=proposal-${selected.id}`);
+    await sam.close();
+  }
+  const waiting = await deck();
+  const suggestion = waiting.proposals.find((p) => p.author === "@sam" || /sam/.test(p.agent ?? p.author ?? ""));
+  assert(suggestion, "the suggestion waits as a proposal");
+  assert.deepEqual(suggestion.items.map((i) => [i.action, i.card_name, i.group_id != null]).sort(),
+    [["add", "Path to Exile", true], ["cut", "Dark Ritual", false], ["cut", "Swords to Plowshares", true]]);
+
+  const badge = async () => (await page.locator('nav a[href="/inbox"]').first().textContent()).replace(/\D+/g, " ").trim();
+  const row = (name) => page.locator("[data-change]").filter({ hasText: name });
+  const bar = page.getByRole("region", { name: "Apply" });
+  await page.goto(`${origin}/inbox`);
   await settle(page, watch);
-  const entry2 = page.locator(`a[href*="proposal-${selected.id}"]`).first();
-  if (await entry2.count()) { await entry2.click(); await settle(page, watch); }
-  await page.getByRole("textbox", { name: "Reason for this proposal, optional", exact: true }).fill("Selected-only scope check");
-  await page.locator("[data-proposal-decision]").getByRole("button", { name: "Reject", exact: true }).click();
+  const badgeBefore = await badge();
+  await page.getByRole("main").getByRole("link").filter({ hasText: "Najeela Warriors" }).filter({ hasText: "5 changes waiting" }).first().click();
   await settle(page, watch);
-  const after = (await api("/api/decks/2")).state;
-  assert(!after.proposals.some((p) => p.id === selected.id));
-  assert.deepEqual(after.proposals, before.proposals.filter((p) => p.id !== selected.id));
-  assert.deepEqual(membership(after), membership(mixedBefore));
-  assert.equal(after.deck.revision, mixedBefore.deck.revision);
-  assert(sent && sent.body.reason === "Selected-only scope check" && sent.body.expected_revision === mixedBefore.deck.revision);
-  await page.goto(`${origin}/inbox?entry=proposal-${after.proposals[0].id}`);
+  await page.getByRole("heading", { name: "5 changes waiting" }).waitFor();
+  await bar.getByText("0 kept, 0 skipped, 5 open").waitFor();
+  if (out) await shoot(page, join(out, "inbox-review-1280.png"), { full: false });
+
+  // Keep some, skip some, Keep the rest; the bar warns at 101 before Apply.
+  await row("Pyroblast").getByRole("button", { name: "Keep" }).click();
+  await row("Mockingbird").getByRole("button", { name: "Skip" }).click();
+  await row("Mockingbird").getByRole("textbox").fill("It is the only flyer that copies Najeela.");
+  // Sam's two changes: Keep the rest, then Skip the cut; the last open change from the bar.
+  await page.getByRole("group", { name: "Changes from sam" }).getByRole("button", { name: "Keep the rest" }).click();
+  await row("Dark Ritual").getByRole("button", { name: "Skip" }).click();
+  await bar.getByRole("button", { name: "Keep all open" }).click();
+  await bar.getByText("Deck 100 → 101").waitFor();
+  await bar.getByText(/One over/).waitFor();
+  await bar.getByText("3 kept, 2 skipped, 0 open").waitFor();
+  if (out) await shoot(page, join(out, "review-warning-1280.png"), { full: false });
+  assert.deepEqual(await axe(page), []);
+  await bar.getByRole("button", { name: "Apply 3 changes" }).click();
   await settle(page, watch);
-  await checkForecastSummary(page, after);
+  assert.equal((await deck()).computed.card_count, 101);
+  const receipt = page.getByLabel("What you applied");
+  await receipt.waitFor();
+  if (out) await shoot(page, join(out, "receipt-101-1280.png"), { full: false });
+
+  // One Undo puts all five back, decisions intact, deck at 100.
+  await receipt.getByRole("button", { name: "Undo" }).click();
+  await settle(page, watch);
+  const undone = await deck();
+  assert.equal(undone.computed.card_count, 100);
+  assert.equal(undone.proposals.flatMap((p) => p.items).filter((i) => i.status === "pending").length, 7);
+  await page.getByRole("heading", { name: "5 changes waiting" }).waitFor();
+  await bar.getByText("3 kept, 2 skipped, 0 open").waitFor();
+
+  // Keep Mockingbird's move instead; 100 → 100, applied in one act.
+  await row("Mockingbird").getByRole("button", { name: "Keep" }).click();
+  await bar.getByText("Deck 100 → 100").waitFor();
+  await bar.getByRole("button", { name: "Apply 4 changes" }).click();
+  await settle(page, watch);
+  const done = await deck();
+  assert.equal(done.computed.card_count, 100);
+  assert.equal(done.proposals.filter((p) => p.status === "open").length, 0);
+  assert(done.cards.some((c) => c.name === "Mockingbird" && c.maybe) && done.cards.some((c) => c.name === "Dark Ritual" && !c.maybe), "Mockingbird moved to Maybe; skipped Dark Ritual stays");
+  const receipt2 = page.getByLabel("What you applied");
+  await receipt2.getByText(/Skipped cutting Dark Ritual/).waitFor();
+  assert.notEqual(await badge(), badgeBefore, "the Inbox badge drops once the changes are decided");
+  if (out) await shoot(page, join(out, "receipt-inbox-1280.png"), { full: false });
+
+  // History says Kept / Skipped with the real pairs, no invented swaps.
+  await page.goto(`${origin}/deck/2`);
+  await settle(page, watch);
+  await page.getByRole("navigation", { name: "Deck panel views" }).getByRole("button", { name: "History" }).click();
+  await settle(page, watch);
+  const history = page.getByRole("region", { name: "History" });
+  await history.getByText(/Kept/).first().waitFor();
+  await history.getByText(/Skipped/).first().waitFor();
+  assert.equal(await history.getByText("Unreviewed").count(), 0);
+  if (out) await shoot(page, join(out, "history-1280.png"), { full: false });
 
   assert.deepEqual(watch.errors, []);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   await context.close();
-  console.log("PASS: review clarity (inbox proposal/forecast/reject, review j/k, mixed Maybe provenance).");
+
+  // Phone: Kinnan's agent proposals wait; the deck page strip leads to the review page.
+  const kinnan = (await api("/api/decks")).find((d) => d.name === "Kinnan Midrange").id;
+  const phone = await newContext(browser, { origin, vp: PHONE, user: 1, frozenNow: "2026-10-20T17:00:00Z", notes });
+  const pp = await phone.newPage(), pw = watchPage(pp);
+  await pp.goto(`${origin}/deck/${kinnan}/review`);
+  await settle(pp, pw);
+  await pp.getByRole("heading", { name: /changes? waiting/ }).waitFor();
+  await pp.getByRole("region", { name: "Apply" }).waitFor();
+  if (out) await shoot(pp, join(out, "review-390.png"), { full: true });
+  await pp.goto(`${origin}/deck/${kinnan}`);
+  await settle(pp, pw);
+  await pp.getByRole("link", { name: "Review" }).waitFor();
+  if (out) await shoot(pp, join(out, "deck-strip-390.png"), { full: false });
+  assert.deepEqual(pw.errors, []);
+  assert.equal(await pp.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await phone.close();
+  console.log("PASS: change review (suggest, keep/skip, apply at 101, undo, receipt, History, badge), mixed Maybe provenance.");
 } finally {
   await closeBrowser(browser);
 }

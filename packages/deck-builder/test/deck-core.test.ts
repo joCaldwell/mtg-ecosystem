@@ -174,7 +174,7 @@ test("a review applies kept and skipped changes across proposals in one act, and
   const b = createProposal(db, AGENT, id, { items: [{ action: "cut", oracle_id: "id-forest", reason: "Too many lands." }] });
   const [cutItem, addItem] = pendingItemIds(db, OWNER, a);
   const [forestItem] = pendingItemIds(db, OWNER, b);
-  const revision = () => getDeck(db, OWNER, id).revision;
+  const revision = () => getDeck(db, OWNER, id).deck.revision;
   assert.throws(() => applyReview(db, AGENT, id, revision(), [{ item_id: addItem, keep: true }]), PermissionError);
   assert.throws(() => applyReview(db, OWNER, id, revision(), [{ item_id: addItem, keep: true }, { item_id: cutItem, keep: false }]), /as one change/);
   // Keeping proposal a's swap does not make proposal b "changed since proposed".

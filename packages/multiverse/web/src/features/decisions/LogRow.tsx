@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 import type { LogEntry } from "../../api/client.ts";
 import { ago } from "../../domain/time.ts";
 import { CardRef, InlineText } from "../../mtg/index.ts";
-import { Button, Byline, Chip } from "../../ui/index.ts";
+import { changePhrases, type ChangePhrase } from "../../domain/changeReview.ts";
+import { Button, Chip } from "../../ui/index.ts";
 import { canUndo, documentEditLabel } from "./logText.ts";
 import styles from "./LogRow.module.css";
 
@@ -16,8 +17,8 @@ type LogCard = LogEntry["cards"][number];
 type Lead = { word: string; tone: "add" | "cut" | "neutral" };
 
 const LEAD: Record<LogEntry["kind"], Lead> = {
-  accept: { word: "Accepted", tone: "add" },
-  reject: { word: "Rejected", tone: "cut" },
+  accept: { word: "Kept", tone: "neutral" },
+  reject: { word: "Skipped", tone: "neutral" },
   edit: { word: "Edited", tone: "neutral" },
   import: { word: "Imported", tone: "neutral" },
   undo: { word: "Undid", tone: "neutral" },
@@ -54,6 +55,19 @@ function cardsPhrase(cards: LogCard[]): ReactNode {
   ));
 }
 
+/** A decision on proposed changes, phrased the way they were proposed: only
+ *  cards proposed together as a swap read "A for B". */
+function decisionPhrase(cards: LogCard[]): ReactNode {
+  const phrases = changePhrases(cards);
+  const shown = phrases.slice(0, MAX_NAMED);
+  const more = phrases.length - shown.length;
+  const one = (p: ChangePhrase) =>
+    p.add && p.cut ? <><CardRef name={p.add} /> for <CardRef name={p.cut} />{p.maybe && " (to Maybe)"}</>
+      : p.add ? <>adding <CardRef name={p.add} /></>
+      : <>{p.maybe ? "moving" : "cutting"} <CardRef name={p.cut!} />{p.maybe && " to Maybe"}</>;
+  return <>{shown.map((p, i) => <span key={i}>{i > 0 && (i === shown.length - 1 && !more ? " and " : ", ")}{one(p)}</span>)}{more > 0 && ` and ${more} more`}</>;
+}
+
 /** Everything after the leading word. */
 function describe(entry: LogEntry): ReactNode {
   const { kind, cards } = entry;
@@ -70,19 +84,23 @@ function describe(entry: LogEntry): ReactNode {
     const label = documentEditLabel(summary);
     return label ? `the ${label.charAt(0).toLowerCase()}${label.slice(1)}` : summary;
   }
+  if ((kind === "accept" || kind === "reject") && entry.proposal_id != null && cards.length > 0) return decisionPhrase(cards);
   if (cards.length > 0 && cards.length <= MAX_NAMED) return cardsPhrase(cards);
   // Many cards, or none: the entry's own summary says it better than a count.
   return summary ? `— ${summary}` : `${cards.length} cards`;
 }
 
 function CardReasons({ cards }: { cards: LogCard[] }) {
-  const shown = cards.length <= 2 ? cards.filter((c) => c.reason && c.reason.length <= SHORT_REASON) : [];
+  const short = cards.length <= 2 ? cards.filter((c) => c.reason && c.reason.length <= SHORT_REASON) : [];
+  // A pair sharing one reason (a suggested swap) says it once, unsigned.
+  const shared = short.length === 2 && short[0].reason === short[1].reason;
+  const shown = shared ? short.slice(0, 1) : short;
   if (!shown.length) return null;
   return (
     <div className={styles.reasons}>
       {shown.map((c) => (
         <div key={`${c.oracle_id}-${c.action}`} className={styles.cardReason}>
-          {cards.length > 1 && (
+          {cards.length > 1 && !shared && (
             <span className={styles.sign} aria-label={c.action === "cut" ? "cut" : "add"}>
               {c.action === "cut" ? "−" : "+"}
             </span>
@@ -108,7 +126,6 @@ export function LogRow({
   showDeck?: boolean;
 }) {
   const lead = LEAD[entry.kind];
-  const unread = entry.reviewed_at == null;
   const undone = entry.undone_by != null;
   const deck = entry.deck_name ?? "About you";
 
@@ -116,12 +133,6 @@ export function LogRow({
     <div className={styles.row}>
       <div className={styles.what}>
         <span className={styles[lead.tone]}>{lead.word}</span> <span className={undone ? styles.dim : undefined}>{describe(entry)}</span>
-        <Chip
-          className={styles.status}
-          title={unread ? "No agent has read this decision yet" : `Reviewed by an agent ${ago(entry.reviewed_at!)}`}
-        >
-          {unread ? "Unreviewed" : "Reviewed"}
-        </Chip>
         {undone && <Chip className={styles.status}>undone</Chip>}
         {onToggleHidden && !!entry.hidden && <Chip className={styles.status}>hidden from the page</Chip>}
       </div>
@@ -141,7 +152,7 @@ export function LogRow({
         {entry.decision_reason && <q className={styles.quote}>{entry.decision_reason}</q>}
         <CardReasons cards={entry.cards} />
         <div className={styles.faint}>
-          <Byline agent={entry.author_via === "agent"}>{entry.author_display ?? entry.author}</Byline>
+          <span>{entry.author_display ?? entry.author}</span>
           {entry.proposal_id != null && ` · via proposal ${entry.proposal_id}`}
           {entry.document_edit_id != null && ` · via edit ${entry.document_edit_id}`}
           {` · ${ago(entry.ts)}`}
