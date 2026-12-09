@@ -67,9 +67,11 @@ const LABELS: Record<StopStep, string> = {
  * turn and a click toggles it, and Combat ▾ holds combat's stops; the
  * primary command with what was passed; then Log, Effects, Settings and ⋯.
  * Combat opens into its steps while it lasts. */
-export function LiveBar({ turn, owner, step, own, setup, firstStrike, combats, combatToCome, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
+export function LiveBar({ turn, round = null, owner, step, own, setup, firstStrike, combats, combatToCome, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
   back, log, effects, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, menu, menuNote, menuAt }: {
   readonly turn: number;
+  /** The turn's round around the table; it replaces the turn number when set. */
+  readonly round?: number | null;
   /** Whose turn it is, as the bar says it, such as "Your turn". */
   readonly owner: string;
   readonly step: TurnStep;
@@ -170,7 +172,7 @@ export function LiveBar({ turn, owner, step, own, setup, firstStrike, combats, c
     <TableBar seat={primary.kind === 'status' ? primary.seat : undefined}
       start={back && <LiveBackControl back={back} />}
       center={<>
-        <TableBarLabel><span className={styles.turn}><span>Turn <b>{turn}</b></span><small>{owner}</small></span></TableBarLabel>
+        <TableBarLabel><span className={styles.turn}><span>{round !== null ? <>Round <b>{round}</b></> : <>Turn <b>{turn}</b></>}</span><small>{owner}</small></span></TableBarLabel>
         {full && (onCancelFull
           ? <TableBarChip tone="warn" className={styles.full} aria-label="Full control this turn: cancel" title="Cancel Full control this turn"
             onClick={onCancelFull}>Full control</TableBarChip>

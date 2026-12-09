@@ -130,10 +130,14 @@ fn known_ban(
     }
     Ok(())
 }
-pub(super) fn commander_eligible(c: &Characteristics, eligibility: CommanderEligibility) -> bool {
-    match eligibility {
-        CommanderEligibility::LegendaryCreature => c.legendary && c.kind == CardKind::Creature,
-    }
+/// CR 903.3: a commander is a legendary creature card, Vehicle card, or
+/// Spacecraft card with a power/toughness box.
+pub(super) fn commander_eligible(c: &Characteristics) -> bool {
+    let subtype = |name: &str| c.subtypes.iter().any(|s| s == name);
+    c.legendary
+        && (c.kind == CardKind::Creature
+            || subtype("Vehicle")
+            || subtype("Spacecraft") && c.power.is_some() && c.toughness.is_some())
 }
 
 pub(super) fn deck_color_violations(
@@ -212,8 +216,7 @@ pub fn validate_pod(
         let player = PlayerId(seat as u8);
         known_ban(profile, player, &deck.commander)?;
         if !profile.commanders.contains(&deck.commander) {
-            // A different rule-eligible commander (including some legendary
-            // Vehicles under903.3) is unsupported here, not universally illegal.
+            // A commander outside the profile is unsupported here, not illegal.
             return Err(MatchAdmissionError::UnsupportedCommander {
                 player,
                 oracle_id: deck.commander.clone(),
@@ -225,10 +228,7 @@ pub fn validate_pod(
                 oracle_id: deck.commander.clone(),
             }
         })?;
-        if !commander_eligible(
-            &commander.characteristics,
-            profile.commander_policy.eligibility,
-        ) {
+        if !commander_eligible(&commander.characteristics) {
             return Err(MatchAdmissionError::UnsupportedCommander {
                 player,
                 oracle_id: deck.commander.clone(),

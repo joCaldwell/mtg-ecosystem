@@ -150,6 +150,9 @@ impl CreatorProgram {
                         .grantor_key()
                         .ok_or("granted ability without its grantor")?,
                 },
+                ActivatedAbilityIdentity::Gained { .. } => {
+                    return Err("a stack item holds a gained ability".into());
+                }
             }),
             StackKind::Triggered {
                 ability: EffectiveTriggerAbility::Intrinsic { index },

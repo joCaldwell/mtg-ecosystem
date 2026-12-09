@@ -7,8 +7,8 @@ use super::*;
 
 impl Walk<'_, '_> {
     pub(super) fn audit_move(&self, what: &SetExpr, to: &Destination) -> Result<Tiers, KirError> {
-        // CR 122.6, 614.1c: counters ride a printed target's entry; the
-        // arms below admit each shape.
+        // CR 122.6, 614.1c, 400.7e: counters ride a printed target's entry
+        // or a dies trigger's returned card; the arms below admit each shape.
         if let Destination::Battlefield { counters, .. } = to
             && !counters.is_empty()
         {
@@ -16,7 +16,10 @@ impl Walk<'_, '_> {
                 what,
                 SetExpr::Targets { .. }
                     | SetExpr::One {
-                        object: Ref::Target { .. },
+                        object: Ref::Target { .. }
+                            | Ref::EventObject {
+                                role: EventObjectRole::ZoneChangeSuccessor,
+                            },
                     }
             ) {
                 return unaudited("entry counters on this move");

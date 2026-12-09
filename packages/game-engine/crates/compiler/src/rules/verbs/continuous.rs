@@ -1,7 +1,7 @@
 //! CR 611.2a,c, 613.1b,e-f, 613.4b: resolved battlefield effects.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
 use super::*;
-use kir::{Change, ChangeOp, SubtypeFamily, Until};
+use kir::{Change, ChangeOp, CopyException, SubtypeFamily, Until};
 
 /// CR 611.2c, 613.1: one resolving continuous effect of `changes` on the
 /// objects `what` captures, lasting `until`.
@@ -289,7 +289,8 @@ pub(super) fn lower_become(
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
     // CR 707.2, 611.2c: "becomes a copy of [permanent]", with no other
-    // change, for its printed duration. Exceptions (CR 707.9) reject.
+    // change, for its printed duration, except it has the ability that made
+    // it (CR 707.9a). Other exceptions (CR 707.9) reject.
     if let ast::BecomeSpec {
         copy_of: Some(original),
         copy_exceptions,
@@ -301,11 +302,20 @@ pub(super) fn lower_become(
         in_addition: None,
     } = spec
     {
-        if copy_exceptions.is_some() {
-            return Err(step("become", "copy_exception"));
-        }
+        let exceptions = match copy_exceptions.as_deref() {
+            None => vec![],
+            Some([ast::CopyCharacteristicChange::Abilities(change)])
+                if matches!(
+                    change.abilities.as_slice(),
+                    [ast::GainedAbility::ThisAbility(_)]
+                ) =>
+            {
+                vec![CopyException::ThisAbility {}]
+            }
+            Some(_) => return Err(step("become", "copy_exception")),
+        };
         let of = super::tokens::copied_permanent(cx, original, "become")?;
-        return setter(cx, what, vec![Change::Copy { of }], duration);
+        return setter(cx, what, vec![Change::Copy { of, exceptions }], duration);
     }
     let ast::BecomeSpec {
         copy_of: None,
