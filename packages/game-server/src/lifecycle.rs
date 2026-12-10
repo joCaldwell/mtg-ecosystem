@@ -6,7 +6,7 @@ use crate::{
     ipc::{WorkerCommand, WorkerReply},
     protocol::{ResumeState, RulesResult},
     registry::MatchRegistry,
-    worker::{ClockControl, Worker},
+    worker::ClockControl,
 };
 use mtg_core::{Decklist, MatchConfig, PlayerId, match_profile, validate_pod};
 use serde::{Deserialize, Serialize};
@@ -338,8 +338,9 @@ fn quiesce(root: &Path) -> Result<(), String> {
         let _ = systemctl(&["kill", "--kill-whom=all", "--signal=KILL", &unit]);
         let _ = systemctl(&["stop", &unit]);
     }
+    // A known-stopped unit needs no systemctl round trip on the next start.
     if unit_inactive(&unit)? {
-        Ok(())
+        fs::remove_file(&path).map_err(err)
     } else {
         Err("owned worker unit remains active".into())
     }
@@ -428,30 +429,25 @@ pub async fn run(root: &Path) -> Result<(), String> {
         return Err("immutable lifecycle configuration differs".into());
     }
     let mut registry = MatchRegistry::open(&root.join("registry"))?;
-    let matches = registry.load_all_matches()?;
+    let mut matches = registry.load_all_matches()?;
     if matches.is_empty() {
         if fenced(root, &alive, binding.generation) {
             return Err("lifecycle stopped".into());
         }
         let profile = match_profile(&binding.profile).ok_or("unsupported profile")?;
-        registry.create(
+        // The worker process creates its own storage in this empty private
+        // directory on first start, so nothing is replayed before Ready.
+        matches.push(registry.create(
             &binding.id,
             profile.catalog(),
             &config,
             &root.join("operator.json"),
-            |dir, catalog, config| {
-                drop(Worker::create(
-                    dir,
-                    catalog.clone(),
-                    config.clone(),
-                    &binding.id,
-                    Instant::now(),
-                )?);
-                Ok(())
+            |dir, _, _| {
+                use std::os::unix::fs::DirBuilderExt;
+                fs::DirBuilder::new().mode(0o700).create(dir).map_err(err)
             },
-        )?;
+        )?);
     }
-    let mut matches = registry.load_all_matches()?;
     if matches.len() != 1 {
         return Err("lifecycle requires exactly one match".into());
     }
@@ -498,7 +494,7 @@ pub async fn run(root: &Path) -> Result<(), String> {
         binary: std::env::current_exe().map_err(err)?,
         directory: item.worker_directory.clone(),
         catalog: registry.match_path(&binding.id)?.join("catalog.json"),
-        config: None,
+        config: Some(registry.match_path(&binding.id)?.join("config.json")),
         automation: crate::policy::Automation {
             seats: [false, true, true, true],
             pace: std::time::Duration::from_millis(

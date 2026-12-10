@@ -518,7 +518,7 @@ pub fn run_child(
         }
         let config: MatchConfig =
             strict_read(&bounded_file(config, 65_536)?).map_err(|_| "worker config invalid")?;
-        Worker::create(directory, catalog, config, match_id, Instant::now())?
+        Worker::open(directory, catalog, config, match_id, Instant::now())?
     } else {
         Worker::recover(directory, catalog, match_id, Instant::now())?
     };
