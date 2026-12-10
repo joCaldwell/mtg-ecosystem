@@ -47,12 +47,6 @@ class Table:
                 return None if kind == 'artifact' else concept
         return 'unlabelled'
 
-    def grammar(self, text, error):
-        for kind, concept, pattern in self.rows:
-            if (kind == 'error' and pattern.search(error or '')) or (kind == 'text' and pattern.search(text)):
-                return concept
-        return 'unlabelled'
-
 
 def layer(code):
     """The compiler layer a blocker code comes from."""
