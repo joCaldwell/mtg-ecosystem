@@ -84,8 +84,8 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     if (c.history.owner === player || (value === '0' && c.history.owner !== view.viewer)) return [];
     return [commanderDamageBadge(`damage:${c.history.owner}:${c.oracle_id}`, commanderName(c) ?? 'Commander', value)];
   });
-  // A commander card in its owner's command zone, by Oracle identity and
-  // owner (CR 903.3): it carries its tax for the owner's next cast (CR 903.8).
+  // A commander card, by Oracle identity and owner (CR 903.3), in any zone
+  // as the playtester shows it: it carries its tax for the next cast (CR 903.8).
   const commanderOf = (object: VisibleObject) => object.token || object.copied_oracle_id ? undefined
     : view.commanders.find((c) => c.oracle_id === object.oracle_id && c.history.owner === object.owner);
   const byHandle = new Map(view.objects.map((object) => [object.handle, object]));
@@ -110,7 +110,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const c = object.characteristics;
     const faces = object.faces;
     const isCommander = commanderOf(object);
-    const tax = isCommander && object.zone.zone === 'command' ? commanderTaxMark(isCommander.history.command_casts[String(object.owner)] ?? '0') : null;
+    const tax = isCommander ? commanderTaxMark(isCommander.history.command_casts[String(object.owner)] ?? '0') : null;
     const facts = [
       isCommander ? 'Commander' : null,
       faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
@@ -276,7 +276,7 @@ function counters(object: VisibleObject): PlayBadge[] {
     if (kind.counter === 'loyalty') return counterBadge('loyalty', 'Loyalty', counter.count);
     const label = kind.counter === 'keyword' ? kind.keyword.replaceAll('_', ' ') : kind.counter === 'named' ? kind.name
       : kind.counter[0]!.toUpperCase() + kind.counter.slice(1);
-    return counterBadge(JSON.stringify(kind), label, counter.count);
+    return counterBadge(kind.counter === 'named' ? kind.name : JSON.stringify(kind), label, counter.count);
   });
 }
 
@@ -302,8 +302,10 @@ export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<
   const typeLine = c ? [c.legendary ? 'Legendary' : null, c.kind[0]!.toUpperCase() + c.kind.slice(1)].filter(Boolean).join(' ') : null;
   const stats = c && c.power !== null && c.toughness !== null ? `${c.power}/${c.toughness}` : c?.loyalty ?? null;
   if (object.face_down) {
-    // An opponent's row carries no identity; the controller's does.
-    const hidden = object.oracle_id ? facesOf({ ...object, face_down: false }, printed, images).face : null;
+    // An opponent's row carries no identity; the controller's does. Its
+    // characteristics are the face-down 2/2's, so the real face shows only
+    // printed facts.
+    const hidden = object.oracle_id ? facesOf({ ...object, face_down: false, characteristics: null }, printed, images).face : null;
     return { face: { name: 'Face-down', typeLine, stats }, ...(hidden ? { hiddenFace: hidden } : {}) };
   }
   const copied = object.copied_oracle_id;
