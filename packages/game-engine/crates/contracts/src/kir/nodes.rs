@@ -403,17 +403,28 @@ impl ChosenValue {
     /// CR 205.2a, 205.3: the one predicate an object "of the chosen type"
     /// satisfies, whichever carrier holds the answer. A type no admitted
     /// object has matches nothing. Chosen colors have no such reading:
-    /// they are read only through [`ColorsValue::Chosen`].
-    pub fn atom(&self) -> Option<Atom> {
-        Some(match self {
-            Self::CreatureType { kind } => Atom::Subtype {
-                subtype: kind.name().to_owned(),
+    /// they are read only through [`ColorsValue::Chosen`]. `negated` is the
+    /// one predicate an object "that isn't of the chosen type" satisfies.
+    pub fn atom(&self, negated: bool) -> Option<Atom> {
+        let subtype = |kind: &CreatureType| kind.name().to_owned();
+        Some(match (self, negated) {
+            (Self::CreatureType { kind }, false) => Atom::Subtype {
+                subtype: subtype(kind),
             },
-            Self::CardType { kind } => match kind.card_kind() {
-                Some(kind) => Atom::Type { kind },
-                None => Atom::AnyType { kinds: vec![] },
+            (Self::CreatureType { kind }, true) => Atom::NotSubtype {
+                subtype: subtype(kind),
             },
-            Self::Colors { .. } => return None,
+            (Self::CardType { kind }, _) => match (kind.card_kind(), negated) {
+                (Some(kind), false) => Atom::Type { kind },
+                (Some(kind), true) => Atom::NotType { kind },
+                (None, false) => Atom::AnyType { kinds: vec![] },
+                // Nothing has a type no object can have, so every object
+                // is not of it.
+                (None, true) => Atom::AnyOf {
+                    alternatives: vec![Pred::default()],
+                },
+            },
+            (Self::Colors { .. }, _) => return None,
         })
     }
 

@@ -114,11 +114,13 @@ fn bound_values(task: &Task, filter: &Pred) -> Result<Pred, String> {
     fn bind(pred: &mut Pred, task: &Task) -> Result<(), String> {
         for atom in &mut pred.0 {
             match atom {
-                Atom::ChosenValue { var } => {
+                Atom::ChosenValue { var, negated } => {
                     let Some(Binding::Value(value)) = task.bindings.get(var) else {
                         return Err("missing chosen value".into());
                     };
-                    *atom = value.atom().ok_or("chosen colors read as a type")?;
+                    *atom = value
+                        .atom(*negated)
+                        .ok_or("chosen colors read as a type")?;
                 }
                 Atom::AnyOf { alternatives } => {
                     for alternative in alternatives {
