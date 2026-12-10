@@ -2,6 +2,7 @@
 // hello, and perform the site's NativeGameAdapter requests with the local
 // lifecycle on this machine. Losing the site stops every local game without
 // ending it, so the site can resume it exactly after reconnecting.
+import { gzipSync } from "node:zlib";
 import type { GameRecord, GameStopTarget, NativeGameAdapter, NativeGameProxyRequest } from "../shared/contracts.ts";
 import { CLOSE, OPERATIONS, parseRelease, RELAY_LIMITS, RELAY_VERSION, type RelayOperation, type ServerRelease } from "./relay-protocol.ts";
 
@@ -123,7 +124,9 @@ async function perform(adapter: NativeGameAdapter, games: Map<string, GameStopTa
       if (!adapter.proxy) throw new Error("No proxy");
       const request = args.request as NativeGameProxyRequest;
       if (!request || !["GET", "POST"].includes(request.method) || typeof request.path !== "string" || typeof request.body !== "string" || typeof request.authorization !== "string") throw new Error("Invalid request");
-      return adapter.proxy(game, { method: request.method, path: request.path, body: request.body, authorization: request.authorization }, signal);
+      const reply = await adapter.proxy(game, { method: request.method, path: request.path, body: request.body, authorization: request.authorization }, signal);
+      // The relay hop carries large bodies gzipped (server-relay.ts unpacks).
+      return reply.body.length < 1024 ? reply : { status: reply.status, gzip: gzipSync(reply.body, { level: 3 }).toString("base64") };
     }
     case "bootstrap": return adapter.humanBootstrap(game, signal);
   }

@@ -1,9 +1,16 @@
-import { GameClient, HttpError, ProtocolError, TransportError, parseClientConfig, parseSeatBootstrap, readClientConfig, prepareCommand, parsePreparedCommand, PROTOCOL_VERSION, type ClientConfig } from '@multiverse/game-server-sdk/browser';
+import { GameClient, HttpError, ProtocolError, ViewMismatch, resolvePage, TransportError, parseClientConfig, parseSeatBootstrap, readClientConfig, prepareCommand, parsePreparedCommand, PROTOCOL_VERSION, type ClientConfig } from '@multiverse/game-server-sdk/browser';
+import type { Observation, StreamPage } from '@multiverse/game-server-sdk';
 import { ReadSession, type SessionEffects } from '../controller.ts';
 import { immutable, SessionFailure, type FailureKind } from '../read-state.ts';
 import { IndexedDBCommandJournal } from './command-journal.ts';
 import { acquireSeat, wait } from './ownership.ts';
 import { retryAfterMilliseconds } from '../retry.ts';
+
+/** A page with its view changes applied to `base`, or null when they do not
+ *  reach the host's digest (the session then reads a full view). */
+export function resolved(base: Observation | null, page: StreamPage): Promise<StreamPage | null> {
+  return resolvePage(base, page).catch((error: unknown) => { if (error instanceof ViewMismatch) return null; throw error; });
+}
 
 function classify(error: unknown): FailureKind {
   if (error instanceof SessionFailure) return error.kind;
@@ -122,7 +129,10 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
         retryAfter: () => Math.max(0, retryNotBefore - performance.now()),
         manifest: readSignal => fixedRead(fixedKey, 'manifest', () => bounded(readSignal, deadline => sdk.manifest({ signal: deadline }))),
         resume: readSignal => bounded(readSignal, deadline => sdk.resume({ signal: deadline })),
-        poll: (after, readSignal) => bounded(readSignal, deadline => sdk.poll({ after, limit: 32, waitMs: 20_000, signal: deadline })),
+        poll: async (after, readSignal, base) => {
+          const page = await bounded(readSignal, deadline => sdk.poll({ after, limit: 32, waitMs: 20_000, signal: deadline }));
+          return resolved(base, page);
+        },
         paymentAdvice: (revision, token, readSignal) => bounded(readSignal, deadline =>
           sdk.paymentAdvice({ protocol_version: PROTOCOL_VERSION, expected_revision: revision, token }, { signal: deadline })),
         autopilot: ({ stops, pay }, readSignal) => bounded(readSignal, deadline => sdk.autopilot({ protocol_version: PROTOCOL_VERSION,

@@ -2,6 +2,7 @@
 // Each connected server becomes a remote NativeGameAdapter whose operations
 // travel over that server's own outbound WebSocket. The browser never talks
 // to the server, and the site runs no game logic.
+import { gunzipSync } from "node:zlib";
 import type { ApplicationPorts, ApplicationUpgrade } from "@mtg-ecosystem/deck-builder/application";
 import type { GameIdentity, GameServerAdapters, NativeGameAdapter } from "../shared/contracts.ts";
 import { acceptWebSocket, refuseUpgrade, type WebSocketPeer } from "./websocket.ts";
@@ -32,6 +33,15 @@ export interface ServerRelayOptions {
   limits?: Partial<Record<keyof typeof RELAY_LIMITS, number>>;
 }
 const failure = () => new Error("Self-hosted server unavailable");
+/** A proxied reply; the server gzips large bodies for this hop (self-hosted-bridge.ts). */
+function unpack(reply: unknown): { status: number; body: string } {
+  const { status, body, gzip } = (reply ?? {}) as { status?: unknown; body?: unknown; gzip?: unknown };
+  if (typeof status !== "number") throw failure();
+  if (typeof body === "string") return { status, body };
+  if (typeof gzip !== "string") throw failure();
+  try { return { status, body: gunzipSync(Buffer.from(gzip, "base64"), { maxOutputLength: 8 * 1024 * 1024 }).toString("utf8") }; }
+  catch { throw failure(); }
+}
 
 export function createServerRelay(ports: ApplicationPorts, options: ServerRelayOptions) {
   const limits = { ...RELAY_LIMITS, ...options.limits };
@@ -87,7 +97,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
       ensure: async (game, signal) => { await call("ensure", { game }, signal); },
       status: async (game, signal) => await call("status", { game }, signal) as Awaited<ReturnType<NativeGameAdapter["status"]>>,
       stop: async (game, reason, signal) => { await call("stop", { game: { id: game.id, identity: game.identity }, reason }, signal); },
-      proxy: async (game, proxied, signal) => await call("proxy", { game, request: proxied }, signal) as Awaited<ReturnType<NonNullable<NativeGameAdapter["proxy"]>>>,
+      proxy: async (game, proxied, signal) => unpack(await call("proxy", { game, request: proxied }, signal)),
       humanBootstrap: async (game, signal) => {
         const bytes = await call("bootstrap", { game }, signal);
         if (typeof bytes !== "string") throw failure();

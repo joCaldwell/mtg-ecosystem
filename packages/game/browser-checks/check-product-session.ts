@@ -251,7 +251,9 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
             if (value.state.status === "available") observation = value.state.observation;
           } else if (path.endsWith("/events")) {
             revision = value.next;
-            for (const entry of value.entries) {
+            // Changes rebuild on the last view; a mismatch waits for the app's resume.
+            const page = await sdk.resolvePage(observation ?? null, value).catch(() => null);
+            for (const entry of page?.entries ?? []) {
               if (entry.publication.kind === "view_replaced") observation = entry.publication.observation;
               if (entry.publication.kind === "outcome") outcome = entry.publication.result;
               if (entry.publication.kind === "lifecycle") lifecycle = entry.publication.status.status;
