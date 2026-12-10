@@ -129,6 +129,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   ], [cards, aliases, printed]);
   const binding = draft && liveDecisionBinding(draft);
   const current = !!(enabled && draft && binding && request && request.token === draft.request.token && request.player === draft.request.player);
+  // The viewer's next decision shows before its draft can: the answer to the
+  // last one is still in flight. The bar names it and Space is held for it.
+  const catching = !current && !!request && request.player === view.viewer && draft?.request.token !== request.token;
   const asked = draft?.request ?? null;
   const explanation = draft?.explanation ?? null;
   // A candidate naming a spell's object (an additional cost's source) lights
@@ -197,6 +200,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     ? autoPass(moment, stops, yields, ruleList, latched.current.has(requestKey)) : null;
   const passIndex = current && asked ? offeredPass(asked) : null;
   const sent = useRef(new Set<string>());
+  // A Space pressed while catching up, for that decision's key.
+  const [spaceHeld, setSpaceHeld] = useState<string | null>(null);
+  const hold = () => setSpaceHeld(requestKey);
   const passKey = asked ? `${asked.player}:${asked.token}` : '';
   // An empty combat declaration the client makes for the player (nothing
   // can attack or block, no combat stop, or a turn-long yield).
@@ -563,7 +569,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const media = (option: Option) => thumb(option.object, option.oracle);
   const stepNote = step === 'player' ? 'Auto-pass not accepted' : null;
   const row: Row | null = (() => {
-    if (!request || !asked || !draft || !binding || passing || forcing) return setupRow();
+    if (!request || !asked || !draft || !binding || passing || forcing || catching) return setupRow();
     const title = reasonTitle(asked);
     const instruction = explanation?.instruction?.text ?? null;
     if (running) return runRow(running);
@@ -724,7 +730,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // force, or what the table waits on.
   const held = shownYields.at(-1);
   const yieldPrimary = held ? { kind: 'yield', held, onCancel: () => setYields(yields.filter((other) => other !== held)) } as const : null;
-  const waiting = !request || !asked || forcing;
+  const waiting = !request || forcing || (!asked && !catching);
   // Another seat holds priority, or declares its attackers (a turn-based
   // action, CR 508.1, with no priority): the bar names it and takes its colour.
   const othersDeclare = view.priority === null && view.turn.step === 'declare_attackers';
@@ -742,19 +748,28 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       ? { kind: 'status', busy: true, seat: actingSeat.tone ?? 1, title: declaring ? undefined : `${actingSeat.name} has priority`,
         text: <><b>{actingSeat.name}</b>{actingSeat.commander && ` (${actingSeat.commander})`} is {declaring ? 'declaring attackers' : 'deciding'}</> }
       : { kind: 'status', busy: true, text: waitingTitle(view) })
-    : !draft || !binding ? { kind: 'status', busy: true, text: 'Checking your choice', title: 'Checking the saved choice and table identity before showing controls.' }
     : running ? { kind: 'status', busy: true, text: 'Auto-paying' }
     : skipping ? { kind: 'status', busy: true, text: request.reason.reason === 'attackers' ? 'No attacks' : 'No blocks' }
     : passing || move?.to === 'pass' ? { kind: 'status', busy: true, text: 'Passing' }
-    : passIndex !== null ? { kind: 'pass', id: identity, label: passLabel(topCard?.face.name), disabled: !current,
+    : catching ? offeredPass(request) !== null ? { kind: 'pass', id: requestKey, label: passLabel(topCard?.face.name), disabled: false, onPass: hold, offers: [] }
+      : { kind: 'status', busy: true, text: reasonTitle(request), move: requestKey }
+    : passIndex !== null ? { kind: 'pass', id: requestKey, label: passLabel(topCard?.face.name), disabled: !current,
       onPass: () => { if (send([[passIndex]]) && asked) setMoved({ token: asked.token, to: 'pass', id: '' }); }, offers }
-    : { kind: 'status', busy: !current, text: reasonTitle(asked), move: identity };
+    : { kind: 'status', busy: !current, text: reasonTitle(asked!), move: requestKey };
   const rowPrimary = row?.primary ? row.actions.find((action) => action.id === row.primary && !action.disabled) : undefined;
   // A card with several choices open in the row leaves Space to pass, as
   // its choices take a click. Space with Ctrl held counts too, so holding
   // Ctrl steps through stops.
   const spacePass = primary.kind === 'pass' && !primary.disabled ? primary.onPass : null;
-  useSpaceAction(scope, state.focus !== null ? spacePass : row && !row.busy && rowPrimary ? rowPrimary.onSelect : spacePass, { ctrl: true });
+  const space = state.focus !== null ? spacePass : row && !row.busy && rowPrimary ? rowPrimary.onSelect : spacePass;
+  useSpaceAction(scope, catching ? hold : space, { ctrl: true });
+  // A held Space runs once its decision is current, as one press there; a
+  // decision the game moves past drops it.
+  useEffect(() => {
+    if (spaceHeld === null || (catching && spaceHeld === requestKey)) return;
+    setSpaceHeld(null);
+    if (spaceHeld === requestKey && current) space?.();
+  });
   // A yield the bar does not show, as another decision is open: its Cancel stays in reach.
   const yieldNote = yieldPrimary && !holding && <TableActionNote key="yield">{yieldLabel(yieldPrimary.held)}
     <TableAction tone="plain" aria-label={`Cancel: ${yieldLabel(yieldPrimary.held)}`} onClick={yieldPrimary.onCancel}>Cancel</TableAction></TableActionNote>;
