@@ -35,6 +35,9 @@ const AUTOMATED_STEPS: usize = 64;
 const STEP_BUDGET: std::time::Duration = std::time::Duration::from_millis(100);
 const QUERY_LIMIT: u64 = 100_000;
 const INITIAL_CHECKPOINT_BYTES: u64 = 4 * 1024 * 1024;
+/// A step that ends this many records after the last snapshot stores a new
+/// one, so recovery replays at most about this many records.
+const SNAPSHOT_RECORDS: u64 = 64;
 /// Each new decision gets this budget; it matches the site's think time.
 const DECISION_CLOCK_NS: u64 = 30 * 60 * 1_000_000_000;
 
@@ -278,9 +281,13 @@ pub struct Worker {
     halted: bool,
     automation: Option<crate::policy::Seats>,
     last_automated: Option<Instant>,
+    /// STEP_BUDGET; a test shortens it to bound every step.
+    step_budget: std::time::Duration,
     /// Answers each seat asked the host to give (autopilot.rs); volatile.
     autopilot: [crate::autopilot::Autopilot; 4],
     catalog: std::sync::Arc<Catalog>,
+    /// The newest stored snapshot's record sequence.
+    snapshot_sequence: u64,
 }
 
 fn bounded_read(path: &Path, limit: u64) -> Result<String, String> {
@@ -297,10 +304,12 @@ fn bounded_read(path: &Path, limit: u64) -> Result<String, String> {
     }
     String::from_utf8(bytes).map_err(|e| e.to_string())
 }
+/// Writes and syncs one file; the caller syncs the directory once after all
+/// of them (`MatchStore::open` does). A pending file a crash left is replaced.
 fn private_file(directory: &Path, name: &str, body: &[u8]) -> Result<(), String> {
     let temporary = directory.join(format!(".{name}.pending"));
     let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -310,10 +319,7 @@ fn private_file(directory: &Path, name: &str, body: &[u8]) -> Result<(), String>
     file.write_all(body)
         .and_then(|()| file.sync_all())
         .map_err(|e| e.to_string())?;
-    fs::rename(temporary, directory.join(name)).map_err(|e| e.to_string())?;
-    File::open(directory)
-        .and_then(|f| f.sync_all())
-        .map_err(|e| e.to_string())
+    fs::rename(temporary, directory.join(name)).map_err(|e| e.to_string())
 }
 fn query(game: &Game, mut result: QueryResult) -> Result<QueryValue, String> {
     let mut calls = 1;
@@ -476,6 +482,27 @@ pub(crate) fn valid_match_id(id: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 impl Worker {
+    /// The worker in `directory`: recovered once its bootstrap exists,
+    /// otherwise created there, so a new match's own worker process creates
+    /// it and starts without replaying anything.
+    pub fn open(
+        directory: &Path,
+        catalog: Catalog,
+        config: MatchConfig,
+        match_id: &str,
+        now: Instant,
+    ) -> Result<Self, String> {
+        if directory
+            .join("bootstrap.json")
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
+            Self::recover(directory, catalog, match_id, now)
+        } else {
+            Self::create(directory, catalog, config, match_id, now)
+        }
+    }
+    /// Creates the worker in a new or empty private directory.
     pub fn create(
         directory: &Path,
         catalog: Catalog,
@@ -490,14 +517,19 @@ impl Worker {
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
-            fs::DirBuilder::new()
-                .mode(0o700)
-                .create(directory)
-                .map_err(|e| e.to_string())?;
+            match fs::DirBuilder::new().mode(0o700).create(directory) {
+                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                    return Err(e.to_string());
+                }
+                _ => {}
+            }
         }
         #[cfg(not(unix))]
         {
             return Err("worker storage requires Unix private directories".into());
+        }
+        if directory.join("bootstrap.json").exists() {
+            return Err("worker already created".into());
         }
         let kept = std::sync::Arc::new(catalog.clone());
         let prepared = Prepared::admit_pod(catalog.clone(), config.clone())
@@ -547,9 +579,11 @@ impl Worker {
             ),
             automation: None,
             last_automated: None,
+            step_budget: STEP_BUDGET,
             autopilot: Default::default(),
             catalog: kept.clone(),
             halted: false,
+            snapshot_sequence: 0,
         })
     }
     pub fn recover(
@@ -578,23 +612,10 @@ impl Worker {
         {
             return Err("worker bootstrap identity mismatch".into());
         }
-        let checkpoint = bounded_read(
-            &directory.join("checkpoint0.json"),
-            INITIAL_CHECKPOINT_BYTES,
-        )?;
-        if sha256(checkpoint.as_bytes()) != bootstrap.checkpoint_sha256 {
-            return Err("initial checkpoint file hash mismatch".into());
-        }
         let kept = std::sync::Arc::new(catalog.clone());
         let prepared = Prepared::admit_pod(catalog, bootstrap.config.clone())
             .map_err(|e| format!("match admission: {e:?}"))?;
         let identity = WorkerIdentity::from_prepared(&prepared, &bootstrap.match_id);
-        let game = Game::restore(prepared, &checkpoint)?;
-        if game.rule_boundary() != 0
-            || game.state_digest() != Ok(bootstrap.initial_state_sha256.clone())
-        {
-            return Err("initial checkpoint is not boundary zero".into());
-        }
         let store = MatchStore::open(
             directory,
             &serde_json::to_value(&bootstrap).map_err(|e| e.to_string())?,
@@ -606,16 +627,72 @@ impl Worker {
         // IPC or policy. Its expected head is NOT a verified digest cache while
         // a batch is in flight. No Worker is constructed until every actual
         // after-State hash, every ledger proof and every global check passes.
-        let mut cursor = ReplayCursor {
-            game,
-            host: HostState::default(),
-            recent: Recent::default(),
-            expected_head: Head {
-                sequence: 0,
-                boundary: 0,
-                state_sha256: Some(bootstrap.initial_state_sha256),
-            },
+        let (mut cursor, prior_commands) = match store.snapshot()? {
+            // Start at the newest snapshot: its recomputed digest must be the
+            // one its step-end record bound, and that record's host state is
+            // the cursor's. Only the records after it replay.
+            Some(snapshot) => {
+                let record = store
+                    .records_after(snapshot.sequence.checked_sub(1).ok_or("snapshot at 0")?, 1)?
+                    .pop()
+                    .filter(|record| record.head.sequence == snapshot.sequence)
+                    .ok_or("snapshot record is missing")?;
+                let game = Game::restore_committed(
+                    prepared,
+                    &snapshot.body,
+                    record
+                        .head
+                        .state_sha256
+                        .as_deref()
+                        .ok_or("snapshot record binds no digest")?,
+                )?;
+                let host = strict_read::<WorkerRecord>(&canonical(&record.record)?)?.after_host;
+                if game.rule_boundary() != record.head.boundary {
+                    return Err("snapshot boundary differs from its record".into());
+                }
+                let mut recent = Recent::default();
+                for seat in 0..4u8 {
+                    let index = usize::from(seat);
+                    let mut entries = store.latest_entries(seat)?.1;
+                    entries.retain(|entry| entry.cursor.get() <= host.viewer_cursors[index]);
+                    recent.seed(index, &entries)?;
+                }
+                let cursor = ReplayCursor {
+                    game,
+                    host,
+                    recent,
+                    expected_head: record.head,
+                };
+                (cursor, snapshot.commands)
+            }
+            None => {
+                let checkpoint = bounded_read(
+                    &directory.join("checkpoint0.json"),
+                    INITIAL_CHECKPOINT_BYTES,
+                )?;
+                if sha256(checkpoint.as_bytes()) != bootstrap.checkpoint_sha256 {
+                    return Err("initial checkpoint file hash mismatch".into());
+                }
+                let game = Game::restore(prepared, &checkpoint)?;
+                if game.rule_boundary() != 0
+                    || game.state_digest() != Ok(bootstrap.initial_state_sha256.clone())
+                {
+                    return Err("initial checkpoint is not boundary zero".into());
+                }
+                let cursor = ReplayCursor {
+                    game,
+                    host: HostState::default(),
+                    recent: Recent::default(),
+                    expected_head: Head {
+                        sequence: 0,
+                        boundary: 0,
+                        state_sha256: Some(bootstrap.initial_state_sha256),
+                    },
+                };
+                (cursor, [0; 4])
+            }
         };
+        let snapshot_sequence = cursor.expected_head.sequence;
         let mut hashes = AfterHashPool::new()?;
         let mut commands = std::collections::BTreeSet::new();
         let page_size = u32::try_from(BATCH_SIZE).map_err(|_| "recovery page bound")?;
@@ -657,13 +734,17 @@ impl Worker {
         for seat in 0..4u8 {
             let expected_commands = commands.iter().filter(|(owner, _)| *owner == seat).count();
             if store.command_count(seat)?
-                != u64::try_from(expected_commands).map_err(|_| "command count overflow")?
+                != u64::try_from(expected_commands)
+                    .ok()
+                    .and_then(|tail| tail.checked_add(prior_commands[usize::from(seat)]))
+                    .ok_or("command count overflow")?
                 || store.execution_count(seat)? != store.command_count(seat)?
             {
                 return Err("orphan command idempotency rows".into());
             }
             // The durable resume rows are exactly the replayed latest
-            // publications; replay already proved each one's recorded hash.
+            // publications; replay already proved each recorded hash after
+            // the snapshot, and rows from before it seeded the cursor.
             if store.latest_entries(seat)?
                 != (
                     cursor.host.viewer_cursors[usize::from(seat)],
@@ -701,8 +782,10 @@ impl Worker {
             halted: false,
             automation: None,
             last_automated: None,
+            step_budget: STEP_BUDGET,
             autopilot: Default::default(),
             catalog: kept.clone(),
+            snapshot_sequence,
         })
     }
     /// Pure worker-owned query. No durable writes, publication or action-clock charge.
@@ -1165,14 +1248,25 @@ impl Worker {
         }
         self.store.begin_batch()?;
         let result = operation(self, now).and_then(|_| self.automate());
-        // The step's last record binds the digest of the state it left.
+        // The step's last record binds the digest of the state it left, and
+        // every `SNAPSHOT_RECORDS` that state's snapshot too.
+        let due = self.head.sequence >= self.snapshot_sequence + SNAPSHOT_RECORDS;
         let digest = match self.head.state_sha256 {
-            None => self.game.state_digest().map(Some),
-            Some(_) => Ok(None),
+            None if due => self
+                .game
+                .snapshot_with_digest()
+                .map(|(snapshot, digest)| (Some(digest), Some(snapshot))),
+            None => self.game.state_digest().map(|digest| (Some(digest), None)),
+            Some(_) => Ok((None, None)),
         };
-        let synced = digest.and_then(|digest| self.store.end_batch(digest));
+        let synced = digest.and_then(|(digest, snapshot)| self.store.end_batch(digest, snapshot));
         match synced {
-            Ok(Some(head)) => self.head = head,
+            Ok(Some(head)) => {
+                if due {
+                    self.snapshot_sequence = head.sequence;
+                }
+                self.head = head;
+            }
             Ok(None) => {}
             Err(reason) => {
                 self.halted = true;
@@ -1214,35 +1308,45 @@ impl Worker {
         let pace = seats.automation.pace;
         let (mut answered, mut advances) = (0, 0);
         let started = Instant::now();
+        // The last thing done was an autopilot answer, not yet advanced past.
+        let mut piloted = false;
         loop {
             if self.halted {
                 return Ok(false);
             }
-            if answered >= AUTOMATED_STEPS
-                || advances >= 4 * AUTOMATED_STEPS
-                || started.elapsed() >= STEP_BUDGET
-            {
-                return Ok(true);
-            }
+            // A step does one thing at least before its bounds end it.
+            let spent = answered + advances > 0
+                && (answered >= AUTOMATED_STEPS
+                    || advances >= 4 * AUTOMATED_STEPS
+                    || started.elapsed() >= self.step_budget);
             match self.host.phase {
                 WorkerPhase::Running => {
+                    if spent && !piloted {
+                        return Ok(true);
+                    }
                     self.advance(Instant::now())?;
                     advances += 1;
+                    piloted = false;
                     continue;
                 }
                 WorkerPhase::Waiting => {}
                 _ => break,
             }
-            // A seat's own autopilot answers first and is never paced: the
-            // decisions it answers never reach a step boundary.
+            // A seat's own autopilot answers first, past the soft bound, and
+            // is never paced: the decisions it answers never reach a step
+            // boundary, so the client never sees one open and answers it too.
             if let Some((seat, token, answer)) = self.piloted(seats)? {
                 answered += 1;
-                if !self.piloted_answer(seat, token.clone(), answer)? {
+                piloted = self.piloted_answer(seat, token.clone(), answer)?;
+                if !piloted {
                     let pilot = &mut self.autopilot[usize::from(seat)];
                     pilot.pay = None;
                     pilot.skip = Some(token);
                 }
                 continue;
+            }
+            if spent {
+                return Ok(true);
             }
             let Some(seat) =
                 (0..4u8).find(|&s| seats.automated(s) && self.host.ready[usize::from(s)])
@@ -2148,6 +2252,8 @@ mod tests {
             seats: [false, true, true, true],
             pace: Duration::ZERO,
         }));
+        // Every step ends at its bound, so each can publish.
+        worker.step_budget = Duration::ZERO;
         let pilot = |worker: &mut Worker, pay: Option<AutoPay>| {
             let mut paying = false;
             let request = AutopilotRequest {
@@ -2170,11 +2276,22 @@ mod tests {
             (status, paying)
         };
         let run = |worker: &mut Worker, mut status: ExecutionStatus| {
-            for _ in 0..1000 {
+            for _ in 0..10_000 {
                 if !matches!(status, ExecutionStatus::Running) {
                     return status;
                 }
                 status = worker.step(Instant::now(), Worker::advance).unwrap();
+                // One stop: no committed step, bounded ones included, shows
+                // the human an empty-stack priority but its Main 1.
+                if let crate::protocol::ResumeState::Available { observation: o } =
+                    worker.resume(0).unwrap().state
+                    && o.view.stack.is_empty()
+                    && o.decision
+                        .is_some_and(|d| matches!(d.reason, Reason::Priority))
+                {
+                    let turn = (o.view.turn.step, o.view.turn_owner);
+                    assert_eq!(turn, (TurnStep::PrecombatMain, o.view.viewer));
+                }
             }
             panic!("worker progress limit");
         };
@@ -2185,14 +2302,6 @@ mod tests {
             assert!(matches!(status, ExecutionStatus::Waiting));
             let observation = observe(&worker.game, 0).unwrap();
             let decision = observation.decision.clone().unwrap();
-            let view = &observation.view;
-            // One stop: an empty-stack priority reaches the human only there.
-            if id > 0 && matches!(decision.reason, Reason::Priority) && view.stack.is_empty() {
-                assert_eq!(
-                    (view.turn.step, view.turn_owner),
-                    (TurnStep::PrecombatMain, view.viewer)
-                );
-            }
             if let Some(PaymentAdvice::Answer { stack, .. } | PaymentAdvice::Plan { stack, .. }) =
                 payment_advice(&worker.catalog, &observation)
             {
@@ -2223,7 +2332,10 @@ mod tests {
                 seed: 0,
                 deadline: Instant::now(),
             };
-            let answer = human.decide(&input).unwrap();
+            // The human passes turn 1, so bot turns run before it pays.
+            let pass = crate::autopilot::offered_pass(&decision);
+            let pass = pass.filter(|_| observation.view.turn.number == 1);
+            let answer = pass.unwrap_or_else(|| human.decide(&input).unwrap());
             let request = request(
                 &worker,
                 0,
@@ -2563,6 +2675,43 @@ mod tests {
         assert_eq!(recovered.head, expected_head);
         assert_eq!(recovered.host, expected_host);
         assert_eq!(recovered.game.state_digest().unwrap(), expected_sha);
+    }
+    #[test]
+    fn snapshot_and_tail_recovery_matches_a_full_replay() {
+        use crate::policy::{Automation, Seats};
+        let (temp, mut worker) = create();
+        worker.set_automation(Seats::scripted(Automation {
+            seats: [true; 4],
+            pace: Duration::ZERO,
+        }));
+        while worker.snapshot_sequence == 0 {
+            worker
+                .step(now(&worker), |w, at| match w.host.phase {
+                    WorkerPhase::Running => w.advance(at),
+                    _ => Ok(ExecutionStatus::Waiting),
+                })
+                .unwrap();
+        }
+        // Records outside a step form the replayed tail.
+        worker.clock(ClockControl::Pause, now(&worker)).unwrap();
+        worker.clock(ClockControl::Resume, now(&worker)).unwrap();
+        drop(worker);
+        let state = |w: Worker| {
+            let latest: Vec<_> = (0..4)
+                .map(|s| w.recent.latest_entries(s).unwrap())
+                .collect();
+            (w.head, w.host, w.game.state_digest().unwrap(), latest)
+        };
+        let recover = || Worker::recover(&temp.pod(), catalog(), "a1", Instant::now());
+        let snapshot = recover().unwrap();
+        assert!(snapshot.snapshot_sequence + 2 == snapshot.head.sequence);
+        let snapshot = state(snapshot);
+        let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
+        db.execute("UPDATE snapshot SET sequence=sequence-1", [])
+            .unwrap();
+        assert!(recover().is_err());
+        db.execute("DELETE FROM snapshot", []).unwrap();
+        assert_eq!(state(recover().unwrap()), snapshot);
     }
     #[test]
     fn exact_recovery_rejects_version_operation_hash_host_and_checkpoint_corruption() {

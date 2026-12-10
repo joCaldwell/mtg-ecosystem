@@ -10,7 +10,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commander: catalog.definitions[0].oracle_id, cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block', options: { consume?: number; step?: string; aimed?: boolean } = {}) {
+async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block', options: { consume?: number; step?: string; aimed?: boolean; late?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -68,26 +68,29 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land'
   const advised: unknown[] = [], consumed = new Set<string>();
   if (mode === 'payment') read.state.observation.decision_context = { source: { kind: 'spell', oracle_id: 'synthetic-source', text: '' } };
   const commands: unknown[] = [];
+  // `late`: the first command's reply waits for `release`; Main 2's priority is already published.
+  let release = () => {}; const released = new Promise<void>(resolve => { release = resolve; });
   await page.route('**/client-config.json', route => route.fulfill({ json: { client_config_version: 1, server_origin: 'http://127.0.0.1:18741' } }));
   await page.route('**/v1/**', async route => {
     const incoming = route.request(), path = new URL(incoming.url()).pathname;
     if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog } }); return; }
     if (path.endsWith('/presentation')) { await route.fulfill({ status: 404, json: {} }); return; }
     if (path.endsWith('/resume')) { await route.fulfill({ json: read }); return; }
-    if (path.endsWith('/events')) return fulfillStream(route);
+    // A view committed past the reader's cursor comes as one full view.
+    if (path.endsWith('/events')) return fulfillStream(route, () => read.state.status === 'available' ? [{ cursor: read.next, publication: { kind: 'view_replaced', observation: read.state.observation } }] : []);
     if (path.endsWith('/payment-advice') && incoming.method() === 'POST') {
       const asked = JSON.parse(incoming.postData()!); advised.push(asked);
       await route.fulfill({ json: { protocol_version: 2, revision: asked.expected_revision, token: asked.token, ...(advice[asked.token] ?? { kind: 'none' }) } }); return;
     }
     if (path.endsWith('/commands') && incoming.method() === 'POST') {
       const body = incoming.postData()!, command = JSON.parse(body);
-      const saved = await page.evaluate(async () => {
+      const saved = () => page.evaluate(async () => {
         const db = await new Promise<IDBDatabase>((resolve, reject) => { const open = indexedDB.open('multiverse-command-journal', 1); open.onsuccess = () => resolve(open.result); open.onerror = () => reject(Error('journal')); });
         try { return await new Promise<string[]>((resolve, reject) => { const get = db.transaction('commands').objectStore('commands').getAll(); get.onsuccess = () => resolve(get.result.map(record => record.exactBody)); get.onerror = () => reject(Error('journal')); }); }
         finally { db.close(); }
       });
       if (read.state.status !== 'available') throw Error('fixture');
-      expect(saved.includes(body)).toBe(true); expect(command.expected_revision).toBe(read.next); expect(command.command.token).toBe(read.state.observation.decision?.token);
+      await expect.poll(saved).toContain(body); expect(command.expected_revision).toBe(read.next); expect(command.command.token).toBe(read.state.observation.decision?.token);
       commands.push(command.command.answer);
       if (commands.length <= (options.consume ?? 0)) {
         consumed.add(command.command_id);
@@ -99,6 +102,11 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land'
         if (!decision) next.state.observation.view.stack[0]!.cast_complete = true;
         read = next;
       }
+      if (options.late && commands.length === 1 && read.state.status === 'available') {
+        consumed.add(command.command_id); read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1));
+        if (read.state.status === 'available') Object.assign(read.state.observation, { decision: { ...request, token: 'synthetic-next' } }).view.turn.step = 'postcombat_main' as never;
+        await released;
+      }
       await route.fulfill({ json: { status: 'accepted', command_id: command.command_id } }); return;
     }
     if (/\/commands\/[a-f0-9]{32}$/.test(path)) { const id = path.split('/').at(-1)!; await route.fulfill({ json: { command_id: id, status: { status: consumed.has(id) ? 'consumed_by_rules' : 'pending' } } }); return; }
@@ -109,7 +117,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land'
   await expect(page.getByRole('heading', { name: 'Connected, Seat 1', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Open live table' }).click();
   await expect(page.getByRole('region', { name: 'Live table', exact: true })).toBeVisible();
-  return { commands, advised, handle: hand[0]!.handle, names: hand.slice(0, 3).map(object => object.handle) };
+  return { commands, advised, release, handle: hand[0]!.handle, names: hand.slice(0, 3).map(object => object.handle) };
 }
 
 test('live supplied discard submits its original context and journals exact bytes before sending', async ({ page }) => {
@@ -197,6 +205,16 @@ test('Space passes priority from the table, once', async ({ page }) => {
   await page.keyboard.press('Space');
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
+});
+test('Space on the next priority while the last pass is unanswered is sent when the answer comes', async ({ page }) => {
+  const proof = await host(page, 'priority', { late: true });
+  await page.getByRole('region', { name: 'Live table', exact: true }).focus();
+  await page.keyboard.press('Space');
+  await expect(ownSteps(page).getByRole('button', { name: 'Main 2', exact: true })).toHaveAttribute('aria-current', 'step');
+  await page.keyboard.press('Space');
+  proof.release();
+  // The host checks the second command answers the new token.
+  await expect.poll(() => proof.commands.length).toBe(2);
 });
 
 test('turning off the current stop passes once, and without an account nothing is stored', async ({ page }) => {
