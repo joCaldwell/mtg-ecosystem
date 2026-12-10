@@ -27,3 +27,6 @@
   font-size: var(--text-sm);
   cursor: pointer;
 }
+
+.unfold { min-height: var(--tap); padding: 0; color: var(--muted); font-size: var(--text-sm); }
+.unfold:hover { color: var(--text); }

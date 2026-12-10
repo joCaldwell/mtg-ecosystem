@@ -57,7 +57,7 @@ try {
   await draft.fill("Keep this unsaved brief while browsing long shortlist notes.");
 
   // Compact rows across min/wide/reset panel widths.
-  for (const [key, expected] of [["Home", 340], ["End", 640], ["reset", defaultWidth]]) {
+  for (const [key, expected] of [["Home", 360], ["End", 640], ["reset", defaultWidth]]) {
     if (key === "reset") await resize.dblclick();
     else { await resize.focus(); await resize.press(key); }
     await settle(page, watch);
@@ -129,7 +129,7 @@ try {
   assert.equal(await list.locator("button[data-oracle-id]").count(), 0, "nonmatching main-deck rows are hidden");
   const filteredBox = await rows.first().boundingBox();
   assert(Math.abs(filteredBox.width - normalWidth) <= 1, "single match keeps original column width");
-  assert.equal(await maybe.getByText(`1 of ${notes.length} · outside the 100`, { exact: true }).count(), 1);
+  assert.equal(await maybe.getByText(`1 of ${notes.length}, outside the 100`, { exact: true }).count(), 1);
   // Clicking the price end of the filtered row still opens the Maybe note; ? and Space work on the filtered row.
   await page.mouse.click(filteredBox.x + filteredBox.width - 4, filteredBox.y + filteredBox.height / 2);
   await settle(page, watch);

@@ -1,7 +1,7 @@
-//! CR 701.21a, 614.6, 733.1: a paid sacrifice keeps the actual move,
+//! CR 701.21a, 614.6, 734.1: a paid sacrifice keeps the actual move,
 //! including any redirect that replaced the graveyard destination.
 //! The engine's inverse supports graveyard and exile destinations.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use history_query::{HistoryAppearance, HistoryFact, HistoryId};
 use linked_returns::ExileLink;

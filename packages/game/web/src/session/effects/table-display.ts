@@ -13,6 +13,7 @@ const MARKS_KEY = 'multiverse.game.effect-marks.v1';
 const SOUND_KEY = 'multiverse.game.move-sound.v1';
 const ROWS_KEY = 'multiverse.game.rows.v1';
 const CARD_MARKS_KEY = 'multiverse.game.card-marks.v1';
+const TEXT_CARDS_KEY = 'multiverse.game.text-cards.v1';
 export function effectsPanelKey(account: string): string {
   return `${PANEL_KEY}:${account}`;
 }
@@ -57,6 +58,13 @@ export function loadCardMarks(account: string | undefined, storage: DisplayStora
 }
 export function saveCardMarks(account: string | undefined, on: boolean, storage: DisplayStorage | undefined = browserStorage()): void {
   save(account && `${CARD_MARKS_KEY}:${account}`, on ? 'on' : 'off', storage);
+}
+/** Cards drawn as text instead of images: off by default. */
+export function loadTextCards(account: string | undefined, storage: DisplayStorage | undefined = browserStorage()): boolean {
+  return load(account && `${TEXT_CARDS_KEY}:${account}`, storage) === 'text';
+}
+export function saveTextCards(account: string | undefined, on: boolean, storage: DisplayStorage | undefined = browserStorage()): void {
+  save(account && `${TEXT_CARDS_KEY}:${account}`, on ? 'text' : 'images', storage);
 }
 /** A short tone when it becomes the viewer's move: off by default. */
 export function loadMoveSound(account: string | undefined, storage: DisplayStorage | undefined = browserStorage()): boolean {

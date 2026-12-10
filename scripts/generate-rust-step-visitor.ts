@@ -176,6 +176,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
       if (key === "upTo" && trueFlag !== undefined) onlyIf(trueFlag, "Limit");
       if (key === "allowRepeat" || key === "permission") onlyIf(present, "May");
       if (key === "countered") onlyIf(present, "Condition");
+      // CR 707.9f: an entry counter's "if it's a creature".
+      if (key === "entrantType") onlyIf(present, "Condition");
       // The nested condition already carries the printed "if".
       if (key === "conditionalCount") onlyIf(present, "May");
       if (key === "conditionKind") {

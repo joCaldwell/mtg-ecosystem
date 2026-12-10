@@ -1,5 +1,5 @@
 //! CR 400.7, 406.3–4, 607.2a, 608.2h and 702.75a–b.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 /// Stored on the exact exile object. Moving or removing that object discards

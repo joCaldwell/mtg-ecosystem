@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { errorWords } from "../../api/transport.ts";
 import type { Currency, PublicDeckQuery, PublicDeckSort, PublicDeckTile } from "../../api/client.ts";
 import { APP_TITLE, useScrollRestore } from "../../app/routes.ts";
-import { Button, EmptyState, ErrorLine, ErrorPanel, Icon, Loading, MultiSelect, Page, PageHeader, Segmented, Select, Text, TextField } from "../../ui/index.ts";
+import { Button, EmptyState, ErrorLine, ErrorPanel, Icon, Loading, MultiSelect, Page, Select, TextField } from "../../ui/index.ts";
 import { PublicShell } from "../public/PublicShell.tsx";
 import { amount, DeckTiles, publicDecks, search, type PublicDeckListing } from "./DeckTile.tsx";
 import styles from "./BrowsePage.module.css";
@@ -44,14 +44,14 @@ function queryOf(f: Filters): PublicDeckQuery {
   };
 }
 
-/** Inside the signed-in app. */
+/** Inside the signed-in app. The navigation names the page; the heading is for screen readers. */
 export function BrowsePage() {
-  return <Page width="lg" header={<PageHeader title="Browse decks" />}><BrowseDecks /></Page>;
+  return <Page width="lg"><h1 className="visually-hidden">Browse decks</h1><BrowseDecks /></Page>;
 }
 
 /** Signed out: the shared pages' frame. */
 export function PublicBrowse() {
-  return <PublicShell><div className={styles.public}><PageHeader title="Browse decks" /><div className={styles.column}><BrowseDecks /></div></div></PublicShell>;
+  return <PublicShell><div className={styles.public}><div className={styles.column}><h1 className="visually-hidden">Browse decks</h1><BrowseDecks /></div></div></PublicShell>;
 }
 
 function BrowseDecks() {
@@ -102,9 +102,9 @@ function BrowseDecks() {
   const onlyLeader = leader !== null && !narrowed;
 
   return <div className={styles.body}>
+    <TextField ref={find} className={styles.search} type="search" aria-label="Find a deck" value={text}
+      onChange={e => setText(e.target.value)} placeholder="Search decks, commanders, cards or players" />
     <div className={styles.toolbar} role="group" aria-label="Deck filters">
-      <TextField ref={find} className={styles.search} type="search" aria-label="Find a deck" value={text}
-        onChange={e => setText(e.target.value)} placeholder="Deck, card or player" />
       <div className={`${styles.filter} ${styles.colours}`}><MultiSelect compact label="Colours" placeholder="Any colours" options={COLORS} value={filters.colors}
         onChange={next => {
           // Colourless is an identity of its own, not a colour beside others.
@@ -114,17 +114,17 @@ function BrowseDecks() {
       <Select className={styles.filter} aria-label="Budget" value={filters.budget} onChange={budget => set({ budget })}
         options={[{ value: "", label: "Any budget" }, ...BUDGETS.map(c => ({ value: String(c), label: `Under ${amount(c, currency)}` }))]} />
       <Select className={styles.filter} aria-label="Power" value={filters.power} onChange={power => set({ power })}
-        options={[{ value: "", label: "Any power" }, ...BRACKETS.map((name, i) => ({ value: String(i + 1), label: `${i + 1} · ${name}` }))]} />
+        options={[{ value: "", label: "Any power" }, ...BRACKETS.map((name, i) => ({ value: String(i + 1), label: `Bracket ${i + 1}, ${name}` }))]} />
       {filters.commander && <Button className={styles.filter} icon={<Icon name="close" />} aria-label={`Remove filter: led by ${leader ?? "one commander"}`}
         onClick={() => { set({ commander: "" }); find.current?.focus(); }}>{leader ? `Led by ${leader}` : "Commander"}</Button>}
-      <Segmented className={styles.sort} label="Sort" options={SORTS} value={filters.sort} onChange={sort => set({ sort })} />
+      <Select className={`${styles.filter} ${styles.sort}`} aria-label="Sort" value={filters.sort} onChange={sort => set({ sort: sort as PublicDeckSort })} options={SORTS} />
     </div>
     {!current ? <Loading />
       : current.decks.length === 0 ? (current.error ? <ErrorPanel title="Couldn't load public decks" onRetry={() => setAttempt(n => n + 1)}>{current.error}</ErrorPanel>
         : <EmptyState icon="search" title={onlyLeader ? `No public ${leader} decks yet` : filtered ? "No public decks match" : "No public decks yet"}
             action={filtered ? <Button onClick={clear}>Clear filters</Button> : undefined} />)
       : <>
-        <Text size="sm" tone="muted" role="status" className={styles.count}>{current.total} public deck{current.total === 1 ? "" : "s"}</Text>
+        <span role="status" className="visually-hidden">{current.total} public deck{current.total === 1 ? "" : "s"}</span>
         <DeckTiles decks={current.decks} />
         {current.error ? <ErrorLine action={{ label: "Try again", onAction: showMore }}>Couldn't load more decks. {current.error}</ErrorLine>
           : current.next && <Button className={styles.more} onClick={showMore} disabled={more}>{more ? "Loading…" : "Show more"}</Button>}

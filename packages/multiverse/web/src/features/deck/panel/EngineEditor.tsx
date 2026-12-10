@@ -96,7 +96,7 @@ export function EngineEditor({ engine, onClose }: { engine?: Engine; onClose: ()
 
         <div className={styles.pieces}>
           <Text tone="soft" size="sm">
-            Pieces · {pieces.length}
+            Pieces ({pieces.length})
           </Text>
           {pieces.map((p) => (
             <div key={p.oracle_id} className={styles.piece}>

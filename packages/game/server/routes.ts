@@ -1,5 +1,15 @@
 import { ServiceError, type ApplicationRequest } from "@mtg-ecosystem/deck-builder/application";
 import type { createGameCoordinator } from "./games.ts";
+import { gzipSync } from "node:zlib";
+/** Gzip (RFC 9110 §8.4.1.3) when the client accepts it: a page of views shrinks many-fold. */
+function gzipped(accept: string | undefined, body: string): Buffer | null {
+  if (body.length < 1024) return null;
+  const accepted = String(accept ?? "").split(",").some(part => {
+    const [coding, ...params] = part.trim().toLowerCase().split(";");
+    return coding === "gzip" && !params.some(p => /^\s*q=0(\.0*)?\s*$/.test(p));
+  });
+  return accepted ? gzipSync(body, { level: 3 }) : null;
+}
 function num(value: unknown, name = "number", min = 0): number {
   if ((typeof value !== "number" && typeof value !== "string") || String(value).trim() === "") throw new ServiceError(`${name} must be an integer`);
   const n = Number(value);
@@ -34,9 +44,14 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     const path = `/${nativePath[2]}${url.search}`;
     const originalPath = (req.url ?? "").split("?")[0];
     if (!originalPath.startsWith("/") || originalPath.startsWith("//") || originalPath.includes("%") || originalPath.includes("\\") || /(^|\/)\.{1,2}(\/|$)/.test(originalPath)) return json(400, { error: "Invalid native path" });
-    const reply = await games.nativeProxy(actor, nativePath[1], { method: req.method, path, body, authorization: authorization ?? "" });
-    res.writeHead(reply.status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-    res.end(reply.body); return;
+    // A browser that leaves (reload, navigation) cancels its relayed request,
+    // so a held long poll frees the seat's poll at once.
+    const gone = new AbortController();
+    res.once("close", () => { if (!res.writableFinished) gone.abort(); });
+    const reply = await games.nativeProxy(actor, nativePath[1], { method: req.method, path, body, authorization: authorization ?? "" }, gone.signal);
+    const packed = gzipped(req.headers["accept-encoding"], reply.body);
+    res.writeHead(reply.status, { "Content-Type": "application/json", "Cache-Control": "no-store", Vary: "Accept-Encoding", ...(packed ? { "Content-Encoding": "gzip", "Content-Length": packed.length } : {}) });
+    res.end(packed ?? reply.body); return;
   }
   const body = req.method === "POST" ? await readJson(req) : {};
   const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end))?$/);

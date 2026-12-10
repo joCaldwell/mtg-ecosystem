@@ -1,100 +1,51 @@
 use super::*;
+use serde_json::json;
 
 fn fixture() -> Game {
     Game::new(FixtureCatalog::Base.admit(ScenarioConfig::combat_game()))
 }
-fn base_view() -> PermittedView {
-    let game = fixture();
-    let mut view = game.state.knowledge.visibility[0]
-        .last_view
-        .as_ref()
-        .unwrap()
-        .to_public();
-    let object = view
-        .objects
-        .iter()
-        .find(|object| {
-            object.owner == PlayerId(0)
-                && object
-                    .characteristics
-                    .as_ref()
-                    .is_some_and(|c| c.kind == CardKind::Creature)
-        })
-        .unwrap()
-        .clone();
-    // Add populated public rows to the serialization-only fixture.
-    let target = VisibleTarget {
-        announced: object.handle.clone(),
-        current: Some(object.handle.clone()),
-    };
-    view.effects.push(VisibleEffect::Continuous {
-        handle: EffectHandle("v0-effect-1".into()),
-        origin: VisibleEffectSource {
-            source: target.clone(),
-            oracle_id: object.oracle_id.clone(),
-            controller: object.controller,
-        },
-        targets: vec![target],
-        changes: vec![ResolvedChange::PowerToughness {
-            deltas: vec![VisiblePtDelta {
-                power: 1.into(),
-                toughness: 1.into(),
-            }],
-        }],
-        duration: VisibleDuration::EndOfTurn { turn: 1 },
-    });
-    view.commanders.push(VisibleCommander {
-        designation: "cache-test-commander".into(),
-        oracle_id: object.oracle_id.clone(),
-        history: CommanderHistory {
-            owner: object.owner,
-            color_identity: vec![],
-            command_casts: BTreeMap::new(),
-            combat_damage: BTreeMap::new(),
-        },
-    });
-    view.objects = vec![object];
-    view
-}
+
 fn check_views(views: &[PermittedView]) {
-    let original = views.to_vec();
+    let orig = views.to_vec();
     let mut stored = stored_history::StoredHistory::default();
-    for view in views {
-        stored.push_public(view.clone());
-    }
-    let mut segmented = vec![b'['];
-    for (index, view) in stored.iter().enumerate() {
-        if index != 0 {
-            segmented.push(b',');
+    views.iter().for_each(|v| stored.push_public(v.clone()));
+    let mut seg = vec![b'['];
+    for (i, v) in stored.iter().enumerate() {
+        if i != 0 {
+            seg.push(b',');
         }
-        view.write_canonical(&mut segmented).unwrap();
+        v.write_canonical(&mut seg).unwrap();
     }
-    segmented.push(b']');
-    assert_eq!(segmented, canonical(&views).unwrap().as_bytes());
-    let mut previous = ObjectBytes::new();
-    let mut bytes = vec![];
+    seg.push(b']');
+    let exp = canonical(&views).unwrap();
+    assert_eq!(seg, exp.as_bytes());
+    let (mut prev, mut bytes) = (ObjectBytes::new(), vec![]);
     raw(&mut bytes, b"[").unwrap();
-    for (index, view) in views.iter().enumerate() {
-        if index != 0 {
+    for (i, v) in views.iter().enumerate() {
+        if i != 0 {
             raw(&mut bytes, b",").unwrap();
         }
-        write_view(&mut bytes, view, &mut previous).unwrap();
-        assert!(previous.len() <= view.objects.len());
+        write_view(&mut bytes, v, &mut prev).unwrap();
+        assert!(prev.len() <= v.objects.len());
         assert!(
-            previous
-                .keys()
-                .all(|key| view.objects.iter().any(|object| &object.handle.0 == key))
+            prev.keys()
+                .all(|k| v.objects.iter().any(|o| &o.handle.0 == k))
         );
     }
     raw(&mut bytes, b"]").unwrap();
-    assert_eq!(bytes, canonical(&views).unwrap().as_bytes());
-    assert_eq!(sha256(&bytes), digest(&views).unwrap());
-    assert_eq!(views, original);
+    assert_eq!(
+        (bytes.as_slice(), sha256(&bytes), views),
+        (exp.as_bytes(), digest(&views).unwrap(), orig.as_slice())
+    );
 }
+
 #[test]
 fn every_object_field_change_invalidates_only_exact_equal_row_bytes() {
-    type Mutation = fn(&mut VisibleObject);
-    let mutations: [(&str, Mutation); 19] = [
+    fn ch(o: &mut VisibleObject) -> &mut Characteristics {
+        o.characteristics.as_mut().unwrap()
+    }
+    #[allow(clippy::type_complexity)]
+    let muts: [(&str, fn(&mut VisibleObject)); 19] = [
         ("marked damage", |o| o.marked_damage = (-123456789).into()),
         ("attack ready", |o| o.attack_ready = !o.attack_ready),
         ("handle", |o| o.handle.0 = "v0-雪\u{0}\"\\o".into()),
@@ -104,161 +55,105 @@ fn every_object_field_change_invalidates_only_exact_equal_row_bytes() {
         ("zone", |o| o.zone = Zone::Library { owner: PlayerId(3) }),
         ("tap", |o| o.tapped = !o.tapped),
         ("nullable characteristics", |o| o.characteristics = None),
-        ("kind", |o| {
-            o.characteristics.as_mut().unwrap().kind = CardKind::Land
-        }),
-        ("subtypes", |o| {
-            o.characteristics
-                .as_mut()
-                .unwrap()
-                .subtypes
-                .push("雪\u{0}\n".into())
-        }),
-        ("basic", |o| {
-            let c = o.characteristics.as_mut().unwrap();
-            c.basic = !c.basic
-        }),
-        ("legendary", |o| {
-            let c = o.characteristics.as_mut().unwrap();
-            c.legendary = !c.legendary
-        }),
-        ("mana generic", |o| {
-            o.characteristics.as_mut().unwrap().mana_cost.generic = 999.into()
-        }),
+        ("kind", |o| ch(o).kind = CardKind::Land),
+        ("subtypes", |o| ch(o).subtypes.push("雪\u{0}\n".into())),
+        ("basic", |o| ch(o).basic = !ch(o).basic),
+        ("legendary", |o| ch(o).legendary = !ch(o).legendary),
+        ("mana generic", |o| ch(o).mana_cost.generic = 999.into()),
         ("mana colors", |o| {
-            o.characteristics.as_mut().unwrap().mana_cost.colored = vec![Color::R, Color::B]
+            ch(o).mana_cost.colored = vec![Color::R, Color::B]
         }),
-        ("colors", |o| {
-            o.characteristics.as_mut().unwrap().colors = vec![Color::R]
-        }),
-        ("color identity", |o| {
-            o.characteristics.as_mut().unwrap().color_identity = vec![Color::U]
-        }),
-        ("power nullable", |o| {
-            o.characteristics.as_mut().unwrap().power = None
-        }),
-        ("toughness nullable", |o| {
-            o.characteristics.as_mut().unwrap().toughness = None
-        }),
+        ("colors", |o| ch(o).colors = vec![Color::R]),
+        ("color identity", |o| ch(o).color_identity = vec![Color::U]),
+        ("power nullable", |o| ch(o).power = None),
+        ("toughness nullable", |o| ch(o).toughness = None),
     ];
-    let base = base_view();
-    assert!(!base.effects.is_empty());
-    for (name, mutate) in mutations {
-        let mut changed = base.clone();
-        mutate(&mut changed.objects[0]);
-        assert_ne!(changed, base, "mutation {name}");
-        check_views(&[
-            base.clone(),
-            base.clone(),
-            changed.clone(),
-            changed,
-            base.clone(),
-        ]);
-    }
-    let mut changed = base.clone();
-    changed.objects[0].characteristics.as_mut().unwrap().power = Some((-999).into());
-    changed.objects[0]
-        .characteristics
-        .as_mut()
+    let mut base = rich_view();
+    let lv = fixture().state.knowledge.visibility[0]
+        .last_view
+        .as_ref()
         .unwrap()
-        .toughness = Some(1234567.into());
-    check_views(&[base.clone(), changed, base]);
+        .to_public();
+    let cr = lv
+        .objects
+        .into_iter()
+        .find(|o| {
+            o.owner == PlayerId(0)
+                && o.characteristics
+                    .as_ref()
+                    .is_some_and(|c| c.kind == CardKind::Creature)
+        })
+        .unwrap();
+    base.objects = vec![cr];
+    assert!(!base.effects.is_empty());
+    for (name, m) in muts {
+        let mut x = base.clone();
+        m(&mut x.objects[0]);
+        assert_ne!(x, base, "mutation {name}");
+        check_views(&[base.clone(), base.clone(), x.clone(), x, base.clone()]);
+    }
+    let mut x = base.clone();
+    let c = ch(&mut x.objects[0]);
+    (c.power, c.toughness) = (Some((-999).into()), Some(1234567.into()));
+    check_views(&[base.clone(), x, base]);
 }
 
 #[test]
 fn memoized_complete_views_preserve_every_field_through_fork_mutation_and_old_reference() {
-    // Serialization-domain fixtures, not admitted game histories: populate all
-    // optional fields, then mutate each root field independently after warming.
-    let mut value = serde_json::to_value(base_view()).unwrap();
-    value["setup"] = serde_json::json!({"round":2,"phase":"declare","players":[{"player":0,"kept":false,"mulligans_taken":2}]});
-    value["effects"] = serde_json::json!([{"effect":"prevent_damage","kind":"combat","handle":"雪\\e","origin":{"source":{"announced":"a","current":null},"oracle_id":"oracle\n雪","controller":0},"duration":{"duration":"end_of_turn","turn":9}}]);
-    value["combat"] =
-        serde_json::json!([{"attacker":"a","defender":1,"blocked":true,"blockers":["b"]}]);
-    value["commanders"] = serde_json::json!([{"designation":"c","oracle_id":"oracle","history":{"owner":0,"color_identity":["W"],"command_casts":{"0":"2"},"combat_damage":{"1":"21"}}}]);
-    value["stack"] = serde_json::json!([{"handle":"s","spell":"a","ability":null,"controller":0,"cast_complete":true,"targets":[{"announced":"old","current":null}],"entity_targets":[{"entity":"player","player":2}],"stack_targets":[{"announced":"s2","current":null}],"player_targets":[3]}]);
-    value["active"] = 0.into();
-    value["priority"] = 0.into();
-    let rich: PermittedView = serde_json::from_value(value.clone()).unwrap();
-    let alternatives = [
-        ("setup", serde_json::Value::Null),
-        ("effects", serde_json::json!([])),
-        ("combat", serde_json::json!([])),
-        ("viewer", serde_json::json!(3)),
-        ("active", serde_json::Value::Null),
-        ("turn_owner", serde_json::json!(3)),
-        (
-            "turn",
-            serde_json::json!({
-                "number": 999,
-                "step": "cleanup",
-                "lands_played": 1,
-                "schedule": {"begun": [{"phase": "beginning", "added": false}], "to_come": ["combat"]},
-            }),
-        ),
-        ("live_turn_order", serde_json::json!([])),
-        ("commanders", serde_json::json!([])),
-        ("priority", serde_json::Value::Null),
-        ("players", serde_json::json!([])),
-        ("objects", serde_json::json!([])),
-        ("stack", serde_json::json!([])),
-    ];
-    let fields = value
-        .as_object()
-        .unwrap()
-        .keys()
-        .cloned()
-        .collect::<BTreeSet<_>>();
+    let rich = rich_view();
+    let val = serde_json::to_value(&rich).unwrap();
+    let alts = json!([
+        ["setup", null], ["effects", []], ["combat", []], ["viewer", 3], ["active", null],
+        ["turn_owner", 3], ["live_turn_order", []], ["commanders", []], ["priority", null],
+        ["players", []], ["objects", []], ["stack", []],
+        ["turn", {"number":999,"step":"cleanup","lands_played":1,"schedule":{"begun":[{"phase":"beginning","added":false}],"to_come":["combat"]}}]
+    ]);
+    let alts = alts.as_array().unwrap();
+    let fields: BTreeSet<_> = val.as_object().unwrap().keys().cloned().collect();
     assert_eq!(
         fields,
-        alternatives
-            .iter()
-            .map(|(key, _)| key.to_string())
-            .collect(),
-        "new View fields need an explicit mutation case"
+        alts.iter()
+            .map(|r| r[0].as_str().unwrap().to_string())
+            .collect()
     );
-    let mut game = fixture();
-    game.state.knowledge.visibility[0].last_view = Some(rich.clone().into());
-    let original_sha = game.state_digest().unwrap();
-    let mut original_bytes = vec![];
-    game.state.knowledge.visibility[0]
-        .last_view
-        .as_ref()
-        .unwrap()
-        .write_canonical(&mut original_bytes)
-        .unwrap();
-    for (field, replacement) in alternatives {
-        let mut altered = value.clone();
-        altered[field] = replacement;
-        let changed: PermittedView = serde_json::from_value(altered).unwrap();
-        assert_ne!(rich, changed, "mutation {field} is ineffective");
-        let mut branch = game.fork();
-        branch.state.knowledge.visibility[0].last_view = Some(changed.clone().into());
-        check_views(&[rich.clone(), changed]); // Frozen former typed-object encoder.
-        let expected = canonical(&branch.state).unwrap();
-        let mut actual = vec![];
-        write_state(&branch.state, &mut actual).unwrap();
-        assert_eq!(actual, expected.as_bytes(), "field {field}");
-        assert_eq!(
-            branch.state_digest().unwrap(),
-            sha256(expected.as_bytes()),
-            "field {field}"
-        );
-        assert_ne!(
-            branch.state_digest().unwrap(),
-            original_sha,
-            "field {field}"
-        );
-        assert_eq!(game.state_digest().unwrap(), original_sha);
-        let mut parent_bytes = vec![];
-        game.state.knowledge.visibility[0]
+    let vbytes = |g: &Game| {
+        let mut b = vec![];
+        g.state.knowledge.visibility[0]
             .last_view
             .as_ref()
             .unwrap()
-            .write_canonical(&mut parent_bytes)
+            .write_canonical(&mut b)
             .unwrap();
-        assert_eq!(parent_bytes, original_bytes);
-        // Rewarm then mutate the already-unique entry again.
-        branch.state.knowledge.visibility[0].last_view = Some(rich.clone().into());
-        assert_eq!(branch.state_digest().unwrap(), original_sha);
+        b
+    };
+    let mut g = fixture();
+    g.state.knowledge.visibility[0].last_view = Some(rich.clone().into());
+    let (osha, obytes) = (g.state_digest().unwrap(), vbytes(&g));
+    let mut stored: stored_history::StoredPermittedView = rich.clone().into();
+    for row in alts {
+        let f = row[0].as_str().unwrap();
+        let mut alt = val.clone();
+        alt[f] = row[1].clone();
+        let ch: PermittedView = jval(alt);
+        assert_ne!(rich, ch, "mutation {f}");
+        stored.update_public(|v| *v = ch.clone());
+        let mut sb = vec![];
+        stored.write_canonical(&mut sb).unwrap();
+        assert_eq!(sb, canonical(&ch).unwrap().as_bytes());
+        let mut br = g.fork();
+        br.state.knowledge.visibility[0].last_view = Some(ch.clone().into());
+        check_views(&[rich.clone(), ch]);
+        let exp = canonical(&br.state).unwrap();
+        let mut act = vec![];
+        write_state(&br.state, &mut act).unwrap();
+        assert_eq!(act, exp.as_bytes(), "field {f}");
+        let bsha = br.state_digest().unwrap();
+        assert!(bsha == sha256(exp.as_bytes()) && bsha != osha);
+        assert_eq!(
+            (g.state_digest().unwrap(), vbytes(&g)),
+            (osha.clone(), obytes.clone())
+        );
+        br.state.knowledge.visibility[0].last_view = Some(rich.clone().into());
+        assert_eq!(br.state_digest().unwrap(), osha);
     }
 }

@@ -4,7 +4,7 @@
 // kind on that permanent. The condition is required to be exactly one
 // counter-kind threshold on one object, printed directly before this
 // instruction in the same sentence; anything else keeps the line failing.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Condition, CounterSpec, Effect, ObjectRef } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";

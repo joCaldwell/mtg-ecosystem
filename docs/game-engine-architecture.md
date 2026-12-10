@@ -2,7 +2,7 @@
 
 Kind: Architecture.
 
-Rules baseline: frozen [2026-09-25 Comprehensive Rules](https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt), SHA-256 `8d860e451f20f38865b725b42d82feb714c725373dd8f3b32b8652b3eeb070ca`. Card names identify witnesses, never mechanics; profiles select data.
+Rules baseline: frozen [2026-11-06 Comprehensive Rules](https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt), SHA-256 `524f5195a1e5f54bb13c735edf399ac717a4458e2713f398d1a3e6877186b829`. Card names identify witnesses, never mechanics; profiles select data.
 
 ## Pipeline
 
@@ -16,6 +16,7 @@ Rules baseline: frozen [2026-09-25 Comprehensive Rules](https://media.wizards.co
 
 ### Verb signatures
 
+- **Verb families:** `Verb::family` names the `kir::check` module that describes a verb (`VerbDesc`: operands, audit, nesting, capabilities, step facts). A new or extended verb edits its family module, not the walk in `check/mod.rs`.
 - **Absent ≠ zero:** an unexecuted producer yields absent, not `0`.
 - **Last-known information:** LKI is read-only (CR 400.7, 608.2h).
 - **Hidden zones and targets:** hand and library contents are never filtered-counted (CR 400.2). Illegal targets at resolution supply nothing (CR 608.2b).

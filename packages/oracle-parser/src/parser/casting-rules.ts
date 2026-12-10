@@ -2,7 +2,7 @@
 // permissions in permissions.ts that say which cards may be played from where.
 // CR 113.6e/601.3/506.8 (casting restrictions on the card itself), 305.2
 // (number of land plays), 401.5–6 (playing with hidden cards revealed).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 import type {
   Amount, CastTimingPoint, CastWindow, Condition, Duration, Effect, LandPlayAllowance, PlayerRef, StaticEffect,

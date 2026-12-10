@@ -1,7 +1,7 @@
 // "… unless its controller has ~ deal 5 damage to them." CR 118.12a: the
 // player may take the stated action instead; here that action is having a
 // source deal damage to them, which is damage dealt, not a cost paid.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Condition, PlayerRef, Sentence } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseAmount, parseEqualTo, parseObjectRef, parsePlayerRef } from "./refs.ts";

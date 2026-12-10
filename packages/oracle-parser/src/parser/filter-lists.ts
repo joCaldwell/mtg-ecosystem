@@ -4,7 +4,7 @@
 // the selected object matches any one member (CR 608.2c). A list must be
 // closed by "or" / "and/or"; members never carry their own article, which
 // would introduce a separate selection slot instead.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectFilter, ObjectRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

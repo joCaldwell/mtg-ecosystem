@@ -116,7 +116,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
         }
         // CR 113.7a, 113.10a: exactly a granted ability's effect names its
         // grant, the same grant its activated identity names, read from a
-        // face of the grantor (CR 712.18).
+        // face of the grantor (CR 712.15).
         let granted_activation = match e.origin.activated_ability {
             Some(ActivatedAbilityIdentity::Granted { grant }) => Some(grant),
             _ => None,
@@ -270,44 +270,12 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && *until == e.duration.until
                             && txn.valid_resolved_changes(e, changes, (root, path), saved, None)
                             && txn.valid_continuous_capture(e, what, targets);
-                        // CR 608.2c: one member of a per-player control change
-                        // ("each player gains control of all creatures they
-                        // own") gives that live player the cards they own.
-                        let per_player = path == [0]
-                            && announced_x.is_none()
-                            && match root {
-                                Node::ForEach {
-                                    var,
-                                    over: mtg_contracts::kir::Domain::Players { .. },
-                                    ..
-                                } => {
-                                    let owner = PlayerExpr::Is {
-                                        who: Ref::BoundVar { id: *var },
-                                    };
-                                    *until == e.duration.until
-                                        && matches!(changes.as_slice(), [Change::Controller { player }] if *player == owner)
-                                        && matches!(what, SetExpr::Matching { filter, .. }
-                                        if filter.0.contains(&Atom::OwnedBy { player: owner.clone() }))
-                                        && txn.valid_continuous_capture(e, what, targets)
-                                        && matches!(saved.as_slice(), [ResolvedChange::Controller { player: recipient }]
-                                        if txn.is_live(*recipient)
-                                            && targets.iter().all(|object| {
-                                                txn.state
-                                                    .rules
-                                                    .cards
-                                                    .get(&object.card)
-                                                    .is_some_and(|card| card.owner == *recipient)
-                                            }))
-                                        && targets.iter().any(on_battlefield)
-                                }
-                                _ => false,
-                            };
                         // CR 611.2a-b: the kind admits the stored duration.
                         let admitted = mtg_contracts::kir::ContinuousKind::duration_refusal(
                             what, changes, until,
                         )
                         .is_none();
-                        admitted && (direct || pooled || per_player)
+                        admitted && (direct || pooled)
                     }
                     // CR 400.7: a permitted card that has since left exile is
                     // a new object; the record stays and no longer applies.
@@ -591,8 +559,8 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && restriction == saved_restriction
                             && match (affects, saved_scope) {
                                 // CR 608.2b: one announced member, or one
-                                // legal member of a variable occurrence's
-                                // sole slot (CR 601.2c).
+                                // legal member of an announced group or of a
+                                // variable occurrence's sole slot (CR 601.2c).
                                 (
                                     S::Target {
                                         target:
@@ -611,7 +579,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                     },
                                     S::Target { target },
                                 ) => {
-                                    variable_occurrence(txn, e, slots)
+                                    (slots.len() >= 2 || variable_occurrence(txn, e, slots))
                                         && e.target_handles.len() == 4
                                         && txn.state.rules.cards.contains_key(&target.card)
                                 }
@@ -883,6 +851,30 @@ fn valid_resolved_changes(
                         toughness: t,
                     },
                 ) => base(power, p) && base(toughness, t) && (power != toughness || p == t),
+                // CR 108.3: each member still here returns to its live
+                // owner; a member whose owner left the game left with it
+                // (CR 800.4a).
+                (
+                    Change::Controller {
+                        player:
+                            PlayerExpr::OwnerOf {
+                                object: Ref::Recipient,
+                            },
+                    },
+                    ResolvedChange::Owners,
+                ) => targets.iter().all(|object| {
+                    txn.state
+                        .rules
+                        .objects
+                        .get(&object.card)
+                        .is_none_or(|current| current.id != *object)
+                        || txn
+                            .state
+                            .rules
+                            .cards
+                            .get(&object.card)
+                            .is_some_and(|card| txn.is_live(card.owner))
+                }),
                 (
                     Change::Controller { player },
                     ResolvedChange::Controller { player: recipient },

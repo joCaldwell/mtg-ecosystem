@@ -1,15 +1,15 @@
-// The queue: one entry per open proposal that still has something pending,
-// one per pending document edit, one per playgroup invite or unread
+// The queue: one entry per deck with changes waiting (every proposal on it
+// is reviewed together), one per pending document edit, one per playgroup invite or unread
 // mention (§18.8), and one per unread deck comment (§19.3). Pure, so the
 // page only arranges it.
 
 import type { CommentNotice, DocumentEdit, Inbox, PlaygroupInvite, PlaygroupMention, Proposal } from "../../api/client.ts";
 import { editDiff, isTextEdit } from "../../domain/documents.ts";
-import { pendingItems } from "../../domain/inbox.ts";
+import { changesOf, waitingProposals } from "../../domain/changeReview.ts";
 import { parseServerTime } from "../../domain/time.ts";
 
 export type Entry =
-  | { key: string; type: "proposal"; created_at: string; proposal: Proposal }
+  | { key: string; type: "changes"; created_at: string; deckId: number; deckName: string; proposals: Proposal[]; count: number }
   | { key: string; type: "edit"; created_at: string; edit: DocumentEdit }
   | { key: string; type: "invite"; created_at: string; invite: PlaygroupInvite }
   | { key: string; type: "mention"; created_at: string; mention: PlaygroupMention }
@@ -18,9 +18,7 @@ export type Entry =
 /** Oldest first: it is a queue, and the stalest request is the one waiting longest. */
 export function inboxEntries(inbox: Inbox): Entry[] {
   const entries: Entry[] = [
-    ...inbox.proposals
-      .filter((p) => p.status === "open" && pendingItems(p).length > 0)
-      .map((proposal): Entry => ({ key: `proposal-${proposal.id}`, type: "proposal", created_at: proposal.created_at, proposal })),
+    ...byDeck(inbox.proposals),
     ...inbox.document_edits
       .filter((e) => e.status === "pending" && (e.group_id == null || e.group_id === e.id))
       .map((edit): Entry => ({ key: `edit-${edit.id}`, type: "edit", created_at: edit.created_at, edit })),
@@ -44,3 +42,13 @@ export function describeEdit(edit: DocumentEdit): string {
 }
 
 export { plainText } from "../../domain/inbox.ts";
+
+/** One entry per deck, dated by its oldest waiting proposal. */
+function byDeck(proposals: readonly Proposal[]): Entry[] {
+  const decks = new Map<number, Proposal[]>();
+  for (const p of waitingProposals(proposals)) decks.set(p.deck_id, [...(decks.get(p.deck_id) ?? []), p]);
+  return [...decks].map(([deckId, list]): Entry => ({
+    key: `changes-${deckId}`, type: "changes", created_at: list[0].created_at, deckId, deckName: list[0].deck_name, proposals: list,
+    count: list.reduce((n, p) => n + changesOf(p).length, 0),
+  }));
+}

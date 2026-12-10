@@ -1,7 +1,7 @@
 // Case frame orientation is cosmetic; its printed keywords carry the rules.
-// CR719.2/3 and702.169b-d distinguish an intervening-if solve trigger from
+// CR720.2/3 and702.169b-d distinguish an intervening-if solve trigger from
 // the three different timings of a Solved gate.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Ability, SolvedKeywordLine } from '../ast.ts';
 import type { Token } from '../lexer.ts';
 import { Cursor } from './cursor.ts';

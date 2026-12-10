@@ -1,5 +1,5 @@
 //! CR 611.2a,c, 613.1b,e-f, 613.4b: resolved battlefield effects.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{Change, ChangeOp, CopyException, SubtypeFamily, Until};
 
@@ -234,11 +234,12 @@ fn gain_controller(
 }
 
 /// CR 608.2c, 108.3: "each player gains control of all [permanents] they
-/// own". "They" is each player in turn, so the permanents partition by
-/// owner, and each player gains control of their own part. Each permanent
-/// has one owner, so the parts are disjoint and performing them player by
-/// player yields the one simultaneous result. Any other each-player
-/// control change (a set the players don't partition) rejects.
+/// own". "They" is each player in turn and each permanent has one owner,
+/// so the instruction is one control change: every matching permanent goes
+/// to its own owner. CR 608.2f, 611.2c, 613.7b: the set is captured once,
+/// before any of it changes control, and the change gets one timestamp.
+/// Any other each-player control change (a set the players don't
+/// partition) rejects.
 fn owners_regain(
     cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,
@@ -256,28 +257,32 @@ fn owners_regain(
     }
     let path = crate::references::player_path(who)
         .ok_or_else(|| operand("gain-control", "member_unplaced"))?;
-    let players = pilot_player(cx, who)?;
-    super::for_each::member_loop(cx, &path, players, |cx, _| {
-        let owner = pilot_player(cx, owned_by)?;
-        if owner != pilot_player(cx, who)? {
+    // "They" must name the member: bind it only to read the owner.
+    {
+        let vars = cx.vars;
+        let member = vars.bind_named(&path);
+        let member = PlayerExpr::Is {
+            who: Ref::BoundVar { id: member.id() },
+        };
+        if pilot_player(cx, owned_by)? != member || pilot_player(cx, who)? != member {
             return Err(step("gain-control", "owner_partition"));
         }
-        let filter = ast::ObjectFilter {
-            owned_by: None,
-            ..(*set.filter).clone()
-        };
-        let mut pred = board_filter(&filter, cx.context, true)?;
-        pred.0.push(Atom::OwnedBy {
-            player: owner.clone(),
-        });
-        Ok(Instruction::Kernel {
-            node: kir::Node::Do(effect(
-                SetExpr::battlefield(pred),
-                vec![Change::Controller { player: owner }],
-                until,
-            )),
-            source_block: cx.source_block,
-        })
+    }
+    let filter = ast::ObjectFilter {
+        owned_by: None,
+        ..(*set.filter).clone()
+    };
+    Ok(Instruction::Kernel {
+        node: kir::Node::Do(effect(
+            SetExpr::battlefield(board_filter(&filter, cx.context, true)?),
+            vec![Change::Controller {
+                player: PlayerExpr::OwnerOf {
+                    object: Ref::Recipient,
+                },
+            }],
+            until,
+        )),
+        source_block: cx.source_block,
     })
 }
 
@@ -419,7 +424,6 @@ pub(super) fn modify(
     stated_as: Option<ast::EffectModifyCharacteristicsStatedAs>,
     duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
-    uncounted(cx)?;
     // CR 608.2d: a color chosen as the effect is applied is bound by a
     // decided choice around the effect, held while it is lowered.
     let vars = cx.vars;
@@ -482,23 +486,39 @@ pub(super) fn modify(
                 let ast::ResolvingCharacteristicModifierVariant::Modifier(m) = &**m;
                 let ast::ResolvingCharacteristicModifierVariantModifier {
                     modifier: Some(ast::LitBasePt::BasePt),
-                    value_scope: None,
+                    value_scope,
                     power,
                     toughness,
                 } = &**m
                 else {
                     return Err(step("modify-characteristics", "base_stat_shape"));
                 };
-                if power.is_none() && toughness.is_none() {
-                    return Err(step("modify-characteristics", "missing_base_stats"));
-                }
-                let mut stats = vec![];
-                push_base(
-                    &mut stats,
-                    power.as_deref().map(fixed_stat).transpose()?,
-                    toughness.as_deref().map(fixed_stat).transpose()?,
-                );
-                base = stats.pop();
+                base = match (power.as_deref(), toughness.as_deref()) {
+                    (None, None) => {
+                        return Err(step("modify-characteristics", "missing_base_stats"));
+                    }
+                    // CR 611.2d, 608.2h: "an X/X" sets both stats to one
+                    // sentence binding read once, the same for each object.
+                    (Some(power @ ast::Amount::X(_)), Some(ast::Amount::X(_))) => {
+                        let shared = pilot_amount(cx, power)?;
+                        Some(Change::SetPowerToughness {
+                            power: Some(shared.clone()),
+                            toughness: Some(shared),
+                        })
+                    }
+                    _ if value_scope.is_some() => {
+                        return Err(step("modify-characteristics", "base_stat_scope"));
+                    }
+                    (power, toughness) => {
+                        let mut stats = vec![];
+                        push_base(
+                            &mut stats,
+                            power.map(fixed_stat).transpose()?,
+                            toughness.map(fixed_stat).transpose()?,
+                        );
+                        stats.pop()
+                    }
+                };
             }
             M::Abilities(m) if keywords.is_none() && !m.abilities.is_empty() => {
                 keywords = Some(Change::AddKeywords {
@@ -511,6 +531,9 @@ pub(super) fn modify(
             }
             other => return Err(step("modify-characteristics", &variant(other))),
         }
+    }
+    if !cx.x_consumed {
+        uncounted(cx)?;
     }
     // CR 611.2e: admitted objects already exist on the battlefield. "Is"
     // or "has" tied to an entering step's result needs a different route.

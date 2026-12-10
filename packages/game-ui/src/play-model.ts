@@ -198,7 +198,7 @@ export interface PlaySeat {
    * commander damage it adds; or why combat damage would be refused. */
   readonly incoming?: PlayIncoming | null;
   /** Set once the player has left the game: the seat shrinks to a pill
-   * showing `short` (such as "Opp 3 · Out T9"); `label` is its spoken
+   * showing `short` (such as "Opp 3, out T9"); `label` is its spoken
    * name. The pill opens the seat's final totals. */
   readonly out?: { readonly label: string; readonly short: string } | null;
   /** This player takes the current turn. */
@@ -248,6 +248,8 @@ export interface PlayPlace {
   readonly stack?: boolean;
   /** The seat whose full-size board took the drop; absent is the viewer's. */
   readonly seat?: string;
+  /** The battlefield card the drop landed on (PlayAdapter.cardDrops). */
+  readonly card?: string;
 }
 
 export interface PlayMenuItem {
@@ -315,7 +317,12 @@ export interface PlayAdapter {
   activate(id: string, zone: string, gesture: PlayGesture, primary: boolean): boolean;
   menu(target: PlayMenuTarget): readonly PlayMenuItem[];
   canDrag(id: string, zone: string): boolean;
-  move(ids: readonly string[], place: PlayPlace): void;
+  /** Carries out a drop. A returned target opens that card menu at the drop
+   * point instead, such as when a dropped card could mean several things. */
+  move(ids: readonly string[], place: PlayPlace): PlayMenuTarget | void;
+  /** Battlefield cards take drops (`PlayPlace.card`), such as a blocker
+   * dropped on the attacker it blocks. Off unless the host sets it. */
+  readonly cardDrops?: boolean;
   /** Whether a drop here would be carried out; targets highlight only then. */
   canDrop?(ids: readonly string[], place: PlayPlace): boolean;
   /** The counter rows the panel offers for a card, with current values:
@@ -578,7 +585,7 @@ export function guardAdapter(adapter: PlayAdapter, actable: (id: string) => bool
     canDrop: (ids, place) => ids.length > 0 && ids.every(actable) && may(place.seat) && (adapter.canDrop?.(ids, place) ?? true),
     move: (ids, place) => {
       const mine = own(ids);
-      if (mine.length && may(place.seat)) adapter.move(mine, place);
+      return mine.length && may(place.seat) ? adapter.move(mine, place) : undefined;
     },
     ...(adjustCounter ? { adjustCounter: (ids: readonly string[], key: string, delta: number) => {
       const mine = own(ids);

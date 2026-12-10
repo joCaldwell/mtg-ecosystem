@@ -3,14 +3,15 @@
 use crate::codec::exact as strict_read;
 use crate::protocol::{
     CommandBody, CommandEnvelope, CommandExecutionStatus, Counter, ExecutionStatus, Publication,
-    RejectionReason, RulesResult, StreamPage, SubmissionResult, checked_publication,
+    RejectionReason, RulesResult, SubmissionResult,
 };
-use crate::recent::Recent;
+use crate::recent::{Page, Recent};
 use crate::recovery_hashes::{AfterHashJob, AfterHashPool, BATCH_SIZE};
 use crate::store::{
     CommandCommit, CommitResult, DurableRecord, ExecutionUpdate, Head, MAX_RECORD_BYTES,
     MAX_VIEW_BYTES, MatchStore, Transition,
 };
+use crate::views::{Encoded, Staged};
 use mtg_contracts::{Catalog, canonical, digest, sha256};
 use mtg_core::{
     Advance, Answer, Budget, CoreInputIdentity, Game, InputProcessingCause, InputProcessingFact,
@@ -29,8 +30,14 @@ const QUANTUM: u64 = 64;
 /// Automated decisions per broker step; the broker interleaves queued
 /// commands and clock ticks between steps.
 const AUTOMATED_STEPS: usize = 64;
+/// A broker step ends after this long, so readers see a long bot turn's
+/// progress instead of one late burst.
+const STEP_BUDGET: std::time::Duration = std::time::Duration::from_millis(100);
 const QUERY_LIMIT: u64 = 100_000;
 const INITIAL_CHECKPOINT_BYTES: u64 = 4 * 1024 * 1024;
+/// A step that ends this many records after the last snapshot stores a new
+/// one, so recovery replays at most about this many records.
+const SNAPSHOT_RECORDS: u64 = 64;
 /// Each new decision gets this budget; it matches the site's think time.
 const DECISION_CLOCK_NS: u64 = 30 * 60 * 1_000_000_000;
 
@@ -274,6 +281,13 @@ pub struct Worker {
     halted: bool,
     automation: Option<crate::policy::Seats>,
     last_automated: Option<Instant>,
+    /// STEP_BUDGET; a test shortens it to bound every step.
+    step_budget: std::time::Duration,
+    /// Answers each seat asked the host to give (autopilot.rs); volatile.
+    autopilot: [crate::autopilot::Autopilot; 4],
+    catalog: std::sync::Arc<Catalog>,
+    /// The newest stored snapshot's record sequence.
+    snapshot_sequence: u64,
 }
 
 fn bounded_read(path: &Path, limit: u64) -> Result<String, String> {
@@ -290,10 +304,12 @@ fn bounded_read(path: &Path, limit: u64) -> Result<String, String> {
     }
     String::from_utf8(bytes).map_err(|e| e.to_string())
 }
+/// Writes and syncs one file; the caller syncs the directory once after all
+/// of them (`MatchStore::open` does). A pending file a crash left is replaced.
 fn private_file(directory: &Path, name: &str, body: &[u8]) -> Result<(), String> {
     let temporary = directory.join(format!(".{name}.pending"));
     let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -303,10 +319,7 @@ fn private_file(directory: &Path, name: &str, body: &[u8]) -> Result<(), String>
     file.write_all(body)
         .and_then(|()| file.sync_all())
         .map_err(|e| e.to_string())?;
-    fs::rename(temporary, directory.join(name)).map_err(|e| e.to_string())?;
-    File::open(directory)
-        .and_then(|f| f.sync_all())
-        .map_err(|e| e.to_string())
+    fs::rename(temporary, directory.join(name)).map_err(|e| e.to_string())
 }
 fn query(game: &Game, mut result: QueryResult) -> Result<QueryValue, String> {
     let mut calls = 1;
@@ -367,12 +380,13 @@ pub(crate) fn clock_expired(record: &serde_json::Value, seat: usize) -> Result<b
 }
 fn publications(
     game: &Game,
+    previous: &Recent,
     before: &HostState,
     after: &mut HostState,
     coherent: bool,
     terminal: Option<RulesResult>,
-) -> Result<[Vec<Publication>; 4], String> {
-    let mut output: [Vec<Publication>; 4] = std::array::from_fn(|_| vec![]);
+) -> Result<Staged, String> {
+    let mut output = Staged::default();
     if coherent {
         after.ready = [false; 4];
         for seat in 0..4u8 {
@@ -384,77 +398,48 @@ fn publications(
                 after.remaining_ns[index] = DECISION_CLOCK_NS;
             }
             after.decisions[index] = decision;
-            let hash = digest(&view)?;
+            // Serialised once: these bytes give the digest, the durable
+            // latest row and the stream's full form.
+            let value = serde_json::to_value(&view).map_err(|e| e.to_string())?;
+            crate::protocol::check_safe_integers(&value)?;
+            let text = serde_json::to_string(&value).map_err(|e| e.to_string())?;
+            if text.len() > MAX_VIEW_BYTES {
+                return Err("publication resource bound".into());
+            }
+            let hash = sha256(text.as_bytes());
             if before.observation_hashes[index].as_ref() != Some(&hash) {
+                output.rows[index].push(Encoded::view(previous.view(index), &value, &text, &hash)?);
                 after.observation_hashes[index] = Some(hash);
-                output[index].push(Publication::ViewReplaced {
-                    observation: Box::new(view),
-                });
+                output.views[index] = Some(value);
             }
         }
     }
-    if let Some(result) = terminal {
-        if !matches!(before.phase, WorkerPhase::Finished { .. }) {
-            for row in &mut output {
-                row.push(Publication::Outcome {
-                    result: result.clone(),
-                });
-            }
-        }
+    let shared = if let Some(result) = terminal {
+        (!matches!(before.phase, WorkerPhase::Finished { .. }))
+            .then(|| Encoded::of(&Publication::Outcome { result }))
     } else if (matches!(
         after.phase,
         WorkerPhase::Paused { .. } | WorkerPhase::Faulted
     ) || matches!(before.phase, WorkerPhase::Paused { .. }))
         && before.phase.execution_status() != after.phase.execution_status()
     {
-        for row in &mut output {
-            row.push(Publication::Lifecycle {
-                status: after.phase.execution_status(),
-            });
+        Some(Encoded::of(&Publication::Lifecycle {
+            status: after.phase.execution_status(),
+        }))
+    } else {
+        None
+    };
+    if let Some(shared) = shared.transpose()? {
+        for row in &mut output.rows {
+            row.push(shared.clone());
         }
     }
-    for (index, row) in output.iter().enumerate() {
-        for publication in row {
-            after.viewer_cursors[index] = after.viewer_cursors[index]
-                .checked_add(1)
-                .ok_or("private cursor exhausted")?;
-            let page = StreamPage {
-                protocol_version: crate::protocol::PROTOCOL_VERSION,
-                entries: vec![crate::protocol::StreamEntry {
-                    cursor: Counter::new(after.viewer_cursors[index]),
-                    publication: publication.clone(),
-                }],
-                next: Counter::new(after.viewer_cursors[index]),
-                has_more: false,
-            };
-            if checked_publication(&page)?.len() > MAX_VIEW_BYTES {
-                return Err("publication resource bound".into());
-            }
-        }
+    for (index, row) in output.rows.iter().enumerate() {
+        after.viewer_cursors[index] = after.viewer_cursors[index]
+            .checked_add(row.len() as u64)
+            .ok_or("private cursor exhausted")?;
     }
     Ok(output)
-}
-/// Cursor-stamped entries for one transition's publications, per seat.
-fn stream_entries(
-    before: &HostState,
-    pubs: &[Vec<Publication>; 4],
-) -> Result<Vec<(usize, crate::protocol::StreamEntry)>, String> {
-    let mut entries = vec![];
-    for (seat, row) in pubs.iter().enumerate() {
-        for (offset, publication) in row.iter().enumerate() {
-            let cursor = before.viewer_cursors[seat]
-                .checked_add(offset as u64 + 1)
-                .ok_or("private cursor exhausted")?;
-            entries.push((
-                seat,
-                crate::protocol::StreamEntry {
-                    cursor: Counter::new(cursor),
-                    publication: publication.clone(),
-                },
-            ));
-        }
-    }
-    Ok(entries)
 }
 fn finish_advance(host: &mut HostState, stop: &AdvanceStop) -> (bool, Option<RulesResult>) {
     match stop {
@@ -497,6 +482,27 @@ pub(crate) fn valid_match_id(id: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 impl Worker {
+    /// The worker in `directory`: recovered once its bootstrap exists,
+    /// otherwise created there, so a new match's own worker process creates
+    /// it and starts without replaying anything.
+    pub fn open(
+        directory: &Path,
+        catalog: Catalog,
+        config: MatchConfig,
+        match_id: &str,
+        now: Instant,
+    ) -> Result<Self, String> {
+        if directory
+            .join("bootstrap.json")
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
+            Self::recover(directory, catalog, match_id, now)
+        } else {
+            Self::create(directory, catalog, config, match_id, now)
+        }
+    }
+    /// Creates the worker in a new or empty private directory.
     pub fn create(
         directory: &Path,
         catalog: Catalog,
@@ -511,15 +517,21 @@ impl Worker {
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
-            fs::DirBuilder::new()
-                .mode(0o700)
-                .create(directory)
-                .map_err(|e| e.to_string())?;
+            match fs::DirBuilder::new().mode(0o700).create(directory) {
+                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                    return Err(e.to_string());
+                }
+                _ => {}
+            }
         }
         #[cfg(not(unix))]
         {
             return Err("worker storage requires Unix private directories".into());
         }
+        if directory.join("bootstrap.json").exists() {
+            return Err("worker already created".into());
+        }
+        let kept = std::sync::Arc::new(catalog.clone());
         let prepared = Prepared::admit_pod(catalog.clone(), config.clone())
             .map_err(|e| format!("match admission: {e:?}"))?;
         let identity = WorkerIdentity::from_prepared(&prepared, match_id);
@@ -567,7 +579,11 @@ impl Worker {
             ),
             automation: None,
             last_automated: None,
+            step_budget: STEP_BUDGET,
+            autopilot: Default::default(),
+            catalog: kept.clone(),
             halted: false,
+            snapshot_sequence: 0,
         })
     }
     pub fn recover(
@@ -596,22 +612,10 @@ impl Worker {
         {
             return Err("worker bootstrap identity mismatch".into());
         }
-        let checkpoint = bounded_read(
-            &directory.join("checkpoint0.json"),
-            INITIAL_CHECKPOINT_BYTES,
-        )?;
-        if sha256(checkpoint.as_bytes()) != bootstrap.checkpoint_sha256 {
-            return Err("initial checkpoint file hash mismatch".into());
-        }
+        let kept = std::sync::Arc::new(catalog.clone());
         let prepared = Prepared::admit_pod(catalog, bootstrap.config.clone())
             .map_err(|e| format!("match admission: {e:?}"))?;
         let identity = WorkerIdentity::from_prepared(&prepared, &bootstrap.match_id);
-        let game = Game::restore(prepared, &checkpoint)?;
-        if game.rule_boundary() != 0
-            || game.state_digest() != Ok(bootstrap.initial_state_sha256.clone())
-        {
-            return Err("initial checkpoint is not boundary zero".into());
-        }
         let store = MatchStore::open(
             directory,
             &serde_json::to_value(&bootstrap).map_err(|e| e.to_string())?,
@@ -623,16 +627,72 @@ impl Worker {
         // IPC or policy. Its expected head is NOT a verified digest cache while
         // a batch is in flight. No Worker is constructed until every actual
         // after-State hash, every ledger proof and every global check passes.
-        let mut cursor = ReplayCursor {
-            game,
-            host: HostState::default(),
-            recent: Recent::default(),
-            expected_head: Head {
-                sequence: 0,
-                boundary: 0,
-                state_sha256: bootstrap.initial_state_sha256,
-            },
+        let (mut cursor, prior_commands) = match store.snapshot()? {
+            // Start at the newest snapshot: its recomputed digest must be the
+            // one its step-end record bound, and that record's host state is
+            // the cursor's. Only the records after it replay.
+            Some(snapshot) => {
+                let record = store
+                    .records_after(snapshot.sequence.checked_sub(1).ok_or("snapshot at 0")?, 1)?
+                    .pop()
+                    .filter(|record| record.head.sequence == snapshot.sequence)
+                    .ok_or("snapshot record is missing")?;
+                let game = Game::restore_committed(
+                    prepared,
+                    &snapshot.body,
+                    record
+                        .head
+                        .state_sha256
+                        .as_deref()
+                        .ok_or("snapshot record binds no digest")?,
+                )?;
+                let host = strict_read::<WorkerRecord>(&canonical(&record.record)?)?.after_host;
+                if game.rule_boundary() != record.head.boundary {
+                    return Err("snapshot boundary differs from its record".into());
+                }
+                let mut recent = Recent::default();
+                for seat in 0..4u8 {
+                    let index = usize::from(seat);
+                    let mut entries = store.latest_entries(seat)?.1;
+                    entries.retain(|entry| entry.cursor.get() <= host.viewer_cursors[index]);
+                    recent.seed(index, &entries)?;
+                }
+                let cursor = ReplayCursor {
+                    game,
+                    host,
+                    recent,
+                    expected_head: record.head,
+                };
+                (cursor, snapshot.commands)
+            }
+            None => {
+                let checkpoint = bounded_read(
+                    &directory.join("checkpoint0.json"),
+                    INITIAL_CHECKPOINT_BYTES,
+                )?;
+                if sha256(checkpoint.as_bytes()) != bootstrap.checkpoint_sha256 {
+                    return Err("initial checkpoint file hash mismatch".into());
+                }
+                let game = Game::restore(prepared, &checkpoint)?;
+                if game.rule_boundary() != 0
+                    || game.state_digest() != Ok(bootstrap.initial_state_sha256.clone())
+                {
+                    return Err("initial checkpoint is not boundary zero".into());
+                }
+                let cursor = ReplayCursor {
+                    game,
+                    host: HostState::default(),
+                    recent: Recent::default(),
+                    expected_head: Head {
+                        sequence: 0,
+                        boundary: 0,
+                        state_sha256: Some(bootstrap.initial_state_sha256),
+                    },
+                };
+                (cursor, [0; 4])
+            }
         };
+        let snapshot_sequence = cursor.expected_head.sequence;
         let mut hashes = AfterHashPool::new()?;
         let mut commands = std::collections::BTreeSet::new();
         let page_size = u32::try_from(BATCH_SIZE).map_err(|_| "recovery page bound")?;
@@ -651,7 +711,9 @@ impl Worker {
                 // eleven Game values, plus three history-free digest skeleton
                 // State clones. Actual total RSS remains capped externally.
                 let (job, key) = cursor.stage_record(&store, &decoder, record)?;
-                hashes.enqueue(job)?;
+                if let Some(job) = job {
+                    hashes.enqueue(job)?;
+                }
                 if let Some(key) = key
                     && !commands.insert(key)
                 {
@@ -672,17 +734,21 @@ impl Worker {
         for seat in 0..4u8 {
             let expected_commands = commands.iter().filter(|(owner, _)| *owner == seat).count();
             if store.command_count(seat)?
-                != u64::try_from(expected_commands).map_err(|_| "command count overflow")?
+                != u64::try_from(expected_commands)
+                    .ok()
+                    .and_then(|tail| tail.checked_add(prior_commands[usize::from(seat)]))
+                    .ok_or("command count overflow")?
                 || store.execution_count(seat)? != store.command_count(seat)?
             {
                 return Err("orphan command idempotency rows".into());
             }
             // The durable resume rows are exactly the replayed latest
-            // publications; replay already proved each one's recorded hash.
+            // publications; replay already proved each recorded hash after
+            // the snapshot, and rows from before it seeded the cursor.
             if store.latest_entries(seat)?
                 != (
                     cursor.host.viewer_cursors[usize::from(seat)],
-                    cursor.recent.latest(usize::from(seat)),
+                    cursor.recent.latest_entries(usize::from(seat))?,
                 )
             {
                 return Err("latest private publications differ from replay".into());
@@ -716,6 +782,10 @@ impl Worker {
             halted: false,
             automation: None,
             last_automated: None,
+            step_budget: STEP_BUDGET,
+            autopilot: Default::default(),
+            catalog: kept.clone(),
+            snapshot_sequence,
         })
     }
     /// Pure worker-owned query. No durable writes, publication or action-clock charge.
@@ -735,7 +805,7 @@ impl Worker {
     pub(crate) fn test_clock(&self) -> Instant {
         self.last_sample.unwrap()
     }
-    pub fn stream_page(&self, seat: u8, after: u64, limit: u32) -> Result<StreamPage, String> {
+    pub fn stream_page(&self, seat: u8, after: u64, limit: u32) -> Result<Page, String> {
         let head = *self
             .host
             .viewer_cursors
@@ -777,7 +847,7 @@ impl Worker {
         candidate: CandidateState,
         action: Action,
         elapsed: u64,
-        pubs: [Vec<Publication>; 4],
+        pubs: Staged,
         command: Option<CommandCommit>,
         now: Instant,
     ) -> Result<(), String> {
@@ -786,14 +856,14 @@ impl Worker {
             host,
             execution_updates,
         } = candidate;
-        let hashes: [Result<Vec<String>, String>; 4] = std::array::from_fn(|seat| {
-            pubs[seat].iter().map(digest).collect::<Result<Vec<_>, _>>()
-        });
-        let mut publication_hashes: [Vec<String>; 4] = std::array::from_fn(|_| vec![]);
-        for (index, row) in hashes.into_iter().enumerate() {
-            publication_hashes[index] = row?;
-        }
-        let state_sha256 = candidate.state_digest()?;
+        let publication_hashes = pubs.hashes();
+        // Inside a step only the step's last record binds a digest
+        // (`end_batch`); the bound below reserves its 64 hex digits.
+        let state_sha256 = if self.store.batching() {
+            None
+        } else {
+            Some(candidate.state_digest()?)
+        };
         let body = WorkerRecord {
             worker_record_version: VERSION,
             elapsed_ns: elapsed,
@@ -812,7 +882,7 @@ impl Worker {
                     .checked_add(1)
                     .ok_or("record sequence exhausted")?,
                 boundary: candidate.rule_boundary(),
-                state_sha256: state_sha256.clone(),
+                state_sha256: Some("0".repeat(64)),
             },
             before_boundary: self.head.boundary,
             before_state_sha256: self.head.state_sha256.clone(),
@@ -821,21 +891,18 @@ impl Worker {
         if canonical(&wrapped)?.len() > MAX_RECORD_BYTES {
             return Err("worker record resource bound".into());
         }
-        let entries = stream_entries(&self.host, &pubs)?;
         let transition = Transition {
             expected: self.head.clone(),
             next_boundary: candidate.rule_boundary(),
             state_sha256,
             record,
             command,
-            publications: pubs,
+            publications: pubs.rows.clone(),
             execution_updates,
         };
         match self.store.commit(self.store.generation(), transition) {
             Ok(CommitResult::Committed(head)) => {
-                for (seat, entry) in entries {
-                    self.recent.push(seat, entry);
-                }
+                self.recent.apply(&self.host.viewer_cursors, pubs);
                 self.game = candidate;
                 self.host = host;
                 self.head = head;
@@ -864,7 +931,7 @@ impl Worker {
             command_id: request.command_id.clone(),
             reason,
         };
-        let pubs = publications(&self.game, &self.host, &mut host, false, None)?;
+        let pubs = publications(&self.game, &self.recent, &self.host, &mut host, false, None)?;
         self.commit(
             CandidateState {
                 game: self.game.fork(),
@@ -980,7 +1047,7 @@ impl Worker {
                 command: Some(CommandStamp::from_request(&request)),
             },
             elapsed,
-            std::array::from_fn(|_| vec![]),
+            Staged::default(),
             Some(CommandCommit {
                 seat,
                 request,
@@ -1032,7 +1099,7 @@ impl Worker {
             command_id: request.command_id.clone(),
             reason: RejectionReason::Cancelled,
         };
-        let pubs = publications(&self.game, &self.host, &mut host, false, None)?;
+        let pubs = publications(&self.game, &self.recent, &self.host, &mut host, false, None)?;
         self.commit(
             CandidateState {
                 game: self.game.fork(),
@@ -1087,7 +1154,14 @@ impl Worker {
             candidate.rule_boundary(),
         )?;
         let (coherent, terminal) = finish_advance(&mut host, &expected_return);
-        let pubs = match publications(&candidate, &self.host, &mut host, coherent, terminal) {
+        let pubs = match publications(
+            &candidate,
+            &self.recent,
+            &self.host,
+            &mut host,
+            coherent,
+            terminal,
+        ) {
             Ok(pubs) => pubs,
             Err(reason)
                 if reason.contains("resource bound") || reason.contains("JavaScript safe") =>
@@ -1103,7 +1177,14 @@ impl Worker {
                         PauseReason::QueryLimit
                     },
                 };
-                let pubs = publications(&self.game, &self.host, &mut paused, false, None)?;
+                let pubs = publications(
+                    &self.game,
+                    &self.recent,
+                    &self.host,
+                    &mut paused,
+                    false,
+                    None,
+                )?;
                 self.commit(
                     CandidateState {
                         game: self.game.fork(),
@@ -1162,17 +1243,47 @@ impl Worker {
         now: Instant,
         operation: impl FnOnce(&mut Self, Instant) -> Result<ExecutionStatus, String>,
     ) -> Result<ExecutionStatus, String> {
-        self.store.begin_batch();
+        if self.halted {
+            return Err("worker is halted".into());
+        }
+        self.store.begin_batch()?;
         let result = operation(self, now).and_then(|_| self.automate());
-        let synced = self.store.end_batch();
-        result?;
-        synced?;
+        // The step's last record binds the digest of the state it left, and
+        // every `SNAPSHOT_RECORDS` that state's snapshot too.
+        let due = self.head.sequence >= self.snapshot_sequence + SNAPSHOT_RECORDS;
+        let digest = match self.head.state_sha256 {
+            None if due => self
+                .game
+                .snapshot_with_digest()
+                .map(|(snapshot, digest)| (Some(digest), Some(snapshot))),
+            None => self.game.state_digest().map(|digest| (Some(digest), None)),
+            Some(_) => Ok((None, None)),
+        };
+        let synced = digest.and_then(|(digest, snapshot)| self.store.end_batch(digest, snapshot));
+        match synced {
+            Ok(Some(head)) => {
+                if due {
+                    self.snapshot_sequence = head.sequence;
+                }
+                self.head = head;
+            }
+            Ok(None) => {}
+            Err(reason) => {
+                self.halted = true;
+                result?;
+                return Err(format!(
+                    "durable step commit failed; worker halted: {reason}"
+                ));
+            }
+        }
+        let bounded = result?;
         // An automated seat still ready (step bound or pacing) reports Running
         // so the broker steps again instead of waiting for a clock tick.
         let pending = matches!(self.host.phase, WorkerPhase::Waiting)
-            && self.automation.as_ref().is_some_and(|seats| {
-                (0..4u8).any(|s| seats.automated(s) && self.host.ready[usize::from(s)])
-            });
+            && (bounded
+                || self.automation.as_ref().is_some_and(|seats| {
+                    (0..4u8).any(|s| seats.automated(s) && self.host.ready[usize::from(s)])
+                }));
         Ok(if pending {
             ExecutionStatus::Running
         } else {
@@ -1183,26 +1294,59 @@ impl Worker {
     /// another seat must act, the game stops or the step bound is reached.
     /// Each answer is the seat's own submission: same decoder, revision check
     /// and core validation as a human command.
-    fn automate(&mut self) -> Result<(), String> {
-        let Some(mut seats) = self.automation.take() else {
-            return Ok(());
-        };
+    /// True when the step bound ended it with work possibly left.
+    fn automate(&mut self) -> Result<bool, String> {
+        let mut seats = self
+            .automation
+            .take()
+            .unwrap_or_else(|| crate::policy::Seats::scripted(Default::default()));
         let result = self.automate_with(&mut seats);
         self.automation = Some(seats);
         result
     }
-    fn automate_with(&mut self, seats: &mut crate::policy::Seats) -> Result<(), String> {
+    fn automate_with(&mut self, seats: &mut crate::policy::Seats) -> Result<bool, String> {
         let pace = seats.automation.pace;
         let (mut answered, mut advances) = (0, 0);
-        while answered < AUTOMATED_STEPS && advances < 4 * AUTOMATED_STEPS && !self.halted {
+        let started = Instant::now();
+        // The last thing done was an autopilot answer, not yet advanced past.
+        let mut piloted = false;
+        loop {
+            if self.halted {
+                return Ok(false);
+            }
+            // A step does one thing at least before its bounds end it.
+            let spent = answered + advances > 0
+                && (answered >= AUTOMATED_STEPS
+                    || advances >= 4 * AUTOMATED_STEPS
+                    || started.elapsed() >= self.step_budget);
             match self.host.phase {
                 WorkerPhase::Running => {
+                    if spent && !piloted {
+                        return Ok(true);
+                    }
                     self.advance(Instant::now())?;
                     advances += 1;
+                    piloted = false;
                     continue;
                 }
                 WorkerPhase::Waiting => {}
                 _ => break,
+            }
+            // A seat's own autopilot answers first, past the soft bound, and
+            // is never paced: the decisions it answers never reach a step
+            // boundary, so the client never sees one open and answers it too.
+            if let Some((seat, token, answer)) = self.piloted(seats)? {
+                answered += 1;
+                piloted = self.piloted_answer(seat, token.clone(), answer)?;
+                if !piloted {
+                    let pilot = &mut self.autopilot[usize::from(seat)];
+                    pilot.pay = None;
+                    pilot.skip = Some(token);
+                }
+                continue;
+            }
+            if spent {
+                return Ok(true);
             }
             let Some(seat) =
                 (0..4u8).find(|&s| seats.automated(s) && self.host.ready[usize::from(s)])
@@ -1232,7 +1376,109 @@ impl Worker {
                 }
             }
         }
-        Ok(())
+        Ok(false)
+    }
+    /// The first non-automated ready seat whose autopilot answers its decision.
+    fn piloted(
+        &mut self,
+        seats: &crate::policy::Seats,
+    ) -> Result<Option<(u8, mtg_core::DecisionToken, Answer)>, String> {
+        for seat in 0..4u8 {
+            let index = usize::from(seat);
+            let pilot = &self.autopilot[index];
+            if seats.automated(seat)
+                || !self.host.ready[index]
+                || (pilot.stops.is_none() && pilot.pay.is_none())
+            {
+                continue;
+            }
+            let Ok(observation) = observe(&self.game, seat) else {
+                continue;
+            };
+            let Some(token) = observation.decision.as_ref().map(|d| d.id.clone()) else {
+                continue;
+            };
+            if let Some(answer) = self.autopilot[index].answer(&self.catalog, &observation) {
+                return Ok(Some((seat, token, answer)));
+            }
+        }
+        Ok(None)
+    }
+    /// An autopilot answer, submitted as the seat's own command.
+    fn piloted_answer(
+        &mut self,
+        seat: u8,
+        token: mtg_core::DecisionToken,
+        answer: Answer,
+    ) -> Result<bool, String> {
+        let key = sha256(
+            format!(
+                "mtg-server autopilot\0{}\0{seat}\0{}",
+                self.identity.match_id,
+                canonical(&token)?
+            )
+            .as_bytes(),
+        );
+        let request = CommandEnvelope {
+            protocol_version: crate::protocol::PROTOCOL_VERSION,
+            command_id: key[..32].into(),
+            expected_revision: Counter::new(self.host.viewer_cursors[usize::from(seat)]),
+            command: CommandBody::Decision { token, answer },
+        };
+        Ok(matches!(
+            self.submit(seat, request, Instant::now())?,
+            SubmissionResult::Accepted { .. }
+        ))
+    }
+    /// The id of the seat's open decision, if any.
+    pub fn open_decision(&self, seat: u8) -> Option<mtg_core::DecisionToken> {
+        observe(&self.game, seat)
+            .ok()?
+            .decision
+            .filter(|d| d.player.0 == seat)
+            .map(|d| d.id)
+    }
+    /// Replaces the seat's stops and starts auto-pay when asked for the open
+    /// payment decision at the seat's current revision and core advises one.
+    /// The decision open now is never answered by new stops: the client may
+    /// be answering it. True when auto-pay started.
+    pub fn set_autopilot(
+        &mut self,
+        seat: u8,
+        request: crate::protocol::AutopilotRequest,
+    ) -> Result<bool, String> {
+        if seat >= 4 || self.halted {
+            return Err("invalid autopilot seat".into());
+        }
+        // Setup has no observation yet: the stops wait for the first decision.
+        let observation = observe(&self.game, seat).ok();
+        let open = self.open_decision(seat);
+        let revision = self.store.viewer_cursor(seat)?;
+        let pilot = &mut self.autopilot[usize::from(seat)];
+        pilot.stops = request.stops;
+        pilot.skip = open.clone();
+        pilot.pay = None;
+        let Some(pay) = request.pay else {
+            return Ok(false);
+        };
+        let Some(observation) = observation else {
+            return Ok(false);
+        };
+        if !matches!(self.host.phase, WorkerPhase::Waiting)
+            || pay.expected_revision.get() != revision
+            || open.as_ref() != Some(&pay.token)
+        {
+            return Ok(false);
+        }
+        use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
+        let (PaymentAdvice::Answer { stack, .. } | PaymentAdvice::Plan { stack, .. }) =
+            match payment_advice(&self.catalog, &observation) {
+                Some(advice) => advice,
+                None => return Ok(false),
+            };
+        pilot.skip = None;
+        pilot.pay = Some(crate::autopilot::Paying::new(stack));
+        Ok(true)
     }
     /// One automated answer, submitted as the seat's own command. Pacing and
     /// policy time are host time, charged to no seat's clock.
@@ -1335,7 +1581,7 @@ impl Worker {
         {
             return Ok(self.host.phase.execution_status());
         }
-        let pubs = publications(&self.game, &self.host, &mut host, false, None)?;
+        let pubs = publications(&self.game, &self.recent, &self.host, &mut host, false, None)?;
         self.commit(
             CandidateState {
                 game: self.game.fork(),
@@ -1517,6 +1763,8 @@ fn apply_control(host: &mut HostState, control: ClockControl) -> Result<(), Stri
     }
     Ok(())
 }
+/// A staged record's digest proof job, if it binds one, and its command key.
+type StagedRecord = (Option<AfterHashJob>, Option<(u8, String)>);
 struct ReplayCursor {
     game: Game,
     host: HostState,
@@ -1529,7 +1777,7 @@ impl ReplayCursor {
         store: &MatchStore,
         decoder: &crate::protocol::CommandDecoder,
         durable: DurableRecord,
-    ) -> Result<(AfterHashJob, Option<(u8, String)>), String> {
+    ) -> Result<StagedRecord, String> {
         // Checkpoint0's actual digest is proven before this private cursor is
         // built. Expected heads may be unproved WITHIN a six-record batch;
         // every exact candidate snapshot is hashed and matched at its barrier.
@@ -1693,22 +1941,22 @@ impl ReplayCursor {
             }
             Action::Clock { control } => apply_control(&mut host, *control)?,
         }
-        let pubs = publications(&candidate, &before, &mut host, coherent, terminal)?;
+        let pubs = publications(
+            &candidate,
+            &self.recent,
+            &before,
+            &mut host,
+            coherent,
+            terminal,
+        )?;
         if execution_updates != record.execution_updates
             || host != record.after_host
             || candidate.rule_boundary() != durable.head.boundary
         {
             return Err("operation after-state/host/hash mismatch".into());
         }
-        for seat in 0..4u8 {
-            let index = usize::from(seat);
-            let hashes = pubs[index]
-                .iter()
-                .map(digest)
-                .collect::<Result<Vec<_>, _>>()?;
-            if hashes != record.publication_hashes[index] {
-                return Err("private publication hash mismatch".into());
-            }
+        if pubs.hashes() != record.publication_hashes {
+            return Err("private publication hash mismatch".into());
         }
         for update in &execution_updates {
             let expected = crate::protocol::CommandExecution {
@@ -1743,16 +1991,15 @@ impl ReplayCursor {
         {
             return Err("durable command outcome is missing or inconsistent".into());
         }
-        // Retain an exact AFTER snapshot for EVERY record, including Clock,
+        // Retain an exact AFTER snapshot for every record that binds a digest
+        // (each step's last, every record outside a step), including Clock,
         // Rejected and Cancelled operations whose State is unchanged. Its
         // actual digest is mandatory before this cursor can become a Worker.
-        let job = AfterHashJob {
+        let job = durable.head.state_sha256.is_some().then(|| AfterHashJob {
             expected: durable.head.clone(),
             game: candidate.fork(),
-        };
-        for (seat, entry) in stream_entries(&before, &pubs)? {
-            self.recent.push(seat, entry);
-        }
+        });
+        self.recent.apply(&before.viewer_cursors, pubs);
         self.game = candidate;
         self.host = host;
         self.expected_head = durable.head;
@@ -1901,12 +2148,39 @@ mod tests {
                 )
                 .with_policy(2, Box::new(Broken), Duration::from_millis(50)),
         );
+        // Seat 0 follows its stream as a client does: each change rebuilds
+        // the digest it names, within one turn; each turn starts full.
+        let (mut cursor, mut view, mut changed, mut turns) = (0, None, 0, vec![]);
+        let mut follow = |worker: &Worker| loop {
+            let page = worker.stream_page(0, cursor, 32).unwrap().decode().unwrap();
+            for entry in page.entries {
+                match entry.publication {
+                    Publication::ViewReplaced { observation } => {
+                        turns.push(observation.view.turn.number);
+                        view = Some(serde_json::to_value(observation).unwrap());
+                    }
+                    Publication::ViewChanged { changes, digest } => {
+                        let view = view.as_mut().unwrap();
+                        crate::views::apply(view, &changes);
+                        assert_eq!(mtg_contracts::digest(view).unwrap(), digest);
+                        assert_eq!(view["view"]["turn"]["number"], turns[turns.len() - 1]);
+                        changed += 1;
+                    }
+                    _ => {}
+                }
+            }
+            cursor = page.next.get();
+            if !page.has_more {
+                return view.clone().unwrap();
+            }
+        };
         let mut human = Scripted::default();
         let mut status = worker.step(Instant::now(), Worker::advance).unwrap();
         for id in 0..60 {
             while matches!(status, ExecutionStatus::Running) {
                 status = worker.step(Instant::now(), Worker::advance).unwrap();
             }
+            follow(&worker);
             // Only the human seat is ever left to act.
             assert!(matches!(status, ExecutionStatus::Waiting));
             assert_eq!(worker.host.ready, [true, false, false, false]);
@@ -1926,6 +2200,13 @@ mod tests {
             ));
             status = ExecutionStatus::Running;
         }
+        let crate::protocol::ResumeState::Available { observation } =
+            worker.resume(0).unwrap().state
+        else {
+            panic!("committed view")
+        };
+        assert_eq!(follow(&worker), serde_json::to_value(observation).unwrap());
+        assert!(changed > 0 && turns.windows(2).any(|pair| pair[0] < pair[1]));
         // The scripted seat plays: lands reach its battlefield.
         assert!(
             observe(&worker.game, 3)
@@ -1946,6 +2227,131 @@ mod tests {
         drop(worker);
         let recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
         assert_eq!(recovered.head, head);
+        // A crash inside a step drops the whole step: recovery is back at
+        // the previous step's digested head.
+        let mut worker = recovered;
+        worker.set_automation(Seats::scripted(Automation {
+            seats: [true; 4],
+            pace: Duration::ZERO,
+        }));
+        worker.store.begin_batch().unwrap();
+        worker.automate().unwrap();
+        assert!(worker.head.sequence > head.sequence + 1);
+        drop(worker);
+        let recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        assert_eq!(recovered.head, head);
+    }
+    #[test]
+    fn autopilot_passes_and_pays_for_the_human_inside_one_step() {
+        use crate::policy::{Automation, PolicyInput, Scripted, SeatPolicy, Seats};
+        use crate::protocol::{AutoPay, AutopilotRequest, PassStops, StackRule};
+        use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
+        use mtg_core::{Reason, TurnStep};
+        let (_temp, mut worker) = create();
+        worker.set_automation(Seats::scripted(Automation {
+            seats: [false, true, true, true],
+            pace: Duration::ZERO,
+        }));
+        // Every step ends at its bound, so each can publish.
+        worker.step_budget = Duration::ZERO;
+        let pilot = |worker: &mut Worker, pay: Option<AutoPay>| {
+            let mut paying = false;
+            let request = AutopilotRequest {
+                protocol_version: crate::protocol::PROTOCOL_VERSION,
+                stops: Some(PassStops {
+                    own: vec![TurnStep::PrecombatMain],
+                    others: vec![],
+                    stack: StackRule::Always,
+                    attacked: false,
+                    idle: false,
+                }),
+                pay,
+            };
+            let status = worker
+                .step(Instant::now(), |worker, _| {
+                    paying = worker.set_autopilot(0, request)?;
+                    Ok(worker.host_state().phase.execution_status())
+                })
+                .unwrap();
+            (status, paying)
+        };
+        let run = |worker: &mut Worker, mut status: ExecutionStatus| {
+            for _ in 0..10_000 {
+                if !matches!(status, ExecutionStatus::Running) {
+                    return status;
+                }
+                status = worker.step(Instant::now(), Worker::advance).unwrap();
+                // One stop: no committed step, bounded ones included, shows
+                // the human an empty-stack priority but its Main 1.
+                if let crate::protocol::ResumeState::Available { observation: o } =
+                    worker.resume(0).unwrap().state
+                    && o.view.stack.is_empty()
+                    && o.decision
+                        .is_some_and(|d| matches!(d.reason, Reason::Priority))
+                {
+                    let turn = (o.view.turn.step, o.view.turn_owner);
+                    assert_eq!(turn, (TurnStep::PrecombatMain, o.view.viewer));
+                }
+            }
+            panic!("worker progress limit");
+        };
+        let mut human = Scripted::default();
+        let mut status = pilot(&mut worker, None).0;
+        for id in 0..60 {
+            status = run(&mut worker, status);
+            assert!(matches!(status, ExecutionStatus::Waiting));
+            let observation = observe(&worker.game, 0).unwrap();
+            let decision = observation.decision.clone().unwrap();
+            if let Some(PaymentAdvice::Answer { stack, .. } | PaymentAdvice::Plan { stack, .. }) =
+                payment_advice(&worker.catalog, &observation)
+            {
+                let expected_revision = Counter::new(worker.host.viewer_cursors[0]);
+                let (next, paying) = pilot(
+                    &mut worker,
+                    Some(AutoPay {
+                        expected_revision,
+                        token: decision.id,
+                    }),
+                );
+                assert!(paying);
+                // One request finished the payment, by any number of host steps.
+                run(&mut worker, next);
+                let after = observe(&worker.game, 0).unwrap();
+                assert!(
+                    after
+                        .view
+                        .stack
+                        .iter()
+                        .any(|row| row.handle.as_ref() == Some(&stack) && row.cast_complete)
+                );
+                return;
+            }
+            let input = PolicyInput {
+                seat: 0,
+                observation: &observation,
+                seed: 0,
+                deadline: Instant::now(),
+            };
+            // The human passes turn 1, so bot turns run before it pays.
+            let pass = crate::autopilot::offered_pass(&decision);
+            let pass = pass.filter(|_| observation.view.turn.number == 1);
+            let answer = pass.unwrap_or_else(|| human.decide(&input).unwrap());
+            let request = request(
+                &worker,
+                0,
+                id,
+                CommandBody::Decision {
+                    token: decision.id.clone(),
+                    answer,
+                },
+            );
+            assert!(matches!(
+                worker.submit(0, request, Instant::now()).unwrap(),
+                SubmissionResult::Accepted { .. }
+            ));
+            status = ExecutionStatus::Running;
+        }
+        panic!("the human never paid for a spell");
     }
     #[test]
     fn seat_resume_is_committed_pure_private_and_survives_recovery() {
@@ -1982,12 +2388,12 @@ mod tests {
             validator
                 .validate(&serde_json::to_value(&resume).unwrap())
                 .unwrap();
-            assert!(
+            assert_eq!(
                 worker
                     .stream_page(seat, resume.next.get(), 32)
                     .unwrap()
-                    .entries
-                    .is_empty()
+                    .entries,
+                0
             );
         }
         assert_eq!(head, worker.head);
@@ -2007,18 +2413,6 @@ mod tests {
                 .candidates
                 .is_empty()
         );
-        let streamed = worker
-            .stream_page(seat, 0, 32)
-            .unwrap()
-            .entries
-            .into_iter()
-            .rev()
-            .find_map(|entry| match entry.publication {
-                crate::protocol::Publication::ViewReplaced { observation } => Some(observation),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(&streamed, observation);
         worker.clock(ClockControl::Pause, now(&worker)).unwrap();
         let paused = worker.resume(seat).unwrap();
         assert_eq!(before.state, paused.state);
@@ -2145,6 +2539,8 @@ mod tests {
                 worker
                     .stream_page(seat, 0, 32)
                     .unwrap()
+                    .decode()
+                    .unwrap()
                     .entries
                     .iter()
                     .all(|entry| !matches!(entry.publication, Publication::Outcome { .. }))
@@ -2187,7 +2583,7 @@ mod tests {
         ));
         let pages = |worker: &Worker| {
             [0, head - 65, head - 64, head - 3]
-                .map(|after| worker.stream_page(0, after, 32).unwrap())
+                .map(|after| worker.stream_page(0, after, 32).unwrap().decode().unwrap())
         };
         let before = pages(&worker);
         // Cursors older than the ring skip to the latest publication of each kind.
@@ -2242,16 +2638,14 @@ mod tests {
             for (index, record) in records.iter().enumerate() {
                 if serial_oracle {
                     // The old implementation hashed both sides of EVERY record.
-                    assert_eq!(
-                        cursor.game.state_digest().unwrap(),
-                        record.before_state_sha256
-                    );
+                    assert_eq!(cursor.game.state_digest().ok(), record.before_state_sha256);
                 }
                 let (job, _) = cursor
                     .stage_record(&worker.store, &worker.decoder, record.clone())
                     .unwrap();
+                let job = job.unwrap();
                 if serial_oracle {
-                    assert_eq!(job.game.state_digest().unwrap(), job.expected.state_sha256);
+                    assert_eq!(job.game.state_digest().ok(), job.expected.state_sha256);
                     assert_eq!(job.game.rule_boundary(), job.expected.boundary);
                 } else {
                     pool.enqueue(job).unwrap();
@@ -2281,6 +2675,43 @@ mod tests {
         assert_eq!(recovered.head, expected_head);
         assert_eq!(recovered.host, expected_host);
         assert_eq!(recovered.game.state_digest().unwrap(), expected_sha);
+    }
+    #[test]
+    fn snapshot_and_tail_recovery_matches_a_full_replay() {
+        use crate::policy::{Automation, Seats};
+        let (temp, mut worker) = create();
+        worker.set_automation(Seats::scripted(Automation {
+            seats: [true; 4],
+            pace: Duration::ZERO,
+        }));
+        while worker.snapshot_sequence == 0 {
+            worker
+                .step(now(&worker), |w, at| match w.host.phase {
+                    WorkerPhase::Running => w.advance(at),
+                    _ => Ok(ExecutionStatus::Waiting),
+                })
+                .unwrap();
+        }
+        // Records outside a step form the replayed tail.
+        worker.clock(ClockControl::Pause, now(&worker)).unwrap();
+        worker.clock(ClockControl::Resume, now(&worker)).unwrap();
+        drop(worker);
+        let state = |w: Worker| {
+            let latest: Vec<_> = (0..4)
+                .map(|s| w.recent.latest_entries(s).unwrap())
+                .collect();
+            (w.head, w.host, w.game.state_digest().unwrap(), latest)
+        };
+        let recover = || Worker::recover(&temp.pod(), catalog(), "a1", Instant::now());
+        let snapshot = recover().unwrap();
+        assert!(snapshot.snapshot_sequence + 2 == snapshot.head.sequence);
+        let snapshot = state(snapshot);
+        let db = rusqlite::Connection::open(temp.pod().join("match.sqlite3")).unwrap();
+        db.execute("UPDATE snapshot SET sequence=sequence-1", [])
+            .unwrap();
+        assert!(recover().is_err());
+        db.execute("DELETE FROM snapshot", []).unwrap();
+        assert_eq!(state(recover().unwrap()), snapshot);
     }
     #[test]
     fn exact_recovery_rejects_version_operation_hash_host_and_checkpoint_corruption() {
@@ -2321,7 +2752,7 @@ mod tests {
         assert!(worker.submit(seat, input.clone(), now(&worker)).is_err());
         assert!(worker.halted);
         assert_eq!(worker.head, head);
-        assert_eq!(worker.state_sha256().unwrap(), head.state_sha256);
+        assert_eq!(worker.state_sha256().ok(), head.state_sha256);
         assert!(worker.game.journal().is_empty());
         assert_eq!(worker.host.viewer_cursors, cursors);
         db.execute_batch("DROP TRIGGER fail_record;").unwrap();
@@ -2354,7 +2785,7 @@ mod tests {
             }
         );
         for seat in 0..4u8 {
-            let page = worker.stream_page(seat, 0, 32).unwrap();
+            let page = worker.stream_page(seat, 0, 32).unwrap().decode().unwrap();
             assert_eq!(
                 page.entries
                     .iter()
@@ -2644,7 +3075,7 @@ mod tests {
                     }],
                 },
             ];
-            let page = StreamPage {
+            let page = crate::protocol::StreamPage {
                 protocol_version: crate::protocol::PROTOCOL_VERSION,
                 entries: vec![StreamEntry {
                     cursor: Counter::new(1),
@@ -2655,8 +3086,11 @@ mod tests {
                 next: Counter::new(1),
                 has_more: false,
             };
-            let text = checked_publication(&page).unwrap();
-            assert_eq!(strict_read::<StreamPage>(&text).unwrap(), page);
+            let text = serde_json::to_string(&page).unwrap();
+            assert_eq!(
+                strict_read::<crate::protocol::StreamPage>(&text).unwrap(),
+                page
+            );
             let text = checked_resume(&resume).unwrap();
             assert_eq!(
                 strict_read::<crate::protocol::SeatResume>(&text).unwrap(),

@@ -6,6 +6,7 @@ use mtg_server::{
         CommandBody, CommandEnvelope, Counter, Publication, RejectionReason, SubmissionResult,
     },
     store::{CommandCommit, CommitResult, Head, MatchStore, Transition},
+    views::Encoded,
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -72,7 +73,7 @@ fn accepted(id: u64, seat: u8) -> CommandCommit {
 fn transition(expected: Head, id: u64, command: Option<CommandCommit>) -> Transition {
     Transition {
         next_boundary: expected.boundary + 1,
-        state_sha256: hash(id),
+        state_sha256: Some(hash(id)),
         record: json!({"fixture_input":id}),
         expected,
         command,
@@ -86,7 +87,7 @@ fn commit(store: &mut MatchStore, t: Transition) -> Head {
         CommitResult::ExistingSubmission(_) => panic!("unexpected duplicate"),
     }
 }
-fn publication(seat: u8) -> Publication {
+fn publication(seat: u8) -> Encoded {
     let observation: Observation = serde_json::from_value(json!({
         "observation_version":mtg_core::formats::OBSERVATION_VERSION,
         "view":{"combat":[],"viewer":seat,"active":0,"turn_owner":0,
@@ -99,9 +100,10 @@ fn publication(seat: u8) -> Publication {
             }]},"decision":null
     }))
     .unwrap();
-    Publication::ViewReplaced {
+    Encoded::of(&Publication::ViewReplaced {
         observation: Box::new(observation),
-    }
+    })
+    .unwrap()
 }
 fn assert_empty(s: &MatchStore, expected: &Head) {
     assert_eq!(&s.head().unwrap(), expected);

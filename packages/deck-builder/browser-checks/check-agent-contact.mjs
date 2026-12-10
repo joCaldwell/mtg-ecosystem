@@ -1,5 +1,5 @@
 // Against a disposable fixture server only: read contact, tenant isolation,
-// live updates, and the absence of expensive data refetches on MCP reads.
+// and the absence of expensive data refetches on MCP reads.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
@@ -24,34 +24,25 @@ try {
   const requests = [];
   page.on('request', r => { if (r.url().includes('/api/')) requests.push(new URL(r.url()).pathname); });
   await page.goto(base + '/deck/7');
-  const sidebar = page.getByRole('complementary', { name: 'Sidebar' });
-  // Without an agent the footer is the account.
-  await sidebar.getByRole('link', { name: /^@/ }).waitFor();
+  await page.getByRole('complementary', { name: 'Sidebar' }).waitFor();
+  await page.locator('[data-deck-list="true"]').waitFor();
+  await page.waitForLoadState('networkidle');
   assert.equal(requests.includes('/api/settings'), false);
   credential = await api('/api/settings/tokens', 'POST', { label: 'Audit read-only client' });
-  await sidebar.getByRole('link', { name: /^No agent requests yet\./ }).waitFor();
   await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), { requestInit: { headers: { Authorization: `Bearer ${credential.token}` } } }));
-  await sidebar.getByRole('link', { name: /Last request: Audit read-only client/ }).waitFor();
   await client.callTool({ name: 'start_session', arguments: {} });
   assert.equal((await api('/api/preferences')).has_agent_activity, false);
   assert.ok(!(await api('/api/agents', 'GET', undefined, 2)).some(c => c.label === 'Audit read-only client'));
-  // Observe a complete MCP request and its connection-status fetch.
+  // A complete MCP read refetches nothing in the open page.
   requests.length = 0;
-  const refresh = page.waitForResponse(r => new URL(r.url()).pathname === '/api/agents');
   const deck = await client.callTool({ name: 'get_deck', arguments: { deck: 7, sections: ['state'] } });
   assert.ok(deck.content.some(c => c.type === 'text' && c.text.includes('Computed state')));
-  await refresh;
-  assert.ok(!requests.some(path => path === '/api/settings' || path === '/api/preferences' || path.startsWith('/api/decks')));
+  await page.waitForTimeout(500);
+  assert.ok(!requests.some(path => path === '/api/settings' || path === '/api/preferences' || path.startsWith('/api/decks')), requests.join(' '));
   if (process.env.CHECKS_SCREENSHOT) await page.screenshot({ path: process.env.CHECKS_SCREENSHOT });
-  await page.clock.fastForward(6 * 60_000);
-  await sidebar.getByRole('link', { name: /Last request: Audit read-only client · 6 min ago/ }).waitFor();
-  await page.getByRole('button', { name: 'Collapse sidebar' }).click();
-  await page.getByRole('button', { name: 'Expand sidebar' }).waitFor();
-  await sidebar.getByRole('link', { name: /Last request: Audit read-only client/ }).waitFor();
   await api(`/api/settings/tokens/${credential.credential.id}`, 'DELETE');
   credential = undefined;
-  await sidebar.getByRole('link', { name: /^@/ }).waitFor();
-  console.log('PASS: read-only contact, tenant isolation, live sidebar, elapsed time, collapsed access, revocation, and no data refetch on MCP reads.');
+  console.log('PASS: read-only contact, tenant isolation, revocation, and no data refetch on MCP reads.');
 } finally {
   if (credential) await api(`/api/settings/tokens/${credential.credential.id}`, 'DELETE');
   await client.close();

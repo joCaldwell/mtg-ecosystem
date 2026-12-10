@@ -105,12 +105,12 @@ pub struct Object {
     /// them (CR 122.2, 400.7).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub counters: Vec<CounterStack>,
-    /// CR 701.27a, 712.18: how many times this permanent has transformed
+    /// CR 701.27a, 712.15: how many times this permanent has transformed
     /// since it entered; an odd count has its other face up. A zone change
     /// starts a new object at zero (CR 400.7).
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub transforms: u32,
-    /// CR 715.3d: the player who may play this exiled card because it was
+    /// CR 716.3d: the player who may play this exiled card because it was
     /// exiled as a resolving Adventure. Leaving exile ends the permission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adventure_player: Option<PlayerId>,
@@ -300,7 +300,7 @@ impl Object {
     pub fn present_on_battlefield(&self) -> bool {
         self.zone == Zone::Battlefield && self.phased_out.is_none()
     }
-    /// CR 701.27a, 712.8d-e: the face that is up.
+    /// CR 701.27a, 712.6c-d: the face that is up.
     pub fn face(&self) -> CardFace {
         face_after(self.id.face, self.transforms)
     }
@@ -392,12 +392,12 @@ pub struct StackInstance {
     pub announced_stack_targets: Vec<Vec<publish::HandleId<b's'>>>,
     #[serde(default, skip_serializing_if = "StackKind::is_spell")]
     pub kind: StackKind,
-    /// CR 113.7a, 712.18: the values whose activated or triggered ability
+    /// CR 113.7a, 712.15: the values whose activated or triggered ability
     /// this is, fixed when it was activated or triggered; `None` for a
     /// spell, which runs its own card's program, and a sourceless ability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_key: Option<copiable_identity::ValuesKey>,
-    /// CR 701.27f: the source's transform count when this ability was put
+    /// CR 701.27g: the source's transform count when this ability was put
     /// onto the stack.
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub source_transforms: u32,
@@ -487,117 +487,18 @@ impl StackInstance {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mtg_contracts::kir::CounterKind;
 
-    fn id(card: u32, incarnation: u32) -> ObjectId {
-        ObjectId {
-            card: CardId(card),
-            incarnation,
-            face: CardFace::Front,
-        }
-    }
-
-    fn permanent(loyalty: i64, plus_one: i64) -> Object {
-        Object {
-            entry_selection: None,
-            hideaway: None,
-            phased_out: None,
-            attached_to: None,
-            attachment_timestamp: None,
-            keyword_timestamp: None,
-            keyword_rank: 0,
-            battlefield_entry_turn: Some(1),
-            battlefield_entry_timestamp: Some(2),
-            control_upkeeps: None,
-            plus_one_counters: plus_one.into(),
-            loyalty_counters: loyalty.into(),
-            loyalty_used_turn: None,
-            counters: vec![CounterStack {
-                kind: CounterKind::MinusOneMinusOne,
-                count: 2.into(),
-                timestamp: 4,
-            }],
-            transforms: 0,
-            adventure_player: None,
-            face_down: false,
-            copy: None,
-            marked_damage: Quantity::zero(),
-            deathtouch_damage: false,
-            exile_on_leave: false,
-            entry_haste: false,
-            attack_ready: true,
-            id: id(0, 0),
-            controller: PlayerId(0),
-            default_controller: PlayerId(0),
-            zone: Zone::Battlefield,
-            tapped: false,
-        }
-    }
-
-    /// CR 733.1: a captured row restores every stored object field exactly,
-    /// including loyalty and its use, attachment, phasing, an Adventure
-    /// permission, transforms and face-down status.
     #[test]
     fn captured_rows_restore_the_complete_object() {
-        let mut o = permanent(4, 1);
-        o.loyalty_used_turn = Some(3);
-        o.attached_to = Some(AttachmentHost::Object(id(7, 2)));
-        o.attachment_timestamp = Some(9);
-        o.phased_out = Some(PhaseReturn::Indirect {
-            attached_to: id(7, 2),
-        });
-        o.adventure_player = Some(PlayerId(2));
-        o.transforms = 3;
-        o.face_down = true;
-        o.keyword_timestamp = Some(5);
-        o.keyword_rank = 1;
-        o.control_upkeeps = Some(2);
-        o.exile_on_leave = true;
-        o.entry_haste = true;
-        o.deathtouch_damage = true;
-        o.marked_damage = 2.into();
-        o.tapped = true;
-        o.controller = PlayerId(1);
-        o.default_controller = PlayerId(3);
-        o.id = id(0, 4);
-        let before = ObjectBefore {
-            entry_selection: None,
-            transforms: o.transforms,
-            face_down: o.face_down,
-            copy: o.copy.clone(),
-            keyword_timestamp: o.keyword_timestamp,
-            keyword_rank: o.keyword_rank,
-            battlefield_entry_turn: o.battlefield_entry_turn,
-            battlefield_entry_timestamp: o.battlefield_entry_timestamp,
-            control_upkeeps: o.control_upkeeps,
-            exile_on_leave: o.exile_on_leave,
-            entry_haste: o.entry_haste,
-            keywords: vec![],
-            deathtouch_damage: o.deathtouch_damage,
-            plus_one_counters: o.plus_one_counters.clone(),
-            counters: o.counters.clone(),
-            loyalty_counters: o.loyalty_counters.clone(),
-            loyalty_used_turn: o.loyalty_used_turn,
-            attached_to: o.attached_to,
-            attachment_timestamp: o.attachment_timestamp,
-            phased_out: o.phased_out,
-            hideaway: o.hideaway.clone(),
-            adventure_player: o.adventure_player,
-            object: o.id,
-            owner: PlayerId(0),
-            controller: o.controller,
-            default_controller: o.default_controller,
-            zone: o.zone,
-            tapped: o.tapped,
-            marked_damage: o.marked_damage.clone(),
-            attack_ready: o.attack_ready,
-            characteristics: serde_json::from_value(serde_json::json!({
-                "basic": false, "color_identity": [], "colors": [], "kind": "artifact",
-                "legendary": false, "mana_cost": {"colored": [], "generic": "1"},
-                "power": null, "subtypes": [], "toughness": null
-            }))
-            .unwrap(),
-        };
+        let o: Object = serde_json::from_str(r#"{"id":{"card":0,"incarnation":4},"controller":1,"default_controller":3,"zone":{"zone":"battlefield"},"tapped":true,"marked_damage":"2","deathtouch_damage":true,"exile_on_leave":true,"entry_haste":true,"attack_ready":true,"plus_one_counters":"1","loyalty_counters":"4","loyalty_used_turn":3,"counters":[{"kind":{"counter":"minus_one_minus_one"},"count":"2","timestamp":4}],"transforms":3,"adventure_player":2,"face_down":true,"phased_out":{"Indirect":{"attached_to":{"card":7,"incarnation":2}}},"attached_to":{"card":7,"incarnation":2},"attachment_timestamp":9,"keyword_timestamp":5,"keyword_rank":1,"battlefield_entry_turn":1,"battlefield_entry_timestamp":2,"control_upkeeps":2}"#).unwrap();
+        let mut v = serde_json::to_value(&o).unwrap();
+        let m = v.as_object_mut().unwrap();
+        let id = m.remove("id").unwrap();
+        m.insert("object".into(), id);
+        m.insert("owner".into(), 0.into());
+        m.insert("keywords".into(), serde_json::json!([]));
+        m.insert("characteristics".into(), serde_json::from_str(r#"{"basic":false,"color_identity":[],"colors":[],"kind":"artifact","legendary":false,"mana_cost":{"colored":[],"generic":"1"},"power":null,"subtypes":[],"toughness":null}"#).unwrap());
+        let before: ObjectBefore = serde_json::from_value(v).unwrap();
         assert_eq!(before.restored_object(), o);
     }
 }

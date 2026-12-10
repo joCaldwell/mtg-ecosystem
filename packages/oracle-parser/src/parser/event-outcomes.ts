@@ -4,7 +4,7 @@
 // never the current game state (608.2h–i). An actor restricts the result to
 // what that player did ("if you sacrificed a creature this way" after "each
 // player sacrifices").
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Comparison, Condition, ObjectFilter, ObjectRef, ObjectRelation, PlayerFilter, PlayerRef, ZoneRef } from "../ast.ts";
 import type { ConditionGrammar } from "./conditions.ts";
 import { Cursor } from "./cursor.ts";

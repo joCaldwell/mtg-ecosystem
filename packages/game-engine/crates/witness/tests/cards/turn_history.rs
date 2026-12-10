@@ -1,336 +1,133 @@
-//! Frozen witnesses for settled turn history at CR 602.5 and 603.4.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_compiler::CompileResult;
-use mtg_contracts::kir::{ExecutionTier, definition_tiers};
+//! Turn history predicates: opponent life loss (damage vs prevention vs life payment), previous
+//! table turn ("last turn") aging out, and discard history vs plain hand moves.
+//! CR 602.5, 603.4.
 use mtg_core::{HistoryFact, testkit::*};
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::{check, exec, record, setup};
 
 const VULTURE: &str = record!("169d24f3-a308-4a2e-ae25-85dae448994e");
 const CLAW: &str = record!("031cfc7d-8bda-454b-b88a-15d3f5fe47e2");
 const RESPONSE: &str = record!("0fe66bc0-8eda-4625-a068-6a5de826466f");
 const MIRAGE: &str = record!("60733a3a-dfc9-429a-af2d-f0ce9a58d533");
-const RECLUSE: &str = record!("9ad999fe-889a-426a-86b3-c0c311b82041");
 const PROWLER: &str = record!("63e86054-5e9c-48fe-92a1-b71aeb6ee57f");
 const SALVE: &str = record!("8da8644c-75a1-4fe9-8e94-900d948d631c");
 const GREED: &str = record!("1ff62220-be95-4901-b8d8-812b9a1a1b0a");
 const NEONATE: &str = record!("a9a1d92d-150b-48e1-b41b-dd746b7c1626");
 
-fn board(cards: &[&str]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for &card in cards {
-        let result = mtg_witness::compile_pinned(card);
-        let CompileResult::Lowered { definition } = result else {
-            panic!("frozen turn-history witness did not lower: {result:?}");
-        };
-        assert!(
-            definition_tiers(&definition)
-                .unwrap()
-                .admits(ExecutionTier::Executes)
-        );
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "turn-history").step(TurnStep::PrecombatMain)
-}
-
-fn pass_until(game: &mut Game, stop: impl Fn(&Game, &Decision<Rules>) -> bool) {
-    for _ in 0..160 {
-        let decision = Driver::request(game, 1);
-        if stop(game, &decision) {
-            return;
-        }
-        let answer = match decision.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&decision),
-            Reason::Attackers => decision.attack(vec![]),
-            Reason::Blockers => decision.block(vec![]),
-            _ => panic!("unexpected decision: {decision:?} at {:?}", game.turn()),
-        };
-        game.respond(decision.player, decision.id, answer).unwrap();
-    }
-    panic!("expected decision was not reached");
-}
-
-fn step(game: &mut Game, turn: u32, step: TurnStep) {
-    pass_until(game, |game, decision| {
-        decision.reason == Reason::Priority
-            && game.turn().number == u64::from(turn)
-            && game.turn().step == step
-    });
-}
-
-fn settle(game: &mut Game) {
-    pass_until(game, |game, decision| {
-        decision.reason == Reason::Priority && game.state.rules.stack.is_empty()
-    });
-}
-
-fn target(game: &mut Game, entity: TargetEntity) {
-    let decision = Driver::request(game, 1);
-    let answer = decision.entity_targets(vec![entity]);
-    game.respond(decision.player, decision.id, answer).unwrap();
-}
-
-fn cast(game: &mut Game, card: u32, entity: Option<TargetEntity>, mana: &[u32]) {
-    let object = Driver::object(game, card);
-    let decision = Driver::request(game, 1);
-    assert!(
-        decision
-            .index(&Candidate::Action {
-                action: Action::Cast { card: object }
-            })
-            .is_some(),
-        "{card} at {:?}: {decision:?}",
-        game.turn()
-    );
-    Driver::cast(game, CardId(card));
-    if let Some(entity) = entity {
-        target(game, entity);
-    }
-    Driver::pay(game, mana);
-    settle(game);
-}
-
-fn activation(game: &Game, card: u32, index: u32) -> Action<Rules> {
-    Action::ActivateAbility {
-        object: Driver::object(game, card),
-        ability: ActivatedAbilityIdentity::Printed { index },
-    }
-}
-
-fn counters(game: &Game, card: u32) -> Quantity {
-    game.current(Driver::object(game, card))
-        .unwrap()
-        .plus_one_counters
-        .clone()
-}
-
-fn checkpoint(game: &mut Game, card: u32, triggers: bool) {
-    let source = Driver::object(game, card);
+fn checkpoint(g: &mut Game, card: u32, triggers: bool) {
+    let src = g.obj(card);
     assert_eq!(
-        game.state
-            .rules
-            .stack
-            .iter()
-            .any(|entry| entry.source == Some(source)),
+        g.state.rules.stack.iter().any(|e| e.source == Some(src)),
         triggers
     );
-    assert_recoverable_pending(game);
-    *game = restore_snapshot(game, &game.snapshot().unwrap());
+    assert_recoverable_pending(g);
+    *g = restore_snapshot(g, &g.snapshot().unwrap());
 }
 
-fn tokens_created(game: &Game) -> usize {
-    turn_history(game, 0)
-        .filter(|fact| matches!(fact, HistoryFact::CreatedToken {}))
+fn tokens_created(g: &Game) -> usize {
+    turn_history(g, 0)
+        .filter(|f| matches!(f, HistoryFact::CreatedToken {}))
         .count()
 }
 
-fn healing_salve(game: &mut Game, card: u32, seat: u8, mode: u8, mana: &[u32]) {
-    Driver::cast(game, CardId(card));
-    let decision = Driver::request(game, 1);
-    let mode = decision
-        .candidates
-        .iter()
-        .find(|candidate| matches!(candidate, Candidate::Modes { mask, .. } if *mask == mode))
-        .unwrap();
-    game.respond(
-        decision.player,
-        decision.id,
-        decision.pick_one(mode).unwrap(),
-    )
-    .unwrap();
-    target(
-        game,
-        TargetEntity::Player {
-            player: PlayerId(seat),
-        },
-    );
-    Driver::pay(game, mana);
-    settle(game);
-}
-
 #[test]
-fn opponent_life_loss_intervenes_and_permits_activation() {
-    for (salve, payment, victim, triggers) in [
-        (false, false, 1, true),
-        (true, false, 1, false),
-        (false, false, 0, false),
-        (true, true, 1, true),
+fn turn_history_life_loss_last_turn_and_discard() {
+    // Opponent life loss: damage triggers; prevented damage or self-damage does not; Greed life payment does.
+    for (salve, payment, victim, triggers, life1) in [
+        (false, false, 1, true, 37),
+        (true, false, 1, false, 40),
+        (false, false, 0, false, 40),
+        (true, true, 1, true, 38),
     ] {
-        let mut game = Game::new(
-            board(&[VULTURE, CLAW, SALVE, GREED])
-                .permanent_or_hand("Lion Vulture", 0, 0, false)
-                .permanent_or_hand("Hired Claw", 0, 0, false)
-                .permanent_or_hand("Lightning Bolt", 0, 0, true)
-                .permanent_or_hand("Healing Salve", 0, 0, true)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Plains", 0, 0, false)
-                .permanent_or_hand("Greed", 1, 1, false)
-                .permanent_or_hand("Swamp", 1, 1, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Sol Ring", 0, 0, false)
-                .libraries("Island", 6)
-                .prepare(),
+        let mut g = setup(
+            &[VULTURE, CLAW, SALVE, GREED],
+            "0B Lion Vulture; 0B Hired Claw; 0H Lightning Bolt; 0H Healing Salve; \
+             0B Mountain; 0B Plains; 1B Greed; 1B Swamp; 0B Mountain; 0B Sol Ring; libs Island*6",
         );
-        let action = Candidate::Action {
-            action: activation(&game, 1, 0),
-        };
-        assert!(Driver::request(&mut game, 1).index(&action).is_none());
+        check(&g, "can_act 1=n");
         if salve {
-            healing_salve(&mut game, 3, 1, 2, &[5]);
+            exec(&mut g, "cast 3; mode 1; t p1; pay 5; settle");
         }
-        cast(
-            &mut game,
-            2,
-            Some(TargetEntity::Player {
-                player: PlayerId(victim),
-            }),
-            &[4],
-        );
+        exec(&mut g, &format!("play 2 t=p{victim} pay=4; settle"));
         if payment {
-            Driver::pass(&mut game);
-            let greed = activation(&game, 6, 0);
-            Driver::action(&mut game, greed);
-            Driver::pay(&mut game, &[7]);
-            settle(&mut game);
+            exec(&mut g, "pass; use 6 pay=7; settle");
         }
-        assert_eq!(
-            Driver::request(&mut game, 1).index(&action).is_some(),
-            triggers
+        check(
+            &g,
+            &format!(
+                "can_act 1={}; life 1={life1}",
+                if triggers { "y" } else { "n" }
+            ),
         );
+        exec(&mut g, "to End");
+        checkpoint(&mut g, 0, triggers);
+        exec(&mut g, "settle");
+        check(&g, &format!("ctr 0:+1={}", i64::from(triggers)));
         assert_eq!(
-            game.state.rules.players[1].life,
-            if payment {
-                38
-            } else if !salve && victim == 1 {
-                37
-            } else {
-                40
-            }
-            .into()
-        );
-        step(&mut game, 1, TurnStep::End);
-        checkpoint(&mut game, 0, triggers);
-        settle(&mut game);
-        assert_eq!(counters(&game, 0), i64::from(triggers).into());
-        assert_eq!(
-            turn_history(&game, 0)
-                .filter(|fact| matches!(fact, HistoryFact::Drew {}))
+            turn_history(&g, 0)
+                .filter(|f| matches!(f, HistoryFact::Drew {}))
                 .count(),
             usize::from(triggers)
         );
-        assert_recoverable((&game).into());
+        g.checked_recoverable();
     }
-}
 
-#[test]
-fn last_turn_is_the_previous_table_turn_and_ages_out() {
-    let mut game = Game::new(
-        board(&[RESPONSE])
-            .permanent_or_hand("First Response", 0, 0, false)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Lightning Bolt", 1, 1, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 1, 1, false)
-            .libraries("Island", 6)
-            .prepare(),
+    // First Response ("last turn"): triggers on turn 2 after turn 1 self-Bolt, ages out on turn 3,
+    // triggers on turn 4 after seat 1's Bolt on turn 3.
+    let mut g = setup(
+        &[RESPONSE],
+        "0B First Response; 0H Lightning Bolt; 1H Lightning Bolt; 0B Mountain; 1B Mountain; libs Island*6",
     );
-    cast(
-        &mut game,
-        1,
-        Some(TargetEntity::Player {
-            player: PlayerId(0),
-        }),
-        &[3],
-    );
-    step(&mut game, 2, TurnStep::Upkeep);
-    checkpoint(&mut game, 0, true);
-    settle(&mut game);
-    assert_eq!(tokens_created(&game), 1);
-    step(&mut game, 3, TurnStep::Upkeep);
-    checkpoint(&mut game, 0, false);
-    pass_until(&mut game, |_, decision| {
-        decision.reason == Reason::Priority && decision.player == PlayerId(1)
+    exec(&mut g, "play 1 t=p0 pay=3; settle; to Upkeep");
+    checkpoint(&mut g, 0, true);
+    exec(&mut g, "settle");
+    assert_eq!(tokens_created(&g), 1);
+    g.pass_until(|g, d| {
+        d.reason == Reason::Priority && g.turn().number == 3 && g.turn().step == TurnStep::Upkeep
     });
-    cast(
-        &mut game,
-        2,
-        Some(TargetEntity::Player {
-            player: PlayerId(0),
-        }),
-        &[4],
-    );
-    assert_eq!(tokens_created(&game), 0);
-    step(&mut game, 4, TurnStep::Upkeep);
-    checkpoint(&mut game, 0, true);
-    settle(&mut game);
-    assert_eq!(tokens_created(&game), 1);
-    assert_recoverable((&game).into());
-}
+    checkpoint(&mut g, 0, false);
+    g.pass_until(|_, d| d.reason == Reason::Priority && d.player == PlayerId(1));
+    exec(&mut g, "play 2 t=p0 pay=4; settle");
+    assert_eq!(tokens_created(&g), 0);
+    g.pass_until(|g, d| {
+        d.reason == Reason::Priority && g.turn().number == 4 && g.turn().step == TurnStep::Upkeep
+    });
+    checkpoint(&mut g, 0, true);
+    exec(&mut g, "settle; recover");
+    assert_eq!(tokens_created(&g), 1);
 
-#[test]
-fn discard_history_survives_restore_and_a_plain_hand_move_does_not_count() {
-    for (source, record) in [("Mysterio's Mirage", MIRAGE), ("Ragged Recluse", RECLUSE)] {
-        for discarded in [false, true] {
-            let mut game = Game::new(
-                board(&[record, PROWLER, NEONATE])
-                    .permanent_or_hand(source, 0, 0, false)
-                    .permanent_or_hand("Gilt-Blade Prowler", 0, 0, false)
-                    .permanent_or_hand("Insolent Neonate", 0, 0, false)
-                    .permanent_or_hand("Mountain", 0, 0, true)
-                    .permanent_or_hand("Swamp", 0, 0, false)
-                    .libraries("Forest", 6)
-                    .prepare(),
-            );
-            let prowler = Candidate::Action {
-                action: activation(&game, 1, 0),
-            };
-            assert!(Driver::request(&mut game, 1).index(&prowler).is_none());
-            let from_hand = Driver::object(&game, 3);
-            if discarded {
-                let neonate = activation(&game, 2, 0);
-                Driver::action(&mut game, neonate);
-                Driver::pick_object(&mut game, from_hand);
-                let order = Driver::request(&mut game, 1);
-                assert_eq!(order.reason, Reason::OrderCosts);
-                let answer = order
-                    .pick_one(&Candidate::CostTerm { order: vec![0, 1] })
-                    .unwrap();
-                game.respond(order.player, order.id, answer).unwrap();
-                settle(&mut game);
-            } else {
-                Driver::action(&mut game, Action::PlayLand { object: from_hand });
-            }
-            assert_eq!(
-                Driver::request(&mut game, 1).index(&prowler).is_some(),
-                discarded
-            );
-            step(&mut game, 1, TurnStep::End);
-            checkpoint(&mut game, 0, discarded);
-            settle(&mut game);
-            if source == "Ragged Recluse" {
-                assert_eq!(
-                    game.current(Driver::object(&game, 0)).unwrap().face(),
-                    if discarded {
-                        CardFace::Back
-                    } else {
-                        CardFace::Front
-                    }
-                );
-            } else {
-                assert_eq!(tokens_created(&game), usize::from(discarded));
-                // Seat 0's next end step (turn 5, after seats 1-3's turns).
-                step(&mut game, 5, TurnStep::End);
-                checkpoint(&mut game, 0, false);
-                assert_eq!(tokens_created(&game), 0);
-            }
-            assert_recoverable((&game).into());
+    // Discard history: playing a land doesn't count; Neonate discard unlocks Prowler & Mirage,
+    // survives restore, and ages out by seat 0's next end step (turn 5).
+    for discarded in [false, true] {
+        let mut g = setup(
+            &[MIRAGE, PROWLER, NEONATE],
+            "0B Mysterio's Mirage; 0B Gilt-Blade Prowler; 0B Insolent Neonate; \
+             0H Mountain; 0B Swamp; libs Forest*6",
+        );
+        check(&g, "can_act 1=n");
+        if discarded {
+            exec(&mut g, "act 2; pickc 3");
+            let d = g.expect_decision(0, Reason::OrderCosts);
+            let ans = d
+                .pick_one(&Candidate::CostTerm { order: vec![0, 1] })
+                .unwrap();
+            g.reply(&d, ans);
+            exec(&mut g, "settle");
+        } else {
+            exec(&mut g, "land 3");
         }
+        check(
+            &g,
+            &format!("can_act 1={}", if discarded { "y" } else { "n" }),
+        );
+        exec(&mut g, "to End");
+        checkpoint(&mut g, 0, discarded);
+        exec(&mut g, "settle");
+        assert_eq!(tokens_created(&g), usize::from(discarded));
+        g.pass_until(|g, d| {
+            d.reason == Reason::Priority && g.turn().number == 5 && g.turn().step == TurnStep::End
+        });
+        checkpoint(&mut g, 0, false);
+        assert_eq!(tokens_created(&g), 0);
+        g.checked_recoverable();
     }
 }

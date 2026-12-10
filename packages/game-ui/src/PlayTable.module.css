@@ -90,7 +90,6 @@
   min-inline-size: 0;
   padding: .375rem;
   border-radius: 1rem;
-  background: rgb(0 0 0 / .26);
 }
 /* Narrower than one seat's floor, the band scrolls inside itself; the page never does. */
 .seats[data-scroll] { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; }
@@ -493,10 +492,10 @@
   display: flex;
   flex-direction: column;
   inline-size: var(--game-drawer-w);
-  border: 1px solid rgb(255 255 255 / .1);
+  border: 1px solid transparent;
   border-radius: .75rem;
-  background: #0c0c0c;
-  box-shadow: -1rem 0 3rem rgb(0 0 0 / .55);
+  background: var(--game-dialog);
+  box-shadow: var(--game-edge), -1rem 0 3rem rgb(0 0 0 / .55);
   /* It slides in from the table's edge with the board's own reflow (.layout),
      same time and easing, so its edge leads the cards instead of covering them. */
   transition: translate var(--game-fast) ease-out;
@@ -512,7 +511,7 @@
   padding: .625rem .625rem .625rem .875rem;
   border-block-end: 1px solid var(--game-line);
 }
-.drawerHead h2 { margin: 0; font-size: var(--game-text-title); font-weight: 650; }
+.drawerHead h2 { margin: 0; font-size: var(--game-text-title); font-weight: 600; letter-spacing: -.01em; }
 .close {
   display: inline-flex;
   align-items: center;
@@ -550,7 +549,7 @@
    board); narrower tables let it overlay. */
 @container (min-width: 80rem) {
   .table[data-drawer] > .layout { inset-inline-end: calc(18.75rem + .5rem); }
-  .table[data-drawer] > .drawer { box-shadow: none; }
+  .table[data-drawer] > .drawer { box-shadow: var(--game-edge); }
 }
 @media (prefers-reduced-motion: reduce) {
   .lane, .pileCard, .layout, .drawer, .felt, .hand[data-fan] > [data-play-slot] > [data-play-card],

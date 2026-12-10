@@ -82,6 +82,9 @@ impl RulesState {
         self.layers = LayerCache::default();
         &mut self.tables
     }
+    pub(in crate::engine) fn static_source_cache(&self) -> &std::sync::OnceLock<Arc<[CardId]>> {
+        &self.layers.static_sources
+    }
     pub(in crate::engine) fn layer_cache(
         &self,
     ) -> &std::sync::OnceLock<Arc<crate::engine::layers::types::GlobalTypes>> {
@@ -116,6 +119,7 @@ impl RulesState {
 /// Equal for every pair, so the cache never distinguishes two states.
 #[derive(Clone, Default)]
 pub struct LayerCache {
+    static_sources: std::sync::OnceLock<Arc<[CardId]>>,
     types: std::sync::OnceLock<Arc<crate::engine::layers::types::GlobalTypes>>,
     copies: std::sync::OnceLock<std::collections::BTreeMap<ObjectId, crate::engine::CopiedValues>>,
 }

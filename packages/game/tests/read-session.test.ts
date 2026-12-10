@@ -6,7 +6,8 @@ import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from './current-opening.ts';
 import metadata from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import { ReadSession, type ReadTransport, type SessionEffects } from '../web/src/session/controller.ts';
-import { browserCommandSession } from '../web/src/session/effects/browser.ts';
+import { browserCommandSession, resolved } from '../web/src/session/effects/browser.ts';
+import { viewDigest } from '../../game-server/sdk/src/views.ts';
 import { checkManifest, resumeRead, streamRead, SessionFailure, type ReadBinding } from '../web/src/session/read-state.ts';
 
 const original = opening.resume as SeatResume;
@@ -45,7 +46,8 @@ function rig(overrides: Partial<ReadTransport> = {}) {
 test('lock precedes reads, snapshots are frozen, duplicate/unavailable/late locks never read host', async () => {
   const r = rig();
   const running = r.controller.join('seat0'); await flush();
-  assert.deepEqual(r.calls, ['manifest', 'presentation', 'resume']);
+  // The opening reads start together; the resume is checked last.
+  assert.deepEqual(r.calls, ['resume', 'presentation', 'manifest']);
   assert.equal(r.controller.getSnapshot().connection, 'ready');
   assert.equal(r.controller.getSnapshot(), r.controller.getSnapshot());
   assert.ok(Object.isFrozen(r.controller.getSnapshot().read?.state));
@@ -69,6 +71,26 @@ test('lock precedes reads, snapshots are frozen, duplicate/unavailable/late lock
   lock.resolve(() => { released++; }); await old;
   assert.equal(released, 1); assert.deepEqual(late.calls, []);
 });
+test('a view change applies to the current view; a digest mismatch reads a full view', async () => {
+  if (original.state.status !== 'available') throw new Error('opening fixture has a view');
+  const base = original.state.observation, [one, two] = [1n, 2n].map(n => String(BigInt(original.next) + n)) as [string, string];
+  const changed = { ...base, view: { ...base.view, priority: base.view.priority === 0 ? 1 : 0 } };
+  const change = (cursor: string, digest: string): StreamPage => ({ protocol_version: 2, next: cursor, has_more: false,
+    entries: [{ cursor, publication: { kind: 'view_changed', changes: { view_set: { priority: changed.view.priority } }, digest } }] });
+  const pages = [change(one, await viewDigest(changed)), change(two, '0'.repeat(64))];
+  let resumes = 0;
+  const r = rig({ async resume() { return { ...structuredClone(original), next: resumes++ ? two : original.next }; },
+    poll: async (_after, _signal, base) => { const page = pages.shift(); return page ? resolved(base, page) : new Promise<never>(() => {}); } });
+  void r.controller.join('seat0');
+  const read = async () => { await new Promise(done => setTimeout(done, 20)); return r.controller.getSnapshot(); };
+  const first = await read();
+  assert.ok(resumes === 2 && first.read?.next === two && first.read.state.status === 'available');
+  assert.deepEqual(first.read.state.observation, base);
+  assert.deepEqual(first.trail.map(step => step.cursor), [original.next, one, two]);
+  assert.deepEqual(first.trail[1]!.observation, changed);
+  r.controller.stop();
+});
+
 test('identity fields, profile, viewer, observation version and atomic stream pages fail closed', () => {
   for (const key of ['match_id', 'engine_build_id', 'server_build_id', 'catalog_sha256'] as const) {
     assert.throws(() => checkManifest(binding, { ...manifest, [key]: 'different' }), SessionFailure);
@@ -141,7 +163,9 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
     session = browserCommandSession('4'.repeat(64), scoped ? { endpoint: prefix, ...(injected ? { requestFetch } : {}) } : undefined);
     try {
       await session.join(file());
-      assert.deepEqual(seen.map(p => p.slice(prefix.length)), ['/client-config.json', `/v1/matches/${identity.match_id}/manifest`, `/v1/matches/${identity.match_id}/presentation`, `/v1/matches/${identity.match_id}/resume`, `/v1/matches/${identity.match_id}/events`]);
+      // A second session on the same game reuses its manifest.
+      const manifest = mode === 'hosted-injected' ? [] : [`/v1/matches/${identity.match_id}/manifest`];
+      assert.deepEqual(seen.map(p => p.slice(prefix.length)), ['/client-config.json', `/v1/matches/${identity.match_id}/resume`, `/v1/matches/${identity.match_id}/presentation`, ...manifest, `/v1/matches/${identity.match_id}/events`]);
     } finally { session.stop(); restore(); }
   }
 

@@ -5,7 +5,7 @@
 // count over both is the count over their union. Pools that can share an
 // object (two filters over the same zone) are not merged: whether such an
 // object counts once or twice is not stated by this construct.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectFilter } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

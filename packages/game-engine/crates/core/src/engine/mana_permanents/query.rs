@@ -508,7 +508,7 @@ pub(super) fn validate_mana_member(
     {
         return Err("invalid mana receipt permanent facts".into());
     }
-    // CR 122.1, 733.1: all captured counters must be valid, even after a
+    // CR 122.1, 734.1: all captured counters must be valid, even after a
     // token ceases and no longer has a definition to authenticate.
     if txn.physical_definition(object.card).is_ok() {
         txn.validate_fact_identity(row)?;

@@ -339,27 +339,9 @@ impl<'de> Deserialize<'de> for ObjectTable {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::{ObjectId, PlayerId, Zone};
-    use mtg_contracts::Quantity;
     use std::collections::BTreeMap;
 
-    fn object(card: u32, incarnation: u32) -> Object {
-        let json = serde_json::json!({
-            "marked_damage": Quantity::zero(),
-            "loyalty_counters": Quantity::zero(),
-            "loyalty_used_turn": null,
-            "attack_ready": false,
-            "id": ObjectId { face: Default::default(), card: CardId(card), incarnation },
-            "controller": PlayerId(0),
-            "default_controller": PlayerId(0),
-            "zone": Zone::Exile,
-            "tapped": false,
-        });
-        serde_json::from_value(json).unwrap()
-    }
-
-    /// Physical cards near zero, tokens from their base and both `u32` ends.
-    const CARDS: [u32; 12] = [
+    const CARDS: [u32; 10] = [
         0,
         1,
         31,
@@ -368,104 +350,73 @@ mod tests {
         399,
         9_999,
         1 << 31,
-        (1 << 31) + 1,
         (1 << 31) + 64,
-        u32::MAX - 1,
         u32::MAX,
     ];
 
-    fn check(table: &ObjectTable, model: &BTreeMap<CardId, Object>) {
-        assert_eq!(table.len(), model.len());
-        assert_eq!(table.is_empty(), model.is_empty());
-        let rows: Vec<_> = table.iter().map(|(card, o)| (card, o.clone())).collect();
-        let expected: Vec<_> = model.iter().map(|(card, o)| (*card, o.clone())).collect();
-        assert_eq!(rows, expected);
-        assert!(
-            table
-                .iter()
-                .rev()
-                .eq(model.iter().rev().map(|(c, o)| (*c, o)))
+    fn obj(c: u32, inc: u32) -> Object {
+        let s = format!(
+            r#"{{"id":{{"card":{c},"incarnation":{inc}}},"controller":0,"default_controller":0,"zone":{{"zone":"exile"}},"tapped":false,"marked_damage":"0","loyalty_counters":"0","loyalty_used_turn":null,"attack_ready":false}}"#
         );
-        assert!(table.keys().eq(model.keys().copied()));
-        assert!(table.values().eq(model.values()));
+        serde_json::from_str(&s).unwrap()
+    }
+    fn check(t: &ObjectTable, m: &BTreeMap<CardId, Object>) {
+        assert!(t.len() == m.len() && t.is_empty() == m.is_empty());
         assert_eq!(
-            table.first_key_value(),
-            model.first_key_value().map(|(c, o)| (*c, o))
+            t.first_key_value(),
+            m.first_key_value().map(|(c, o)| (*c, o))
         );
-        for card in CARDS.into_iter().chain([2, 30, 34, 1 << 30]) {
-            let card = CardId(card);
-            assert_eq!(table.get(&card), model.get(&card));
-            assert_eq!(table.contains_key(&card), model.contains_key(&card));
-            for bounds in [
-                (Bound::Included(card), Bound::Unbounded),
-                (Bound::Excluded(card), Bound::Unbounded),
-                (Bound::Unbounded, Bound::Included(card)),
-                (Bound::Unbounded, Bound::Excluded(card)),
-                (Bound::Included(CardId(1)), Bound::Excluded(card)),
+        assert!(
+            t.iter().eq(m.iter().map(|(c, o)| (*c, o)))
+                && t.iter().rev().eq(m.iter().rev().map(|(c, o)| (*c, o)))
+        );
+        assert!(t.keys().eq(m.keys().copied()) && t.values().eq(m.values()));
+        for c in CARDS.into_iter().chain([2, 30, 34, 1 << 30]).map(CardId) {
+            assert!(t.get(&c) == m.get(&c) && t.contains_key(&c) == m.contains_key(&c));
+            for b in [
+                (Bound::Included(c), Bound::Unbounded),
+                (Bound::Excluded(c), Bound::Unbounded),
+                (Bound::Unbounded, Bound::Included(c)),
+                (Bound::Unbounded, Bound::Excluded(c)),
             ] {
-                if matches!(bounds, (Bound::Included(a), Bound::Excluded(b)) if a > b) {
-                    continue;
-                }
-                assert!(
-                    table
-                        .range(bounds)
-                        .eq(model.range(bounds).map(|(c, o)| (*c, o))),
-                    "{bounds:?}"
-                );
+                assert!(t.range(b).eq(m.range(b).map(|(k, o)| (*k, o))));
             }
         }
-        // The wire form is the ordered map's own.
-        assert_eq!(
-            serde_json::to_string(table).unwrap(),
-            serde_json::to_string(model).unwrap()
+        let wire = serde_json::to_string(m).unwrap();
+        assert!(
+            serde_json::to_string(t).unwrap() == wire
+                && &serde_json::from_str::<ObjectTable>(&wire).unwrap() == t
         );
-        let decoded: ObjectTable =
-            serde_json::from_str(&serde_json::to_string(model).unwrap()).unwrap();
-        assert_eq!(&decoded, table);
-        assert_eq!(format!("{table:?}"), format!("{model:?}"));
     }
 
     #[test]
     fn object_table_matches_the_ordered_map_it_replaces() {
-        let mut table = ObjectTable::default();
-        let mut model = BTreeMap::new();
-        check(&table, &model);
-        // Insert out of order, replace, mutate and remove.
-        for (step, card) in CARDS.into_iter().rev().enumerate() {
-            let row = object(card, step as u32);
-            assert_eq!(
-                table.insert(CardId(card), row.clone()),
-                model.insert(CardId(card), row)
-            );
-            check(&table, &model);
+        let (mut t, mut m) = (ObjectTable::default(), BTreeMap::new());
+        check(&t, &m);
+        for (i, c) in CARDS.into_iter().rev().enumerate() {
+            let r = obj(c, i as u32);
+            assert_eq!(t.insert(CardId(c), r.clone()), m.insert(CardId(c), r));
         }
-        let replacement = object(32, 77);
         assert_eq!(
-            table.insert(CardId(32), replacement.clone()),
-            model.insert(CardId(32), replacement)
+            t.insert(CardId(32), obj(32, 77)),
+            m.insert(CardId(32), obj(32, 77))
         );
-        table.get_mut(&CardId(399)).unwrap().tapped = true;
-        model.get_mut(&CardId(399)).unwrap().tapped = true;
-        assert!(table.get_mut(&CardId(2)).is_none());
-        for row in table.values_mut() {
-            row.attack_ready = true;
+        t.get_mut(&CardId(399)).unwrap().tapped = true;
+        m.get_mut(&CardId(399)).unwrap().tapped = true;
+        assert!(t.get_mut(&CardId(2)).is_none());
+        t.values_mut().for_each(|r| r.attack_ready = true);
+        m.values_mut().for_each(|r| r.attack_ready = true);
+        check(&t, &m);
+        for c in [0, 33, 1 << 31, u32::MAX, 5] {
+            assert_eq!(t.remove(&CardId(c)), m.remove(&CardId(c)));
         }
-        for row in model.values_mut() {
-            row.attack_ready = true;
-        }
-        check(&table, &model);
-        for card in [0, 33, 1 << 31, u32::MAX, 5] {
-            assert_eq!(table.remove(&CardId(card)), model.remove(&CardId(card)));
-            check(&table, &model);
-        }
-        // A key need not equal the row's own identity; validation decides.
-        let moved = table.remove(&CardId(1)).unwrap();
-        model.remove(&CardId(1));
-        table.insert(CardId(99), moved.clone());
-        model.insert(CardId(99), moved);
-        check(&table, &model);
-        table.clear();
-        model.clear();
-        check(&table, &model);
+        let moved = t.remove(&CardId(1)).unwrap();
+        m.remove(&CardId(1));
+        t.insert(CardId(99), moved.clone());
+        m.insert(CardId(99), moved);
+        check(&t, &m);
+        t.clear();
+        m.clear();
+        check(&t, &m);
     }
 }

@@ -1,12 +1,12 @@
 //! The one lowering of a printed condition into a Kernel IR [`Cond`]
 //! (CR 603.4 intervening "if", CR 602.5 activation restrictions, CR 604.1
 //! and 611.3a static conditions, CR 614.1d entry replacements; rules of
-//! 2026-09-25). The site supplies only who "you" is, how a printed player
+//! 2026-11-06). The site supplies only who "you" is, how a printed player
 //! and a printed counted set bind there, and the code a rejection carries.
 //! Each call site admits the result with [`kir::check_cond`] against its
 //! own [`kir::CondSite`]. A trigger checks each part as it lowers so a later
 //! unread clause can't hide the first one.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{Atom, Cmp, Cond};
 
@@ -493,7 +493,7 @@ fn lower_clause(
                 },
             }
         }
-        // CR 725.3: "you're the monarch", "an opponent is the monarch",
+        // CR 726.3: "you're the monarch", "an opponent is the monarch",
         // "there is no monarch". Only the monarch has state; the other
         // designations reject until theirs exists.
         C::Designation(held) => {
@@ -867,7 +867,7 @@ fn turn_player(site: &Site<'_>, path: &str, who: &ast::PlayerRef) -> Result<Play
     player(site, path, who)
 }
 
-/// CR 725.3: the players a designation read tests. "an opponent" and "a
+/// CR 726.3: the players a designation read tests. "an opponent" and "a
 /// player" ask whether some member holds it, which is membership in the
 /// domain; that reading is local to this leaf. "each ..." rejects: for a
 /// designation several players can hold (CR 702.131c, 702.195b) it means all

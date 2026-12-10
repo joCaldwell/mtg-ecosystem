@@ -8,7 +8,7 @@
   background: var(--game-table);
 }
 .identity { display: flex; align-items: center; gap: var(--game-space-3); min-inline-size: 0; }
-.identity :is(h1, h2) { margin: 0; font-size: 1.25rem; letter-spacing: -.025em; }
+.identity :is(h1, h2) { margin: 0; font-size: var(--game-text-title); font-weight: 600; letter-spacing: -.01em; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--game-space-2); margin-inline-start: auto; min-inline-size: 0; }
 .actions button { font-size: var(--game-text-small); }
 .mat {
@@ -22,10 +22,10 @@
   min-inline-size: 0;
   padding: var(--game-space-4);
   border-block-start: 2px solid var(--game-accent);
-  background: linear-gradient(180deg, var(--game-selection), transparent 5rem);
+  background: var(--game-selection);
   scroll-margin: var(--game-space-2);
 }
-.prompt h2 { margin: 0 0 var(--game-space-3); font-size: 1.1875rem; }
+.prompt h2 { margin: 0 0 var(--game-space-3); font-size: var(--game-text-title); }
 .sectionHeading { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--game-space-2); margin-block-end: var(--game-space-3); }
 .sectionHeading h2 { margin: 0; font-size: var(--game-text-body); }
 .sectionHeading h2 > span { font: var(--game-text-small) var(--game-sans); font-variant-numeric: tabular-nums; color: var(--game-muted); margin-inline-start: var(--game-space-2); }

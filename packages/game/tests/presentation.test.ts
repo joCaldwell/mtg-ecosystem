@@ -89,6 +89,13 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.deepEqual(hidden.face, { name: 'Face-down', typeLine: null, stats: null });
   assert.equal(decisionImage(hidden, printed.get(obj.oracle_id)), null);
   assert.ok(decisionImage(undefined, printed.get(obj.oracle_id))?.startsWith('/api/card-images/'));
+  // CR 707.9: a copy shows the copied card as its exceptions change it.
+  const legend = metadata.cards.find(c => c.faces.length === 1 && c.faces[0]!.type_line?.startsWith('Legendary Creature — '))!;
+  Object.assign(obj, { face_down: false, copied_oracle_id: legend.oracle_id, copy_exceptions: [
+    { exception: 'types', add: ['artifact'], remove_supertypes: ['legendary'] }, { exception: 'keywords', keywords: ['haste'] }] });
+  const copy = findCard(livePlayModel(fd, metadata, route)!).face;
+  assert.equal(copy.typeLine, legend.faces[0]!.type_line!.replace('Legendary Creature', 'Artifact Creature'));
+  assert.ok(copy.text?.endsWith('Haste'));
 
   // Stack targets, X, repeated modes, flashback, back face, monarch trigger, aura attachment
   const st = structuredClone(resume);
@@ -109,7 +116,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.equal(stackSpell.id, 's1'); assert.equal(stackSpell.face.name, 'Back Name');
   assert.ok(stackSpell.facts!.includes('Targets: Back Name, a target that is gone, Seat 3'));
   assert.ok(stackSpell.facts!.includes('X = 9007199254740993'));
-  assert.ok(stackSpell.facts!.includes('Chosen modes: Mode 1 · Mode 1 · Mode 3'));
+  assert.ok(stackSpell.facts!.includes('Chosen modes: Mode 1, Mode 1, Mode 3'));
   assert.ok(stackSpell.facts!.includes('Cast for its flashback cost'));
   assert.ok(stackSpell.facts!.includes("Can't be countered"));
   assert.ok(stackSpell.facts!.includes('All creature types'));

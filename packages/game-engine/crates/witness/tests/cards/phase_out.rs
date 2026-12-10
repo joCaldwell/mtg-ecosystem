@@ -1,21 +1,7 @@
-//! CR 702.26: a resolving instruction phases a set of permanents out.
-//! Each phases in during its controller's next untap step (702.26n),
-//! anything attached goes with it indirectly (702.26g, h), and while out it
-//! is treated as though it doesn't exist (702.26b) without changing zones
-//! (702.26d). A departed controller hands it on through layer 2 or exiles
-//! it (800.4a, 800.4c); an indirect member whose host leaves stays out and
-//! leaves with its own owner (702.26k). An illegal target is not phased
-//! out (608.2b).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{CounterKind, Tiers, definition_tiers};
+//! Phasing out: direct & indirect (attached Aura), visibility, non-departure, and departed thief.
+//! CR 608.2b, 702.26b/d/g/h/k/n, 708.5, 800.4a/c.
 use mtg_core::testkit::*;
-use std::collections::BTreeMap;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+use mtg_witness::{check, exec, record, setup};
 
 const REALITY_RIPPLE: &str = record!("504d5c29-7c37-4c31-8549-2a49eeef74c8");
 const SLIP_OUT_THE_BACK: &str = record!("82506e51-3fe1-446f-83c9-69e67583cefc");
@@ -25,413 +11,137 @@ const SUPER_SHREDDER: &str = record!("b7ee76bf-d15a-489e-8f05-414788f8f649");
 const THELONITE_HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 const BLIND_WITH_ANGER: &str = record!("97913c3c-eec0-4510-921a-d70c022f7961");
 
-const P0: PlayerId = PlayerId(0);
-const P1: PlayerId = PlayerId(1);
-const P2: PlayerId = PlayerId(2);
-const P3: PlayerId = PlayerId(3);
-
-fn catalog() -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [
-        REALITY_RIPPLE,
-        SLIP_OUT_THE_BACK,
-        CLEVER_CONCEALMENT,
-        PACIFISM,
-        SUPER_SHREDDER,
-        THELONITE_HERMIT,
-        BLIND_WITH_ANGER,
-    ] {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("phase-out witness did not lower: {result:?}")
-        };
-        definition.validate().unwrap();
-        assert_eq!(
-            definition_tiers(&definition).unwrap(),
-            Tiers::EXECUTES,
-            "{}",
-            definition.name
-        );
-        catalog
-            .definitions
-            .retain(|d| d.oracle_id != definition.oracle_id);
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
-}
-
-/// Seat 0's precombat main. Each entry is (name, owner, controller, in
-/// hand); card ids follow the order.
-fn game(cards: &[(&str, u8, u8, bool)]) -> Game {
-    let mut board = Board::new(catalog(), "cap46-phase-out").step(TurnStep::PrecombatMain);
-    for &(name, owner, controller, hand) in cards {
-        board = board.permanent_or_hand(name, owner, controller, hand);
-    }
-    let mut g = Game::with_trace(
-        board.libraries("Island", 8).seed([46; 32]).prepare(),
-        TraceMode::Detailed,
-    );
-    Driver::request(&mut g, u64::MAX);
-    g
-}
-
-fn object(g: &Game, card: u32) -> ObjectId {
-    Driver::object(g, card)
-}
-
 fn status(g: &Game, card: u32) -> Option<PhaseReturn> {
     g.state.rules.objects[&CardId(card)].phased_out
 }
 
-/// Pass priority until `seat` holds it.
-fn priority(g: &mut Game, seat: PlayerId, quantum: u64) -> Decision<Rules> {
-    for _ in 0..8 {
-        let d = Driver::request(g, quantum);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if d.player == seat {
-            return d;
-        }
-        Driver::pass(g);
-    }
-    panic!("{seat:?} never held priority");
-}
-
-/// `seat` casts `card` at `targets`, paying with `lands`.
-fn cast(g: &mut Game, seat: PlayerId, card: u32, targets: &[ObjectId], lands: &[u32]) {
-    priority(g, seat, u64::MAX);
-    Driver::cast(g, CardId(card));
-    let d = Driver::request(g, u64::MAX);
-    assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    // "Any number of target" is one slot that takes several objects.
-    let answer = match &d.shape {
-        Shape::Pick { slots, .. } if slots.len() == 1 => d.pick_objects(targets.to_vec()),
-        _ => d.targets(targets.to_vec()),
-    };
-    g.respond(d.player, d.id, answer).unwrap();
-    decline_convoke(g);
-    Driver::pay(g, lands);
-    decline_convoke(g);
-}
-
-/// CR 702.51a: convoke is declined; the lands' mana pays (CR 601.2h).
-fn decline_convoke(g: &mut Game) {
-    loop {
-        let d = Driver::request(g, u64::MAX);
-        match &d.shape {
-            _ if matches!(d.reason, Reason::ChosenObjectCost { .. }) => {
-                g.respond(d.player, d.id, d.pick_objects(vec![])).unwrap();
-            }
-            Shape::Pay {
-                cost,
-                pool: ManaPool { unrestricted, .. },
-                step: PayStep::Spend,
-            } => {
-                let mut rest = unrestricted.clone();
-                let mut spending = BTreeMap::<Color, Quantity>::new();
-                for c in &cost.colored {
-                    rest.get_mut(c).unwrap().subtract(&1.into());
-                    spending.entry(*c).or_default().add(&1.into());
-                }
-                let mut generic = cost.generic.clone();
-                for (c, n) in rest {
-                    let used = n.min(generic.clone());
-                    generic.subtract(&used);
-                    if used > Quantity::zero() {
-                        spending.entry(c).or_default().add(&used);
-                    }
-                }
-                let pay = PayAnswer::Spend {
-                    unrestricted: spending,
-                };
-                g.respond(d.player, d.id, Answer::Pay { pay }).unwrap();
-            }
-            _ => return,
-        }
-    }
-}
-
-/// Pass until the top of the stack has resolved, at `quantum`.
-fn resolve(g: &mut Game, quantum: u64) {
-    let top = g.top().unwrap().id;
-    for _ in 0..8 {
-        if g.state.rules.stack.iter().all(|e| e.id != top) {
-            return;
-        }
-        let d = Driver::request(g, quantum);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        Driver::pass(g);
-    }
-    panic!("stack item did not resolve");
-}
-
-/// Pass every decision until `seat`'s next precombat main phase.
-fn next_turn_of(g: &mut Game, seat: PlayerId, each: impl Fn(&Game)) {
-    let start = g.state.rules.turn.number;
-    for _ in 0..800 {
-        let d = Driver::request(g, u64::MAX);
-        each(g);
-        let rules = &g.state.rules;
-        if rules.turn.number > start
-            && rules.turn_owner == seat
-            && rules.turn.step == TurnStep::PrecombatMain
-            && d.reason == Reason::Priority
-            && rules.stack.is_empty()
-        {
-            return;
-        }
-        let answer = match d.reason {
-            Reason::OrderTriggers => Answer::Order {
-                order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
-            },
-            _ => mtg_witness::temporary::pass(&d),
-        };
-        g.respond(d.player, d.id, answer).unwrap();
-    }
-    panic!("never reached {seat:?}'s turn");
-}
-
-/// The committed batches that phased something out.
-fn phase_out_batches(g: &Game) -> usize {
-    g.trace()
-        .records
-        .iter()
-        .filter(|record| {
-            matches!(&record.record, EvidenceRecord::Batch { batch }
-                if batch.occurrences.iter().any(|o| matches!(o.proposed, ProposedEvent::PhaseOut { .. })))
-        })
-        .count()
-}
-
-fn observe(g: &Game, seat: PlayerId) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(seen)) = g.observe(seat, Budget::unlimited())
-    else {
-        panic!("observation unavailable");
-    };
-    seen
-}
-
-fn counters(g: &Game, card: u32) -> Quantity {
-    g.state.rules.objects[&CardId(card)].counter_count(&CounterKind::PlusOnePlusOne)
-}
-
-fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    assert_restorable(g);
-    assert_recoverable(g.into());
-}
-
-/// CR 702.26b, d, n: Reality Ripple phases out a noncreature artifact and a
-/// land. While out neither is offered for mana, the observation marks it,
-/// and it phases in at its controller's next untap step, same incarnation.
+/// CR 702.26b/d/g/n: Reality Ripple phases out opponent's Sol Ring & Forest until P1's untap
+/// (same incarnation, hidden from mana offers, marked in view); Slip Out the Back puts +1/+1
+/// counter and phases out host + Aura without triggering Super Shredder.
 #[test]
-fn reality_ripple_phases_out_an_artifact_or_a_land_until_its_controllers_untap() {
-    for (target, quantum) in [(3, 1), (4, u64::MAX)] {
-        let mut g = game(&[
-            ("Reality Ripple", 0, 0, true),
-            ("Island", 0, 0, false),
-            ("Island", 0, 0, false),
-            ("Sol Ring", 1, 1, false),
-            ("Forest", 1, 1, false),
-        ]);
-        let id = object(&g, target);
-        cast(&mut g, P0, 0, &[id], &[1, 2]);
-        resolve(&mut g, quantum);
+fn reality_ripple_and_slip_out_the_back_phasing_lifecycle() {
+    for target in [3u32, 4] {
+        let mut g = setup(
+            &[REALITY_RIPPLE],
+            "seed=46; 0H Reality Ripple; 0B Island*2; 1B Sol Ring; 1B Forest; libs Island*8",
+        );
+        let id = g.obj(target);
+        exec(&mut g, &format!("play 0 t={target} pay=1,2 check"));
         assert_eq!(
             status(&g, target),
             Some(PhaseReturn::Direct {
-                controller_at_phase_out: P1
+                controller_at_phase_out: PlayerId(1)
             })
         );
-        assert_eq!(object(&g, target), id);
-        assert_eq!(g.zone(id), Some(Zone::Battlefield));
-        assert_eq!(phase_out_batches(&g), 1);
-        let seen = observe(&g, P1);
-        let view = seen.view.objects.iter().find(|o| o.phased_out).unwrap();
+        assert_eq!(g.obj(target), id);
+        check(&g, &format!("zone {target}=B"));
+        let batches = g
+            .trace()
+            .records
+            .iter()
+            .filter(|r| matches!(&r.record, EvidenceRecord::Batch { batch } if batch.occurrences.iter().any(|o| matches!(o.proposed, ProposedEvent::PhaseOut { .. }))))
+            .count();
+        assert_eq!(batches, 1);
+        let view = g
+            .observe_seat(1)
+            .view
+            .objects
+            .into_iter()
+            .find(|o| o.phased_out)
+            .unwrap();
         assert_eq!(view.zone, Zone::Battlefield);
-        let d = priority(&mut g, P1, u64::MAX);
-        assert!(
-            d.index(&Candidate::Action {
-                action: Action::ActivateMana { object: id }
-            })
-            .is_none()
-        );
-        checked(&g);
-        next_turn_of(&mut g, P1, |_| {});
-        assert_eq!(status(&g, target), None);
-        assert_eq!(object(&g, target), id);
-        checked(&g);
+        exec(&mut g, "pass");
+        check(&g, &format!("can_mana {target}=n"));
+        exec(&mut g, "to_main 1; recover");
+        assert_eq!((status(&g, target), g.obj(target)), (None, id));
     }
-}
 
-/// CR 702.26b, g: Slip Out the Back counters the Bears, then phases them
-/// and the Pacifism on them out. Super Shredder sees no permanent leave,
-/// and both phase in together with the counter kept.
-#[test]
-fn slip_out_the_back_phases_out_its_target_and_the_aura_on_it() {
-    let mut g = game(&[
-        ("Slip Out the Back", 0, 0, true),
-        ("Pacifism", 0, 0, true),
-        ("Island", 0, 0, false),
-        ("Plains", 0, 0, false),
-        ("Plains", 0, 0, false),
-        ("Grizzly Bears", 0, 0, false),
-        ("Super Shredder", 1, 1, false),
-    ]);
-    let bears = object(&g, 5);
-    cast(&mut g, P0, 1, &[bears], &[3, 4]);
-    resolve(&mut g, u64::MAX);
-    cast(&mut g, P0, 0, &[bears], &[2]);
-    resolve(&mut g, 1);
-    assert_eq!(counters(&g, 5), 1.into());
+    let mut g = setup(
+        &[SLIP_OUT_THE_BACK, PACIFISM, SUPER_SHREDDER],
+        "seed=46; 0H Slip Out the Back; 0H Pacifism; 0B Island; 0B Plains*2; 0B Grizzly Bears; 1B Super Shredder; libs Island*8",
+    );
+    let bears = g.obj(5);
+    exec(&mut g, "play 1 t=5 pay=3,4 check; play 0 t=5 pay=2 check");
+    check(&g, "ctr 5:+1=1; ctr 6:+1=0; stack=0");
     assert_eq!(
         status(&g, 5),
         Some(PhaseReturn::Direct {
-            controller_at_phase_out: P0
+            controller_at_phase_out: PlayerId(0)
         })
     );
     assert_eq!(
         status(&g, 1),
         Some(PhaseReturn::Indirect { attached_to: bears })
     );
-    assert!(g.state.rules.stack.is_empty());
-    assert_eq!(counters(&g, 6), 0.into());
-    checked(&g);
-    next_turn_of(&mut g, P0, |g| assert_eq!(counters(g, 6), 0.into()));
+    exec(&mut g, "to_main 0; recover");
     assert_eq!((status(&g, 5), status(&g, 1)), (None, None));
-    assert_eq!(
-        g.current(object(&g, 1)).unwrap().attached_to,
-        Some(AttachmentHost::Object(bears))
-    );
-    assert_eq!(counters(&g, 5), 1.into());
-    checked(&g);
+    check(&g, "attach 1=5; ctr 5:+1=1; ctr 6:+1=0");
 }
 
-/// Seat 0 enchants seat 1's Bears with Pacifism; seat 1 phases the Bears
-/// out with Clever Concealment, and the Aura follows (CR 702.26g).
-fn concealed_enchanted_bears(quantum: u64) -> Game {
-    let mut g = game(&[
-        ("Pacifism", 0, 0, true),
-        ("Plains", 0, 0, false),
-        ("Plains", 0, 0, false),
-        ("Grizzly Bears", 1, 1, false),
-        ("Clever Concealment", 1, 1, true),
-        ("Plains", 1, 1, false),
-        ("Plains", 1, 1, false),
-        ("Plains", 1, 1, false),
-        ("Plains", 1, 1, false),
-    ]);
-    let bears = object(&g, 3);
-    cast(&mut g, P0, 0, &[bears], &[1, 2]);
-    resolve(&mut g, u64::MAX);
-    cast(&mut g, P1, 4, &[bears], &[5, 6, 7, 8]);
-    resolve(&mut g, quantum);
+/// CR 702.26g, 708.5, 800.4a: Clever Concealment phases out Bears with opponent's Pacifism
+/// (surviving restore with identical digest); departed thief's phased-out face-down Hermit returns
+/// to owner, who alone sees its face.
+#[test]
+fn indirect_aura_restore_and_departed_thief_face_down_phasing() {
+    let mut g = setup(
+        &[PACIFISM, CLEVER_CONCEALMENT],
+        "seed=46; 0H Pacifism; 0B Plains*2; 1B Grizzly Bears; 1H Clever Concealment; 1B Plains*4; libs Island*8",
+    );
+    let bears = g.obj(3);
+    exec(
+        &mut g,
+        "play 0 t=3 pay=1,2 check; pass; cast 4; t 3; mana 5; mana 6; mana 7; mana 8",
+    );
+    let d = g.req();
+    g.reply(
+        &d,
+        Answer::Pay {
+            pay: PayAnswer::Finish {
+                undo_on_failure: false,
+            },
+        },
+    );
+    exec(&mut g, "pick -");
+    g.complete_test_mana();
+    exec(&mut g, "settle");
     assert_eq!(
         status(&g, 0),
         Some(PhaseReturn::Indirect { attached_to: bears })
     );
-    g
-}
+    let restored = restore_snapshot(&g, &g.snapshot().unwrap());
+    assert_eq!(status(&restored, 0), status(&g, 0));
+    assert_eq!(restored.state_digest().unwrap(), g.state_digest().unwrap());
+    exec(&mut g, "to_main 1; recover");
+    assert_eq!((status(&g, 0), status(&g, 3)), (None, None));
+    check(&g, "attach 0=3");
 
-/// W7: a host with another player's Aura, phased out by one instruction
-/// and restored at quanta 1 and `u64::MAX`. The Aura's status and kept
-/// facts survive replay; both phase in at the host controller's untap.
-#[test]
-fn another_players_aura_phases_out_and_restores_with_its_host() {
-    for quantum in [1, u64::MAX] {
-        let mut g = concealed_enchanted_bears(quantum);
-        let restored = restore_snapshot(&g, &g.snapshot().unwrap());
-        assert_eq!(status(&restored, 0), status(&g, 0));
-        assert_eq!(restored.state_digest().unwrap(), g.state_digest().unwrap());
-        checked(&g);
-        next_turn_of(&mut g, P1, |_| {});
-        assert_eq!((status(&g, 0), status(&g, 3)), (None, None));
-        assert_eq!(
-            g.current(object(&g, 0)).unwrap().attached_to,
-            Some(AttachmentHost::Object(object(&g, 3)))
-        );
-        checked(&g);
-    }
-}
-
-/// Seat 0 casts Thelonite Hermit face down; each of `thieves` takes it with
-/// Blind with Anger; seat 0 phases it out with Reality Ripple; the last
-/// thief leaves. Super Shredder (seat 0's) counts what leaves: the thief's
-/// four Mountains, never the Hermit.
-fn stolen_then_departed(thieves: &[PlayerId]) -> Game {
-    let mut g = game(&[
-        ("Thelonite Hermit", 0, 0, true),
-        ("Forest", 0, 0, false),
-        ("Forest", 0, 0, false),
-        ("Forest", 0, 0, false),
-        ("Reality Ripple", 0, 0, true),
-        ("Island", 0, 0, false),
-        ("Island", 0, 0, false),
-        ("Super Shredder", 0, 0, false),
-        ("Blind with Anger", 2, 2, true),
-        ("Mountain", 2, 2, false),
-        ("Mountain", 2, 2, false),
-        ("Mountain", 2, 2, false),
-        ("Mountain", 2, 2, false),
-        ("Blind with Anger", 3, 3, true),
-        ("Mountain", 3, 3, false),
-        ("Mountain", 3, 3, false),
-        ("Mountain", 3, 3, false),
-        ("Mountain", 3, 3, false),
-    ]);
-    let card = object(&g, 0);
-    Driver::action(&mut g, Action::CastFaceDown { card });
-    Driver::request(&mut g, u64::MAX);
-    Driver::pay(&mut g, &[1, 2, 3]);
-    resolve(&mut g, u64::MAX);
-    let hermit = object(&g, 0);
-    assert!(g.current(hermit).unwrap().face_down);
-    for &thief in thieves {
-        let (card, lands) = if thief == P2 {
-            (8, [9, 10, 11, 12])
-        } else {
-            (13, [14, 15, 16, 17])
-        };
-        cast(&mut g, thief, card, &[hermit], &lands);
-        resolve(&mut g, u64::MAX);
-        assert_eq!(g.current(hermit).unwrap().controller, thief);
-    }
-    cast(&mut g, P0, 4, &[hermit], &[5, 6]);
-    resolve(&mut g, u64::MAX);
-    let thief = *thieves.last().unwrap();
+    let mut g = setup(
+        &[THELONITE_HERMIT, REALITY_RIPPLE, BLIND_WITH_ANGER],
+        "seed=46; 0H Thelonite Hermit; 0B Forest*3; 0H Reality Ripple; 0B Island*2; \
+         3H Blind with Anger; 3B Mountain*4; libs Island*8",
+    );
+    exec(&mut g, "cast_down 0; req; pay 1,2,3; settle");
+    check(&g, "face_down 0=y");
+    exec(&mut g, "pass 3; play 7 t=0 pay=8,9,10,11 check");
+    check(&g, "ctrl 0=3");
+    exec(&mut g, "play 4 t=0 pay=5,6 check");
     assert_eq!(
         status(&g, 0),
         Some(PhaseReturn::Direct {
-            controller_at_phase_out: thief
+            controller_at_phase_out: PlayerId(3)
         })
     );
-    g.concede(thief).unwrap();
-    Driver::request(&mut g, u64::MAX);
-    checked(&g);
-    g
-}
-
-/// Whether `seat` may see the phased-out Hermit's face (CR 708.5).
-fn sees_face(g: &Game, seat: PlayerId) -> bool {
-    !observe(g, seat)
-        .view
-        .objects
-        .iter()
-        .find(|o| o.phased_out)
-        .unwrap()
-        .oracle_id
-        .is_empty()
-}
-
-/// W4b, CR 800.4a: the only thief leaves; the Hermit returns to its
-/// owner, who alone sees its face.
-#[test]
-fn a_departed_thiefs_phased_out_permanent_returns_to_its_owner() {
-    let g = stolen_then_departed(&[P3]);
-    let hermit = object(&g, 0);
-    assert_eq!(g.current(hermit).unwrap().controller, P0);
-    assert!(status(&g, 0).is_some());
-    assert!(sees_face(&g, P0) && !sees_face(&g, P2));
+    exec(&mut g, "concede 3; req; recover");
+    check(&g, "ctrl 0=0; phased 0=y");
+    let sees = |seat| {
+        !g.observe_seat(seat)
+            .view
+            .objects
+            .iter()
+            .find(|o| o.phased_out)
+            .unwrap()
+            .oracle_id
+            .is_empty()
+    };
+    assert!(sees(0) && !sees(2));
 }

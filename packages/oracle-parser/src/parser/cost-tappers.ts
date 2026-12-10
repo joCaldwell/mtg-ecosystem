@@ -3,7 +3,7 @@
 // crew or saddle activation cost (CR 702.122b-c, 702.171c) or, by convoke,
 // mana in a spell's total cost (702.51c). A history of the tapped object, not
 // its current tapped status.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectFilter, ObjectRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

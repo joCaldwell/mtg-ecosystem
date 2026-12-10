@@ -3,7 +3,7 @@
 // CR 702.170c-d (plotted card in exile), 702.143d (a card in exile becomes
 // foretold; it gets a foretell cost only if the effect gives one), 702.171b
 // (saddled lasts until end of turn or until the permanent leaves):
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseObjectRef } from "./refs.ts";

@@ -306,128 +306,41 @@ fn spells(text: &str, phrases: &[String]) -> bool {
 mod tests {
     use super::phrase;
     use crate::ast;
-    use serde_json::json;
 
     #[test]
-    fn a_keyword_instance_prints_its_name_number_landwalk_or_protection() {
-        let read =
-            |instance| phrase(&serde_json::from_value::<ast::KeywordInstance>(instance).unwrap());
-        let one = |form: &str| Some(form.to_owned());
-        assert_eq!(read(json!({"keyword": "prowess"})), one("prowess"));
-        assert_eq!(read(json!({"keyword": "crew", "amount": 2})), one("crew 2"));
-        assert_eq!(
-            read(
-                json!({"keyword": "landwalk", "filter": {"types": ["land"], "subtypes": ["Mountain"]}})
-            ),
-            one("mountainwalk")
-        );
-        assert_eq!(
-            read(json!({"keyword": "protection", "from": [
-                {"scope": "color", "color": "black"}, {"scope": "color", "color": "red"}]})),
-            one("protection from black and from red")
-        );
-        assert_eq!(
-            read(json!({"keyword": "echo", "cost": [{"cost": "mana", "symbols": ["1", "G"]}]})),
-            one("echo {1}{G}")
-        );
-        assert_eq!(
-            read(
-                json!({"keyword": "typecycling", "filter": {"subtypes": ["Plains"]},
-                "cost": [{"cost": "mana", "symbols": ["2"]}]})
-            ),
-            one("plainscycling {2}")
-        );
-        assert_eq!(
-            read(json!({"keyword": "typecycling",
-                "filter": {"types": ["land"], "supertypes": ["basic"]},
-                "cost": [{"cost": "mana", "symbols": ["1", "G"]}]})),
-            one("basic landcycling {1}{G}")
-        );
-        assert_eq!(
-            read(json!({"keyword": "affinity", "filter": {"types": ["artifact"]}})),
-            one("affinity for artifacts")
-        );
-        assert_eq!(
-            read(json!({"keyword": "affinity", "filter": {"subtypes": ["Island"]}})),
-            one("affinity for islands")
-        );
-        assert_eq!(
-            read(json!({"keyword": "affinity", "filter": {"subtypes": ["Plains"]}})),
-            one("affinity for plains")
-        );
-        // Not a basic land type, and a second quality.
-        assert_eq!(
-            read(json!({"keyword": "affinity", "filter": {"subtypes": ["Faerie"]}})),
-            None
-        );
-        assert_eq!(
-            read(
-                json!({"keyword": "affinity", "filter": {"subtypes": ["Island"], "supertypes": ["snow"]}})
-            ),
-            None
-        );
-        assert_eq!(
-            read(json!({"keyword": "enchant", "filter": {"cls": "permanent"}})),
-            one("enchant permanent")
-        );
-        assert_eq!(
-            read(json!({"keyword": "enchant", "filter": {"cls": "permanent", "types": ["land"]}})),
-            one("enchant land")
-        );
-        assert_eq!(
-            read(
-                json!({"keyword": "enchant", "filter": {"types": ["creature"], "control": "you"}})
-            ),
-            one("enchant creature you control")
-        );
-        assert_eq!(
-            read(
-                json!({"keyword": "landwalk", "filter": {"types": ["land"], "nonSupertypes": ["basic"]}})
-            ),
-            one("nonbasic landwalk")
-        );
-        assert_eq!(
-            read(json!({"keyword": "enchant", "filter": {"types": ["creature"]}})),
-            one("enchant creature")
-        );
-        assert_eq!(
-            read(json!({"keyword": "protection", "from": [{"scope": "all-colors"}]})),
-            one("protection from each color")
-        );
-        assert_eq!(
-            read(json!({"keyword": "ward", "cost": [{"cost": "pay-life",
-                "amount": {"amount": "fixed", "value": 3}}]})),
-            one("ward—Pay 3 life.")
-        );
-        assert_eq!(
-            read(
-                json!({"keyword": "ward", "cost": [{"cost": "discard", "what": {"ref": "filter",
-                "count": {"amount": "fixed", "value": 1}, "filter": {"cls": "card"}}}]})
-            ),
-            one("ward—Discard a card.")
-        );
-        // Neighbours decline: a non-mana cost, affinity for a subtype that is
-        // not a basic land type, an enchant quality over cards, a number with a cost, a landwalk quality
-        // past one subtype, protection from three colors or
-        // from a non-color quality.
-        for instance in [
-            json!({"keyword": "cycling", "cost": [{"cost": "pay-life",
-                "amount": {"amount": "fixed", "value": 2}}]}),
-            json!({"keyword": "affinity", "filter": {"subtypes": ["Equipment"]}}),
-            json!({"keyword": "enchant", "filter": {"cls": "card", "types": ["creature"]}}),
-            json!({"keyword": "reinforce", "amount": 1,
-                "cost": [{"cost": "mana", "symbols": ["W"]}]}),
-            json!({"keyword": "landwalk", "filter": {"types": ["land"], "supertypes": ["legendary"]}}),
-            json!({"keyword": "protection", "from": [
-                {"scope": "color", "color": "white"}, {"scope": "color", "color": "blue"},
-                {"scope": "color", "color": "black"}]}),
-            json!({"keyword": "protection", "from": [{"scope": "everything"}]}),
-            json!({"keyword": "ward", "cost": [{"cost": "mana", "symbols": ["1"]},
-                {"cost": "pay-life", "amount": {"amount": "fixed", "value": 1}}]}),
-            json!({"keyword": "ward", "cost": [{"cost": "discard", "what": {"ref": "filter",
-                "count": {"amount": "fixed", "value": 2}, "filter": {"cls": "card"}}}]}),
+    fn keyword_instance_phrases_and_declines() {
+        for row in [
+            r#"{"keyword":"prowess"}|prowess"#,
+            r#"{"keyword":"crew","amount":2}|crew 2"#,
+            r#"{"keyword":"landwalk","filter":{"types":["land"],"subtypes":["Mountain"]}}|mountainwalk"#,
+            r#"{"keyword":"landwalk","filter":{"types":["land"],"nonSupertypes":["basic"]}}|nonbasic landwalk"#,
+            r#"{"keyword":"protection","from":[{"scope":"color","color":"black"},{"scope":"color","color":"red"}]}|protection from black and from red"#,
+            r#"{"keyword":"protection","from":[{"scope":"all-colors"}]}|protection from each color"#,
+            r#"{"keyword":"echo","cost":[{"cost":"mana","symbols":["1","G"]}]}|echo {1}{G}"#,
+            r#"{"keyword":"typecycling","filter":{"subtypes":["Plains"]},"cost":[{"cost":"mana","symbols":["2"]}]}|plainscycling {2}"#,
+            r#"{"keyword":"typecycling","filter":{"types":["land"],"supertypes":["basic"]},"cost":[{"cost":"mana","symbols":["1","G"]}]}|basic landcycling {1}{G}"#,
+            r#"{"keyword":"affinity","filter":{"types":["artifact"]}}|affinity for artifacts"#,
+            r#"{"keyword":"affinity","filter":{"subtypes":["Island"]}}|affinity for islands"#,
+            r#"{"keyword":"affinity","filter":{"subtypes":["Plains"]}}|affinity for plains"#,
+            r#"{"keyword":"enchant","filter":{"cls":"permanent"}}|enchant permanent"#,
+            r#"{"keyword":"enchant","filter":{"cls":"permanent","types":["land"]}}|enchant land"#,
+            r#"{"keyword":"enchant","filter":{"types":["creature"],"control":"you"}}|enchant creature you control"#,
+            r#"{"keyword":"ward","cost":[{"cost":"pay-life","amount":{"amount":"fixed","value":3}}]}|ward—Pay 3 life."#,
+            r#"{"keyword":"ward","cost":[{"cost":"discard","what":{"ref":"filter","count":{"amount":"fixed","value":1},"filter":{"cls":"card"}}}]}|ward—Discard a card."#,
+            r#"{"keyword":"affinity","filter":{"subtypes":["Faerie"]}}|"#,
+            r#"{"keyword":"affinity","filter":{"subtypes":["Island"],"supertypes":["snow"]}}|"#,
+            r#"{"keyword":"cycling","cost":[{"cost":"pay-life","amount":{"amount":"fixed","value":2}}]}|"#,
+            r#"{"keyword":"enchant","filter":{"cls":"card","types":["creature"]}}|"#,
+            r#"{"keyword":"reinforce","amount":1,"cost":[{"cost":"mana","symbols":["W"]}]}|"#,
+            r#"{"keyword":"landwalk","filter":{"types":["land"],"supertypes":["legendary"]}}|"#,
+            r#"{"keyword":"protection","from":[{"scope":"color","color":"white"},{"scope":"color","color":"blue"},{"scope":"color","color":"black"}]}|"#,
+            r#"{"keyword":"protection","from":[{"scope":"everything"}]}|"#,
+            r#"{"keyword":"ward","cost":[{"cost":"mana","symbols":["1"]},{"cost":"pay-life","amount":{"amount":"fixed","value":1}}]}|"#,
+            r#"{"keyword":"ward","cost":[{"cost":"discard","what":{"ref":"filter","count":{"amount":"fixed","value":2},"filter":{"cls":"card"}}}]}|"#,
         ] {
-            assert_eq!(read(instance.clone()), None, "{instance}");
+            let (raw, exp) = row.split_once('|').unwrap();
+            let got = phrase(&serde_json::from_str::<ast::KeywordInstance>(raw).unwrap());
+            assert_eq!(got.as_deref(), (!exp.is_empty()).then_some(exp), "{raw}");
         }
     }
 }

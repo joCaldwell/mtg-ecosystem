@@ -104,7 +104,7 @@ export function StopsDialog({ stops, onChange, rules, current, onClose }: {
       <ul className={styles.rules}>
         {all.map(({ rule, keep }) => {
           const image = rules.image(rule);
-          const name = rule.key.origin === 'rule' ? rule.name : <>{rule.name} <span className={styles.quiet}>· trigger</span></>;
+          const name = rule.key.origin === 'rule' ? rule.name : <>{rule.name} <span className={styles.quiet}>trigger</span></>;
           return <li key={`${keep}:${JSON.stringify(rule.key)}`} className={styles.rule}>
             <span className={styles.art}>{image && <img src={image} alt="" referrerPolicy="no-referrer" decoding="async" />}</span>
             <span className={styles.name}>{name}</span>

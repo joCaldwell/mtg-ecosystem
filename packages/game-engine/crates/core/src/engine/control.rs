@@ -2,7 +2,7 @@
 //! durations, caching the derived controllers (`layers::control`) and
 //! exiling what a departed player would control. Pinned CR 109.5, 110.2,
 //! 302.6, 506.4, 611.2b, 611.3 and 800.4a-c.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 impl RulesTxn {
@@ -110,7 +110,7 @@ fn reconcile_control_wave(txn: &mut RulesTxn) -> Result<bool, String> {
         .filter_map(|effect| {
             let (targets, controller) = effect.kind.control_change()?;
             // A phase-out preserves its incarnation (CR 702.26d).
-            (!txn.is_live(controller)
+            (controller.is_some_and(|controller| !txn.is_live(controller))
                 || !targets.iter().any(|&id| {
                     txn.current(id)
                         .is_ok_and(|object| object.zone == Zone::Battlefield)
@@ -189,8 +189,11 @@ fn phased_out_controllers(txn: &RulesTxn) -> Vec<(ObjectId, PlayerId)> {
         .iter()
         .filter_map(|effect| {
             let (targets, player) = effect.kind.control_change()?;
-            txn.is_live(player)
-                .then_some((effect.timestamp, targets, player))
+            player.is_none_or(|player| txn.is_live(player)).then_some((
+                effect.timestamp,
+                targets,
+                player,
+            ))
         })
         .collect();
     grants.sort_by_key(|(timestamp, _, _)| *timestamp);
@@ -208,7 +211,9 @@ fn phased_out_controllers(txn: &RulesTxn) -> Vec<(ObjectId, PlayerId)> {
             let controller = grants
                 .iter()
                 .filter(|(_, targets, _)| targets.contains(&o.id))
-                .fold(o.default_controller, |_, (_, _, player)| *player);
+                .fold(o.default_controller, |_, (_, _, player)| {
+                    player.unwrap_or(txn.state.rules.cards[&o.id.card].owner)
+                });
             (o.id, controller)
         })
         .collect()

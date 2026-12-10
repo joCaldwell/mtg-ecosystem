@@ -1339,7 +1339,7 @@ pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
 ///   that can change state (CR 701.26a-b, 122.1), a damage source and a
 ///   recipient (CR 120.1). An optional sacrifice is a resolution payment
 ///   ([`Node::IfPays`]), whose payer chooses among the candidates.
-/// * The source transforms only if it can (CR 701.27c-f).
+/// * The source transforms only if it can (CR 701.27d-g).
 /// * Tokens: only the controller's own fixed recipe ([`super::check`]
 ///   admits no other optional creation).
 /// * A hidden-zone search is its own selection, not a separate yes/no

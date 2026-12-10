@@ -1,5 +1,5 @@
 //! "For each [object], [instruction]" (CR 608.2c, 608.2f, 608.2h).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 /// CR 608.2f: an action taken on multiple objects is processed
@@ -116,9 +116,8 @@ fn player_body(
 /// every mention the account resolved to the member ("they", "their",
 /// "that player") reads it, and so does the group's own mention: inside
 /// the body it names the one member. Callers: "for each player, ..."
-/// ([`player_body`]), "each player gains control of all [permanents] they
-/// own" (`continuous::owners_regain`), and an instruction whose player
-/// group another of its operands names ([`named_member`]).
+/// ([`player_body`]) and an instruction whose player group another of its
+/// operands names ([`named_member`]).
 pub(super) fn member_loop(
     cx: &mut StepCx<'_>,
     path: &str,

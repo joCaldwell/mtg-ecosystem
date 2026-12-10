@@ -229,7 +229,9 @@ try {
         && value.catalog_sha256 === identity.catalog_sha256, "resume_identity");
       if (value.state.status === "available") see(value.state.observation);
     } else if (operation === "events") {
-      for (const entry of value.entries) if (entry.publication.kind === "view_replaced") see(entry.publication.observation);
+      // Changes rebuild on the last view seen; a mismatch waits for the app's resume.
+      const page = await sdk.resolvePage(seen.observation, value).catch(() => null);
+      for (const entry of page?.entries ?? []) if (entry.publication.kind === "view_replaced") see(entry.publication.observation);
     } else if (operation === "submit") {
       seen.submitted++;
       check(value.status === "accepted" && value.command_id === sdk.parsePreparedCommand(response.request().postData()!).envelope.command_id, "human_command_rejected");

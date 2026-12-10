@@ -1,7 +1,7 @@
 // "A number of <cards> equal to <amount>": the same counted selection as
 // "<N> <cards>", with the count stated after the noun phrase (CR 107.1,
 // 608.2h: the amount is determined once, as the instruction is carried out).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, ObjectFilter, ObjectRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

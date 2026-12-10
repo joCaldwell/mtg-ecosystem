@@ -1,6 +1,6 @@
 //! CR 611.2a-c: a rule a resolving instruction installs (`Verb::InstallRule`)
 //! becomes one resolved effect. Its players are fixed as it is installed.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
 use mtg_contracts::kir::{
     ActivationProhibition, InstallableRule, PlayerRestriction, Ref, SpellRule, SpellRuleGift,

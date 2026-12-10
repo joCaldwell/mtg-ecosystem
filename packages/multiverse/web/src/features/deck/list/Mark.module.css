@@ -9,8 +9,3 @@
   border-radius: 50%;
   background: var(--agent);
 }
-
-.decision {
-  border: 1.5px solid var(--muted);
-  border-radius: 50%;
-}

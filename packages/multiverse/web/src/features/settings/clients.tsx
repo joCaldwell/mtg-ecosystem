@@ -4,7 +4,7 @@
 
 import type { ReactNode } from "react";
 
-export type ClientId = "claude-code" | "claude-code-oauth" | "codex" | "chatgpt" | "claude-ai" | "http" | "stdio";
+export type ClientId = "claude-code" | "claude-code-oauth" | "codex" | "chatgpt" | "claude-ai" | "gemini" | "http" | "stdio";
 
 export type Part = { prose: ReactNode } | { code: string; label: string };
 
@@ -27,7 +27,7 @@ export function clientConfigs(url: string, token: string, stdio: string | undefi
   const clients: Client[] = [
     {
       id: "claude-code",
-      label: "Claude Code · personal token",
+      label: "Claude Code with a personal token",
       parts: [
         {
           label: "Claude Code command",
@@ -60,7 +60,7 @@ export function clientConfigs(url: string, token: string, stdio: string | undefi
     },
     {
       id: "codex",
-      label: "Codex · personal token",
+      label: "Codex with a personal token",
       parts: [
         {
           prose: (
@@ -87,16 +87,22 @@ export function clientConfigs(url: string, token: string, stdio: string | undefi
   if (!stdio) {
     // Verified 2026-10-25 against code.claude.com/docs/en/mcp and
     // developers.openai.com/api/docs/mcp (remote connectors use OAuth).
-    clients.splice(1, 0, { id: "claude-code-oauth", label: "Claude Code · OAuth", parts: [
+    clients.splice(1, 0, { id: "claude-code-oauth", label: "Claude Code with OAuth", parts: [
       { prose: <>Run this without a token. Open Claude Code’s /mcp menu and choose Authenticate, then sign in and approve deck-builder access.</> },
       { label: "Claude Code OAuth", code: `claude mcp add --transport http deck-builder-oauth ${url}` },
     ], permissions: clients[0].permissions });
-    clients.push({ id: "claude-ai", label: "Claude.ai · OAuth", parts: [
+    clients.push({ id: "claude-ai", label: "Claude.ai with OAuth", parts: [
       { prose: <>In Claude.ai, open Settings → Connectors → Add custom connector. Enter this hosted URL, then choose Connect. Sign in with your deck-builder account and approve access. A public HTTPS address is required.</> },
       { label: "Claude.ai connector URL", code: url },
-    ] }, { id: "chatgpt", label: "ChatGPT · OAuth", parts: [
+    ] }, { id: "chatgpt", label: "ChatGPT with OAuth", parts: [
       { prose: <>In ChatGPT, enable developer mode in Settings → Apps, then create an app with this MCP URL and OAuth authentication. Connect, sign in and approve deck-builder access. Your plan or workspace must allow custom apps; a public HTTPS address is required.</> },
       { label: "ChatGPT MCP URL", code: url },
+    ] });
+    // https://support.google.com/gemini/answer/17209137
+    if (url.startsWith("https://")) clients.push({ id: "gemini", label: "Gemini with OAuth", parts: [
+      { prose: <>In <a href="https://gemini.google.com/apps" target="_blank" rel="noreferrer">Gemini Connected Apps</a>, choose Add a custom app and paste this into MCP Server URL.</> },
+      { label: "Gemini MCP server URL", code: url },
+      { prose: <>In Gemini, expand Additional settings and choose Copy redirect URI. Paste it below to create your OAuth credentials.</> },
     ] });
   }
 

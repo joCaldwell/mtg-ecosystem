@@ -1,7 +1,7 @@
 // Detailed combat restrictions, requirements, and blocking capacities.
 // CR 508.1c–d and 509.1a–c distinguish these three concepts; notably an
 // evasion restriction never requires the defending player to block.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, CantAction, CombatDefender, CombatRule, Comparison, DamageTarget, Duration, Effect, ObjectFilter, ObjectRef, PlayerCombatRule, PlayerRef, StaticEffect } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseDeclarationCost } from "./declaration-costs.ts";

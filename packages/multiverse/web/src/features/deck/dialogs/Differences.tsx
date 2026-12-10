@@ -27,14 +27,14 @@ export function Differences({ diff }: { diff: DeckComparison }) {
       {diff.quantity_differs.length > 0 ? (
         <Stack gap={2}>
           <Text weight="medium" size="sm" as="h3">
-            Different quantities · {diff.quantity_differs.length}
+            Different quantities ({diff.quantity_differs.length})
           </Text>
           <ul className={styles.list}>
             {diff.quantity_differs.map((q) => (
               <li key={q.name} className={styles.diffLine}>
                 <span className={styles.diffName}>{q.name}</span>
                 <Text tone="muted" size="sm">
-                  {q.in_a} in {a.name} · {q.in_b} in {b.name}
+                  {q.in_a} in {a.name}, {q.in_b} in {b.name}
                 </Text>
               </li>
             ))}
@@ -45,14 +45,14 @@ export function Differences({ diff }: { diff: DeckComparison }) {
       {diff.role_differs.length > 0 ? (
         <Stack gap={2}>
           <Text weight="medium" size="sm" as="h3">
-            Different roles · {diff.role_differs.length}
+            Different roles ({diff.role_differs.length})
           </Text>
           <ul className={styles.list}>
             {diff.role_differs.map((r) => (
               <li key={r.name} className={styles.diffLine}>
                 <span className={styles.diffName}>{r.name}</span>
                 <Text tone="muted" size="sm">
-                  {r.in_a} in {a.name} · {r.in_b} in {b.name}
+                  {r.in_a} in {a.name}, {r.in_b} in {b.name}
                 </Text>
               </li>
             ))}
@@ -67,7 +67,7 @@ function Side({ title, cards }: { title: string; cards: DeckComparison["only_in_
   return (
     <Stack gap={2} className={styles.side}>
       <Text weight="medium" size="sm" as="h3" className={styles.sideTitle}>
-        {title} · <Text>{cards.length}</Text>
+        {title} <Text>{cards.length}</Text>
       </Text>
       {cards.length ? (
         <ul className={styles.list}>

@@ -1,545 +1,343 @@
-//! Independent permitted-capture and hypothetical-origin adversarial proofs.
-//! CR103.5/.5c,117.3/.4,302.6,400.2/.7,401.2/.3,402.3,701.24a,733.1/.2.
-//! Constructors below read capture DTOs only; trusted real snapshots are used
-//! separately to verify that paired test roots actually differ in hidden state.
+//! Independent permitted-capture and hypothetical-origin adversarial proofs (public API only).
+use crate::support::{
+    Fixture, fixture_catalog, observe, pass_default, request, settle_budget, submit as submit_only,
+};
 use mtg_contracts::{CardKind, canonical, digest, sha256};
 use mtg_core::*;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::support::catalog;
-
-// The view's public turn and an engine registration's private turn share a
-// field name. Bind the public DTO type explicitly at this boundary.
-fn turn(view: &PermittedView) -> &TurnState {
-    let PermittedView { turn, .. } = view;
-    turn
+fn cfg(i: u16) -> MatchConfig {
+    let h = sha256(format!("p7-independent-capture/{i}").as_bytes());
+    let b = std::array::from_fn(|k| u8::from_str_radix(&h[2 * k..2 * k + 2], 16).unwrap());
+    MatchConfig::for_profile("commander-foundations-v1", b, PlayerId(0)).unwrap()
 }
-fn source_config(index: u16) -> MatchConfig {
-    let seed = sha256(format!("p7-independent-capture/{index}").as_bytes());
-    let bytes = std::array::from_fn(|i| u8::from_str_radix(&seed[2 * i..2 * i + 2], 16).unwrap());
-    MatchConfig::for_profile("commander-foundations-v1", bytes, PlayerId(0)).unwrap()
-}
-fn finish_query(g: &Game, mut q: QueryResult) -> QueryValue {
-    for _ in 0..100_000 {
-        match q {
-            QueryResult::Complete(v) => return v,
-            QueryResult::Incomplete { work, .. } => q = g.resume_work(work, Budget::new(16)),
-            QueryResult::Rejected(e) => panic!("query rejected {e:?}"),
-        }
+fn pass() -> Answer {
+    Answer::Pick {
+        picks: vec![vec![0]],
     }
-    panic!("query bound")
 }
-fn observe(g: &Game, p: PlayerId) -> Observation {
-    let QueryValue::Observation(o) = finish_query(g, g.observe(p, Budget::new(100_000))) else {
-        panic!("observation")
-    };
-    o
+fn mapped(m: &RootHandleMap, g: &SampledGame) -> Observation {
+    m.mapped_observation(&sobs(g, PlayerId(0))).unwrap()
 }
-fn request(g: &Game) -> (PlayerId, Decision<Viewer>) {
-    for p in g.live_players() {
-        let QueryValue::Decision(r) =
-            finish_query(g, g.player_decision_for(p, Budget::new(100_000)))
-        else {
-            panic!("decision")
-        };
-        if let Some(r) = r {
-            return (p, r);
-        }
-    }
-    panic!("no player request")
+fn swap_diff(lib: &mut [HypotheticalCard]) {
+    let i = lib.iter().position(|x| x.oracle_id != lib[0].oracle_id);
+    lib.swap(0, i.unwrap());
 }
-fn settle(g: &mut Game) {
-    for _ in 0..100_000 {
-        match g.advance(Budget::new(1024)) {
-            Advance::Suspended { .. } => {}
-            Advance::AwaitingDecision(_) => return,
-            _ => panic!("root preparation terminated"),
-        }
-    }
-    panic!("advance bound")
-}
-fn submit(g: &mut Game, response: Answer) {
-    let (p, r) = request(g);
-    let QueryValue::Validated(receipt) = finish_query(
-        g,
-        g.check_player_response(p, r.id.clone(), response, Budget::new(100_000)),
-    ) else {
-        panic!("receipt")
-    };
-    g.submit(receipt).unwrap();
-    settle(g);
-}
-fn root(
-    config: MatchConfig,
-    mulligans: [u8; 4],
-    own_turn: usize,
-    departures: &[PlayerId],
-) -> (Prepared, Game) {
-    let p = Prepared::admit_pod(catalog().clone(), config).unwrap();
-    let mut g = Game::with_trace(p.clone(), TraceMode::Off);
-    for player in departures {
-        g.concede(*player).unwrap();
-    }
-    settle(&mut g);
+fn root(i: u16, mulls: [u8; 4], own_turn: usize) -> Game {
+    let p = Prepared::admit_pod(fixture_catalog(Fixture::Match).clone(), cfg(i)).unwrap();
+    let mut g = Game::with_trace(p, TraceMode::Off);
     let mut seen = BTreeSet::new();
     for _ in 0..20_000 {
-        let (player, r) = request(&g);
-        let response = match r.clone() {
-            Decision {
-                reason: Reason::OpeningHandAction,
-                ..
-            } => Answer::Pick {
+        assert!(matches!(
+            settle_budget(&mut g, 1024),
+            Advance::AwaitingDecision(_)
+        ));
+        let (p, r) = request(&g);
+        let a = match &r.reason {
+            Reason::OpeningHandAction => Answer::Pick {
                 picks: vec![vec![]],
             },
-            Decision {
-                reason:
-                    Reason::OpeningHand {
-                        mulligans_taken, ..
-                    },
-                ..
-            } => r.select(Candidate::Flag {
-                flag: if mulligans_taken < mulligans[player.0 as usize] {
+            Reason::OpeningHand {
+                mulligans_taken: m, ..
+            } => {
+                let flag = if *m < mulls[p.0 as usize] {
                     Flag::Mulligan
                 } else {
                     Flag::Keep
-                },
-            }),
-            found @ Decision {
-                reason: Reason::BottomOpening,
-                ..
-            } => {
-                let count = found.required_count();
-                let candidates = found.objects_offered();
-                r.order_objects(candidates.into_iter().rev().take(count).collect())
+                };
+                r.select(Candidate::Flag { flag })
             }
-            Decision {
-                reason: Reason::Priority,
-                ..
-            } => {
-                let view = observe(&g, player).view;
-                if player == PlayerId(0)
-                    && view.active == Some(player)
-                    && turn(&view).step == TurnStep::PrecombatMain
-                {
-                    seen.insert(turn(&view).number);
-                    if seen.len() == own_turn && turn(&view).lands_played == 0 {
-                        return (p, g);
+            Reason::BottomOpening => {
+                let n = r.required_count();
+                r.order_objects(r.objects_offered().into_iter().rev().take(n).collect())
+            }
+            Reason::Priority => {
+                let v = observe(&g, p).view;
+                let m0 = v.active == Some(p) && v.turn.step == TurnStep::PrecombatMain;
+                if p == PlayerId(0) && m0 {
+                    seen.insert(v.turn.number);
+                    if seen.len() == own_turn && v.turn.lands_played == 0 {
+                        return g;
                     }
                 }
-                let land = view.objects.iter().find(|o| {
-                    o.zone == Zone::Hand { owner: player }
-                        && o.characteristics
-                            .as_ref()
-                            .is_some_and(|c| c.kind == CardKind::Land)
-                });
-                if view.active == Some(player)
-                    && turn(&view).step == TurnStep::PrecombatMain
-                    && turn(&view).lands_played == 0
-                {
-                    if let Some(land) = land {
-                        r.select(Candidate::Action {
-                            action: Action::PlayLand {
-                                object: land.handle.clone(),
-                            },
-                        })
-                    } else {
-                        Answer::Pick {
-                            picks: vec![vec![0]],
-                        }
-                    }
+                let is_l = |o: &&VisibleObject| {
+                    let k = o.characteristics.as_ref().map(|c| c.kind);
+                    o.zone == Zone::Hand { owner: p } && k == Some(CardKind::Land)
+                };
+                let land = (m0 && v.turn.lands_played == 0).then(|| v.objects.iter().find(is_l));
+                if let Some(Some(l)) = land {
+                    let action = Action::PlayLand {
+                        object: l.handle.clone(),
+                    };
+                    r.select(Candidate::Action { action })
                 } else {
-                    Answer::Pick {
-                        picks: vec![vec![0]],
-                    }
+                    pass_default(&r)
                 }
             }
-            Decision {
-                reason: Reason::Attackers,
-                ..
-            } => r.attack(vec![]),
-            Decision {
-                reason: Reason::Blockers,
-                ..
-            } => r.block(vec![]),
-            found @ Decision {
-                reason: Reason::Discard,
-                ..
-            } => {
-                let count = found.required_count();
-                let candidates = found.objects_offered();
-                r.pick_objects(candidates.into_iter().take(count).collect())
-            }
-            _ => panic!("unexpected root preparation request"),
+            Reason::Attackers | Reason::Blockers | Reason::Discard => pass_default(&r),
+            _ => panic!("unexpected root request"),
         };
-        submit(&mut g, response);
+        submit_only(&mut g, a);
     }
-    panic!("root preparation decision bound")
+    panic!("root bound")
 }
-fn capture(g: &Game, quantum: u64) -> SearchCapture {
-    let mut result = g.capture_search(PlayerId(0), Budget::new(quantum));
+fn capture(g: &Game, q: u64) -> SearchCapture {
+    let mut r = g.capture_search(PlayerId(0), Budget::new(q));
     for _ in 0..1_000_000 {
-        match result {
+        r = match r {
             CaptureOutcome::Complete(c) => return c,
             CaptureOutcome::Incomplete {
                 work,
-                required_minimum,
-            } => result = g.resume_search_capture(work, Budget::new(quantum.max(required_minimum))),
+                required_minimum: m,
+            } => g.resume_search_capture(work, Budget::new(q.max(m))),
             CaptureOutcome::Rejected(e) => panic!("capture rejected {e:?}"),
-        }
-    }
-    panic!("capture work bound")
-}
-fn take(pool: &mut BTreeMap<String, u32>, id: &str) {
-    let n = pool
-        .get_mut(id)
-        .unwrap_or_else(|| panic!("missing remaining definition {id}"));
-    assert!(*n > 0);
-    *n -= 1;
-}
-/// A deterministic test constructor, deliberately separate from the production
-/// sampler. All arguments are permitted capture data; no actual Game is read.
-pub(crate) fn proposal(capture: &SearchCapture, reverse: bool) -> WorldProposal {
-    let data = capture.data();
-    let view = &data.context.observation.view;
-    let mut serial = 0u64;
-    let mut card = |owner: usize, id: String| {
-        let c = HypotheticalCard {
-            symbol: format!("hypothesis-{owner}-{serial}"),
-            oracle_id: id,
         };
-        serial += 1;
-        c
+    }
+    panic!("capture bound")
+}
+pub(crate) fn proposal(c: &SearchCapture, rev: bool) -> WorldProposal {
+    let (d, v) = (c.data(), &c.data().context.observation.view);
+    let mut ser = 0u64;
+    let mut mk = |s: usize, oracle_id: String| {
+        ser += 1;
+        HypotheticalCard {
+            symbol: format!("hypothesis-{s}-{}", ser - 1),
+            oracle_id,
+        }
     };
-    let seats = std::array::from_fn(|seat| {
-        let player = PlayerId(seat as u8);
-        if view.players[seat].status != PlayerStatus::Live {
+    let take = |m: &mut BTreeMap<String, u32>, id: &str| {
+        let n = m.get_mut(id).unwrap();
+        assert!(*n > 0);
+        *n -= 1;
+    };
+    let seats = std::array::from_fn(|s| {
+        let p = PlayerId(s as u8);
+        if v.players[s].status != PlayerStatus::Live {
             return SeatHypothesis {
                 hidden_hand: vec![],
                 ordered_library: vec![],
             };
         }
-        let mut pool: BTreeMap<String, u32> = data.profile.decks[seat]
-            .cards
-            .iter()
-            .map(|r| (r.oracle_id.clone(), r.count))
-            .collect();
-        for object in view.objects.iter().filter(|o| o.owner == player) {
-            take(&mut pool, &object.oracle_id)
+        let dk = &d.profile.decks[s].cards;
+        let mut pool: BTreeMap<_, _> = dk.iter().map(|r| (r.oracle_id.clone(), r.count)).collect();
+        for o in v.objects.iter().filter(|o| o.owner == p) {
+            take(&mut pool, &o.oracle_id);
         }
-        let mut hand = vec![];
-        if player != view.viewer {
-            for memory in data.known_hands.iter().filter(|m| m.player == player) {
-                take(&mut pool, &memory.oracle_id);
-                hand.push(card(seat, memory.oracle_id.clone()));
+        let mut hidden_hand = vec![];
+        if p != v.viewer {
+            for m in d.known_hands.iter().filter(|m| m.player == p) {
+                take(&mut pool, &m.oracle_id);
+                hidden_hand.push(mk(s, m.oracle_id.clone()));
             }
         }
-        let bottom = if player == view.viewer {
-            data.known_bottom
-                .iter()
-                .map(|m| m.oracle_id.clone())
-                .collect::<Vec<_>>()
+        let bot: Vec<_> = if p == v.viewer {
+            d.known_bottom.iter().map(|m| m.oracle_id.clone()).collect()
         } else {
             vec![]
         };
-        for id in &bottom {
-            take(&mut pool, id)
+        bot.iter().for_each(|id| take(&mut pool, id));
+        let mut rem = vec![];
+        for (id, n) in pool {
+            rem.extend(std::iter::repeat_n(id, n as usize));
         }
-        let mut remaining = pool
-            .into_iter()
-            .flat_map(|(id, n)| std::iter::repeat_n(id, n as usize))
-            .collect::<Vec<_>>();
-        if reverse {
-            remaining.reverse();
+        if rev {
+            rem.reverse();
         }
-        let hand_size = if player == view.viewer {
+        let hlen = if p == v.viewer {
             0
         } else {
-            view.players[seat].hand_count as usize
+            v.players[s].hand_count as usize
         };
-        while hand.len() < hand_size {
-            hand.push(card(seat, remaining.remove(0)));
+        while hidden_hand.len() < hlen {
+            hidden_hand.push(mk(s, rem.remove(0)));
         }
-        let library = remaining
-            .into_iter()
-            .chain(bottom)
-            .map(|id| card(seat, id))
-            .collect::<Vec<_>>();
-        assert_eq!(library.len(), view.players[seat].library_count as usize);
+        let ordered_library: Vec<_> = rem.into_iter().chain(bot).map(|id| mk(s, id)).collect();
+        assert_eq!(ordered_library.len(), v.players[s].library_count as usize);
         SeatHypothesis {
-            hidden_hand: hand,
-            ordered_library: library,
+            hidden_hand,
+            ordered_library,
         }
     });
     WorldProposal {
         proposal_version: mtg_core::formats::PROPOSAL_VERSION,
-        context_id: capture.context_id().into(),
+        context_id: c.context_id().into(),
         sampler_version: mtg_core::SEARCH_SAMPLER.into(),
         world_index: 0,
         seats,
         future_seed: [73; 32],
     }
 }
-pub(crate) fn build(
-    c: &SearchCapture,
-    p: WorldProposal,
-    quantum: u64,
-) -> (SampledGame, RootHandleMap) {
-    let mut result = SampledGame::build(catalog().clone(), c, p, Budget::new(quantum));
+fn build(c: &SearchCapture, p: WorldProposal, q: u64) -> (SampledGame, RootHandleMap) {
+    let cat = fixture_catalog(Fixture::Match).clone();
+    let mut r = SampledGame::build(cat, c, p, Budget::new(q));
     for _ in 0..1_000_000 {
-        match result {
+        r = match r {
             SampleBuildOutcome::Complete { game, root_map } => return (game, root_map),
             SampleBuildOutcome::Incomplete {
                 work,
-                required_minimum,
-            } => result = work.resume(Budget::new(quantum.max(required_minimum))),
+                required_minimum: m,
+            } => work.resume(Budget::new(q.max(m))),
             SampleBuildOutcome::Rejected(e) => panic!("sample rejected {e:?}"),
-        }
+        };
     }
-    panic!("sample build work bound")
+    panic!("build bound")
 }
-fn sample_query(g: &SampledGame, mut q: QueryResult) -> QueryValue {
+fn squery(g: &SampledGame, mut q: QueryResult) -> QueryValue {
     for _ in 0..100_000 {
-        match q {
+        q = match q {
             QueryResult::Complete(v) => return v,
-            QueryResult::Incomplete { work, .. } => q = g.resume_work(work, Budget::new(16)),
-            QueryResult::Rejected(e) => panic!("sample query rejected {e:?}"),
-        }
+            QueryResult::Incomplete { work, .. } => g.resume_work(work, Budget::new(16)),
+            QueryResult::Rejected(e) => panic!("query rejected {e:?}"),
+        };
     }
-    panic!("sample query work bound")
+    panic!("query bound")
 }
-fn sample_observe(g: &SampledGame, p: PlayerId) -> Observation {
-    let QueryValue::Observation(o) = sample_query(g, g.observe(p, Budget::new(100_000))) else {
-        panic!("sample observation")
+fn sobs(g: &SampledGame, p: PlayerId) -> Observation {
+    let QueryValue::Observation(o) = squery(g, g.observe(p, Budget::new(100_000))) else {
+        panic!()
     };
     o
+}
+fn ssubmit(g: &mut SampledGame, p: PlayerId, tok: DecisionToken, ans: Answer) {
+    let q = g.check_player_response(p, tok, ans, Budget::new(100_000));
+    let QueryValue::Validated(rec) = squery(g, q) else {
+        panic!("rec")
+    };
+    g.submit_validated(rec).unwrap();
+}
+pub(crate) fn root_with_public_lands() -> Game {
+    root(12, [0; 4], 2)
 }
 
 #[test]
 fn capture_is_permitted_seed_free_and_budget_partitions_preserve_full_history() {
-    let (_, g) = root(source_config(0), [2, 0, 0, 0], 2, &[]);
+    let g = root(0, [2, 0, 0, 0], 2);
     let before = g.state_digest().unwrap();
-    let a = capture(&g, 1);
-    let b = capture(&g, 100_000);
+    let (a, b) = (capture(&g, 1), capture(&g, 100_000));
     assert_eq!(canonical(a.data()).unwrap(), canonical(b.data()).unwrap());
     assert_eq!(a.context_id(), b.context_id());
-    let data = a.data();
-    let history_digest = digest(&data.context.permitted_history).unwrap();
-    assert_eq!(
-        a.context_id(),
-        digest(&(
-            "capture-identity-v1",
-            data.capture_version,
-            &data.profile,
-            &data.context.observation,
-            &data.projection,
-            &data.own_knowledge,
-            &data.known_bottom,
-            &data.known_hands,
-            history_digest
-        ))
-        .unwrap()
+    let d = a.data();
+    let hd = digest(&d.context.permitted_history).unwrap();
+    let key = (
+        "capture-identity-v1",
+        d.capture_version,
+        &d.profile,
+        &d.context.observation,
+        &d.projection,
+        &d.own_knowledge,
+        &d.known_bottom,
+        &d.known_hands,
+        hd,
     );
+    assert_eq!(a.context_id(), digest(&key).unwrap().as_str());
     assert_eq!(before, g.state_digest().unwrap());
-    assert!(a.data().context.permitted_history.len() > 4);
-    assert!(!a.data().own_knowledge.is_empty());
-    let value = serde_json::to_value(a.data()).unwrap();
-    fn no_hidden_fields(value: &Value) {
-        match value {
-            Value::Object(map) => {
-                for (k, v) in map {
-                    assert!(
-                        ![
-                            "state_sha256",
-                            "profile_digest",
-                            "match_state",
-                            "seat_random",
-                            "seed",
-                            "source_state"
-                        ]
-                        .contains(&k.as_str()),
-                        "forbidden field {k}"
-                    );
-                    no_hidden_fields(v)
+    assert!(d.context.permitted_history.len() > 4 && !d.own_knowledge.is_empty());
+    fn no_hidden(v: &Value) {
+        const BAD: &[&str] = &[
+            "state_sha256",
+            "profile_digest",
+            "match_state",
+            "seat_random",
+            "seed",
+            "source_state",
+        ];
+        match v {
+            Value::Object(m) => {
+                for (k, v) in m {
+                    assert!(!BAD.contains(&k.as_str()), "{k}");
+                    no_hidden(v);
                 }
             }
-            Value::Array(values) => {
-                for v in values {
-                    no_hidden_fields(v)
-                }
-            }
+            Value::Array(a) => a.iter().for_each(no_hidden),
             _ => {}
         }
     }
-    no_hidden_fields(&value);
+    no_hidden(&serde_json::to_value(d).unwrap());
     assert_eq!(
-        a.data().profile.reconstruction_schema,
+        d.profile.reconstruction_schema,
         "foundations-fresh-precombat-v1"
     );
     assert_eq!(
-        a.data().profile.information_policy,
+        d.profile.information_policy,
         "foundations-open-decklists-v1"
     );
 }
 
-pub(crate) fn root_with_public_lands() -> Game {
-    root(source_config(12), [0; 4], 2, &[]).1
-}
-
 #[test]
-fn projected_root_and_each_chooser_keep_own_hands_private_with_no_hypothesis_handles() {
-    let (_, g) = root(source_config(3), [2, 0, 0, 0], 2, &[]);
-    let c = capture(&g, 100_000);
-    let p = proposal(&c, false);
-    let (game, map) = build(&c, p.clone(), 1);
-    assert_eq!(
-        map.mapped_observation(&sample_observe(&game, PlayerId(0)))
-            .unwrap(),
-        c.data().context.observation
-    );
-    let context = &c.data().context.observation;
-    for object in &context.view.objects {
-        assert!(map.object(&object.handle).is_ok());
-    }
-    assert!(
-        map.object(&ObjectHandle(p.seats[1].hidden_hand[0].symbol.clone()))
-            .is_err()
-    );
-    for viewer in 0..4 {
-        let view = sample_observe(&game, PlayerId(viewer)).view;
-        for object in &view.objects {
-            if let Zone::Hand { owner } = object.zone {
-                assert_eq!(owner, PlayerId(viewer));
-            }
-        }
-        let encoded = canonical(&view).unwrap();
-        for seat in &p.seats {
-            for card in seat.hidden_hand.iter().chain(&seat.ordered_library) {
-                assert!(!encoded.contains(&card.symbol));
-            }
-        }
-    }
-}
-
-#[test]
-fn hidden_library_order_and_future_rng_do_not_fingerprint_any_current_chooser_view() {
-    let (_, g) = root(source_config(3), [2, 0, 0, 0], 2, &[]);
-    let c = capture(&g, 100_000);
+fn projected_root_hides_hands_hypotheses_library_order_and_future_rng() {
+    let c = capture(&root(3, [2, 0, 0, 0], 2), 100_000);
     let a = proposal(&c, false);
+    let (mut g1, m1) = build(&c, a.clone(), 1);
+    assert_eq!(mapped(&m1, &g1), c.data().context.observation);
+    for o in &c.data().context.observation.view.objects {
+        assert!(m1.object(&o.handle).is_ok());
+    }
+    let bad_h = ObjectHandle(a.seats[1].hidden_hand[0].symbol.clone());
+    assert!(m1.object(&bad_h).is_err());
+    for v in 0..4 {
+        let view = sobs(&g1, PlayerId(v)).view;
+        for o in &view.objects {
+            if let Zone::Hand { owner } = o.zone {
+                assert_eq!(owner, PlayerId(v));
+            }
+        }
+        let enc = canonical(&view).unwrap();
+        for s in &a.seats {
+            for card in s.hidden_hand.iter().chain(&s.ordered_library) {
+                assert!(!enc.contains(&card.symbol));
+            }
+        }
+    }
     let mut b = a.clone();
-    let library = &mut b.seats[1].ordered_library;
-    let different = library
-        .iter()
-        .position(|card| card.oracle_id != library[0].oracle_id)
-        .expect("the black-green deck has distinct remaining definitions");
-    library.swap(0, different);
+    swap_diff(&mut b.seats[1].ordered_library);
     b.future_seed[0] ^= 1;
     assert_ne!(
         a.assignment_digest().unwrap(),
         b.assignment_digest().unwrap()
     );
-    let (mut first, first_map) = build(&c, a, 100_000);
-    let (mut second, second_map) = build(&c, b, 100_000);
-    assert_ne!(
-        first.state_digest().unwrap(),
-        second.state_digest().unwrap()
-    );
-    for viewer in 0..4 {
-        assert_eq!(
-            sample_observe(&first, PlayerId(viewer)),
-            sample_observe(&second, PlayerId(viewer)),
-            "hidden assignment fingerprints viewer {viewer} before it is learned"
-        );
+    let (mut g2, m2) = build(&c, b, 100_000);
+    assert_ne!(g1.state_digest().unwrap(), g2.state_digest().unwrap());
+    for v in (0..4).map(PlayerId) {
+        assert_eq!(sobs(&g1, v), sobs(&g2, v));
     }
-    assert_eq!(
-        first_map
-            .mapped_observation(&sample_observe(&first, PlayerId(0)))
-            .unwrap(),
-        second_map
-            .mapped_observation(&sample_observe(&second, PlayerId(0)))
-            .unwrap()
-    );
-    // Even a subsequent public transition may not expose an origin fingerprint.
-    sample_pass(&mut first);
-    sample_pass(&mut second);
-    for viewer in 0..4 {
-        assert_eq!(
-            sample_observe(&first, PlayerId(viewer)),
-            sample_observe(&second, PlayerId(viewer))
-        );
-    }
-}
-
-fn sample_pass(g: &mut SampledGame) {
-    let o = sample_observe(g, PlayerId(0));
-    let r = o.decision.expect("root priority");
-    let QueryValue::Validated(receipt) = sample_query(
-        g,
-        g.check_player_response(
-            PlayerId(0),
-            r.id.clone(),
-            Answer::Pick {
-                picks: vec![vec![0]],
-            },
-            Budget::new(100_000),
-        ),
-    ) else {
-        panic!("sample receipt")
-    };
-    g.submit_validated(receipt).unwrap();
-    for _ in 0..10000 {
-        if !matches!(g.advance(Budget::new(1)), Advance::Suspended { .. }) {
-            return;
+    assert_eq!(mapped(&m1, &g1), mapped(&m2, &g2));
+    for g in [&mut g1, &mut g2] {
+        let r = sobs(g, PlayerId(0)).decision.unwrap();
+        ssubmit(g, PlayerId(0), r.id, pass());
+        for _ in 0..10_000 {
+            if !matches!(g.advance(Budget::new(1)), Advance::Suspended { .. }) {
+                break;
+            }
         }
     }
-    panic!("sample pass advance bound")
+    for v in (0..4).map(PlayerId) {
+        assert_eq!(sobs(&g1, v), sobs(&g2, v));
+    }
 }
 
 #[test]
 fn hypothetical_query_work_and_receipts_are_foreign_stale_and_recovery_prefix_scoped() {
-    let (_, g) = root(source_config(7), [0; 4], 2, &[]);
-    let c = capture(&g, 100_000);
+    let c = capture(&root(7, [0; 4], 2), 100_000);
     let (mut a, _) = build(&c, proposal(&c, false), 1);
     let (b, _) = build(&c, proposal(&c, true), 1);
-    let o = sample_observe(&a, PlayerId(0));
-    let token = o.decision.unwrap().id.clone();
-    let QueryResult::Incomplete { work, .. } = a.check_player_response(
-        PlayerId(0),
-        token.clone(),
-        Answer::Pick {
-            picks: vec![vec![0]],
-        },
-        Budget::new(0),
-    ) else {
-        panic!("zero-budget check")
+    let tok = sobs(&a, PlayerId(0)).decision.unwrap().id;
+    let q = a.check_player_response(PlayerId(0), tok.clone(), pass(), Budget::new(0));
+    let QueryResult::Incomplete { work, .. } = q else {
+        panic!("chk")
     };
     let sidecar = a.save_work(&work).unwrap();
     assert!(b.restore_work(&sidecar).is_err());
     let mut bad: Value = serde_json::from_str(&sidecar).unwrap();
     bad["data"]["units_done"] = json!(999999999u64);
     assert!(a.restore_work(&canonical(&bad).unwrap()).is_err());
-    let recovered = a.restore_work(&sidecar).unwrap();
-    let QueryValue::Validated(receipt) =
-        sample_query(&a, a.resume_work(recovered, Budget::new(100_000)))
-    else {
-        panic!("recovered receipt")
+    let rec = a.restore_work(&sidecar).unwrap();
+    let v = squery(&a, a.resume_work(rec, Budget::new(100_000)));
+    let QueryValue::Validated(receipt) = v else {
+        panic!("rec")
     };
-    let mut fork = a.fork();
-    assert!(fork.submit_validated(receipt).is_err());
-    let QueryValue::Validated(receipt) = sample_query(
-        &a,
-        a.check_player_response(
-            PlayerId(0),
-            token,
-            Answer::Pick {
-                picks: vec![vec![0]],
-            },
-            Budget::new(100_000),
-        ),
-    ) else {
-        panic!("receipt")
-    };
-    a.submit_validated(receipt).unwrap();
+    assert!(a.fork().submit_validated(receipt).is_err());
+    ssubmit(&mut a, PlayerId(0), tok, pass());
     assert!(a.restore_work(&sidecar).is_err());
     assert!(matches!(
         a.resume_work(work, Budget::new(1)),
@@ -547,121 +345,66 @@ fn hypothetical_query_work_and_receipts_are_foreign_stale_and_recovery_prefix_sc
     ));
 }
 
-fn sample_step(g: &mut SampledGame) -> (PlayerId, Decision<Viewer>) {
-    for _ in 0..10000 {
-        match g.advance(Budget::new(1024)) {
-            Advance::Suspended { .. } => {}
-            Advance::AwaitingDecision(r) => {
-                let p = r.player;
-                let o = sample_observe(g, p);
-                return (p, o.decision.expect("sample acting decision"));
-            }
-            _ => panic!("sample rollout unexpectedly terminated"),
-        }
-    }
-    panic!("sample automatic work bound")
-}
-fn sample_submit(g: &mut SampledGame, p: PlayerId, r: &Decision<Viewer>, response: Answer) {
-    let QueryValue::Validated(receipt) = sample_query(
-        g,
-        g.check_player_response(p, r.id.clone(), response, Budget::new(100_000)),
-    ) else {
-        panic!("sample receipt")
-    };
-    g.submit_validated(receipt).unwrap();
-}
-fn sample_to_own_draw(g: &mut SampledGame, library: u32) -> Observation {
-    for _ in 0..1000 {
-        let (p, r) = sample_step(g);
-        let own = sample_observe(g, PlayerId(0));
-        if own.view.players[0].library_count == library - 1 {
-            return own;
-        }
-        let view = sample_observe(g, p).view;
-        for object in &view.objects {
-            if let Zone::Hand { owner } = object.zone {
-                assert_eq!(owner, p);
-            }
-        }
-        let response = match &r {
-            Decision {
-                reason: Reason::Priority,
-                ..
-            } => Answer::Pick {
-                picks: vec![vec![0]],
-            },
-            Decision {
-                reason: Reason::Attackers,
-                ..
-            } => r.attack(vec![]),
-            Decision {
-                reason: Reason::Blockers,
-                ..
-            } => r.block(vec![]),
-            found @ Decision {
-                reason: Reason::Discard,
-                ..
-            } => {
-                let count = &found.required_count();
-                let candidates = found.objects_offered();
-                r.pick_objects(candidates.iter().take(*count).cloned().collect())
-            }
-            _ => panic!("unexpected no-action sample rollout choice"),
-        };
-        sample_submit(g, p, &r, response);
-    }
-    panic!("next own draw decision bound")
-}
 #[test]
 fn future_draw_uses_hypothesized_library_without_touching_true_game_or_other_sample() {
-    let (_, real) = root(source_config(9), [0; 4], 2, &[]);
+    let real = root(9, [0; 4], 2);
     let before = real.state_digest().unwrap();
     let c = capture(&real, 100_000);
     let mut a = proposal(&c, false);
-    let different = a.seats[0]
-        .ordered_library
-        .iter()
-        .position(|card| card.oracle_id != a.seats[0].ordered_library[0].oracle_id)
-        .expect("two future own definitions");
     let mut b = a.clone();
-    b.seats[0].ordered_library.swap(0, different);
-    a.future_seed = [43; 32];
-    b.future_seed = [44; 32];
-    let a_top = a.seats[0].ordered_library[0].oracle_id.clone();
-    let b_top = b.seats[0].ordered_library[0].oracle_id.clone();
-    assert_ne!(a_top, b_top);
-    let (mut ga, ma) = build(&c, a, 1);
-    let (mut gb, mb) = build(&c, b, 1);
-    assert_eq!(
-        ma.mapped_observation(&sample_observe(&ga, PlayerId(0)))
-            .unwrap(),
-        c.data().context.observation
+    swap_diff(&mut b.seats[0].ordered_library);
+    (a.future_seed, b.future_seed) = ([43; 32], [44; 32]);
+    let at = a.seats[0].ordered_library[0].oracle_id.clone();
+    let bt = b.seats[0].ordered_library[0].oracle_id.clone();
+    assert_ne!(at, bt);
+    let ((mut ga, ma), (mut gb, mb)) = (build(&c, a, 1), build(&c, b, 1));
+    let exp_obs = &c.data().context.observation;
+    assert_eq!((&mapped(&ma, &ga), &mapped(&mb, &gb)), (exp_obs, exp_obs));
+    let (indep, lib) = (
+        gb.state_digest().unwrap(),
+        exp_obs.view.players[0].library_count,
     );
-    assert_eq!(
-        mb.mapped_observation(&sample_observe(&gb, PlayerId(0)))
-            .unwrap(),
-        c.data().context.observation
-    );
-    let independent = gb.state_digest().unwrap();
-    let library = c.data().context.observation.view.players[0].library_count;
-    let oa = sample_to_own_draw(&mut ga, library);
-    assert_eq!(gb.state_digest().unwrap(), independent);
-    let ob = sample_to_own_draw(&mut gb, library);
-    let hand = |o: &Observation| {
-        let mut counts = BTreeMap::<String, usize>::new();
-        for object in &o.view.objects {
-            if object.zone == (Zone::Hand { owner: PlayerId(0) }) {
-                *counts.entry(object.oracle_id.clone()).or_default() += 1;
+    let draw_own = |g: &mut SampledGame| {
+        for _ in 0..1000 {
+            let p = loop {
+                match g.advance(Budget::new(1024)) {
+                    Advance::Suspended { .. } => {}
+                    Advance::AwaitingDecision(r) => break r.player,
+                    _ => panic!("terminated"),
+                }
+            };
+            let own = sobs(g, PlayerId(0));
+            if own.view.players[0].library_count == lib - 1 {
+                return own;
             }
+            let obs = sobs(g, p);
+            for o in &obs.view.objects {
+                if let Zone::Hand { owner } = o.zone {
+                    assert_eq!(owner, p);
+                }
+            }
+            let r = obs.decision.unwrap();
+            ssubmit(g, p, r.id.clone(), pass_default(&r));
         }
-        counts
+        panic!("draw bound")
     };
-    let mut ac = hand(&oa);
-    let mut bc = hand(&ob);
-    *ac.get_mut(&a_top).unwrap() -= 1;
-    *bc.get_mut(&b_top).unwrap() -= 1;
-    ac.retain(|_, n| *n > 0);
-    bc.retain(|_, n| *n > 0);
-    assert_eq!(ac, bc);
+    let oa = draw_own(&mut ga);
+    assert_eq!(gb.state_digest().unwrap(), indep);
+    let ob = draw_own(&mut gb);
+    let hand = |o: &Observation, rm: &str| {
+        let mut m = BTreeMap::<String, usize>::new();
+        for x in o
+            .view
+            .objects
+            .iter()
+            .filter(|x| x.zone == Zone::Hand { owner: PlayerId(0) })
+        {
+            *m.entry(x.oracle_id.clone()).or_default() += 1;
+        }
+        *m.get_mut(rm).unwrap() -= 1;
+        m.retain(|_, n| *n > 0);
+        m
+    };
+    assert_eq!(hand(&oa, &at), hand(&ob, &bt));
     assert_eq!(before, real.state_digest().unwrap());
 }

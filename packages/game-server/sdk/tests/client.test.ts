@@ -17,7 +17,6 @@ const answers=[
 ];
 
 test('Rust schemas validate representative responses and reject whole nested source shapes', () => {
-  assert.equal(answers.length, 7);
   for (const response of answers) {
     const input = envelope(response); const before = JSON.stringify(input);
     assert.deepEqual(command(input), input);

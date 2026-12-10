@@ -6,6 +6,8 @@ import { BrandMark } from "../../app/BrandMark.tsx";
 import { href, requestSignIn } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
 import { useWindowScroll } from "../../app/windowScroll.ts";
+import { Page } from "../../ui/index.ts";
+import { LegalFooter } from "../auth/LegalFooter.tsx";
 import styles from "./PublicShell.module.css";
 
 export function PublicShell({ children }: { children: ReactNode }) {
@@ -25,11 +27,12 @@ export function PublicShell({ children }: { children: ReactNode }) {
         </nav>
       </header>
       <main id="main-content" tabIndex={-1} aria-label="Shared content" className={styles.main}>{children}</main>
-      <footer className={styles.footer}>
-        Multiverse is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards.
-        Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC. Card data,
-        images and price estimates from Scryfall.
-      </footer>
+      <div className={styles.footer}><LegalFooter /></div>
     </div>
   );
+}
+
+/** A shared page in the shared frame, or as one of the signed-in app's pages. */
+export function PublicFrame({ inApp, children }: { inApp: boolean; children: ReactNode }) {
+  return inApp ? <Page width="full" className={styles.inApp}>{children}</Page> : <PublicShell>{children}</PublicShell>;
 }

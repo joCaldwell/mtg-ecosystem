@@ -6,34 +6,34 @@ import type { CardMark } from "../../../domain/marks.ts";
 import { ManaCost, Price, useCardHover, useCardInspect, type CardInfo } from "../../../mtg/index.ts";
 import { useDeckList } from "../DeckListStore.tsx";
 import { useDeckUi } from "../DeckUi.tsx";
+import { useSharedDeckView } from "../DeckViewContext.ts";
 import { Mark } from "./Mark.tsx";
 import styles from "./CardRow.module.css";
 
 export interface CardRowProps {
   card: CardInfo & { oracle_id: string };
-  /** Shown when more than one copy. Ignored for cut and add rows, which show a sign. */
+  /** Shown when more than one copy. */
   quantity?: number;
-  /** In review mode a pending cut or add is drawn in place. */
-  change?: "cut" | "add";
   mark?: CardMark;
   /** Commanders read as the head of the list. */
   bold?: boolean;
-  /** The row belongs to the decision under the review cursor. */
-  current?: boolean;
+  proposedAdd?: boolean;
   /** Drawn because it matches the active filter (nonmatches are not drawn). */
   filterMatch?: boolean;
   /** Purpose metadata, distinct from sourcing/status tags. */
   purpose?: string;
 }
 
-export function CardRow({ card, quantity = 1, change, mark, bold, current, filterMatch, purpose }: CardRowProps) {
+export function CardRow({ card, quantity = 1, mark, bold, proposedAdd, filterMatch, purpose }: CardRowProps) {
   const ui = useDeckUi();
   const { readOnly, state } = useDeckList();
   const hover = useCardHover();
   const inspect = useCardInspect();
-  const selectable = change !== "add" && !readOnly && state.deck.category !== "archived";
+  const selectable = !proposedAdd && !readOnly && state.deck.category !== "archived";
   const selected = selectable && ui.selected.includes(card.oracle_id);
   const open = ui.openCard?.oracleId === card.oracle_id;
+  const proposedCut = useSharedDeckView().reviewCuts?.has(card.oracle_id);
+  const change = proposedAdd ? "Proposed addition" : proposedCut ? "Proposed cut" : undefined;
 
   function onClick(e: MouseEvent) {
     // On touch, the details action starts selection. Then taps can add or
@@ -43,8 +43,7 @@ export function CardRow({ card, quantity = 1, change, mark, bold, current, filte
     else ui.openCardPanel(open ? null : { oracleId: card.oracle_id, name: card.name });
   }
 
-  // Enter on a focused row opens the card; it must not also reach the screen's
-  // own Enter shortcut, which starts a review.
+  // Enter on a focused row opens the card and goes no further.
   function onKeyDown(e: KeyboardEvent) {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (e.key === "?") { e.preventDefault(); e.stopPropagation(); inspect(card); }
@@ -57,13 +56,10 @@ export function CardRow({ card, quantity = 1, change, mark, bold, current, filte
     if (e.key === "Enter") e.stopPropagation();
   }
 
-  const sign = change === "cut" ? "−" : change === "add" ? "+" : quantity > 1 ? quantity : "";
+  const sign = quantity > 1 ? quantity : "";
   const cls = [
     styles.row,
-    change === "cut" && styles.cut,
-    change === "add" && styles.add,
     open && styles.open,
-    current && styles.current,
     bold && styles.bold,
   ]
     .filter(Boolean)
@@ -73,8 +69,7 @@ export function CardRow({ card, quantity = 1, change, mark, bold, current, filte
     <button
       type="button"
       className={cls}
-      data-current={current || undefined}
-      data-oracle-id={card.oracle_id}
+      data-oracle-id={proposedAdd ? undefined : card.oracle_id}
       data-filter-match={filterMatch || undefined}
       data-selected={selected || undefined}
       aria-current={open || undefined}
@@ -93,13 +88,11 @@ export function CardRow({ card, quantity = 1, change, mark, bold, current, filte
         <span>{card.name}</span>
         {purpose && <span className={styles.purpose}>{purpose}</span>}
       </span>
-      {(mark?.memories || mark?.decisions) && (
-        <span className={styles.marks}>
-          {!!mark?.memories && <Mark kind="memory" />}
-          {!!mark?.decisions && <Mark kind="decision" />}
-        </span>
-      )}
-      <span className={styles.cost} title="Inspect card · ? on a focused row" onClick={(e) => { e.stopPropagation(); inspect(card); }}>
+      {change && <span className={proposedAdd ? styles.add : styles.cut} title={change}>
+        <span aria-hidden="true">{proposedAdd ? "+" : "−"}</span><span className="visually-hidden">{change}</span>
+      </span>}
+      {!!mark?.memories && <span className={styles.marks}><Mark kind="memory" /></span>}
+      <span className={styles.cost} title="Inspect card (? on a focused row)" onClick={(e) => { e.stopPropagation(); inspect(card); }}>
         <ManaCost cost={card.mana_cost} />
       </span>
       <span className={styles.price}><Price currency={card.currency} cents={card.cents} column /></span>

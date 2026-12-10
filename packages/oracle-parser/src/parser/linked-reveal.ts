@@ -1,7 +1,7 @@
 // "Reveal the first card you draw each turn. Whenever you reveal a creature
 // card this way, draw a card.": a static ability linked to the triggered
 // abilities printed after it in its paragraph (CR 603.11, 607.2a, 701.20a).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Ability, Sentence, StaticAbility, TriggeredAbility } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";

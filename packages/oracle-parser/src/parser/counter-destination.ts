@@ -3,7 +3,7 @@
 // of into its owner's graveyard." The later sentence modifies where the
 // counter event itself puts the spell (701.6a); it is neither a standing
 // replacement effect nor a later instruction that moves a graveyard card.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { CounteredSpellDestination, ObjectFilter, Sentence } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseFilter, parseZoneRef } from "./refs.ts";

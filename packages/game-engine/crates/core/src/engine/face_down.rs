@@ -1,6 +1,6 @@
 //! Face-down spells and permanents: casting with morph or megamorph and the
 //! turn-face-up special action (CR 702.37, 708, 116.2b).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use std::sync::LazyLock;
 
@@ -152,7 +152,7 @@ impl RulesTxn {
         face_up_request(self, payment)
     }
 
-    /// CR 733.1: an abandoned special action reverses its mana activations
+    /// CR 734.1: an abandoned special action reverses its mana activations
     /// where they can be reversed, and the player keeps priority.
     #[inline]
     fn abandon_turn_face_up(&mut self, payment: &FaceUpPayment) -> Result<(), String> {

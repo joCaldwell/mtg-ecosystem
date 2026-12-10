@@ -1,5 +1,5 @@
 import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
-import type { PlayBadge, PlayCard, PlayFace, PlayLane, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
+import type { PlayBadge, PlayCard, PlayFace, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { liveEffects, type EffectNames } from './live-effects.ts';
 import { livePool } from './live-mana.ts';
@@ -46,7 +46,16 @@ const ENTERED = 'Entered this turn';
 /** The permitted observation on the shared table, as this viewer sees it.
  * Core owns visibility, characteristics, combat and every legal choice; this
  * only places what it supplies. Seats are `seat:N`; cards are core handles. */
-export function livePlayModel(read: SeatResume, metadata: PresentationArtifact | null, images: CardImages = publicZoneImages): PlayTableModel | null {
+/** The live table plus the public piles behind each pile chip. */
+export interface LiveTableModel extends PlayTableModel {
+  /** Every card in a graveyard or exile pile, by pile id, newest first where
+   * core gives an order (graveyards); exile comes in core's handle order. */
+  readonly pileCards: ReadonlyMap<string, readonly PlayCard[]>;
+  /** Each opponent's piles by seat handle, shown while their board is. */
+  readonly seatPiles: ReadonlyMap<string, readonly PlayPile[]>;
+}
+
+export function livePlayModel(read: SeatResume, metadata: PresentationArtifact | null, images: CardImages = publicZoneImages): LiveTableModel | null {
   if (read.state.status !== 'available') return null;
   if (metadata && metadata.catalog_sha256 !== read.catalog_sha256) throw new Error('Presentation catalog mismatch');
   const { view } = read.state.observation;
@@ -89,7 +98,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const c = object.characteristics;
     const faces = object.faces;
     const facts = [
-      faces?.active_face === 'back' ? `Active face: Back · ${faces.back_name}` : null,
+      faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
       faces?.on_adventure ? 'On an adventure' : null,
       c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
         ? `Now: ${[c.kind, ...(c.additional_types ?? [])].join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null,
@@ -153,7 +162,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       designations: designations(player), cards: rows.flat().flatMap((lane) => lane.cards), battlefield: rows,
       tone: tones.get(player.player)!, active: view.active === player.player, ...(i < 5 ? { hint: String(i + 1) } : {}),
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
-      ...(player.status === 'left' ? { out: { label: `${name(player.player)} left the game`, short: `Seat ${player.player + 1} · Out` } } : {}),
+      ...(player.status === 'left' ? { out: { label: `${name(player.player)} left the game`, short: `Seat ${player.player + 1}, out` } } : {}),
     };
   });
   const named = (handle: string) => faceOf(byHandle.get(handle), printed, images).name;
@@ -170,10 +179,25 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     ...(entry.entity_targets ?? []).map((t) => t.entity === 'player' ? name(t.player) : t.object.current ? named(t.object.current) : 'a target that is gone'),
   ];
   const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, targetNames(entry))) };
-  // Core supplies the graveyard bottom to top.
-  const graveyard = graveyards.get(view.viewer) ?? [];
-  const graveyardTop = graveyard.at(-1);
-  const exile = view.objects.filter((object) => object.zone.zone === 'exile' && object.owner === view.viewer);
+  // Core supplies each graveyard bottom to top. Graveyards and exile are public (CR 404.2, 406.3): every seat's piles.
+  const pileCards = new Map<string, readonly PlayCard[]>();
+  const pilesOf = (player: View['players'][number], prefix: string, seat?: string): PlayPile[] => {
+    const yard = graveyards.get(player.player) ?? [];
+    const exiled = inZone('exile', player.player);
+    const top = yard.at(-1);
+    pileCards.set(`${prefix}graveyard`, yard.map(card).reverse());
+    pileCards.set(`${prefix}exile`, exiled.map(card));
+    const own = seat ? { seat } : {};
+    return [
+      { id: `${prefix}library`, label: 'Library', count: player.library_count, ...own },
+      { id: `${prefix}graveyard`, label: 'Graveyard', count: yard.length, top: top ? card(top) : null, ...own },
+      { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: exiled.length === 1 ? card(exiled[0]!) : null, ...own },
+    ];
+  };
+  const seatPiles = new Map(others.map((player) => {
+    const seat = seatHandle(player.player);
+    return [seat, pilesOf(player, `${seat}:`, seat)] as const;
+  }));
   const aliases = stackAliases(view);
   const names: EffectNames = {
     viewer: view.viewer, turn: view.turn.number, active: view.active, players: view.players.map((player) => player.player), player: name,
@@ -205,11 +229,9 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     opponents: seats.map((seat, i) => ({ ...seat, pool: livePool(ordered[i]!, names) })),
     battlefield: lanes(view.viewer),
     hand: zone('hand', 'Hand', inZone('hand', view.viewer)),
-    piles: [
-      { id: 'library', label: 'Library', count: viewer?.library_count ?? 0 },
-      { id: 'graveyard', label: 'Graveyard', count: graveyard.length, top: graveyardTop ? card(graveyardTop) : null },
-      { id: 'exile', label: 'Exile', count: exile.length, top: exile.length === 1 ? card(exile[0]!) : null },
-    ],
+    piles: viewer ? pilesOf(viewer, '') : [],
+    pileCards,
+    seatPiles,
     stack,
     // The whole mulligan process (CR 103.5) and opening-hand actions (CR
     // 103.6) keep the opening layout, so answering or waiting on another
@@ -232,10 +254,10 @@ function counters(object: VisibleObject): PlayBadge[] {
 }
 
 /** The face core names active, matched to producer faces only by that exact
- * name (CR 712.8); never guessed from text or array order. With no face pair,
+ * name (CR 712.6); never guessed from text or array order. With no face pair,
  * a several-faced card shows the one face named exactly as one of the
  * object's names: a copy of a spell cast as its card's second part has only
- * that face (CR 707.10, 715.3c). An object core names as a copy of a
+ * that face (CR 707.10, 716.3c). An object core names as a copy of a
  * printed card (`copied_oracle_id`, CR 707.2) is drawn as that card, with the
  * face core names (CR 707.8a); any other token has no image. */
 export function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<string, Printed>, images: CardImages): PlayFace {
@@ -257,10 +279,36 @@ export function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<s
     name: object.token?.name ?? face?.name ?? active ?? 'Unidentified card',
     image,
     manaCost: face?.mana_cost ?? null,
-    typeLine: face?.type_line ?? typeLine,
-    text: face?.oracle_text ?? null,
+    typeLine: face?.type_line ? exceptedTypeLine(face.type_line, object.copy_exceptions) : typeLine,
+    text: face?.oracle_text != null ? exceptedText(face.oracle_text, object.copy_exceptions) : null,
     stats,
   };
+}
+
+type CopyExceptions = VisibleObject['copy_exceptions'];
+const SUPERTYPES = new Set(['Legendary', 'Basic', 'Snow', 'World', 'Ongoing']);
+const spelled = (word: string) => word[0]!.toUpperCase() + word.slice(1).replaceAll('_', ' ');
+
+/** CR 707.9b: the copied card's type line as its copy exceptions change it:
+ * supertypes removed, card types added before the others. */
+function exceptedTypeLine(line: string, exceptions: CopyExceptions): string {
+  const [types = '', ...subtypes] = line.split(' — ');
+  let words = types.split(' ');
+  for (const e of exceptions ?? []) {
+    if (e.exception !== 'types') continue;
+    const removed = new Set((e.remove_supertypes ?? []).map(spelled));
+    words = words.filter((w) => !removed.has(w));
+    const added = (e.add ?? []).map(spelled).filter((w) => !words.includes(w));
+    const at = words.findIndex((w) => !SUPERTYPES.has(w));
+    words.splice(at < 0 ? words.length : at, 0, ...added);
+  }
+  return [words.join(' '), ...subtypes].join(' — ');
+}
+
+/** CR 707.9a: the copied card's text and the keywords its exceptions add. */
+function exceptedText(text: string, exceptions: CopyExceptions): string {
+  const added = (exceptions ?? []).flatMap((e) => e.exception === 'keywords' ? e.keywords.map(spelled) : []);
+  return added.length ? [text, ...added].filter(Boolean).join('\n') : text;
 }
 
 /** A printed card a decision source names by `oracle_id` alone. */
@@ -306,7 +354,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const modes = entry.chosen_modes ?? (mask == null ? null : [...Array(8).keys()].filter((bit) => mask & (1 << bit)));
   const facts = [
     entry.spell_copy ? 'Copy' : null,
-    modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(' · ') : 'None'}` : null,
+    modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(', ') : 'None'}` : null,
     entry.x != null ? `X = ${entry.x}` : null,
     entry.flashback ? 'Cast for its flashback cost' : null,
     entry.cant_be_countered ? "Can't be countered" : null,

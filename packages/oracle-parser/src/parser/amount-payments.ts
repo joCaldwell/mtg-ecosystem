@@ -3,7 +3,7 @@
 // "mana equal to ...". CR 118.1-118.3, 119.4 (paying life), 107.1b-107.3
 // (a chosen number). "Any amount" lets the payer choose any number, including
 // 0; a player can always pay 0 (CR 118.3, 119.4).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Cost } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseAmount } from "./refs.ts";

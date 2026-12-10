@@ -1,5 +1,8 @@
+/* Plate's rail: words, not icons, while it is open; the folded rail keeps
+   the icons. Current is a raised row with an ivory bar; counts are ivory. */
 .sidebar {
   display: flex;
+  font-size: var(--text-sm);
   flex-direction: column;
   min-height: 0;
   border-right: 1px solid var(--sidebar-line);
@@ -67,26 +70,39 @@
 
 .nav a.current,
 .decks a.current {
+  position: relative;
   background: var(--raised);
   color: var(--text);
 }
-
-.end .inboxBadge,
-.waitingBadge {
-  background: var(--agent);
-  color: var(--bg);
+.nav a.current::before {
+  content: "";
+  position: absolute;
+  left: calc(-1 * var(--s-5));
+  top: var(--s-4);
+  bottom: var(--s-4);
+  width: 2px;
+  border-radius: 1px;
+  background: var(--sel);
 }
+.sidebar:not(.collapsed) .nav a > svg { display: none; }
 
-/* A deck's waiting count, at the row's end like the Inbox's. */
-.waiting {
-  display: inline-flex;
+/* What waits on the owner: an ivory number at the row's end, like the Inbox's. */
+.count {
   flex: none;
   order: 1;
-  margin-left: var(--s-1);
+  margin-left: auto;
+  color: var(--sel);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
-.end {
-  margin-left: auto;
+.heading {
+  flex: none;
+  margin: var(--s-7) var(--s-5) var(--s-3);
+  padding-inline: var(--s-4);
+  color: var(--faint);
+  font-size: var(--text-sm);
+  font-weight: 500;
 }
 
 .divider {
@@ -106,33 +122,24 @@
   padding-inline: var(--s-4);
 }
 
-.decks a .shared {
-  margin-left: var(--s-1);
-}
-
 /* An archived deck stays in reach, quieter. */
 .decks a.archived:not(.current) .name { color: var(--faint); }
 
+/* A small landscape crop, the plate's shape in miniature. */
 .lead {
   position: relative;
   display: grid;
   place-items: center;
-  width: var(--art-thumb);
-  height: var(--art-thumb);
+  width: 22px;
+  height: 16px;
   flex: none;
 }
 
-.thumb {
-  opacity: var(--art-thumb-opacity);
-}
+.lead .thumb { width: 100%; height: 100%; border-radius: 2px; }
 
-.decks a:hover .thumb,
-.decks a.current .thumb {
-  opacity: 1;
-}
-
-/* Waiting on the owner: the violet dot sits on the thumbnail's corner. */
+/* Waiting on the owner: an ivory dot sits on the thumbnail's corner. */
 .thumb + .pending {
+  --dot: var(--sel);
   position: absolute;
   right: calc(var(--s-1) * -1);
   bottom: calc(var(--s-1) * -1);
@@ -147,77 +154,15 @@
   white-space: nowrap;
 }
 
-.presence {
-  display: grid;
-  grid-template-rows: repeat(2, calc(var(--tap) / 2));
-  flex: none;
-  min-width: 0;
-  padding: var(--s-5);
-  border-top: 1px solid var(--line);
-  font-size: var(--text-sm);
-}
-
-.who {
-  display: flex;
-  align-items: center;
-  gap: var(--s-3);
-  min-width: 0;
-}
-
-.agent {
-  overflow: hidden;
-  color: var(--agent);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.when {
-  flex: none;
-  color: var(--faint);
-  white-space: nowrap;
-}
-
-.focus {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  min-width: 0;
-  color: var(--muted);
-  line-height: 1.35;
-  white-space: nowrap;
-}
-
-.focus > span { flex: none; }
-.focusDeck {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--text);
-  font-weight: 550;
-}
-
-/* Shared decks (contract §18.2): a quiet glyph, grey because sharing is not one of the colour meanings. */
-.shared {
-  display: inline-flex;
-  flex: none;
-  color: var(--faint);
-}
-
 @media (max-width: 959px) {
   .sidebar { width: 100%; flex: 1; }
   .nav a, .decks a { min-height: var(--tap); }
 }
 
-.presenceText { display: flex; align-items: baseline; flex: 1; min-width: 0; white-space: nowrap; }
-.agent { min-width: 0; }
-
 /* The desktop rail retains every navigation destination and accessible name. */
 .collapsed .nav a, .collapsed .decks a { justify-content: center; position: relative; padding-inline: 0; min-height: var(--tap); }
-.collapsed .label, .collapsed .name, .collapsed .shared, .collapsed .waiting, .collapsed .presenceText { display: none; }
-.collapsed .end { position: absolute; top: 0; right: 0; }
-.collapsed .presence { justify-items: center; }
-.collapsed .who { grid-row: 1 / -1; justify-content: center; }
+.collapsed .label, .collapsed .name, .collapsed .decks .count { display: none; }
+.collapsed .nav .count { position: absolute; top: var(--s-1); right: var(--s-2); font-size: var(--text-xs); }
 
 /* A deferred or failed thumbnail still has a visible rail target. */
 .thumb + .fallback { position: absolute; }
@@ -229,15 +174,13 @@
 .noMatches { display: grid; gap: var(--s-4); padding: var(--s-4); color: var(--muted); font-size: var(--text-sm); }
 .noMatches button { justify-self: start; color: var(--text); text-decoration: underline; text-underline-offset: var(--s-1); }
 @media not all and (max-width: 1099px) {
-  .sidebar:not(.collapsed) .decks a { position: relative; flex: none; display: grid; grid-template-columns: var(--art-thumb) minmax(0, 1fr) auto auto; gap: 0 var(--s-3); padding-block: var(--s-2); }
-  .sidebar:not(.collapsed) .decks a { align-items: center; }
-  .sidebar:not(.collapsed) .waiting { grid-column: 4; grid-row: 1; margin-left: 0; }
+  .sidebar:not(.collapsed) .decks a { position: relative; flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 var(--s-4); padding-block: var(--s-2); align-items: center; }
+  .sidebar:not(.collapsed) .count { grid-column: 3; grid-row: 1; margin-left: 0; }
   .sidebar:not(.collapsed) .lead { grid-column: 1; grid-row: 1; }
   .sidebar:not(.collapsed) .name { grid-column: 2; grid-row: 1; white-space: normal; overflow-wrap: anywhere; }
-  .sidebar:not(.collapsed) .shared { grid-column: 3; grid-row: 1; margin-left: 0; }
 }
 
-/* Without a connected agent the footer is the account: a plain row like the nav's. */
+/* The account closes the rail: a plain row like the nav's. */
 .account {
   display: flex;
   flex: none;
@@ -246,6 +189,7 @@
   min-width: 0;
   min-height: var(--h-lg);
   margin: var(--s-3) var(--s-5) var(--s-5);
+  margin-top: auto;
   padding: var(--s-3) var(--s-4);
   border-radius: var(--r-md);
   color: var(--muted);

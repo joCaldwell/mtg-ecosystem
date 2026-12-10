@@ -8,7 +8,8 @@
 //! and one that arrives later cannot join the capture (CR 611.2c).
 //!
 //! Each change of the KIR verb becomes one resolved change in the same
-//! order: layer 2 fixes its one live player, layer 4 adds card types,
+//! order: layer 2 fixes its one live player (or each member's owner),
+//! layer 4 adds card types,
 //! adds or sets subtypes or gives all creature types, layer 5 sets colors,
 //! layer 6 adds keywords or removes all abilities, layer 7b sets either
 //! base stat and layer 7c adds a signed delta. Every amount is read once,
@@ -22,7 +23,7 @@
 //! fixed allowance for its controller this turn. Normal main-phase
 //! timing, actual land-play counts and cleanup continue to govern play.
 //!
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
 use mtg_contracts::kir::{Amount, Change, CopyException, Stat};
 
@@ -287,6 +288,13 @@ fn continuous_kind(
     let mut resolved = Vec::with_capacity(changes.len());
     for change in changes {
         resolved.push(match change {
+            // CR 108.3: each member's owner, whom the layer reads.
+            Change::Controller {
+                player:
+                    PlayerExpr::OwnerOf {
+                        object: Ref::Recipient,
+                    },
+            } => ResolvedChange::Owners,
             Change::Controller { player } => {
                 let players = txn.kernel_players(frame, player)?;
                 let [player] = players.as_slice() else {
@@ -394,6 +402,9 @@ fn copy_effect(
                 if let CopiedValues::Card { gained, .. } = &mut values {
                     gained.push(ability);
                 }
+            }
+            CopyException::Types { .. } | CopyException::Keywords { .. } => {
+                return Err("a resolved copy changes no characteristics".into());
             }
         }
     }

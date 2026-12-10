@@ -1,5 +1,5 @@
 //! Live continuous effects and rule changes (CR 604, 611.3, 613).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use std::borrow::Cow;
 
@@ -57,6 +57,30 @@ impl EntryChoiceSpec {
     }
 }
 
+/// CR 707.9e, 707.9f, 122.6: counters an entry copy enters with when the
+/// copy, read without them, has card type `if_type`. They join the
+/// entrant's one placement of each kind.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EntryCopyCounter {
+    pub entry: EntryCounter,
+    pub if_type: CardKind,
+}
+
+impl EntryCopyCounter {
+    /// A fixed positive count of an admitted kind; an additional loyalty
+    /// counter joins a planeswalker's printed loyalty (CR 306.5b).
+    pub fn valid(&self) -> bool {
+        self.entry
+            .amount
+            .as_fixed()
+            .is_some_and(|value| *value >= Quantity::from(1))
+            && (self.entry.counter.admitted()
+                || (self.entry.counter == CounterKind::Loyalty
+                    && self.if_type == CardKind::Planeswalker))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum StaticEffect {
@@ -66,9 +90,18 @@ pub enum StaticEffect {
     /// CR 707.5, 614.1c: as this permanent enters, its controller has it
     /// enter as a copy of a permanent matching `choices` on the battlefield
     /// as it was before the entry; with `optional`, they may decline.
+    /// `exceptions` modify the copied values (CR 707.9b). When a copy is
+    /// chosen it enters `tapped` and with `counters` (CR 707.9e); neither is
+    /// copiable.
     EnterAsCopy {
         choices: Pred,
         optional: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        exceptions: Vec<CopyException>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<EntryCopyCounter>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        tapped: bool,
     },
     /// CR 614.1d, 614.12: the entrant matching this scope enters tapped.
     /// A self-entry condition reads the common prior battlefield.
@@ -356,7 +389,7 @@ pub enum PlayerAction {
 // no later proposal choice (X, a mode, a cost) changes it. Two cast
 // choices would change these values and both are refused today: bestow
 // (an Aura enchantment, not a creature, CR 702.103b) and prototype (its
-// colour, CR 718.3b). Admitting either, or a characteristic change that
+// colour, CR 719.3b). Admitting either, or a characteristic change that
 // reaches a spell off the battlefield (CR 601.3e), first moves the read
 // after that choice (CR 601.3a, 601.2e). A split spell is its cast half
 // (CR 709.3b); fuse, whose spell has both halves' characteristics (CR
@@ -1784,7 +1817,7 @@ fn layer_free_condition(condition: &Cond) -> bool {
         Cond::Among { player, players } => {
             *player == PlayerExpr::active() && player_is_bound(players)
         }
-        // CR 725.3: a player's designation is not a layered characteristic.
+        // CR 726.3: a player's designation is not a layered characteristic.
         Cond::Designated { players, .. } => player_is_bound(players),
         Cond::Not { condition } => layer_free_condition(condition),
         Cond::All { conditions } => conditions.iter().all(layer_free_condition),
@@ -2070,8 +2103,15 @@ impl crate::StaticAbility {
             }
             StaticEffect::ChooseOnEntry { .. } if on_battlefield => Ok(()),
             StaticEffect::ChooseOnEntry { .. } => invalid("entry-choice"),
-            StaticEffect::EnterAsCopy { choices, .. }
-                if on_battlefield && declaration_pred_valid(choices) =>
+            StaticEffect::EnterAsCopy {
+                choices,
+                exceptions,
+                counters,
+                ..
+            } if on_battlefield
+                && declaration_pred_valid(choices)
+                && exceptions.iter().all(CopyException::valid_change)
+                && counters.iter().all(EntryCopyCounter::valid) =>
             {
                 Ok(())
             }

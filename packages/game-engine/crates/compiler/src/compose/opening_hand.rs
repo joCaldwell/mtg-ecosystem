@@ -3,7 +3,7 @@
 //! and lowers into `Definition::opening_hand_action`, never into a static
 //! ability: it functions only in that pregame window.
 //!
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::StaticEffect;
 

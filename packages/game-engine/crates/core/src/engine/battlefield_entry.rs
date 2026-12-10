@@ -1,5 +1,5 @@
 //! CR 119.4, 614.1c and 614.12.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use events::EntryOverride;
 
@@ -89,7 +89,7 @@ impl RulesTxn {
     /// CR 614.12: evaluate just this entrant on the common prior battlefield.
     /// The fork contains the intended incarnation, face, controller, status
     /// and modifications so far. No ID, history or knowledge is committed.
-    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(super) fn prospective_entry(
         &self,
@@ -403,7 +403,7 @@ pub(super) fn entry_definition<'a>(
     token: Option<&'a tokens::TokenIdentity>,
 ) -> Result<&'a Definition, String> {
     Ok(
-        if entrant.face_down || matches!(entrant.copy, Some(CopiedValues::FaceDown)) {
+        if entrant.face_down || matches!(entrant.copy, Some(CopiedValues::FaceDown { .. })) {
             face_down::face_down_definition()
         } else if let Some(CopiedValues::Card { key, .. }) = entrant.copy {
             // CR 707.5: the values it enters as a copy of.
@@ -416,6 +416,17 @@ pub(super) fn entry_definition<'a>(
     )
 }
 
+/// CR 707.5, 614.1c: the "enters as a copy" rule on `own`, the values a
+/// permanent has before it becomes a copy. A copy came from this rule, so
+/// how long it lasts is read here too, never from the copied values, which
+/// carry no duration (CR 707.2, 611.2a).
+pub(in crate::engine) fn own_entry_copy(own: &Definition) -> Option<&StaticEffect> {
+    own.static_abilities
+        .iter()
+        .map(|ability| &ability.effect)
+        .find(|effect| matches!(effect, StaticEffect::EnterAsCopy { .. }))
+}
+
 fn apply_entry_replacements(
     txn: &RulesTxn,
     previous: ObjectId,
@@ -424,49 +435,98 @@ fn apply_entry_replacements(
     token: Option<&tokens::TokenIdentity>,
 ) -> Result<Vec<replacement::QuantityApplication>, RuleError> {
     let mut definition = entry_definition(txn, entrant, token)?;
+    let mut counters = BTreeMap::<mtg_contracts::kir::CounterKind, Quantity>::new();
     // CR 616.1c, 707.5: entering as a copy is applied before any other
     // entry replacement, and the copied values bring their own (CR 707.6).
-    if let Some((choices, optional)) =
-        definition
-            .static_abilities
-            .iter()
-            .find_map(|ability| match &ability.effect {
-                StaticEffect::EnterAsCopy { choices, optional } => Some((choices, *optional)),
-                _ => None,
-            })
+    // CR 614.12: a copied "enters as a copy" rule then applies in turn; a
+    // face whose rule already applied doesn't apply again (CR 614.5).
+    let mut rule = own_entry_copy(definition);
+    let mut applied_keys = std::collections::BTreeSet::new();
+    let mut copying = None;
+    let mut last = None;
+    while let Some(StaticEffect::EnterAsCopy {
+        choices,
+        optional,
+        exceptions,
+        counters: extra,
+        tapped,
+    }) = rule
         && !txn
             .prospective_entry(entrant, token)?
             .printed_abilities_lost
     {
         let candidates = txn.entry_candidates(entrant, choices)?;
-        if !candidates.is_empty()
-            && let Some(original) =
-                txn.entry_copy(previous, entrant.controller, candidates, optional)?
-        {
-            entrant.copy = Some(CopiedValues::of(txn, original)?);
-            definition = entry_definition(txn, entrant, token)?;
-            if !entrant.tapped {
-                entrant.tapped = replacement::copy_enters_tapped(txn, entrant, token)?;
+        let Some(original) = (!candidates.is_empty())
+            .then(|| txn.entry_copy(previous, entrant.controller, candidates, *optional, copying))
+            .transpose()?
+            .flatten()
+        else {
+            break;
+        };
+        // CR 707.9a-b: the exceptions are part of the copied values.
+        let mut values = CopiedValues::of(txn, original)?;
+        values.change(exceptions);
+        let key = match &values {
+            CopiedValues::Card { key, .. } => Some(*key),
+            CopiedValues::FaceDown { .. } => None,
+        };
+        entrant.copy = Some(values);
+        copying = Some(original);
+        definition = entry_definition(txn, entrant, token)?;
+        // CR 707.9e: a later copy effect undoes an earlier one's
+        // additional effects.
+        last = Some((extra, *tapped));
+        rule = match key {
+            Some(key) if applied_keys.insert(key) => own_entry_copy(definition),
+            _ => None,
+        };
+    }
+    if let Some((extra, tapped)) = last {
+        // CR 707.9f: "if it's a creature" reads the copy as the other
+        // exceptions leave it. CR 707.9e: these counters aren't copiable;
+        // they join the entrant's own (CR 122.6).
+        let copied = txn
+            .copied_definition(entrant.id, false, entrant.copy.as_ref())?
+            .characteristics()?;
+        for row in extra {
+            if copied.has_type(row.if_type) {
+                let amount = row
+                    .entry
+                    .amount
+                    .as_fixed()
+                    .ok_or("entry-copy counters are a fixed count")?;
+                counters
+                    .entry(row.entry.counter.clone())
+                    .or_default()
+                    .add(amount);
             }
+        }
+        entrant.tapped |= tapped;
+        if !entrant.tapped {
+            entrant.tapped = replacement::copy_enters_tapped(txn, entrant, token)?;
         }
     }
     let mut applied = vec![];
-    // CR 306.5b: existing intrinsic loyalty placement uses the face's
-    // printed starting loyalty.
+    // CR 306.5b, 122.6: existing intrinsic loyalty placement uses the
+    // face's printed starting loyalty, and loyalty its copy effect adds
+    // joins that one placement.
     if let Some(loyalty) = &definition.characteristics.loyalty {
+        let mut loyalty = loyalty.clone();
+        if let Some(extra) = counters.remove(&mtg_contracts::kir::CounterKind::Loyalty) {
+            loyalty.add(&extra);
+        }
         let placed = txn.entry_counters(
             previous,
             entrant,
             token,
             &mtg_contracts::kir::CounterKind::Loyalty,
-            loyalty,
+            &loyalty,
         )?;
         entrant.loyalty_counters = placed.amount.clone();
         applied.push(placed);
     }
     // CR 122.6, 614.1c: the effect's counters join the entrant's own in
     // one placement per kind, whether or not the entrant has entry statics.
-    let mut counters = BTreeMap::<mtg_contracts::kir::CounterKind, Quantity>::new();
     for (kind, count) in modifiers.counters {
         counters.entry(kind.clone()).or_default().add(count);
     }
@@ -491,7 +551,7 @@ fn apply_entry_replacements(
     Ok(applied)
 }
 /// The entrant's own entry statics: its entry choice and the counters it
-/// enters with (CR 614.1c, 614.12, 714.3a).
+/// enters with (CR 614.1c, 614.12, 715.3a).
 fn own_entry_statics(
     txn: &RulesTxn,
     previous: ObjectId,
@@ -550,7 +610,7 @@ fn own_entry_statics(
         entrant.entry_selection =
             Some(txn.entry_value(previous, entrant.controller, shown, choice)?);
     }
-    // CR 122.6, 614.1c, 714.3a: these counters are part of the entry,
+    // CR 122.6, 614.1c, 715.3a: these counters are part of the entry,
     // one contained placement per kind.
     for ability in &definition.static_abilities {
         let (kind, count) = match &ability.effect {
@@ -1117,14 +1177,15 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "testkit"))]
 mod tests {
     use super::*;
     use crate::testkit::{Board, Driver, FixtureCatalog};
 
-    fn entry_land_board(effect: StaticEffect) -> Board {
-        let mut catalog = FixtureCatalog::Witness.get().clone();
-        let land = catalog
+    #[test]
+    fn forced_tapped_entry_still_offers_the_payment_and_enters_tapped() {
+        let mut cat = FixtureCatalog::Witness.get().clone();
+        let land = cat
             .definitions
             .iter_mut()
             .find(|d| d.name == "Forest")
@@ -1132,57 +1193,44 @@ mod tests {
         land.source_labels = None;
         land.static_abilities.push(StaticAbility {
             functioning_zone: FunctioningZone::Battlefield,
-            effect,
+            effect: StaticEffect::PayLifeOrEnterTapped { amount: 2.into() },
         });
         land.capabilities = land.requirements();
-        Board::new(catalog, "entry-replacement-move").step(TurnStep::PrecombatMain)
-    }
-
-    /// "If an effect puts this land onto the battlefield tapped, you may pay
-    /// 2 life, but it still enters tapped." (Lorwyn Eclipsed release notes)
-    #[test]
-    fn forced_tapped_entry_still_offers_the_payment_and_enters_tapped() {
         for pay in [true, false] {
-            let board = entry_land_board(StaticEffect::PayLifeOrEnterTapped { amount: 2.into() })
+            let b = Board::new(cat.clone(), "entry-replacement-move")
+                .step(TurnStep::PrecombatMain)
                 .card("Forest", 0, 0, Zone::Library { owner: PlayerId(0) })
                 .libraries("Forest", 4);
-            let mut game = Game::new(board.prepare());
-            let object = Driver::object(&game, 0);
-            let before = game.state_digest().unwrap();
+            let mut g = Game::new(b.prepare());
+            let obj = Driver::object(&g, 0);
+            let before = g.state_digest().unwrap();
             assert_eq!(
-                game.move_object(object, Zone::Battlefield).unwrap_err(),
+                g.move_object(obj, Zone::Battlefield).unwrap_err(),
                 "payable entry requires a battlefield entry continuation"
             );
-            assert_eq!(game.state_digest().unwrap(), before);
-            let mut life = game.state.rules.players[0].life.clone();
-            game.begin_battlefield_entry(object, BatchCause::Fixture, Frame::Priority, true)
+            assert_eq!(g.state_digest().unwrap(), before);
+            let mut life = g.state.rules.players[0].life.clone();
+            g.begin_battlefield_entry(obj, BatchCause::Fixture, Frame::Priority, true)
                 .unwrap();
-            // A rules transaction publishes on commit; this white-box call
-            // outside one publishes explicitly.
-            game.refresh_visibility().unwrap();
-            let decision = Driver::request(&mut game, u64::MAX);
-            assert_eq!(decision.reason, Reason::OptionalEffect);
-            // The entrant is the slot's subject.
-            let Shape::Pick { slots, .. } = &decision.shape else {
-                panic!("{decision:?}")
+            g.refresh_visibility().unwrap();
+            let d = Driver::request(&mut g, u64::MAX);
+            assert_eq!(d.reason, Reason::OptionalEffect);
+            let Shape::Pick { slots, .. } = &d.shape else {
+                panic!()
             };
             assert_eq!(
-                slots[0]
-                    .subject
-                    .map(|i| decision.candidates[i as usize].clone()),
-                Some(Candidate::Object { object })
+                slots[0].subject.map(|i| d.candidates[i as usize].clone()),
+                Some(Candidate::Object { object: obj })
             );
-            // Its controller observes the library entrant it decides about;
-            // nobody else sees a library card.
-            let observed = game.observe(PlayerId(0), Budget::unlimited());
-            let mine = match observed {
-                QueryResult::Complete(QueryValue::Observation(mine)) => mine,
-                QueryResult::Rejected(rejection) => panic!("observation rejected: {rejection:?}"),
-                _ => panic!("the entering controller observes its decision"),
+            let QueryResult::Complete(QueryValue::Observation(mine)) =
+                g.observe(PlayerId(0), Budget::unlimited())
+            else {
+                panic!()
             };
-            let pending = mine.decision.as_ref().expect("a pending entry payment");
-            let Candidate::Object { object: handle } = &pending.candidates[2] else {
-                panic!("{pending:?}")
+            let Candidate::Object { object: handle } =
+                &mine.decision.as_ref().unwrap().candidates[2]
+            else {
+                panic!()
             };
             assert!(
                 mine.view
@@ -1191,9 +1239,9 @@ mod tests {
                     .any(|o| &o.handle == handle && matches!(o.zone, Zone::Library { .. }))
             );
             let QueryResult::Complete(QueryValue::Observation(theirs)) =
-                game.observe(PlayerId(1), Budget::unlimited())
+                g.observe(PlayerId(1), Budget::unlimited())
             else {
-                panic!("an opponent observes")
+                panic!()
             };
             assert!(
                 theirs
@@ -1202,19 +1250,25 @@ mod tests {
                     .iter()
                     .all(|o| !matches!(o.zone, Zone::Library { .. }))
             );
-            game.validate_state().unwrap();
+            g.validate_state().unwrap();
             let flag = if pay { Flag::Accept } else { Flag::Decline };
-            let answer = decision.pick_one(&Candidate::Flag { flag }).unwrap();
-            game.respond(decision.player, decision.id, answer).unwrap();
-            let _ = Driver::request(&mut game, u64::MAX);
+            g.respond(
+                d.player,
+                d.id,
+                d.pick_one(&Candidate::Flag { flag }).unwrap(),
+            )
+            .unwrap();
+            let _ = Driver::request(&mut g, u64::MAX);
             if pay {
                 life.subtract(&2.into());
             }
-            let successor = game.current(Driver::object(&game, 0)).unwrap();
-            assert_eq!(successor.zone, Zone::Battlefield);
-            assert!(successor.tapped);
-            assert_eq!(game.state.rules.players[0].life, life);
-            game.validate_state().unwrap();
+            let succ = g.current(Driver::object(&g, 0)).unwrap();
+            assert!(
+                succ.zone == Zone::Battlefield
+                    && succ.tapped
+                    && g.state.rules.players[0].life == life
+            );
+            g.validate_state().unwrap();
         }
     }
 }

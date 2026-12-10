@@ -25,6 +25,7 @@ mod referent;
 mod retarget;
 pub(crate) use continuous::change_op;
 pub(crate) use exile::exile_until_cast;
+pub(crate) use gain_abilities::keyword as gained_keyword;
 pub(crate) use install::{cast_keyword_name, cast_keyword_operands};
 mod for_each;
 mod gain_abilities;
@@ -280,7 +281,7 @@ fn check_optional_chooser(
 /// last-known host once its trigger event or a cost moved it (CR 113.7a,
 /// 608.2h). A spell is attached to nothing. A creature requirement is
 /// checked against the printed noun.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn attached_host(
     cx: &StepCx<'_>,
     object: &ast::ObjectRef,
@@ -566,23 +567,8 @@ fn pilot_amount_relative(
             crate::operands::fixed_product(factors)
         }
         ast::Amount::Devotion(devotion) => lower_devotion(devotion, cx.context),
-        ast::Amount::CastCount(count) => {
-            if count.during != ast::AmountCastCountDuring::ThisTurn
-                || count.from.is_some()
-                || count.not_from.is_some()
-                || !matches!(count.who.as_ref(), ast::AmountPlayerActionCountWho::PlayerRef(who)
-                    if matches!(who.as_ref(), ast::PlayerRef::You(_)))
-                || count.what.cls != Some(ast::ObjectFilterCls::Spell)
-                || present_fields(&count.what).as_slice() != ["cls"]
-            {
-                return Err(operand("amount", "cast_count:controller_spells_this_turn"));
-            }
-            Ok(kir::HistoryQuery::casts(
-                kir::HistoryWindow::Turn,
-                kir::HistoryPlayer::Controller,
-                kir::HistoryCast::default(),
-            )
-            .amount())
+        ast::Amount::CastCount(_) | ast::Amount::LifeChange(_) | ast::Amount::ManaSpent(_) => {
+            crate::operands::lower_history_amount(amount, "amount")
         }
         ast::Amount::CastManaValueSum(sum) => lower_other_casts_mana_value(sum, cx.context),
         ast::Amount::CounterCount(count) => {

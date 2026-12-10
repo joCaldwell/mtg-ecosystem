@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, Observation } from '@multiverse/game-server-sdk';
-import { adviceAt, autoPayMove, costText, loadAdvice, paymentSources, paymentStack, poolText, samePool, startAutoPay, type AdviceRead, type AutoPayMove, type AutoPayNow, type AutoPayRun, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
+import { adviceAt, autoPayState, costText, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPass, autoPassStep, declareNothing, dropRule, expireYields, migrateStops, parseRules, parseStops, presetName, priorityMoment, putRule, stopPreset, toggleStop, yieldHolds, type PassRule, type PriorityMoment, type PriorityYield, type StackItem, type StackTop } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, unmarkTitle } from '../web/src/presentation/your-move.ts';
-import { admitsTablePick, cardOffers, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, optionText, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft } from '../web/src/decisions/table-choice.ts';
+import { admitsTablePick, cardOffers, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, optionText, playOffers, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-play.ts';
 import { loadRules, loadStops, rulesKey, saveRules, saveStops, stopsKey } from '../web/src/session/effects/priority-stops.ts';
@@ -76,12 +76,12 @@ test('a card glows unless every action it offers activates a mana ability; its h
   const pick = tablePick(request, labels, ctx)!;
   const on = (handle: string) => cardOffers(request, pick.options.filter(o => o.handle === handle));
   // Mana only: offered, unlit, listed quietly.
-  assert.deepEqual(on('h-a'), { quiet: true, offers: [{ label: 'Activate mana ability · Card A', mana: true }] });
+  assert.deepEqual(on('h-a'), { quiet: true, offers: [{ label: 'Activate mana ability (Card A)', mana: true }] });
   // An ability says what it does, in the row and the hover alike.
-  assert.equal(optionText(pick.options.find(o => o.index === 3)!), 'Activate ability · Card C: {T}, Sacrifice a creature: Scry 1.');
+  assert.equal(optionText(pick.options.find(o => o.index === 3)!), 'Activate ability (Card C): {T}, Sacrifice a creature: Scry 1.');
   // A mana source names no single ability unless two choices would read the same.
-  assert.equal(optionText(pick.options.find(o => o.index === 1)!), 'Activate mana ability · Card A');
-  assert.equal(optionText(pick.options.find(o => o.index === 2)!), 'Activate mana ability · Card C');
+  assert.equal(optionText(pick.options.find(o => o.index === 1)!), 'Activate mana ability (Card A)');
+  assert.equal(optionText(pick.options.find(o => o.index === 2)!), 'Activate mana ability (Card C)');
   // A mana ability beside another ability: lit, the other listed first, each with the row's text.
   const mixed = on('b-c');
   assert.equal(mixed.quiet, false);
@@ -91,6 +91,8 @@ test('a card glows unless every action it offers activates a mana ability; its h
   // No mana ability: lit, every action listed in offered order.
   assert.deepEqual(on('h-b'), { quiet: false, offers: [{ label: row(4), mana: false }, { label: row(5), mana: false }] });
   assert.deepEqual(on('nothing'), { quiet: false, offers: [] });
+  // A hand card dropped on the board takes its one play or cast; an ability is not one.
+  assert.deepEqual(playOffers(request, pick.options.filter(o => o.handle === 'h-b')).map(o => o.index), [5]);
   // Outside priority a mana ability is the choice itself and stays lit.
   assert.equal(cardOffers({ ...request, reason: { reason: 'mana', source: null } as unknown as Decision['reason'] }, pick.options.filter(o => o.handle === 'h-a')).quiet, false);
   // A target or other choice lists no actions.
@@ -203,6 +205,9 @@ test('trigger order, additional costs on stack aliases, and attack/block combat 
   const limDraft = pairTablePick(lim, emptyTableDraft(lim), 0, 0)!;
   assert.equal(pairTablePick(lim, limDraft, 1, 0), null);
   assert.deepEqual(pairTablePick(lim, limDraft, 0, 1), [[0, 1], []]);
+  // A blocker dropped on another attacker adds it while it has room, else moves there.
+  assert.deepEqual(dropTablePairs(lim, tablePairing(lim, labels, null)!, limDraft, ['b-c'], 'h-b'), [[0, 1], []]);
+  assert.deepEqual(dropTablePairs(blk, blkPair, [[0]], ['b-c'], 'h-b'), [[1]]);
 
   // The client declares nothing when nothing can, with no own combat stop or under a turn yield; Full control and a forced attack ask.
   const stops = STOP_PRESETS, none = { own: [] };
@@ -435,7 +440,7 @@ test('the main button names the top of the stack; the hidden tab title marks a m
 
 // ---- Payment advice and auto-pay ----
 
-test('auto-pay executes checked plan steps, halts on pool/token/refusal drift, and aborts stale advice reads', async () => {
+test('auto-pay starts only from advice for the open decision and ends when the host casts or hands it back; advice reads abort', async () => {
   type View = Observation['view'];
   const cost = { generic: '3', colored: ['G'] } satisfies Extract<Decision['shape'], { shape: 'pay' }>['cost'];
   const pool = (unrestricted: Record<string, string>) => ({ unrestricted, restricted: [] });
@@ -445,33 +450,11 @@ test('auto-pay executes checked plan steps, halts on pool/token/refusal drift, a
     candidates: objects.map((object) => ({ candidate: 'action', action: { action: 'activate_mana', object } })),
     shape: { shape: 'pay', cost, pool: pool(unrestricted), step: { step: 'produce', sources: objects.map((_, i) => i) } },
   });
-  const one = (allowed: number[]): Decision['shape'] => ({ shape: 'pick', rules: [], slots: [{ role: { role: 'choice' }, subject: null, allowed, min: 1, max: 1, repeat: false }] });
-  const ability = (token: string): Decision => ({ player: 0, token, reason: { reason: 'mana_ability', source: 'lotus' }, shape: one([0, 1]),
-    candidates: [{ candidate: 'mana_ability', ability: { ability: 'printed', index: 1 } }, { candidate: 'mana_ability', ability: { ability: 'printed', index: 0 } }] });
-  const color = (token: string): Decision => ({ player: 0, token, reason: { reason: 'mana_color', source: 'lotus' }, shape: one([0, 1]),
-    candidates: [{ candidate: 'color', color: 'W' }, { candidate: 'color', color: 'G' }] });
-  const spend = (token: string): Decision => ({ player: 0, token, reason: { reason: 'spend_mana', source: null }, candidates: [], shape: { shape: 'pay', cost, pool: pool({ G: '4' }), step: { step: 'spend' } } });
   const common = (token: string, revision = '7') => ({ protocol_version: 2, revision, token });
   const plan = (token: string): PaymentAdviceResponse => ({ ...common(token), kind: 'plan', stack: 'stack-1', activations: [
     { source: 'land-a', ability: { ability: 'intrinsic', color: 'G' }, pool_after: pool({ G: '1' }) },
-    { source: 'lotus', ability: { ability: 'printed', index: 0 }, color: 'G', pool_after: pool({ G: '4' }) },
   ] });
   const finish = (token: string): PaymentAdviceResponse => ({ ...common(token), kind: 'answer', stack: 'stack-1', answer: { answer: 'pay', pay: { step: 'finish', undo_on_failure: true } } });
-  const spent = (token: string): PaymentAdviceResponse => ({ ...common(token), kind: 'answer', stack: 'stack-1', answer: { answer: 'pay', pay: { step: 'spend', unrestricted: { G: '4' } } } });
-  const ready = { ready: true, settled: 'consumed' };
-  const at = (decision: Decision | null, advice: AutoPayNow['advice'] = null, revision = '7', complete = false): AutoPayNow => ({ decision, view: view(complete), revision, advice });
-  const settle = (run: AutoPayRun, now: AutoPayNow, command = ready, sent: ReadonlySet<string> = new Set()): { run: AutoPayRun; move: AutoPayMove } => {
-    for (;;) { const move = autoPayMove(run, now, command, sent); if (move.kind !== 'wait' || !move.run) return { run, move }; run = move.run; }
-  };
-  const drive = (run: AutoPayRun, steps: readonly AutoPayNow[]) => {
-    const sent = new Set<string>(), answers: unknown[] = [];
-    for (const now of steps) {
-      const { run: kept, move } = settle(run, now, ready, sent);
-      if (move.kind !== 'send') return { move, answers, run: kept };
-      sent.add(move.token); answers.push(move.answer); run = move.run;
-    }
-    return { move: null, answers, run };
-  };
 
   const first = produce('t1', {});
   assert.equal(startAutoPay(plan('t0'), first, view(), '7'), null);
@@ -479,28 +462,10 @@ test('auto-pay executes checked plan steps, halts on pool/token/refusal drift, a
   assert.equal(startAutoPay({ ...common('t1'), kind: 'none' }, first, view(), '7'), null);
   assert.equal(startAutoPay('failed', first, view(), '7'), null);
   const run = startAutoPay(plan('t1'), first, view(), '7')!;
-  const full = drive(run, [
-    at(first), at(produce('t2', { G: '1' }), null, '8'), at(ability('t3'), null, '9'), at(color('t4'), null, '10'),
-    at(produce('t5', { G: '4' }), finish('t5'), '11'), at(spend('t6'), spent('t6'), '12'),
-    at({ ...spend('t7'), reason: { reason: 'priority' } }, null, '13', true),
-  ]);
-  assert.deepEqual(full.answers, [
-    { answer: 'pay', pay: { step: 'activate', source: 0 } }, { answer: 'pay', pay: { step: 'activate', source: 1 } },
-    { answer: 'pick', picks: [[1]] }, { answer: 'pick', picks: [[1]] },
-    { answer: 'pay', pay: { step: 'finish', undo_on_failure: true } }, { answer: 'pay', pay: { step: 'spend', unrestricted: { G: '4' } } },
-  ]);
-  assert.deepEqual(full.move, { kind: 'done' });
-
-  // Drift, mismatch, refusal, restricted mana
-  assert.equal(autoPayMove(run, at(produce('t2', {})), ready, new Set()).kind, 'stop');
-  assert.equal(autoPayMove(run, at(produce('t1', {}), null, '8'), ready, new Set()).kind, 'stop');
-  const drifted = drive(run, [at(first), at(produce('t2', { G: '2' }), null, '8')]);
-  assert.equal(drifted.move?.kind, 'stop');
-  assert.equal(samePool(pool({ G: '1' }), { unrestricted: { G: '1' }, restricted: [{ amount: '1', color: 'G', restriction: { permit: [] } }] } as never), false);
-  const step1 = autoPayMove(run, at(first), ready, new Set());
-  assert.ok(step1.kind === 'send');
-  assert.equal(autoPayMove(step1.run, at(produce('t2', { G: '1' }), null, '8'), { ready: true, settled: 'rejected' }, new Set(['t1'])).kind, 'stop');
-  assert.equal(autoPayMove(step1.run, at(first), ready, new Set(['t1'])).kind, 'stop');
+  assert.deepEqual([run.token, run.plan.map((step) => step.source)], ['t1', ['land-a']]);
+  assert.equal(autoPayState(run, first, view()), 'running');
+  assert.equal(autoPayState(run, { ...first, token: 't9', reason: { reason: 'priority' } }, view(true)), 'done');
+  assert.equal(autoPayState(run, produce('t9', { G: '1' }), view()), 'stopped');
   assert.equal(adviceAt({ revision: '7', token: 't1', advice: plan('t1') }, '8', 't1'), null);
 
   // Advice read cancellation & mismatch

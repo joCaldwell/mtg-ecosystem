@@ -92,7 +92,7 @@ function parseStaticMultiplier(c: Cursor): Amount | null {
 
 /** Continuous modifiers retain separate multipliers and conditions. Unlike a
  * resolving pump, their values are recalculated as the game state changes.
- * CR 611.3: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * CR 611.3: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 function parseStaticModifiers(c: Cursor, what: ObjectRef, allowFreshChoice = false): {
   modifiers: StaticModifier[]; condition?: Condition; conditionScope?: "each-affected-object";
 } | null {
@@ -359,7 +359,7 @@ export function parseStatic(c: Cursor): StaticEffect | null {
 
 /** Static abilities do not announce targets (CR 115.1, 604.1). Targets in a
  * granted spell/activated/triggered ability belong to that separate scope.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 function containsStaticTarget(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   if (Array.isArray(value)) return value.some(containsStaticTarget);
@@ -434,7 +434,7 @@ export function hasUnsupportedStaticConditional(c: Cursor): boolean {
     // a coordinated quoted ability, cannot give the opening static a lifetime.
     // CR 611.3a-b and 614.15 distinguish continually evaluated modifiers from
     // self-replacement effects of a resolving spell/ability.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     let quoted = false;
     const remaining = c.tokens.slice(c.pos).filter(token => {
       if (token.kind === "punct" && token.value === '"') {
@@ -506,7 +506,7 @@ function parseStaticUnbound(c: Cursor): StaticEffect | null {
  * boundary. This grammar never converts resolving Effect nodes into statics.
  * The conjunction inherits only its explicit preceding grammatical subject;
  * pronouns inside granted abilities retain their separate source scope.
- * CR 611.3: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * CR 611.3: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 function parseStaticGroup(c: Cursor): StaticEffect | null {
   return c.attempt(c => {
     const tokens = c.tokens.slice(c.pos);
@@ -946,7 +946,7 @@ function parseStaticBase(c: Cursor): StaticEffect | null {
 
     // CR 614.1d / 614.12: these are replacement effects, and the condition is
     // checked as the permanent would enter, rather than being an ETB trigger.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     // "~ enters (the battlefield)? tapped (if/unless <condition>)?"
     const entersTapped = c.attempt((c): StaticEffect | null => {
       const what = parseStaticSubject(c);
@@ -957,7 +957,7 @@ function parseStaticBase(c: Cursor): StaticEffect | null {
         c.punct(".");
         return c.done() ? { static: "enters-untapped", what } : null;
       }
-      if (c.word("prepared") !== null) { // CR 722.3a
+      if (c.word("prepared") !== null) { // CR 723.3a
         c.punct(".");
         return c.done() ? { static: "enters-prepared", what } : null;
       }
@@ -1115,7 +1115,7 @@ function parseStaticBase(c: Cursor): StaticEffect | null {
 
 /** Alternative payment choices happen during casting (CR 118.9, 601.2b/f),
  * so the same sacrifice/exile wording must not become a resolving effect.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 function parseAlternativeCost(c: Cursor): StaticEffect | null {
   return c.attempt(c => {
     let useLimit: { maximum: number; period: "turn"; during: "your" | "any" } | undefined;

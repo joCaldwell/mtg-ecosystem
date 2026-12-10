@@ -512,7 +512,7 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
     const yours = lines.filter((e) => e.player === view.viewer);
     const mulligans = yours.filter((e) => e.mulligan).length, kept = [...yours].reverse().find((e) => e.kept !== undefined)?.kept;
     const m = mulligans ? plural(mulligans, 'mulligan') : '';
-    const summary = kept !== undefined ? (m ? `Kept ${kept} · ${m}` : `Kept ${kept}`) : m || lineText(lines.at(-1)!.parts.map(part));
+    const summary = kept !== undefined ? (m ? `Kept ${kept}, ${m}` : `Kept ${kept}`) : m || lineText(lines.at(-1)!.parts.map(part));
     return {
       key: `${turn}-${lines[0]!.key}`,
       label: !turn ? 'Opening' : view.players.length < 2 || owner(turn) === undefined ? `Turn ${turn}` : owner(turn) === view.viewer ? 'You' : `Seat ${owner(turn)! + 1}`,

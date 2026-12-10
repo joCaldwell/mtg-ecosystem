@@ -60,8 +60,8 @@ export function subjectSlots(pairing: TablePairing, handle: string): PairSlot[] 
 
 /** A drag of subjects onto `handle`, as the playtester attacks by dropping
  * creatures on a seat: each dragged subject is paired with its partner on
- * that handle, replacing what it was paired with, so it moves to that
- * defender. A null handle (dropped back on the viewer's board) unpairs them.
+ * that handle: one with room keeps what it was paired with too, otherwise
+ * it moves there. A null handle (dropped back on the viewer's board) unpairs them.
  * Subjects core does not let pair there are skipped. Null when nothing
  * changes, so a drop target lights only when the drop would do something. */
 export function dropTablePairs(request: Decision, pairing: TablePairing, draft: TableDraft, ids: readonly string[], handle: string | null): TableDraft | null {
@@ -76,9 +76,13 @@ export function dropTablePairs(request: Decision, pairing: TablePairing, draft: 
       if (at.length) { next = cleared; changed = true; }
       continue;
     }
-    const end = slot.allowed.find((e) => e.handle === handle && admitsTablePick(request, cleared, { slot: slot.slot, index: e.index }));
-    if (!end || (at.length === 1 && at[0] === end.index)) continue;
-    next = cleared.map((picks, i) => i === slot.slot ? [end.index] : picks);
+    if (at.some((i) => slot.allowed.find((e) => e.index === i)?.handle === handle)) continue;
+    // A subject with room (a creature that may block several attackers)
+    // adds the end; one without moves to it.
+    const added = slot.allowed.find((e) => e.handle === handle && at.length < slot.max && admitsTablePick(request, next, { slot: slot.slot, index: e.index }));
+    const end = added ?? slot.allowed.find((e) => e.handle === handle && admitsTablePick(request, cleared, { slot: slot.slot, index: e.index }));
+    if (!end) continue;
+    next = (added ? next : cleared).map((picks, i) => i === slot.slot ? [...(added ? at : []), end.index] : picks);
     changed = true;
   }
   return changed ? next : null;

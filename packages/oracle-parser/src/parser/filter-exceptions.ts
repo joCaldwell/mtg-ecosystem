@@ -1,7 +1,7 @@
 // "all creatures except for <those>": a quantified set minus the objects a
 // printed exception describes. CR 608.2c reads the instruction as written;
 // the exception narrows the set and is never a second instruction.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectFilter } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

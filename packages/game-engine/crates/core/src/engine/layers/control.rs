@@ -13,7 +13,7 @@
 //! (CR 800.4a). One controller's simultaneous grants that would decide a
 //! controller are refused (CR 613.7m).
 //!
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::ability_layers::first_layer;
 use super::super::*;
 use mtg_contracts::kir::{Layer, Scope};
@@ -26,9 +26,10 @@ struct ControlEff<'a> {
 }
 
 enum ControlKind<'a> {
+    /// `None`: each target's owner (CR 108.3).
     Resolved {
         targets: &'a [ObjectId],
-        player: PlayerId,
+        player: Option<PlayerId>,
     },
     Static {
         source: &'a Object,
@@ -84,7 +85,7 @@ fn derived_controllers(txn: &RulesTxn) -> Result<BTreeMap<ObjectId, PlayerId>, S
     let mut effects = vec![];
     for effect in &txn.state.rules.effects {
         if let Some((targets, player)) = effect.kind.control_change()
-            && txn.is_live(player)
+            && player.is_none_or(|player| txn.is_live(player))
         {
             effects.push(ControlEff {
                 order: (effect.timestamp, 1, 0, effects.len()),
@@ -165,7 +166,7 @@ fn control_application(
         ControlKind::Resolved { targets, player } => Ok(targets
             .iter()
             .filter(|t| state.contains_key(t))
-            .map(|t| (*t, *player))
+            .map(|t| (*t, player.unwrap_or(txn.state.rules.cards[&t.card].owner)))
             .collect()),
         ControlKind::Static { source, affects } => {
             if affects.attachment().is_none() {

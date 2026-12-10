@@ -1,6 +1,6 @@
 //! Finite attachments; pinned CR 301.5, 303.4, 701.3, 702.6/11/18,
 //! 611.3a, 613.1f/4c, 704.5m/n and 603.10a.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 // One equip can begin an otherwise empty-stack episode. Four Rancors can
 // each enter the graveyard once per episode; recasting requires an empty stack.
@@ -405,7 +405,7 @@ fn current_keywords_with_sources(
     let mut keywords = if present && txn.printed_abilities_lost_with_sources(object, sources)? {
         vec![]
     } else {
-        txn.copiable_definition(object)?.keywords.clone()
+        txn.copiable_keywords(object)?
     };
     if !present {
         return Ok(keywords);

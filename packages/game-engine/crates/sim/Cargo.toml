@@ -18,7 +18,7 @@ serde_json.workspace = true
 
 [features]
 # Test-only proof access for mtg-witness boards; never a default feature.
-testkit = []
+testkit = ["mtg-core/testkit"]
 
 [dev-dependencies]
 mtg-compiler = { workspace = true, features = ["frozen-witness"] }

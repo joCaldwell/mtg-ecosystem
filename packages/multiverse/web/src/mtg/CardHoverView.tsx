@@ -61,7 +61,7 @@ export function HoverCard({ shown, id, onLeave }: { shown: Shown; id: string; on
           </span>
         </div>
         {card.cents != null && card.store && <div className={styles.type}>
-          {card.store === "tcgplayer" ? "TCGplayer" : "Cardmarket"} · Scryfall estimate · {card.as_of?.slice(0, 10) ?? "date unknown"}
+          Scryfall estimate from {card.store === "tcgplayer" ? "TCGplayer" : "Cardmarket"}, {card.as_of?.slice(0, 10) ?? "date unknown"}
         </div>}
         <div className={styles.oracle}>
           <OracleText text={card.oracle_text} bare />

@@ -29,7 +29,7 @@ enum PlayScope<'a> {
     Exact(&'a [ObjectId]),
     Filter(&'a Pred),
     /// Exact cards, each cast only as a spell the filter admits: the chosen
-    /// face's characteristics decide (CR 601.3e, 709.3a, 715.3a), as in
+    /// face's characteristics decide (CR 601.3e, 709.3a, 716.3a), as in
     /// cascade's and discover's "if the resulting spell's mana value"
     /// (CR 702.85a, 701.57a).
     ExactSpell(&'a [ObjectId], &'a Pred),
@@ -353,7 +353,7 @@ impl RulesTxn {
     }
 
     /// CR 611.2c, 400.7: exact scopes name the original incarnation;
-    /// filters read the characteristics of the proposed face (CR 712.11c).
+    /// filters read the characteristics of the proposed face (CR 712.8c).
     #[inline]
     fn play_permission_matches(
         &self,
@@ -482,8 +482,8 @@ impl RulesTxn {
         quote_granted_cast_cost(self, player, card, face, source)
     }
 
-    /// CR 715.3b: the spell is on the stack as an Adventure.
-    /// A copy is never a card and is not exiled (CR 707.10, 715.3c-d).
+    /// CR 716.3b: the spell is on the stack as an Adventure.
+    /// A copy is never a card and is not exiled (CR 707.10, 716.3c-d).
     #[inline]
     pub(super) fn cast_as_adventure(&self, entry: &StackInstance) -> Result<bool, String> {
         cast_as_adventure(self, entry)
@@ -514,7 +514,7 @@ impl RulesTxn {
 
     // CR 601.2g / 605.3a-b: intrinsic mana abilities resolve immediately,
     // including in the casting mana window. No player receives priority here.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(super) fn activate_selected_intrinsic_mana(
         &mut self,
@@ -526,7 +526,7 @@ impl RulesTxn {
         activate_selected_intrinsic_mana(self, input, object, color, resume)
     }
 
-    // CR 733.1-2: undo only this attempted cast. Legal mana abilities may be
+    // CR 734.1-2: undo only this attempted cast. Legal mana abilities may be
     // kept; this bounded profile offers keep-all or undo-all. External player
     // departures and mana floated before the attempt cannot be reversed.
     #[inline]
@@ -611,7 +611,7 @@ fn priority_spell_with_grant(
     let definition = root.face(face).ok_or("missing cast face")?;
     // CR 702.34a, 702.81a, 702.133a, 702.138a: a printed graveyard
     // route permits the owner to cast the card from their graveyard.
-    // CR 715.3d, 611.2a-b: an exiled card may be cast with an
+    // CR 716.3d, 611.2a-b: an exiled card may be cast with an
     // Adventure's (not as an Adventure) or a resolved effect's permission.
     let printed_graveyard_route =
         object.zone == (Zone::Graveyard { owner: player }) && !ordinary_graveyard;
@@ -645,7 +645,7 @@ fn priority_spell_with_grant(
     }
     // CR 601.2/702.8a: only the permission authority supplies timing/zone
     // access. Global prohibitions still apply to every eventual authority.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     if program.timing == SpellTiming::MainPhase
         && !txn.main_phase_action(player)
         && !txn.has_flash_permission(object, face, false, player)?
@@ -1111,9 +1111,9 @@ fn resolution_spell_announcement(
         use_limit: None,
     };
     let root = txn.card_definition(object.card)?;
-    // CR 709.3, 712.11b, 715.3: the caster chooses a split half, a modal
+    // CR 709.3, 712.8b, 716.3: the caster chooses a split half, a modal
     // face or the Adventure. A transforming card is cast front face up
-    // unless a rule casts it transformed (CR 712.11, 712.11a).
+    // unless a rule casts it transformed (CR 712.8, 712.8a).
     let castable = face.is_front()
         || (matches!(
             root.layout,
@@ -2048,7 +2048,7 @@ fn reverse_cast(
     if stack.id != cast.stack_id || !txn.is_live(stack.controller) {
         return Err("casting reversal source/player invariant".into());
     }
-    // CR 733.1: a kept activation (life paid, riders) keeps the whole set.
+    // CR 734.1: a kept activation (life paid, riders) keeps the whole set.
     let undo_mana = undo_mana && mana_permanents::reversible_receipts(&cast.mana_activations);
     if undo_mana && !cast.mana_activations.is_empty() {
         let children = cast
@@ -2070,7 +2070,7 @@ fn reverse_cast(
         )?;
     }
     txn.rules_mut().stack.pop();
-    // CR 733.1: the reversed spell spent no rule.
+    // CR 734.1: the reversed spell spent no rule.
     let spent: Vec<EffectId> = txn
         .state
         .rules
@@ -2091,7 +2091,7 @@ fn reverse_cast(
             .ok_or("missing reversal object")?;
         o.id = cast.original_object;
         o.zone = stack.cast_from;
-        // CR 733.1: the card returns as it was, face up and unrevealed.
+        // CR 734.1: the card returns as it was, face up and unrevealed.
         o.face_down = false;
         o.controller = owner;
         o.default_controller = owner;
@@ -2112,7 +2112,7 @@ fn reverse_cast(
         }
     }
     txn.rules_mut().pending = None;
-    // CR 608.2g, 733.1: an illegal cast during resolution rewinds; the
+    // CR 608.2g, 734.1: an illegal cast during resolution rewinds; the
     // resolution continues as if it had not been cast.
     if let Some(resume) = cast.resume {
         let rules = txn.rules_mut();

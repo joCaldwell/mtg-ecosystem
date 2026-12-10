@@ -9,10 +9,10 @@ import styles from './play-drop.module.css';
  * before the slot whose first handle is `before`, or last when it is null.
  * Card slots are ordered targets' direct children. A `whole` target takes
  * every card in a dragged stack, not only its top card. */
-export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whole = false) {
-  const { adapter, dragging: picked, draggingStack, over, setOver } = usePlay();
-  const dragging = whole && draggingStack ? draggingStack : picked;
-  const key = `${place.zone}\u0000${place.lane ?? ''}\u0000${place.seat ?? ''}`;
+export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whole = false, enabled = true) {
+  const { adapter, dragging: picked, draggingStack, over, setOver, openMenu } = usePlay();
+  const dragging = !enabled ? null : whole && draggingStack ? draggingStack : picked;
+  const key = `${place.zone}\u0000${place.lane ?? ''}\u0000${place.seat ?? ''}\u0000${place.card ?? ''}`;
   const ref = useRef<HTMLDivElement>(null);
   const [caret, setCaret] = useState<{ before: string | null } | null>(null);
   useEffect(() => { if (!dragging) setCaret(null); }, [dragging]);
@@ -34,7 +34,7 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
   }
   const handlers = {
     onDragOver(e: DragEvent<HTMLElement>) {
-      if (!carriesPlay(e.dataTransfer) || (dragging && !allowed(dragging))) return;
+      if (!enabled || !carriesPlay(e.dataTransfer) || (dragging && !allowed(dragging))) return;
       e.preventDefault();
       e.stopPropagation();
       e.dataTransfer.dropEffect = 'move';
@@ -49,6 +49,7 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
       if (over === key) setOver(null);
     },
     onDrop(e: DragEvent<HTMLElement>) {
+      if (!enabled) return;
       const at = caret;
       setCaret(null);
       setOver(null);
@@ -57,7 +58,11 @@ export function useDrop(place: Omit<PlayPlace, 'before'>, ordered: boolean, whol
       if (!ids.length || !allowed(ids)) return;
       e.preventDefault();
       e.stopPropagation();
-      adapter.move(ids, { ...place, before: ordered ? at?.before ?? null : null, ...(stack && stack.length > 1 ? { stack: true } : {}) });
+      const menu = adapter.move(ids, { ...place, before: ordered ? at?.before ?? null : null, ...(stack && stack.length > 1 ? { stack: true } : {}) });
+      if (!menu) return;
+      // The host asks what the drop means: the card's menu opens where it landed.
+      const card = e.currentTarget.closest('[data-play-table]')?.querySelector<HTMLElement>(`[data-play-card][data-play-id="${CSS.escape(menu.id)}"]`);
+      openMenu(menu, e.clientX, e.clientY, card ?? e.currentTarget);
     },
   };
   const target = eligible && over === key;

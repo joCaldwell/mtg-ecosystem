@@ -1,186 +1,127 @@
-//! Host API/IO and unchanged proof-cursor regression sources, not run evidence.
+//! Streamed snapshot restore and verifier IO/forgery isolation.
 use super::*;
-use std::io::{self, Cursor, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom};
 
-fn old_json(game: &Game) -> String {
-    let state_sha256 = sha256(canonical(&game.state).unwrap().as_bytes());
-    // Full original generic SnapshotRef; independent of codec/write_state.
-    canonical(&SnapshotRef {
-        snapshot_version: mtg_core::testkit::formats::SNAPSHOT_VERSION,
-        build_id: build_id(),
-        catalog_digest: &game.prepared.catalog_digest,
-        profile_digest: &game.prepared.profile_digest,
-        state_sha256: &state_sha256,
-        state: &game.state,
-        trace: &game.trace,
-    })
-    .unwrap()
+fn old_json(g: &Game) -> String {
+    let sha = sha256(canonical(&g.state).unwrap().as_bytes());
+    canonical(&snap_ref(g, &sha)).unwrap()
 }
+
+#[derive(Default)]
 struct Source {
     inner: Cursor<Vec<u8>>,
-    replace_on_rewind: Option<Vec<u8>>,
-    interrupted: bool,
+    replace: Option<Vec<u8>>,
+    intr: bool,
     fail_after: Option<u64>,
     fail_rewind: bool,
 }
-impl Source {
-    fn new(bytes: &[u8]) -> Self {
-        Self {
-            inner: Cursor::new(bytes.to_vec()),
-            replace_on_rewind: None,
-            interrupted: false,
-            fail_after: None,
-            fail_rewind: false,
-        }
-    }
-}
 impl Read for Source {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if self.interrupted {
-            self.interrupted = false;
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if std::mem::take(&mut self.intr) {
             return Err(io::ErrorKind::Interrupted.into());
         }
         if self.fail_after.is_some_and(|n| self.inner.position() >= n) {
-            return Err(io::Error::other("injected reader failure"));
+            return Err(io::Error::other("read"));
         }
-        let count = buffer.len().min(7);
-        self.inner.read(&mut buffer[..count])
+        let n = buf.len().min(7);
+        self.inner.read(&mut buf[..n])
     }
 }
 impl Seek for Source {
-    fn seek(&mut self, offset: SeekFrom) -> io::Result<u64> {
-        if matches!(offset, SeekFrom::Start(_)) {
+    fn seek(&mut self, off: SeekFrom) -> io::Result<u64> {
+        if matches!(off, SeekFrom::Start(_)) {
             if self.fail_rewind {
-                return Err(io::Error::other("injected rewind failure"));
+                return Err(io::Error::other("rewind"));
             }
-            if let Some(bytes) = self.replace_on_rewind.take() {
-                self.inner = Cursor::new(bytes);
+            if let Some(b) = self.replace.take() {
+                self.inner = Cursor::new(b);
             }
         }
-        self.inner.seek(offset)
+        self.inner.seek(off)
     }
 }
 
 #[test]
 fn streamed_snapshot_restore_uses_same_identity_state_and_full_replay_checks() {
-    let game = Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()));
-    let expected = old_json(&game);
-    let mut source = Source::new(format!("prefix{expected} \n\t").as_bytes());
-    source.inner.set_position(6);
-    source.interrupted = true;
-    let restored = Game::restore_from_reader(
-        FixtureCatalog::Base.admit(ScenarioConfig::land_return()),
-        &mut source,
-    )
-    .unwrap();
-    assert_eq!(restored.state, game.state);
-    assert_eq!(restored.trace, game.trace);
-    assert_eq!(source.inner.position(), source.inner.get_ref().len() as u64);
-    let original: Snapshot = strict_read(&expected).unwrap();
-    // Validly rehashed but unreachable history must still fail full replay,
-    // rather than pass because a streamed decoder verified its raw bytes.
-    let mut unreachable = original.clone();
-    let last = unreachable.state.knowledge.visibility[0]
-        .last_view
-        .as_ref()
-        .unwrap()
-        .clone();
-    unreachable.state.knowledge.visibility[0].history_len += 1;
-    unreachable.state.knowledge.visibility[0].history_digest =
-        mtg_core::testkit::next_history_digest(
-            &unreachable.state.knowledge.visibility[0].history_digest,
-            &last,
-        )
-        .unwrap();
-    unreachable.state_sha256 = digest(&unreachable.state).unwrap();
-    let raw = canonical(&unreachable).unwrap();
-    assert!(
-        Game::restore(
-            FixtureCatalog::Base.admit(ScenarioConfig::land_return()),
-            &raw
-        )
-        .is_err()
+    let prep = land_return();
+    let g = Game::new(prep.clone());
+    let exp = old_json(&g);
+    let mut src = Source {
+        inner: Cursor::new(format!("prefix{exp} \n\t").into_bytes()),
+        intr: true,
+        ..Default::default()
+    };
+    src.inner.set_position(6);
+    let rest = Game::restore_from_reader(prep.clone(), &mut src).unwrap();
+    let end = src.inner.get_ref().len() as u64;
+    assert_eq!(
+        (&rest.state, &rest.trace, src.inner.position()),
+        (&g.state, &g.trace, end)
     );
-    assert!(
-        Game::restore_from_reader(
-            FixtureCatalog::Base.admit(ScenarioConfig::land_return()),
-            &mut Cursor::new(raw.as_bytes())
-        )
-        .is_err()
-    );
-    let match_prepared = Prepared::admit_pod(
-        FixtureCatalog::Match.get().clone(),
-        MatchConfig::for_profile("commander-foundations-v1", [21; 32], PlayerId(0)).unwrap(),
-    )
-    .unwrap();
-    let mut rng: Snapshot = strict_read(&old_json(&Game::new(match_prepared.clone()))).unwrap();
-    rng.state.rules.match_state.as_mut().unwrap().random.seed[0] ^= 1;
-    rng.state_sha256 = digest(&rng.state).unwrap();
-    let raw = canonical(&rng).unwrap();
-    assert!(Game::restore(match_prepared.clone(), &raw).is_err());
-    assert!(Game::restore_from_reader(match_prepared, &mut Cursor::new(raw.as_bytes())).is_err());
+    let unreach = rehash_snap(&exp, |s| {
+        let v = &mut s.state.knowledge.visibility[0];
+        let last = v.last_view.as_ref().unwrap().clone();
+        v.history_len += 1;
+        v.history_digest = next_history_digest(&v.history_digest, &last).unwrap();
+    });
+    assert_both_restore_err(&prep, &unreach);
+    let mp = foundations_pod([21; 32], PlayerId(0));
+    let rng = rehash_snap(&old_json(&Game::new(mp.clone())), |s| {
+        s.state.rules.match_state.as_mut().unwrap().random.seed[0] ^= 1;
+    });
+    assert_both_restore_err(&mp, &rng);
 }
 
 #[test]
 fn streamed_snapshot_failed_io_changed_input_and_late_forgery_cannot_poison_verifier() {
-    let mut game = Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()));
-    let initial = old_json(&game);
-    let mut verifier = SnapshotVerifier::new(
-        FixtureCatalog::Base.admit(ScenarioConfig::land_return()),
-        TraceMode::Detailed,
-    );
-    verifier
-        .verify_reader(&mut Cursor::new(initial.as_bytes()))
+    let prep = land_return();
+    let mut g = Game::new(prep.clone());
+    let init = old_json(&g);
+    let mut ver = SnapshotVerifier::new(prep, TraceMode::Detailed);
+    ver.verify_reader(&mut Cursor::new(init.as_bytes()))
         .unwrap();
-    let proved = verifier.verified_digest().unwrap().to_string();
-    let mut changed = Source::new(initial.as_bytes());
-    changed.replace_on_rewind = Some(
-        initial
-            .replace(
-                &format!(
-                    "\"snapshot_version\":{}",
-                    mtg_core::testkit::formats::SNAPSHOT_VERSION
-                ),
-                "\"snapshot_version\":17",
-            )
-            .into_bytes(),
+    let proved = ver.verified_digest().unwrap().to_string();
+    let old_v = format!(
+        "\"snapshot_version\":{}",
+        mtg_core::testkit::formats::SNAPSHOT_VERSION
     );
-    assert_ne!(
-        changed.replace_on_rewind.as_deref(),
-        Some(initial.as_bytes())
-    );
-    let error = match verifier.verify_reader(&mut changed) {
-        Ok(_) => panic!("changed source accepted"),
-        Err(e) => e,
+    let rep = init.replace(&old_v, "\"snapshot_version\":17");
+    assert_ne!(rep, init);
+    let mut ch = Source {
+        inner: Cursor::new(init.as_bytes().to_vec()),
+        replace: Some(rep.into_bytes()),
+        ..Default::default()
     };
-    assert!(error.contains("changed between"));
-    assert_eq!(verifier.verified_digest(), Some(proved.as_str()));
-    for fail_at in [0, 13, initial.len() as u64] {
-        let mut bad = Source::new(initial.as_bytes());
-        bad.fail_after = Some(fail_at);
-        assert!(verifier.verify_reader(&mut bad).is_err());
-        assert_eq!(verifier.verified_digest(), Some(proved.as_str()));
-    }
-    let mut bad = Source::new(initial.as_bytes());
-    bad.fail_rewind = true;
-    assert!(verifier.verify_reader(&mut bad).is_err());
-    assert_eq!(verifier.verified_digest(), Some(proved.as_str()));
-    game.concede(PlayerId(1)).unwrap();
-    let good = old_json(&game);
-    let mut bad: Snapshot = strict_read(&good).unwrap();
-    bad.state.audit.journal.clear();
-    bad.state.audit.external_inputs.clear();
-    bad.state_sha256 = digest(&bad.state).unwrap();
-    let raw = canonical(&bad).unwrap();
     assert!(
-        verifier
-            .verify_reader(&mut Cursor::new(raw.as_bytes()))
+        ver.verify_reader(&mut ch)
+            .err()
+            .unwrap()
+            .contains("changed between")
+    );
+    assert_eq!(ver.verified_digest(), Some(proved.as_str()));
+    for at in [Some(0), Some(13), Some(init.len() as u64), None] {
+        let mut bad = Source {
+            inner: Cursor::new(init.as_bytes().to_vec()),
+            fail_after: at,
+            fail_rewind: at.is_none(),
+            ..Default::default()
+        };
+        assert!(ver.verify_reader(&mut bad).is_err());
+        assert_eq!(ver.verified_digest(), Some(proved.as_str()));
+    }
+    g.concede(PlayerId(1)).unwrap();
+    let good = old_json(&g);
+    let forged = rehash_snap(&good, |s| {
+        s.state.audit.journal.clear();
+        s.state.audit.external_inputs.clear();
+    });
+    assert!(
+        ver.verify_reader(&mut Cursor::new(forged.as_bytes()))
             .is_err()
     );
-    assert_eq!(verifier.verified_digest(), Some(proved.as_str()));
-    let resumed = verifier
+    assert_eq!(ver.verified_digest(), Some(proved.as_str()));
+    let res = ver
         .verify_reader(&mut Cursor::new(good.as_bytes()))
         .unwrap();
-    assert_eq!(resumed.state, game.state);
-    assert_eq!(resumed.trace, game.trace);
+    assert_eq!((&res.state, &res.trace), (&g.state, &g.trace));
 }

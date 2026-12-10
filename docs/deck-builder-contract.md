@@ -66,7 +66,7 @@ Power targets and bracket suggestions are advisory; owners approve target change
 
 ## 6. Documents
 
-Agents propose edits to the owner's global profile (Settings ▸ About you) and per-deck briefs; owners rule on them.
+Agents propose edits to the owner's profile and deck briefs; owners rule on them.
 
 ## 7. Memories
 
@@ -80,7 +80,7 @@ Memories are principal-scoped and never appear on shared or public views.
 
 ## 8. Proposals and decisions
 
-Proposal edits apply as atomic groups, record logged decisions and support owner undo.
+The owner keeps or skips each waiting proposal change (a swap is one); Apply is one atomic act with one owner undo.
 
 ## 9. Checks
 
@@ -90,7 +90,7 @@ Deck checks are computed on demand by the server and never stored.
 
 ### 10.1 Transport and security
 
-- Authenticate via personal bearer token or OAuth (authorization code + S256 PKCE, CIMD, loopback-only DCR).
+- Agents use personal bearer tokens or OAuth code + S256 PKCE. Registration uses CIMD, native DCR, or account-bound Gemini setup with an exact Google redirect URI and a once-shown secret.
 - `GET /api/health` bypasses Host/Origin checks.
 - Missing or unreadable resources return `404`; forbidden actions on readable resources return `403`.
 - Logs hold no request/response payloads or secrets.
@@ -186,7 +186,7 @@ Anonymous hosted endpoints: `GET /api/public/decks`, `GET /api/public/decks/:slu
 
 ## 19. Community safety
 
-Every social feature ships with these rules. Josh is the only moderator, so prevention and self-protection come first.
+Josh alone moderates.
 
 ### 19.1 Contact
 
@@ -195,7 +195,7 @@ Every social feature ships with these rules. Josh is the only moderator, so prev
 - Online presence is visible only within shared playgroups.
 - Playgroup games may use free-text chat; games with strangers use preset messages only.
 - Playgroup posts follow the comment rules and are visible only to members.
-- Only members of a playgroup the deck owner belongs to, unblocked by the owner, can suggest changes: one proposal of adds within the deck's identity, cuts and a note (≤1,000 characters, ≤30 cards) to the owner's Inbox.
+- Only members of a playgroup the deck owner belongs to, unblocked by the owner, can suggest changes: one proposal of adds within the deck's identity, cuts, swaps, reasons and a note (≤1,000 characters, ≤30 cards) to the owner's Inbox.
 - No games between strangers until we run trusted servers and plan that play separately; a self-hosted server's owner sees every hidden zone.
 
 ### 19.2 Blocking
@@ -227,7 +227,7 @@ Every social feature ships with these rules. Josh is the only moderator, so prev
 
 - Reports reach an admin-only queue. Admin actions are hide, suspend (read-only account) and ban; each is logged with actor, target, reason and time.
 - Reports cover decks, profiles, deck comments, playgroup posts and playgroup names, one per user per target; only members report inside a playgroup. A hidden post or comment shows only to its author; a hidden playgroup name reads "Playgroup" and its links stop; three distinct reporters hide the target until an admin dismisses it. A hidden deck or profile, or a hidden or banned owner's decks and profile, answer 404 to all but the owner and admins and leave every list and link.
-- A suspended account can read, export, delete itself, sign out, block, unblock, leave playgroups, mark mentions and comments read, delete comments, turn comments off and make decks private; every other write refuses, over MCP and in games too.
+- A suspended account can read, export, delete itself, sign out, block, unblock, leave playgroups, mark mentions and comments read, delete comments, turn comments off and make decks private; every other write refuses everywhere.
 - A ban ends sessions, tokens, grants and paired servers and records digests of the email and every linked provider account; a later suspend leaves it in place. Admins cannot be suspended or banned.
 - One account may link several sign-in identities; a ban blocks them all from signing in or creating an account.
 - Appeals go to the operator contact address.

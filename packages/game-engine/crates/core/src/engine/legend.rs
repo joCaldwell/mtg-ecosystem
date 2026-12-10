@@ -1,6 +1,6 @@
 //! CR 704.3, 704.5j / 101.4: controller choices precede one simultaneous SBA
 //! wave, in APNAP order. A legend put into a graveyard is not destroyed.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 impl RulesTxn {
@@ -38,9 +38,10 @@ fn legend_groups(txn: &RulesTxn) -> Result<Vec<Vec<ObjectId>>, String> {
         .values()
         .filter(|o| o.present_on_battlefield())
     {
+        // CR 707.9b: a copy exception can remove the supertype.
         if txn
-            .copiable_definition(object.id)?
-            .characteristics
+            .copiable_values(CopiableView::Live(object.id))?
+            .characteristics()?
             .legendary
         {
             for name in txn.object_names(object)? {

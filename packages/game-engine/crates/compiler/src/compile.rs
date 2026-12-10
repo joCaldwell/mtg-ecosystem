@@ -1,7 +1,7 @@
 //! One frozen-input compile of the current archive cut: a strict input manifest
 //! pins every input, the accepted archive is verified after cache lookup or
-//! fresh generation, and five files
-//! publish in one stage (the three bulk format-2 files, `outcomes.jsonl` and
+//! fresh generation, and six files
+//! publish in one stage (the four bulk format-2 files, `outcomes.jsonl` and
 //! `compile-manifest.json`). Only the manifest's pinned content affects the
 //! output bytes; manifest paths, the cache location and the checkout do not.
 use crate::bulk::{

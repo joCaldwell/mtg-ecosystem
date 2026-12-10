@@ -1,6 +1,6 @@
 // Text-changing effects (CR 612, layer 3 of 613.1c): "Change the text of
 // … by replacing all instances of one color word with another."
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, TextReplacement } from "../ast.ts";
 import { canonicalSubtypeName } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";

@@ -287,7 +287,7 @@ pub(super) fn source_lines(
 ) -> Result<Vec<String>, Failure> {
     // Match parser 327b3360 normalize.ts: punctuation, balanced reminder text,
     // and case-sensitive, Unicode word-bounded self names in every position.
-    // CR 201.5 / 207.2a: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // CR 201.5 / 207.2a: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     let text = normalize_punctuation(text);
     let name = normalize_punctuation(name);
     let mut normalized = String::new();

@@ -3,6 +3,7 @@ use mtg_core::{Answer, DecisionToken, Observation};
 use schemars::{JsonSchema, Schema, generate::SchemaSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 pub const PROTOCOL_VERSION: u32 = 2;
 pub const MAX_COMMAND_BYTES: usize = 65_536;
@@ -27,9 +28,10 @@ pub const COMMAND_CANCEL_ROUTE: &str = "/v1/matches/{match_id}/commands/{command
 pub const MANIFEST_ROUTE: &str = "/v1/matches/{match_id}/manifest";
 pub const RESUME_ROUTE: &str = "/v1/matches/{match_id}/resume";
 pub const PAYMENT_ADVICE_ROUTE: &str = "/v1/matches/{match_id}/payment-advice";
+pub const AUTOPILOT_ROUTE: &str = "/v1/matches/{match_id}/autopilot";
 pub const PRESENTATION_ROUTE: &str = "/v1/matches/{match_id}/presentation";
 pub const CLIENT_CONFIG_ROUTE: &str = "/client-config.json";
-pub const ROUTES: [RouteSpec; 9] = [
+pub const ROUTES: [RouteSpec; 10] = [
     RouteSpec {
         operation: "get_client_config",
         method: "GET",
@@ -53,6 +55,12 @@ pub const ROUTES: [RouteSpec; 9] = [
         method: "POST",
         path: PAYMENT_ADVICE_ROUTE,
         response_schema: "payment_advice",
+    },
+    RouteSpec {
+        operation: "set_autopilot",
+        method: "POST",
+        path: AUTOPILOT_ROUTE,
+        response_schema: "autopilot",
     },
     RouteSpec {
         operation: "get_manifest",
@@ -336,6 +344,68 @@ pub fn payment_advice_schema() -> Schema {
     safe_numeric_schema(schema::<PaymentAdviceResponse>(true))
 }
 
+/// The answers a seat asks the host to give for it (autopilot.rs): its
+/// priority stops, replacing any earlier ones (absent: none), and auto-pay
+/// of the payment decision `pay` names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AutopilotRequest {
+    #[schemars(range(min = 2, max = 2))]
+    pub protocol_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stops: Option<PassStops>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pay: Option<AutoPay>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AutoPay {
+    pub expected_revision: Counter,
+    pub token: DecisionToken,
+}
+/// priority-stops.ts `PriorityStops`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PassStops {
+    pub own: Vec<mtg_core::TurnStep>,
+    pub others: Vec<mtg_core::TurnStep>,
+    pub stack: StackRule,
+    pub attacked: bool,
+    pub idle: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StackRule {
+    Always,
+    Others,
+}
+impl AutopilotRequest {
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self, String> {
+        let text = std::str::from_utf8(bytes).map_err(|_| "invalid autopilot request")?;
+        let request: Self = mtg_contracts::strict_read(text)?;
+        if request.protocol_version != PROTOCOL_VERSION {
+            return Err("unsupported protocol version".into());
+        }
+        Ok(request)
+    }
+}
+/// `paying`: the auto-pay started and the payment moved past the decision
+/// it was asked from; false when it was not asked for, the decision,
+/// revision or advice did not allow it, or its first answer was refused.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AutopilotResult {
+    #[schemars(range(min = 2, max = 2))]
+    pub protocol_version: u32,
+    pub paying: bool,
+}
+pub fn autopilot_request_schema() -> Schema {
+    schema::<AutopilotRequest>(false)
+}
+pub fn autopilot_schema() -> Schema {
+    schema::<AutopilotResult>(true)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CommandEnvelope {
@@ -408,9 +478,57 @@ pub struct CommandExecution {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Publication {
-    Outcome { result: RulesResult },
-    ViewReplaced { observation: Box<Observation> },
-    Lifecycle { status: ExecutionStatus },
+    Outcome {
+        result: RulesResult,
+    },
+    /// The seat's full view: its first, the first of each turn, or a gap's.
+    ViewReplaced {
+        observation: Box<Observation>,
+    },
+    /// What changed since the seat's previous view (`views.rs`), and the
+    /// SHA-256 of the canonical JSON of the full view after the change. A
+    /// client whose applied view hashes otherwise reads a resume instead.
+    ViewChanged {
+        changes: Box<ViewChanges>,
+        #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
+        digest: String,
+    },
+    Lifecycle {
+        status: ExecutionStatus,
+    },
+}
+/// Applied in this order to the previous observation: drop `remove`, write
+/// `set`; the same for its `view` with `view_remove` and `view_set`; then
+/// `view.objects` by handle: drop `removed_objects`, replace or append each
+/// row of `objects`, and reorder to `object_order` when it is given.
+/// `T`'s fields, each optional: the fields a change sets.
+fn partial<T: JsonSchema>(generator: &mut schemars::SchemaGenerator) -> Schema {
+    let mut schema = T::json_schema(generator);
+    schema.remove("required");
+    schema
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ViewChanges {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(schema_with = "partial::<Observation>")]
+    pub set: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remove: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(schema_with = "partial::<mtg_core::PermittedView>")]
+    pub view_set: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub view_remove: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(with = "Vec<mtg_core::VisibleObject>")]
+    pub objects: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(with = "Vec<mtg_core::ObjectHandle>")]
+    pub removed_objects: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<Vec<mtg_core::ObjectHandle>>")]
+    pub object_order: Option<Vec<String>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
@@ -583,11 +701,6 @@ impl CommandDecoder {
         Ok(command)
     }
 }
-/// Existing core u64 fields really serialize as JSON numbers. Pause publication
-/// before exceeding JavaScript's exact range rather than falsifying their schema.
-pub fn checked_publication(value: &StreamPage) -> Result<String, String> {
-    checked_public_json(value)
-}
 pub fn checked_resume(value: &SeatResume) -> Result<String, String> {
     let encoded = checked_public_json(value)?;
     if encoded.len() > MAX_RESUME_BYTES {
@@ -597,6 +710,12 @@ pub fn checked_resume(value: &SeatResume) -> Result<String, String> {
 }
 fn checked_public_json(value: &impl Serialize) -> Result<String, String> {
     let value = serde_json::to_value(value).map_err(|e| e.to_string())?;
+    check_safe_integers(&value)?;
+    mtg_contracts::canonical(&value)
+}
+/// Existing core u64 fields really serialize as JSON numbers. Pause publication
+/// before exceeding JavaScript's exact range rather than falsifying their schema.
+pub fn check_safe_integers(value: &Value) -> Result<(), String> {
     fn check(value: &Value) -> Result<(), String> {
         match value {
             Value::Number(n)
@@ -621,8 +740,7 @@ fn checked_public_json(value: &impl Serialize) -> Result<String, String> {
             _ => Ok(()),
         }
     }
-    check(&value)?;
-    mtg_contracts::canonical(&value)
+    check(value)
 }
 
 #[cfg(test)]

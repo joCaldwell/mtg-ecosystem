@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
+import { useDrop } from './play-drop.tsx';
 import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace } from './play-model.ts';
 import { PlayEffectMarks } from './PlayEffects.tsx';
 import { PlayIcon } from './PlayIcon.tsx';
@@ -150,6 +151,9 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
   const suppressClick = useRef(false);
   const cardRef = useRef<HTMLDivElement>(null);
   const draggable = play.adapter.canDrag(card.id, zone);
+  // A battlefield card takes drops where the host asks for them, such as a
+  // blocker dropped on the attacker it blocks.
+  const drop = useDrop({ zone, card: card.id }, false, false, size === 'field' && zone === 'battlefield' && !!play.adapter.cardDrops);
   const showText = play.settings.textCards || !card.face.image;
   const menuIds = () => (play.selected.has(card.id) ? [...play.selected] : [card.id]);
   // The host's own menu on a stack object replaces the card menu there.
@@ -236,8 +240,8 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
         small mark in the top-left corner's notch. */}
     {attacks && attacks.length > 1
       ? <span className={styles.attack} data-split="" title={attacks.map(({ attack: a, count }) => `${count} ${a.label.toLowerCase()}`).join(', ')}>
-        {attacks.map(({ attack: a, count }, i) => <span key={a.seat} data-tone={a.tone} aria-hidden="true">
-          {i > 0 && <span className={styles.split}>·</span>}{a.short.replace(/\s+/g, '')} ×{count}
+        {attacks.map(({ attack: a, count }) => <span key={a.seat} data-tone={a.tone} aria-hidden="true">
+          {a.short.replace(/\s+/g, '')} ×{count}
         </span>)}
       </span>
       : attack && <span className={styles.attack} title={attack.label}><span aria-hidden="true">{attack.short}</span></span>}
@@ -271,6 +275,7 @@ export function PlayCardView({ card, zone, size = 'field', group, attacks, lifte
     <div className={styles.card} data-play-card="" data-play-id={card.id} data-selected={selected || undefined} data-text={showText || undefined}
       data-candidate={candidate?.picked ? 'picked' : candidate && !candidate.quiet ? '' : undefined}
       data-counting={counting || undefined} data-lit={lit} data-current={card.current || undefined} ref={cardRef}
+      {...drop.state} {...drop.handlers}
       role="button" tabIndex={0} aria-label={cardLabel(card, selected, ids.length, attacks, candidate)}
       aria-describedby={offers ? offersId : undefined}
       draggable={draggable}

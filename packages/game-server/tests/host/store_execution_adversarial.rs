@@ -68,7 +68,7 @@ fn transition(store: &MatchStore) -> Transition {
     let expected = store.head().unwrap();
     Transition {
         next_boundary: expected.boundary + 1,
-        state_sha256: format!("{:064x}", expected.sequence + 1),
+        state_sha256: Some(format!("{:064x}", expected.sequence + 1)),
         record: json!({"trusted_transition":expected.sequence+1}),
         expected,
         command: None,
@@ -112,9 +112,12 @@ fn assert_unchanged(store: &MatchStore, head: &Head, records: usize, cursors: [u
 }
 fn published_transition(store: &MatchStore) -> Transition {
     let mut t = transition(store);
-    t.publications[0].push(Publication::Lifecycle {
-        status: ExecutionStatus::Waiting,
-    });
+    t.publications[0].push(
+        mtg_server::views::Encoded::of(&Publication::Lifecycle {
+            status: ExecutionStatus::Waiting,
+        })
+        .unwrap(),
+    );
     t
 }
 

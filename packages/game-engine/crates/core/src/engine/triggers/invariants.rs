@@ -256,7 +256,7 @@ fn validate_trigger_source(
 
 /// CR 113.7a, 113.10a: exactly a granted trigger records its grantor: the
 /// incarnation its grant names, from a face that incarnation can have
-/// (CR 712.18), as it was on the battlefield when the trigger triggered,
+/// (CR 712.15), as it was on the battlefield when the trigger triggered,
 /// with each viewer's handle. The face is the identity's alone. A trigger
 /// a resolved effect grants records none: it names a live spell-grant
 /// effect, which keeps its installer's facts (CR 611.2a, 514.2).

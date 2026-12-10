@@ -1,13 +1,15 @@
 /* Design tokens. Every colour, size and radius in the UI comes from here;
    component CSS never states a raw value. See web/DESIGN.md for the rules.
 
-   Colour carries meaning and nothing else:
-     agent  (violet) — an agent wrote or proposed this
+   The Plate identity: true black, one hairline ring on raised surfaces, a
+   real type scale, and card art matted at its own size. Colour carries
+   meaning and nothing else:
      add    (green)  — a card coming in; a rule that passes; an accept
      cut    (red)    — a card going out; a rule that fails; a reject
      warn   (amber)  — off target, missing, draft
-     sel    (ivory)  — the primary action, the owner's selection and focus
-   Nothing interactive is blue; --mana-u is a mana colour only.              */
+     sel    (ivory)  — the primary action, selection, focus and what waits
+   No colour means "agent": agents are named in words beside a square glyph
+   (ui/Byline). Nothing interactive is blue; --mana-u is a mana colour only. */
 
 :root {
   /* True-black canvas; opaque near-black panels keep popovers legible.
@@ -18,8 +20,8 @@
   --bg: #000;
   /* The rail sits just above the canvas behind a firmer edge, so it stays
      distinct from black pages without taking contrast from the art beside it. */
-  --sidebar-bg: #0a0a0a;
-  --sidebar-line: rgba(255, 255, 255, 0.16);
+  --sidebar-bg: var(--bg);
+  --sidebar-line: var(--line);
   --surface: #111;
   --raised: #1a1a1a;
   --hover: rgba(255, 255, 255, 0.04);
@@ -71,11 +73,13 @@
   /* Meaning. Restrained transparent tints and hairlines on black.
      Semantic foreground minima across the same nested/hover envelope
      (the ivory --sel-bg included at 4%):
-       agent 4.61, add 5.92, cut 4.77, warn 5.94, sel 10.91
+       add 5.92, cut 4.77, warn 5.94, sel 10.91
      (All >= 4.5:1; borders communicate alongside words/icons.) */
-  --agent: #a78bfa;
-  --agent-bg: rgba(167, 139, 250, 0.06);
-  --agent-line: rgba(167, 139, 250, 0.32);
+  /* Something waiting on the owner (a proposal, a pending row): ivory ink, a
+     neutral line, no wash. The names remain for the review screens. */
+  --agent: var(--sel);
+  --agent-bg: transparent;
+  --agent-line: var(--line-strong);
   --add: #57c785;
   --add-bg: rgba(87, 199, 133, 0.06);
   --cut: #f27d78;
@@ -97,7 +101,7 @@
   --action-ink: var(--bg);
   /* Meaning never outlines a control. A solid meaning fill (an accept in a
      dialog, a destructive confirm) takes black ink and a top highlight:
-     add 9.91:1 (hover 11.10), cut 7.98 (9.24), agent 7.72 (9.12). */
+     add 9.91:1 (hover 11.10), cut 7.98 (9.24). */
   --add-hover: color-mix(in srgb, var(--add) 85%, white);
   --cut-hover: color-mix(in srgb, var(--cut) 85%, white);
   --agent-hover: color-mix(in srgb, var(--agent) 85%, white);
@@ -131,6 +135,11 @@
 
   /* Type */
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* EB Garamond 600, Latin subset (base.css @font-face), for the few big page
+     headings only. Its Garamond lineage is the same as the text type printed
+     on the cards. Point --font-heading at --font-sans to turn it off. */
+  --font-serif: "EB Garamond", Garamond, "Iowan Old Style", Georgia, serif;
+  --font-heading: var(--font-serif);
   /* One monospace stack for code and export text; numbers are the sans with
      tabular figures (base.css). The app ships no fonts,
      so these are each platform's own UI monospace faces, best first. The
@@ -139,18 +148,22 @@
      beside the sans, so the named Linux faces come before it. */
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", "Segoe UI Mono", Consolas,
     "Roboto Mono", "Ubuntu Mono", "DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono", monospace;
-  /* Key caps: at 10px the letters read as dim specks beside 12px labels. */
+  /* One scale: 13 / 15 / 18 / 24 / 36. --text-md (14) is the app's body
+     and list size, --text-lg (15) the body of public pages. 12 is for
+     credits and captions only; 11 for key caps. */
   --text-2xs: 0.6875rem;
-  /* Labels and meta (dates, "Adding to", credits, attribution). 12px, the
-     same as --text-sm: at 11px mid-grey meta was hard to read on black. */
   --text-xs: 0.75rem;
-  --text-sm: 0.75rem;
-  --text-md: 0.8125rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.875rem;
   --text-lg: 0.9375rem;
-  --text-xl: 1.0625rem;
-  /* A shared deck's name under its art: the one display-sized title. */
-  --text-display: 1.75rem;
-  --leading-display: 1.2;
+  --text-xl: 1.125rem;
+  --text-2xl: 1.5rem;
+  --text-3xl: 2.25rem;
+  /* A shared deck's name, a profile's name, a page's one big heading. */
+  --text-display: var(--text-3xl);
+  --leading-display: 1.1;
+  --weight-heading: 600;
+  --tracking-heading: -0.01em;
   /* A dialog's title, and a confirmation's smaller question. */
   --text-title: 1.5rem;
   --text-title-confirm: 1.25rem;
@@ -172,13 +185,16 @@
   --s-6: 16px;
   --s-7: 24px;
   --s-8: 32px;
+  --s-9: 48px;
 
-  /* Radius. Buttons --r-lg, inputs --r-xl. A toast is a pill on one line
-     (its height is twice --r-toast) and a rounded box when it wraps. */
+  /* Radius: three steps. 4 for art inside a plate and small marks, 8 for
+     controls and surfaces, a pill for chips and glass. Dialogs and toasts
+     keep their own. A toast is a pill on one line (its height is twice
+     --r-toast) and a rounded box when it wraps. */
   --r-sm: 4px;
-  --r-md: 6px;
+  --r-md: 8px;
   --r-lg: 8px;
-  --r-xl: 10px;
+  --r-xl: 8px;
   --r-dialog: 18px;
   --r-toast: 22px;
   --r-pill: 999px;
@@ -214,10 +230,10 @@
   --chevron-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E");
   --check-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 8.5l3.2 3.2L13 4.8'/%3E%3C/svg%3E");
   --stepper-input-w: calc(var(--s-8) * 2);
-  --card-copies-input-w: calc(3ch + var(--s-5) * 2);
+  --card-copies-input-w: calc(3ch + var(--s-2) * 2);
   /* The brand mark (app/BrandMark): as tall as its wordmark's capitals, and
      a fixed size where it stands alone in the collapsed rail. */
-  --brand-mark-h: 1cap;
+  --brand-mark-h: 1.35cap;
   --brand-mark-rail: 16px;
   /* A colour identity's mana symbols: smaller than a cost. */
   --identity-pip: 12px;
@@ -240,7 +256,7 @@
   --mana-list-gap: 1px;
   /* The deck's side panel can be dragged between these, and never so wide
      that the list beside it has less than --list-w-min. */
-  --panel-w-min: 340px;
+  --panel-w-min: 360px;
   --panel-w-max: 640px;
   --list-w-min: 360px;
   /* Very wide windows widen the panel's default toward --panel-w-wide, so the
@@ -260,14 +276,10 @@
   --public-profile-w: 1100px;
   /* Application page frame; prose keeps its own shorter reading measure. */
   --page-wide: 1440px;
-  --stats-column-min: 280px;
   /* Deck Stats charts: independent of collection-wide summary layouts. */
   --deck-mana-donut: 112px;
   --deck-curve-bar-height: 112px;
   --deck-curve-height: 152px;
-  --stats-identity-min: 208px;
-  /* One "Planeswalker  0.3" pair in the averages' type counts. */
-  --stats-type-min: 152px;
   --settings-column-w: 720px;
   /* Memories' filter row: the scope select's stable width, and the search's
      width before the row wraps. */
@@ -306,14 +318,11 @@
   /* The gallery uses its own lighter, eased scrims. Pure-white worst case,
      without blur: title at >=58% black 4.88:1 (--text), commander at >=64%
      4.53:1 (--text-soft), metadata at >=74% 6.75:1 (--text-soft), amber
-     4.73:1. Credits at full opacity share that 6.75:1 floor. The violet fill with black ink
-     is 7.72:1, independent of art. Controls use a separate 64% scrim; their blur is optional. */
+     4.73:1. Credits at full opacity share that 6.75:1 floor. Controls use a separate 64% scrim; their blur is optional. */
   --text-deck-title: 1.3125rem;
   --text-deck-phone: 0.875rem;
   --text-deck-meta: 0.875rem;
   --deck-meta-symbol-ring: 1px;
-  /* Black's collection bar is a solid charcoal, distinct from its track. */
-  --collection-mana-b: color-mix(in srgb, var(--mana-b) 55%, var(--mana-b-ring));
   --tracking-deck-title: -0.02em;
   --focus-width: 2px;
   --art-gallery-motion: 400ms;
@@ -348,38 +357,25 @@
   /* The gallery's feature caption scrim (not a control). */
   --art-caption-scrim: color-mix(in srgb, var(--bg) 74%, transparent);
   --art-gallery-line: color-mix(in srgb, var(--text) 55%, transparent);
-  --deck-waiting-bg: var(--agent);
+  --deck-waiting-bg: var(--sel);
   --deck-waiting-ink: var(--bg);
   /* Only My decks expands after 2200px. Three columns at every desktop
      width avoid a 4+2 roster, and cap the largest tile near the native crop. */
   --decks-page-expand-at: 2200px;
   --decks-page-wide: 1940px;
   --decks-page-fluid: calc(var(--page-wide) + (100vw - var(--decks-page-expand-at)) * 2);
-  --stats-figure: 32px;
-  --stats-type-pair: 184px;
-  --stats-slot-pair: 360px;
-  --stats-panel-bg: color-mix(in srgb, var(--surface) 65%, var(--bg));
+  /* The editor's header folded to one line as the list scrolls. */
+  --deck-compact-h: 56px;
   /* Editor art stays near the crops' native resolution. The blurred wash
      supplies colour outside this frame; only the wash is enlarged. */
   --art-editor-h: clamp(200px, 26.667vh, 240px);
-  --art-editor-tablet-h: 180px;
-  --art-editor-phone-band: 168px;
-  --art-editor-compact-h: 56px;
   --art-editor-width: 626px;
   --art-editor-pair-width: 760px;
   --art-editor-blur: 34px;
   --art-editor-wash-opacity: 0.2;
-  --art-editor-title: 36px;
-  --art-editor-title-tablet: 30px;
-  --art-editor-title-phone: 26px;
-  --art-editor-leading: 1.15;
-  --art-editor-tracking: -0.03em;
-  --art-editor-rename-w: 420px;
-  --art-editor-text-width: 72%;
+  --art-editor-tint: 12%;
   --art-editor-mask: linear-gradient(90deg, transparent,
     rgb(0 0 0 / 0.15) 10%, rgb(0 0 0 / 0.5) 25%, black 47%);
-  /* Leave the exposed painting vivid. This canvas fade ends before the
-     right-hand art; content-sized scrims below carry the text contrast. */
   --art-editor-scrim: linear-gradient(90deg,
     color-mix(in srgb, var(--bg) 92%, transparent),
     color-mix(in srgb, var(--bg) 88%, transparent) 37%,
@@ -388,44 +384,30 @@
   --art-editor-bottom: linear-gradient(to bottom,
     transparent 55%, color-mix(in srgb, var(--bg) 8%, transparent) 75%,
     color-mix(in srgb, var(--bg) 32%, transparent));
-  /* The 64% black floor covers each text block, not the whole header.
-     On pure white: --text-soft 4.53:1, --text 6.15:1. Extra space outside
-     the text supplies eased fades without moving content or touch targets. */
-  --art-editor-text-fade: 104px;
-  --art-editor-text-feather: 24px;
-  --art-editor-text-scrim: linear-gradient(90deg,
-    color-mix(in srgb, var(--bg) 64%, transparent) calc(100% - 104px),
-    color-mix(in srgb, var(--bg) 54%, transparent) calc(100% - 80px),
-    color-mix(in srgb, var(--bg) 32%, transparent) calc(100% - 48px),
-    color-mix(in srgb, var(--bg) 10%, transparent) calc(100% - 24px),
-    transparent);
-  --art-editor-text-mask: linear-gradient(to bottom,
-    transparent, rgb(0 0 0 / 0.2) 6px, rgb(0 0 0 / 0.7) 16px,
-    black var(--art-editor-text-feather),
-    black calc(100% - var(--art-editor-text-feather)),
-    rgb(0 0 0 / 0.7) calc(100% - 16px),
-    rgb(0 0 0 / 0.2) calc(100% - 6px), transparent);
-  --art-editor-bottom-inset: 20px;
-  --art-editor-tint: 12%;
-  --art-banner-space: 0px;
+  /* The phone deck's commander plate, beside the title. */
+  --deck-head-plate-w-phone: 120px;
+  --deck-rename-w: 420px;
   --art-backdrop-space: 160px;
   --art-backdrop-phone-space: 112px;
   /* Sidebar thumbnails sit in the icon column; quieter until current or hovered. */
   --art-thumb: 16px;
   --art-thumb-opacity: 0.7;
-  --deck-card-min: 300px;
   /* Review's blank end, so a proposal near the end can scroll to the top. */
   --review-scroll-tail: 50vh;
-  --identity-stripe-h: 2px;
-  --identity-opacity: 0.6;
+  /* Identity tints: a plate's mat (mtg/DeckPlate) and the editor's wash. */
   --identity-w: var(--mana-w);
   --identity-u: var(--mana-u);
-  /* Black's own ring is nearly white; on a 2px stripe beside white it needs
-     the darker half of the pip. */
   --identity-b: color-mix(in srgb, var(--mana-b-ring) 50%, var(--mana-b));
   --identity-r: var(--mana-r);
   --identity-g: var(--mana-g);
   --identity-grey: var(--line-strong);
+  /* The plate: credited art in a mat of its colour identity, never wider
+     than the art_crop's own 626px (no upscaling, no dimming). */
+  --plate-pad: 6px;
+  --plate-mat: 16%;
+  --plate-art-max: 626px;
+  /* Phone: a bottom tab bar under the content. */
+  --phone-tabs-h: 56px;
   --phone-bar-h: 48px;
   --tablet-bar-h: 48px;
   /* Actual tablet navigation includes a touch target, padding and divider.

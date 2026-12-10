@@ -19,7 +19,7 @@ button:disabled{opacity:.5}button:focus-visible{outline:2px solid var(--sel);out
 .actions{display:flex;flex-wrap:wrap;gap:var(--s-3,.75rem);margin-top:var(--s-3,.75rem)}
 </style></head><body><main id="main-content">
 <h1>Connect ${escape(name)}</h1>
-<p><strong>${client.identityHost ? `Client identity: ${escape(client.identityHost)}` : "Unverified app — its name was chosen by the app itself"}</strong></p>
+<p><strong>${client.managedGemini ? "Gemini credentials created in your Settings" : client.identityHost ? `Client identity: ${escape(client.identityHost)}` : "Unverified app — its name was chosen by the app itself"}</strong></p>
 <h2>Redirect destination: ${escape(client.redirectHost)}</h2><p>${escape(client.redirectUri)}</p>
 ${client.loopback ? "<p><strong>Localhost redirect: another app on your computer could impersonate this client. Continue only if you started this connection in a trusted local app.</strong></p>" : ""}
 <p>Give this client access to your deck-builder account?</p>

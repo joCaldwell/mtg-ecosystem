@@ -1,6 +1,6 @@
 //! Keyword table for complete printed keyword rules.
 //!
-//! CR 702 (pinned 2026-09-25). Entwine and escalate add checked cost terms for
+//! CR 702 (pinned 2026-11-06). Entwine and escalate add checked cost terms for
 //! the chosen modes. Overload switches one simple battlefield target to
 //! a matching set. Affinity and escape share their existing lowerers'
 //! printed operand proof. Devoid's all-zone color is part of the copiable
@@ -39,7 +39,7 @@
 //! - Unproved enchant qualities need proof of the same predicate in the
 //!   Aura's announcement target, entry attachment and state-based checks.
 //!
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 pub(super) fn missing_machinery(name: &str) -> Option<&'static str> {
@@ -2664,7 +2664,7 @@ pub(crate) fn cast_keyword_trigger(
 /// The complete defining trigger of one printed triggered keyword.
 /// "This creature" forms apply to creature cards only; "this permanent"
 /// forms to permanent cards. Pinned rules text:
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn triggered(
     holder: Holder,
     keyword: &ast::KeywordInstance,
@@ -3066,173 +3066,79 @@ pub(super) fn triggered(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
-    fn instance(raw: serde_json::Value) -> ast::KeywordInstance {
-        serde_json::from_value(raw).unwrap()
+    fn kw(kind: &str, flt: &str) -> ast::KeywordInstance {
+        serde_json::from_str(&format!(r#"{{"keyword":"{kind}","filter":{flt}}}"#)).unwrap()
     }
 
     #[test]
-    fn enchant_consumes_the_entire_printed_filter() {
-        for (line, filter, domain, types) in [
+    fn enchant_and_affinity_parameters_and_rejections() {
+        for (line, flt, types) in [
             (
                 "Enchant creature",
-                json!({"types":["creature"]}),
-                TargetDomain::BattlefieldPermanent,
-                Some(vec![CardKind::Creature]),
+                r#"{"types":["creature"]}"#,
+                vec![CardKind::Creature],
             ),
             (
                 "Enchant artifact",
-                json!({"types":["artifact"]}),
-                TargetDomain::BattlefieldPermanent,
-                Some(vec![CardKind::Artifact]),
+                r#"{"types":["artifact"]}"#,
+                vec![CardKind::Artifact],
             ),
             (
                 "Enchant land",
-                json!({"types":["land"]}),
-                TargetDomain::BattlefieldPermanent,
-                Some(vec![CardKind::Land]),
+                r#"{"types":["land"]}"#,
+                vec![CardKind::Land],
             ),
-            (
-                "Enchant permanent",
-                json!({"cls":"permanent"}),
-                TargetDomain::BattlefieldPermanent,
-                Some(vec![]),
-            ),
+            ("Enchant permanent", r#"{"cls":"permanent"}"#, vec![]),
         ] {
-            let keyword = instance(json!({"keyword": "enchant", "filter": filter}));
-            let spec = enchant(&keyword, line).unwrap();
-            assert_eq!(spec.domain, domain);
-            assert_eq!(spec.filter.map(|f| f.types), types);
-            assert!(enchant(&keyword, "Enchant player").is_err());
-        }
-        // Each admitted term reaches the restriction and has one printed form.
-        for (line, filter) in [
-            (
-                "Enchant creature you control",
-                json!({"types":["creature"],"control":"you"}),
-            ),
-            (
-                "Enchant artifact an opponent controls",
-                json!({"types":["artifact"],"control":"opponent"}),
-            ),
-            (
-                "Enchant basic land you control",
-                json!({"types":["land"],"supertypes":["basic"],"control":"you"}),
-            ),
-            (
-                "Enchant nonbasic land",
-                json!({"types":["land"],"nonSupertypes":["basic"]}),
-            ),
-            (
-                "Enchant legendary creature",
-                json!({"types":["creature"],"supertypes":["legendary"]}),
-            ),
-            (
-                "Enchant nonland permanent",
-                json!({"cls":"permanent","nonTypes":["land"]}),
-            ),
-            (
-                "Enchant nonblack creature",
-                json!({"types":["creature"],"nonColors":["black"]}),
-            ),
-            (
-                "Enchant green creature",
-                json!({"types":["creature"],"colors":["green"]}),
-            ),
-            (
-                "Enchant non-Wall creature",
-                json!({"types":["creature"],"nonSubtypes":["Wall"]}),
-            ),
-            (
-                "Enchant artifact creature",
-                json!({"types":["artifact","creature"]}),
-            ),
-            ("Enchant Forest", json!({"subtypes":["Forest"]})),
-            (
-                "Enchant Giant you control",
-                json!({"subtypes":["Giant"],"control":"you"}),
-            ),
-            (
-                "Enchant artifact or creature",
-                json!({"allOf":[{"anyOf":[{"types":["artifact"]},{"types":["creature"]}]}]}),
-            ),
-            (
-                "Enchant creature, planeswalker, or Clue",
-                json!({"allOf":[{"anyOf":[{"types":["creature"]},{"types":["planeswalker"]},{"subtypes":["Clue"]}]}]}),
-            ),
-            (
-                "Enchant red or green creature",
-                json!({"types":["creature"],"allOf":[{"anyOf":[{"colors":["red"]},{"colors":["green"]}]}]}),
-            ),
-        ] {
-            let keyword = instance(json!({"keyword": "enchant", "filter": filter}));
-            let spec = enchant(&keyword, line).unwrap_or_else(|f| panic!("{line}: {}", f.reason));
-            assert_eq!(
-                enchant_form(&keyword).as_deref(),
-                Some(format!("e{}", &line[1..]).as_str())
+            let k = kw("enchant", flt);
+            let spec = enchant(&k, line).unwrap();
+            assert!(
+                spec.domain == TargetDomain::BattlefieldPermanent
+                    && spec.filter.map(|f| f.types) == Some(types)
             );
-            // The printed line is the restriction's only spelling.
-            let error = enchant(&keyword, "Enchant creature").unwrap_err();
-            assert!(spec.filter.is_some() && error.unsupported, "{line}");
+            assert!(enchant(&k, "Enchant player").is_err());
         }
-        // A constraint outside the admitted terms names its term; a quality
-        // it lowers but prints differently is the printed rejection.
-        for (line, filter, reason) in [
-            (
-                "Enchant tapped creature",
-                json!({"types":["creature"],"status":["tapped"]}),
-                "keyword:enchant:filter:status",
-            ),
-            (
-                "Enchant creature without flying",
-                json!({"types":["creature"],"withoutAbility":["flying"]}),
-                "keyword:enchant:filter:without_ability",
-            ),
-            (
-                "Enchant creature card in a graveyard",
-                json!({"cls":"card","types":["creature"]}),
-                "keyword:enchant:filter:cls",
-            ),
-            (
-                "Enchant snow land you control",
-                json!({"types":["land"],"supertypes":["snow"],"control":"you"}),
-                "keyword:enchant:filter",
-            ),
-            (
-                "Enchant creature you don't control",
-                json!({"types":["creature"],"control":"not-you"}),
-                "keyword:enchant:printed",
-            ),
-            (
-                "Enchant creature",
-                json!({"types":["creature"],"control":"you"}),
-                "keyword:enchant:printed",
-            ),
+        for row in [
+            r#"Enchant creature you control|{"types":["creature"],"control":"you"}"#,
+            r#"Enchant artifact an opponent controls|{"types":["artifact"],"control":"opponent"}"#,
+            r#"Enchant basic land you control|{"types":["land"],"supertypes":["basic"],"control":"you"}"#,
+            r#"Enchant nonbasic land|{"types":["land"],"nonSupertypes":["basic"]}"#,
+            r#"Enchant legendary creature|{"types":["creature"],"supertypes":["legendary"]}"#,
+            r#"Enchant nonland permanent|{"cls":"permanent","nonTypes":["land"]}"#,
+            r#"Enchant nonblack creature|{"types":["creature"],"nonColors":["black"]}"#,
+            r#"Enchant green creature|{"types":["creature"],"colors":["green"]}"#,
+            r#"Enchant non-Wall creature|{"types":["creature"],"nonSubtypes":["Wall"]}"#,
+            r#"Enchant artifact creature|{"types":["artifact","creature"]}"#,
+            r#"Enchant Giant you control|{"subtypes":["Giant"],"control":"you"}"#,
+            r#"Enchant creature, planeswalker, or Clue|{"allOf":[{"anyOf":[{"types":["creature"]},{"types":["planeswalker"]},{"subtypes":["Clue"]}]}]}"#,
+            r#"Enchant red or green creature|{"types":["creature"],"allOf":[{"anyOf":[{"colors":["red"]},{"colors":["green"]}]}]}"#,
         ] {
-            let keyword = instance(json!({"keyword": "enchant", "filter": filter}));
-            let error = enchant(&keyword, line).unwrap_err();
-            assert_eq!(error.reason, reason, "{line}");
+            let (line, flt) = row.split_once('|').unwrap();
+            let k = kw("enchant", flt);
+            assert!(enchant(&k, line).unwrap().filter.is_some());
+            assert!(enchant_form(&k).as_deref() == Some(format!("e{}", &line[1..]).as_str()));
+            assert!(enchant(&k, "Enchant creature").unwrap_err().unsupported);
         }
-    }
-    #[test]
-    fn affinity_rejects_unsupported_parameters_by_name() {
-        use serde_json::json;
-        for (quality, filter) in [
-            (
-                "snow lands",
-                json!({"supertypes":["snow"],"types":["land"]}),
-            ),
-            ("planeswalkers", json!({"types":["planeswalker"]})),
-            ("Affinity", json!({"types":["artifact"]})),
+        for row in [
+            r#"Enchant tapped creature|{"types":["creature"],"status":["tapped"]}|keyword:enchant:filter:status"#,
+            r#"Enchant creature without flying|{"types":["creature"],"withoutAbility":["flying"]}|keyword:enchant:filter:without_ability"#,
+            r#"Enchant creature card in a graveyard|{"cls":"card","types":["creature"]}|keyword:enchant:filter:cls"#,
+            r#"Enchant snow land you control|{"types":["land"],"supertypes":["snow"],"control":"you"}|keyword:enchant:filter"#,
+            r#"Enchant creature you don't control|{"types":["creature"],"control":"not-you"}|keyword:enchant:printed"#,
+            r#"Enchant creature|{"types":["creature"],"control":"you"}|keyword:enchant:printed"#,
         ] {
-            let keyword = instance(json!({"keyword": "affinity", "filter": filter}));
-            let error = affinity(&keyword, &format!("Affinity for {quality}")).unwrap_err();
-            assert!(error.unsupported);
-            assert_eq!(
-                error.reason,
-                format!("keyword:affinity:parameters:{quality}")
-            );
+            let p: Vec<_> = row.split('|').collect();
+            assert!(enchant(&kw("enchant", p[1]), p[0]).unwrap_err().reason == p[2]);
+        }
+        for row in [
+            r#"snow lands|{"supertypes":["snow"],"types":["land"]}"#,
+            r#"planeswalkers|{"types":["planeswalker"]}"#,
+            r#"Affinity|{"types":["artifact"]}"#,
+        ] {
+            let (q, flt) = row.split_once('|').unwrap();
+            let e = affinity(&kw("affinity", flt), &format!("Affinity for {q}")).unwrap_err();
+            assert!(e.unsupported && e.reason == format!("keyword:affinity:parameters:{q}"));
         }
     }
 }

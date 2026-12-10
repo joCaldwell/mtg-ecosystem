@@ -11,7 +11,8 @@ export function useDeckHeaderScroll() {
   useLayoutEffect(() => {
     const page = ref.current!;
     const hero = page.querySelector<HTMLElement>("[data-deck-hero]")!;
-    const compact = page.querySelector<HTMLElement>("[data-deck-compact]")!;
+    // The folded bar's actions stay live throughout; only its title switches.
+    const compact = page.querySelector<HTMLElement>("[data-deck-compact] [data-deck-fold]")!;
     const list = page.querySelector<HTMLElement>("[data-deck-list]")!;
     const tablet = matchMedia(PANEL_QUERY);
     let travel = 0;
@@ -28,9 +29,11 @@ export function useDeckHeaderScroll() {
       page.style.setProperty("--deck-workspace-h", `${height - heroHeight + fold}px`);
       page.style.setProperty("--deck-fold-room", `${travel - fold}px`);
       page.style.setProperty("--deck-fold", `${fold}px`);
-      // Crossfade in the last compact-bar height of travel. Scroll-linked
-      // opacity has no independent easing or reduced-motion animation.
-      const mix = Math.max(0, Math.min(1, (fold - travel + compactHeight) / compactHeight));
+      // Crossfade over the last three quarters of travel, so the folded
+      // title is arriving as the hero's leaves. Scroll-linked opacity has no
+      // independent easing or reduced-motion animation.
+      const fade = Math.max(compactHeight, travel * 0.75);
+      const mix = Math.max(0, Math.min(1, (fold - travel + fade) / fade));
       page.style.setProperty("--deck-compact-opacity", String(mix));
       const folded = fold >= travel - 1;
       page.dataset.compact = String(folded);
@@ -53,7 +56,7 @@ export function useDeckHeaderScroll() {
       }
       heroHeight = hero.offsetHeight;
       height = page.clientHeight;
-      compactHeight = tokenPx("--art-editor-compact-h");
+      compactHeight = tokenPx("--deck-compact-h");
       travel = Math.max(0, heroHeight - compactHeight);
       // Leave the native list offset alone on resize. Rewriting it during
       // a wheel animation can make the browser finish its target in one frame.

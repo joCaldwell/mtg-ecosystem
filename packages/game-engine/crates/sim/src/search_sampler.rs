@@ -241,159 +241,127 @@ pub fn propose(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn sampler_word_stream_is_partition_independent_and_domain_separated() {
+    fn sampler_stream_and_indistinguishable_capture_determinism() {
+        use mtg_core::*;
         let seed = seed_bytes(&("job", 7u64)).unwrap();
-        let mut a = Words::new(seed);
-        let mut b = Words::new(seed);
-        let expected = (0..64)
-            .map(|_| a.next(&mut || Ok(())).unwrap())
-            .collect::<Vec<_>>();
-        let mut actual = vec![];
-        for width in [1, 7, 13, 43] {
-            for _ in 0..width {
-                actual.push(b.next(&mut || Ok(())).unwrap());
-            }
-        }
-        assert_eq!(actual, expected);
-        assert_ne!(seed, seed_bytes(&("future", 7u64)).unwrap());
-        assert!(b.next(&mut || Err("cancelled".into())).is_err());
-    }
-
-    fn natural_root(index: u16) -> (mtg_core::Game, SearchCapture) {
-        use mtg_core::*;
-        let hex = sha256(format!("p7-independent-capture/{index}").as_bytes());
-        let seed = std::array::from_fn(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap());
-        let catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
-        let prepared = Prepared::admit_pod(
-            catalog,
-            MatchConfig::for_profile("commander-foundations-v1", seed, PlayerId(0)).unwrap(),
-        )
-        .unwrap();
-        let mut game = Game::with_trace(prepared, TraceMode::Off);
-        for _ in 0..100_000 {
-            match game.advance(Budget::new(1024)) {
-                Advance::Suspended { .. } => continue,
-                Advance::AwaitingDecision(request) => {
-                    let player = request.player;
-                    let QueryResult::Complete(QueryValue::Observation(observation)) =
-                        game.observe(player, Budget::new(100_000))
-                    else {
-                        panic!("observe");
-                    };
-                    if player == PlayerId(0)
-                        && observation.view.active == Some(player)
-                        && observation.view.turn.step == TurnStep::PrecombatMain
-                    {
-                        return (
-                            game.fork(),
-                            super::super::search_roots::capture(&game, player).unwrap(),
-                        );
-                    }
-                    let decision = observation.decision.unwrap();
-                    let candidate = match decision.reason {
-                        Reason::OpeningHand { .. } => Candidate::Flag { flag: Flag::Keep },
-                        Reason::Priority => Candidate::Action {
-                            action: Action::Pass,
-                        },
-                        // CR 103.6: take no opening-hand action.
-                        Reason::OpeningHandAction => Candidate::Action {
-                            action: Action::Pass,
-                        },
-                        other => panic!("unexpected preparation choice {other:?}"),
-                    };
-                    let response = if decision.reason == Reason::OpeningHandAction {
-                        Answer::Pick {
-                            picks: vec![vec![]],
-                        }
-                    } else {
-                        decision.pick_one(&candidate).unwrap()
-                    };
-                    let QueryResult::Complete(QueryValue::Validated(receipt)) = game
-                        .check_player_response(
-                            player,
-                            request_token(&game, player),
-                            response,
-                            Budget::new(100_000),
-                        )
-                    else {
-                        panic!("response");
-                    };
-                    game.submit(receipt).unwrap();
-                }
-                other => panic!("preparation failed {other:?}"),
-            }
-        }
-        panic!("preparation call bound")
-    }
-    fn request_token(game: &mtg_core::Game, player: mtg_core::PlayerId) -> mtg_core::DecisionToken {
-        let mtg_core::QueryResult::Complete(mtg_core::QueryValue::Decision(Some(request))) =
-            game.player_decision_for(player, mtg_core::Budget::new(100_000))
-        else {
-            panic!("decision");
-        };
-        request.id.clone()
-    }
-
-    #[test]
-    fn production_sampler_uses_only_indistinguishable_permitted_capture() {
-        use mtg_core::*;
-        // Independently discovered fixed pair, separate from benchmark seeds.
-        let (real_a, a) = natural_root(1);
-        let (real_b, b) = natural_root(2);
-        assert_eq!(a.data(), b.data());
-        assert_eq!(a.context_id(), b.context_id());
-        assert_ne!(
-            real_a.state_digest().unwrap(),
-            real_b.state_digest().unwrap()
+        let (mut a, mut b) = (Words::new(seed), Words::new(seed));
+        let exp: Vec<_> = (0..64).map(|_| a.next(&mut || Ok(())).unwrap()).collect();
+        let act: Vec<_> = [1, 7, 13, 43]
+            .into_iter()
+            .flat_map(|w| {
+                (0..w)
+                    .map(|_| b.next(&mut || Ok(())).unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert!(
+            act == exp
+                && seed != seed_bytes(&("future", 7u64)).unwrap()
+                && b.next(&mut || Err("x".into())).is_err()
         );
-        let pa = propose(&a, &[9; 32], 0, 0, &mut || Ok(())).unwrap();
-        let pb = propose(&b, &[9; 32], 0, 0, &mut || Ok(())).unwrap();
-        assert_eq!(canonical(&pa).unwrap(), canonical(&pb).unwrap());
-        let digest = pa.assignment_digest().unwrap();
-        let mut relabeled = pa.clone();
-        relabeled.future_seed = [17; 32];
-        relabeled.world_index = 99;
-        for seat in &mut relabeled.seats {
-            seat.hidden_hand.reverse();
-            for card in seat
-                .hidden_hand
-                .iter_mut()
-                .chain(seat.ordered_library.iter_mut())
-            {
-                card.symbol.push_str("-new-label");
+
+        let cat = mtg_compiler::catalog::embedded_catalog("match").unwrap();
+        let root = |idx: u16| {
+            let hex = sha256(format!("p7-independent-capture/{idx}").as_bytes());
+            let s =
+                std::array::from_fn(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap());
+            let cfg = MatchConfig::for_profile("commander-foundations-v1", s, PlayerId(0)).unwrap();
+            let mut g = Game::with_trace(
+                Prepared::admit_pod(cat.clone(), cfg).unwrap(),
+                TraceMode::Off,
+            );
+            loop {
+                let Advance::AwaitingDecision(req) = g.advance(Budget::unlimited()) else {
+                    panic!()
+                };
+                let QueryResult::Complete(QueryValue::Observation(obs)) =
+                    g.observe(req.player, Budget::unlimited())
+                else {
+                    panic!()
+                };
+                if req.player == PlayerId(0)
+                    && obs.view.active == Some(req.player)
+                    && obs.view.turn.step == TurnStep::PrecombatMain
+                {
+                    return (
+                        g.fork(),
+                        super::super::search_roots::capture(&g, req.player).unwrap(),
+                    );
+                }
+                let d = obs.decision.unwrap();
+                let ans = match d.reason {
+                    Reason::OpeningHand { .. } => {
+                        d.pick_one(&Candidate::Flag { flag: Flag::Keep }).unwrap()
+                    }
+                    Reason::Priority => d
+                        .pick_one(&Candidate::Action {
+                            action: Action::Pass,
+                        })
+                        .unwrap(),
+                    Reason::OpeningHandAction => Answer::Pick {
+                        picks: vec![vec![]],
+                    },
+                    other => panic!("unexpected {other:?}"),
+                };
+                let QueryResult::Complete(QueryValue::Validated(rc)) =
+                    g.check_player_response(req.player, d.id, ans, Budget::unlimited())
+                else {
+                    panic!()
+                };
+                g.submit(rc).unwrap();
             }
+        };
+        let ((ra, ca), (rb, cb)) = (root(1), root(2));
+        assert!(
+            ca.data() == cb.data()
+                && ca.context_id() == cb.context_id()
+                && ra.state_digest().unwrap() != rb.state_digest().unwrap()
+        );
+        let (pa, pb) = (
+            propose(&ca, &[9; 32], 0, 0, &mut || Ok(())).unwrap(),
+            propose(&cb, &[9; 32], 0, 0, &mut || Ok(())).unwrap(),
+        );
+        assert_eq!(canonical(&pa).unwrap(), canonical(&pb).unwrap());
+        let mut rel = pa.clone();
+        (rel.future_seed, rel.world_index) = ([17; 32], 99);
+        for s in &mut rel.seats {
+            s.hidden_hand.reverse();
+            s.hidden_hand
+                .iter_mut()
+                .chain(&mut s.ordered_library)
+                .for_each(|c| c.symbol.push_str("-x"));
         }
-        assert_eq!(digest, relabeled.assignment_digest().unwrap());
-        let catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
-        let build = |capture: &SearchCapture, proposal| {
-            let mut outcome =
-                SampledGame::build(catalog.clone(), capture, proposal, Budget::new(1024));
-            for _ in 0..100_000 {
-                match outcome {
+        assert_eq!(
+            pa.assignment_digest().unwrap(),
+            rel.assignment_digest().unwrap()
+        );
+        let build = |cap: &SearchCapture, prop| {
+            let mut out = SampledGame::build(cat.clone(), cap, prop, Budget::new(1024));
+            loop {
+                match out {
                     SampleBuildOutcome::Complete { game, root_map } => return (game, root_map),
                     SampleBuildOutcome::Incomplete { work, .. } => {
-                        outcome = work.resume(Budget::new(1024))
+                        out = work.resume(Budget::new(1024))
                     }
-                    SampleBuildOutcome::Rejected(reason) => panic!("sample rejected {reason:?}"),
+                    SampleBuildOutcome::Rejected(r) => panic!("rejected {r:?}"),
                 }
             }
-            panic!("build bound")
         };
-        let (sa, ma) = build(&a, pa);
-        let (sb, mb) = build(&b, pb);
+        let ((sa, ma), (sb, mb)) = (build(&ca, pa), build(&cb, pb));
         assert_eq!(sa.state_digest().unwrap(), sb.state_digest().unwrap());
-        for (sample, map, capture) in [(&sa, &ma, &a), (&sb, &mb, &b)] {
-            let QueryResult::Complete(QueryValue::Observation(view)) =
-                sample.observe(PlayerId(0), Budget::new(100_000))
+        for (sample, map, cap) in [(&sa, &ma, &ca), (&sb, &mb, &cb)] {
+            let QueryResult::Complete(QueryValue::Observation(v)) =
+                sample.observe(PlayerId(0), Budget::unlimited())
             else {
-                panic!("sample observation");
+                panic!()
             };
             assert_eq!(
-                map.mapped_observation(&view).unwrap(),
-                capture.data().context.observation
+                map.mapped_observation(&v).unwrap(),
+                cap.data().context.observation
             );
         }
-        assert!(propose(&a, &[9; 32], 0, 0, &mut || Err("cancelled".into())).is_err());
+        assert!(propose(&ca, &[9; 32], 0, 0, &mut || Err("x".into())).is_err());
     }
 }

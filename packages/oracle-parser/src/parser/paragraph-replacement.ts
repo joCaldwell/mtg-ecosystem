@@ -3,7 +3,7 @@
 // ability, particularly when preceded by an ability word." Such a paragraph
 // has no instruction of its own: it is parsed against the spell ability it
 // modifies and forms one block with it (Brimstone Volley, Mirran Mettle).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Ability, Effect, Sentence } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";

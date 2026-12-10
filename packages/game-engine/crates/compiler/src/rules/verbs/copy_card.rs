@@ -2,7 +2,7 @@
 //! the instruction may cast the copies (CR 707.12a). Only a copy of an
 //! instant or sorcery card is lowered: a cast copy of a permanent card
 //! would resolve into a token (CR 608.3f), which is not represented.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 pub(super) fn lower(

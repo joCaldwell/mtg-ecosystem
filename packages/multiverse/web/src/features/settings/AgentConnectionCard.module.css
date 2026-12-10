@@ -3,6 +3,11 @@
   overflow-wrap: anywhere;
 }
 
+.links a {
+  text-decoration: underline;
+  text-underline-offset: var(--s-1);
+}
+
 .snippet {
   position: relative;
 }

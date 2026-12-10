@@ -1,6 +1,6 @@
 //! Create and perform regeneration shields (CR 701.19, 506.4, 704.5h).
 //! Replacement selection belongs to the common replacement settlement.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{Ref, SetExpr};
 

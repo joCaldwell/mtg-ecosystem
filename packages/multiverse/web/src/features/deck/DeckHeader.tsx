@@ -1,23 +1,22 @@
-// The deck's identity and its vital signs (contract §5.1): name, who may edit it,
-// and three numbers that each open the tab explaining them. Slot counts are
-// not here; they live on the group headings, where they can be acted on.
+// The deck's identity and its vital signs (contract §5.1): the commander's art
+// art, the name, who may edit it, one line of facts and the counts that open
+// their corresponding panels.
 
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { api, type DeckCategory } from "../../api/client.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { canLeadDeck } from "../../domain/commander.ts";
 import { DECK_CATEGORY_LABELS, DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
 import { bracketLabel } from "../../domain/power.ts";
-import { formatPrice } from "../../domain/price.ts";
-import { ColorIdentity, ManaCost, CardRef, DeckArt } from "../../mtg/index.ts";
-import { Button, ButtonLink, ConfirmDialog, Explainer, Icon, IconButton, Menu, Row, Text, TextField, Toolbar, ToolbarSeparator, type MenuItem } from "../../ui/index.ts";
-import { DeckStat } from "./DeckStat.tsx";
+import { costCaption, wholePrice } from "../../domain/price.ts";
+import { ColorIdentity, CardRef, DeckArt } from "../../mtg/index.ts";
+import { Button, ButtonLink, ConfirmDialog, Explainer, Icon, IconButton, Menu, Text, TextField, Toolbar, ToolbarSeparator, type MenuItem } from "../../ui/index.ts";
 import { useDeck, useDeckState } from "./DeckStore.tsx";
 import { useDeckUi } from "./DeckUi.tsx";
 import styles from "./DeckHeader.module.css";
 import { VISIBILITY_LABEL } from "../../domain/visibility.ts";
 
-export function DeckHeader({ compact = false }: { compact?: boolean }) {
+export function DeckHeader({ compact = false, review }: { compact?: boolean; review: ReactNode }) {
   const state = useDeckState();
   const { run } = useDeck();
   const ui = useDeckUi();
@@ -51,7 +50,8 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
   const count = computed.card_count;
   // A deck holding only its commander has nothing to assess or check yet.
   const filled = state.cards.some((c) => c.role !== "commander");
-  const hasError = checks.some((c) => c.severity === "error");
+  const errors = checks.filter((c) => c.severity === "error").length;
+  const warnings = checks.length - errors;
   const commanders = cards.filter((c) => c.role === "commander" && !c.maybe);
   // Cards already in the deck that could lead it, from exact card data.
   const candidates = commanders.length ? [] : cards.filter((c) => !c.maybe && c.role === "card" && c.can_be_commander && canLeadDeck(c));
@@ -88,117 +88,105 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
     { id: "delete", label: "Delete deck", icon: "trash", separated: true, disabled: readOnly, tone: "cut", onSelect: () => ui.openDialog("delete") },
   ];
 
-  const content = (
-    <header className={`${styles.header} ${compact ? styles.compact : ""} ${readOnly ? styles.archived : ""}`}>
-      {readOnly && !compact && <p className={styles.archiveNotice}>Archived decks are read-only. To make changes, switch this deck to Paper or Theorycrafted, or fork it.</p>}
-      <div className={styles.top}>
-        {draft == null ? (
-          <h1 className={styles.title}>
-            {readOnly ? <span className={styles.name}>{deck.name}</span> : <button type="button" className={styles.name} onClick={startRename}>{deck.name}</button>}
-          </h1>
-        ) : (
-          <form className={styles.rename} onSubmit={saveName}>
-            <TextField
-              aria-label="Deck name"
-              value={draft}
-              autoFocus
-              onFocus={(e) => e.currentTarget.select()}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={onNameKey}
-              onBlur={() => setDraft(null)}
-            />
-          </form>
-        )}
+  const { cost } = computed;
+  const { assessment, target } = state.power;
+  const power = assessment
+    ? `power ${bracketLabel(assessment.mapping)}${assessment.stale ? ", needs review" : ""}${target ? `, target ${bracketLabel(target.mapping)}` : ""}`
+    : target ? `power not assessed, target ${bracketLabel(target.mapping)}` : "power not assessed";
 
-        <div className={styles.lifecycle}>
-          <Menu
-            pill
-            label={DECK_CATEGORY_LABELS[deck.category]}
-            ariaLabel={`Lifecycle: ${DECK_CATEGORY_LABELS[deck.category]}`}
-            items={lifecycleItems}
-            triggerRef={setLifecyclePill}
-          />
-          <Explainer title="Deck lifecycle" control={{ anchor: lifecyclePill, open: explaining, onClose: () => setExplaining(false) }}>
-            <p>Paper requires agent card proposals. Theorycrafted lets agents edit cards directly. Archived is read-only.</p>
-            <p>Only you can change lifecycle. Agent edits to the brief and power target always need approval.</p>
-          </Explainer>
+  const showPower = filled || !!assessment || !!target;
+  const hasLead = commanders.length > 0 || (candidates.length > 0 && !readOnly) || count > 0;
+
+  const content = (
+    <header className={`${styles.header} ${compact ? styles.compact : ""}`}>
+      <div className={styles.main} data-deck-fold>
+        {readOnly && !compact && <p className={styles.archiveNotice}>Archived decks are read-only. To make changes, switch this deck to Paper or Theorycrafted, or fork it.</p>}
+        <div className={styles.top}>
+          {draft == null ? (
+            <h1 className={styles.title}>
+              {readOnly ? <span className={styles.name}>{deck.name}</span> : <button type="button" className={styles.name} onClick={startRename}>{deck.name}</button>}
+            </h1>
+          ) : (
+            <form className={styles.rename} onSubmit={saveName}>
+              <TextField
+                aria-label="Deck name"
+                value={draft}
+                autoFocus
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={onNameKey}
+                onBlur={() => setDraft(null)}
+              />
+            </form>
+          )}
+
+          <div className={styles.lifecycle}>
+            <Menu
+              pill
+              label={DECK_CATEGORY_LABELS[deck.category]}
+              ariaLabel={`Lifecycle: ${DECK_CATEGORY_LABELS[deck.category]}`}
+              items={lifecycleItems}
+              triggerRef={setLifecyclePill}
+            />
+            <Explainer title="Deck lifecycle" control={{ anchor: lifecyclePill, open: explaining, onClose: () => setExplaining(false) }}>
+              <p>Paper requires agent card proposals. Theorycrafted lets agents edit cards directly. Archived is read-only.</p>
+              <p>Only you can change lifecycle. Agent edits to the brief and power target always need approval.</p>
+            </Explainer>
+          </div>
+          {compact && review}
         </div>
 
+        {!compact && <>
+          {(hasLead || deck.parent || deck.upstream) && <p className={styles.sub}>
+            {commanders.length > 0 ? commanders.map((c, i) => (
+              <span key={c.oracle_id} className={styles.commander}>{i > 0 && " and "}<CardRef name={c.name} card={c} /></span>
+            )) : candidates.length > 0 && !readOnly ? (
+              <Menu label="Choose commander" size="sm" items={candidates.map((c): MenuItem => ({
+                id: c.oracle_id, label: c.name, onSelect: () => void run(() => api.updateCard(deck.id, c.oracle_id, { role: "commander" })),
+              }))} />
+            ) : count > 0 ? (
+              <Text tone="warn">No commander yet</Text>
+            ) : null}
+            {deck.parent && <span>{hasLead ? ", a fork of " : "A fork of "}<a className={styles.link} href={href({ page: "deck", deckId: deck.parent.id })}>{deck.parent.name}</a></span>}
+            {deck.upstream && <span>{hasLead || deck.parent ? ", copied from " : "Copied from "}<a className={styles.link} href={href({ page: "shared", slug: deck.upstream.slug })}>{deck.upstream.owner_handle}/{deck.upstream.name}</a></span>}
+          </p>}
+          {(commanders.length > 0 || cost.as_of || showPower) && <p className={styles.facts}>
+            {commanders.length > 0 && <ColorIdentity colors={deck.color_identity} />}
+            <span>
+              {cost.as_of && <span title={costCaption(cost)}>About {wholePrice(cost.cents, cost.currency)}</span>}
+              {cost.as_of && showPower && ", "}
+              {showPower && <button type="button" className={styles.powerLink} onClick={() => ui.setTab("power")}>{cost.as_of ? power : power[0].toUpperCase() + power.slice(1)}</button>}
+            </span>
+          </p>}
+          {/* The figures open the tabs that explain them. */}
+          <div className={styles.count} role="group" aria-label="Deck counts">
+            <button type="button" className={styles.stat} aria-description="Open stats" onClick={() => ui.setTab("stats")}>
+              <b className={count === 100 ? undefined : styles.warn}>{count}</b> / 100 cards
+            </button>
+            {filled && <button type="button" className={styles.stat} aria-description="Open the checks" onClick={() => ui.setTab("checks")}>
+              {checks.length === 0 ? <><Icon name="check" size={14} className={styles.clear} /> Checks clear</> : <>
+                {errors > 0 && <><b className={styles.error}>{errors}</b> {errors === 1 ? "problem" : "problems"}</>}
+                {errors > 0 && warnings > 0 && ", "}
+                {warnings > 0 && <><b className={styles.warn}>{warnings}</b> {warnings === 1 ? "warning" : "warnings"}</>}
+              </>}
+            </button>}
+            {review}
+          </div>
+        </>}
       </div>
-
-      <Row className={styles.sub} gap={5} wrap>
-        {commanders.length > 0 ? (
-          <>
-            {commanders.map((c) => (
-              <span key={c.oracle_id} className={styles.commander}>
-                <CardRef name={c.name} card={c} />
-                <ManaCost cost={c.mana_cost} />
-              </span>
-            ))}
-            {/* Set apart from the cost beside it, which uses the same symbols. */}
-            <span className={styles.identity}><span className={styles.identityLabel} aria-hidden="true">Identity</span><ColorIdentity colors={deck.color_identity} /></span>
-          </>
-        ) : candidates.length > 0 && !readOnly ? (
-          <Menu label="Choose commander" items={candidates.map((c): MenuItem => ({
-            id: c.oracle_id, label: c.name, onSelect: () => void run(() => api.updateCard(deck.id, c.oracle_id, { role: "commander" })),
-          }))} />
-        ) : count > 0 ? (
-          <Text tone="warn">No commander yet</Text>
-        ) : null}
-        {deck.parent && (
-          <span>
-            fork of <a className={styles.link} href={href({ page: "deck", deckId: deck.parent.id })}>{deck.parent.name}</a>
-          </span>
-        )}
-        {deck.upstream && (
-          <span>
-            forked from <a className={styles.link} href={href({ page: "shared", slug: deck.upstream.slug })}>{deck.upstream.owner_handle}/{deck.upstream.name}</a>
-          </span>
-        )}
-      </Row>
-      <Row className={styles.metadata} gap={5} wrap>
-        {computed.cost.as_of && (
-          <Text tone="soft">
-            est. {formatPrice(computed.cost.cents, computed.cost.currency)} · {computed.cost.store === "tcgplayer" ? "TCGplayer" : "Cardmarket"} · {computed.cost.as_of.slice(0, 10)}
-          </Text>
-        )}
-        {(filled || state.power.assessment || state.power.target) && <button type="button" className={styles.powerLink} onClick={() => ui.setTab("power")}>
-          Power: {state.power.assessment ? `${bracketLabel(state.power.assessment.mapping)}${state.power.assessment.stale ? " · needs review" : ""}` : "not assessed"}
-          {state.power.target ? ` · target ${bracketLabel(state.power.target.mapping)}` : ""}
-        </button>}
-      </Row>
-      <div className={styles.stats}>
-        {!compact && <DeckStat
-          figure={count}
-          tone={count === 100 ? "add" : "warn"}
-          title="Open stats"
-          onClick={() => ui.setTab("stats")}
-        >
-          / 100 cards
-        </DeckStat>}
-        {!compact && filled && <DeckStat
-          figure={checks.length || <Icon name="check" size={12} />}
-          tone={hasError ? "cut" : checks.length ? "warn" : "add"}
-          title="Open the checks"
-          onClick={() => ui.setTab("checks")}
-        >
-          {/* The count is in the figure; the words say how bad. */}
-          {hasError ? (checks.length === 1 ? "problem" : "problems") : checks.length ? "off target" : "Checks clear"}
-        </DeckStat>}
-        {/* One glass bar over the art; links, so Play and Playtest open in a new tab too. */}
-        <Toolbar label="Deck actions" className={styles.actions}>
-          <ButtonLink variant="primary" size="sm" icon={<Icon name="play" />} href={href({ page: "play", deckId: deck.id })}>Play</ButtonLink>
-          <ButtonLink variant="ghost" size="sm" href={href({ page: "playtest", deckId: deck.id })}>Playtest</ButtonLink>
-          {readOnly && <Button variant="ghost" size="sm" onClick={() => ui.openDialog("fork")} aria-haspopup="dialog">Fork</Button>}
-          <ToolbarSeparator />
-          {/* The icon shows the sharing state and the name says it. */}
-          <IconButton onClick={() => ui.openDialog("share")} aria-haspopup="dialog"
-            label={deck.visibility === "private" ? "Share" : `Share · ${VISIBILITY_LABEL[deck.visibility]}`}>
-            <Icon name={deck.visibility === "private" ? "share" : deck.visibility === "public" ? "globe" : "link"} />
-          </IconButton>
-          <Menu icon="more" label="More" align="end" items={moreItems} />
-        </Toolbar>
-      </div>
+      {/* Links, so Play and Playtest open in a new tab too. */}
+      <div className={styles.actions} data-deck-actions><Toolbar label="Deck actions">
+        <ButtonLink variant="primary" size="sm" icon={<Icon name="play" />} href={href({ page: "play", deckId: deck.id })}>Play</ButtonLink>
+        <ButtonLink variant="ghost" size="sm" href={href({ page: "playtest", deckId: deck.id })}>Playtest</ButtonLink>
+        {readOnly && <Button variant="ghost" size="sm" onClick={() => ui.openDialog("fork")} aria-haspopup="dialog">Fork</Button>}
+        <ToolbarSeparator />
+        {/* The icon shows the sharing state and the name says it. */}
+        <IconButton onClick={() => ui.openDialog("share")} aria-haspopup="dialog"
+          label={deck.visibility === "private" ? "Share" : `Share, ${VISIBILITY_LABEL[deck.visibility].toLowerCase()}`}>
+          <Icon name={deck.visibility === "private" ? "share" : deck.visibility === "public" ? "globe" : "link"} />
+        </IconButton>
+        <Menu icon="more" label="More" align="end" items={moreItems} />
+      </Toolbar></div>
       {confirmArchive && (
         <ConfirmDialog
           title="Archive this deck?"
@@ -214,5 +202,5 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
       )}
     </header>
   );
-  return compact ? content : <DeckArt cards={commanders} identity={deck.color_identity} variant="editor" priority="auto">{content}</DeckArt>;
+  return compact ? content : <DeckArt cards={commanders} identity={deck.color_identity} variant="editor" priority="high">{content}</DeckArt>;
 }

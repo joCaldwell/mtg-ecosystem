@@ -20,7 +20,7 @@ impl RulesTxn {
     /// its verbs is.
     /// * Tap, untap, counters: an object the verb names is on the
     ///   battlefield in a state it can change (CR 701.26a-b, 122.1).
-    /// * Transform: the source can transform now (CR 701.27c-f).
+    /// * Transform: the source can transform now (CR 701.27d-g).
     /// * Move: the object's incarnation still exists; a zone change makes a
     ///   new one (CR 400.7).
     /// * Draw, life: a live player and a positive amount. An empty library

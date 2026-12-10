@@ -1,7 +1,7 @@
 // "gains all creature types" / "loses all creature types": a type-changing
 // effect worded like an ability grant. CR 205.1b, 205.3m: every creature type
 // is added to (or removed from) the object's subtypes; nothing else changes.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { TypeChange } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

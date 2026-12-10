@@ -69,11 +69,15 @@
 .card[data-selected]:focus-visible { outline-color: var(--game-accent); }
 /* A choice the rules host offers (a legal target, a castable card) glows;
    one already chosen in the answer being built is filled. */
-.card[data-candidate] { outline-color: var(--game-good); box-shadow: 0 0 0 3px rgb(74 222 128 / .3), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
-.card[data-candidate='picked'] { outline: 3px solid var(--game-good); box-shadow: 0 0 0 6px rgb(74 222 128 / .45), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.card[data-candidate] { outline-color: var(--game-good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--game-good) 30%, transparent), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+.card[data-candidate='picked'] { outline: 3px solid var(--game-good); box-shadow: 0 0 0 6px color-mix(in srgb, var(--game-good) 45%, transparent), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 /* A chosen candidate reads at thumbnail size too: the whole face tints. */
-.card[data-candidate='picked']::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: rgb(74 222 128 / .28); pointer-events: none; }
+.card[data-candidate='picked']::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: color-mix(in srgb, var(--game-good) 28%, transparent); pointer-events: none; }
 .card[data-current]:not([data-candidate]) { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(242 239 230 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
+/* A card that takes the dragged cards (PlayAdapter.cardDrops): outlined,
+   filled while the pointer is over it. */
+.card[data-eligible] { outline: 2px dashed rgb(255 255 255 / .55); }
+.card[data-target] { outline: 3px solid var(--game-accent); box-shadow: 0 0 0 6px rgb(242 239 230 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card[data-counting] { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(242 239 230 / .28), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 
 /* Stacked identical permanents show the cards beneath as two offset edges,
@@ -105,7 +109,7 @@
   display: block;
   overflow: hidden;
   border-radius: inherit;
-  background: linear-gradient(170deg, #202020, #121212 60%);
+  background: var(--game-raised);
   border: 1px solid var(--game-card-edge);
 }
 .image {
@@ -349,14 +353,13 @@ button.counters:hover .badge { border-color: rgb(255 255 255 / .6); }
   pointer-events: none;
 }
 /* A stack split between seats: each seat's count in its colour. */
-.attack[data-split] { display: inline-flex; gap: .25rem; border-color: rgb(255 255 255 / .3); color: var(--game-soft); }
+.attack[data-split] { display: inline-flex; gap: .4rem; border-color: rgb(255 255 255 / .3); color: var(--game-soft); }
 .attack[data-split] > [data-tone='0'] { color: var(--game-seat-0); }
 .attack[data-split] > [data-tone='1'] { color: var(--game-seat-1); }
 .attack[data-split] > [data-tone='2'] { color: var(--game-seat-2); }
 .attack[data-split] > [data-tone='3'] { color: var(--game-seat-3); }
 .attack[data-split] > [data-tone='4'] { color: var(--game-seat-4); }
 .attack[data-split] > [data-tone='5'] { color: var(--game-seat-5); }
-.split { margin-inline-end: .25rem; color: var(--game-muted); }
 .slot[data-tapped] > .attack { inset-block-start: calc((var(--game-h) - var(--game-w)) / 2 + .25rem); }
 /* A token: a folded top-right corner, small enough to leave the card in view. */
 .token {

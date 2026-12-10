@@ -1,6 +1,6 @@
 // Distinct game values and summed attributes are different from object counts.
 // CR 105.2c, 205.2b, 305.6, 601.2f/h, 608.2h and 609.4b.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, ObjectFilter, ObjectRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseCombatActionHistoryPredicate } from "./history-filters.ts";

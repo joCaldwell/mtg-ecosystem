@@ -1,5 +1,5 @@
-// The inbox on a phone: card proposals open their deck, where each change is
-// drawn in place; brief and profile edits are ruled right here as diffs.
+// The inbox on a phone: a deck's waiting changes open its review page; brief
+// and profile edits are ruled right here as diffs.
 
 import { useState } from "react";
 import { useInbox } from "../../app/Inbox.tsx";
@@ -26,8 +26,8 @@ export function PhoneInbox() {
               <InboxEntry
                 entry={entry}
                 selected={openKey === entry.key}
-                onSelect={() => entry.type === "proposal"
-                  ? navigate({ page: "deck", deckId: entry.proposal.deck_id, review: true, proposal: entry.proposal.id })
+                onSelect={() => entry.type === "changes"
+                  ? navigate({ page: "review", deckId: entry.deckId })
                   : setOpenKey(openKey === entry.key ? null : entry.key)}
               />
               {entry.type === "edit" && openKey === entry.key && (

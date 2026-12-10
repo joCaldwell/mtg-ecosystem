@@ -17,6 +17,12 @@ function savedStatus(game: GameRecord): string {
   if (game.state === "paused" && game.pause === "native_unavailable" && game.absent_since != null) return "Waiting for its server.";
   return "";
 }
+/** The table bar's word for a game that is not live. */
+function stoppedLabel(game: GameRecord): string {
+  if (game.state === "completed") return game.outcome?.kind === "draw" ? "Draw"
+    : game.outcome?.kind === "win" ? game.outcome.winner === 0 ? "You win" : `Seat ${game.outcome.winner + 1} wins` : "Game over";
+  return game.state === "provisioning" ? "Starting" : game.state === "paused" ? "Paused" : "Ended";
+}
 /** The route selects the match endpoint; imported bytes can never choose it.
  * Seat capabilities live only in this mounted grant/File and session memory. */
 export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrowserHost }) {
@@ -118,7 +124,7 @@ export function LiveGamePage({ gameId, host }: { gameId: string; host: GameBrows
     {record?.error && (!denied || current?.file || inactive) && <div className={styles.notice}>
       <ErrorPanel title={denied ? "This game is no longer available" : "Lost touch with this game"}>{denied ? "It may have been removed from your account." : "Trying again every few seconds."}</ErrorPanel>
     </div>}
-    {current?.file ? <div className={styles.workspace}><GameSession gameId={gameId} bootstrapFile={current.file} headingLevel={2} interactive={!inactive && !denied}
+    {current?.file ? <div className={styles.workspace}><GameSession gameId={gameId} bootstrapFile={current.file} headingLevel={2} stopped={denied ? "Unavailable" : inactive ? stoppedLabel(game) : undefined}
       {...(host.requestFetch ? { requestFetch: host.requestFetch } : {})} {...(host.cardImages ? { cardImages: host.cardImages } : {})} {...(host.account ? { account: host.account } : {})} back={back} /></div>
       : inactive ? null
       : <div className={styles.notice}>

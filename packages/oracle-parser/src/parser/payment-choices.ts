@@ -1,6 +1,6 @@
 // CR 118.12a: "Do X unless a player does Y" offers Y as an optional
 // resolution payment; it is not a check for an earlier unrelated action.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Condition, Cost } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";

@@ -1,7 +1,7 @@
 //! Assemble: the definition shell a printed card's characteristics determine
 //! before any block lowers, and admission once every block has (CR 109.3,
 //! 202, 208, 302.1, 304.1, 307.1, 608.3, 702.8).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 /// The characteristics, ordinary cast program and provenance of a card whose
@@ -16,7 +16,7 @@ pub(crate) fn shell(
 ) -> Result<(Definition, SourceLabels), Failure> {
     let r = &card.record;
     let kind = types.kind;
-    // CR 712.8e, 202.3b: a transforming card's back face has no mana cost;
+    // CR 712.6d, 202.3b: a transforming card's back face has no mana cost;
     // its mana value is set from the front face's once both are lowered.
     let transformed_back = card.layout == FaceLayout::Transforming && part == 1;
     if transformed_back != source.mana_cost.is_empty() && card.layout == FaceLayout::Transforming {

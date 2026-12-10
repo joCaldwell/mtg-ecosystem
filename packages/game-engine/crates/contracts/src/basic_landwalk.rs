@@ -1,5 +1,5 @@
 //! Printed basic subtype landwalk on creatures, CR 702.14 and 305.6.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 impl KeywordAbility {

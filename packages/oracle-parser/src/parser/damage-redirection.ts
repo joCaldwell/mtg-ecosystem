@@ -2,7 +2,7 @@
 // planeswalker or player with the same damage dealt to another. They share
 // the watched-damage grammar of prevention shields (615.7–615.9) but prevent
 // nothing and never change the amount or the source.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { DamagePrevention, DamageRedirection, Duration, Effect, ObjectFilter, ObjectRef, PlayerRef, Sentence, StaticEffect } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { damageHeader, parseDamageClause, pluralObject, type Match } from "./prevention.ts";

@@ -194,7 +194,8 @@ pub enum Ref {
     Grantor,
     /// CR 611.2c, 613.4c: inside a continuous P/T change, the one member
     /// of its captured set the delta is being read for, as the effect
-    /// begins ("double its power").
+    /// begins ("double its power"); inside a control change, the member
+    /// whose owner gains control of it (CR 108.3).
     #[serde(deserialize_with = "no_operands")]
     Recipient,
 }

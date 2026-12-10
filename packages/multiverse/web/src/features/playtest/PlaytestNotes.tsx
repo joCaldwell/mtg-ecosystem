@@ -192,7 +192,7 @@ export function PlaytestNotes({
           <article key={m.id} className={styles.memory}>
             <RichText text={m.text} />
             <small>
-              {m.author_display ?? m.author} · {m.deck_revision === null && "Global · "}#{m.id}
+              {[m.author_display ?? m.author, m.deck_revision === null && "Global", `#${m.id}`].filter(Boolean).join(", ")}
             </small>
           </article>
         ))}

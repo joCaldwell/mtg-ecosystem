@@ -4,7 +4,7 @@
 // the battlefield if able." Targets are chosen as a spell is cast (CR 601.2c)
 // or an ability is activated (602.2b); a requirement "if able" only applies
 // when a legal choice including such an object exists.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { PlayerRef, StaticEffect } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseCount, parseFilter, parsePlayerRef } from "./refs.ts";

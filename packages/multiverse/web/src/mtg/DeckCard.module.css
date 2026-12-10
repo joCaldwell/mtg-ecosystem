@@ -1,101 +1,37 @@
-.card { display: grid; min-width: 0; }
-.deckCard {
-  --muted: var(--text-soft);
-  --faint: var(--text-soft);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-3);
-  min-width: 0;
-  padding: var(--s-7) var(--s-6) var(--s-5);
-}
-.cardHeading { min-width: 0; }
-.cardHeading h2 {
-  font-size: var(--text-deck-title);
-  line-height: var(--leading-display);
-  font-weight: 650;
-  letter-spacing: var(--tracking-deck-title);
-  overflow-wrap: anywhere;
-}
-.deckLink { display: inline-block; }
-/* The name's link covers the art and caption; card references and the menu
-   remain separate targets above it. Keep the focus outline inside the crop. */
-.deckLink::after { content: ""; position: absolute; inset: 0; border-radius: var(--r-lg); }
-.deckLink:focus-visible { outline: none; }
-.deckLink:focus-visible::after { outline: var(--focus-width) solid var(--sel); outline-offset: calc(-1 * var(--focus-width)); }
-.commander { color: var(--text-soft); font-size: var(--text-sm); overflow-wrap: anywhere; }
-.commander button { color: inherit; }
-.commander :is(a, button), .lineage a { position: relative; z-index: 1; }
-.cardStats { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); font-size: var(--text-sm); padding-top: var(--s-2); }
-.lifecycle[data-lifecycle] { color: var(--text-soft); background: transparent; border-color: transparent; padding-inline: 0; }
-.lineage { color: var(--text-soft); font-size: var(--text-sm); overflow-wrap: anywhere; }
-/* Violet is the tile's one action cue; opaque ink/fill keeps its contrast
-   independent of the underlying art and matches the sidebar badge. */
-.cardStats [data-deck-waiting] { background: var(--deck-waiting-bg); color: var(--deck-waiting-ink); }
-.actions { position: absolute; top: var(--s-4); right: var(--s-4); z-index: 3; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-8) var(--s-7); margin: 0; padding: 0; list-style: none; }
+@media (max-width: 1099px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 719px) { .grid { gap: var(--s-7) var(--s-5); } }
+
+.tile { position: relative; display: flex; flex-direction: column; min-width: 0; }
+.name { margin: var(--s-5) 0 var(--s-1); font-size: var(--text-lg); font-weight: 600; line-height: 1.3; letter-spacing: -0.005em; overflow-wrap: anywhere; }
+/* The name's link covers the tile; focus draws round the whole tile. */
+.link::after { content: ""; position: absolute; inset: calc(-1 * var(--s-2)); border-radius: var(--r-md); }
+.link:focus-visible { outline: none; }
+.link:focus-visible::after { outline: var(--focus-width) solid var(--sel); }
+.tile:hover > :first-child { box-shadow: inset 0 0 0 1px var(--line-hover); }
+.commander, .lineage { color: var(--text-soft); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.commander :is(a, button), .lineage a, .meta :is(a, button) { position: relative; z-index: 1; }
+.commander button { color: inherit; border-bottom: 0; }
+.commander button:hover { text-decoration: underline; }
+.meta { display: flex; align-items: center; gap: var(--s-4); margin-top: var(--s-3); color: var(--text-soft); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.meta > [data-end] { margin-left: auto; color: var(--text); }
+
+/* Owner actions: a glass button over the plate's corner. */
+.actions { position: absolute; top: var(--s-5); right: var(--s-5); z-index: 3; }
 .actions button {
-  width: var(--h-lg);
-  height: var(--h-lg);
-  border: 1px solid transparent;
-  border-radius: var(--r-pill);
-  background: var(--glass);
-  backdrop-filter: var(--glass-filter);
-  box-shadow: var(--glass-edge);
-  color: var(--text);
+  width: var(--h-lg); height: var(--h-lg); border: 1px solid transparent; border-radius: var(--r-pill);
+  background: var(--glass); backdrop-filter: var(--glass-filter); color: var(--text);
 }
-/* Match the primitive's :not(:disabled) specificity so its translucent
-   white hover cannot replace the tile's dark glass surface. */
-.actions button:is(:hover, :focus-visible, :active, [aria-expanded="true"]):not(:disabled) {
-  background: var(--glass-hover);
-  color: var(--text);
-}
-.actions button:focus-visible { outline-offset: calc(-1 * var(--focus-width)); }
+.actions button:is(:hover, :focus-visible, :active, [aria-expanded="true"]):not(:disabled) { background: var(--glass-hover); color: var(--text); }
 @media (hover: hover) and (pointer: fine) {
   .actions { opacity: 0; pointer-events: none; }
-  .card:is(:hover, :focus-within) .actions,
-  .actions:has(button[aria-expanded="true"]) { opacity: 1; pointer-events: auto; }
+  .tile:is(:hover, :focus-within) .actions, .actions:has(button[aria-expanded="true"]) { opacity: 1; pointer-events: auto; }
 }
-/* Decorate the text itself, rather than the edge of a padded touch target. */
-.commander button {
-  border-bottom: 0;
-  text-decoration: underline dotted;
-  text-decoration-color: var(--text-soft);
-  text-underline-offset: var(--s-1);
-}
-.commander button:hover { text-decoration-color: var(--sel); }
-@media (max-width: 1099px) {
-  .actions button { width: var(--tap); height: var(--tap); }
-}
-@media (hover: none) {
-  .actions button { width: var(--tap); height: var(--tap); }
-  .commander button {
-    --commander-hit-pad: calc((var(--tap) - 1em * var(--leading)) / 2 + var(--s-1) / 2);
-    display: inline-block;
-    min-height: 0;
-    padding-block: var(--commander-hit-pad);
-    margin-block: calc(-1 * var(--commander-hit-pad));
-    line-height: inherit;
-  }
-}
-@media (max-width: 719px) {
-  .commander, .cardStats, .lineage { font-size: var(--text-deck-phone); }
-  .cardStats { --text-xs: var(--text-deck-phone); }
-}
+@media (hover: none) { .actions button { width: var(--tap); height: var(--tap); } }
 
-/* Owner roster polish is scoped away from shared profile tiles. */
-.ownerRoster .cardStats {
-  --text-xs: var(--text-deck-meta);
-  --identity-pip: var(--mana-list-size);
-  font-size: var(--text-deck-meta);
-}
-.ownerRoster .cardStats [role="img"] > span {
-  outline: var(--deck-meta-symbol-ring) solid var(--bg);
-}
-.ownerRoster .cardStats > [data-lifecycle],
-.ownerRoster .cardStats [data-deck-waiting] { min-height: var(--h-sm); }
-.ownerRoster .commander button { text-decoration: none; }
-@media (hover: hover) {
-  .ownerRoster .commander button:is(:hover, :focus) {
-    text-decoration: underline dotted;
-    text-decoration-color: var(--sel);
-  }
+/* A phone shows two across: the name and one line of facts. */
+@media (max-width: 719px) {
+  .name { margin-top: var(--s-4); font-size: var(--text-md); }
+  .commander, .lineage, .meta > [data-wide] { display: none; }
+  .meta { gap: var(--s-3); }
 }

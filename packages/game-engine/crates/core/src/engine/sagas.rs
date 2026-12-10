@@ -1,22 +1,22 @@
-//! Saga rules. CR 505.4, 704.5s, 714.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! Saga rules. CR 505.4, 704.5s, 715.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::CounterKind;
 
 impl RulesTxn {
-    /// CR 714.2d: only the chapter abilities the Saga currently has count.
+    /// CR 715.2d: only the chapter abilities the Saga currently has count.
     #[inline]
     fn final_chapter(&self, object: &Object, sources: Option<&[CardId]>) -> Result<u32, String> {
         final_chapter(self, object, sources)
     }
 
-    /// CR 505.4, 714.3c: one simultaneous placement before priority.
+    /// CR 505.4, 715.3c: one simultaneous placement before priority.
     #[inline]
     pub(super) fn main_phase_lore_group(&self) -> Result<Option<EventGroup>, String> {
         main_phase_lore_group(self)
     }
 
-    /// CR 704.5s, 714.4: any chapter still waiting for placement or on the
+    /// CR 704.5s, 715.4: any chapter still waiting for placement or on the
     /// stack protects its source incarnation, even when its abilities change.
     #[inline]
     pub(super) fn saga_sacrifice(
@@ -70,7 +70,7 @@ fn main_phase_lore_group(txn: &RulesTxn) -> Result<Option<EventGroup>, String> {
         .values()
         .filter(|o| o.controller == player)
     {
-        if txn.final_chapter(object, Some(&sources))? != 0 {
+        if txn.final_chapter(object, Some(sources))? != 0 {
             occurrences.push(ProposedEvent::PutCounters {
                 object: object.id,
                 counters: vec![CounterAmount {

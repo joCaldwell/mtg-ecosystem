@@ -1,7 +1,7 @@
 // Conditions about players: one quantity compared between two players, what
 // a player did earlier in a period, and the collective "your opponents".
 // CR 608.2i (looking back), 700.13 (crimes), 305 (land plays), 121 (draws):
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Comparison, Condition, ObjectFilter, PlayerHistoryAction, PlayerQuantity, PlayerRef } from "../ast.ts";
 import type { ConditionGrammar } from "./conditions.ts";
 import { Cursor } from "./cursor.ts";

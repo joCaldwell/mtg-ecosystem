@@ -1,8 +1,7 @@
 // What is on screen in the deck view that the server does not know about:
-// the grouping, the open tab, the open card, the selection, and whether a
-// review is in progress. One reducer, so the rules between them live in one
-// place — opening a card clears nothing, starting a review switches the panel
-// to Review, and so on.
+// the grouping, the open tab, the open card and the selection. One reducer,
+// so the rules between them live in one place — opening a card clears
+// nothing, choosing a tab closes the card, and so on.
 
 import { createContext, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode, type RefObject } from "react";
 import type { SortBy } from "../../domain/cards.ts";
@@ -32,17 +31,12 @@ export interface DeckUiState {
   tagMatch: TagMatch;
   tagInverted: boolean;
   tab: PanelTab;
+  reviewing: boolean;
   /** The card shown in the side panel, over whichever tab is open. It need
    *  not be in the deck: a proposed add or a card named in a memory opens too. */
   openCard: OpenCard | null;
   /** oracle_ids the owner has selected for a bulk action. Also reported as focus. */
   selected: string[];
-  /** Review mode: pending proposal items are drawn into the list. */
-  reviewing: boolean;
-  /** Index into the pending review units (domain/review.ts). */
-  cursor: number;
-  /** Key of the unit whose rejection reason is being typed. */
-  rejecting: string | null;
   dialog: DeckDialog | null;
 }
 
@@ -54,13 +48,10 @@ type Action =
   | { t: "tagMatch"; value: TagMatch }
   | { t: "tagInverted"; value: boolean }
   | { t: "tab"; value: PanelTab }
+  | { t: "review"; open: boolean }
   | { t: "openCard"; card: OpenCard | null }
   | { t: "toggleSelected"; oracleId: string }
   | { t: "clearSelection" }
-  | { t: "startReview" }
-  | { t: "stopReview" }
-  | { t: "cursor"; index: number }
-  | { t: "rejecting"; key: string | null }
   | { t: "dialog"; value: DeckDialog | null };
 
 const GROUP_BY_KEY = "deck.groupBy";
@@ -86,8 +77,9 @@ function reducer(ui: DeckUiState, action: Action): DeckUiState {
     case "tagInverted":
       return { ...ui, tagInverted: action.value };
     case "tab":
-      // Choosing a tab is asking to see it, so the card panel gets out of the way.
-      return { ...ui, tab: action.value, openCard: null };
+      return { ...ui, tab: action.value, reviewing: false, openCard: null };
+    case "review":
+      return { ...ui, reviewing: action.open, openCard: null };
     case "openCard":
       return { ...ui, openCard: action.card };
     case "toggleSelected": {
@@ -96,14 +88,6 @@ function reducer(ui: DeckUiState, action: Action): DeckUiState {
     }
     case "clearSelection":
       return { ...ui, selected: [] };
-    case "startReview":
-      return { ...ui, reviewing: true, tab: "review", openCard: null, cursor: 0, rejecting: null };
-    case "stopReview":
-      return { ...ui, reviewing: false, rejecting: null };
-    case "cursor":
-      return { ...ui, cursor: Math.max(0, action.index), rejecting: null };
-    case "rejecting":
-      return { ...ui, rejecting: action.key, ...(action.key ? { tab: "review", openCard: null } : {}) };
     case "dialog":
       return { ...ui, dialog: action.value };
   }
@@ -112,6 +96,7 @@ function reducer(ui: DeckUiState, action: Action): DeckUiState {
 export interface DeckUi extends DeckUiState {
   /** The first inspection trigger, retained through card-to-card browsing. */
   cardOrigin: RefObject<HTMLElement | null>;
+  reviewOrigin: RefObject<HTMLElement | null>;
   setGroupBy: (value: GroupBy) => void;
   setSortBy: (value: SortBy) => void;
   setSearchTerm: (value: string) => void;
@@ -119,46 +104,45 @@ export interface DeckUi extends DeckUiState {
   setTagMatch: (value: TagMatch) => void;
   setTagInverted: (value: boolean) => void;
   setTab: (value: PanelTab) => void;
+  openReview: (invoker?: Element | null) => void;
+  closeReview: () => void;
   openCardPanel: (card: OpenCard | null | Promise<OpenCard | null>, invoker?: Element | null) => void;
   cancelCardLookup: () => void;
   toggleSelected: (oracleId: string) => void;
   clearSelection: () => void;
-  startReview: () => void;
-  stopReview: () => void;
-  setCursor: (index: number) => void;
-  setRejecting: (key: string | null) => void;
   openDialog: (value: DeckDialog) => void;
   closeDialog: () => void;
 }
 
 const DeckUiContext = /* @__PURE__ */ createContext<DeckUi | null>(null);
 
-export function DeckUiProvider({ children }: { children: ReactNode }) {
+/** `groupBy` fixes a reader's first grouping and keeps their choice out of the owner's saved one. */
+export function DeckUiProvider({ children, groupBy: fixedGroupBy }: { children: ReactNode; groupBy?: GroupBy }) {
   const cardOrigin = useRef<HTMLElement | null>(null);
+  const reviewOrigin = useRef<HTMLElement | null>(null);
   const currentCard = useRef<OpenCard | null>(null);
   const inspectionEpoch = useRef(0);
   const [ui, dispatch] = useReducer(reducer, null, (): DeckUiState => ({
-    groupBy: localStorage.getItem(GROUP_BY_KEY) === "type" ? "type" : "slot",
+    groupBy: fixedGroupBy ?? (localStorage.getItem(GROUP_BY_KEY) === "type" ? "type" : "slot"),
     sortBy: storedSortBy(),
     searchTerm: "",
     tagIds: [],
     tagMatch: "any",
     tagInverted: false,
     tab: "brief",
+    reviewing: false,
     openCard: null,
     selected: [],
-    reviewing: false,
-    cursor: 0,
-    rejecting: null,
     dialog: null,
   }));
   currentCard.current = ui.openCard;
 
   useEffect(() => () => { inspectionEpoch.current++; }, []);
 
+  const persistGroupBy = fixedGroupBy === undefined;
   useEffect(() => {
-    localStorage.setItem(GROUP_BY_KEY, ui.groupBy);
-  }, [ui.groupBy]);
+    if (persistGroupBy) localStorage.setItem(GROUP_BY_KEY, ui.groupBy);
+  }, [ui.groupBy, persistGroupBy]);
 
   useEffect(() => {
     localStorage.setItem(SORT_BY_KEY, ui.sortBy);
@@ -179,6 +163,12 @@ export function DeckUiProvider({ children }: { children: ReactNode }) {
       setTagMatch: (value: TagMatch) => dispatch({ t: "tagMatch", value }),
       setTagInverted: (value: boolean) => dispatch({ t: "tagInverted", value }),
       setTab: (value: PanelTab) => { cancelCardLookup(); dispatch({ t: "tab", value }); window.dispatchEvent(new Event("deck-details")); },
+      openReview: (invoker = document.activeElement) => {
+        cancelCardLookup();
+        reviewOrigin.current = invoker instanceof HTMLElement ? invoker : null;
+        dispatch({ t: "review", open: true });
+      },
+      closeReview: () => { cancelCardLookup(); dispatch({ t: "review", open: false }); },
       openCardPanel: (card: OpenCard | null | Promise<OpenCard | null>, invoker = document.activeElement) => {
         const epoch = ++inspectionEpoch.current;
         if (!(card instanceof Promise)) return showCard(card, invoker);
@@ -190,16 +180,12 @@ export function DeckUiProvider({ children }: { children: ReactNode }) {
       cancelCardLookup,
       toggleSelected: (oracleId: string) => dispatch({ t: "toggleSelected", oracleId }),
       clearSelection: () => dispatch({ t: "clearSelection" }),
-      startReview: () => { cancelCardLookup(); dispatch({ t: "startReview" }); },
-      stopReview: () => dispatch({ t: "stopReview" }),
-      setCursor: (index: number) => dispatch({ t: "cursor", index }),
-      setRejecting: (key: string | null) => { if (key) cancelCardLookup(); dispatch({ t: "rejecting", key }); },
       openDialog: (value: DeckDialog) => { cancelCardLookup(); dispatch({ t: "dialog", value }); },
       closeDialog: () => dispatch({ t: "dialog", value: null }),
     };
   }, []);
 
-  return <DeckUiContext.Provider value={{ ...ui, ...actions, cardOrigin }}>{children}</DeckUiContext.Provider>;
+  return <DeckUiContext.Provider value={{ ...ui, ...actions, cardOrigin, reviewOrigin }}>{children}</DeckUiContext.Provider>;
 }
 
 export function useDeckUi(): DeckUi {

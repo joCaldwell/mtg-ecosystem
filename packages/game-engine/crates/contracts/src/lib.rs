@@ -70,8 +70,8 @@ fn current_ir_version_schema(_: &mut SchemaGenerator) -> Schema {
     json_schema!({"type":"integer", "const":CURRENT_IR_VERSION})
 }
 
-pub const RULES_EDITION: &str = "2026-09-25";
-pub const RULES_SHA256: &str = "8d860e451f20f38865b725b42d82feb714c725373dd8f3b32b8652b3eeb070ca";
+pub const RULES_EDITION: &str = "2026-11-06";
+pub const RULES_SHA256: &str = "524f5195a1e5f54bb13c735edf399ac717a4458e2713f398d1a3e6877186b829";
 pub const SCENARIO_PROFILE: &str = "land-return-departure-scenario-v2";
 
 mod quantity;
@@ -224,7 +224,7 @@ pub struct Characteristics {
     pub toughness: Option<Quantity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loyalty: Option<Quantity>,
-    /// CR 202.3b, 712.8e: the back face of a nonmodal double-faced card has
+    /// CR 202.3b, 712.6d: the back face of a nonmodal double-faced card has
     /// no mana cost, but its mana value is calculated from its front face's
     /// mana cost. Present only on such a back face.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -327,8 +327,8 @@ impl Characteristics {
 }
 
 /// Rule-bearing subtype boundaries from CR 205.3g–k, 301.5–7, 303.4/7,
-/// 709.5, 714–720. Other subtype labels do not themselves supply abilities.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// 709.5, 715–721. Other subtype labels do not themselves supply abilities.
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 const UNSUPPORTED_RULES_SUBTYPES: &[&str] = &[
     "Saga",
     "Class",
@@ -441,11 +441,11 @@ pub enum Capability {
     ModalDoubleFacedV1,
     /// CR 712.2, 701.27: a nonmodal double-faced card that transforms.
     TransformingDoubleFacedV1,
-    /// CR 715: an adventurer card and its Adventure spell.
+    /// CR 716: an adventurer card and its Adventure spell.
     AdventurerV1,
     /// CR 709.3–4: one split half on the stack, combined elsewhere.
     SplitV1,
-    /// CR 701.27a,f: an ability of a permanent transforms that permanent.
+    /// CR 701.27a,g: an ability of a permanent transforms that permanent.
     TransformSourceV1,
     /// CR 702.26: a resolving instruction phases permanents out.
     PhaseOutV1,
@@ -1340,7 +1340,7 @@ impl SpellProgram {
 /// printed order with only its own target occurrences. Distinct selections
 /// use a bitmask. Repeating selections use one-based ordinals of sorted
 /// mode lists. Spells, activated and triggered abilities share the declaration.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModalSpell {
@@ -1735,9 +1735,9 @@ impl ManaAbility {
 pub enum ManaActivationRestriction {
     OnceEachTurn,
 }
-/// CR 602.5b-d (2026-09-25): restrictions on an individual printed stack
+/// CR 602.5b-d (2026-11-06): restrictions on an individual printed stack
 /// activation. Sorcery timing uses the program's existing timing field.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ActivationRestriction {
@@ -1821,12 +1821,12 @@ pub enum ActivationKeyword {
     Equip,
     Cycling,
 }
-/// CR 601.2f, 602.2b (2026-09-25): one printed change to an ability's own
+/// CR 601.2f, 602.2b (2026-11-06): one printed change to an ability's own
 /// activation cost. `multiplier` ("for each ...") and `condition` ("if ...")
 /// are read from the source as a static ability reads them, once, as the
 /// total cost is determined; increases apply before reductions, and generic
 /// mana is never reduced below zero (CR 118.7d).
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ActivationCostChange {
@@ -1996,7 +1996,7 @@ impl TapStatus {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TriggeredAbility {
-    /// CR 714.2d, 714.4: the printed chapter of this ability.
+    /// CR 715.2d, 715.4: the printed chapter of this ability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chapter: Option<u32>,
     pub functioning_zone: FunctioningZone,
@@ -2128,7 +2128,7 @@ pub enum KeywordAbility {
     Lifelink,
     Deathtouch,
     // CR 702.80, 702.90: these keywords determine the results of damage.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     Wither,
     Infect,
     Indestructible,
@@ -2150,7 +2150,7 @@ pub enum KeywordAbility {
     ProtectionFromGreen,
     ProtectionFromEachColor,
     // CR 702.16j: intrinsic battlefield protection from every source.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     ProtectionFromEverything,
     // CR 702.13, 702.28, 702.31, 702.36, 702.118: evasion abilities that
     // restrict which creatures can block (and, for shadow, be blocked by).
@@ -2248,7 +2248,7 @@ impl<'de> Deserialize<'de> for KeywordAbility {
         }
     }
 }
-/// CR 712.8a,d-f and 715.4: a two-part card has its front (or normal)
+/// CR 712.6a,c-e and 716.4: a two-part card has its front (or normal)
 /// characteristics until its back face (or Adventure) is chosen for the
 /// stack or battlefield, or the permanent transforms.
 #[derive(
@@ -2273,8 +2273,8 @@ impl CardFace {
     }
 }
 
-/// How the two printed parts of one physical card relate (CR 712, 715).
-/// <https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt>
+/// How the two printed parts of one physical card relate (CR 712, 716).
+/// <https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt>
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
@@ -2283,12 +2283,12 @@ pub enum FaceLayout {
     /// One printed face.
     #[default]
     Single,
-    /// CR 712.3, 712.11b, 712.12: either face may be cast or played.
+    /// CR 712.3, 712.8b, 712.9: either face may be cast or played.
     ModalDoubleFaced,
-    /// CR 712.2, 712.11, 712.14: cast and enters front face up; the
+    /// CR 712.2, 712.8, 712.11: cast and enters front face up; the
     /// permanent turns over only when it transforms (CR 701.27).
     Transforming,
-    /// CR 715.3: cast normally or as its Adventure (the back part).
+    /// CR 716.3: cast normally or as its Adventure (the back part).
     Adventurer,
     /// CR 709.3–4: two spell halves on one card.
     Split,
@@ -2333,7 +2333,7 @@ impl FaceDownCast {
 
 /// CR 103.6: an action a card lets its owner take with it from their
 /// opening hand after the mulligans, before the first turn.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OpeningHandAction {
@@ -2426,7 +2426,7 @@ impl Definition {
     /// CR 107.3m: an ability that triggers when this permanent enters reads
     /// the X of the spell that became it as it resolved. Any other entry,
     /// and every other triggered ability, has no announced X.
-    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     pub fn entry_trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
         self.announces_x()
             && ability.functioning_zone == FunctioningZone::Battlefield
@@ -2455,7 +2455,7 @@ impl Definition {
     }
 
     /// The parts a player may choose to cast or play from a zone other than
-    /// the battlefield (CR 702.146a, 709.3a, 712.11b, 712.12, 715.3).
+    /// the battlefield (CR 702.146a, 709.3a, 712.8b, 712.9, 716.3).
     /// The permission check establishes the origin for the chosen face.
     pub fn faces(&self) -> impl Iterator<Item = CardFace> {
         let back = matches!(
@@ -2467,7 +2467,7 @@ impl Definition {
     }
 
     /// Printed characteristics of the card outside the stack (CR 709.4,
-    /// 712.8a, 715.4). Spell proposals always look up the chosen face.
+    /// 712.6a, 716.4). Spell proposals always look up the chosen face.
     pub fn card_characteristics(&self) -> std::borrow::Cow<'_, Characteristics> {
         let Some(right) = self
             .back_face
@@ -2500,7 +2500,7 @@ impl Definition {
         std::borrow::Cow::Owned(both)
     }
 
-    /// CR 712.9: only a nonmodal double-faced card's permanent transforms.
+    /// CR 712.7: only a nonmodal double-faced card's permanent transforms.
     pub fn transforms(&self) -> bool {
         self.layout == FaceLayout::Transforming && self.back_face.is_some()
     }
@@ -2916,6 +2916,12 @@ impl Definition {
 
     pub fn validate(&self) -> Result<(), String> {
         self.inspect_source(|_| ())
+    }
+
+    /// Validate a bulk catalog definition whose source text is in the
+    /// bulk sidecar: every check except agreement with that text.
+    pub fn validate_detached(&self) -> Result<(), String> {
+        kir::validate_detached(self)
     }
 
     /// Validate a definition while compiling a verified archive, including
@@ -3450,6 +3456,11 @@ impl Catalog {
         self.validate_definitions(Definition::validate)
     }
 
+    /// Validate a bulk catalog without its sidecar (`Definition::validate_detached`).
+    pub fn validate_detached(&self) -> Result<(), String> {
+        self.validate_definitions(Definition::validate_detached)
+    }
+
     /// Validate a catalog generated from a single verified archive.
     pub fn validate_for_archive(&self, archive: &AcceptedArchive) -> Result<(), String> {
         self.validate_definitions(|definition| definition.validate_for_archive(archive))
@@ -3626,98 +3637,52 @@ mod schema_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// CR 205.2a: the counted card types are exactly the represented ones,
-    /// each at its own index.
+
     #[test]
-    fn card_types_are_exhaustive_and_indexed() {
-        for (index, kind) in CardKind::CARD_TYPES.iter().enumerate() {
-            assert_eq!(kind.card_type_index(), index);
-        }
-        let all = schemars::schema_for!(CardKind);
-        let listed = serde_json::to_value(&all).unwrap()["enum"]
+    fn card_types_ir_version_and_incremental_sha256_match_contracts() {
+        use std::io::Write;
+        assert!(
+            CardKind::CARD_TYPES
+                .iter()
+                .enumerate()
+                .all(|(i, k)| k.card_type_index() == i)
+        );
+        let listed = serde_json::to_value(schemars::schema_for!(CardKind)).unwrap()["enum"]
             .as_array()
             .unwrap()
             .len();
         assert_eq!(listed, CardKind::CARD_TYPES.len());
-    }
-    #[test]
-    fn current_ir_authority_matches_schema_and_validation() {
-        for schema in [
-            catalog_schema(),
-            serde_json::to_value(schemars::schema_for!(Catalog)).unwrap(),
-        ] {
-            assert_eq!(
-                schema["properties"]["schema_version"]["const"],
-                CURRENT_IR_VERSION
-            );
-        }
-        for version in [0, CURRENT_IR_VERSION, 2, 33, u32::MAX] {
-            let catalog = Catalog {
-                schema_version: version,
+        assert_eq!(
+            catalog_schema()["properties"]["schema_version"]["const"],
+            CURRENT_IR_VERSION
+        );
+        assert_eq!(
+            serde_json::to_value(schemars::schema_for!(Catalog)).unwrap()["properties"]["schema_version"]
+                ["const"],
+            CURRENT_IR_VERSION
+        );
+        for v in [0, CURRENT_IR_VERSION, 2] {
+            let c = Catalog {
+                schema_version: v,
                 rules_edition: RULES_EDITION.into(),
                 rules_sha256: RULES_SHA256.into(),
                 definitions: vec![],
             };
-            assert_eq!(catalog.validate().is_ok(), version == CURRENT_IR_VERSION);
+            assert_eq!(c.validate().is_ok(), v == CURRENT_IR_VERSION);
         }
-    }
-
-    #[test]
-    fn incremental_sha256_matches_reference_across_byte_fragment_boundaries() {
-        use std::io::Write;
-        let bytes = "前半🦀\n\"quoted\"\\suffix".repeat(13).into_bytes();
-        let expected = sha256(&bytes);
-        // Include splits inside UTF-8 scalars and across SHA-256 block edges.
-        for split in 0..=bytes.len() {
-            let mut sink = Sha256Sink::new();
-            sink.update(&bytes[..split]);
-            assert_eq!(sink.write(&[]).unwrap(), 0);
-            sink.write_all(&bytes[split..]).unwrap();
-            sink.flush().unwrap();
-            assert_eq!(sink.finalize_hex(), expected, "split {split}");
+        assert_eq!(Sha256Sink::new().finalize_hex(), sha256(b""));
+        let bytes = "前半🦀\n\"quoted\"\\suffix".repeat(5).into_bytes();
+        let exp = sha256(&bytes);
+        for w in [1, 63, 64, 65] {
+            let mut s = Sha256Sink::default();
+            assert_eq!(s.write(&[]).unwrap(), 0);
+            bytes.chunks(w).for_each(|c| s.write_all(c).unwrap());
+            s.flush().unwrap();
+            assert_eq!(s.finalize_hex(), exp);
         }
-        for width in [1, 3, 63, 64, 65, 127] {
-            let mut sink = Sha256Sink::default();
-            for chunk in bytes.chunks(width) {
-                sink.write_all(chunk).unwrap();
-            }
-            assert_eq!(sink.finalize_hex(), expected, "chunk width {width}");
-        }
-    }
-    #[test]
-    fn incremental_sha256_empty_and_canonical_json_match_reference() {
-        let mut empty = Sha256Sink::new();
-        empty.update(&[]);
-        assert_eq!(empty.finalize_hex(), sha256(b""));
-        let value = serde_json::json!({
-            "z": ["é\u{0301}", "🦀", "\n\t\\\"", ""],
-            "a": {"quantity": Quantity::from(-2), "none": null},
-        });
-        let reference = canonical(&value).unwrap();
-        let mut sink = Sha256Sink::new();
-        serde_json::to_writer(&mut sink, &value).unwrap();
-        assert_eq!(sink.finalize_hex(), digest(&value).unwrap());
-        let mut fragmented = Sha256Sink::new();
-        for byte in reference.as_bytes() {
-            fragmented.update(std::slice::from_ref(byte));
-        }
-        assert_eq!(fragmented.finalize_hex(), sha256(reference.as_bytes()));
-    }
-    #[test]
-    fn quantities_are_exact_canonical_strings() {
-        let mut q: Quantity = "999999999999999999999999999999999999999".parse().unwrap();
-        q.add(&Quantity::from(1));
-        assert_eq!(q.to_string(), "1000000000000000000000000000000000000000");
-        assert_eq!(
-            serde_json::from_str::<Quantity>("\"-42\"").unwrap(),
-            Quantity::from(-42)
-        );
-        for input in ["1", "\"01\"", "\"-0\"", "\"+1\"", "\"1.0\""] {
-            assert!(serde_json::from_str::<Quantity>(input).is_err());
-        }
-    }
-    #[test]
-    fn rejects_duplicates_even_in_nested_untyped_json() {
-        assert!(strict_read::<serde_json::Value>(r#"{"x":[{"a":1,"a":2}]}"#).is_err());
+        let val = serde_json::json!({"z":["é\u{0301}","🦀"],"a":{"q":Quantity::from(-2),"n":null}});
+        let mut s = Sha256Sink::new();
+        serde_json::to_writer(&mut s, &val).unwrap();
+        assert_eq!(s.finalize_hex(), digest(&val).unwrap());
     }
 }

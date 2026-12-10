@@ -1,7 +1,10 @@
 //! Host-private, length-prefixed stdio protocol. Never route these DTOs to HTTP.
 pub use crate::worker::WorkerIdentity;
 use crate::{
-    protocol::{CommandEnvelope, CommandExecution, ExecutionStatus, StreamPage, SubmissionResult},
+    protocol::{
+        AutopilotRequest, AutopilotResult, CommandEnvelope, CommandExecution, ExecutionStatus,
+        SubmissionResult,
+    },
     worker::{ClockControl, Worker},
 };
 use mtg_contracts::{Catalog, strict_read};
@@ -28,6 +31,7 @@ pub enum WorkerCommand {
     Page { seat: u8, after: u64, limit: u32 },
     Execution { seat: u8, command_id: String },
     Clock { control: ClockControl },
+    Autopilot { seat: u8, request: AutopilotRequest },
     Shutdown,
 }
 impl WorkerCommand {
@@ -36,11 +40,12 @@ impl WorkerCommand {
             Self::Submit { seat, .. }
             | Self::CancelQueued { seat, .. }
             | Self::Page { seat, .. }
-            | Self::Execution { seat, .. } => Some(*seat),
+            | Self::Execution { seat, .. }
+            | Self::Autopilot { seat, .. } => Some(*seat),
             _ => None,
         };
         if seat.is_some_and(|seat| seat >= 4)
-            || matches!(self, Self::Page {limit,..} if !(1..=32).contains(limit))
+            || matches!(self, Self::Page {limit,..} if !(1..=crate::recent::PAGE_ENTRIES).contains(limit))
             || matches!(self, Self::Execution {command_id,..}
                 if command_id.len()!=32 || !command_id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
         {
@@ -97,8 +102,15 @@ pub enum WorkerReply {
         status: ExecutionStatus,
         heads: Heads,
     },
+    Autopilot {
+        result: AutopilotResult,
+        status: ExecutionStatus,
+        heads: Heads,
+    },
+    /// `page` is the worker's stream page JSON, forwarded to HTTP unparsed.
     Page {
-        page: Box<StreamPage>,
+        entries: u32,
+        page: RawJson,
     },
     Execution {
         execution: Option<CommandExecution>,
@@ -114,7 +126,8 @@ impl WorkerReply {
             Self::Ready { ready } => Some(&ready.status),
             Self::Submission { status, .. }
             | Self::Advanced { status, .. }
-            | Self::Clocked { status, .. } => Some(status),
+            | Self::Clocked { status, .. }
+            | Self::Autopilot { status, .. } => Some(status),
             _ => None,
         }
     }
@@ -123,9 +136,36 @@ impl WorkerReply {
             Self::Ready { ready } => Some(ready.heads),
             Self::Submission { heads, .. }
             | Self::Advanced { heads, .. }
-            | Self::Clocked { heads, .. } => Some(*heads),
+            | Self::Clocked { heads, .. }
+            | Self::Autopilot { heads, .. } => Some(*heads),
             _ => None,
         }
+    }
+}
+/// JSON bytes carried inside a frame without being parsed.
+#[derive(Clone, Debug, Serialize)]
+#[serde(transparent)]
+pub struct RawJson(Box<serde_json::value::RawValue>);
+impl RawJson {
+    pub fn new(json: String) -> Result<Self, String> {
+        serde_json::value::RawValue::from_string(json)
+            .map(Self)
+            .map_err(|e| e.to_string())
+    }
+    pub fn get(&self) -> &str {
+        self.0.get()
+    }
+}
+impl PartialEq for RawJson {
+    fn eq(&self, other: &Self) -> bool {
+        self.get() == other.get()
+    }
+}
+impl Eq for RawJson {}
+impl<'de> Deserialize<'de> for RawJson {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Self::new(value.to_string()).map_err(serde::de::Error::custom)
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -209,6 +249,41 @@ pub fn decode<T: DeserializeOwned + Serialize>(body: &[u8]) -> Result<T, FrameEr
     }
     let text = std::str::from_utf8(body).map_err(|_| FrameError::Invalid)?;
     crate::codec::exact(text).map_err(|_| FrameError::Invalid)
+}
+/// A reply frame; a Page reply keeps its page bytes unparsed (the parent only
+/// forwards them), every other reply decodes exactly.
+pub fn decode_reply(body: &[u8]) -> Result<ReplyFrame, FrameError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Frame<'a> {
+        ipc_version: u32,
+        request_id: u64,
+        #[serde(borrow)]
+        reply: &'a serde_json::value::RawValue,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct PageReply {
+        reply: String,
+        entries: u32,
+        page: Box<serde_json::value::RawValue>,
+    }
+    if body.is_empty() || body.len() > MAX_FRAME_BYTES {
+        return Err(FrameError::Oversized);
+    }
+    let text = std::str::from_utf8(body).map_err(|_| FrameError::Invalid)?;
+    let frame: Frame = serde_json::from_str(text).map_err(|_| FrameError::Invalid)?;
+    match serde_json::from_str::<PageReply>(frame.reply.get()) {
+        Ok(page) if page.reply == "page" => Ok(ReplyFrame {
+            ipc_version: frame.ipc_version,
+            request_id: frame.request_id,
+            reply: WorkerReply::Page {
+                entries: page.entries,
+                page: RawJson(page.page),
+            },
+        }),
+        _ => decode(body),
+    }
 }
 pub fn read_frame<R: Read, T: DeserializeOwned + Serialize>(
     reader: &mut R,
@@ -339,8 +414,12 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
         },
         WorkerCommand::Page { seat, after, limit } => {
             match worker.stream_page(seat, after, limit) {
-                Ok(page) => WorkerReply::Page {
-                    page: Box::new(page),
+                Ok(page) => match RawJson::new(page.json) {
+                    Ok(json) => WorkerReply::Page {
+                        entries: page.entries,
+                        page: json,
+                    },
+                    Err(reason) => failure(&reason),
                 },
                 Err(reason)
                     if reason == "invalid private page bound"
@@ -385,6 +464,26 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
                 Err(reason) => failure(&reason),
             }
         }
+        WorkerCommand::Autopilot { seat, request } => {
+            let token = request.pay.as_ref().map(|pay| pay.token.clone());
+            let mut paying = false;
+            match worker.step(Instant::now(), |worker, _| {
+                paying = worker.set_autopilot(seat, request)?;
+                Ok(worker.host_state().phase.execution_status())
+            }) {
+                // The step ran the payment: it is paying only once it moved
+                // past the decision the client asked from.
+                Ok(status) => WorkerReply::Autopilot {
+                    result: AutopilotResult {
+                        protocol_version: crate::protocol::PROTOCOL_VERSION,
+                        paying: paying && worker.open_decision(seat) != token,
+                    },
+                    status,
+                    heads: worker.host_state().viewer_cursors,
+                },
+                Err(reason) => failure(&reason),
+            }
+        }
         WorkerCommand::Shutdown => match worker.flush_clock(Instant::now()) {
             Ok(()) => WorkerReply::Stopped,
             Err(reason) => failure(&reason),
@@ -419,7 +518,7 @@ pub fn run_child(
         }
         let config: MatchConfig =
             strict_read(&bounded_file(config, 65_536)?).map_err(|_| "worker config invalid")?;
-        Worker::create(directory, catalog, config, match_id, Instant::now())?
+        Worker::open(directory, catalog, config, match_id, Instant::now())?
     } else {
         Worker::recover(directory, catalog, match_id, Instant::now())?
     };

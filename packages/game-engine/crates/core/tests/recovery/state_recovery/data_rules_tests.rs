@@ -1,36 +1,24 @@
-//! Private catalog-domain regressions; no widened public admission is claimed.
+//! Private catalog-domain regressions for match profiles.
 use super::*;
 
 #[test]
-fn profile_data_is_strict_and_every_default_pod_is_admitted() {
-    for profile in MATCH_PROFILES.iter() {
-        validate_pod(
-            profile.catalog(),
-            &MatchConfig::for_profile(&profile.name, [0; 32], PlayerId(0)).unwrap(),
-        )
-        .unwrap();
-        let mut raw = serde_json::to_value(profile).unwrap();
-        raw["commander_policy"]["color_identity"] = "ignore".into();
-        assert!(strict_read::<MatchProfile>(&raw.to_string()).is_err());
-        raw = serde_json::to_value(profile).unwrap();
-        raw["unexpected"] = true.into();
-        assert!(strict_read::<MatchProfile>(&raw.to_string()).is_err());
-    }
-}
-
-#[test]
-fn feature_requests_reject_unreviewed_mechanics_and_ignore_profile_names() {
+fn profile_data_features_and_default_pods_are_strict() {
     for p in MATCH_PROFILES.iter() {
-        p.validate_requested_features(p.catalog()).unwrap();
+        let cat = p.catalog();
+        let cfg = MatchConfig::for_profile(&p.name, [0; 32], PlayerId(0)).unwrap();
+        validate_pod(cat, &cfg).unwrap();
+        p.validate_requested_features(cat).unwrap();
+        let base = serde_json::to_value(p).unwrap();
+        let (mut r1, mut r2) = (base.clone(), base.clone());
+        r1["commander_policy"]["color_identity"] = "ignore".into();
+        r2["unexpected"] = true.into();
+        assert!(strict_read::<MatchProfile>(&r1.to_string()).is_err());
+        assert!(strict_read::<MatchProfile>(&r2.to_string()).is_err());
         if p.search || p.hosted {
-            let mut raw = serde_json::to_value(p).unwrap();
-            raw["name"] = "renamed-reviewed-probe".into();
-            MatchProfile::load(
-                &raw.to_string(),
-                &canonical(p.catalog()).unwrap(),
-                &p.banned_list_raw,
-            )
-            .unwrap();
+            let mut ren = base;
+            ren["name"] = "renamed-reviewed-probe".into();
+            let raw_cat = canonical(cat).unwrap();
+            MatchProfile::load(&ren.to_string(), &raw_cat, &p.banned_list_raw).unwrap();
         }
     }
 }
@@ -38,24 +26,15 @@ fn feature_requests_reject_unreviewed_mechanics_and_ignore_profile_names() {
 #[test]
 fn build_profile_loader_rejects_malformed_data_and_out_of_range_layouts() {
     let p = &MATCH_PROFILES[0];
-    for (field, value) in [
-        (
-            "completion",
-            serde_json::json!({"rotate": true, "homogeneous_seats": [0, 4]}),
-        ),
-        ("search", serde_json::json!("yes")),
-        ("decks", serde_json::json!([])),
-        ("unexpected", serde_json::json!(true)),
-    ] {
+    let cat = canonical(p.catalog()).unwrap();
+    let cases = serde_json::json!([
+        ["completion", {"rotate": true, "homogeneous_seats": [0, 4]}],
+        ["search", "yes"], ["decks", []], ["unexpected", true]
+    ]);
+    for row in cases.as_array().unwrap() {
         let mut raw = serde_json::to_value(p).unwrap();
-        raw[field] = value;
-        assert!(matches!(
-            MatchProfile::load(
-                &raw.to_string(),
-                &canonical(p.catalog()).unwrap(),
-                &p.banned_list_raw
-            ),
-            Err(ProfileError::InvalidProfile { .. })
-        ));
+        raw[row[0].as_str().unwrap()] = row[1].clone();
+        let res = MatchProfile::load(&raw.to_string(), &cat, &p.banned_list_raw);
+        assert!(matches!(res, Err(ProfileError::InvalidProfile { .. })));
     }
 }

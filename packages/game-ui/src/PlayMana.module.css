@@ -50,13 +50,7 @@
   box-shadow: inset 0 0 0 1px var(--game-line);
   color: var(--game-text);
 }
-.head { display: flex; align-items: center; justify-content: space-between; block-size: 1.125rem; }
-.caption {
-  color: var(--game-muted);
-  font: 650 .625rem/1 var(--game-sans);
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
+.head { display: flex; align-items: center; justify-content: flex-end; block-size: 1.125rem; }
 .empty {
   padding: .1875rem .375rem;
   border: 0;

@@ -3,7 +3,7 @@
 // to it": the current attachment relation (CR 301.5, 303.4, 701.3). A
 // definite subject is tested itself; an indefinite or numeric subject asks
 // how many matching objects are attached, never one chosen object.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Comparison, Condition, ObjectFilter, ObjectRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

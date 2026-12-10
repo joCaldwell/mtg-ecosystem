@@ -46,8 +46,7 @@ export function fromPublic(shared: PublicDeckState): ReadOnlyDeckModel {
   };
 }
 
-/** The owner's own deck, read on a phone: everything they may see, with
- *  pending proposals left in the list state so they are drawn in place. */
+/** The owner's own deck, read on a phone: everything they may see. */
 export function fromOwner(state: DeckState): ReadOnlyDeckModel {
   const t = state.power.target, a = state.power.assessment;
   return {
@@ -75,8 +74,8 @@ export function fromOwner(state: DeckState): ReadOnlyDeckModel {
   };
 }
 
-/** "Scryfall · TCGplayer · USD · 2026-10-25": where a price estimate comes from. */
+/** "Scryfall, TCGplayer, USD, 2026-10-25": where a price estimate comes from. */
 export function priceSource(price: ReadOnlyDeckModel["price"]): string {
   const store = price.store === "tcgplayer" ? "TCGplayer" : price.store === "cardmarket" ? "Cardmarket" : price.store;
-  return [price.source, store, price.currency, price.as_of?.slice(0, 10)].filter(Boolean).join(" · ");
+  return [price.source, store, price.currency, price.as_of?.slice(0, 10)].filter(Boolean).join(", ");
 }

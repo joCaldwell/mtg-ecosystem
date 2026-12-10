@@ -42,7 +42,7 @@ export function ManaDistribution({ series }: { series: [ManaSeries, ManaSeries] 
           <th key={`${s.title}-share`} scope="col"><span className="visually-hidden">Share</span></th>,
         ])}</tr>
       </thead>
-      <tbody>{STAT_COLOURS.map(({ id, name }) => <tr key={id}>
+      <tbody>{STAT_COLOURS.filter(({ id }) => series.some(s => s.distribution.rows.some(r => r.id === id && r.count > 0))).map(({ id, name }) => <tr key={id}>
         <th scope="row"><span className={styles.colour}><i className={styles[id]} aria-hidden="true" />{name}</span></th>
         {series.map(s => {
           const row = s.distribution.rows.find(r => r.id === id)!;

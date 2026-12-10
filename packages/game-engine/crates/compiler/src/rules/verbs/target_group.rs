@@ -9,7 +9,7 @@
 //! keeps one slot and records its cardinality on the program. A simultaneous
 //! action uses the set of legal members. Order-free effects instead get one
 //! independent leaf per slot, after proving each leaf acts only on its member.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 /// The largest counted occurrence the reviewed group decision announces.
@@ -228,8 +228,13 @@ fn variable_batch(
     )?;
     let step = crate::references::copied(original, step);
     let leaf = lower_step(cx, &step)?;
+    // CR 601.2c: only a battlefield occurrence takes a variable count.
+    let battlefield = matches!(
+        cx.program.targets.first().map(|target| &target.domain),
+        Some(TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent)
+    );
     let instruction = if simultaneous {
-        batch(cx, &[leaf])
+        battlefield.then(|| batch(cx, &[leaf])).flatten()
     } else {
         over_occurrence(leaf)
     }
@@ -350,7 +355,6 @@ pub(super) fn lower(
             run.push(instruction);
         }
     }
-    let out: Vec<Instruction> = runs.into_iter().flatten().collect();
     if cx.program.targets.len() != group.count as usize || cx.program.target_group().is_none() {
         return Err(operand("target", format!("{}:shape", group.code())));
     }
@@ -358,9 +362,14 @@ pub(super) fn lower(
         target.announcement.optional = index as u32 >= group.required;
     }
     if counters {
+        let out: Vec<Instruction> = runs.into_iter().flatten().collect();
         return Ok(Some(vec![placement(cx, &out)?]));
     }
-    Ok(Some(batch(cx, &out).map_or(out, |batch| vec![batch])))
+    // CR 608.2f: each run is one action over the group when it batches.
+    let batched: Option<Vec<Instruction>> = runs.iter().map(|run| batch(cx, run)).collect();
+    Ok(Some(
+        batched.unwrap_or_else(|| runs.into_iter().flatten().collect()),
+    ))
 }
 
 /// CR 608.2b, 608.2f: the per-member placements of one counted occurrence,
@@ -396,10 +405,11 @@ fn placement(cx: &StepCx<'_>, members: &[Instruction]) -> Result<Instruction, Fa
     })
 }
 
-/// CR 603.6a, 603.10a, 608.2b: one checked effect over the entire
-/// occurrence acts simultaneously on its legal members.
-/// Cards in graveyards are put onto the battlefield as one event (CR
-/// 603.6a, 603.10a); their moves to hand or exile stay per-member leaves.
+/// CR 608.2f, 603.2c, 120.3, 613.7b: one instruction over several targets
+/// affects every legal member at once, as one event or one effect with one
+/// timestamp. Each leaf with its member erased must be the same action, and
+/// the result must act on the whole group (`Verb::batches_targets`); a leaf
+/// reading its own member stays a leaf.
 fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
     let graveyard = matches!(
         cx.program.targets[0].domain,
@@ -415,14 +425,22 @@ fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
     {
         return None;
     }
+    let count = leaves.len();
     let what = || SetExpr::Targets {
-        slots: (0..leaves.len() as u32).collect(),
+        slots: (0..count as u32).collect(),
     };
     let effect = |leaf: &Instruction| match leaf.verb()? {
         Verb::Move {
             to: to @ Destination::Battlefield { .. },
             ..
         } if graveyard => Some(Verb::Move {
+            what: what(),
+            to: to.clone(),
+        }),
+        Verb::Move {
+            to: to @ (Destination::Exile | Destination::OwnerHand),
+            ..
+        } => Some(Verb::Move {
             what: what(),
             to: to.clone(),
         }),
@@ -437,19 +455,45 @@ fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
             what: what(),
             regeneration_forbidden: false,
         }),
-        Verb::Move {
-            to: to @ (Destination::Exile | Destination::OwnerHand),
-            ..
-        } => Some(Verb::Move {
-            what: what(),
-            to: to.clone(),
+        // CR 120.3: one damage event dealing the amount to each member.
+        Verb::Damage { source, hits } => match hits.as_slice() {
+            [kir::DamageHit { amount, .. }] => Some(Verb::Damage {
+                source: *source,
+                hits: (0..count as u32)
+                    .map(|slot| kir::DamageHit {
+                        to: vec![kir::DamageTo::Ref {
+                            who: kir::Ref::Target { slot },
+                        }],
+                        amount: amount.clone(),
+                    })
+                    .collect(),
+            }),
+            _ => None,
+        },
+        // CR 611.2c, 613.7b: one continuous effect over the legal members.
+        verb @ Verb::Continuous { changes, until, .. } if verb.uniform_continuous().is_some() => {
+            Some(Verb::Continuous {
+                what: what(),
+                changes: changes.clone(),
+                until: until.clone(),
+            })
+        }
+        Verb::RestrictCombat {
+            affects: kir::CombatProhibitionScope::Target { .. },
+            restriction,
+            until,
+        } => Some(Verb::RestrictCombat {
+            affects: kir::CombatProhibitionScope::Target { target: what() },
+            restriction: *restriction,
+            until: until.clone(),
         }),
         _ => None,
     };
     let first = effect(leaves.first()?)?;
-    leaves
-        .iter()
-        .skip(1)
-        .all(|leaf| effect(leaf).as_ref() == Some(&first))
-        .then(|| cx.act(first))
+    (first.batches_targets(count)
+        && leaves
+            .iter()
+            .skip(1)
+            .all(|leaf| effect(leaf).as_ref() == Some(&first)))
+    .then(|| cx.act(first))
 }

@@ -2,7 +2,7 @@
 // (abilities with {T} or {Q} of a creature that came under its controller's
 // control this turn), 606.3 (one loyalty ability per permanent per turn),
 // 609.4 ("as though" applies only to the stated action).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Duration, Effect, ObjectFilter, ObjectRef, PlayerRef, StaticEffect } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseFilter, parseObjectRef } from "./refs.ts";

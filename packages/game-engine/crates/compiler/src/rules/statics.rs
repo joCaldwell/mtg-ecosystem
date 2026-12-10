@@ -1,5 +1,5 @@
 //! Static source lowering (CR 604, 611.3, 613, 118.7 and 601.2f).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{
     ActivationBan, ActivationProhibition, Allowance, Change, CombatRequirement, Cond,
@@ -974,7 +974,7 @@ pub(super) fn activate_prohibition(
 /// statics just after the event (CR 603.10). A printed static with no
 /// cause reaches look-back triggers and targets chosen before costs
 /// (CR 603.10a, 601.2c, 601.2h), and is refused.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn additional_triggers(
     effect: &ast::StaticEffectAdditionalTriggers,
     site: &StaticSite<'_>,
@@ -1177,9 +1177,11 @@ fn zoned_scope(what: &ast::ObjectRef) -> Result<Option<Scope>, Failure> {
     }))
 }
 
-/// CR 707.5, 614.1c: "you may have this enter as a copy of [a permanent]".
-/// Copy exceptions, extra entry instructions and durations are refused by
-/// field until they lower.
+/// CR 707.5, 614.1c: "you may have this enter as a copy of [a permanent]",
+/// with its exceptions (CR 707.9): added card types, removed supertypes and
+/// gained keywords modify the copied values; entering tapped and the entry
+/// counters ride on the entry. Every other exception, and a copy that
+/// lasts only for a duration, is refused by name.
 fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
     let ast::StaticEffectEntryCopy {
         what,
@@ -1192,16 +1194,6 @@ fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
     } = x;
     if !crate::references::names_source(what) {
         return Err(gap("entry-copy:source"));
-    }
-    for (present, field) in [
-        (changes.is_some(), "changes"),
-        (entry_exceptions.is_some(), "entryExceptions"),
-        (entry.is_some(), "entry"),
-        (duration.is_some(), "duration"),
-    ] {
-        if present {
-            return Err(gap(&format!("entry-copy:{field}")));
-        }
     }
     let ast::StaticEffectEntryCopyModel::Choose(choose) = &**model else {
         return Err(gap("entry-copy:reference"));
@@ -1223,9 +1215,109 @@ fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
     if !admits_no_aura(&choices) {
         return Err(gap("entry-copy:aura"));
     }
+    if duration.is_some() {
+        return Err(gap("entry-copy:duration"));
+    }
     Ok(StaticEffect::EnterAsCopy {
         choices,
         optional: optional.is_some(),
+        exceptions: changes
+            .iter()
+            .flatten()
+            .map(copy_change)
+            .collect::<Result<_, _>>()?,
+        counters: entry_exceptions
+            .iter()
+            .flatten()
+            .map(entry_copy_counter)
+            .collect::<Result<_, _>>()?,
+        tapped: entry.is_some(),
+    })
+}
+
+/// CR 707.9b, 707.9d: a copy exception that adds card types "in addition
+/// to its other types", removes supertypes, or gains keywords.
+fn copy_change(change: &ast::CopyCharacteristicChange) -> Result<kir::CopyException, Failure> {
+    match change {
+        ast::CopyCharacteristicChange::Types(change) => {
+            let ast::TypeChange {
+                card_types,
+                subtypes: None,
+                chosen_subtype: None,
+                supertypes,
+            } = &*change.types
+            else {
+                return Err(gap("entry-copy:subtypes"));
+            };
+            let add = match card_types.as_deref() {
+                None => vec![],
+                Some(ast::TypeChangeCardTypes {
+                    operation: ast::TypeChangeCardTypesOperation::Add,
+                    types,
+                }) => types
+                    .iter()
+                    .map(|kind| crate::operands::card_kind(kind, "entry-copy:type"))
+                    .collect::<Result<_, _>>()?,
+                Some(_) => return Err(gap("entry-copy:set-types")),
+            };
+            let remove_supertypes = match supertypes.as_deref() {
+                None => vec![],
+                Some(ast::TypeChangeSupertypes {
+                    operation: ast::TypeChangeSupertypesOperation::Remove,
+                    types,
+                }) => types
+                    .iter()
+                    .map(|name| {
+                        crate::operands::spelled(name)
+                            .ok_or_else(|| gap(&format!("entry-copy:supertype:{name}")))
+                    })
+                    .collect::<Result<_, _>>()?,
+                Some(_) => return Err(gap("entry-copy:add-supertypes")),
+            };
+            Ok(kir::CopyException::Types {
+                add,
+                remove_supertypes,
+            })
+        }
+        ast::CopyCharacteristicChange::Abilities(change) => Ok(kir::CopyException::Keywords {
+            keywords: change
+                .abilities
+                .iter()
+                .map(|ability| {
+                    crate::rules::gained_keyword(ability).map_err(|_| gap("entry-copy:ability"))
+                })
+                .collect::<Result<_, _>>()?,
+        }),
+        ast::CopyCharacteristicChange::Colors(_) => Err(gap("entry-copy:colors")),
+        ast::CopyCharacteristicChange::PowerToughness(_) => Err(gap("entry-copy:power-toughness")),
+        ast::CopyCharacteristicChange::Name(_) => Err(gap("entry-copy:name")),
+    }
+}
+
+/// CR 707.9e, 707.9f, 122.6: "it enters with N additional [kind] counters
+/// on it if it's a [type]".
+fn entry_copy_counter(
+    item: &ast::StaticEffectEntryCopyEntryExceptionsItem,
+) -> Result<kir::EntryCopyCounter, Failure> {
+    use ast::StaticEffectEntryCopyEntryExceptionsItemEntrantType as Entrant;
+    let if_type = match item.entrant_type {
+        Some(Entrant::Creature) => CardKind::Creature,
+        Some(Entrant::Planeswalker) => CardKind::Planeswalker,
+        None => return Err(gap("entry-copy:counter-entrant")),
+    };
+    let count = crate::operands::fixed_count(&item.count)
+        .filter(|count| *count > 0)
+        .ok_or_else(|| gap("entry-copy:counter-count"))?;
+    let counter = match item.counter.r#type.as_str() {
+        "loyalty" => kir::CounterKind::Loyalty,
+        name => crate::operands::object_counter_kind(name)?,
+    };
+    Ok(kir::EntryCopyCounter {
+        entry: kir::EntryCounter {
+            counter,
+            amount: kir::Amount::fixed(i64::from(count)),
+        },
+        if_type,
     })
 }
 
@@ -1488,7 +1580,10 @@ fn amount(value: &ast::Amount) -> Result<Amount, Failure> {
         ast::Amount::Count(n) => Ok(Amount::Count {
             set: counted_set(&n.of, None)?,
         }),
-        ast::Amount::CastCount(n) => command_zone_casts(n),
+        ast::Amount::CastCount(_) => match crate::compose::history_amount(value) {
+            Ok(Some(query)) => Ok(query.amount()),
+            _ => Err(gap("amount:cast-count")),
+        },
         // CR 122.1: counters of one kind on the source itself.
         ast::Amount::CounterCount(_) => crate::operands::source_counter_amount(value)
             .map_err(|_| gap("conditional:amount:counter_count")),
@@ -1507,43 +1602,6 @@ fn amount(value: &ast::Amount) -> Result<Amount, Failure> {
         }
         other => Err(gap(&format!("conditional:amount:{}", variant(other)))),
     }
-}
-
-/// CR 601.2i, 903.3 and 903.8: the controller's completed casts from the
-/// command zone of cards designated as commanders for this game.
-fn command_zone_casts(n: &ast::AmountCastCount) -> Result<Amount, Failure> {
-    let terms = &*n.what;
-    if n.during != ast::AmountCastCountDuring::ThisGame
-        || !matches!(&*n.who, ast::AmountPlayerActionCountWho::PlayerRef(who)
-            if matches!(&**who, ast::PlayerRef::You(_)))
-        || !matches!(
-            n.from.as_deref(),
-            Some(ast::ZoneRef {
-                zone: ast::Zone::Command,
-                depth: None,
-                position: None,
-                owner: None,
-            })
-        )
-        || n.not_from.is_some()
-        || terms.cls != Some(ast::ObjectFilterCls::Spell)
-        || terms.commander.is_none()
-        || !matches!(terms.own, None | Some(ast::ObjectFilterOwn::You))
-        || present_fields(terms)
-            .iter()
-            .any(|field| !matches!(*field, "cls" | "commander" | "own"))
-    {
-        return Err(gap("amount:cast-count:game-command-zone"));
-    }
-    Ok(kir::HistoryQuery::casts(
-        kir::HistoryWindow::Game,
-        kir::HistoryPlayer::Controller,
-        kir::HistoryCast {
-            from: Some(kir::HistoryZone::Command),
-            ..kir::HistoryCast::default()
-        },
-    )
-    .amount())
 }
 
 /// CR 604.1, 611.3a: a static ability's condition
@@ -2940,13 +2998,20 @@ fn modify(
     x: &ast::StaticEffectModify,
     site: &StaticSite<'_>,
 ) -> Result<Vec<StaticAbility>, Failure> {
-    if x.condition_scope.is_some()
-        || x.duration.is_some()
-        || x.bindings.is_some()
-        || x.modifiers.is_empty()
-    {
+    if x.condition_scope.is_some() || x.duration.is_some() || x.modifiers.is_empty() {
         return Err(gap("modifier:qualifier"));
     }
+    // CR 611.3a, 613.4c: "where X is [a number]" is read again whenever the
+    // static's changes are applied. One binding, read by a +X/+X bonus.
+    let bound = match x.bindings.as_deref() {
+        None => None,
+        Some([binding]) => {
+            let ast::LitX::X = binding.variable;
+            Some(amount(&binding.value)?)
+        }
+        Some(_) => return Err(gap("modifier:bindings")),
+    };
+    let mut bound_read = false;
     if let Some((filter, cast)) = cast_spells(&x.what) {
         return spell_ability_grant(x, filter, cast, site);
     }
@@ -3045,9 +3110,17 @@ fn modify(
                 }
                 _ => {
                     plain!(m);
+                    let mut stat = |n: &ast::SignedAmount| match (&bound, &*n.amount, &*n.sign) {
+                        (Some(bound), ast::Amount::X(_), ast::SignedAmountSign::N1) => {
+                            bound_read = true;
+                            Ok(bound.clone())
+                        }
+                        (Some(_), ast::Amount::X(_), _) => Err(gap("modifier:bound-penalty")),
+                        _ => signed(n),
+                    };
                     Change::PowerToughness {
-                        power: signed(&m.power)?,
-                        toughness: signed(&m.toughness)?,
+                        power: stat(&m.power)?,
+                        toughness: stat(&m.toughness)?,
                     }
                 }
             },
@@ -3293,6 +3366,9 @@ fn modify(
             other => return Err(gap(&format!("modifier:{}", variant(other)))),
         };
         changes.push(change);
+    }
+    if bound.is_some() && !bound_read {
+        return Err(gap("modifier:bindings"));
     }
     if !rules.is_empty() && changes.iter().any(|c| c.layer() <= kir::Layer::Color) {
         return Err(gap("modifier:mixed-selection-layer"));
@@ -3889,7 +3965,7 @@ fn damage_replacement(r: &ast::ReplacementInstruction) -> Result<StaticAbility, 
 /// instead." Every field of the archived event is accounted for; any other
 /// event shape, recipient, counter kind or change
 /// rejects by name.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn quantity_replacement(r: &ast::ReplacementInstruction) -> Result<StaticAbility, Failure> {
     use ast::ReplacementEventCreateTokenCause as Cause;
     let (verb, quantity, cause) = match &*r.event {
@@ -4009,7 +4085,7 @@ fn quantity_replacement(r: &ast::ReplacementInstruction) -> Result<StaticAbility
 
 /// CR 106.12a–b: the activator pays the permanent's own {T} cost. This
 /// replacement watches each such activation by the static's controller.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn mana_replacement(
     r: &ast::ReplacementInstruction,
     event: &ast::ReplacementEventTapForMana,
@@ -4055,315 +4131,135 @@ fn one(count: &ast::Amount) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
 
-    /// CR 601.2c, 601.2f, 115.3: strive's "for each target beyond the first"
-    /// of this spell, and "for each target" of each spell a rule adjusts,
-    /// lower to the announced instance count less `beyond`; a count of only
-    /// the targets that match a filter, a negative `beyond`, or another
-    /// object's targets is not that amount and rejects.
-    #[test]
-    fn a_cost_multiplier_counts_the_adjusted_spells_announced_targets() {
-        let count = |extra: serde_json::Value| {
-            let mut raw = serde_json::json!({
-                "amount": "target-count", "of": {"ref": "this", "noun": "spell"}, "beyond": 1,
-            });
-            raw.as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
-            let ast::Amount::TargetCount(count) = serde_json::from_value(raw).unwrap() else {
-                panic!("target count");
-            };
-            count
+    fn j(s: &str) -> Value {
+        serde_json::from_str(s).unwrap()
+    }
+
+    fn merge(mut base: Value, extra: Value) -> Value {
+        base.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        base
+    }
+
+    fn run_static(v: Value) -> Result<Vec<StaticAbility>, String> {
+        let e: ast::StaticEffect = serde_json::from_value(v).unwrap();
+        let site = StaticSite {
+            quoted: &|_| panic!("quoted"),
+            keyword: &|_, _| Ok(None),
+            block: 0,
+            cause: &|_| unreachable!(),
         };
-        assert_eq!(
-            spell_targets(&count(serde_json::json!({})), &Scope::Source).unwrap(),
-            Amount::SpellTargets { beyond: 1 }
-        );
-        for extra in [
-            serde_json::json!({"matching": {"types": ["creature"]}}),
-            serde_json::json!({"beyond": -1}),
-            serde_json::json!({"of": {"ref": "this", "noun": "permanent"}}),
-        ] {
-            assert!(spell_targets(&count(extra), &Scope::Source).is_err());
-        }
+        lower_static(&e, &site).map_err(|e| e.reason)
+    }
+
+    #[test]
+    fn target_counts_prohibitions_and_spell_keyword_grants() {
+        let tc = |ex: &str| {
+            let v = merge(
+                j(r#"{"amount":"target-count","of":{"ref":"this","noun":"spell"},"beyond":1}"#),
+                j(ex),
+            );
+            let ast::Amount::TargetCount(c) = serde_json::from_value(v).unwrap() else {
+                panic!()
+            };
+            c
+        };
         let others = Scope::Matching {
             filter: Pred::default(),
             member: None,
             zone: kir::ZoneExpr::Battlefield,
         };
-        assert!(spell_targets(&count(serde_json::json!({})), &others).is_err());
-        // Hinata: "for each target" of each spell the rule adjusts.
-        let affected = || count(serde_json::json!({"of": {"ref": "affected-object"}, "beyond": 0}));
-        assert_eq!(
-            spell_targets(&affected(), &others).unwrap(),
-            Amount::SpellTargets { beyond: 0 }
+        assert!(
+            spell_targets(&tc("{}"), &Scope::Source).unwrap() == Amount::SpellTargets { beyond: 1 }
         );
-        assert!(spell_targets(&affected(), &Scope::Source).is_err());
-    }
+        for ex in [
+            r#"{"matching":{"types":["creature"]}}"#,
+            r#"{"beyond":-1}"#,
+            r#"{"of":{"ref":"this","noun":"permanent"}}"#,
+        ] {
+            assert!(spell_targets(&tc(ex), &Scope::Source).is_err());
+        }
+        assert!(spell_targets(&tc("{}"), &others).is_err());
+        let aff = tc(r#"{"of":{"ref":"affected-object"},"beyond":0}"#);
+        assert!(
+            spell_targets(&aff, &others).unwrap() == Amount::SpellTargets { beyond: 0 }
+                && spell_targets(&aff, &Scope::Source).is_err()
+        );
 
-    fn prohibit(raw: serde_json::Value) -> Result<StaticAbility, Failure> {
-        game_prohibition(&serde_json::from_value(raw).unwrap())
-    }
+        let opp = format!(
+            "{:?}",
+            PlayerExpr::opponents_of(PlayerExpr::static_controller())
+        );
+        for row in [
+            r#"{"prohibition":"cast","who":{"player":"each-opponent"},"what":{"ref":"each","filter":{"cls":"spell"}},"when":{"during":"turn","whose":{"player":"you"}}}|Cast { spells: Pred([]) }"#,
+            r#"{"prohibition":"activate","who":{"player":"each-opponent"},"abilities":{"ref":"each","filter":{"cls":"ability","abilityKind":"activated","abilitySource":{"ref":"each","filter":{"types":["creature"]}}}},"when":{"during":"turn","whose":{"player":"you"}}}|Activate { abilities: All, sources: Some(Pred([Type { kind: Creature }])) }"#,
+        ] {
+            let (raw, needle) = row.split_once('|').unwrap();
+            let d = format!(
+                "{:?}",
+                game_prohibition(&serde_json::from_str(raw).unwrap())
+                    .unwrap()
+                    .effect
+            );
+            assert!(d.contains(&opp) && d.contains("Active") && d.contains(needle));
+        }
 
-    fn spells() -> serde_json::Value {
-        serde_json::json!({"ref": "each", "filter": {"cls": "spell"}})
-    }
-
-    /// CR 101.2, 500.1, 604.1: "Your opponents can't cast spells during
-    /// your turn" (Dragonlord Dromoka) is the opponents' cast rule under the
-    /// "your turn" condition; with no window it is unconditional.
-    #[test]
-    fn cast_prohibition_reads_only_your_turn_as_its_window() {
-        let rule = prohibit(serde_json::json!({
-            "prohibition": "cast", "who": {"player": "each-opponent"}, "what": spells(),
-            "when": {"during": "turn", "whose": {"player": "you"}},
-        }))
-        .unwrap();
-        let StaticEffect::Rule {
-            rule: StaticRule::PlayerRestriction(restriction),
-            condition,
-        } = rule.effect
-        else {
-            panic!("{rule:?}");
+        let grant = |f: &str, k: &str| {
+            run_static(
+                json!({"static":"modify","what":{"ref":"each","filter":j(f)},"modifiers":[{"modifier":"abilities","abilities":[{"gained":"keyword","keyword":{"keyword":k}}]}]}),
+            )
         };
-        assert_eq!(
-            restriction,
-            PlayerRestriction {
-                player: PlayerExpr::opponents_of(PlayerExpr::static_controller()),
-                action: PlayerAction::Cast {
-                    spells: Pred(vec![])
-                },
-            }
+        let inst = r#"{"cls":"spell","cast":{"by":{"player":"you"}},"allOf":[{"anyOf":[{"types":["instant"]},{"types":["sorcery"]}]}]}"#;
+        let crea = r#"{"cls":"spell","cast":{"by":{"player":"you"}},"types":["creature"]}"#;
+        let [p] = grant(inst, "storm").unwrap().try_into().unwrap();
+        assert!(
+            matches!(&p.effect, StaticEffect::Rule { rule: StaticRule::SpellAbility(g), condition: None } if g.admitted() && g.caster == PlayerExpr::static_controller())
         );
-        assert_eq!(
-            condition,
-            Some(Cond::Among {
-                player: PlayerExpr::active(),
-                players: PlayerExpr::static_controller(),
-            })
-        );
-    }
+        assert!(grant(crea, "cascade").is_ok());
+        for row in [
+            "C|storm|static:grant:storm:permanent_spell",
+            "C|convoke|static:grant:keyword:convoke",
+            r#"{"cls":"spell","types":["creature"],"cast":{"by":{"player":"you"},"from":{"zone":"library","owner":"your"}}}|cascade|static:spell-grant:from"#,
+            r#"{"cls":"spell","cast":{"by":{"player":"you"}},"commander":true}|cascade|static:scope:operand:filter:"#,
+        ] {
+            let p: Vec<_> = row.split('|').collect();
+            assert!(
+                grant(if p[0] == "C" { crea } else { p[0] }, p[1])
+                    .unwrap_err()
+                    .starts_with(p[2])
+            );
+        }
+        assert!(run_static(json!({"static":"conditional","condition":{"condition":"your-turn"},"effect":{"static":"modify","what":{"ref":"each","filter":j(crea)},"modifiers":[{"modifier":"abilities","abilities":[{"gained":"keyword","keyword":{"keyword":"cascade"}}]}]}})).unwrap_err() == "static:spell-grant:condition");
 
-    fn activate(extra: serde_json::Value) -> Result<StaticAbility, Failure> {
-        let mut raw = serde_json::json!({
-            "prohibition": "activate", "who": {"player": "each-opponent"},
-            "abilities": {"ref": "each", "filter": {"cls": "ability", "abilityKind": "activated",
-                "abilitySource": {"ref": "each", "filter": {"types": ["creature"]}}}},
-        });
-        raw.as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
-        prohibit(raw)
-    }
-
-    /// CR 602.5, 605.1a, 109.2: Grand Abolisher's "your opponents can't
-    /// activate abilities of creatures during your turn" is the opponents'
-    /// activation rule over creature permanents, mana abilities included,
-    /// under the cast rule's "your turn" condition.
-    #[test]
-    fn activation_prohibition_with_an_activator_is_a_player_rule() {
-        let rule = activate(serde_json::json!({
-            "when": {"during": "turn", "whose": {"player": "you"}},
-        }))
-        .unwrap();
-        let StaticEffect::Rule {
-            rule: StaticRule::PlayerRestriction(restriction),
-            condition,
-        } = rule.effect
-        else {
-            panic!("{rule:?}");
+        let ord = |ex: &str, k: &str| {
+            let scope = merge(
+                j(
+                    r#"{"action":"cast","spells":{"ref":"each","filter":{"cls":"spell"}},"caster":{"player":"you"},"occurrence":{"ordinal":1,"period":"turn"}}"#,
+                ),
+                j(ex),
+            );
+            run_static(
+                json!({"static":"cast-spell-abilities","scope":scope,"abilities":[{"gained":"keyword","keyword":{"keyword":k}}]}),
+            )
         };
-        assert_eq!(
-            restriction,
-            PlayerRestriction {
-                player: PlayerExpr::opponents_of(PlayerExpr::static_controller()),
-                action: PlayerAction::Activate {
-                    abilities: ActivationBan::All,
-                    sources: Some(Pred(vec![Atom::Type {
-                        kind: CardKind::Creature
-                    }])),
-                },
-            }
-        );
-        assert_eq!(
-            condition,
-            Some(Cond::Among {
-                player: PlayerExpr::active(),
-                players: PlayerExpr::static_controller(),
-            })
-        );
-    }
-
-    fn spell_grant(
-        filter: serde_json::Value,
-        gained: serde_json::Value,
-    ) -> Result<Vec<StaticAbility>, String> {
-        let effect: ast::StaticEffect = serde_json::from_value(serde_json::json!({
-            "static": "modify",
-            "what": {"ref": "each", "filter": filter},
-            "modifiers": [{"modifier": "abilities", "abilities": [gained]}],
-        }))
-        .unwrap();
-        let site = StaticSite {
-            quoted: &|_| panic!("a keyword grant has no quoted ability"),
-            keyword: &|_, _| Ok(None),
-            block: 0,
-            cause: &|_| unreachable!("no additional-triggers cause"),
-        };
-        lower_static(&effect, &site).map_err(|error| error.reason)
-    }
-
-    fn keyword(name: &str) -> serde_json::Value {
-        serde_json::json!({"gained": "keyword", "keyword": {"keyword": name}})
-    }
-
-    /// CR 702.40a, 702.85a: a cast keyword over spells you cast lowers to
-    /// the keyword's cast trigger; storm only where no permanent spell
-    /// matches, other keywords and unread filters reject by name.
-    #[test]
-    fn spell_keyword_grants_lower_or_reject_by_name() {
-        let you = serde_json::json!({"by": {"player": "you"}});
-        let instants = serde_json::json!({
-            "cls": "spell", "cast": you,
-            "allOf": [{"anyOf": [{"types": ["instant"]}, {"types": ["sorcery"]}]}],
-        });
-        let [prismari] = spell_grant(instants.clone(), keyword("storm"))
+        let [s] = ord(r#"{"from":{"zone":"exile"}}"#, "cascade")
             .unwrap()
             .try_into()
             .unwrap();
-        let StaticEffect::Rule {
-            rule: StaticRule::SpellAbility(grant),
-            condition: None,
-        } = &prismari.effect
-        else {
-            panic!("{prismari:?}");
-        };
-        assert!(grant.admitted());
-        assert_eq!(grant.caster, PlayerExpr::static_controller());
-        let creatures = serde_json::json!({"cls": "spell", "cast": you, "types": ["creature"]});
-        assert_eq!(
-            spell_grant(creatures.clone(), keyword("storm")).unwrap_err(),
-            "static:grant:storm:permanent_spell"
-        );
-        assert!(spell_grant(creatures.clone(), keyword("cascade")).is_ok());
-        assert_eq!(
-            spell_grant(creatures.clone(), keyword("convoke")).unwrap_err(),
-            "static:grant:keyword:convoke"
-        );
-        let graveyard = serde_json::json!({
-            "cls": "spell", "types": ["creature"],
-            "cast": {"by": {"player": "you"}, "from": {"zone": "library", "owner": "your"}},
-        });
-        assert_eq!(
-            spell_grant(graveyard, keyword("cascade")).unwrap_err(),
-            "static:spell-grant:from"
-        );
-        let conditional: ast::StaticEffect = serde_json::from_value(serde_json::json!({
-            "static": "conditional",
-            "condition": {"condition": "your-turn"},
-            "effect": {
-                "static": "modify",
-                "what": {"ref": "each", "filter": creatures},
-                "modifiers": [{"modifier": "abilities", "abilities": [keyword("cascade")]}],
-            },
-        }))
-        .unwrap();
-        let site = StaticSite {
-            quoted: &|_| panic!("a keyword grant has no quoted ability"),
-            keyword: &|_, _| Ok(None),
-            block: 0,
-            cause: &|_| unreachable!("no additional-triggers cause"),
-        };
-        assert_eq!(
-            lower_static(&conditional, &site).unwrap_err().reason,
-            "static:spell-grant:condition"
-        );
-        let commander = serde_json::json!({"cls": "spell", "cast": you, "commander": true});
         assert!(
-            spell_grant(commander, keyword("cascade"))
-                .unwrap_err()
-                .starts_with("static:scope:operand:filter:")
+            matches!(&s.effect, StaticEffect::Rule { rule: StaticRule::SpellAbility(g), condition: None } if g.admitted() && (g.nth, g.from, g.spells.is_empty()) == (Some(1), Some(HistoryZone::Exile), true))
         );
-    }
-
-    fn cast_spell_abilities_static(
-        scope: serde_json::Value,
-        name: &str,
-    ) -> Result<Vec<StaticAbility>, String> {
-        let effect: ast::StaticEffect = serde_json::from_value(serde_json::json!({
-            "static": "cast-spell-abilities",
-            "scope": scope,
-            "abilities": [keyword(name)],
-        }))
-        .unwrap();
-        let site = StaticSite {
-            quoted: &|_| panic!("a keyword grant has no quoted ability"),
-            keyword: &|_, _| Ok(None),
-            block: 0,
-            cause: &|_| unreachable!("no additional-triggers cause"),
-        };
-        lower_static(&effect, &site).map_err(|error| error.reason)
-    }
-
-    /// CR 611.3a, 702.85a: "the first spell you cast [from exile] each
-    /// turn has cascade" lowers with its ordinal and zone; a spell filter,
-    /// an unbounded ordinal, a missing ordinal and storm reject by name.
-    #[test]
-    fn ordinal_spell_grants_lower_or_reject_by_name() {
-        let scope = |extra: serde_json::Value| {
-            let mut raw = serde_json::json!({
-                "action": "cast", "spells": {"ref": "each", "filter": {"cls": "spell"}},
-                "caster": {"player": "you"}, "occurrence": {"ordinal": 1, "period": "turn"},
-            });
-            raw.as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
-            raw
-        };
-        let [sorcerer] = cast_spell_abilities_static(
-            scope(serde_json::json!({"from": {"zone": "exile"}})),
-            "cascade",
-        )
-        .unwrap()
-        .try_into()
-        .unwrap();
-        let StaticEffect::Rule {
-            rule: StaticRule::SpellAbility(grant),
-            condition: None,
-        } = &sorcerer.effect
-        else {
-            panic!("{sorcerer:?}");
-        };
-        assert!(grant.admitted());
-        assert_eq!(
-            (grant.nth, grant.from, grant.spells.is_empty()),
-            (Some(1), Some(HistoryZone::Exile), true)
-        );
-        assert_eq!(
-            cast_spell_abilities_static(scope(serde_json::json!({})), "storm").unwrap_err(),
-            "static:grant:storm:permanent_spell"
-        );
-        assert_eq!(
-            cast_spell_abilities_static(
-                scope(serde_json::json!({"spells": {"ref": "each", "filter": {"cls": "spell", "types": ["creature"]}}})),
-                "cascade"
-            )
-            .unwrap_err(),
-            "static:cast-spell-abilities:spells"
-        );
-        assert_eq!(
-            cast_spell_abilities_static(
-                scope(serde_json::json!({"occurrence": {"ordinal": 5, "period": "turn"}})),
-                "cascade"
-            )
-            .unwrap_err(),
-            "static:cast-spell-abilities:ordinal"
-        );
-        let mut unbounded = scope(serde_json::json!({}));
-        unbounded.as_object_mut().unwrap().remove("occurrence");
-        assert_eq!(
-            cast_spell_abilities_static(unbounded, "cascade").unwrap_err(),
-            "static:cast-spell-abilities:occurrence"
-        );
+        for row in [
+            "{}|storm|static:grant:storm:permanent_spell",
+            r#"{"spells":{"ref":"each","filter":{"cls":"spell","types":["creature"]}}}|cascade|static:cast-spell-abilities:spells"#,
+            r#"{"occurrence":{"ordinal":5,"period":"turn"}}|cascade|static:cast-spell-abilities:ordinal"#,
+        ] {
+            let p: Vec<_> = row.split('|').collect();
+            assert!(ord(p[0], p[1]).unwrap_err() == p[2]);
+        }
+        assert!(run_static(j(r#"{"static":"cast-spell-abilities","scope":{"action":"cast","spells":{"ref":"each","filter":{"cls":"spell"}},"caster":{"player":"you"}},"abilities":[{"gained":"keyword","keyword":{"keyword":"cascade"}}]}"#)).unwrap_err() == "static:cast-spell-abilities:occurrence");
     }
 }

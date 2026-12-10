@@ -31,27 +31,17 @@ export function DeckBody({ list, panel }: { list: ReactNode; panel: ReactNode })
   const [sheet, setSheet] = useState(false);
   const tabletNow = useRef(tablet);
   tabletNow.current = tablet;
-  // Only a card or an explicit request opens the sheet. A review runs in the
-  // list, where its keys work; a modal sheet would cover it and disable them.
-  useEffect(() => { if (ui.openCard && tablet) setSheet(true); }, [ui.openCard, tablet]);
-  // R in a review opens the reason field, which is in the panel: show it,
-  // and, if the sheet opened only for that, go back to the list once the
-  // reason is sent or cancelled.
-  const forReason = useRef(false);
-  useEffect(() => {
-    if (ui.rejecting && tabletNow.current) setSheet(open => { if (!open) forReason.current = true; return true; });
-    else if (!ui.rejecting && forReason.current) { forReason.current = false; setSheet(false); }
-  }, [ui.rejecting]);
+  useEffect(() => { if ((ui.openCard || ui.reviewing) && tablet) setSheet(true); }, [ui.openCard, ui.reviewing, tablet]);
   // Opening a header stat can select the current tab again, so listen to
   // the explicit details request as well as changes of tab.
   useEffect(() => {
-    const open = () => { forReason.current = false; if (tabletNow.current) setSheet(true); };
+    const open = () => { if (tabletNow.current) setSheet(true); };
     window.addEventListener("deck-details", open);
     return () => window.removeEventListener("deck-details", open);
   }, []);
   // Wider than a tablet, the panel is beside the list; a stale sheet must not
   // reappear when the window narrows again.
-  useEffect(() => { if (!tablet) { setSheet(false); forReason.current = false; } }, [tablet]);
+  useEffect(() => { if (!tablet) setSheet(false); }, [tablet]);
   const [host] = useState(() => {
     const el = document.createElement("div");
     el.className = styles.panelHost;
@@ -113,7 +103,12 @@ export function DeckBody({ list, panel }: { list: ReactNode; panel: ReactNode })
         />
         <div ref={attach} className={styles.panelSlot} />
       </div>}
-      {tablet && sheet && <Dialog title={ui.openCard ? "Deck details" : `Deck details · ${panelViewLabel(ui.tab)}`} placement="sheet" onEscape={ui.openCard ? () => ui.openCardPanel(null) : undefined} onClose={() => { setSheet(false); forReason.current = false; ui.openCardPanel(null); }}>
+      {tablet && sheet && <Dialog
+        title={ui.openCard ? "Deck details" : ui.reviewing ? "Review changes" : panelViewLabel(ui.tab)}
+        placement="sheet"
+        onEscape={ui.openCard ? () => ui.openCardPanel(null) : ui.reviewing ? ui.closeReview : undefined}
+        onClose={() => { setSheet(false); ui.closeReview(); }}
+      >
         <div ref={attach} className={styles.sheetPanel} />
       </Dialog>}
       {createPortal(panel, host)}

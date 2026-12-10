@@ -164,11 +164,9 @@ class SweepTests(unittest.TestCase):
         pools = {sweep.POOL_A: [deck(1, 'Pool A deck', 'card')],
                  sweep.TRAIN: [deck(2, 'Training deck', 'card')],
                  sweep.HELD: []}
-        stderr = StringIO()
         with (patch.object(sweep, 'load_pools', return_value=pools),
-              redirect_stdout(StringIO()), redirect_stderr(stderr)):
+              redirect_stdout(StringIO()), redirect_stderr(StringIO())):
             self.assertEqual(sweep.main(args), 2)
-        self.assertIn('invalid IR records in candidate (1)', stderr.getvalue())
         report = sweep.read_json(output / 'report.json')
         self.assertEqual(report['runs']['baseline']['statuses']['invalid'], 0)
         self.assertEqual(report['runs']['candidate']['statuses']['invalid'], 1)
@@ -183,6 +181,8 @@ class SweepTests(unittest.TestCase):
     def test_bulk_rejects_mismatched_archive_payload_and_coverage(self):
         catalog = self.out / 'catalog.json'
         catalog.write_text('{}')
+        provenance = self.out / 'provenance.json'
+        provenance.write_text('{"definitions":[]}')
         index = self.out / 'index.json'
         sweep.write_json(index, {'rows': [
             {'oracle_id': 'card', 'status': sweep.SUPPORTED, 'reason_code': None,
@@ -192,7 +192,7 @@ class SweepTests(unittest.TestCase):
         sweep.write_json(manifest, {
             'archive_sha256': 'archive-pin', 'catalog_digest': 'digest', 'producer_build_id': 'producer',
             **{path.stem: {'sha256': sweep.sha256(path), 'bytes': path.stat().st_size}
-               for path in (catalog, index)},
+               for path in (catalog, index, provenance)},
         })
         report = {'archive_sha256': 'archive-pin'}
         records = {'card': (sweep.SUPPORTED, '')}

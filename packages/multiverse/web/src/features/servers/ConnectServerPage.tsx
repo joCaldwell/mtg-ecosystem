@@ -57,7 +57,7 @@ export function ConnectServerPage() {
         <span className={styles.dot} aria-hidden="true" />
         <div className={styles.who}>
           <span className={styles.name}>{connected.name}</span>
-          <span className={styles.facts}>{connected.platform} · {connected.version}</span>
+          <span className={styles.facts}>{connected.platform}, {connected.version}</span>
         </div>
       </div>
       <div className={styles.actions}><ButtonLink href={href({ page: "play" })} variant="primary">Play</ButtonLink></div>

@@ -1,431 +1,204 @@
 use super::*;
 
-fn prepared(commanders: bool) -> Prepared {
-    Prepared::admit(
-        FixtureCatalog::Base.get().clone(),
-        if commanders {
-            ScenarioConfig::commander_foundation()
-        } else {
-            ScenarioConfig::land_return()
-        },
-    )
-    .unwrap()
-}
-fn respond(game: &mut Game, response: Answer) {
-    let finish = matches!(
-        response,
-        Answer::Pay {
-            pay: PayAnswer::Finish { .. }
-        }
-    );
-    let Advance::AwaitingDecision(r) = game.advance(Budget::unlimited()) else {
-        panic!("missing decision")
-    };
-    game.respond(r.player, r.id, response).unwrap();
-    if finish {
-        game.complete_test_mana();
-    }
-}
-fn cast(game: &mut Game) {
-    respond(
-        game,
-        game.next_test_decision()
-            .activate_mana(game.object_id(CardId(0)).unwrap()),
-    );
-    respond(game, game.next_test_decision().cast(CardId(1)));
-    assert!(matches!(
-        game.advance(Budget::unlimited()),
-        Advance::AwaitingDecision(Decision {
-            reason: Reason::Targets { .. },
-            ..
-        })
-    ));
-}
-fn select(game: &mut Game) {
-    respond(
-        game,
-        game.next_test_decision()
-            .targets(vec![game.object_id(CardId(2)).unwrap()]),
-    );
-}
-fn depart(game: &mut Game, player: u8) {
-    game.concede(PlayerId(player)).unwrap();
-
-    let outcome = game.advance(Budget::new(1));
-    assert!(!matches!(outcome, Advance::Fault(_)));
-}
-fn observation(game: &Game, player: u8) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(view)) =
-        game.observe(PlayerId(player), Budget::unlimited())
-    else {
-        panic!("missing observation")
-    };
-    view
+fn depart(g: &mut Game, seat: u8) {
+    g.concede(p(seat)).unwrap();
+    assert!(!matches!(g.advance(Budget::new(1)), Advance::Fault(_)));
 }
 
 #[test]
 fn departure_revalidates_pending_priority_casts_without_losing_the_journal() {
-    let mode = TraceMode::Detailed;
-    for departing in [1, 2, 3] {
-        let mut game = Game::with_trace(prepared(false), mode);
-        let original = game.object_id(CardId(1)).unwrap();
-        {
-            let selected_answer = game.next_test_decision().cast(CardId(1));
-            respond(&mut game, selected_answer)
-        };
-        let journal = game.journal().clone();
-
-        game.concede(PlayerId(departing)).unwrap();
-
-        let mut uninterrupted = game.fork();
-        let expected = uninterrupted.advance(Budget::unlimited());
-
-        let outcome = game.advance(Budget::new(1));
-
-        assert_eq!(game.journal(), &journal);
-        assert_eq!(game.object_id(CardId(1)), Some(original));
-        assert_eq!(game.zone(original), Some(Zone::Hand { owner: PlayerId(0) }));
-        assert!(game.state.rules.stack.is_empty());
-        if departing == 3 {
-            // An unrelated departure must preserve the accepted cast.
-            assert_eq!(
-                outcome,
-                Advance::Suspended {
-                    required_minimum: 1
-                }
-            );
-            assert!(game.state.rules.pending.is_some());
-            assert!(matches!(
-                game.advance(Budget::unlimited()),
-                Advance::AwaitingDecision(found @ Decision {reason:Reason::Targets{..},..})
-                    if found.objects_offered().len() == 1
-            ));
+    let prep = FixtureCatalog::Base.admit(ScenarioConfig::land_return());
+    for dep in [1, 2, 3] {
+        let mut g = Game::with_trace(prep.clone(), TraceMode::Detailed);
+        let orig = g.obj(1);
+        Driver::cast(&mut g, c(1));
+        let journal = g.journal().clone();
+        g.concede(p(dep)).unwrap();
+        let mut unint = g.fork();
+        let expected = unint.advance(Budget::unlimited());
+        let outcome = g.advance(Budget::new(1));
+        assert!(g.journal() == &journal && g.object_id(c(1)) == Some(orig));
+        assert!(g.zone(orig) == Some(hand(0)) && g.state.rules.stack.is_empty());
+        if dep == 3 {
+            let susp = Advance::Suspended {
+                required_minimum: 1,
+            };
+            assert!(outcome == susp && g.state.rules.pending.is_some());
+            let adv = g.advance(Budget::unlimited());
+            let ok = matches!(adv, Advance::AwaitingDecision(d) if matches!(d.reason, Reason::Targets { .. }) && d.objects_offered().len() == 1);
+            assert!(ok);
         } else {
-            // Either removal by the owner or exile by the default
-            // controller's departure invalidates the only target domain.
-            let outcome = if matches!(outcome, Advance::Suspended { .. }) {
-                game.advance(Budget::unlimited())
+            let out = if matches!(outcome, Advance::Suspended { .. }) {
+                g.advance(Budget::unlimited())
             } else {
                 outcome
             };
-            assert!(matches!(
-                outcome,
-                Advance::AwaitingDecision(Decision {
-                    player: PlayerId(0),
-                    reason: Reason::Priority,
-                    ..
-                })
-            ));
-            assert!(game.state.rules.pending.is_none());
-            assert!(matches!(
-                observation(&game, 0).decision,
-                Some(Decision {
-                    player: PlayerId(0),
-                    reason: Reason::Priority,
-                    ..
-                })
-            ));
+            let ok = matches!(out, Advance::AwaitingDecision(d) if d.player == p(0) && d.reason == Reason::Priority);
+            let od = g.observe_seat(0).decision.unwrap();
+            assert!(
+                ok && g.state.rules.pending.is_none()
+                    && od.player == p(0)
+                    && od.reason == Reason::Priority
+            );
         }
-        assert_eq!(game.advance(Budget::new(0)), expected);
-        assert_eq!(game.state, uninterrupted.state);
-        assert_eq!(game.trace(), uninterrupted.trace());
-
-        let replay =
-            Game::replay_with_trace(game.prepared.as_ref().clone(), &game.replay_journal(), mode)
-                .unwrap();
-        assert_eq!(game.state, replay.state);
-        assert_eq!(game.trace(), replay.trace());
+        assert!(g.advance(Budget::new(0)) == expected && g.state == unint.state);
+        assert_eq!(g.trace(), unint.trace());
+        assert_replay_eq(&g);
     }
 }
 
 #[test]
 fn owner_departure_removes_owned_objects_but_retains_physical_and_player_history() {
-    let mut game = Game::new(prepared(false));
-    let original = game.object_id(CardId(2)).unwrap();
-    depart(&mut game, 1);
-    assert!(game.object_id(CardId(2)).is_none());
-    assert!(game.state.rules.cards.contains_key(&CardId(2)));
-    assert!(game.trace().occurrences().any(|occurrence| matches!(
-        occurrence.proposed,
-        ProposedEvent::LeaveGame { object, departing_owner: PlayerId(1) } if object == original
-    )));
-    assert!(
-        !game
-            .trace().occurrences()
-            .any(|e| matches!(e,OccurrenceResult {actual:EventFacts { movement: Some(movement), .. },..} if movement.previous==original))
-    );
-    assert_eq!(
-        game.state.rules.players[1]
-            .last_known
+    let mut g = base_game(ScenarioConfig::land_return());
+    let orig = g.obj(2);
+    depart(&mut g, 1);
+    assert!(g.object_id(c(2)).is_none() && g.state.rules.cards.contains_key(&c(2)));
+    let left = ProposedEvent::LeaveGame {
+        object: orig,
+        departing_owner: p(1),
+    };
+    assert!(g.trace().occurrences().any(|o| o.proposed == left));
+    let moved = |o: &OccurrenceResult| {
+        o.actual
+            .movement
             .as_ref()
-            .unwrap()
-            .life,
-        Quantity::from(40)
-    );
-    let view = observation(&game, 0);
-    assert_eq!(view.view.players[1].status, PlayerStatus::Left);
+            .is_some_and(|m| m.previous == orig)
+    };
+    assert!(!g.trace().occurrences().any(moved));
     assert_eq!(
-        game.live_players(),
-        vec![PlayerId(0), PlayerId(2), PlayerId(3)]
+        g.state.rules.players[1].last_known.as_ref().unwrap().life,
+        q(40)
     );
+    assert_eq!(g.observe_seat(0).view.players[1].status, PlayerStatus::Left);
+    assert_eq!(g.live_players(), [p(0), p(2), p(3)]);
 }
 
 #[test]
 fn departure_does_not_publish_the_departed_owners_hidden_positions() {
-    let catalog = FixtureCatalog::Match.get();
-    let build = |library: [&str; 2]| {
-        Game::new(
-            Board::new(catalog.clone(), "hidden-departure-order")
-                .library_card(library[0], 1)
-                .library_card(library[1], 1)
-                .permanent_or_hand("Island", 1, 1, false)
-                .empty_libraries()
-                .prepare(),
-        )
+    let build = |a, b| {
+        let mut g = match_game(
+            "hidden-departure",
+            &[(1, 'l', a), (1, 'l', b), (1, 'b', "Island")],
+        );
+        g.concede(p(1)).unwrap();
+        g
     };
-    let mut left = build(["Forest", "Grizzly Bears"]);
-    let mut right = build(["Grizzly Bears", "Forest"]);
-    for game in [&mut left, &mut right] {
-        game.concede(PlayerId(1)).unwrap();
-    }
-    for _ in 0..64 {
-        let a = left.advance(Budget::new(1));
-        let b = right.advance(Budget::new(1));
-        for seat in [PlayerId(0), PlayerId(2), PlayerId(3)] {
-            assert_eq!(observation(&left, seat.0), observation(&right, seat.0));
-        }
-        match (a, b) {
-            (Advance::Suspended { .. }, Advance::Suspended { .. }) => {}
-            (Advance::AwaitingDecision(_), Advance::AwaitingDecision(_)) => {
-                assert!(!left.live_players().contains(&PlayerId(1)));
-                assert!(left.object_id(CardId(2)).is_none());
-                assert_recoverable((&left).into());
-                assert_recoverable((&right).into());
-                return;
-            }
-            outcomes => panic!("departure diverged: {outcomes:?}"),
-        }
-    }
-    panic!("departure did not stabilize");
+    let (mut l, mut r) = (
+        build("Forest", "Grizzly Bears"),
+        build("Grizzly Bears", "Forest"),
+    );
+    pair_dec(&mut l, &mut r, &[0, 2, 3]);
+    assert!(!l.live_players().contains(&p(1)) && l.object_id(c(2)).is_none());
+    assert_recoverable((&l).into());
+    assert_recoverable((&r).into());
 }
+
 #[test]
 fn target_departure_reverses_only_before_proposal_finishes() {
-    // CR601.2e/601.6: unconsumed target proposals reverse, but a legal
-    // proposal survives target departure during costs and fizzles at608.2b.
-    // Test announcement, accepted targets, mana window, and explicit payment.
     for boundary in 0..4 {
-        let mut game = Game::new(prepared(false));
-        cast(&mut game);
+        let mut g = base_game(ScenarioConfig::land_return());
+        let tap = g.req().activate_mana(g.obj(0));
+        ans(&mut g, None, tap);
+        Driver::cast(&mut g, c(1));
+        assert!(matches!(g.req().reason, Reason::Targets { .. }));
         if boundary > 0 {
-            select(&mut game);
+            let tgt = g.req().targets(vec![g.obj(2)]);
+            ans(&mut g, None, tgt);
         }
         if boundary >= 2 {
-            let _ = game.advance(Budget::new(1));
-            assert!(matches!(game.state.rules.frame, Frame::Mana { .. }));
+            let _ = g.advance(Budget::new(1));
+            assert!(matches!(g.state.rules.frame, Frame::Mana { .. }));
         }
         if boundary == 3 {
-            let Advance::AwaitingDecision(r) = game.advance(Budget::unlimited()) else {
-                panic!("mana request")
-            };
-            game.respond(
-                r.player,
-                r.id,
-                Answer::Pay {
-                    pay: PayAnswer::Finish {
-                        undo_on_failure: false,
-                    },
-                },
-            )
-            .unwrap();
-            let _ = game.advance(Budget::new(1));
-            assert!(matches!(game.state.rules.frame, Frame::SpendMana { .. }));
+            let d = g.req();
+            g.reply(&d, finish_pay(false));
+            let _ = g.advance(Budget::new(1));
+            assert!(matches!(g.state.rules.frame, Frame::SpendMana { .. }));
         }
-        depart(&mut game, 1);
+        depart(&mut g, 1);
         if boundary < 2 {
-            assert_eq!(
-                game.zone(game.object_id(CardId(1)).unwrap()),
-                Some(Zone::Hand { owner: PlayerId(0) })
-            );
-            assert_eq!(game.object_id(CardId(1)).unwrap().incarnation, 0);
-            assert_eq!(game.mana(PlayerId(0), Color::U), Some(Quantity::from(1)));
-            assert!(game.state.rules.stack.is_empty());
-            assert!(
-                !game
-                    .trace()
-                    .diagnostics()
-                    .any(|e| matches!(e, Event::SpellCast { .. }))
-            );
+            assert!(g.card_zone(1) == Some(hand(0)) && g.obj(1).incarnation == 0);
+            assert!(g.mana(p(0), Color::U) == Some(q(1)) && g.state.rules.stack.is_empty());
+            assert_eq!(diag_n(&g, |e| matches!(e, Event::SpellCast { .. })), 0);
         } else {
-            assert_eq!(
-                game.zone(game.object_id(CardId(1)).unwrap()),
-                Some(Zone::Stack)
-            );
-            assert_eq!(game.mana(PlayerId(0), Color::U), Some(Quantity::from(1)));
-            if let Advance::AwaitingDecision(Decision {
-                player,
-                id: decision_id,
-                reason: Reason::Mana { .. },
-                ..
-            }) = game.advance(Budget::unlimited())
+            assert!(g.card_zone(1) == Some(Zone::Stack) && g.mana(p(0), Color::U) == Some(q(1)));
+            if let Advance::AwaitingDecision(d) = g.advance(Budget::unlimited())
+                && matches!(d.reason, Reason::Mana { .. })
             {
-                game.respond(
-                    player,
-                    decision_id,
-                    Answer::Pay {
-                        pay: PayAnswer::Finish {
-                            undo_on_failure: false,
-                        },
-                    },
-                )
-                .unwrap();
+                g.reply(&d, finish_pay(false));
             }
-            game.complete_test_mana();
-            assert_eq!(game.mana(PlayerId(0), Color::U), Some(Quantity::zero()));
-            assert!(
-                game.trace()
-                    .diagnostics()
-                    .any(|e| matches!(e, Event::SpellCast { .. }))
-            );
-            for _ in 0..8 {
-                let _ = game.advance(Budget::unlimited());
-                if game.state.rules.stack.is_empty() {
-                    break;
-                }
-                {
-                    let selected_answer = Answer::Pick {
-                        picks: vec![vec![0]],
-                    };
-                    respond(&mut game, selected_answer)
-                };
+            g.complete_test_mana();
+            assert_eq!(g.mana(p(0), Color::U), Some(q(0)));
+            assert!(diag_n(&g, |e| matches!(e, Event::SpellCast { .. })) > 0);
+            while !g.state.rules.stack.is_empty() {
+                pass_n(&mut g, 1);
             }
-            let _ = game.advance(Budget::unlimited());
-            assert!(game.state.rules.stack.is_empty());
-            assert_eq!(
-                game.zone(game.object_id(CardId(1)).unwrap()),
-                Some(Zone::Graveyard { owner: PlayerId(0) })
-            );
+            assert_eq!(g.card_zone(1), Some(gy(0)));
         }
-        let _ = game.advance(Budget::unlimited());
-        assert_eq!(
-            Game::replay(game.prepared.as_ref().clone(), &game.replay_journal())
-                .unwrap()
-                .state,
-            game.state
-        );
+        let _ = g.advance(Budget::unlimited());
+        let rep = Game::replay(g.prepared.as_ref().clone(), &g.replay_journal()).unwrap();
+        assert_eq!(rep.state, g.state);
     }
 }
+
 #[test]
 fn queued_concessions_invalidate_queries_and_receipts_and_end_at_one_survivor() {
-    let mut game = Game::new(prepared(false));
-    let QueryResult::Incomplete { work, .. } = game.observe(PlayerId(0), Budget::new(1)) else {
-        panic!()
-    };
-    let request = game.decision_for(PlayerId(0)).unwrap().unwrap();
-    let receipt = game
-        .check_response(
-            PlayerId(0),
-            request.id,
-            Answer::Pick {
-                picks: vec![vec![0]],
-            },
-        )
-        .unwrap();
-    for player in [0, 1, 2] {
-        game.concede(PlayerId(player)).unwrap();
+    let mut g = base_game(ScenarioConfig::land_return());
+    let work = incomp(g.observe(p(0), Budget::new(1)));
+    let req = g.decision_for(p(0)).unwrap().unwrap();
+    let receipt = g.check_response(p(0), req.id, pass_ans()).unwrap();
+    for s in [0, 1, 2] {
+        g.concede(p(s)).unwrap();
     }
-    assert!(game.concede(PlayerId(3)).is_err());
-    assert!(game.submit(receipt).is_err());
-    assert!(matches!(
-        game.resume_work(work, Budget::unlimited()),
-        QueryResult::Rejected(QueryRejection::StaleOrForeignWork)
-    ));
-    assert!(matches!(
-        game.observe(PlayerId(0), Budget::unlimited()),
-        QueryResult::Rejected(QueryRejection::UnsupportedBoundary)
-    ));
-    assert!(game.decision_for(PlayerId(0)).unwrap().is_none());
+    assert!(g.concede(p(3)).is_err() && g.submit(receipt).is_err());
+    assert!(g.decision_for(p(0)).unwrap().is_none());
+    assert_q_rej(
+        g.resume_work(work, Budget::unlimited()),
+        QueryRejection::StaleOrForeignWork,
+    );
+    assert_q_rej(
+        g.observe(p(0), Budget::unlimited()),
+        QueryRejection::UnsupportedBoundary,
+    );
     for _ in 0..3 {
-        let _ = game.advance(Budget::new(1));
+        let _ = g.advance(Budget::new(1));
     }
     assert_eq!(
-        game.advance(Budget::new(0)),
-        Advance::Finished {
-            winner: PlayerId(3)
-        }
+        g.advance(Budget::new(0)),
+        Advance::Finished { winner: p(3) }
     );
-    assert!(game.concede(PlayerId(3)).is_err());
-    assert_eq!(game.live_players(), vec![PlayerId(3)]);
-    assert_eq!(
-        Game::replay(game.prepared.as_ref().clone(), &game.replay_journal())
-            .unwrap()
-            .state,
-        game.state
-    );
-    let mut journal = game.replay_journal();
-    journal.concessions.swap(0, 1);
-    // Same boundary/input-index arrivals can be ordered differently, but cannot
-    // reproduce the retained snapshot/event ordering.
-    assert_ne!(
-        Game::replay(game.prepared.as_ref().clone(), &journal)
-            .unwrap()
-            .state,
-        game.state
-    );
-    journal.concessions[0].boundary = 99;
-    assert!(Game::replay(game.prepared.as_ref().clone(), &journal).is_err());
+    assert!(g.concede(p(3)).is_err() && g.live_players() == [p(3)]);
+    let prep = g.prepared.as_ref().clone();
+    let mut j = g.replay_journal();
+    assert_eq!(Game::replay(prep.clone(), &j).unwrap().state, g.state);
+    j.concessions.swap(0, 1);
+    assert_ne!(Game::replay(prep.clone(), &j).unwrap().state, g.state);
+    j.concessions[0].boundary = 99;
+    assert!(Game::replay(prep, &j).is_err());
 }
 
 #[test]
 fn commander_and_departure_metadata_cannot_be_forged_in_rehashed_snapshots() {
-    let mut game = Game::new(prepared(true));
-    depart(&mut game, 0);
-    for mutation in 0..4 {
-        let mut snapshot: Snapshot = strict_read(&game.snapshot().unwrap()).unwrap();
-        match mutation {
-            0 => snapshot
-                .state
-                .rules
-                .commanders
-                .records
-                .get_mut(&CardId(3))
-                .unwrap()
-                .command_casts
-                .insert(PlayerId(0), Quantity::from(1)),
-            1 => {
-                snapshot.state.rules.players[0]
-                    .last_known
-                    .as_mut()
-                    .unwrap()
-                    .life = Quantity::from(1);
-                None
-            }
-            2 => {
-                snapshot.state.rules.original_seating.swap(1, 2);
-                None
-            }
-            _ => {
-                snapshot.state.rules.pending_concessions.push(PlayerId(0));
-                None
-            }
-        };
-        snapshot.state_sha256 = digest(&snapshot.state).unwrap();
-        assert!(
-            Game::restore(
-                game.prepared.as_ref().clone(),
-                &canonical(&snapshot).unwrap()
-            )
-            .is_err()
-        );
-    }
-    let mut ledger = Game::new(prepared(true)).commander_ledger().clone();
-    ledger
-        .records
-        .get_mut(&CardId(3))
-        .unwrap()
-        .command_casts
-        .insert(PlayerId(0), "18446744073709551616".parse().unwrap());
+    let mut g = base_game(ScenarioConfig::commander_foundation());
+    depart(&mut g, 0);
+    let muts: [fn(&mut Snapshot); 4] = [
+        |s| {
+            let rec = s.state.rules.commanders.records.get_mut(&c(3)).unwrap();
+            rec.command_casts.insert(p(0), q(1));
+        },
+        |s| s.state.rules.players[0].last_known.as_mut().unwrap().life = q(1),
+        |s| s.state.rules.original_seating.swap(1, 2),
+        |s| s.state.rules.pending_concessions.push(p(0)),
+    ];
+    reject_forged_snaps(&g, &muts);
+    let mut ledger = base_game(ScenarioConfig::commander_foundation())
+        .commander_ledger()
+        .clone();
+    let big: Quantity = "18446744073709551616".parse().unwrap();
+    let rec = ledger.records.get_mut(&c(3)).unwrap();
+    rec.command_casts.insert(p(0), big);
     assert_eq!(
-        ledger.tax(CardId(3), PlayerId(0)).unwrap().to_string(),
+        ledger.tax(c(3), p(0)).unwrap().to_string(),
         "36893488147419103232"
     );
 }

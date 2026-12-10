@@ -3,7 +3,7 @@
 // subtypes print the same in the singular and the plural, so their form
 // alone does not show plurality. Such a noun is read as plural only next to a
 // visibly plural partner and when no singular determiner precedes the list.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Token } from "../lexer.ts";
 
 const INVARIANT_PLURALS = new Set([
