@@ -4,8 +4,7 @@ use crate::codec::exact as strict_read;
 use crate::file_lock::FileLock;
 use crate::protocol::{
     CommandEnvelope, CommandExecution, CommandExecutionStatus, Counter, ExecutionStatus,
-    Publication, RejectionReason, ResumeState, RulesResult, StreamEntry, StreamPage,
-    SubmissionResult, checked_publication,
+    Publication, RejectionReason, ResumeState, RulesResult, StreamEntry, SubmissionResult,
 };
 use mtg_contracts::{canonical, sha256};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -57,7 +56,7 @@ pub struct Transition {
     pub state_sha256: String,
     pub record: Value,
     pub command: Option<CommandCommit>,
-    pub publications: [Vec<Publication>; 4],
+    pub publications: [Vec<crate::views::Encoded>; 4],
     pub execution_updates: Vec<ExecutionUpdate>,
 }
 #[derive(Debug, PartialEq, Eq)]
@@ -129,30 +128,27 @@ fn latest_entries(connection: &Connection, seat: u8) -> Result<(u64, Vec<StreamE
     for row in rows {
         let (kind, cursor, body) = row.map_err(error)?;
         let cursor = u64::try_from(cursor).map_err(error)?;
-        let page: StreamPage = strict_read(&body.ok_or("resume publication exceeds bound")?)?;
-        if page.protocol_version != crate::protocol::PROTOCOL_VERSION
-            || page.entries.len() != 1
-            || page.has_more
-            || page.next.get() != cursor
-            || page.entries[0].cursor != page.next
-            || cursor == 0
-            || cursor > head
-        {
+        if cursor == 0 || cursor > head {
             return Err("invalid resume publication".into());
         }
-        let entry = page.entries.into_iter().next().expect("checked one entry");
-        if kind != publication_kind(&entry.publication)
-            || matches!(&entry.publication, Publication::ViewReplaced { observation } if observation.view.viewer.0 != seat)
+        let publication: Publication =
+            strict_read(&body.ok_or("resume publication exceeds bound")?)?;
+        if kind != publication_kind(&publication)
+            || matches!(&publication, Publication::ViewReplaced { observation } if observation.view.viewer.0 != seat)
         {
             return Err("invalid resume publication kind or viewer".into());
         }
-        entries.push(entry);
+        entries.push(StreamEntry {
+            cursor: Counter::new(cursor),
+            publication,
+        });
     }
     Ok((head, entries))
 }
 pub(crate) fn publication_kind(publication: &Publication) -> &'static str {
     match publication {
         Publication::ViewReplaced { .. } => "view_replaced",
+        Publication::ViewChanged { .. } => "view_changed",
         Publication::Lifecycle { .. } => "lifecycle",
         Publication::Outcome { .. } => "outcome",
     }
@@ -174,6 +170,7 @@ pub(crate) fn resume_publications(
             }
             Publication::Lifecycle { status } => lifecycle = Some(status),
             Publication::Outcome { result } => outcome = Some(result),
+            Publication::ViewChanged { .. } => return Err("resume row holds changes".into()),
         }
     }
     Ok(CommittedPublications {
@@ -637,30 +634,18 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
                 )
                 .map_err(error)?;
             for publication in publications {
-                if matches!(&publication, Publication::ViewReplaced { observation } if observation.view.viewer.0 != seat)
-                {
+                cursor = cursor.checked_add(1).ok_or("viewer cursor exhausted")?;
+                if publication.viewer.is_some_and(|viewer| viewer != seat) {
                     return Err("projection viewer does not match private stream seat".into());
                 }
-                cursor = cursor.checked_add(1).ok_or("viewer cursor exhausted")?;
-                let entry = StreamEntry {
-                    cursor: Counter::new(u64::try_from(cursor).map_err(error)?),
-                    publication,
-                };
-                let page = StreamPage {
-                    protocol_version: crate::protocol::PROTOCOL_VERSION,
-                    entries: vec![entry],
-                    next: Counter::new(u64::try_from(cursor).map_err(error)?),
-                    has_more: false,
-                };
-                let body = checked_publication(&page)?;
-                if body.len() > MAX_VIEW_BYTES {
+                if publication.latest.len() > MAX_VIEW_BYTES {
                     return Err("publication entry exceeds bound".into());
                 }
                 // Only the latest publication of each kind stays durable; the
                 // worker pages recent entries from memory.
                 tx.execute(
                     "INSERT INTO latest VALUES(?1,?2,?3,?4) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
-                    params![seat, publication_kind(&page.entries[0].publication), cursor, body],
+                    params![seat, publication.kind, cursor, &*publication.latest],
                 )
                 .map_err(error)?;
             }

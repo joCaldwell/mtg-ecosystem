@@ -337,19 +337,19 @@ async fn events(
             .call(WorkerCommand::Page { seat, after, limit })
             .await
         {
-            Ok(WorkerReply::Page { page }) => page,
+            Ok(WorkerReply::Page { entries, page }) => (entries, page),
             Ok(WorkerReply::Error { code }) => return worker_failure(code),
             Err(error) => return broker_failure(error),
             _ => return failure(StatusCode::SERVICE_UNAVAILABLE),
         };
         // The broker publishes heads before releasing this Page reply, so an
         // empty page can wait for the next commit without a lost wakeup.
-        if !page.entries.is_empty() {
-            return json(&page);
+        if page.0 > 0 {
+            return response(StatusCode::OK, page.1.get().to_owned());
         }
         match item.broker.wait_beyond(seat, after, end).await {
             Ok(true) => {}
-            Ok(false) => return json(&page),
+            Ok(false) => return response(StatusCode::OK, page.1.get().to_owned()),
             Err(error) => return broker_failure(error),
         }
     }

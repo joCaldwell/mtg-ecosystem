@@ -4,6 +4,7 @@
 #![cfg(not(doctest))]
 pub mod protocol;
 pub mod store;
+pub mod views;
 
 pub mod auth;
 pub mod autopilot;
@@ -21,7 +22,7 @@ pub mod codec;
 pub mod registry;
 
 mod file_lock;
-mod recent;
+pub mod recent;
 mod recovery_hashes;
 mod resume_reader;
 

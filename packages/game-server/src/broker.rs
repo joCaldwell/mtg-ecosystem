@@ -709,7 +709,7 @@ mod tests {
         let state = |worker: &Worker| {
             let views: Vec<_> = (0..4).map(|seat| worker.resume(seat).unwrap()).collect();
             let pages: Vec<_> = (0..4)
-                .map(|seat| worker.stream_page(seat, 0, 32).unwrap())
+                .map(|seat| worker.stream_page(seat, 0, 32).unwrap().json)
                 .collect();
             (
                 worker.head().clone(),

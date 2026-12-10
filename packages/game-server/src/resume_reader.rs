@@ -521,7 +521,7 @@ pub(crate) mod tests {
                 rusqlite::params![
                     seat,
                     i64::try_from(cursor).unwrap(),
-                    crate::protocol::checked_publication(&page).unwrap()
+                    mtg_contracts::canonical(&page.entries[0].publication).unwrap()
                 ],
             )
             .unwrap();
@@ -572,7 +572,7 @@ pub(crate) mod tests {
                 rusqlite::params![
                     seat,
                     cursor + 1,
-                    crate::protocol::checked_publication(&page).unwrap()
+                    mtg_contracts::canonical(&page.entries[0].publication).unwrap()
                 ],
             )
             .unwrap();
@@ -611,7 +611,7 @@ pub(crate) mod tests {
                 rusqlite::params![
                     seat,
                     cursor + 1,
-                    crate::protocol::checked_publication(&page).unwrap()
+                    mtg_contracts::canonical(&page.entries[0].publication).unwrap()
                 ],
             )
             .unwrap();
@@ -670,8 +670,8 @@ pub(crate) mod tests {
                 .unwrap();
             let mut body: serde_json::Value = serde_json::from_str(&body).unwrap();
             match mutation {
-                0 => body["entries"][0]["publication"]["observation"]["view"]["viewer"] = 1.into(),
-                1 => body["entries"][0]["publication"]["private_override"] = true.into(),
+                0 => body["observation"]["view"]["viewer"] = 1.into(),
+                1 => body["private_override"] = true.into(),
                 _ => body["oversized"] = "x".repeat(store::MAX_VIEW_BYTES).into(),
             }
             sql.execute(
