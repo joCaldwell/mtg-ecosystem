@@ -103,7 +103,7 @@ fn apply_move(
         .transpose()?;
     let settlement =
         super::replacement::settle_move(prior, *object, destination, movement, draft.as_mut());
-    let redirect = txn.defer_replacement(settlement)?;
+    let mut redirect = txn.defer_replacement(settlement)?;
     let mut destination = redirect
         .as_ref()
         .map_or(destination, |redirect| redirect.destination);
@@ -130,7 +130,15 @@ fn apply_move(
             // CR 303.4g: from the stack it goes to its owner's graveyard;
             // from any other zone it stays where it is.
             battlefield_entry::EntryCopy::Hostless if o.zone == Zone::Stack => {
-                destination = Zone::Graveyard { owner };
+                let graveyard = Zone::Graveyard { owner };
+                let prior = movement.prior.unwrap_or(txn);
+                let settlement =
+                    super::replacement::settle_move(prior, *object, graveyard, movement, None);
+                redirect = txn.defer_replacement(settlement)?;
+                destination = redirect.as_ref().map_or(graveyard, |r| r.destination);
+                if destination == Zone::Battlefield {
+                    return Err("hostless Aura redirected to the battlefield".into());
+                }
                 let prior = movement.prior.unwrap_or(txn);
                 entering = move_draft(prior, &o, owner, destination, intent, &modifiers)?;
             }

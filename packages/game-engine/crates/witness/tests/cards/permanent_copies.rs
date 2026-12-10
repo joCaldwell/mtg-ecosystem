@@ -21,6 +21,7 @@ const CURSED_MIRROR: &str = record!("4d67e2a7-4aa7-44cc-853b-500d7aac046d");
 const COPY_ENCHANTMENT: &str = record!("87bc0b1f-49ef-4c06-9049-2c148b467882");
 const EMBLEM_OF_THE_WARMIND: &str = record!("86e88219-0f8e-405d-8439-c3b4acf11330");
 const FLICKERWISP: &str = record!("b23a3d30-6b8e-4aad-890f-db0c3af43ace");
+const REST_IN_PEACE: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 
 fn the_token(g: &Game) -> ObjectId {
     let mut ids: Vec<_> = g
@@ -365,15 +366,20 @@ fn clone_sculpting_steel_and_entry_copy_exceptions() {
     check(&g, "has_kw 2=Haste; subtypes 2=Angel; kind 1=Artifact");
 
     // A copied Aura chooses its host as it enters (CR 303.4f). With none it doesn't enter: from the
-    // stack it goes to the graveyard, from exile it stays there (CR 303.4g).
+    // stack it heads to the graveyard (Rest in Peace exiles it), from exile it stays there (CR 303.4g).
     let mut g = setup(
-        &[COPY_ENCHANTMENT, EMBLEM_OF_THE_WARMIND, FLICKERWISP],
-        "0B Isamaru, Hound of Konda; 0B Grizzly Bears; 1>0B Copy Enchantment; 0H Emblem of the Warmind; 0H Copy Enchantment; 0H Flickerwisp; 1H Copy Enchantment; 0B Mountain*2; 0B Island*3; 0B Plains*3; 1B Island*3; libs Forest*20",
+        &[
+            COPY_ENCHANTMENT,
+            EMBLEM_OF_THE_WARMIND,
+            FLICKERWISP,
+            REST_IN_PEACE,
+        ],
+        "0B Isamaru, Hound of Konda; 0B Grizzly Bears; 1>0B Copy Enchantment; 0H Emblem of the Warmind; 0H Copy Enchantment; 0H Flickerwisp; 1H Copy Enchantment; 0B Mountain*2; 0B Island*3; 0B Plains*3; 1B Island*3; 1B Rest in Peace; libs Forest*20",
     );
     exec(
         &mut g,
         "play 3 t=0 pay=7,8 prio; settle; play 4 pay=9,10,11 prio; choice; pickc 3; choice; restore; pickc 1; settle; chk attach 4=1; restore; recover; \
          play 5 pay=12,13,14 prio; choice; pickc 2; settle; to End; choice; pickc 3; settle; chk zone 2=E; restore; recover; \
-         to_main 1; play 6 pay=15,16,17 prio; choice; pickc 3; settle; chk zone 6=G1; restore; recover",
+         to_main 1; play 6 pay=15,16,17 prio; choice; pickc 3; settle; chk zone 6=E; restore; recover",
     );
 }
