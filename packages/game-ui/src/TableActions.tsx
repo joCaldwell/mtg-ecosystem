@@ -24,7 +24,7 @@ export function TableActions({ label, busy, className, children }: {
     const wheel = (e: WheelEvent) => {
       const room = element.scrollWidth - element.clientWidth;
       if (room <= 0 || e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
-      const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? element.clientWidth : 1);
       const left = Math.max(0, Math.min(room, element.scrollLeft + delta));
       if (left === element.scrollLeft) return;
       e.preventDefault();

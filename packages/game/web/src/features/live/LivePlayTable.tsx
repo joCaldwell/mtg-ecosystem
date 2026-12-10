@@ -575,8 +575,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const media = (option: Option | TableOption) => option.color ? <PlayManaSymbol color={option.color} /> : thumb(option.object, option.oracle);
   const stepNote = step === 'player' ? 'Auto-pass not accepted' : null;
   // Cards off the table to pick from, such as a searched library: from
-  // GRID_FROM they open in a grid with their art and a search.
-  const gridIds = current && pick && !pairing && !sources && !running
+  // GRID_FROM they open in a grid with their art and a search. Priority's
+  // off-table plays (flashback, escape) stay in the row.
+  const gridIds = pick && asked && asked.reason.reason !== 'priority' && !passing && !forcing && !pairing && !sources && !running
     ? [...new Set(promptTableOptions(pick, (handle) => reachable.has(handle)).flatMap((option) => option.handle && cardAt(option.handle) ? [option.handle] : []))] : [];
   const gridCards = gridIds.length >= GRID_FROM ? gridIds.map((id) => cardAt(id)!) : NO_CARDS;
   const gridOpen = gridCards.length > 0 && gridShut !== requestKey;
@@ -614,7 +615,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       .filter((option) => (!barPass || option.index !== passIndex) && !(gridCards.length && option.handle && gridIds.includes(option.handle)));
     const findable = !focused?.length && listed.length >= FIND_FROM;
     const needle = findable && found.key === requestKey ? found.text.trim().toLocaleLowerCase() : '';
-    const matching = needle ? listed.filter((option) => optionText(option).toLocaleLowerCase().includes(needle)) : listed;
+    // The pass or none option stays, keeping Space's answer in the row.
+    const matching = needle ? listed.filter((option) => option.index === pick.pass || optionText(option).toLocaleLowerCase().includes(needle)) : listed;
     const actions: RowAction[] = focused?.length
       ? [...focused.map(button), { id: 'back', label: 'Back', onSelect: () => setLocal({ ...state, focus: null }) }]
       : [
