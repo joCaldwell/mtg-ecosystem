@@ -516,13 +516,9 @@ impl MatchStore {
         let database_path = directory.join("match.sqlite3");
         let mut database_options = options.clone();
         database_options.create_new(true);
+        // The directory sync after the bootstrap transaction persists its entry.
         match database_options.open(&database_path) {
-            Ok(file) => {
-                file.sync_all().map_err(error)?;
-                File::open(directory)
-                    .and_then(|file| file.sync_all())
-                    .map_err(error)?;
-            }
+            Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(error(e)),
         }

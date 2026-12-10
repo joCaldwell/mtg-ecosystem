@@ -302,10 +302,12 @@ fn bounded_read(path: &Path, limit: u64) -> Result<String, String> {
     }
     String::from_utf8(bytes).map_err(|e| e.to_string())
 }
+/// Writes and syncs one file; the caller syncs the directory once after all
+/// of them (`MatchStore::open` does). A pending file a crash left is replaced.
 fn private_file(directory: &Path, name: &str, body: &[u8]) -> Result<(), String> {
     let temporary = directory.join(format!(".{name}.pending"));
     let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -315,10 +317,7 @@ fn private_file(directory: &Path, name: &str, body: &[u8]) -> Result<(), String>
     file.write_all(body)
         .and_then(|()| file.sync_all())
         .map_err(|e| e.to_string())?;
-    fs::rename(temporary, directory.join(name)).map_err(|e| e.to_string())?;
-    File::open(directory)
-        .and_then(|f| f.sync_all())
-        .map_err(|e| e.to_string())
+    fs::rename(temporary, directory.join(name)).map_err(|e| e.to_string())
 }
 fn query(game: &Game, mut result: QueryResult) -> Result<QueryValue, String> {
     let mut calls = 1;
@@ -481,6 +480,27 @@ pub(crate) fn valid_match_id(id: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 impl Worker {
+    /// The worker in `directory`: recovered once its bootstrap exists,
+    /// otherwise created there, so a new match's own worker process creates
+    /// it and starts without replaying anything.
+    pub fn open(
+        directory: &Path,
+        catalog: Catalog,
+        config: MatchConfig,
+        match_id: &str,
+        now: Instant,
+    ) -> Result<Self, String> {
+        if directory
+            .join("bootstrap.json")
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
+            Self::recover(directory, catalog, match_id, now)
+        } else {
+            Self::create(directory, catalog, config, match_id, now)
+        }
+    }
+    /// Creates the worker in a new or empty private directory.
     pub fn create(
         directory: &Path,
         catalog: Catalog,
@@ -495,14 +515,19 @@ impl Worker {
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
-            fs::DirBuilder::new()
-                .mode(0o700)
-                .create(directory)
-                .map_err(|e| e.to_string())?;
+            match fs::DirBuilder::new().mode(0o700).create(directory) {
+                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                    return Err(e.to_string());
+                }
+                _ => {}
+            }
         }
         #[cfg(not(unix))]
         {
             return Err("worker storage requires Unix private directories".into());
+        }
+        if directory.join("bootstrap.json").exists() {
+            return Err("worker already created".into());
         }
         let kept = std::sync::Arc::new(catalog.clone());
         let prepared = Prepared::admit_pod(catalog.clone(), config.clone())
