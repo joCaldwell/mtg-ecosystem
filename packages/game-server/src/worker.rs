@@ -1533,7 +1533,9 @@ impl Worker {
         };
         // Core refused the policy's answer (or it gave none): the first
         // structurally valid alternative core accepts on a fork, before the
-        // match pauses. A dry run journals nothing.
+        // match pauses. A dry run journals nothing and, like the policy's
+        // time, is charged to no seat's clock.
+        let searching = Instant::now();
         let shape = &observation
             .decision
             .as_ref()
@@ -1553,6 +1555,13 @@ impl Worker {
                 )
                 .is_ok()
             });
+        if let Some(anchor) = self.last_sample {
+            self.last_sample = Some(
+                anchor
+                    .checked_add(searching.elapsed())
+                    .ok_or("clock anchor overflow")?,
+            );
+        }
         let Some(answer) = retry else {
             return Ok(false);
         };
