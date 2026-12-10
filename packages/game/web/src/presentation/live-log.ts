@@ -158,6 +158,17 @@ function advance(log: LiveLog, cursor: string, view: View): LiveLog {
 /** Mulligans and keeps from the opening's public tally. CR 103.5: a hand of
  * seven; CR 103.5c: a Commander game's first mulligan is free, so a kept hand
  * bottoms one card fewer than its mulligans (core: setup.rs, Bottom). */
+/** The (player, Oracle id) rows `now` holds more often than `before`. */
+function addedRows(before: readonly [number, string][] | undefined, now: readonly [number, string][] | undefined): [number, string][] {
+  const seen = new Map<string, number>();
+  for (const [player, oracle] of before ?? []) seen.set(`${player}\n${oracle}`, (seen.get(`${player}\n${oracle}`) ?? 0) + 1);
+  return (now ?? []).filter(([player, oracle]) => {
+    const key = `${player}\n${oracle}`, n = seen.get(key) ?? 0;
+    if (n) seen.set(key, n - 1);
+    return !n;
+  });
+}
+
 function opening(lines: Lines, before: View | null, view: View): void {
   const was = new Map((before?.setup?.players ?? []).map((p) => [p.player, p]));
   // The opening ends once every player kept.
@@ -172,16 +183,7 @@ function opening(lines: Lines, before: View | null, view: View): void {
   }
   // CR 103.6b, 701.20a: a card revealed from its owner's opening hand is
   // known to every player, by Oracle identity.
-  const count = (rows: readonly [number, string][] | undefined) => {
-    const counts = new Map<string, number>();
-    for (const [owner, oracle] of rows ?? []) counts.set(`${owner}\n${oracle}`, (counts.get(`${owner}\n${oracle}`) ?? 0) + 1);
-    return counts;
-  };
-  const known = count(before?.known_searched_hand);
-  for (const [key, n] of count(view.known_searched_hand)) {
-    const [owner, oracle_id] = key.split('\n') as [string, string];
-    for (let i = known.get(key) ?? 0; i < n; i++) lines.add(Number(owner), ['Revealed ', { oracle_id }]);
-  }
+  for (const [owner, oracle_id] of addedRows(before?.known_searched_hand, view.known_searched_hand)) lines.add(owner, ['Revealed ', { oracle_id }]);
   // CR 103.6a: a card begun on the battlefield from its owner's opening hand.
   const begun = new Set((before?.objects ?? []).filter((o) => o.zone.zone === 'battlefield').map((o) => o.handle));
   for (const object of view.objects) {
@@ -368,6 +370,8 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
     delete casting[entry.spell];
   }
   abilities(lines, before, view, was, now);
+  // CR 701.20a: library cards revealed while a spell resolves, public to all.
+  for (const [player, oracle_id] of addedRows(before.revealed_library_cards, view.revealed_library_cards)) lines.add(player, ['Revealed ', { oracle_id }, ' from the library']);
   combat(lines, before, view, was, now);
   players(lines, before, view);
   return casting;

@@ -107,6 +107,14 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   ]));
   if (unlistedGraveyard.size > 0) throw new Error(graveyardJoinError);
   const attacks = new Map(view.combat.map((attack) => [attack.attacker, attack]));
+  // Each blocker by the attackers it blocks (CR 509.1).
+  const blocking = new Map<string, string[]>();
+  for (const attack of view.combat) for (const blocker of attack.blockers) blocking.set(blocker, [...blocking.get(blocker) ?? [], attack.attacker]);
+  // A planeswalker attacked is named; one that has left combat leaves the
+  // creature attacking nothing (CR 506.4).
+  const attackLabel = (attack: View['combat'][number]) => !attack.planeswalker ? `Attacking ${name(attack.defender)}`
+    : attack.defender_removed ? `Attacking ${name(attack.defender)}'s planeswalker, which has left`
+      : `Attacking ${faceOf(byHandle.get(attack.planeswalker), printed, images).name} (${name(attack.defender)})`;
   const card = (object: VisibleObject): PlayCard => {
     const attack = attacks.get(object.handle);
     const tone = attack ? tones.get(attack.defender) ?? 0 : 0;
@@ -126,6 +134,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       object.attached_player != null ? `Attached to ${name(object.attached_player)}` : null,
       attack?.blocked ? `Blocked${attack.blockers.length ? ` by ${attack.blockers.map((h) => faceOf(byHandle.get(h), printed, images).name).join(', ')}` : ''}` : null,
       object.phased_out ? 'Phased out' : null,
+      ...objectState(object, name),
       object.loyalty_used_this_turn ? 'Loyalty ability used this turn' : null,
       object.entered_this_turn ? ENTERED : null,
     ].filter((fact): fact is string => fact !== null);
@@ -145,17 +154,20 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       ...(object.zone.zone === 'battlefield' ? { tapped: object.tapped } : {}),
       ...(object.token ? { token: true } : {}),
       ...(object.face_down ? { faceDown: true } : {}),
+      ...(object.phased_out ? { phasedOut: true } : {}),
       counters: counters(object),
       marks: [
         ...(tax ? [tax] : []),
         ...(object.marked_damage !== '0' ? [{ key: 'damage', short: 'Dmg', label: 'Damage marked', value: object.marked_damage, tone: 'bad' as const }] : []),
+        ...(blocking.has(object.handle) ? [{ key: 'blocking', short: 'Blk', tone: 'accent' as const,
+          label: `Blocking ${blocking.get(object.handle)!.map((h) => faceOf(byHandle.get(h), printed, images).name).join(', ')}` }] : []),
       ],
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
       ...(facts.length ? { facts } : {}),
       seat: seatHandle(object.controller),
       ...(attached.length ? { attachments: attached.map(card) } : {}),
       ...(attack ? { attack: { seat: seatHandle(attack.defender), short: attack.defender === view.viewer ? '→ You' : `→ ${attack.defender + 1}`,
-        label: `Attacking ${name(attack.defender)}`, tone } } : {}),
+        label: attackLabel(attack), tone } } : {}),
     };
   };
   const field = view.objects.filter((object) => object.zone.zone === 'battlefield' && !object.attached_to);
@@ -270,6 +282,34 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   };
 }
 
+const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');
+/** Keyword abilities as rules text: "Flying, first strike". */
+const keywordText = (keywords: readonly string[]) => keywords.length ? words(keywords.map((k) => k.replaceAll('_', ' ')).join(', ')) : null;
+const COLOR_WORDS: Record<string, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' };
+const RESTRICTION_WORDS: Record<string, string> = {
+  cant_attack: "Can't attack", cant_block: "Can't block", cant_be_blocked: "Can't be blocked", cant_attack_or_block: "Can't attack or block",
+};
+
+/** What core states about a permanent now and its printed card cannot show:
+ * its current keywords (CR 613.1f), granted abilities (CR 113.10a), combat
+ * restrictions, an activation ban and a choice made as it entered. */
+function objectState(object: VisibleObject, name: (player: number) => string): string[] {
+  const live = object.zone.zone === 'battlefield' || object.zone.zone === 'stack';
+  const keywords = live ? keywordText(object.keywords ?? []) : null;
+  const granted = new Map<string, number>();
+  for (const grant of object.granted_abilities ?? []) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
+  const choice = object.entry_selection;
+  return [
+    keywords ? `Keywords now: ${keywords}` : null,
+    granted.size ? `Granted: ${[...granted].map(([kind, n]) => `${n} ${kind} ${n === 1 ? 'ability' : 'abilities'}`).join(', ')}` : null,
+    ...(object.restrictions ?? []).map((restriction) => RESTRICTION_WORDS[restriction] ?? words(restriction)),
+    object.activation_ban === 'all' ? "Its activated abilities can't be activated"
+      : object.activation_ban === 'non_mana' ? "Its non-mana activated abilities can't be activated" : null,
+    !choice ? null : choice.chosen === 'color' ? `Chosen color: ${COLOR_WORDS[choice.color] ?? choice.color}`
+      : choice.chosen === 'creature_type' ? `Chosen creature type: ${choice.kind}` : `Chosen player: ${name(choice.player)}`,
+  ].filter((fact): fact is string => fact !== null);
+}
+
 /** Counters core reports, by kind, on game-ui's shared badges: +1/+1 and
  * loyalty come in their own fields (core visible.rs), every other kind in
  * `counters`. A planeswalker's loyalty badge is its current loyalty (CR 306.5b). */
@@ -309,7 +349,8 @@ export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<
   if (!object) return { face: { name: 'Unavailable object' } };
   const c = object.characteristics;
   // Only what core states: no characteristics leaves the face blank.
-  const typeLine = c ? [c.legendary ? 'Legendary' : null, c.kind[0]!.toUpperCase() + c.kind.slice(1)].filter(Boolean).join(' ') : null;
+  const typeLine = c ? `${[c.legendary ? 'Legendary' : null, ...[c.kind, ...(c.additional_types ?? [])].map(words)].filter(Boolean).join(' ')}${
+    c.subtypes?.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
   const stats = c && c.power !== null && c.toughness !== null ? `${c.power}/${c.toughness}` : c?.loyalty ?? null;
   if (object.face_down) {
     // An opponent's row carries no identity; the controller's does. Its
@@ -334,7 +375,9 @@ export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<
     text: f.oracle_text != null ? exceptedText(f.oracle_text, object.copy_exceptions) : null,
     stats: own ? stats : null,
   });
-  if (!face || !card) return { face: { name: object.token?.name ?? active ?? 'Unidentified card', image: null, manaCost: null, typeLine, text: null, stats } };
+  // A token from a recipe has no printed card: its keywords are its text.
+  const tokenText = object.token ? keywordText(object.keywords ?? object.token.keywords) : null;
+  if (!face || !card) return { face: { name: object.token?.name ?? active ?? 'Unidentified card', image: null, manaCost: null, typeLine, text: tokenText, stats } };
   // Only a card core gives a face pair has another face to turn to; a copy
   // of one half of a split spell has only that half (CR 707.10).
   const at = card.faces.indexOf(face);
