@@ -6,7 +6,7 @@ import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from './current-opening.ts';
 import metadata from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import { ReadSession, type ReadTransport, type SessionEffects } from '../web/src/session/controller.ts';
-import { browserCommandSession } from '../web/src/session/effects/browser.ts';
+import { browserCommandSession, resolved } from '../web/src/session/effects/browser.ts';
 import { viewDigest } from '../../game-server/sdk/src/views.ts';
 import { checkManifest, resumeRead, streamRead, SessionFailure, type ReadBinding } from '../web/src/session/read-state.ts';
 
@@ -80,7 +80,7 @@ test('a view change applies to the current view; a digest mismatch reads a full 
   const pages = [change(one, await viewDigest(changed)), change(two, '0'.repeat(64))];
   let resumes = 0;
   const r = rig({ async resume() { return { ...structuredClone(original), next: resumes++ ? two : original.next }; },
-    poll: async () => pages.shift() ?? new Promise<never>(() => {}) });
+    poll: async (_after, _signal, base) => { const page = pages.shift(); return page ? resolved(base, page) : new Promise<never>(() => {}); } });
   void r.controller.join('seat0');
   const read = async () => { await new Promise(done => setTimeout(done, 20)); return r.controller.getSnapshot(); };
   const first = await read();

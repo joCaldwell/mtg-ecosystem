@@ -1,5 +1,4 @@
-import type { PassStops, PaymentAdviceResponse, PublicManifest, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
-import { resolvePage, ViewMismatch } from '@multiverse/game-server-sdk/browser';
+import type { Observation, PassStops, PaymentAdviceResponse, PublicManifest, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import type { ExternalStore } from './contracts.ts';
 import { CommandLifecycle, disabledCommand, journalBinding, type CommandContext, type CommandEffects, type CommandSnapshot, type DecisionIntent } from './command.ts';
@@ -11,7 +10,9 @@ export interface ReadTransport {
   retryAfter?(): number;
   manifest(signal: AbortSignal): Promise<PublicManifest>;
   resume(signal: AbortSignal): Promise<SeatResume>;
-  poll(after: string, signal: AbortSignal): Promise<StreamPage>;
+  /** Entries with changes applied to `base`; null when they do not reach the
+   *  host's digest, so the caller reads a full view. */
+  poll(after: string, signal: AbortSignal, base: Observation | null): Promise<StreamPage | null>;
   /** Null means an explicit missing metadata response, never failed validation. */
   presentation(signal: AbortSignal): Promise<PresentationArtifact | null>;
   /** Core's read-only preview of the seat's current payment, bound to the
@@ -180,15 +181,14 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
             const current = this.#snapshot.read!;
             const pollCancel = this.#effects.cancellation();
             run.pollCancel = pollCancel;
-            let page: StreamPage;
-            try { page = await transport.poll(current.next, pollCancel.signal); }
-            finally { if (run.pollCancel === pollCancel) run.pollCancel = null; }
-            if (!this.#current(run)) return;
-            empty = page.entries.length === 0;
             // Changes apply to the current view; when they do not lead to the
             // host's digest, a full view (resume) replaces it.
             const base = current.state.status === 'available' ? current.state.observation : null;
-            const full = await resolvePage(base, page).catch((error: unknown) => { if (error instanceof ViewMismatch) return null; throw error; });
+            let full: StreamPage | null;
+            try { full = await transport.poll(current.next, pollCancel.signal, base); }
+            finally { if (run.pollCancel === pollCancel) run.pollCancel = null; }
+            if (!this.#current(run)) return;
+            empty = full?.entries.length === 0;
             const resumed = full ? null : await transport.resume(signal);
             if (!this.#current(run)) return;
             const read = full ? streamRead(binding, current, full) : resumeRead(binding, current, resumed!);
