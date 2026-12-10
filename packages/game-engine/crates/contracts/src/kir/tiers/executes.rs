@@ -153,25 +153,15 @@ fn printed_alternative_terms(terms: &[CostTerm], spell: Option<&SpellProgram>) -
 }
 
 fn paid_cost_reads<'a>(c: &'a kir::Cond, out: &mut Vec<&'a str>) {
-    match c {
-        kir::Cond::Compare { .. } => {
-            if let Some(identity) =
+    let Ok(()) = c.try_walk(&mut |c| {
+        if let kir::Cond::Compare { .. } = c
+            && let Some(identity) =
                 kir::HistoryQuery::compared(c).and_then(|(query, _, _)| query.paid_identity())
-            {
-                out.push(identity);
-            }
+        {
+            out.push(identity);
         }
-        kir::Cond::Not { condition } | kir::Cond::AnyPlayer { condition, .. } => {
-            paid_cost_reads(condition, out)
-        }
-        kir::Cond::All { conditions } => conditions.iter().for_each(|c| paid_cost_reads(c, out)),
-        kir::Cond::Exists { .. }
-        | kir::Cond::Among { .. }
-        | kir::Cond::Designated { .. }
-        | kir::Cond::Decision { .. }
-        | kir::Cond::Satisfies { .. }
-        | kir::Cond::Measured { .. } => {}
-    }
+        Ok::<(), std::convert::Infallible>(())
+    });
 }
 
 /// The optional-cost identities a node reads. The engine announces all
@@ -179,9 +169,7 @@ fn paid_cost_reads<'a>(c: &'a kir::Cond, out: &mut Vec<&'a str>) {
 /// (CR 601.2c, 702.33d).
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<(), String> {
-    match node {
-        kir::Node::Do(_) => Ok(()),
-        kir::Node::Seq(nodes) => nodes.iter().try_for_each(|n| cost_conditions(n, out)),
+    node.try_walk(kir::Edges::RESOLUTION, &mut |node| match node {
         kir::Node::If {
             condition,
             then,
@@ -197,36 +185,16 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
             {
                 return cell("target", "cost_conditional_announcement");
             }
-            cost_conditions(then, out)?;
-            if let Some(otherwise) = otherwise {
-                cost_conditions(otherwise, out)?;
-            }
             Ok(())
         }
-        kir::Node::Optional { node, .. }
-        | kir::Node::UnlessPays { node, .. }
-        | kir::Node::IfPays { node, .. } => cost_conditions(node, out),
-        kir::Node::Choose {
-            domain: kir::ChoiceDomain::Instructions { options },
-            body,
-            ..
-        } => {
-            for option in options {
-                cost_conditions(option, out)?;
-            }
-            cost_conditions(body, out)
-        }
-        kir::Node::ForEach { body, .. }
-        | kir::Node::Choose { body, .. }
-        | kir::Node::Inspect { body, .. } => cost_conditions(body, out),
         // Later passes run only while `again` holds, so a paid-cost read in it
         // gates the body like an If condition does.
-        kir::Node::Repeat { body, again, .. } => {
+        kir::Node::Repeat { again, .. } => {
             paid_cost_reads(again, out);
-            cost_conditions(body, out)
+            Ok(())
         }
-        kir::Node::Delayed { .. } | kir::Node::Reflexive { .. } => Ok(()),
-    }
+        _ => Ok(()),
+    })
 }
 
 fn is_entry_effect_move(instruction: &Instruction) -> bool {

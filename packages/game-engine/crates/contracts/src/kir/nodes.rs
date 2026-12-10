@@ -69,6 +69,37 @@ pub enum Cond {
     },
 }
 
+impl Cond {
+    /// Calls `visit` on this condition, then on every condition beneath it
+    /// in written order, stopping at the first error.
+    pub fn try_walk<'a, E>(
+        &'a self,
+        visit: &mut impl FnMut(&'a Self) -> Result<(), E>,
+    ) -> Result<(), E> {
+        visit(self)?;
+        match self {
+            Self::Not { condition } | Self::AnyPlayer { condition, .. } => {
+                condition.try_walk(visit)
+            }
+            Self::All { conditions } => conditions.iter().try_for_each(|c| c.try_walk(visit)),
+            Self::Compare { .. }
+            | Self::Among { .. }
+            | Self::Exists { .. }
+            | Self::Satisfies { .. }
+            | Self::Designated { .. }
+            | Self::Measured { .. }
+            | Self::Decision { .. } => Ok(()),
+        }
+    }
+
+    /// Whether this condition or any condition beneath it satisfies
+    /// `wanted`.
+    pub fn any_cond(&self, wanted: &mut impl FnMut(&Self) -> bool) -> bool {
+        self.try_walk(&mut |c| if wanted(c) { Err(()) } else { Ok(()) })
+            .is_err()
+    }
+}
+
 /// CR 118.3, 118.12: the decision a resolving optional action or cost
 /// recorded. "Does" is `Accepted`; "doesn't" is anything else (for a
 /// mandatory cost, the player could not start it); "can't" is `Unable`.
@@ -564,6 +595,84 @@ pub enum ReflexiveWhen {
     Performed { step: u32 },
 }
 
+/// The child edges of a [`Node`] a walk follows. Every walk enters each
+/// `Seq` member, both `If` branches and every body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Edges {
+    /// The options of an instruction choice (CR 608.2d), before its body.
+    pub options: bool,
+    /// The programs of delayed and reflexive triggers, which are performed
+    /// after this resolution (CR 603.7, 603.12).
+    pub triggers: bool,
+}
+
+impl Edges {
+    /// Every child.
+    pub const ALL: Self = Self {
+        options: true,
+        triggers: true,
+    };
+    /// What this resolution performs: no trigger program.
+    pub const RESOLUTION: Self = Self {
+        options: true,
+        triggers: false,
+    };
+    /// Bodies only: no instruction option and no trigger program.
+    pub const BODIES: Self = Self {
+        options: false,
+        triggers: false,
+    };
+}
+
+/// The one list of a node's children, in written order. Every recursive
+/// node walk goes through it, so a new variant names its children here
+/// only. `$iter` is `iter` or `iter_mut`.
+macro_rules! node_children {
+    ($node:expr, $edges:expr, $iter:ident, $visit:expr) => {{
+        let mut visit = $visit;
+        match $node {
+            Node::Do(_) => {}
+            Node::Seq(nodes) => {
+                for node in nodes.$iter() {
+                    visit(node)?;
+                }
+            }
+            Node::If {
+                then, otherwise, ..
+            } => {
+                visit(then)?;
+                if let Some(otherwise) = otherwise {
+                    visit(otherwise)?;
+                }
+            }
+            Node::Choose { domain, body, .. } => {
+                if $edges.options
+                    && let ChoiceDomain::Instructions { options } = domain
+                {
+                    for option in options.$iter() {
+                        visit(option)?;
+                    }
+                }
+                visit(body)?;
+            }
+            Node::Optional { node, .. }
+            | Node::UnlessPays { node, .. }
+            | Node::IfPays { node, .. }
+            | Node::ForEach { body: node, .. }
+            | Node::Inspect { body: node, .. }
+            | Node::Repeat { body: node, .. } => visit(node)?,
+            Node::Delayed { program, .. } | Node::Reflexive { program, .. } => {
+                if $edges.triggers {
+                    for crate::Instruction::Kernel { node, .. } in program.instructions.$iter() {
+                        visit(node)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }};
+}
+
 impl Node {
     /// CR 110.2a, 400.7j, 603.7c: the body moves each captured object
     /// under its own owner's control. The producer proves cardinality and zone.
@@ -634,66 +743,47 @@ impl Node {
     /// Whether this node or any node beneath it, including the programs
     /// of its delayed and reflexive triggers, satisfies `wanted`.
     pub fn any_node(&self, wanted: &mut impl FnMut(&Self) -> bool) -> bool {
-        if wanted(self) {
-            return true;
-        }
-        match self {
-            Self::Do(_) => false,
-            Self::Seq(nodes) => nodes.iter().any(|node| node.any_node(wanted)),
-            Self::If {
-                then, otherwise, ..
-            } => then.any_node(wanted) || otherwise.as_ref().is_some_and(|n| n.any_node(wanted)),
-            Self::Choose { domain, body, .. } => {
-                matches!(domain, ChoiceDomain::Instructions { options }
-                    if options.iter().any(|node| node.any_node(wanted)))
-                    || body.any_node(wanted)
-            }
-            Self::Optional { node, .. }
-            | Self::UnlessPays { node, .. }
-            | Self::IfPays { node, .. }
-            | Self::ForEach { body: node, .. }
-            | Self::Inspect { body: node, .. }
-            | Self::Repeat { body: node, .. } => node.any_node(wanted),
-            Self::Delayed { program, .. } | Self::Reflexive { program, .. } => program
-                .instructions
-                .iter()
-                .any(|crate::Instruction::Kernel { node, .. }| node.any_node(wanted)),
-        }
+        self.any_along(Edges::ALL, wanted)
     }
 
     /// Visits this node and every node beneath it in [`Self::any_node`]'s
     /// order, including the programs of its delayed and reflexive triggers.
     pub fn each_node<'a>(&'a self, visit: &mut impl FnMut(&'a Self)) {
-        visit(self);
-        match self {
-            Self::Do(_) => {}
-            Self::Seq(nodes) => nodes.iter().for_each(|node| node.each_node(visit)),
-            Self::If {
-                then, otherwise, ..
-            } => {
-                then.each_node(visit);
-                if let Some(otherwise) = otherwise {
-                    otherwise.each_node(visit);
-                }
-            }
-            Self::Choose { domain, body, .. } => {
-                if let ChoiceDomain::Instructions { options } = domain {
-                    options.iter().for_each(|node| node.each_node(visit));
-                }
-                body.each_node(visit);
-            }
-            Self::Optional { node, .. }
-            | Self::UnlessPays { node, .. }
-            | Self::IfPays { node, .. }
-            | Self::ForEach { body: node, .. }
-            | Self::Inspect { body: node, .. }
-            | Self::Repeat { body: node, .. } => node.each_node(visit),
-            Self::Delayed { program, .. } | Self::Reflexive { program, .. } => {
-                for crate::Instruction::Kernel { node, .. } in &program.instructions {
-                    node.each_node(visit);
-                }
-            }
-        }
+        let Ok(()) = self.try_walk(Edges::ALL, &mut |node| {
+            visit(node);
+            Ok::<(), std::convert::Infallible>(())
+        });
+    }
+
+    /// Whether this node or any node beneath it along `edges` satisfies
+    /// `wanted`.
+    pub fn any_along(&self, edges: Edges, wanted: &mut impl FnMut(&Self) -> bool) -> bool {
+        self.try_walk(edges, &mut |node| {
+            if wanted(node) { Err(()) } else { Ok(()) }
+        })
+        .is_err()
+    }
+
+    /// Calls `visit` on this node, then on every node beneath it along
+    /// `edges`, in written order, stopping at the first error.
+    pub fn try_walk<'a, E>(
+        &'a self,
+        edges: Edges,
+        visit: &mut impl FnMut(&'a Self) -> Result<(), E>,
+    ) -> Result<(), E> {
+        visit(self)?;
+        node_children!(self, edges, iter, |child: &'a Self| child
+            .try_walk(edges, visit))
+    }
+
+    /// Calls `visit` on each child of this node along `edges`, in written
+    /// order, stopping at the first error. The caller recurses.
+    pub fn try_children_mut<E>(
+        &mut self,
+        edges: Edges,
+        visit: &mut impl FnMut(&mut Self) -> Result<(), E>,
+    ) -> Result<(), E> {
+        node_children!(self, edges, iter_mut, |child: &mut Self| visit(child))
     }
 
     /// The kernel's one node address: child `index` of this node. A `Seq`
