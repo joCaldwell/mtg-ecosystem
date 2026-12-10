@@ -1,6 +1,7 @@
 import type { DecisionContext, Decision, Answer } from '@multiverse/game-server-sdk';
 import { lethalError, lethalFirst } from './combat-damage.ts';
 import { parseQuantity } from './quantity.ts';
+import { COLOR_NAMES, decisionTitle } from './titles.ts';
 export type { DecisionContext } from '@multiverse/game-server-sdk';
 
 export type DecisionRequest = Decision;
@@ -39,6 +40,8 @@ export interface Option {
   /** The printed card behind a source-backed option, for its image when the
    * viewer is permitted the card but not an object handle. */
   readonly oracle?: string;
+  /** A colour candidate's colour, for its mana symbol. */
+  readonly color?: keyof typeof COLOR_NAMES;
 }
 export interface ChoiceRow extends Option {
   readonly options: readonly Option[];
@@ -102,6 +105,11 @@ export interface LocalDraft {
   readonly selected: readonly string[];
   readonly quantity: string;
   readonly values?: readonly (readonly [string, string])[];
+}
+/** A player's handle on the table: their seat, as PlaySeat.id. Presentation
+ * keeps a copy (presentation/live-play.ts); a test pins them equal. */
+export function seatHandle(player: number): string {
+  return `seat:${player}`;
 }
 export const emptyDraft: LocalDraft = Object.freeze({ selected: Object.freeze([]), quantity: '' });
 /** Labels must come only from the same permitted observation and producer
@@ -175,7 +183,7 @@ function candidateFallback(c: Candidate): string {
     case 'flag':
       return flagLabels[c.flag];
     case 'color':
-      return c.color;
+      return COLOR_NAMES[c.color];
     case 'creature_type':
     case 'card_type':
       return c.kind;
@@ -238,6 +246,10 @@ export function candidateOption(
     return { id, label: nameOf(c.stack) || label?.text || candidateFallback(c), detail: label?.source?.text ?? '', object: c.stack };
   if (c?.candidate === 'object')
     return { id, label: nameOf(c.object) || label?.text || 'Unidentified object', detail: c.object, object: c.object };
+  // Core words colours as letters and players by number; the table names
+  // a colour and a seat as its chip does.
+  if (c?.candidate === 'color') return { id, label: COLOR_NAMES[c.color], detail: '', color: c.color };
+  if (c?.candidate === 'player') return { id, label: nameOf(seatHandle(c.player)) || label?.text || candidateFallback(c), detail: '' };
   const identity = candidateObject(c);
   const source = label?.source;
   if (c && c.candidate !== 'action' && source) {
@@ -274,7 +286,7 @@ export function decisionSurface(
   const { shape } = request;
   const base = {
     shape,
-    title: request.reason.reason.replaceAll('_', ' '),
+    title: decisionTitle(request),
     description: context?.instruction?.text ?? context?.source?.text ?? '',
   };
   const supported = (control: LocalControl): DecisionSurface => ({ status: 'supported', control });
