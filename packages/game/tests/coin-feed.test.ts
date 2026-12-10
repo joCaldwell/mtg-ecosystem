@@ -19,15 +19,12 @@ test('initial and reconnect views never replay retained IDs, and fresh IDs queue
   assert.deepEqual(observeCoins(observeCoins(null, 'new', [], null), 'new', [flip(0)], null).queue.map((item) => item.outcome.id), [0]);
 });
 
-test('a die roll advances the high-water mark without queueing a coin', () => {
+test('a die roll queues beside coin flips, in publication order', () => {
   const first = observeCoins(null, 'match', [], null);
   const roll: NonNullable<View['random_outcomes']>[number] = {
     kind: 'dice', id: 0, turn: 1, player: 0, source: { kind: 'effect' }, dice: [{ sides: 20, natural: 7 }],
   };
   const next = observeCoins(first, 'match', [roll, flip(1)], null);
-  assert.deepEqual(next.queue.map(({ outcome }) => outcome.id), [1]);
+  assert.deepEqual(next.queue.map(({ outcome }) => outcome.id), [0, 1]);
   assert.equal(next.lastId, 1);
-  const rolled = observeCoins(first, 'match', [roll], null);
-  assert.deepEqual(rolled.queue, []);
-  assert.equal(rolled.lastId, 0);
 });

@@ -239,7 +239,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const flipSeat = flip ? seatHandle(flip.player) : '';
   const flipPlayer = flipSeat === own ? model.player.name : model.opponents?.find((seat) => seat.id === flipSeat)?.name;
   const coinNotice = coin && flip && onCoinDone ? {
-    outcome: { id: flip.id, coins: flip.coins, seat: flipSeat, player: flipPlayer ?? `Seat ${flip.player + 1}`,
+    outcome: { id: flip.id, coins: flip.kind === 'coin' ? flip.coins : [],
+      dice: flip.kind === 'dice' ? flip.dice.map((die) => ({ sides: die.sides, value: die.natural })) : undefined, seat: flipSeat, player: flipPlayer ?? `Seat ${flip.player + 1}`,
       source: { card: flipCard?.id ?? null, name: flipCard?.face.name ?? flipPrinted?.name ?? null,
         image: decisionImage(flipCard, flipPrinted) } },
     early: coinPromptInterrupts(coin.prompt, current && request?.player === view.viewer ? request.token : null, passing),

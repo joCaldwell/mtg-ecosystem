@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
 import { useDrop } from './play-drop.tsx';
 import { amountIsZero, attachmentTree, encodeHandles, type PlayAttackCount, type PlayBadge, type PlayCandidate, type PlayCard, type PlayFace } from './play-model.ts';
@@ -27,9 +27,14 @@ export function PlayFaceView({ face, textOnly = false, className }: { face: Play
  * ran out first. `art`: shown at once. `fade`: art that came after the text
  * fades in over it. `failed`: text only. */
 type ArtPhase = 'wait' | 'text' | 'art' | 'fade' | 'failed';
+/** A refused download (the image proxy is busy under a burst of requests)
+ * is asked for again after these delays, then left as text. */
+const ART_RETRY_MS = [1000, 3000, 8000];
 
 function ArtFace({ src, className, children }: { src: string; className: string; children: ReactNode }) {
   const [phase, setPhase] = useState<ArtPhase>('wait');
+  const [attempt, setAttempt] = useState(0);
+  const [refused, setRefused] = useState(false);
   const img = useRef<HTMLImageElement>(null);
   // Before the first paint: an image already in memory shows at once.
   useLayoutEffect(() => {
@@ -38,6 +43,15 @@ function ArtFace({ src, className, children }: { src: string; className: string;
     const timer = setTimeout(() => setPhase((p) => p === 'wait' ? 'text' : p), ART_GRACE_MS);
     return () => clearTimeout(timer);
   }, []);
+  // The text stands in while a refused download waits to be asked again.
+  useEffect(() => {
+    if (!refused) return;
+    const delay = ART_RETRY_MS[attempt];
+    if (delay === undefined) { setPhase('failed'); return; }
+    setPhase((p) => p === 'wait' ? 'text' : p);
+    const timer = setTimeout(() => { setRefused(false); setAttempt((n) => n + 1); }, delay);
+    return () => clearTimeout(timer);
+  }, [refused, attempt]);
   function loaded() {
     // Decoded before shown, so the art never paints as a blank frame; art
     // that cannot decode falls back to the text.
@@ -47,8 +61,8 @@ function ArtFace({ src, className, children }: { src: string; className: string;
   }
   return <span className={className} data-art={phase}>
     {children}
-    {phase !== 'failed' && <img ref={img} className={styles.image} src={src} alt=""
-      draggable={false} referrerPolicy="no-referrer" onLoad={loaded} onError={() => setPhase('failed')} />}
+    {phase !== 'failed' && !refused && <img key={attempt} ref={img} className={styles.image} src={src} alt=""
+      draggable={false} referrerPolicy="no-referrer" onLoad={loaded} onError={() => setRefused(true)} />}
   </span>;
 }
 
