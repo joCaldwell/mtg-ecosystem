@@ -31,11 +31,11 @@
       "captured": "2026-12-08",
       "usedBy": "R7 archive writer and rules citations"
     },
-    "oracle-ast-str23-rules-20261106.jsonl": {
-      "sha256": "9e901a8afc19df04ac324c165f50049626a2c0f12d3b44824c1da78c09dcc325",
-      "bytes": 434578218,
-      "origin": "Frozen parser cut with header SHA-256 2c17d2041d2f0e113f6deeda45d7509cee4cbdb5766439d22d047faa55dc1d42",
-      "captured": "2026-12-08",
+    "oracle-ast-cap105-cut1-20261106.jsonl": {
+      "sha256": "29ab0667ae89f653fdf60c260fc89face19e3989de143310497da71fc96d610e",
+      "bytes": 435002052,
+      "origin": "Frozen parser cut with header SHA-256 778620148e3c4c312c7edfa8d371560d6b9ecc218bf25eef1e37e34ce9803497",
+      "captured": "2026-12-10",
       "usedBy": "Registered archive admission, witnesses and cut comparisons"
     },
     "poolb-decks.sweep5.json": {

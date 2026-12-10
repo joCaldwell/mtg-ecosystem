@@ -692,6 +692,60 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod cut_tests {
+    use super::*;
+
+    /// CAP-105: an unparsed line reports its failing construct; turn-history
+    /// player qualifiers and pooled play permissions parse and refuse by name.
+    #[test]
+    fn unparsed_constructs_and_turn_history_refusals() {
+        let arc = mtg_contracts::accepted_manifest(crate::tests::CURRENT).unwrap();
+        let row = |raw: &str| crate::ingest::verify_current_fixture(arc, raw).unwrap();
+        let specter = row(include_str!(
+            "../../../tests/fixtures/cards/529ace49-c50e-4d3e-ac29-91e08af57fdc.json"
+        ));
+        let codes = |blockers: Vec<Blocker>| -> Vec<_> {
+            blockers
+                .into_iter()
+                .map(|b| (b.face, b.block, b.code))
+                .collect()
+        };
+        assert_eq!(
+            codes(unparsed_blockers(&specter)),
+            [(Some(0), Some(1), "unparsed:refs.parseObjectRelation".into())]
+        );
+        for (raw, block, code) in [
+            (
+                include_str!(
+                    "../../../tests/fixtures/cards/17b29350-4f37-4552-8192-4856b15345f9.json"
+                ),
+                0,
+                "operand:player_count:event_results:this_turn",
+            ),
+            (
+                include_str!(
+                    "../../../tests/fixtures/cards/51c511c0-783a-456d-a7e2-959f6e8ddfc8.json"
+                ),
+                2,
+                "static:play-permission:from-among",
+            ),
+        ] {
+            let row = row(raw);
+            let RecordAssessment::Gap { reason, .. } = assess_record(arc, &row) else {
+                panic!("lowered")
+            };
+            assert!(
+                codes(blocker_probe::blockers(arc, &row, &reason)).contains(&(
+                    Some(0),
+                    Some(block),
+                    code.into()
+                ))
+            );
+        }
+    }
+}
+
 // `src/blocker_probe.rs`: the repository ignores `coverage/` directories.
 #[path = "blocker_probe.rs"]
 mod blocker_probe;
