@@ -1,4 +1,4 @@
-//! CR 110.1, 603.2d, 603.10: Panharmonicon and Veyran additional-trigger statics vs landfall, delayed returns, and storm.
+//! CR 110.1, 603.2d, 603.10: Panharmonicon and Veyran additional-trigger statics vs landfall, delayed returns, and storm, and a once-each-turn cap.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -10,6 +10,7 @@ const FEARLESS_FLEDGLING: &str = record!("75ae9b87-7137-47a0-b3e1-8915ccd0edf1")
 const WITHERBLOOM_APPRENTICE: &str = record!("696f554d-0485-48a5-9273-3f6fb7d16a5d");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 const PRISMARI: &str = record!("258f5045-3aa7-4b95-a15f-3172577294a8");
+const JIN_GITAXIAS: &str = record!("f5daadc1-98ff-480a-82bb-fe7bfaa7b60e");
 
 fn drive(g: &mut Game, tgts: &mut Vec<ObjectId>, stop: impl Fn(&Game, PlayerId) -> bool) {
     for _ in 0..128 {
@@ -105,12 +106,20 @@ fn panharmonicon_and_veyran_double_only_matching_permanent_triggers() {
         check(&g, if veyran { "life 1=28" } else { "life 1=31" });
     }
 
-    // Prismari storm on spell is not a permanent trigger: triggers once (+ Veyran's own magecraft twice => stack=4).
-    let mut g = setup(
-        &[VEYRAN, PRISMARI],
-        "any; profile=cap77-additional-triggers; seed=77; unstarted; 0H Lightning Bolt; 0B Mountain; 0B Prismari, the Inspiration; 0B Veyran, Voice of Duality; libs Island*4",
-    );
-    exec(&mut g, "cast 0; t p1; pay 1");
-    drive(&mut g, &mut vec![], |_, p| p == PlayerId(0));
-    check(&g, "stack=4");
+    // Prismari storm on spell is not a permanent trigger, and Jin-Gitaxias "triggers only once each
+    // turn" (CR 101.2 caps CR 603.2d): each triggers once (+ Veyran's own magecraft twice => stack=4).
+    for (card, name) in [
+        (PRISMARI, "Prismari, the Inspiration"),
+        (JIN_GITAXIAS, "Jin-Gitaxias, Progress Tyrant"),
+    ] {
+        let mut g = setup(
+            &[VEYRAN, card],
+            &format!(
+                "any; profile=cap77-additional-triggers; seed=77; unstarted; 0H Lightning Bolt; 0B Mountain; 0B {name}; 0B Veyran, Voice of Duality; libs Island*4"
+            ),
+        );
+        exec(&mut g, "cast 0; t p1; pay 1");
+        drive(&mut g, &mut vec![], |_, p| p == PlayerId(0));
+        check(&g, "stack=4");
+    }
 }
