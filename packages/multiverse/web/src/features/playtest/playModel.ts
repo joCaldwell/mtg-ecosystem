@@ -208,8 +208,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const bottom = openingOf(view, obj.owner)?.bottom.indexOf(id) ?? -1;
     if (bottom >= 0) marks.push({ key: "bottom", short: `Bottom ${bottom + 1}`, label: `Bottom, position ${bottom + 1}`, tone: "bad" });
     if (options.drawn.includes(id)) marks.push({ key: "new", short: "New", label: "Just drawn", tone: "good" });
-    // A foretold card may be cast from the next turn on (CR 702.143a).
-    if (obj.foretold !== undefined) marks.push(foretoldMark(obj.foretold, f.turn > obj.foretold));
+    // A foretold card may be cast from the next turn on, any seat's (CR 702.143a).
+    if (obj.foretold) marks.push(foretoldMark(obj.foretold.turn, f.turn !== obj.foretold.turn || f.active !== obj.foretold.seat));
     const down = onField && obj.face_down;
     const otherIndex = !down && tc.faces.length > 1 ? (obj.face === 0 ? 1 : 0) : null;
     const host = obj.attached_to && zoneOf.get(obj.attached_to) === "battlefield" ? obj.attached_to : null;

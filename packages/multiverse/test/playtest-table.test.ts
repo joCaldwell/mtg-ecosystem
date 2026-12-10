@@ -164,7 +164,7 @@ test("a face-down permanent is a numbered 2/2 that shows its real face only to y
 });
 
 test("Foretell: offered for printed foretell in hand; foretold, the card shows a back, its face only in the preview, and its mark", () => {
-  const view = table([object("f", "foretell"), object("i", "instant"), object("x", "foretell", { face_down: true, foretold: 1 })],
+  const view = table([object("f", "foretell"), object("i", "instant"), object("x", "foretell", { face_down: true, foretold: { turn: 1, seat: 0 } })],
     { hand: ["f", "i"], exile: ["x"] });
   const { play, sent } = recorder(view);
   const menu = (id: string) => play.adapter.menu({ id, ids: [id], group: [id], zone: "hand" });

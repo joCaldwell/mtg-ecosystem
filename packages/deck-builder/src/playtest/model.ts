@@ -66,9 +66,10 @@ export interface TableObject {
    * controller is the last, or the owner when none is left; a seat leaving
    * the game takes only its own effects with it. */
   control: number[];
-  /** The turn this card was foretold: exiled face down from the hand, to be
-   * cast on a later turn (CR 702.143a). Absent unless it is in exile so. */
-  foretold?: number;
+  /** The turn this card was foretold, as your turn count and the active seat:
+   * exiled face down from the hand, to be cast on a later turn (CR 702.143a).
+   * Absent unless it is in exile so. */
+  foretold?: { turn: number; seat: number };
 }
 /** The most opponents a table seats. */
 export const MAX_OPPONENTS = 5;
@@ -715,7 +716,7 @@ function move(
   row?: Row,
   cast = false,
   faceDown = false,
-  foretold?: number,
+  foretold?: { turn: number; seat: number },
 ) {
   for (const id of ids) {
     const obj = object(frame, id),
@@ -741,14 +742,11 @@ function move(
       for (const other of Object.values(frame.objects))
         if (other.attached_to === id) other.attached_to = null;
     }
-    if (faceDown && source !== "battlefield") {
-      obj.face_down = true;
-      obj.row = "creatures";
-    }
+    if (faceDown && source !== "battlefield") obj.face_down = true;
     if (foretold !== undefined) obj.foretold = foretold;
     if (row) obj.row = row;
     // A face-down permanent is a 2/2 creature (CR 708.2a): its lane follows.
-    if (obj.face_down) obj.row = "creatures";
+    if (obj.face_down && zone === "battlefield") obj.row = "creatures";
   }
   for (const z of ZONES)
     frame.zones[z] = frame.zones[z].filter((id) => !ids.includes(id));
@@ -1195,7 +1193,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const foretell = intent === "foretell";
       const faceDown = !!action.face_down || foretell;
       log.push(...moveEntries(session, action.ids, action.zone, action.index, intent, faceDown));
-      move(f, action.ids, action.zone, action.index, action.row, intent === "cast", faceDown, foretell ? f.turn : undefined);
+      move(f, action.ids, action.zone, action.index, action.row, intent === "cast", faceDown, foretell ? { turn: f.turn, seat: f.active } : undefined);
       break;
     }
     case "tap":
@@ -1568,7 +1566,7 @@ const objectSchema = z.object({
   tapped: z.boolean(),
   face: z.number().int().min(0),
   face_down: z.boolean(),
-  foretold: z.number().int().min(0).optional(),
+  foretold: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0) }).optional(),
   summoning_sick: z.boolean(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged

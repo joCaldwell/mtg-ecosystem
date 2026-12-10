@@ -43,7 +43,7 @@ export function ZoneViewer({ zone, order, card, selected, playing, onSelect, onM
           </>}
         </span>;
       } : undefined}
-      footer={(shown) => {
+      footer={cards.length ? (shown) => {
         const ids = shown.map((c) => c.id);
         const allShown = ids.length > 0 && ids.every((id) => selected.includes(id));
         return <>
@@ -61,7 +61,7 @@ export function ZoneViewer({ zone, order, card, selected, playing, onSelect, onM
               ]} />}
           </div>
         </>;
-      }}
+      } : undefined}
       onClose={onClose} />
   );
 }

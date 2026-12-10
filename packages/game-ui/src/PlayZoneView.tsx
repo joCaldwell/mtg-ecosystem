@@ -25,7 +25,7 @@ export function PlayZoneView({ label, cards, zone, pile, search, caption, footer
   readonly search?: boolean | undefined;
   /** A line under a card, such as its library position. */
   readonly caption?: ((card: PlayCard) => ReactNode) | undefined;
-  /** Controls under the grid, given the cards the search leaves. */
+  /** Controls under the grid, given the cards the search leaves, even none. */
   readonly footer?: ((shown: readonly PlayCard[]) => ReactNode) | undefined;
   readonly onClose: () => void;
 }) {
@@ -74,6 +74,6 @@ export function PlayZoneView({ label, cards, zone, pile, search, caption, footer
         {caption?.(card)}
       </li>)}
     </ol> : <p className={styles.empty}>{cards.length ? 'No cards match' : 'Empty'}</p>}
-    {footer && cards.length > 0 && <footer className={styles.footer}>{footer(shown)}</footer>}
+    {footer && <footer className={styles.footer}>{footer(shown)}</footer>}
   </section>;
 }
