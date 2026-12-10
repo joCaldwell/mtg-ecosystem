@@ -1,4 +1,4 @@
-import { protocolSchemaHash } from '../../../generated/sdk-identity.ts';
+import { PROTOCOL_SCHEMA_SHA256 } from '@multiverse/game-server-sdk';
 
 export interface ProductSessionIdentity {
   readonly profile: string;
@@ -42,7 +42,7 @@ const approvedServerBuilds: readonly ServerBuildIdentity[] = [
  * A build whose protocol differs from this site's table client never qualifies,
  * so the server is told to update instead of opening a table that cannot read it. */
 export function isQualifiedServerBuild(identity: ProductSessionIdentity | undefined, payload_sha256: string | null): boolean {
-  return !!identity && payload_sha256 !== null && approvedServerBuilds.some(value => same(value, identity) && value.payload_sha256 === payload_sha256 && value.protocol_schema_sha256 === protocolSchemaHash);
+  return !!identity && payload_sha256 !== null && approvedServerBuilds.some(value => same(value, identity) && value.payload_sha256 === payload_sha256 && value.protocol_schema_sha256 === PROTOCOL_SCHEMA_SHA256);
 }
 
 function same(a: ProductSessionIdentity, b: ProductSessionIdentity): boolean {

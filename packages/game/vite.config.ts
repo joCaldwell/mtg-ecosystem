@@ -70,7 +70,6 @@ export default defineConfig({
         if (!(local === 'index.html' || local.startsWith('web/src/') || allowedRuntime.test(local)
           || local === '../game-server/sdk/dist/browser.js'
           || local.startsWith('../game-ui/src/')
-          || local === 'generated/sdk-identity.ts'
           || /^fixtures\/foundations-opening\/(opening-seat0|presentation)\.json$/.test(local))) {
           throw new Error(`Unreviewed browser runtime module: ${local}`);
         }

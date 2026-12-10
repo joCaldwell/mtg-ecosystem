@@ -21,12 +21,11 @@ const generated = new URL('../generated/', import.meta.url);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const read = async name => readFile(new URL(name, fixtureRoot));
 const pins = JSON.parse(await read('provenance.json'));
-const { qualification, build: sdkBuild } = checkSdkQualification({ identity: false });
+const { qualification } = checkSdkQualification();
 for (const file of pins.files) {
   if (hash(await read(file.path)) !== file.sha256) throw new Error(`Fixture digest mismatch: ${file.path}`);
 }
 const protocolBytes = await readFile(new URL('../../game-server/sdk/schema/protocol.schema.json', import.meta.url));
-if (hash(protocolBytes) !== qualification.protocol_schema_sha256) throw new Error('SDK schema is not the qualified integration schema; prepare SDK explicitly first');
 const protocol = JSON.parse(protocolBytes);
 const sdkRoot = new URL('../../game-server/sdk/', import.meta.url);
 const presentationSchema = JSON.parse(await read('presentation.schema.json'));
@@ -51,9 +50,6 @@ function visit(node) {
 }
 visit(ast);
 await mkdir(generated, { recursive: true });
-// Runtime receives only the schema identity verified above, never a draft/server
-// supplied hash. Vite bundles this named constant after explicit SDK preparation.
-await writeFile(new URL('sdk-identity.ts', generated), `export const protocolSchemaHash = '${sdkBuild.schema_sha256}' as const;\n`);
 await writeFile(new URL('presentation.d.ts', generated), declaration);
 await writeFile(new URL('fixture-verification.json', generated), JSON.stringify({
   native_source: pins.native_source, sdk_source: pins.sdk_source, fixture_protocol_schema_sha256: pins.protocol_schema_sha256,
