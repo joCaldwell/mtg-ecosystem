@@ -10,7 +10,6 @@ export class SessionFailure extends Error {
 
 /** These are intentionally tested read/display capabilities, not gameplay coverage. */
 export const READ_PROFILES = ['commander-foundations-v1'] as const;
-export const OBSERVATION_VERSION = 119;
 
 export function immutable<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -30,7 +29,7 @@ export function checkManifest(binding: ReadBinding, manifest: PublicManifest): v
   if (!READ_PROFILES.some(profile => profile === manifest.profile)) throw new SessionFailure('incompatible');
 }
 function checkObservation(binding: ReadBinding, observation: Observation): void {
-  if (observation.observation_version !== OBSERVATION_VERSION || observation.view.viewer !== binding.viewer
+  if (observation.view.viewer !== binding.viewer
     || (observation.decision !== null && observation.decision.player !== binding.viewer)) throw new SessionFailure('incompatible');
 }
 

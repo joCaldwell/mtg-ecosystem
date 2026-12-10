@@ -11,7 +11,6 @@ import {
   type Action, type Answer, type Observation,
   type SeatResume, type StreamPage,
 } from '@multiverse/game-server-sdk/browser';
-import { OBSERVATION_VERSION } from '../../web/src/session/read-state.ts';
 import { schemaSha256, trackedSchema } from '../../../game-server/sdk/scripts/protocol-schema.mjs';
 
 const qualification = JSON.parse(readFileSync(new URL('../../sdk-qualification.json', import.meta.url), 'utf8'));
@@ -203,7 +202,6 @@ test('native first turn: App keeps, discovers, pays, resolves commander and reim
     };
     await join();
     observationVersion = current().observation_version;
-    expect(observationVersion).toBe(OBSERVATION_VERSION);
     const commander = current().view.objects.find(object => object.owner === 0 && object.zone.zone === 'command');
     expect(Boolean(commander)).toBe(true);
     const commanderOracle = commander!.oracle_id;
