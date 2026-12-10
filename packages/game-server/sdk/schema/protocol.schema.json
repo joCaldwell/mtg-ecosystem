@@ -362,8 +362,13 @@
           },
           {
             "additionalProperties": false,
-            "description": "A run of identical triggers: holds while a covered one with `key`\nis on top.",
+            "description": "A run of identical triggers, the last `count` of `covers` (the\nstack): holds while one of them with `key` is on top.",
             "properties": {
+              "count": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
               "covers": {
                 "items": {
                   "type": [
@@ -384,7 +389,8 @@
             "required": [
               "kind",
               "key",
-              "covers"
+              "covers",
+              "count"
             ],
             "type": "object"
           }

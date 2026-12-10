@@ -15,22 +15,24 @@
       "pass": false
     },
     {
-      "name": "Pass all of these passes the run of identical triggers",
+      "name": "Pass all of these passes the run of identical triggers above a spell",
       "stack": [
+        { "handle": "s0", "controller": 1, "cast_complete": true, "spell": "o9", "targets": [] },
         { "handle": "s1", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t1", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } },
         { "handle": "s2", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t2", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } }
       ],
-      "yields": [{ "until": { "kind": "run", "key": { "origin": "intrinsic", "oracle": "o-tremors", "index": 0 }, "covers": ["s1", "s2"] }, "at": "d1" }],
+      "yields": [{ "until": { "kind": "run", "key": { "origin": "intrinsic", "oracle": "o-tremors", "index": 0 }, "covers": ["s0", "s1", "s2"], "count": 2 }, "at": "d1" }],
       "pass": true
     },
     {
       "name": "the run ends under another trigger put on top",
       "stack": [
+        { "handle": "s0", "controller": 1, "cast_complete": true, "spell": "o9", "targets": [] },
         { "handle": "s1", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t1", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } },
         { "handle": "s2", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t2", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } },
         { "handle": "s3", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t3", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 1 } } }
       ],
-      "yields": [{ "until": { "kind": "run", "key": { "origin": "intrinsic", "oracle": "o-tremors", "index": 0 }, "covers": ["s1", "s2"] }, "at": "d1" }],
+      "yields": [{ "until": { "kind": "run", "key": { "origin": "intrinsic", "oracle": "o-tremors", "index": 0 }, "covers": ["s0", "s1", "s2"], "count": 2 }, "at": "d1" }],
       "pass": false
     }
   ]

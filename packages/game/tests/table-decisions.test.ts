@@ -333,7 +333,7 @@ test('the client passes the shared moments as the host does, and sends it what i
     const rules = ('rules' in c ? c.rules : []).map((r) => ({ key: r.key, whose: r.whose, stopIfTargeted: r.stop_if_targeted, name: 'Impact Tremors' }) as PassRule);
     assert.equal(autoPass(moment, moments.stops as never, yields, rules).pass, c.pass, c.name);
     assert.deepEqual(hostPassStops(moments.stops as never, yields, rules), { ...moments.stops, yields: 'yields' in c ? c.yields : [], rules: 'rules' in c ? c.rules : [] });
-    if (c.name.startsWith('Pass all')) assert.deepEqual(triggerRun(moment), { key: moments.key, covers: ['s1', 's2'] });
+    if (c.name.startsWith('Pass all')) assert.deepEqual(triggerRun(moment), { key: moments.key, covers: ['s0', 's1', 's2'], count: 2 });
   }
 });
 

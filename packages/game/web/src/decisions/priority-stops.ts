@@ -210,9 +210,9 @@ export type PriorityYield = (
   | { readonly kind: 'stack'; readonly covers: readonly (string | null)[] }
   /** Pass while this stack object is on the stack. */
   | { readonly kind: 'object'; readonly id: string; readonly name: string; readonly covers: readonly (string | null)[] }
-  /** Pass while a covered trigger with this key is on top: a run of one
-   * source's identical triggers. */
-  | { readonly kind: 'run'; readonly key: TriggerKey; readonly name: string; readonly covers: readonly (string | null)[] }
+  /** Pass while a trigger with this key from the last `count` of `covers`
+   * is on top: a run of one source's identical triggers. */
+  | { readonly kind: 'run'; readonly key: TriggerKey; readonly name: string; readonly covers: readonly (string | null)[]; readonly count: number }
 ) & {
   /** The decision token it was chosen at: the forced stop shown there does
    * not end it. */
@@ -243,7 +243,7 @@ export function yieldHolds(y: PriorityYield, moment: YieldMoment, rules: readonl
   if (y.kind === 'next') return moment.turn === y.turn || !moment.own;
   const top = moment.stack.at(-1);
   const held = y.kind === 'stack' ? moment.stack.length > 0
-    : y.kind === 'run' ? !!top?.id && y.covers.includes(top.id) && !!top.key && sameKey(top.key, y.key)
+    : y.kind === 'run' ? !!top?.id && y.covers.slice(-y.count).includes(top.id) && !!top.key && sameKey(top.key, y.key)
     : moment.stack.some((item) => item.id === y.id);
   return held && !moment.stack.slice(newSince(y.covers, moment.stack))
     .some((item) => item.controller !== moment.viewer && !matchingRule(item, moment.viewer, rules));
@@ -380,14 +380,16 @@ export function addYield(yields: readonly PriorityYield[], y: PriorityYield): re
   return [...yields.filter((other) => other.kind !== y.kind || (y.kind === 'object' && other.kind === 'object' && other.id !== y.id)), y];
 }
 
-/** The run of identical triggers at the top of the stack: one controller's
- * triggers with the top's key, from the top down; null under two. */
-export function triggerRun(moment: Pick<PriorityMoment, 'stack'>): { key: TriggerKey; covers: (string | null)[] } | null {
+/** The run of identical triggers at the top of the stack (one controller's
+ * triggers with the top's key, from the top down, `count` long) and the
+ * stack it covers; null under two. */
+export function triggerRun(moment: Pick<PriorityMoment, 'stack'>): { key: TriggerKey; covers: (string | null)[]; count: number } | null {
   const top = moment.stack.at(-1);
   if (!top?.key) return null;
   let from = moment.stack.length - 1;
   while (from > 0 && moment.stack[from - 1]!.controller === top.controller && moment.stack[from - 1]!.key && sameKey(moment.stack[from - 1]!.key!, top.key)) from--;
-  return moment.stack.length - from < 2 ? null : { key: top.key, covers: moment.stack.slice(from).map((item) => item.id) };
+  const count = moment.stack.length - from;
+  return count < 2 ? null : { key: top.key, covers: moment.stack.map((item) => item.id), count };
 }
 
 /** What the host's autopilot gets: the stops with the yields and rules,
@@ -397,7 +399,7 @@ export function hostPassStops(stops: PriorityStops, yields: readonly PriorityYie
     ...stops, own: [...stops.own], others: [...stops.others],
     yields: yields.map(({ at, ...y }) => {
       const until = y.kind === 'object' ? { kind: y.kind, id: y.id, covers: [...y.covers] }
-        : y.kind === 'run' ? { kind: y.kind, key: y.key, covers: [...y.covers] }
+        : y.kind === 'run' ? { kind: y.kind, key: y.key, covers: [...y.covers], count: y.count }
         : y.kind === 'stack' ? { kind: y.kind, covers: [...y.covers] } : y;
       return at ? { until, at } : { until };
     }),

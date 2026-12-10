@@ -444,9 +444,10 @@ fn yield_holds(
         YieldUntil::Object { id, covers } => {
             (items.iter().any(|i| i.id.as_ref() == Some(id)), covers)
         }
-        YieldUntil::Run { key, covers } => (
+        YieldUntil::Run { key, covers, count } => (
             items.last().is_some_and(|top| {
-                top.id.is_some() && covers.contains(&top.id) && top.key.as_ref() == Some(key)
+                let run = &covers[covers.len().saturating_sub(*count as usize)..];
+                top.id.is_some() && run.contains(&top.id) && top.key.as_ref() == Some(key)
             }),
             covers,
         ),

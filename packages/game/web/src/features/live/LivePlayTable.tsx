@@ -190,7 +190,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // they arrive, and forgets them on restart (the client still passes then).
   const hostStops = full ? null : hostPassStops(stops, yields, ruleList);
   const hostKey = pilot ? JSON.stringify(hostStops) : '';
-  useEffect(() => { if (pilot) pilot({ stops: hostStops }).catch(() => undefined); }, [hostKey]);
+  const hostSent = useRef('');
   const requestKey = request ? `${request.player}:${request.token}` : '';
   const latched = useRef(new Set<string>());
   if (full && requestKey) latched.current.add(requestKey);
@@ -303,7 +303,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     ...(moment.stack.length ? [{ id: 'stack', group: 'yield', label: 'The stack is empty', key: 'S', onSelect: () => takeYield({ kind: 'stack', covers }) } as const] : []),
     ...(top?.id ? [{ id: 'object', group: 'yield', label: `${topName} leaves the stack`, key: 'O',
       onSelect: () => takeYield({ kind: 'object', id: top.id!, name: topName, covers }) } as const] : []),
-    ...(triggers ? [{ id: 'run', group: 'yield', label: `Pass all of these (${triggers.covers.length})`, key: 'R',
+    ...(triggers ? [{ id: 'run', group: 'yield', label: `Pass all of these (${triggers.count})`, key: 'R',
       onSelect: () => takeYield({ kind: 'run', ...triggers, name: topName }) } as const] : []),
     { id: 'turn', group: 'yield', label: 'End of turn', key: 'T', onSelect: () => takeYield({ kind: 'turn', turn: moment.turn }) },
     { id: 'next', group: 'yield', label: 'My next turn', key: 'N', onSelect: () => takeYield({ kind: 'next', turn: moment.turn }) },
@@ -377,6 +377,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const offeredAdvice = adviceNow === 'failed' ? null : adviceNow;
   const runState = run ? autoPayState(run, request, view) : null;
   const running = runState === 'running' ? run : null;
+  // New stops replace the host's auto-pay, so they wait for it to end.
+  useEffect(() => {
+    if (!pilot || running || hostSent.current === hostKey) return;
+    hostSent.current = hostKey;
+    pilot({ stops: hostStops }).catch(() => undefined);
+  }, [hostKey, !!running]);
   const stopRun = (from: AutoPayRun, text: string) => { setRun((now) => now === from ? null : now); setNote({ stack: from.stack, text }); };
   useEffect(() => {
     if (run && runState === 'stopped') stopRun(run, 'Auto-pay stopped: pay the rest yourself.');
@@ -387,6 +393,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (!next || !pilot || revision === null) return;
     setNote(null);
     setRun(next);
+    hostSent.current = hostKey;
     pilot({ stops: hostStops, pay: { revision, token: next.token } }).then(
       (paying) => { if (!paying) stopRun(next, 'Auto-pay stopped: pay the rest yourself.'); },
       () => stopRun(next, 'Auto-pay stopped: the host could not be reached.'));

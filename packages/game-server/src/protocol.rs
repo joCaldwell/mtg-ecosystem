@@ -405,11 +405,12 @@ pub enum YieldUntil {
         id: String,
         covers: Vec<Option<String>>,
     },
-    /// A run of identical triggers: holds while a covered one with `key`
-    /// is on top.
+    /// A run of identical triggers, the last `count` of `covers` (the
+    /// stack): holds while one of them with `key` is on top.
     Run {
         key: TriggerKey,
         covers: Vec<Option<String>>,
+        count: u32,
     },
 }
 /// priority-stops.ts `PassRule`.
