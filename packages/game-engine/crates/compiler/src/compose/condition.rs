@@ -726,7 +726,8 @@ fn control_count(
     })
 }
 
-/// "an opponent controls ... [filter]": the filter names no controller.
+/// CR 102.2-102.3, 608.2h: "an opponent controls N or more [filter]": the
+/// most such permanents any one opponent controls, each bound in turn.
 fn opponent_controls(
     site: &Site<'_>,
     filter: &ast::ObjectFilter,
@@ -734,13 +735,23 @@ fn opponent_controls(
     n: Quantity,
 ) -> Result<Cond, Failure> {
     require(site, cmp == Cmp::AtLeast, "control")?;
-    Ok(Cond::Measured {
-        measure: kir::Measure::OpponentControls {
-            filter: board_pred(site, filter, None)?,
+    let member = site.vars.bind();
+    let them = PlayerExpr::Is {
+        who: kir::Ref::BoundVar { id: member.id() },
+    };
+    Ok(fixed_compare(
+        kir::Amount::Greatest {
+            var: member.id(),
+            over: kir::Domain::Players {
+                players: PlayerExpr::opponents_of(site.you.clone()),
+            },
+            of: Box::new(kir::Amount::Count {
+                set: kir::SetExpr::battlefield(board_pred(site, filter, Some(them))?),
+            }),
         },
         cmp,
-        value: n,
-    })
+        n,
+    ))
 }
 
 /// The predicate of a printed board filter's counted set.

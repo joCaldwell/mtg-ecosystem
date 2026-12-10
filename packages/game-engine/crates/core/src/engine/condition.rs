@@ -1058,6 +1058,30 @@ impl Walk<'_, '_, '_> {
                 .map_err(|_| "condition count limit".to_string())
         };
         Ok(Some(match amount {
+            // CR 102.2-102.3, 608.2h: the greatest value of `of` with each
+            // player of the domain bound in turn; zero when there is none.
+            Amount::Greatest {
+                var,
+                over: mtg_contracts::kir::Domain::Players { players },
+                of,
+            } => {
+                let mut greatest = Quantity::zero();
+                for member in self.read_players(players)? {
+                    let mut vars = self.vars.clone();
+                    vars.push((*var, member));
+                    let walk = Walk {
+                        txn,
+                        ctx: self.ctx,
+                        mode: Mode::Live(None),
+                        vars,
+                    };
+                    let Some(value) = walk.current_amount(of)? else {
+                        return Ok(None);
+                    };
+                    greatest = greatest.max(value);
+                }
+                greatest
+            }
             Amount::History { query } => self.current_history(query)?,
             Amount::Fixed { value } => value.clone(),
             Amount::Count { set } => quantity(self.current_count(set)?)?,
@@ -1225,23 +1249,6 @@ impl Walk<'_, '_, '_> {
             query::matches_battlefield_pred(&txn.object_facts(o), player, filter) == Tri::Yes
         };
         Ok(Some(match measure {
-            // CR 102.2-102.3: the most matching permanents one opponent controls.
-            Measure::OpponentControls { filter } => count(
-                txn.opponents(player)
-                    .into_iter()
-                    .map(|p| {
-                        txn.state
-                            .rules
-                            .objects
-                            .values()
-                            .filter(|o| {
-                                txn.object_facts(o).controller() == p && matching(o, filter)
-                            })
-                            .count()
-                    })
-                    .max()
-                    .unwrap_or(0),
-            )?,
             // CR 201.2a: the most matching permanents with one name in
             // common. An object with no name (CR 708.2a) shares none.
             Measure::SharedName { filter } => {
