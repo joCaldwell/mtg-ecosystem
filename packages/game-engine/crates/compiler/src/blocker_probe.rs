@@ -174,7 +174,7 @@ fn read(row: &VerifiedRow, plan: &Plan) -> Result<CardSource, Failure> {
         card.faces.iter_mut().for_each(|(_, face)| rebuild(face));
     }
     // An edited card no longer matches its printed lines.
-    probe::with(|p| p.skip_printed_lines = edited || row.ast_sha256.is_none());
+    probe::with(|p| p.skip_printed_lines = edited);
     Ok(card)
 }
 
