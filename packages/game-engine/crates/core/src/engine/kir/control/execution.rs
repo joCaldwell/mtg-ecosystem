@@ -42,21 +42,25 @@ impl RulesTxn {
     }
 
     #[inline]
+    /// CR 107.3f: `x` is the X the payer chose; until they choose, the
+    /// price reads X as 0.
     pub(in crate::engine) fn bind_resolution_mana(
         &self,
         task: &Task,
         requirement: &ManaRequirement,
+        x: Option<&Quantity>,
     ) -> Result<ManaCost, String> {
-        bind_resolution_mana(self, task, requirement)
+        bind_resolution_mana(self, task, requirement, x)
     }
 
     /// CR 118.3, 118.12: `able` is whether the payer could pay: false when
-    /// the payment was abandoned or could not be completed.
+    /// the payment was abandoned or could not be completed. CR 107.3f: a
+    /// paid body reads the X `payment` chose.
     #[inline]
     pub(in crate::engine) fn finish_kernel_payment(
         &mut self,
         resume: FrameLink,
-        payment: Option<&CommittedBatch>,
+        payment: Option<(&CommittedBatch, Option<Quantity>)>,
         able: bool,
     ) -> Result<(), String> {
         finish_kernel_payment(self, resume, payment, able)
@@ -1199,7 +1203,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                 ResolutionCost::Mana { cost } => {
                     // CR 605.3a, 608.2h: the instruction determines this
                     // price before the payer can activate mana abilities.
-                    let locked = txn.bind_resolution_mana(&task, cost)?;
+                    let locked = txn.bind_resolution_mana(&task, cost, None)?;
                     if cost.colored.is_empty()
                         || txn.can_pay_for(player, &locked, payments::ManaUse::Resolution)?
                         || txn
@@ -1417,7 +1421,17 @@ fn bind_resolution_mana(
     txn: &RulesTxn,
     task: &Task,
     requirement: &ManaRequirement,
+    x: Option<&Quantity>,
 ) -> Result<ManaCost, String> {
+    let chosen;
+    let task = match txn.node_at(task)?.0 {
+        Node::IfPays { x: Some(var), .. } => {
+            chosen = task.with_number(*var, x.cloned().unwrap_or_default())?;
+            &chosen
+        }
+        _ if x.is_some() => return Err("payment X without its binder".into()),
+        _ => task,
+    };
     Ok(ManaCost {
         generic: txn.control_amount(task, &requirement.generic)?,
         colored: requirement.colored.clone(),
@@ -1427,16 +1441,22 @@ fn bind_resolution_mana(
 fn finish_kernel_payment(
     txn: &mut RulesTxn,
     resume: FrameLink,
-    payment: Option<&CommittedBatch>,
+    payment: Option<(&CommittedBatch, Option<Quantity>)>,
     able: bool,
 ) -> Result<(), String> {
     let Frame::Kernel { task } = txn.saved_frame(resume)?.clone() else {
         return Err("invalid kernel payment parent".into());
     };
     let node = txn.node_at(&task)?.0.clone();
-    match payment {
-        Some(batch) => paid(txn, *task, &node, Some(batch)),
-        None => txn.decide(*task, &node, able, false),
+    match (payment, &node) {
+        (Some((batch, Some(x))), Node::IfPays { x: Some(var), .. }) => {
+            paid(txn, task.with_number(*var, x)?, &node, Some(batch))
+        }
+        (Some((batch, None)), Node::IfPays { x: None, .. } | Node::UnlessPays { .. }) => {
+            paid(txn, *task, &node, Some(batch))
+        }
+        (Some(_), _) => Err("resolution payment X binding invariant".into()),
+        (None, _) => txn.decide(*task, &node, able, false),
     }
 }
 
