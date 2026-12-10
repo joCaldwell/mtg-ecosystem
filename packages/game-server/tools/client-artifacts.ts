@@ -33,8 +33,10 @@ export function presentation(catalog: any) {
       ability_mapping: 'unavailable',
       faces: sourceFaces.map((face: any, face_index: number) => {
         if (typeof face.name !== 'string' || !face.name.length || face.name.length > 1024) throw new Error('source name bound');
-        // Multi-face entries only use artwork explicitly stored on that face.
-        const image_url = face.image_uris?.normal ?? null;
+        // Scryfall card objects keep one shared `image_uris` on the card when the faces
+        // share one image (split, flip, adventure layouts); faces with their own art
+        // (transform, modal DFC) carry it per face. https://scryfall.com/docs/api/cards
+        const image_url = face.image_uris?.normal ?? source.image_uris?.normal ?? null;
         if (image_url !== null) {
           if (typeof image_url !== 'string' || image_url.length > 2048) throw new Error('source image bound');
           const url = new URL(image_url);
