@@ -166,6 +166,6 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const splitCard = spModel.hand.cards.find(c => c.id === inHand.handle)!;
   assert.deepEqual([splitCard.face.name, splitCard.otherFace?.name], ['Left // Right', 'Right']);
   assert.equal(spModel.stack?.cards[0]?.face.name, 'Left // Right: trigger');
-  // Every visible object is named for decision options, wherever it is.
-  assert.equal(spModel.objects.size, sp.state.observation.view.objects.length);
+  // Every visible object off the stack is named for decision options.
+  assert.equal(spModel.objects.size, sp.state.observation.view.objects.filter(o => o.zone.zone !== 'stack').length);
 });

@@ -54,8 +54,9 @@ export interface LiveTableModel extends PlayTableModel {
   readonly pileCards: ReadonlyMap<string, readonly PlayCard[]>;
   /** Each opponent's piles by seat handle, shown while their board is. */
   readonly seatPiles: ReadonlyMap<string, readonly PlayPile[]>;
-  /** Every visible object's card by handle, wherever it is: a decision
-   * option naming a card in a pile or a library still has its name and art. */
+  /** Every visible object's card by handle off the stack, wherever it is: a
+   * decision option naming a card in a pile or a library still has its name
+   * and art. A spell's object finds its stack card through `stackAliases`. */
   readonly objects: ReadonlyMap<string, PlayCard>;
 }
 
@@ -259,7 +260,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     piles: viewer ? pilesOf(viewer, '') : [],
     pileCards,
     seatPiles,
-    objects: new Map(view.objects.map((object) => [object.handle, card(object)])),
+    objects: new Map(view.objects.filter((object) => object.zone.zone !== 'stack').map((object) => [object.handle, card(object)])),
     stack,
     // The whole mulligan process (CR 103.5) and opening-hand actions (CR
     // 103.6) keep the opening layout, so answering or waiting on another
@@ -437,16 +438,16 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   };
 }
 
-/** The face of an ability's source: the object's face as the table shows
- * it while the source is still visible, so a double-faced source names its
- * active face; once it has gone, its printed card by Oracle identity (all
- * names of a several-faced card, with no text, since which face it had is
- * unknown). */
+/** The face of an ability's source, with art as the stack shows it: the
+ * object's face while the source is still visible, so a double-faced source
+ * names its active face; once it has gone, its printed card by Oracle
+ * identity (all names of a several-faced card, with no text, since which
+ * face it had is unknown). */
 function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: ReadonlyMap<string, Printed>, images: CardImages): PlayFace | null {
   const source = entry.ability ?? entry.triggered;
   const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;
   const object = handle ? byHandle.get(handle) : undefined;
-  if (object) return faceOf(object, printed, images);
+  if (object) return faceOf(object, printed, (url) => images(url, 'stack'));
   const faces = source?.oracle_id ? printed.get(source.oracle_id)?.faces : undefined;
   const first = faces?.[0];
   if (!faces || !first) return null;
