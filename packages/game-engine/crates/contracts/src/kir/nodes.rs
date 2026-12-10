@@ -118,7 +118,7 @@ pub enum StepDecision {
     Unable,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "over", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Domain {
     Players { players: PlayerExpr },

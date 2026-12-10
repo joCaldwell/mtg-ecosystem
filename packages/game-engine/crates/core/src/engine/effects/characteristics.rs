@@ -480,14 +480,14 @@ fn characteristic_amount(
             sum
         }
         // CR 202.3: zero when no permanent matches (CR 208.2a).
-        Amount::Greatest {
-            set,
-            stat: mtg_contracts::kir::Stat::ManaValue,
-        } => txn
-            .characteristic_set(source, set)?
-            .into_iter()
-            .map(|(_, c)| c.printed_mana_value())
-            .fold(Quantity::zero(), Quantity::max),
+        greatest @ Amount::Greatest { .. }
+            if let Some((set, mtg_contracts::kir::Stat::ManaValue)) = greatest.greatest_stat() =>
+        {
+            txn.characteristic_set(source, set)?
+                .into_iter()
+                .map(|(_, c)| c.printed_mana_value())
+                .fold(Quantity::zero(), Quantity::max)
+        }
         Amount::Devotion { player, colors } if *player == PlayerExpr::static_controller() => {
             txn.devotion(source.controller, colors)?
         }

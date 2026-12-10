@@ -37,14 +37,17 @@ impl Walk<'_, '_> {
             } => Ok(()),
             Amount::Count { set } if self.audit_control_set(set).is_ok() => Ok(()),
             Amount::Count { set } => self.audit_counted_set(set),
-            Amount::Greatest {
-                set:
+            greatest @ Amount::Greatest { .. }
+                if let Some((
                     SetExpr::Matching {
                         zone: ZoneExpr::Battlefield,
                         filter,
                     },
-                ..
-            } => self.audited_relative_filter(filter),
+                    _,
+                )) = greatest.greatest_stat() =>
+            {
+                self.audited_relative_filter(filter)
+            }
             Amount::CountersOn {
                 object:
                     Ref::Source

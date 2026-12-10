@@ -1102,10 +1102,12 @@ fn cost_amount(
                 txn.opponents(source.controller).len() as i64
             )));
         }
-        Amount::Greatest {
-            set,
-            stat: stat @ (Stat::Power | Stat::Toughness),
-        } => (set, *stat, false),
+        greatest @ Amount::Greatest { .. }
+            if let Some((set, stat @ (Stat::Power | Stat::Toughness))) =
+                greatest.greatest_stat() =>
+        {
+            (set, stat, false)
+        }
         Amount::Total {
             set,
             stat: stat @ (Stat::Power | Stat::Toughness),

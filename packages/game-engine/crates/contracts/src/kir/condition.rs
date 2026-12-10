@@ -386,14 +386,17 @@ impl Checker<'_> {
                     self.board(filter)
                 }
                 // CR 202.3: the greatest mana value among matching permanents.
-                Amount::Greatest {
-                    set:
+                greatest @ Amount::Greatest { .. }
+                    if let Some((
                         SetExpr::Matching {
                             zone: ZoneExpr::Battlefield,
                             filter,
                         },
-                    stat: Stat::ManaValue,
-                } => self.board(filter),
+                        Stat::ManaValue,
+                    )) = greatest.greatest_stat() =>
+                {
+                    self.board(filter)
+                }
                 // CR 205.2a, 404: the card types among a graveyard's cards.
                 Amount::Distinct {
                     set:

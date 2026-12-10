@@ -577,7 +577,8 @@ fn pilot_amount_relative(
         ast::Amount::DistinctCount(distinct) => pilot_distinct(cx, distinct, subject),
         ast::Amount::Count(count) => pilot_count(cx, &count.of, subject),
         ast::Amount::AttributeExtremum(extremum) => {
-            crate::operands::lower_greatest(extremum, cx.context, "amount", |filter| {
+            let member = cx.vars.bind();
+            crate::operands::lower_greatest(extremum, cx.context, member.id(), "amount", |filter| {
                 pilot_measure_filter(cx, filter, subject)
             })
         }

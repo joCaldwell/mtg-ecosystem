@@ -646,19 +646,14 @@ fn greatest_mana_value(
             player: who.clone(),
         },
     ]));
+    let member = site.vars.bind();
     Ok(Some(Cond::All {
         conditions: vec![
             Cond::Exists { set: own.clone() },
             Cond::Compare {
-                left: kir::Amount::Greatest {
-                    set: own,
-                    stat: kir::Stat::ManaValue,
-                },
+                left: kir::Amount::greatest_stat_of(member.id(), own, kir::Stat::ManaValue),
                 cmp: Cmp::Exactly,
-                right: kir::Amount::Greatest {
-                    set: all,
-                    stat: kir::Stat::ManaValue,
-                },
+                right: kir::Amount::greatest_stat_of(member.id(), all, kir::Stat::ManaValue),
             },
         ],
     }))

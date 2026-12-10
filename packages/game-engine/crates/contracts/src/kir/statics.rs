@@ -1477,10 +1477,12 @@ pub(super) fn cda_amount(amount: &Amount) -> bool {
         }
         Amount::Times { factor, of } => *factor > Quantity::zero() && cda_amount(of),
         Amount::Sum { terms } => terms.len() >= 2 && terms.iter().all(cda_amount),
-        Amount::Greatest {
-            set: set @ SetExpr::Matching { zone, .. },
-            stat: Stat::ManaValue,
-        } => !zone.hidden() && cda_set(set),
+        greatest @ Amount::Greatest { .. }
+            if let Some((set @ SetExpr::Matching { zone, .. }, Stat::ManaValue)) =
+                greatest.greatest_stat() =>
+        {
+            !zone.hidden() && cda_set(set)
+        }
         Amount::Devotion { player, colors } => {
             *player == PlayerExpr::static_controller()
                 && !colors.is_empty()
@@ -1531,15 +1533,18 @@ pub(super) fn pt_modifier_amount(amount: &Amount) -> bool {
 pub(crate) fn cost_amount(amount: &Amount) -> bool {
     match amount {
         Amount::CountPlayers { players } => players.is_opponents_of_you(),
-        Amount::Greatest {
-            set:
+        greatest @ Amount::Greatest { .. }
+            if let Some((
                 SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
                     filter,
                 },
-            stat: Stat::Power | Stat::Toughness,
+                Stat::Power | Stat::Toughness,
+            )) = greatest.greatest_stat() =>
+        {
+            predicate_in_layer(filter, Layer::Color)
         }
-        | Amount::Total {
+        Amount::Total {
             set:
                 SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,

@@ -376,9 +376,13 @@ fn counts_hidden_characteristics(amount: &Amount) -> bool {
     };
     match amount {
         Amount::Count { set } => hidden(set, true),
-        Amount::Greatest { set, .. } | Amount::Total { set, .. } | Amount::Distinct { set, .. } => {
-            hidden(set, false)
+        Amount::Greatest {
+            over: Domain::Objects { set },
+            ..
         }
+        | Amount::Total { set, .. }
+        | Amount::Distinct { set, .. } => hidden(set, false),
+        Amount::Greatest { of, .. } => counts_hidden_characteristics(of),
         Amount::Times { of, .. } | Amount::Half { of, .. } => counts_hidden_characteristics(of),
         Amount::Sum { terms } => terms.iter().any(counts_hidden_characteristics),
         Amount::Difference {
@@ -1502,7 +1506,24 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::StatOf { object, .. } | Amount::CountersOn { object, .. } => self
                 .expect(object, &[RefKind::Object], "measured object")
                 .map(drop),
-            Amount::Greatest { set, .. } => self.set(set),
+            // CR 608.2h: `of` is read once per member, each bound as `var`.
+            Amount::Greatest { var, over, of } => {
+                let kind = match over {
+                    Domain::Objects { set } => {
+                        self.set(set)?;
+                        RefKind::Object
+                    }
+                    Domain::Players { players } => {
+                        self.player(players)?;
+                        RefKind::Player
+                    }
+                };
+                self.bind(*var, kind)?;
+                let result = self.amount(of);
+                self.bound.pop();
+                self.bound_reads.remove(var);
+                result
+            }
             Amount::BlockersOf { object, .. } => self
                 .expect(object, &[RefKind::Object], "blocked object")
                 .map(drop),
@@ -3357,14 +3378,17 @@ impl<'a, 'e> Walk<'a, 'e> {
     pub(super) fn audit_verb_amount(&self, amount: &Amount) -> Result<(), KirError> {
         match amount {
             Amount::Count { set } => self.audit_verb_count(set),
-            Amount::Greatest {
-                set:
+            greatest @ Amount::Greatest { .. }
+                if let Some((
                     SetExpr::Matching {
                         zone: zone @ ZoneExpr::Battlefield,
                         filter,
                     },
-                ..
-            } => Self::audited_filter(zone, filter),
+                    _,
+                )) = greatest.greatest_stat() =>
+            {
+                Self::audited_filter(zone, filter)
+            }
             Amount::Devotion { player, colors }
                 if player.is_you() && !colors.is_empty() && !colors.contains(&Color::C) =>
             {

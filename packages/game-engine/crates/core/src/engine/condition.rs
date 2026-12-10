@@ -1126,14 +1126,17 @@ impl Walk<'_, '_, '_> {
             }
             // CR 202.3: the greatest mana value among the matching
             // permanents; zero when none match.
-            Amount::Greatest {
-                set:
+            greatest @ Amount::Greatest { .. }
+                if let Some((
                     SetExpr::Matching {
                         zone: ZoneExpr::Battlefield,
                         filter,
                     },
-                stat,
-            } => txn.greatest_stat(self.board(filter)?, *stat)?,
+                    stat,
+                )) = greatest.greatest_stat() =>
+            {
+                txn.greatest_stat(self.board(filter)?, stat)?
+            }
             // CR 107.1b, 208.3, 613.4: negative and positive derived
             // powers both contribute one value, however many objects share it.
             Amount::Distinct {
