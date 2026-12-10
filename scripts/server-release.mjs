@@ -342,6 +342,11 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
     }
   });
   chmodSync(join(root, 'bin/mtg-server'), 0o755);
+  // The site speaks the commit's tracked snapshot; the shipped server must emit it.
+  const served = schemaSha256(execFileSync(join(root, 'bin/mtg-server'), ['schema'], { maxBuffer: 64 << 20 }));
+  if (served !== schemaSha256(readFileSync(join(source, SCHEMA)))) {
+    throw new Error(`mtg-server speaks protocol ${served}, but ${SCHEMA} at ${commit.slice(0, 12)} differs; refresh the snapshot (packages/game-server/sdk/AGENTS.md)`);
+  }
 
   // Run profile query, node_modules sync, and cached Node runtime in parallel.
   const [profileRaw, , nodeRuntime] = await Promise.all([
