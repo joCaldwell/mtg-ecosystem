@@ -2096,12 +2096,8 @@ pub struct SourceProvenance {
     pub ast_sha256: String,
     pub archive_manifest_sha256: String,
     pub parser_sha256: String,
-    /// Exact compact archive subvalues, not executable text. Both are empty
-    /// in a bulk catalog: its `provenance.json` sidecar holds them, pinned by
-    /// `source_sha256` and `ast_sha256` (see `bulk_catalog`).
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    /// Exact compact archive subvalues, not executable text.
     pub source_json: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub abilities_json: String,
 }
 /// CR702.3: defender is a static prohibition on declaring this creature as

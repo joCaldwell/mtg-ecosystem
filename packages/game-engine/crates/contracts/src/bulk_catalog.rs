@@ -90,7 +90,10 @@ pub struct ProvenanceText {
     pub source_json: String,
 }
 
-/// The bulk `provenance.json` sidecar. Only tools that read source text load it.
+/// The bulk `provenance.json` sidecar. The bulk catalog's definitions carry
+/// empty `source_json` and `abilities_json`; this file holds that text, pinned
+/// by each definition's `source_sha256` and `ast_sha256` and by the manifest.
+/// Only tools that read source text load it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BulkProvenance {
