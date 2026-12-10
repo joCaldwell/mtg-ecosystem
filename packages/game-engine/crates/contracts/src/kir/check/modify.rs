@@ -541,14 +541,15 @@ impl Walk<'_, '_> {
             // CR 611.2c, 301.5f, 303.4m: the ability's own source or the
             // permanent it is attached to, while it remains a battlefield
             // creature at resolution.
-            // CR 601.2c, 608.2b, 611.2c: every legal member of a target
-            // occurrence, each restricted alone as its one-target form.
+            // CR 601.2c, 608.2b, 611.2c: every legal member of an announced
+            // group or a variable occurrence's sole slot, each restricted
+            // alone as its one-target form.
             (
                 CombatProhibitionScope::Target {
                     target: SetExpr::Targets { slots },
                 },
                 restriction,
-            ) => slots.iter().try_for_each(|slot| {
+            ) if slots.len() >= 2 || slots == &[0] => slots.iter().try_for_each(|slot| {
                 self.audit_combat_prohibition(
                     &CombatProhibitionScope::Target {
                         target: SetExpr::target(*slot),

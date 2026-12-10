@@ -737,7 +737,8 @@ fn validate_target_bindings(
                                 if slots.iter().copied().eq(0..count as u32)))
         };
         // CR 400.7, 608.2b-c: whole-group instructions in turn ("tap them and
-        // put a stun counter on each of them", "get +2/+2 and gain flying").
+        // put a stun counter on each of them", "get +2/+2 and gain flying",
+        // "deal 1 damage to each; they can't block").
         // Every one before the last keeps each member the same object, so
         // each acts on the legal members still there.
         let keeps = |node: &kir::Node| {
@@ -747,6 +748,7 @@ fn validate_target_bindings(
                     kir::Verb::Tap { .. }
                         | kir::Verb::Untap { .. }
                         | kir::Verb::PutCounters { .. }
+                        | kir::Verb::Damage { .. }
                         | kir::Verb::Continuous { .. }
                         | kir::Verb::RestrictCombat { .. }
                 )
