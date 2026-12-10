@@ -160,6 +160,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
             // inputs fixes which member made it.
             let once = root.performed_once_at(path).is_some();
             bound |= *source_block == e.origin.source_block
+                && matches!(node, Node::Do(verb) if e.kind.produced_by(verb))
                 && match (node, &e.kind) {
                     (
                         Node::Do(Verb::InstallReplacement {
