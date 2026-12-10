@@ -21,6 +21,9 @@ pub const MAX_RECORD_BYTES: usize = 131_072;
 /// (~420 bytes per object), so this leaves room for thousands of objects.
 pub const MAX_VIEW_BYTES: usize = 1024 * 1024;
 pub const MAX_PUBLICATIONS_PER_SEAT: usize = 2;
+/// A late four-player game's snapshot is well under 1 MiB; a larger one is
+/// not stored and recovery replays from the previous one.
+pub const MAX_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_RECORD_PAGE: u32 = 128;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +41,14 @@ pub struct DurableRecord {
     pub before_boundary: u64,
     pub before_state_sha256: Option<String>,
     pub record: Value,
+}
+/// The newest state snapshot (`Game::snapshot`) at a step's last record, so
+/// recovery replays only the records after it. `commands` counts each seat's
+/// idempotency rows at that record.
+pub struct Snapshot {
+    pub sequence: u64,
+    pub commands: [u64; 4],
+    pub body: String,
 }
 pub struct CommandCommit {
     pub seat: u8,
@@ -290,12 +301,14 @@ fn write_latest(
     }
     Ok(())
 }
-/// A batch's in-memory rows and its last record, bound to the step's digest.
+/// A batch's in-memory rows and its last record, bound to the step's digest,
+/// plus that record's state snapshot when the caller took one.
 fn write_batch_tail(
     connection: &Connection,
     latest: std::collections::BTreeMap<(u8, &'static str), (i64, std::sync::Arc<str>)>,
     deferred: Option<DurableRecord>,
     state_sha256: Option<String>,
+    snapshot: Option<String>,
 ) -> Result<Option<Head>, String> {
     write_latest(
         connection,
@@ -311,6 +324,23 @@ fn write_batch_tail(
     }
     record.head.state_sha256 = state_sha256;
     insert_record(connection, &record)?;
+    if let Some(body) = snapshot.filter(|body| body.len() <= MAX_SNAPSHOT_BYTES) {
+        let mut commands = [0_u64; 4];
+        for (seat, count) in (0_u8..).zip(&mut commands) {
+            *count = connection
+                .query_row("SELECT COUNT(*) FROM commands WHERE seat=?1", [seat], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .map_err(error)
+                .and_then(|n| u64::try_from(n).map_err(error))?;
+        }
+        connection
+            .execute(
+                "INSERT INTO snapshot VALUES(1,?1,?2,?3) ON CONFLICT(singleton) DO UPDATE SET sequence=excluded.sequence,commands=excluded.commands,body=excluded.body",
+                params![integer(record.head.sequence)?, canonical(&commands)?, body],
+            )
+            .map_err(error)?;
+    }
     connection
         .execute(
             "UPDATE head SET state_sha=?1 WHERE singleton=1",
@@ -532,6 +562,7 @@ impl MatchStore {
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS head(singleton INTEGER PRIMARY KEY CHECK(singleton=1),sequence INTEGER NOT NULL,boundary TEXT NOT NULL,state_sha TEXT);
 CREATE TABLE IF NOT EXISTS records(sequence INTEGER PRIMARY KEY,body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS snapshot(singleton INTEGER PRIMARY KEY CHECK(singleton=1),sequence INTEGER NOT NULL,commands TEXT NOT NULL,body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS commands(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND 3),command_id TEXT NOT NULL,request TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(seat,command_id));
 CREATE TABLE IF NOT EXISTS execution(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND 3),command_id TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(seat,command_id),FOREIGN KEY(seat,command_id) REFERENCES commands(seat,command_id));
 CREATE TABLE IF NOT EXISTS viewer_heads(seat INTEGER PRIMARY KEY CHECK(seat BETWEEN 0 AND 3),cursor INTEGER NOT NULL);
@@ -711,17 +742,22 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
         self.batch
     }
     /// Writes the batch's deferred rows, binding `state_sha256` (the state
-    /// after the batch's last commit) to its last record, commits, and syncs
+    /// after the batch's last commit) to its last record and `snapshot` (that
+    /// state's snapshot, if taken) as the newest snapshot, commits, and syncs
     /// the WAL once if any commit was observable. Returns the new head when
     /// the batch committed anything. On error nothing of the batch persists.
     /// https://www.sqlite.org/wal.html: committed frames live in the WAL file.
-    pub fn end_batch(&mut self, state_sha256: Option<String>) -> Result<Option<Head>, String> {
+    pub fn end_batch(
+        &mut self,
+        state_sha256: Option<String>,
+        snapshot: Option<String>,
+    ) -> Result<Option<Head>, String> {
         if !std::mem::take(&mut self.batch) {
             return Ok(None);
         }
         let latest = std::mem::take(&mut self.latest);
         let deferred = self.deferred.take();
-        let written = write_batch_tail(&self.connection, latest, deferred, state_sha256);
+        let written = write_batch_tail(&self.connection, latest, deferred, state_sha256, snapshot);
         let committed = written.and_then(|head| {
             self.connection
                 .execute_batch("COMMIT")
@@ -916,6 +952,26 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
             strict_read(&body)
         })
         .collect()
+    }
+    /// The newest snapshot, bounded in SQL before its body is materialized.
+    pub fn snapshot(&self) -> Result<Option<Snapshot>, String> {
+        let row: Option<(i64, String, Option<String>)> = self
+            .connection
+            .query_row(
+                "SELECT sequence,commands,CASE WHEN typeof(body)='text' AND length(CAST(body AS BLOB))<=?1 THEN body ELSE NULL END FROM snapshot WHERE singleton=1",
+                [i64::try_from(MAX_SNAPSHOT_BYTES).map_err(error)?],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(error)?;
+        row.map(|(sequence, commands, body)| {
+            Ok(Snapshot {
+                sequence: u64::try_from(sequence).map_err(error)?,
+                commands: strict_read(&commands)?,
+                body: body.ok_or("snapshot type or byte bound")?,
+            })
+        })
+        .transpose()
     }
     pub fn bootstrap_sha256(&self) -> Result<String, String> {
         let json: String = self
