@@ -1,15 +1,10 @@
 use super::*;
 
-// Flat-State oracle based on 364cbdc, before ownership groups and persistent
-// audit arrays. Update its independent layout for deliberate snapshot changes
-// so it still detects an accidental nesting, default or encoding change.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FlatStateReference {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     tokens: BTreeMap<CardId, tokens::TokenIdentity>,
-    // Deterministic conservative charge for inputs and potential detailed
-    // evidence, even in Off/Compact modes. Replay proves the counter.
     #[serde(default, skip_serializing_if = "stored_history::is_zero_charge")]
     retained_auxiliary_charge: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -34,12 +29,8 @@ struct FlatStateReference {
     damage_choices: BTreeMap<ObjectId, Vec<(ObjectId, Quantity)>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     defender_damage_choices: BTreeMap<ObjectId, (DamageRecipient, Quantity)>,
-    /// CR510.4/702.7b: incarnation-bound first-step eligibility, retained even
-    /// after combat departure. Empty in every historical profile.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     first_strike_participants: BTreeSet<ObjectId>,
-    /// CR509.1g/506.4/511.3: blocking status is independent of the remaining
-    /// attacker links and lasts until this creature leaves combat.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     blocking_creatures: BTreeSet<ObjectId>,
     cleanup_repeat: bool,
@@ -60,10 +51,7 @@ struct FlatStateReference {
     commanders: CommanderLedger,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     commander_returns: BTreeSet<ObjectId>,
-    #[serde(
-        default = "initial_timestamp",
-        skip_serializing_if = "is_initial_timestamp"
-    )]
+    #[serde(default = "ts1", skip_serializing_if = "is_ts1")]
     timestamps: u64,
     external_inputs: Vec<ExternalInput>,
     pending_concessions: Vec<PlayerId>,
@@ -77,73 +65,59 @@ struct FlatStateReference {
     next_batch_id: u64,
     next_event_sequence: u64,
 }
-
-fn initial_timestamp() -> u64 {
+fn ts1() -> u64 {
     1
 }
-
-fn is_initial_timestamp(timestamp: &u64) -> bool {
-    *timestamp == initial_timestamp()
-}
-
-fn game() -> Game {
-    Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()))
-}
-
-fn states() -> Vec<State> {
-    let mut game = game();
-    let mut states = vec![game.state.clone()];
-    game.respond(
-        PlayerId(0),
-        0,
-        game.next_test_decision()
-            .activate_mana(game.object_id(CardId(0)).unwrap()),
-    )
-    .unwrap();
-    states.push(game.state.clone());
-    assert!(matches!(
-        game.advance(Budget::unlimited()),
-        Advance::AwaitingDecision(_)
-    ));
-    game.concede(PlayerId(3)).unwrap();
-    states.push(game.state.clone());
-    assert!(matches!(
-        game.advance(Budget::unlimited()),
-        Advance::AwaitingDecision(_)
-    ));
-    states.push(game.state.clone());
-    states
+fn is_ts1(t: &u64) -> bool {
+    *t == 1
 }
 
 #[test]
 fn ownership_groups_preserve_the_frozen_flat_wire_contract_and_roundtrip() {
-    for state in states() {
-        let encoded = canonical(&state).unwrap();
-        let reference: FlatStateReference = strict_read(&encoded).unwrap();
-        assert_eq!(canonical(&reference).unwrap(), encoded);
-        let restored: State = strict_read(&encoded).unwrap();
-        assert_eq!(restored, state);
-        assert_eq!(canonical(&restored).unwrap(), encoded);
+    let mut g = Game::new(land_return());
+    let mut out = vec![g.state.clone()];
+    let land = g.obj(0);
+    g.respond(PlayerId(0), 0, g.next_test_decision().activate_mana(land))
+        .unwrap();
+    out.push(g.state.clone());
+    assert!(matches!(
+        g.advance(Budget::unlimited()),
+        Advance::AwaitingDecision(_)
+    ));
+    g.concede(PlayerId(3)).unwrap();
+    out.push(g.state.clone());
+    assert!(matches!(
+        g.advance(Budget::unlimited()),
+        Advance::AwaitingDecision(_)
+    ));
+    out.push(g.state.clone());
+    for st in out {
+        let enc = canonical(&st).unwrap();
+        let r: FlatStateReference = strict_read(&enc).unwrap();
+        assert_eq!(canonical(&r).unwrap(), enc);
+        let rest: State = strict_read(&enc).unwrap();
+        assert_eq!((&rest, canonical(&rest).unwrap()), (&st, enc.clone()));
         assert_eq!(
-            state_digest::state_digest(&state).unwrap(),
-            digest(&reference).unwrap()
+            state_digest::state_digest(&st).unwrap(),
+            digest(&r).unwrap()
         );
-        let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
-        let fields = value.as_object().unwrap();
-        for internal_group in ["rules", "knowledge", "audit"] {
-            assert!(!fields.contains_key(internal_group));
+        let val: serde_json::Value = j(&enc);
+        let m = val.as_object().unwrap();
+        for k in ["rules", "knowledge", "audit"] {
+            assert!(!m.contains_key(k));
         }
-        assert!(fields["visibility"].is_array());
-        assert!(fields["journal"].is_array());
-        assert!(fields["external_inputs"].is_array());
+        assert!(
+            m["visibility"].is_array()
+                && m["journal"].is_array()
+                && m["external_inputs"].is_array()
+        );
     }
 }
 
 #[test]
 fn flat_state_decoder_rejects_unknown_duplicate_and_missing_group_fields() {
-    let state = game().committed.state;
-    let encoded = canonical(&state).unwrap();
-    for added in [
+    let enc = canonical(&Game::new(land_return()).committed.state).unwrap();
+    let bads = [
         "\"rules\":{}",
         "\"knowledge\":{}",
         "\"audit\":{}",
@@ -151,74 +125,56 @@ fn flat_state_decoder_rejects_unknown_duplicate_and_missing_group_fields() {
         "\"revision\":0",
         "\"visibility\":[]",
         "\"journal\":[]",
-    ] {
-        let malformed = format!("{{{added},{}", &encoded[1..]);
+    ];
+    for add in bads {
+        let bad = format!("{{{add},{}", &enc[1..]);
         assert!(
-            serde_json::from_str::<State>(&malformed).is_err(),
-            "accepted {added}"
-        );
-        assert!(
-            strict_read::<State>(&malformed).is_err(),
-            "accepted {added}"
+            serde_json::from_str::<State>(&bad).is_err() && strict_read::<State>(&bad).is_err(),
+            "{add}"
         );
     }
-    for required in [
+    for req in [
         "players",
         "visibility",
         "journal",
         "external_inputs",
         "resolution_triggers",
     ] {
-        let mut value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
-        value.as_object_mut().unwrap().remove(required);
+        let mut v: serde_json::Value = j(&enc);
+        v.as_object_mut().unwrap().remove(req);
         assert!(
-            strict_read::<State>(&canonical(&value).unwrap()).is_err(),
-            "missing {required}"
+            strict_read::<State>(&canonical(&v).unwrap()).is_err(),
+            "{req}"
         );
     }
 }
 
 #[test]
 fn rules_knowledge_and_audit_mutations_are_isolated_between_forks() {
-    let mut original = game();
-    original
-        .respond(
-            PlayerId(0),
-            0,
-            Answer::Pick {
-                picks: vec![vec![0]],
-            },
-        )
-        .unwrap();
-    let baseline = original.state.clone();
-    let snapshot = original.snapshot().unwrap();
-    let sibling = original.fork();
-    let mut branch = original.fork();
-
-    branch.state.rules.players[0]
-        .life
-        .subtract(&Quantity::from(1));
-    assert_ne!(branch.state.rules, baseline.rules);
-    assert_eq!(branch.state.knowledge, baseline.knowledge);
-    assert_eq!(branch.state.audit, baseline.audit);
-
-    branch.state.knowledge.visibility[0].namespace = Some("isolated-test-view".into());
-    assert_ne!(branch.state.knowledge, baseline.knowledge);
-    assert_eq!(branch.state.audit, baseline.audit);
-
-    branch.state.audit.journal[0].answer = Answer::Pay {
-        pay: PayAnswer::Finish {
-            undo_on_failure: true,
-        },
-    };
-    branch.state.audit.external_inputs.push(ExternalInput {
+    let mut orig = Game::new(land_return());
+    orig.respond(PlayerId(0), 0, pass_pick()).unwrap();
+    let (base, snap, sib, mut br) = (
+        orig.state.clone(),
+        orig.snapshot().unwrap(),
+        orig.fork(),
+        orig.fork(),
+    );
+    br.state.rules.players[0].life.subtract(&1.into());
+    assert!(
+        br.state.rules != base.rules
+            && (&br.state.knowledge, &br.state.audit) == (&base.knowledge, &base.audit)
+    );
+    br.state.knowledge.visibility[0].namespace = Some("isolated-test-view".into());
+    assert!(br.state.knowledge != base.knowledge && br.state.audit == base.audit);
+    br.state.audit.journal[0].answer = finish_pay(true);
+    br.state.audit.external_inputs.push(ExternalInput {
         after_decisions: 1,
         boundary: 0,
         player: PlayerId(3),
     });
-    assert_ne!(branch.state.audit, baseline.audit);
-    assert_eq!(original.state, baseline);
-    assert_eq!(sibling.state, baseline);
-    assert_eq!(original.snapshot().unwrap(), snapshot);
-    assert_eq!(sibling.snapshot().unwrap(), snapshot);
+    assert!(br.state.audit != base.audit && (&orig.state, &sib.state) == (&base, &base));
+    assert_eq!(
+        (orig.snapshot().unwrap(), sib.snapshot().unwrap()),
+        (snap.clone(), snap)
+    );
 }

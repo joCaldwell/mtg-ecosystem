@@ -6,6 +6,7 @@ import type { CardMark } from "../../../domain/marks.ts";
 import { ManaCost, Price, useCardHover, useCardInspect, type CardInfo } from "../../../mtg/index.ts";
 import { useDeckList } from "../DeckListStore.tsx";
 import { useDeckUi } from "../DeckUi.tsx";
+import { useSharedDeckView } from "../DeckViewContext.ts";
 import { Mark } from "./Mark.tsx";
 import styles from "./CardRow.module.css";
 
@@ -16,20 +17,23 @@ export interface CardRowProps {
   mark?: CardMark;
   /** Commanders read as the head of the list. */
   bold?: boolean;
+  proposedAdd?: boolean;
   /** Drawn because it matches the active filter (nonmatches are not drawn). */
   filterMatch?: boolean;
   /** Purpose metadata, distinct from sourcing/status tags. */
   purpose?: string;
 }
 
-export function CardRow({ card, quantity = 1, mark, bold, filterMatch, purpose }: CardRowProps) {
+export function CardRow({ card, quantity = 1, mark, bold, proposedAdd, filterMatch, purpose }: CardRowProps) {
   const ui = useDeckUi();
   const { readOnly, state } = useDeckList();
   const hover = useCardHover();
   const inspect = useCardInspect();
-  const selectable = !readOnly && state.deck.category !== "archived";
+  const selectable = !proposedAdd && !readOnly && state.deck.category !== "archived";
   const selected = selectable && ui.selected.includes(card.oracle_id);
   const open = ui.openCard?.oracleId === card.oracle_id;
+  const proposedCut = useSharedDeckView().reviewCuts?.has(card.oracle_id);
+  const change = proposedAdd ? "Proposed addition" : proposedCut ? "Proposed cut" : undefined;
 
   function onClick(e: MouseEvent) {
     // On touch, the details action starts selection. Then taps can add or
@@ -65,7 +69,7 @@ export function CardRow({ card, quantity = 1, mark, bold, filterMatch, purpose }
     <button
       type="button"
       className={cls}
-      data-oracle-id={card.oracle_id}
+      data-oracle-id={proposedAdd ? undefined : card.oracle_id}
       data-filter-match={filterMatch || undefined}
       data-selected={selected || undefined}
       aria-current={open || undefined}
@@ -84,6 +88,9 @@ export function CardRow({ card, quantity = 1, mark, bold, filterMatch, purpose }
         <span>{card.name}</span>
         {purpose && <span className={styles.purpose}>{purpose}</span>}
       </span>
+      {change && <span className={proposedAdd ? styles.add : styles.cut} title={change}>
+        <span aria-hidden="true">{proposedAdd ? "+" : "−"}</span><span className="visually-hidden">{change}</span>
+      </span>}
       {!!mark?.memories && <span className={styles.marks}><Mark kind="memory" /></span>}
       <span className={styles.cost} title="Inspect card (? on a focused row)" onClick={(e) => { e.stopPropagation(); inspect(card); }}>
         <ManaCost cost={card.mana_cost} />

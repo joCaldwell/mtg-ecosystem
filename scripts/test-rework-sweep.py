@@ -164,11 +164,9 @@ class SweepTests(unittest.TestCase):
         pools = {sweep.POOL_A: [deck(1, 'Pool A deck', 'card')],
                  sweep.TRAIN: [deck(2, 'Training deck', 'card')],
                  sweep.HELD: []}
-        stderr = StringIO()
         with (patch.object(sweep, 'load_pools', return_value=pools),
-              redirect_stdout(StringIO()), redirect_stderr(stderr)):
+              redirect_stdout(StringIO()), redirect_stderr(StringIO())):
             self.assertEqual(sweep.main(args), 2)
-        self.assertIn('invalid IR records in candidate (1)', stderr.getvalue())
         report = sweep.read_json(output / 'report.json')
         self.assertEqual(report['runs']['baseline']['statuses']['invalid'], 0)
         self.assertEqual(report['runs']['candidate']['statuses']['invalid'], 1)

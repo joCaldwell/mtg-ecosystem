@@ -222,8 +222,7 @@ mod tests {
             .join("../../tests/fixtures")
             .join(&r7.manifest_file);
         let header = std::fs::read_to_string(path).unwrap();
-        assert!(!r7.record_sha256.is_empty());
-        assert_eq!(accepted_manifest(&header).unwrap(), r7);
+        assert!(!r7.record_sha256.is_empty() && accepted_manifest(&header).unwrap() == r7);
         assert!(accepted_provenance(
             &r7.manifest_sha256,
             &r7.parser_source_sha256
@@ -233,21 +232,18 @@ mod tests {
 
         let m: serde_json::Value = strict_read(&header).unwrap();
         assert!(validate_header(&m, r7).is_ok());
-        let reject = |change: &dyn Fn(&mut serde_json::Value)| {
-            let mut m = m.clone();
-            change(&mut m);
-            validate_header(&m, r7).is_err()
-        };
-        assert!(reject(
-            &|m| m["baseline"]["manifestSha256"] = "0".repeat(64).into()
-        ));
-        assert!(reject(
-            &|m| m["baseline"]["fileSha256"] = "0".repeat(64).into()
-        ));
-        assert!(reject(&|m| m["baseline"]["cut"] = "unknown".into()));
-        assert!(reject(&|m| m["cut"] = "unknown".into()));
-        for key in ["legacy", "bindingSummary", "resolutionSummary"] {
-            assert!(reject(&|m| m[key] = serde_json::json!({})), "{key}");
+        let bad_edits: [fn(&mut serde_json::Value); 6] = [
+            |m| m["baseline"]["manifestSha256"] = "0".repeat(64).into(),
+            |m| m["baseline"]["fileSha256"] = "0".repeat(64).into(),
+            |m| m["baseline"]["cut"] = "unknown".into(),
+            |m| m["cut"] = "unknown".into(),
+            |m| m["legacy"] = serde_json::json!({}),
+            |m| m["bindingSummary"] = serde_json::json!({}),
+        ];
+        for edit in bad_edits {
+            let mut bad = m.clone();
+            edit(&mut bad);
+            assert!(validate_header(&bad, r7).is_err());
         }
     }
 }

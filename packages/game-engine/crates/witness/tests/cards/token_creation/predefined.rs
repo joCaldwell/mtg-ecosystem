@@ -1,22 +1,11 @@
-//! CR 111.4, 111.10a–c,f,g, 601.2h, 614.6 and 707.2.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! Predefined tokens: Treasure mana_template under ability loss, Blood under Rest in Peace with
+//! privacy/forged-outcome checks, Doubling Season per-creator batching, and Food activation.
+//! CR 111.4, 111.10a-c/f/g, 601.2h, 614.6, 707.2.
 use super::*;
 use mtg_contracts::PredefinedToken;
 use mtg_core::HistoryFact;
-use std::collections::BTreeSet;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            "../../../../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
 
 const FOUNTAIN: &str = record!("abfa5753-8c02-4e2f-8f98-b0636907293a");
-const SERVITOR: &str = record!("5a3f9c4d-20a8-46aa-9cf3-3916f56a7906");
 const COOKBOOK: &str = record!("37d5c720-d090-44bc-91df-0a7bab79a03e");
 const DOUBLE: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
 const RIP: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
@@ -24,386 +13,229 @@ const ALLOY_ANIMIST: &str = record!("4acacdd2-a736-43a2-ad67-891b9bd124f8");
 const DRESS_DOWN: &str = record!("c1cbbda0-e02b-4b9c-8669-ea87ca629520");
 const TURN_TO_FROG: &str = record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
 
-fn activate(object: ObjectId, index: u32) -> Action<Rules> {
-    Action::ActivateAbility {
-        object,
-        ability: ActivatedAbilityIdentity::Printed { index },
-    }
-}
-
-fn observation(g: &Game, player: PlayerId) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(observation)) =
-        g.observe(player, Budget::unlimited())
-    else {
-        panic!("expected an observation");
-    };
-    observation
-}
-
-fn mana_template(g: &Game, viewer: PlayerId, object: ObjectId) -> Option<PredefinedToken> {
-    let handle = g.handle_for(viewer, object).unwrap();
-    observation(g, viewer)
+fn mana_tmpl(g: &Game, seat: u8, obj: ObjectId) -> Option<PredefinedToken> {
+    let h = g.handle_for(PlayerId(seat), obj).unwrap();
+    g.observe_seat(seat)
         .view
         .objects
         .into_iter()
-        .find(|row| row.handle == handle)
+        .find(|r| r.handle == h)
         .unwrap()
         .token
         .unwrap()
         .mana_template
 }
 
-fn dragon_board(board: Board) -> Board {
-    let mut board = board.permanent_or_hand("Rapacious Dragon", 0, 0, true);
-    for _ in 0..5 {
-        board = board.permanent_or_hand("Mountain", 0, 0, false);
-    }
-    board
-}
-
-fn dragon_treasures(g: &mut Game) -> [Object; 2] {
-    Driver::cast(g, CardId(0));
-    Driver::pay(g, &[1, 2, 3, 4, 5]);
-    resolve(g);
-    tokens(g, P0, "Treasure Token").try_into().unwrap()
-}
-
-fn animate_treasure(g: &mut Game, treasure: ObjectId, animist: u32, forests: &[u32]) {
-    Driver::action(g, activate(Driver::object(g, animist), 0));
-    Driver::pick_object(g, treasure);
-    Driver::pay(g, forests);
-    resolve(g);
+fn assert_tok(g: &Game, obj: ObjectId, kind: PredefinedToken) {
+    let c = g.characteristics(obj).unwrap();
     assert!(
-        g.characteristics(treasure)
-            .unwrap()
-            .has_type(CardKind::Creature)
+        c.kind == CardKind::Artifact
+            && c.subtypes == [kind.name()]
+            && c.power.is_none()
+            && c.toughness.is_none()
+            && c.colors.is_empty()
+    );
+    assert_eq!(
+        g.state.rules.tokens[&obj.card].definition,
+        kind.definition(format!("token:{}", obj.card.0))
+    );
+    assert_eq!(
+        mana_tmpl(g, 0, obj),
+        matches!(kind, PredefinedToken::Gold | PredefinedToken::Treasure).then_some(kind)
     );
 }
 
+fn finish_discard(g: &mut Game, card: u32) {
+    let obj = g.obj(card);
+    let d = g.expect_decision(
+        0,
+        Reason::ChosenObjectCost {
+            action: CostChoiceAction::Discard,
+        },
+    );
+    assert_recoverable_pending(g);
+    let before = g.observe_seat(1);
+    let ans = d.pick_one(&Candidate::Object { object: obj }).unwrap();
+    assert!(before.decision.is_none() && g.respond(PlayerId(1), d.id, ans.clone()).is_err());
+    g.reply(&d, ans);
+    assert_eq!(g.observe_seat(1), before);
+    let next = g.req();
+    if next.reason == Reason::OrderCosts {
+        assert_recoverable_pending(g);
+        let first = next.pick_one(&next.candidates[0]).unwrap();
+        g.reply(&next, first);
+    } else {
+        assert_eq!(next.reason, Reason::Priority);
+    }
+    assert_recoverable_pending(g);
+}
+
 #[test]
-fn mana_template_tracks_layered_and_resolved_ability_loss() {
-    for dress_down in [false, true] {
-        let mut g = game(
-            dragon_board(board(&[
-                RAPACIOUS_DRAGON,
-                ALLOY_ANIMIST,
-                DRESS_DOWN,
-                TURN_TO_FROG,
-            ]))
-            .permanent_or_hand("Alloy Animist", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Dress Down", 1, 1, true)
-            .permanent_or_hand("Turn to Frog", 1, 1, true)
-            .permanent_or_hand("Island", 1, 1, false)
-            .permanent_or_hand("Island", 1, 1, false),
+fn predefined_tokens_mana_template_blood_privacy_replacements_and_food() {
+    for dd in [false, true] {
+        let b = "any; 0H Rapacious Dragon; 0B Mountain*5; 0B Alloy Animist; 0B Forest*3; 1H Dress Down; 1H Turn to Frog; 1B Island*2; libs Island*6";
+        let mut g = setup(
+            &[RAPACIOUS_DRAGON, ALLOY_ANIMIST, DRESS_DOWN, TURN_TO_FROG],
+            b,
         );
-        let [animated, artifact] = dragon_treasures(&mut g);
-        animate_treasure(&mut g, animated.id, 6, &[7, 8, 9]);
-        assert_eq!(
-            mana_template(&g, P0, animated.id),
-            Some(PredefinedToken::Treasure)
+        exec(&mut g, "play 0 pay=1,2,3,4,5 check");
+        let [anim, art]: [ObjectId; 2] = g.tokens(0, Some("Treasure Token")).try_into().unwrap();
+        exec(
+            &mut g,
+            &format!("use 6 t={} pay=7,8,9 check; pass", anim.card.0),
         );
-        Driver::pass(&mut g);
-        Driver::cast(&mut g, CardId(if dress_down { 10 } else { 11 }));
-        if !dress_down {
-            Driver::pick_object(&mut g, animated.id);
-        }
-        Driver::pay(&mut g, &[12, 13]);
-        resolve(&mut g);
-        let restored = Game::restore(g.prepared.as_ref().clone(), &g.snapshot().unwrap()).unwrap();
-        for viewer in [P0, P1] {
-            for game in [&g, &restored] {
-                assert_eq!(mana_template(game, viewer, animated.id), None);
-                assert_eq!(
-                    mana_template(game, viewer, artifact.id),
-                    Some(PredefinedToken::Treasure)
+        assert!(
+            g.characteristics(anim)
+                .unwrap()
+                .has_type(CardKind::Creature)
+                && mana_tmpl(&g, 0, anim) == Some(PredefinedToken::Treasure)
+        );
+        exec(
+            &mut g,
+            &if dd {
+                "play 10 pay=12,13 check".into()
+            } else {
+                format!("play 11 t={} pay=12,13 check", anim.card.0)
+            },
+        );
+        let res = restore_snapshot(&g, &g.snapshot().unwrap());
+        for s in [0, 1] {
+            for st in [&g, &res] {
+                assert!(
+                    mana_tmpl(st, s, anim).is_none()
+                        && mana_tmpl(st, s, art) == Some(PredefinedToken::Treasure)
                 );
             }
         }
     }
-}
 
-fn select(g: &mut Game, decision: &Decision<Rules>, candidate: &Candidate<Rules>) {
-    g.respond(
-        decision.player,
-        decision.id,
-        decision.pick_one(candidate).unwrap(),
-    )
-    .unwrap();
-}
-
-fn hand(g: &Game) -> BTreeSet<ObjectId> {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|object| object.zone == (Zone::Hand { owner: P0 }))
-        .map(|object| object.id)
-        .collect()
-}
-
-fn assert_token(g: &Game, object: ObjectId, kind: PredefinedToken) {
-    let c = g.characteristics(object).unwrap();
-    assert_eq!(c.kind, CardKind::Artifact);
-    assert_eq!(c.subtypes, [kind.name()]);
-    assert!(c.power.is_none());
-    assert!(c.toughness.is_none());
-    assert!(c.colors.is_empty());
-    let identity = &g.state.rules.tokens[&object.card];
-    assert_eq!(
-        identity.definition,
-        kind.definition(format!("token:{}", object.card.0))
-    );
-    let expected = match kind {
-        PredefinedToken::Gold | PredefinedToken::Treasure => Some(kind),
-        PredefinedToken::Food | PredefinedToken::Clue | PredefinedToken::Blood => None,
-    };
-    assert_eq!(mana_template(g, P0, object), expected);
-}
-
-fn finish_discard_cost(g: &mut Game, discard: ObjectId) {
-    let choice = Driver::request(g, 1);
-    assert_eq!(
-        choice.reason,
-        Reason::ChosenObjectCost {
-            action: CostChoiceAction::Discard
-        },
-    );
-    assert_recoverable_pending(g);
-    let before = observation(g, P1);
-    assert!(before.decision.is_none());
-    let choice_candidate = Candidate::Object { object: discard };
-    let answer = choice.pick_one(&choice_candidate).unwrap();
-    assert!(g.respond(P1, choice.id, answer).is_err());
-    select(g, &choice, &choice_candidate);
-    assert_eq!(observation(g, P1), before);
-    let next = Driver::request(g, 1);
-    if next.reason == Reason::OrderCosts {
-        assert_recoverable_pending(g);
-        select(g, &next, &next.candidates[0]);
-    } else {
-        assert_eq!(next.reason, Reason::Priority, "{next:?}");
-    }
-    assert_recoverable_pending(g);
-}
-
-#[test]
-fn blood_fountain_lends_its_blood_no_card_traits_and_pays_through_exile() {
-    let mut g = game(
-        board(&[FOUNTAIN, RIP])
-            .permanent_or_hand("Blood Fountain", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Rest in Peace", 1, 1, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
-            .permanent_or_hand("Swamp", 1, 1, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, true),
-    );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1]);
-    resolve(&mut g);
-    let [blood]: [Object; 1] = tokens(&g, P0, "Blood Token").try_into().unwrap();
-    assert_token(&g, blood.id, PredefinedToken::Blood);
-    let identity = &g.state.rules.tokens[&blood.id.card];
-    assert_ne!(
-        identity.definition.provenance,
-        g.copiable_definition(identity.source).unwrap().provenance,
-    );
-    assert_eq!(
-        (
-            g.state.rules.cards[&blood.id.card].owner,
-            blood.controller,
-            blood.tapped
-        ),
-        (P0, P0, false)
-    );
-    let action = activate(blood.id, 0);
-    let offered = Candidate::Action {
-        action: action.clone(),
-    };
-    let decision = Driver::request(&mut g, 1);
-    assert!(decision.candidates.contains(&offered));
+    let b = "any; 0H Blood Fountain; 0B Swamp; 0B Island; 1B Rest in Peace; 0H Grizzly Bears; 1B Swamp; 1H Grizzly Bears; libs Island*6";
+    let mut g = setup(&[FOUNTAIN, RIP], b);
+    exec(&mut g, "play 0 pay=1 check");
+    let [blood]: [ObjectId; 1] = g.tokens(0, Some("Blood Token")).try_into().unwrap();
+    assert_tok(&g, blood, PredefinedToken::Blood);
+    let ident = &g.state.rules.tokens[&blood.card];
+    let b_obj = g.current(blood).unwrap().clone();
     assert!(
-        g.respond(P1, decision.id, decision.pick_one(&offered).unwrap())
-            .is_err()
+        ident.definition.provenance != g.copiable_definition(ident.source).unwrap().provenance
+            && g.state.rules.cards[&blood.card].owner == PlayerId(0)
+            && b_obj.controller == PlayerId(0)
+            && !b_obj.tapped
     );
-    let mut opponent_priority = g.fork();
-    select(
-        &mut opponent_priority,
-        &decision,
-        &Candidate::Action {
-            action: Action::Pass,
+
+    let act = Candidate::Action {
+        action: Action::ActivateAbility {
+            object: blood,
+            ability: ActivatedAbilityIdentity::Printed { index: 0 },
         },
+    };
+    let d = g.req();
+    assert!(
+        d.candidates.contains(&act)
+            && g.respond(PlayerId(1), d.id, d.pick_one(&act).unwrap())
+                .is_err()
     );
-    let opponent = Driver::request(&mut opponent_priority, 1);
-    assert_eq!((opponent.player, opponent.reason), (P1, Reason::Priority));
-    assert!(!opponent.candidates.contains(&offered));
+    let mut opp = g.fork();
+    exec(&mut opp, "pass");
+    let od = opp.req();
+    assert!(
+        od.player == PlayerId(1) && od.reason == Reason::Priority && !od.candidates.contains(&act)
+    );
     let mut tapped = g.fork();
     tapped
         .state
         .rules
         .objects
-        .get_mut(&blood.id.card)
+        .get_mut(&blood.card)
         .unwrap()
         .tapped = true;
     assert!(
         tapped
-            .respond(P0, decision.id, decision.pick_one(&offered).unwrap())
+            .respond(PlayerId(0), d.id, d.pick_one(&act).unwrap())
             .is_err()
     );
-    select(&mut g, &decision, &offered);
-    let discard = Driver::object(&g, 4);
-    let mut unpaid = g.fork();
-    Driver::pay(&mut unpaid, &[]);
-    assert_eq!(Driver::request(&mut unpaid, 1).reason, Reason::Priority);
-    assert_eq!(unpaid.current(blood.id).unwrap(), &blood);
-    assert!(hand(&unpaid).contains(&discard));
-    assert_recoverable((&unpaid).into());
 
-    Driver::pay(&mut g, &[2]);
-    finish_discard_cost(&mut g, discard);
-    assert_eq!(g.state.rules.objects[&discard.card].zone, Zone::Exile);
-    assert!(g.object_id(blood.id.card).is_none());
-    assert_eq!(
-        g.state
-            .rules
-            .history
-            .records
-            .iter()
-            .filter(|row| {
-                row.player == P0 && matches!(row.fact, HistoryFact::Discarded { cycled: false })
-            })
-            .count(),
-        1
-    );
-    assert!(g.state.rules.history.records.iter().any(|row| matches!(
-        &row.fact,
-        HistoryFact::Moved { to: Some(Zone::Exile), appearance, .. }
-            if appearance.object == Some(blood.id)
-    )));
-    assert!(hand(&g).is_empty());
+    exec(&mut g, &format!("act {}", blood.card.0));
+    let mut unpaid = g.fork();
+    exec(&mut unpaid, "pay -");
+    assert!(unpaid.req().reason == Reason::Priority && unpaid.current(blood).unwrap() == &b_obj);
+    check(&unpaid, "zone 4=H0");
+    unpaid.checked_recoverable();
+
+    exec(&mut g, "pay 2");
+    finish_discard(&mut g, 4);
+    check(&g, "zone 4=E; hand 0=0");
+    let recs = &g.state.rules.history.records;
+    assert!(g.object_id(blood.card).is_none()
+        && recs.iter().filter(|r| r.player == PlayerId(0) && matches!(r.fact, HistoryFact::Discarded { cycled: false })).count() == 1
+        && recs.iter().any(|r| matches!(&r.fact, HistoryFact::Moved { to: Some(Zone::Exile), appearance, .. } if appearance.object == Some(blood))));
+
     let settled = g.snapshot().unwrap();
     Game::restore(g.prepared.as_ref().clone(), &settled).unwrap();
-    for (field, forged) in [
+    for (fld, val) in [
         (
             "destination",
             serde_json::json!({"zone": "graveyard", "owner": 0}),
         ),
         ("redirect", serde_json::Value::Null),
     ] {
-        let mut snapshot: Snapshot = serde_json::from_str(&settled).unwrap();
-        let mut stack = serde_json::to_value(&*snapshot.state.rules.stack).unwrap();
-        let choice = stack[0]["chosen_payment"]
+        let mut s: Snapshot = serde_json::from_str(&settled).unwrap();
+        let mut st = serde_json::to_value(&*s.state.rules.stack).unwrap();
+        let row = st[0]["chosen_payment"]
             .as_array_mut()
             .unwrap()
             .iter_mut()
-            .find(|row| row["outcome"].get("moved").is_some())
+            .find(|r| r["outcome"].get("moved").is_some())
             .unwrap();
-        choice["outcome"]["moved"][field] = forged;
-        snapshot.state.rules.stack = serde_json::from_value(stack).unwrap();
-        snapshot.state_sha256 = mtg_contracts::digest(&snapshot.state).unwrap();
-        assert!(matches!(
-            Game::restore(g.prepared.as_ref().clone(), &mtg_contracts::canonical(&snapshot).unwrap()),
-            Err(error) if error.contains("snapshot chosen-object cost outcome invariant")
-        ));
+        row["outcome"]["moved"][fld] = val;
+        s.state.rules.stack = serde_json::from_value(st).unwrap();
+        s.state_sha256 = mtg_contracts::digest(&s.state).unwrap();
+        let err = Game::restore(
+            g.prepared.as_ref().clone(),
+            &mtg_contracts::canonical(&s).unwrap(),
+        )
+        .err()
+        .unwrap();
+        assert!(err.contains("snapshot chosen-object cost outcome invariant"));
     }
-    resolve(&mut g);
-    assert_eq!(hand(&g).len(), 1);
-}
+    exec(&mut g, "settle");
+    check(&g, "hand 0=1");
 
-#[test]
-fn blood_servitor_batches_doubled_blood_and_requires_a_card_to_discard() {
-    let mut g = game(
-        board(&[SERVITOR, DOUBLE])
-            .permanent_or_hand("Blood Servitor", 0, 0, true)
-            .permanent_or_hand("Doubling Season", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Blood Servitor", 1, 1, true)
-            .permanent_or_hand("Island", 1, 1, false)
-            .permanent_or_hand("Island", 1, 1, false)
-            .permanent_or_hand("Island", 1, 1, false),
+    let mut g = setup(
+        &[FOUNTAIN, DOUBLE],
+        "any; 0H Blood Fountain; 0B Doubling Season; 0B Swamp; 1H Blood Fountain; 1B Swamp; libs Island*6",
     );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[2, 3, 4]);
-    resolve(&mut g);
-    let blood = tokens(&g, P0, "Blood Token");
+    exec(&mut g, "play 0 pay=2 check");
+    let blood = g.tokens(0, Some("Blood Token"));
     assert_eq!(blood.len(), 2);
-    assert!(tokens(&g, P1, "Blood Token").is_empty());
-    assert!(hand(&g).is_empty());
-    let offered = Driver::request(&mut g, 1).candidates;
-    for object in blood {
-        assert_token(&g, object.id, PredefinedToken::Blood);
-        assert!(!offered.contains(&Candidate::Action {
-            action: activate(object.id, 0)
-        }));
+    check(&g, "tok 1:Blood Token=0; hand 0=0");
+    for &id in &blood {
+        assert_tok(&g, id, PredefinedToken::Blood);
+        check(&g, &format!("can_act {}=n", id.card.0));
     }
-
-    // The next creator's token count uses that creator's replacements.
-    let mut reached = false;
-    for _ in 0..48 {
-        let d = Driver::request(&mut g, 1);
-        if d.player == P1
-            && g.active_player() == Some(P1)
-            && g.state.rules.turn.step == TurnStep::PrecombatMain
-        {
-            reached = true;
-            break;
-        }
-        let answer = match d.reason {
-            Reason::Priority => d.select(Candidate::Action {
-                action: Action::Pass,
-            }),
-            Reason::Attackers => d.attack(vec![]),
-            Reason::Blockers => d.block(vec![]),
-            _ => panic!("unexpected turn decision: {d:?}"),
-        };
-        g.respond(d.player, d.id, answer).unwrap();
-    }
-    assert!(reached);
-    Driver::cast(&mut g, CardId(6));
-    Driver::pay(&mut g, &[7, 8, 9]);
-    resolve(&mut g);
-    let creation = g
+    exec(&mut g, "to_main 1; play 3 pay=4 check");
+    let creations: Vec<_> = g
         .trace()
         .occurrences()
-        .filter_map(|row| row.actual.creation.as_ref())
-        .filter(|row| row.predefined == Some(PredefinedToken::Blood))
-        .map(|row| (row.controller, row.objects.len()))
-        .collect::<Vec<_>>();
-    assert_eq!(creation, [(P0, 2), (P1, 1)]);
-    let [opposing]: [Object; 1] = tokens(&g, P1, "Blood Token").try_into().unwrap();
-    assert_eq!(g.state.rules.cards[&opposing.id.card].owner, P1);
-    assert_token(&g, opposing.id, PredefinedToken::Blood);
-}
+        .filter_map(|r| r.actual.creation.as_ref())
+        .filter(|c| c.predefined == Some(PredefinedToken::Blood))
+        .map(|c| (c.controller.0, c.objects.len()))
+        .collect();
+    let ob = g.tokens(1, Some("Blood Token"))[0];
+    assert!(creations == [(0, 2), (1, 1)] && g.state.rules.cards[&ob.card].owner == PlayerId(1));
+    assert_tok(&g, ob, PredefinedToken::Blood);
 
-#[test]
-fn cookbook_food_restores_from_an_activation_and_can_be_eaten() {
-    let mut g = game(
-        board(&[COOKBOOK])
-            .permanent_or_hand("The Underworld Cookbook", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .permanent_or_hand("Island", 0, 0, false),
+    let mut g = setup(
+        &[COOKBOOK],
+        "any; 0B The Underworld Cookbook; 0H Grizzly Bears; 0B Island*2; libs Island*6",
     );
-    let cookbook = Driver::object(&g, 0);
-    Driver::action(&mut g, activate(cookbook, 0));
-    let discard = Driver::object(&g, 1);
-    finish_discard_cost(&mut g, discard);
-    assert_eq!(
-        g.state.rules.objects[&discard.card].zone,
-        Zone::Graveyard { owner: P0 }
-    );
-    resolve(&mut g);
-    let [food]: [Object; 1] = tokens(&g, P0, "Food Token").try_into().unwrap();
-    assert_token(&g, food.id, PredefinedToken::Food);
-    Driver::action(&mut g, activate(food.id, 0));
-    Driver::pay(&mut g, &[2, 3]);
-    resolve(&mut g);
-    assert_eq!(g.state.rules.players[0].life, 43.into());
-    assert!(g.object_id(food.id.card).is_none());
+    exec(&mut g, "act 0");
+    finish_discard(&mut g, 1);
+    check(&g, "zone 1=G0");
+    exec(&mut g, "settle");
+    let [food]: [ObjectId; 1] = g.tokens(0, Some("Food Token")).try_into().unwrap();
+    assert_tok(&g, food, PredefinedToken::Food);
+    exec(&mut g, &format!("use {} pay=2,3 check", food.card.0));
+    check(&g, "life 0=43");
+    assert!(g.object_id(food.card).is_none());
 }

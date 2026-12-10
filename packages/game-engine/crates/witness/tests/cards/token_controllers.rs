@@ -1,264 +1,19 @@
-//! "Its controller creates": the creating player is a player the ability's
-//! account derives from an object it names (CR 111.1-111.2, 608.2h). The
-//! object's controller is read as the step is performed, from the object
-//! as it currently exists, or as it last existed if it has left its zone
-//! (CR 608.2h). Each board runs at quanta 1 and u64::MAX, and every
-//! resolved board is checked for state validity, a snapshot round trip and
-//! journal recovery.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! Derived token controllers: destroyed-creature LKI, damaged player, live controller change in
+//! response, and batched multi-opponent creation. CR 111.1-2, 510.2, 603.2, 608.2b/f/h.
 use mtg_core::testkit::*;
+use mtg_witness::{check, exec, record, run, setup};
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
-
-/// "Whenever a nontoken creature enters, if this artifact is untapped, that
-/// creature's controller creates a 1/1 colorless Myr artifact creature
-/// token."
 const GENESIS_CHAMBER: &str = record!("150ab025-5cc3-4468-a724-bbba8838445d");
-/// "Gain control of target creature an opponent controls until end of turn.
-/// Untap that creature. It gains haste until end of turn."
 pub(crate) const ACT_OF_AGGRESSION: &str = record!("9d7624ea-ffff-470b-928b-bbac66ddbd1c");
-/// "When this creature enters, each opponent creates a 1/1 white Human
-/// creature token."
 const SLAUGHTER_SPECIALIST: &str = record!("ab431f93-73bb-49d9-9321-a0712f096ed7");
-
-/// "Whenever Varchild deals combat damage to a player, that player creates
-/// that many 1/1 red Survivor creature tokens."
 const VARCHILD: &str = record!("26ae37ab-91f8-4113-beb0-1154f9b62d28");
 const TRANSMOGRIFYING_WAND: &str = record!("921345ce-2eaf-4b95-b65d-1c27204665ed");
 
-const P0: PlayerId = PlayerId(0);
-const P1: PlayerId = PlayerId(1);
-
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen token-controller witness failed: {result:?}");
-    };
-    *definition
-}
-
-fn game(records: &[&str], cards: &[(&str, u8, bool)]) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in records {
-        catalog.definitions.push(lowered(raw));
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut b = Board::new(catalog, "cap5-token-controllers-witness").step(TurnStep::PrecombatMain);
-    for &(name, seat, hand) in cards {
-        b = b.permanent_or_hand(name, seat, seat, hand);
-    }
-    Game::with_trace(
-        b.libraries("Island", 6).seed([11; 32]).prepare(),
-        TraceMode::Detailed,
-    )
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-    assert_recoverable(g.into());
-}
-
-/// Pass priority until seat 1 holds priority over a trigger, with card
-/// `entered` on the battlefield.
-fn to_response(g: &mut Game, entered: u32) {
-    for _ in 0..24 {
-        let d = Driver::request(g, u64::MAX);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        let entered = g
-            .object_id(CardId(entered))
-            .and_then(|o| g.current(o).ok())
-            .is_some_and(|o| o.zone == Zone::Battlefield);
-        if d.player == P1 && entered && !g.state.rules.stack.is_empty() {
-            return;
-        }
-        Driver::pass(g);
-    }
-    panic!("no response window");
-}
-
-/// Pass priority at `quantum` until the stack is empty, then check.
-fn resolve(g: &mut Game, quantum: u64) {
-    for _ in 0..24 {
-        let d = Driver::request(g, quantum);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            checked(g);
-            return;
-        }
-        let pass = mtg_witness::temporary::pass(&d);
-        g.respond(d.player, d.id, pass).unwrap();
-    }
-    panic!("stack did not empty");
-}
-
-/// The battlefield tokens `player` controls named `name`.
-fn tokens(g: &Game, player: PlayerId, name: &str) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| {
-            o.zone == Zone::Battlefield
-                && o.controller == player
-                && g.state.rules.tokens.contains_key(&o.id.card)
-                && g.copiable_definition(o.id).is_ok_and(|d| d.name == name)
-        })
-        .count()
-}
-
-/// CR 608.2b, 608.2h: a creature destroyed during resolution still has
-/// last-known information. A creature that left before resolution is illegal.
-#[test]
-fn transmogrifying_wand_uses_the_destroyed_creatures_controller() {
-    for quantum in [1, u64::MAX] {
-        for returned_in_response in [false, true] {
-            let mut g = game(
-                &[TRANSMOGRIFYING_WAND],
-                &[
-                    ("Transmogrifying Wand", 0, true),
-                    ("Unsummon", 0, true),
-                    ("Grizzly Bears", 1, false),
-                    ("Island", 0, false),
-                    ("Island", 0, false),
-                    ("Island", 0, false),
-                    ("Island", 0, false),
-                    ("Island", 0, false),
-                ],
-            );
-            Driver::cast(&mut g, CardId(0));
-            Driver::pay(&mut g, &[3, 4, 5]);
-            resolve(&mut g, quantum);
-            let wand = Driver::object(&g, 0);
-            let bears = Driver::object(&g, 2);
-            let island = Driver::object(&g, 6);
-            Driver::action(
-                &mut g,
-                Action::ActivateAbility {
-                    object: wand,
-                    ability: mtg_core::ActivatedAbilityIdentity::Printed { index: 0 },
-                },
-            );
-            let targets = Driver::request(&mut g, quantum);
-            assert!(
-                matches!(targets.reason, Reason::Targets { .. }),
-                "{targets:?}"
-            );
-            assert!(
-                targets
-                    .pick_one(&Candidate::Object { object: island })
-                    .is_err()
-            );
-            Driver::pick_object(&mut g, bears);
-            Driver::pay(&mut g, &[6]);
-            if returned_in_response {
-                Driver::cast(&mut g, CardId(1));
-                Driver::pick_object(&mut g, bears);
-                Driver::pay(&mut g, &[7]);
-            }
-            resolve(&mut g, quantum);
-            let zone = if returned_in_response {
-                Zone::Hand { owner: P1 }
-            } else {
-                Zone::Graveyard { owner: P1 }
-            };
-            assert_eq!(g.zone(Driver::object(&g, 2)), Some(zone));
-            assert_eq!(tokens(&g, P0, "Ox Token"), 0);
-            assert_eq!(
-                tokens(&g, P1, "Ox Token"),
-                usize::from(!returned_in_response)
-            );
-        }
-    }
-}
-
-/// Varchild, controlled by seat 0, deals 3 combat damage to seat 1:
-/// seat 1, the damaged player, creates exactly that many Survivors
-/// (CR 510.2, 603.2).
-#[test]
-fn varchild_gives_survivors_to_the_damaged_player() {
-    for quantum in [1, u64::MAX] {
-        let mut g = game(&[VARCHILD], &[("Varchild, Betrayer of Kjeldor", 0, false)]);
-        let varchild = Driver::object(&g, 0);
-        let mut attacked = false;
-        for _ in 0..60 {
-            let d = Driver::request(&mut g, quantum);
-            if g.state.rules.turn.step == TurnStep::PostcombatMain && g.state.rules.stack.is_empty()
-            {
-                break;
-            }
-            let answer = match d.reason {
-                Reason::Attackers if !attacked => {
-                    attacked = true;
-                    d.attack(vec![(varchild, P1)])
-                }
-                Reason::Attackers => d.attack(vec![]),
-                Reason::Blockers => d.block(vec![]),
-                Reason::Priority => mtg_witness::temporary::pass(&d),
-                ref reason => panic!("unexpected decision {reason:?}"),
-            };
-            g.respond(d.player, d.id, answer).unwrap();
-        }
-        assert!(attacked);
-        assert_eq!(g.state.rules.turn.step, TurnStep::PostcombatMain);
-        assert_eq!(tokens(&g, P1, "Survivor Token"), 3);
-        assert_eq!(tokens(&g, P0, "Survivor Token"), 0);
-        checked(&g);
-    }
-}
-
-/// Genesis Chamber, controlled by seat 1, sees seat 0's Grizzly Bears
-/// enter. Unanswered, seat 0 creates the Myr. When seat 1 takes the Bears
-/// with Act of Aggression in response, the Bears' current controller,
-/// seat 1, creates it: the owner is not the controller (CR 608.2h).
-#[test]
-fn genesis_chamber_gives_the_myr_to_the_creatures_current_controller() {
-    for quantum in [1, u64::MAX] {
-        for steal in [false, true] {
-            let mut g = game(
-                &[GENESIS_CHAMBER, ACT_OF_AGGRESSION],
-                &[
-                    ("Genesis Chamber", 1, false),
-                    ("Grizzly Bears", 0, true),
-                    ("Forest", 0, false),
-                    ("Forest", 0, false),
-                    ("Act of Aggression", 1, true),
-                    ("Mountain", 1, false),
-                    ("Mountain", 1, false),
-                    ("Mountain", 1, false),
-                    ("Mountain", 1, false),
-                    ("Mountain", 1, false),
-                ],
-            );
-            Driver::cast(&mut g, CardId(1));
-            Driver::pay(&mut g, &[2, 3]);
-            to_response(&mut g, 1);
-            let bears = Driver::object(&g, 1);
-            if steal {
-                aggression(&mut g, 4, bears, &[5, 6, 7, 8, 9]);
-            }
-            resolve(&mut g, quantum);
-            let bears = g.current(bears).unwrap();
-            assert_eq!(g.state.rules.cards[&bears.id.card].owner, P0);
-            let (taker, other) = if steal { (P1, P0) } else { (P0, P1) };
-            assert_eq!(bears.controller, taker);
-            assert_eq!(tokens(&g, taker, "Myr Token"), 1);
-            assert_eq!(tokens(&g, other, "Myr Token"), 0);
-        }
-    }
-}
-
-/// Cast Act of Aggression (`card`) on `object`, paying {R} for each
-/// Phyrexian symbol with `lands`. Shared by the other stolen-source witnesses.
+/// Cast Act of Aggression (`card`) on `object`, paying {R} for each Phyrexian symbol with `lands`.
 pub(crate) fn aggression(g: &mut Game, card: u32, object: ObjectId, lands: &[u32]) {
     Driver::cast(g, CardId(card));
     loop {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         let answer = match d.reason {
             Reason::ManaCostChoices => {
                 let Shape::Pick { slots, .. } = &d.shape else {
@@ -276,48 +31,95 @@ pub(crate) fn aggression(g: &mut Game, card: u32, object: ObjectId, lands: &[u32
             Reason::Targets { .. } => d.pick_one(&Candidate::Object { object }).unwrap(),
             _ => break,
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, answer);
     }
     Driver::pay(g, lands);
 }
 
-/// CR 111.1–2, 608.2f: all opponents create their own tokens in one batch.
 #[test]
-fn slaughter_specialists_opponents_create_together() {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.push(lowered(SLAUGHTER_SPECIALIST));
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut g = Game::with_trace(
-        Board::new(catalog, "cap5-slaughter-specialist")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Slaughter Specialist", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .libraries("Island", 6)
-            .prepare(),
-        TraceMode::Detailed,
+fn token_controllers_lki_damage_theft_and_batches() {
+    // Transmogrifying Wand: rejects noncreature land; destroyed Bears gives P1 Ox via LKI; Unsummon fizzles.
+    for bounce in [false, true] {
+        let mut g = setup(
+            &[TRANSMOGRIFYING_WAND],
+            "any; seed=11; 0H Transmogrifying Wand; 0H Unsummon; 1B Grizzly Bears; 0B Island*5; libs Island*6",
+        );
+        exec(&mut g, "play 0 pay=3,4,5 check; act 0");
+        assert!(
+            g.req()
+                .pick_one(&Candidate::Object { object: g.obj(6) })
+                .is_err()
+        );
+        exec(&mut g, "t 2; pay 6");
+        if bounce {
+            exec(&mut g, "play 1 t=2 pay=7 prio");
+        }
+        exec(&mut g, "settle");
+        check(
+            &g,
+            if bounce {
+                "zone 2=H1; tok 0:Ox Token=0; tok 1:Ox Token=0"
+            } else {
+                "zone 2=G1; tok 0:Ox Token=0; tok 1:Ox Token=1"
+            },
+        );
+    }
+
+    // Varchild deals 3 combat damage to P1 -> P1 creates 3 Survivor tokens, P0 creates 0.
+    run(
+        &[VARCHILD],
+        "any; seed=11; 0B Varchild, Betrayer of Kjeldor; libs Island*6",
+        "atk 0->1; blk -; to Main2",
+        "step=Main2; tok 1:Survivor Token=3; tok 0:Survivor Token=0",
     );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2]);
-    resolve(&mut g, 1);
+
+    // Genesis Chamber: current controller of entered Bears (changed by Act of Aggression) gets the Myr.
+    for steal in [false, true] {
+        let mut g = setup(
+            &[GENESIS_CHAMBER, ACT_OF_AGGRESSION],
+            "any; seed=11; 1B Genesis Chamber; 0H Grizzly Bears; 0B Forest*2; \
+             1H Act of Aggression; 1B Mountain*5; libs Island*6",
+        );
+        exec(&mut g, "play 1 pay=2,3 prio");
+        g.pass_until(|g, d| {
+            d.player == PlayerId(1)
+                && g.card_zone(1) == Some(Zone::Battlefield)
+                && !g.state.rules.stack.is_empty()
+        });
+        if steal {
+            let bears = g.obj(1);
+            aggression(&mut g, 4, bears, &[5, 6, 7, 8, 9]);
+        }
+        exec(&mut g, "settle");
+        assert_eq!(g.state.rules.cards[&CardId(1)].owner, PlayerId(0));
+        check(
+            &g,
+            if steal {
+                "ctrl 1=1; tok 1:Myr Token=1; tok 0:Myr Token=0"
+            } else {
+                "ctrl 1=0; tok 0:Myr Token=1; tok 1:Myr Token=0"
+            },
+        );
+    }
+
+    // Slaughter Specialist: all three opponents create Human tokens in one simultaneous batch.
+    let g = run(
+        &[SLAUGHTER_SPECIALIST],
+        "any; 0H Slaughter Specialist; 0B Swamp*2; libs Island*6",
+        "play 0 pay=1,2 check",
+        "tok 1=1; tok 2=1; tok 3=1",
+    );
     let creators: Vec<_> = g
         .trace()
         .batches()
-        .filter_map(|batch| {
-            let creators: Vec<_> = batch
+        .filter_map(|b| {
+            let c: Vec<_> = b
                 .occurrences
                 .iter()
-                .filter_map(|row| {
-                    row.actual
-                        .creation
-                        .as_ref()
-                        .map(|creation| creation.controller)
-                })
+                .filter_map(|r| r.actual.creation.as_ref().map(|x| x.controller))
                 .collect();
-            (!creators.is_empty()).then_some(creators)
+            (!c.is_empty()).then_some(c)
         })
         .collect();
-    assert_eq!(creators, [vec![P1, PlayerId(2), PlayerId(3)]]);
+    assert_eq!(creators, [vec![PlayerId(1), PlayerId(2), PlayerId(3)]]);
 }

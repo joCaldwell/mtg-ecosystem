@@ -1,104 +1,25 @@
-//! CR 701.38a-b: votes between two named words, from exact current-cut
-//! source on four-seat private boards. Tyrant's Choice reads which word got
-//! more votes, or a tie; Orchard Elemental counts each word's votes. Every
-//! player still in the game votes once, starting with the controller and
-//! proceeding in turn order (CR 101.4b, 800.4a); each ballot is public as it
-//! is cast. Every board is checked for state validity, an exact snapshot
-//! round trip and journal recovery.
-//! Pinned CR: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::Capability;
-use mtg_contracts::kir::ValueKind;
-use mtg_core::testkit::*;
-use mtg_core::{Ballot, DecisionSourceKind, Vote};
+//! Votes between two named words: turn-order voting, public incremental ballots, majority vs tie,
+//! mid-vote voter concession, and per-option vote counting. CR 101.4b, 122.1, 701.38a-b, 800.4a.
+use mtg_contracts::{Capability, kir::ValueKind};
+use mtg_core::{Ballot, DecisionSourceKind, testkit::*};
+use mtg_witness::{check, exec, record, setup};
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
 const ORCHARD_ELEMENTAL: &str = record!("189b7c2b-81df-41c3-94ae-6b32dbd48cec");
 const TYRANTS_CHOICE: &str = record!("ee7d2c2f-e32f-4be6-82ac-ff1e32055376");
 
-const P0: PlayerId = PlayerId(0);
-const P1: PlayerId = PlayerId(1);
-const P2: PlayerId = PlayerId(2);
-const P3: PlayerId = PlayerId(3);
-const DEATH: u32 = 0;
-const TORTURE: u32 = 1;
-const SPROUT: u32 = 0;
-const HARVEST: u32 = 1;
-
-/// The witness catalog with both voting cards lowered from pinned source;
-/// each derives the vote capability.
-fn board() -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [ORCHARD_ELEMENTAL, TYRANTS_CHOICE] {
-        let r = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = r else {
-            panic!("no lower {r:?}");
-        };
-        assert!(
-            definition.capabilities.contains(&Capability::VoteV1),
-            "{}",
-            definition.name
-        );
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "votes").step(TurnStep::PrecombatMain)
-}
-
-fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    assert_restorable(g);
-    assert_recoverable(g.into());
-}
-
-fn votes(g: &Game, seat: PlayerId) -> Vec<Vote> {
-    let QueryResult::Complete(QueryValue::Observation(observation)) =
-        g.player_session(seat).observe(Budget::unlimited())
-    else {
-        panic!("expected permitted observation");
-    };
-    observation.view.votes
-}
-
-/// `seat`'s votes without the source handle, which is the seat's own:
-/// every seat sees the same entries otherwise.
-fn unhandled(g: &Game, seat: PlayerId) -> Vec<Vote> {
-    let mut votes = votes(g, seat);
-    for vote in &mut votes {
-        vote.source.object = None;
-    }
-    votes
-}
-
-fn ballots(cast: &[(PlayerId, u32)]) -> Vec<Ballot> {
+fn ballots(cast: &[(u8, u32)]) -> Vec<Ballot> {
     cast.iter()
-        .map(|&(voter, choice)| Ballot { voter, choice })
+        .map(|&(s, c)| Ballot {
+            voter: PlayerId(s),
+            choice: c,
+        })
         .collect()
 }
 
-/// What happens at each vote request, by voter.
-#[derive(Clone, Copy)]
-enum Ballot_ {
-    Cast(u32),
-    /// The voter concedes instead of answering.
-    Concede,
-}
-use Ballot_::{Cast, Concede};
-
-/// Answer every decision until priority returns on an empty stack: each
-/// voter as `plan` says, each sacrifice with its first candidate. Checks
-/// that every seat sees the ballots cast so far, and returns the voters
-/// asked, in order.
-fn settle(g: &mut Game, quantum: u64, plan: [Ballot_; 4]) -> Vec<PlayerId> {
-    let mut asked = vec![];
-    let mut cast: Option<Vec<(PlayerId, u32)>> = None;
+fn settle_vote(g: &mut Game, plan: [Option<u32>; 4]) -> Vec<u8> {
+    let (mut asked, mut cast) = (vec![], vec![]);
     for _ in 0..256 {
-        let d = Driver::request(g, quantum);
+        let d = g.req();
         match &d.reason {
             Reason::Priority
                 if g.state.rules.stack.is_empty() && g.state.rules.pending_triggers.is_empty() =>
@@ -111,197 +32,108 @@ fn settle(g: &mut Game, quantum: u64, plan: [Ballot_; 4]) -> Vec<PlayerId> {
             } => {
                 assert_eq!(
                     d.candidates,
-                    vec![
+                    [
                         Candidate::Instruction { index: 0 },
                         Candidate::Instruction { index: 1 }
                     ]
                 );
-                // CR 101.4b: each voter knows the votes already cast.
-                let cast = cast.get_or_insert_with(|| {
-                    let vote = votes(g, d.player).pop().unwrap();
-                    vote.ballots.iter().map(|b| (b.voter, b.choice)).collect()
-                });
-                for seat in [P0, P1, P2, P3].into_iter().filter(|p| g.is_live(*p)) {
-                    let vote = votes(g, seat).pop().unwrap();
-                    assert_eq!(vote.ballots, ballots(cast));
+                for s in (0..4u8).filter(|&s| g.is_live(PlayerId(s))) {
+                    assert_eq!(
+                        g.observe_seat(s).view.votes.pop().unwrap().ballots,
+                        ballots(&cast)
+                    );
                 }
-                asked.push(d.player);
+                asked.push(d.player.0);
                 match plan[usize::from(d.player.0)] {
-                    Cast(choice) => {
-                        let answer = Answer::Pick {
-                            picks: vec![vec![choice]],
-                        };
-                        g.respond(d.player, d.id, answer).unwrap();
-                        cast.push((d.player, choice));
+                    Some(c) => {
+                        g.reply(
+                            &d,
+                            Answer::Pick {
+                                picks: vec![vec![c]],
+                            },
+                        );
+                        cast.push((d.player.0, c));
                     }
-                    Concede => g.concede(d.player).unwrap(),
+                    None => g.concede(d.player).unwrap(),
                 }
             }
             _ if !d.candidates.is_empty() => {
-                let answer = d.pick_one(&d.candidates[0]).unwrap();
-                g.respond(d.player, d.id, answer).unwrap();
+                let a = d.pick_one(&d.candidates[0]).unwrap();
+                g.reply(&d, a);
             }
-            reason => panic!("unexpected decision {reason:?}"),
+            other => panic!("unexpected {other:?}"),
         }
     }
-    panic!("no empty-stack priority");
+    panic!("vote did not settle");
 }
 
-/// Tyrant's Choice (0) in seat 0's hand with two Swamps (1-2); each
-/// opponent controls a Grizzly Bears (3-5).
-fn tyrant(mode: TraceMode) -> Game {
-    let prepared = board()
-        .permanent_or_hand("Tyrant's Choice", 0, 0, true)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Grizzly Bears", 2, 2, false)
-        .permanent_or_hand("Grizzly Bears", 3, 3, false)
-        .libraries("Forest", 6)
-        .prepare();
-    let mut g = Game::with_trace(prepared, mode);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2]);
-    g
-}
-
-fn life(g: &Game, seat: PlayerId) -> Quantity {
-    g.state.rules.players[usize::from(seat.0)].life.clone()
-}
-
-fn bears(g: &Game) -> Vec<bool> {
-    bears_from(g, 3)
-}
-
-/// Whether each opponent's Grizzly Bears, cards `first..first + 3`, is on
-/// the battlefield.
-fn bears_from(g: &Game, first: u32) -> Vec<bool> {
-    (first..first + 3)
-        .map(|card| {
-            g.object_id(CardId(card))
-                .is_some_and(|object| g.zone(object) == Some(Zone::Battlefield))
-        })
-        .collect()
-}
-
-/// CR 701.38a: what Tyrant's Choice did to each opponent: (bears left,
-/// life lost).
-fn outcome(g: &Game) -> (Vec<bool>, Vec<Quantity>) {
-    (
-        bears(g),
-        [P1, P2, P3]
-            .map(|p| {
-                let mut lost = Quantity::from(40);
-                lost.subtract(&life(g, p));
-                lost
-            })
-            .to_vec(),
-    )
-}
-
-/// CR 701.38a: every player votes once, in turn order from the caster; a
-/// strict majority for death makes each opponent sacrifice a creature, a
-/// majority for torture or a two-two tie makes each lose 4 life. The record
-/// is public alike to every seat, with the spell as its source.
 #[test]
-fn tyrants_choice_follows_the_vote() {
-    let four = Quantity::from(4);
-    let zero = Quantity::zero();
-    for (plan, sacrificed) in [
-        ([Cast(DEATH), Cast(DEATH), Cast(TORTURE), Cast(DEATH)], true),
-        (
-            [Cast(DEATH), Cast(TORTURE), Cast(DEATH), Cast(TORTURE)],
-            false,
-        ),
-        (
-            [Cast(TORTURE), Cast(TORTURE), Cast(DEATH), Cast(TORTURE)],
-            false,
-        ),
+fn tyrants_choice_and_orchard_elemental_voting_contracts() {
+    assert!([ORCHARD_ELEMENTAL, TYRANTS_CHOICE].iter().all(|r| {
+        mtg_witness::lower(r)
+            .capabilities
+            .contains(&Capability::VoteV1)
+    }));
+    let tb = "any; 0H Tyrant's Choice; 0B Swamp*2; 1B Grizzly Bears; 2B Grizzly Bears; 3B Grizzly Bears; libs Forest*6";
+    let (sac, lose) = (
+        "zone 3=G1; zone 4=G2; zone 5=G3; life 1=40; life 2=40; life 3=40",
+        "zone 3=B; zone 4=B; zone 5=B; life 1=36; life 2=36; life 3=36",
+    );
+    for (plan, exp) in [
+        ([Some(0), Some(0), Some(1), Some(0)], sac),
+        ([Some(0), Some(1), Some(0), Some(1)], lose),
+        ([Some(1), Some(1), Some(0), Some(1)], lose),
     ] {
-        let mut g = tyrant(TraceMode::Detailed);
-        assert_eq!(settle(&mut g, u64::MAX, plan), vec![P0, P1, P2, P3]);
-        let expected = if sacrificed {
-            (vec![false; 3], vec![zero.clone(); 3])
-        } else {
-            (vec![true; 3], vec![four.clone(); 3])
-        };
-        assert_eq!(outcome(&g), expected);
-        let [vote] = votes(&g, P0).try_into().unwrap();
-        assert_eq!(unhandled(&g, P1), unhandled(&g, P0));
-        assert_eq!((vote.id, vote.turn), (0, 1));
-        assert_eq!(vote.options, vec!["death", "torture"]);
-        assert_eq!(vote.source.kind, DecisionSourceKind::Spell);
-        assert_eq!(
-            vote.source.oracle_id.as_deref(),
-            Some("ee7d2c2f-e32f-4be6-82ac-ff1e32055376")
-        );
-        let cast: Vec<_> = [P0, P1, P2, P3]
-            .into_iter()
-            .zip(plan)
-            .map(|(p, b)| match b {
-                Cast(choice) => (p, choice),
-                Concede => unreachable!(),
-            })
+        let mut g = setup(&[TYRANTS_CHOICE], tb);
+        exec(&mut g, "play 0 pay=1,2 prio");
+        assert_eq!(settle_vote(&mut g, plan), [0, 1, 2, 3]);
+        check(&g, exp);
+        let [mut v0] = g.observe_seat(0).view.votes.try_into().unwrap();
+        let [mut v1] = g.observe_seat(1).view.votes.try_into().unwrap();
+        let want: Vec<_> = (0..4u8)
+            .map(|s| (s, plan[usize::from(s)].unwrap()))
             .collect();
-        assert_eq!(vote.ballots, ballots(&cast));
-        checked(&g);
+        assert!(
+            v0.id == 0
+                && v0.turn == 1
+                && v0.source.kind == DecisionSourceKind::Spell
+                && v0.source.oracle_id.as_deref() == Some("ee7d2c2f-e32f-4be6-82ac-ff1e32055376")
+                && v0.options == ["death", "torture"]
+                && v0.ballots == ballots(&want)
+        );
+        (v0.source.object, v1.source.object) = (None, None);
+        assert_eq!(v0, v1);
+        g.checked_recoverable();
     }
-}
 
-/// CR 800.4a: a voter who leaves the game while asked casts no ballot and
-/// the vote moves on to the next player in turn order. Death wins two to
-/// one, so each remaining opponent sacrifices their creature.
-#[test]
-fn a_voter_who_leaves_while_asked_casts_no_ballot() {
-    let mut g = tyrant(TraceMode::Detailed);
-    let asked = settle(
-        &mut g,
-        u64::MAX,
-        [Cast(DEATH), Cast(TORTURE), Concede, Cast(DEATH)],
-    );
-    assert_eq!(asked, vec![P0, P1, P2, P3]);
-    assert!(!g.is_live(P2));
-    let [vote] = votes(&g, P0).try_into().unwrap();
+    let mut g = setup(&[TYRANTS_CHOICE], tb);
+    exec(&mut g, "play 0 pay=1,2 prio");
     assert_eq!(
-        vote.ballots,
-        ballots(&[(P0, DEATH), (P1, TORTURE), (P3, DEATH)])
+        settle_vote(&mut g, [Some(0), Some(1), None, Some(0)]),
+        [0, 1, 2, 3]
     );
-    let [bear1, _, bear3] = bears(&g).try_into().unwrap();
-    assert!(!bear1 && !bear3);
-    assert_eq!([P1, P3].map(|p| life(&g, p)), [40, 40].map(Quantity::from));
-    checked(&g);
-}
+    check(&g, "live 2=n; zone 3=G1; zone 5=G3; life 1=40; life 3=40");
+    assert_eq!(
+        g.observe_seat(0).view.votes[0].ballots,
+        ballots(&[(0, 0), (1, 1), (3, 0)])
+    );
+    g.checked_recoverable();
 
-/// Orchard Elemental (0) in seat 0's hand with six Forests (1-6).
-fn orchard(mode: TraceMode) -> Game {
-    let mut board = board().permanent_or_hand("Orchard Elemental", 0, 0, true);
-    for _ in 0..6 {
-        board = board.permanent_or_hand("Forest", 0, 0, false);
-    }
-    let prepared = board.libraries("Forest", 6).prepare();
-    let mut g = Game::with_trace(prepared, mode);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6]);
-    g
-}
-
-/// CR 701.38a, 122.1: Orchard Elemental's enters trigger puts two +1/+1
-/// counters on it for each sprout vote and gains its controller 3 life for
-/// each harvest vote.
-#[test]
-fn orchard_elemental_counts_each_words_votes() {
-    for (plan, sprouts) in [
-        ([Cast(SPROUT), Cast(SPROUT), Cast(HARVEST), Cast(SPROUT)], 3),
-        ([Cast(HARVEST); 4], 0),
-    ] {
-        let mut g = orchard(TraceMode::Detailed);
-        assert_eq!(settle(&mut g, u64::MAX, plan), vec![P0, P1, P2, P3]);
-        let elemental = &g.state.rules.objects[&Driver::object(&g, 0).card];
-        assert_eq!(elemental.plus_one_counters, Quantity::from(2 * sprouts));
-        assert_eq!(life(&g, P0), Quantity::from(40 + 3 * (4 - sprouts)));
-        let [vote] = votes(&g, P0).try_into().unwrap();
-        assert_eq!(vote.source.kind, DecisionSourceKind::Triggered);
-        assert_eq!(vote.options, vec!["sprout", "harvest"]);
-        checked(&g);
+    for (plan, sp) in [([Some(0), Some(0), Some(1), Some(0)], 3), ([Some(1); 4], 0)] {
+        let mut g = setup(
+            &[ORCHARD_ELEMENTAL],
+            "any; 0H Orchard Elemental; 0B Forest*6; libs Forest*6",
+        );
+        exec(&mut g, "play 0 pay=1,2,3,4,5,6 prio");
+        assert_eq!(settle_vote(&mut g, plan), [0, 1, 2, 3]);
+        check(
+            &g,
+            &format!("ctr 0:+1={}; life 0={}", 2 * sp, 40 + 3 * (4 - sp)),
+        );
+        let [v] = g.observe_seat(0).view.votes.try_into().unwrap();
+        assert!(
+            v.source.kind == DecisionSourceKind::Triggered && v.options == ["sprout", "harvest"]
+        );
+        g.checked_recoverable();
     }
 }

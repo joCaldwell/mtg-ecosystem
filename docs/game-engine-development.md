@@ -37,6 +37,7 @@ Iterate on the touched selector with `check:engine` or `engine:dev`, then run on
 - `sh scripts/engine-env.sh npm run check:engine` — guards, format, workspace `cargo check`, production server/sim check.
 - `sh scripts/engine-env.sh npm run check:engine:gate` — overlapped gate. Guards and format always run; tests, Clippy `-D warnings`, doctests and `review-diff` run only when the diff from the `origin/main` merge base touches a Rust input (`RUST_AREA` in `scripts/check-engine-fast-gate.ts`), and parser/self-test phases only when their area changed. No merge base runs everything.
 - `sh scripts/engine-env.sh npm run check:engine:review-diff` — fails guardrail rows above merge base; lists KIR/SDK name diffs.
+- `sh scripts/engine-env.sh python3 -B scripts/review_diff.py --identical` — refactor zero-diff gate: fails on any compiler output, seeded pod digest or wire change from merge base.
 - `sh scripts/engine-env.sh npm run check:engine:tooling` — harness tests and guards without Cargo.
 
 ## Cargo coordination

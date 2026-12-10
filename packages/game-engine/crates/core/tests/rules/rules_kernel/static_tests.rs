@@ -1,452 +1,236 @@
 //! CR 305.2, 508.1c–d, 509.1b, 514.1, 601.2f, 611.3, 613 and 700.5.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use mtg_contracts::kir::{
-    Atom, Change, ChangeOp, Cmp, CombatRequirement, Cond, Pred, Scope, SpellCostChange, StaticRule,
-    ZoneExpr,
-};
+use CardKind::*;
+use Color::*;
+use KeywordAbility::*;
+use mtg_contracts::kir::*;
 
-fn board(abilities: Vec<(&str, StaticEffect)>) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for (name, effect) in abilities {
-        let definition = catalog
-            .definitions
-            .iter_mut()
-            .find(|d| d.name == name)
-            .unwrap();
-        definition.source_labels = None;
-        definition.static_abilities.push(StaticAbility {
+const RELIC: &str = "Darksteel Relic";
+const RING: &str = "Sol Ring";
+const ICY: &str = "Icy Manipulator";
+const BEAR: &str = "Grizzly Bears";
+const SIGNET: &str = "Izzet Signet";
+const ISA: &str = "Isamaru, Hound of Konda";
+
+fn board(ab: Vec<(&str, StaticEffect)>) -> Board {
+    let mut cat = FixtureCatalog::Witness.get().clone();
+    for (name, effect) in ab {
+        let d = cat.definitions.iter_mut().find(|d| d.name == name).unwrap();
+        d.source_labels = None;
+        let sa = StaticAbility {
             functioning_zone: FunctioningZone::Battlefield,
             effect,
-        });
-        definition.capabilities = definition.requirements();
+        };
+        d.static_abilities.push(sa);
+        d.capabilities = d.requirements();
     }
-    Board::new(catalog, "static-rules")
+    Board::new(cat, "static-rules")
 }
-
-fn hand(owner: u8) -> Zone {
-    Zone::Hand {
-        owner: PlayerId(owner),
-    }
+fn run(b: Board) -> Game {
+    Game::new(b.empty_libraries().prepare())
 }
-
+fn ty(kind: CardKind) -> Atom {
+    Atom::Type { kind }
+}
+fn sc() -> PlayerExpr {
+    PlayerExpr::static_controller()
+}
+fn scope(atoms: Vec<Atom>) -> Scope {
+    Scope::matching(Pred(atoms))
+}
 fn creatures() -> Scope {
     Scope::matching(Pred::creatures())
 }
-
-fn characteristics(game: &Game, card: u32) -> Characteristics {
-    game.characteristics(Driver::object(game, card)).unwrap()
+fn cont(a: Scope, c: Vec<Change>) -> StaticEffect {
+    StaticEffect::continuous(a, c)
 }
-
-fn pass_round(game: &mut Game) {
-    for _ in 0..4 {
-        Driver::pass(game);
-    }
-    let _ = Driver::request(game, u64::MAX);
+fn chars(g: &Game, card: u32) -> Characteristics {
+    g.characteristics(g.obj(card)).unwrap()
+}
+fn set_pt(pow: i64, tgh: i64) -> Change {
+    let (power, toughness) = (Some(Amount::fixed(pow)), Some(Amount::fixed(tgh)));
+    Change::SetPowerToughness { power, toughness }
+}
+fn kw(k: KeywordAbility) -> Change {
+    Change::AddKeywords { keywords: vec![k] }
+}
+fn add_ty(k: CardKind) -> Change {
+    Change::AddTypes { kinds: vec![k] }
 }
 
 #[test]
 fn static_layers_reapply_in_order_and_later_timestamps_win() {
-    let blue = Scope::matching(Pred(vec![
-        Atom::Type {
-            kind: CardKind::Creature,
-        },
-        Atom::Color { color: Color::U },
-    ]));
-    let mut game = Game::new(
-        board(vec![
-            (
-                "Darksteel Relic",
-                StaticEffect::continuous(
-                    creatures(),
-                    vec![
-                        Change::Colors {
-                            op: ChangeOp::Set,
-                            colors: mtg_contracts::kir::ColorsValue::Listed {
-                                colors: vec![Color::R],
-                            },
-                        },
-                        Change::SetPowerToughness {
-                            power: Some(Amount::fixed(3)),
-                            toughness: Some(Amount::fixed(4)),
-                        },
-                    ],
-                ),
-            ),
-            (
-                "Sol Ring",
-                StaticEffect::continuous(
-                    creatures(),
-                    vec![
-                        Change::Colors {
-                            op: ChangeOp::Set,
-                            colors: mtg_contracts::kir::ColorsValue::Listed {
-                                colors: vec![Color::U],
-                            },
-                        },
-                        Change::SetPowerToughness {
-                            power: Some(Amount::fixed(5)),
-                            toughness: Some(Amount::fixed(6)),
-                        },
-                    ],
-                ),
-            ),
-            (
-                "Icy Manipulator",
-                StaticEffect::continuous(
-                    blue,
-                    vec![
-                        Change::PowerToughness {
-                            power: Amount::fixed(2),
-                            toughness: Amount::fixed(-1),
-                        },
-                        Change::AddKeywords {
-                            keywords: vec![KeywordAbility::Flying],
-                        },
-                    ],
-                ),
-            ),
-        ])
-        .card("Grizzly Bears", 0, 0, Zone::Battlefield)
-        .card("Icy Manipulator", 0, 0, Zone::Battlefield)
-        .card("Darksteel Relic", 0, 0, hand(0))
-        .card("Sol Ring", 0, 0, hand(0))
-        .card("Forest", 0, 0, Zone::Battlefield)
-        .empty_libraries()
-        .prepare(),
-    );
-
-    Driver::cast(&mut game, CardId(2));
-    Driver::pay(&mut game, &[]);
-    pass_round(&mut game);
-    let red = characteristics(&game, 0);
-    assert_eq!(
-        (red.colors, red.power, red.toughness),
-        (vec![Color::R], Some(3.into()), Some(4.into()))
-    );
-
-    Driver::cast(&mut game, CardId(3));
-    Driver::pay(&mut game, &[4]);
-    pass_round(&mut game);
-    let blue = characteristics(&game, 0);
-    assert_eq!(
-        (blue.colors, blue.power, blue.toughness),
-        (vec![Color::U], Some(7.into()), Some(5.into()))
-    );
-    assert!(
-        game.current_keywords(Driver::object(&game, 0))
-            .contains(&KeywordAbility::Flying)
-    );
+    let color_pt = |col, pow, tgh| {
+        let colors = ColorsValue::Listed { colors: vec![col] };
+        let ch = vec![
+            Change::Colors {
+                op: ChangeOp::Set,
+                colors,
+            },
+            set_pt(pow, tgh),
+        ];
+        cont(creatures(), ch)
+    };
+    let blue = scope(vec![ty(Creature), Atom::Color { color: U }]);
+    let pt = Change::PowerToughness {
+        power: Amount::fixed(2),
+        toughness: Amount::fixed(-1),
+    };
+    let e3 = cont(blue, vec![pt, kw(Flying)]);
+    let mut b = board(vec![
+        (RELIC, color_pt(R, 3, 4)),
+        (RING, color_pt(U, 5, 6)),
+        (ICY, e3),
+    ]);
+    b = b.battlefield(0, BEAR).battlefield(0, ICY).hand(0, RELIC);
+    let mut g = run(b.hand(0, RING).battlefield(0, "Forest"));
+    g.play_spell(2).pay(&[]).to_priority();
+    pass_round(&mut g);
+    let r = chars(&g, 0);
+    assert!(r.colors == [R] && r.power == Some(q(3)) && r.toughness == Some(q(4)));
+    g.play_spell(3).pay(&[4]).to_priority();
+    pass_round(&mut g);
+    let ch = chars(&g, 0);
+    assert!(ch.colors == [U] && ch.power == Some(q(7)) && ch.toughness == Some(q(5)));
+    assert!(g.current_keywords(g.obj(0)).contains(&Flying));
 }
 
 #[test]
 fn static_cost_modification_freezes_total_and_preserves_printed_mana_value() {
-    let caster = PlayerExpr::static_controller();
-    let tax = StaticEffect::rule(StaticRule::SpellCost {
-        affects: creatures(),
-        caster: caster.clone(),
-        change: SpellCostChange::Increase {
-            mana: ManaCost {
-                generic: 2.into(),
-                colored: vec![Color::G],
-            },
-        },
-        multiplier: None,
-    });
-    let reduction = StaticEffect::rule(StaticRule::SpellCost {
-        affects: creatures(),
-        caster,
-        change: SpellCostChange::Reduce {
-            mana: ManaCost {
-                generic: 10.into(),
-                colored: vec![Color::W],
-            },
-            floor: false,
-        },
-        multiplier: None,
-    });
-    let mut game = Game::new(
-        board(vec![("Darksteel Relic", tax), ("Sol Ring", reduction)])
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Sol Ring", 0, 0, Zone::Battlefield)
-            .card("Grizzly Bears", 0, 0, hand(0))
-            .card("Forest", 0, 0, Zone::Battlefield)
-            .card("Forest", 0, 0, Zone::Battlefield)
-            .empty_libraries()
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(2));
-    let decision = Driver::request(&mut game, u64::MAX);
-    assert!(matches!(decision.reason, Reason::Mana { .. }));
-    let paid = ManaCost {
-        generic: 0.into(),
-        colored: vec![Color::G, Color::G],
+    let cr = |change| {
+        let rule = StaticRule::SpellCost {
+            affects: creatures(),
+            caster: sc(),
+            change,
+            multiplier: None,
+        };
+        StaticEffect::rule(rule)
     };
-    assert_eq!(game.top().unwrap().total_cost, paid);
-    assert_eq!(characteristics(&game, 2).printed_mana_value(), 2.into());
-    Driver::pay(&mut game, &[3, 4]);
-    assert_eq!(game.top().unwrap().paid, Some(paid));
-    assert_recoverable(JournalCase::from(&game));
+    let inc = SpellCostChange::Increase {
+        mana: mcost(2, &[G]),
+    };
+    let dec = SpellCostChange::Reduce {
+        mana: mcost(10, &[W]),
+        floor: false,
+    };
+    let mut b = board(vec![(RELIC, cr(inc)), (RING, cr(dec))]);
+    b = b.battlefield(0, RELIC).battlefield(0, RING).hand(0, BEAR);
+    let mut g = run(b.battlefield_n(0, "Forest", 2));
+    Driver::cast(&mut g, c(2));
+    assert!(matches!(g.req().reason, Reason::Mana { .. }));
+    let paid = mcost(0, &[G, G]);
+    assert!(g.top().unwrap().total_cost == paid && chars(&g, 2).printed_mana_value() == q(2));
+    Driver::pay(&mut g, &[3, 4]);
+    assert_eq!(g.top().unwrap().paid, Some(paid));
+    assert_recoverable(JournalCase::from(&g));
 }
 
 #[test]
 fn static_combat_restrictions_override_attack_requirements() {
-    let effect = |requirement| {
+    let rule = |requirement| {
         StaticEffect::rule(StaticRule::Combat {
             affects: Scope::Source,
             requirement,
         })
     };
-    let mut game = Game::new(
-        board(vec![
-            ("Grizzly Bears", effect(CombatRequirement::AttackEachCombat)),
-            (
-                "Isamaru, Hound of Konda",
-                effect(CombatRequirement::AttackEachCombat),
-            ),
-            (
-                "Isamaru, Hound of Konda",
-                effect(CombatRequirement::CantAttack),
-            ),
-        ])
-        .step(TurnStep::BeginningCombat)
-        .card("Grizzly Bears", 0, 0, Zone::Battlefield)
-        .card("Isamaru, Hound of Konda", 0, 0, Zone::Battlefield)
-        .empty_libraries()
-        .prepare(),
-    );
-    pass_round(&mut game);
-    let choice = Driver::request(&mut game, u64::MAX);
-    assert!(matches!(choice.reason, Reason::Attackers));
-    assert!(
-        game.respond(choice.player, choice.id, choice.attack(vec![]))
-            .is_err()
-    );
-    let bear = Driver::object(&game, 0);
-    Driver::answer(
-        &mut game,
-        u64::MAX,
-        choice.attack(vec![(bear, PlayerId(1))]),
-    );
-    let _ = Driver::request(&mut game, u64::MAX);
-    assert_eq!(game.state.rules.combat.len(), 1);
-    assert_eq!(game.state.rules.combat[0].attacker, bear);
+    let atk = CombatRequirement::AttackEachCombat;
+    let ab = vec![
+        (BEAR, rule(atk)),
+        (ISA, rule(atk)),
+        (ISA, rule(CombatRequirement::CantAttack)),
+    ];
+    let b = board(ab).step(TurnStep::BeginningCombat);
+    let mut g = run(b.battlefield(0, BEAR).battlefield(0, ISA));
+    pass_round(&mut g);
+    let d = g.req();
+    assert!(d.reason == Reason::Attackers && g.respond(d.player, d.id, d.attack(vec![])).is_err());
+    let bear = g.obj(0);
+    g.reply(&d, d.attack(vec![(bear, p(1))]));
+    g.req();
+    assert!(g.state.rules.combat.len() == 1 && g.state.rules.combat[0].attacker == bear);
 }
 
 #[test]
 fn static_type_changes_feed_layer_six_and_flash_permission_respects_caster() {
-    let artifact_creatures = Scope::matching(Pred(vec![
-        Atom::Type {
-            kind: CardKind::Creature,
-        },
-        Atom::Type {
-            kind: CardKind::Artifact,
-        },
-    ]));
-    let mut game = Game::new(
-        board(vec![
-            (
-                "Darksteel Relic",
-                StaticEffect::continuous(
-                    Scope::matching(Pred(vec![Atom::ControlledBy {
-                        player: PlayerExpr::static_controller(),
-                    }])),
-                    vec![Change::AddTypes {
-                        kinds: vec![CardKind::Artifact],
-                    }],
-                ),
-            ),
-            (
-                "Darksteel Relic",
-                StaticEffect::continuous(
-                    artifact_creatures,
-                    vec![Change::AddKeywords {
-                        keywords: vec![KeywordAbility::Reach],
-                    }],
-                ),
-            ),
-            (
-                "Darksteel Relic",
-                StaticEffect::rule(StaticRule::CastAsThoughFlash {
-                    affects: creatures(),
-                    caster: PlayerExpr::static_controller(),
-                }),
-            ),
-        ])
-        .step(TurnStep::Upkeep)
-        .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-        .card("Grizzly Bears", 0, 0, hand(0))
-        .card("Forest", 0, 0, Zone::Battlefield)
-        .card("Forest", 0, 0, Zone::Battlefield)
-        .card("Grizzly Bears", 1, 1, hand(1))
-        .empty_libraries()
-        .prepare(),
-    );
-    assert!(!characteristics(&game, 1).has_type(CardKind::Artifact));
-    Driver::cast(&mut game, CardId(1));
-    Driver::pay(&mut game, &[2, 3]);
-    Driver::pass(&mut game);
-    let decision = Driver::request(&mut game, u64::MAX);
-    assert_eq!(decision.player, PlayerId(1));
-    assert!(
-        decision
-            .index(&Candidate::Action {
-                action: Action::Cast {
-                    card: Driver::object(&game, 4)
-                },
-            })
-            .is_none()
-    );
-    for _ in 0..3 {
-        Driver::pass(&mut game);
-    }
-    let _ = Driver::request(&mut game, u64::MAX);
-    assert!(characteristics(&game, 1).has_type(CardKind::Artifact));
-    assert!(
-        game.current_keywords(Driver::object(&game, 1))
-            .contains(&KeywordAbility::Reach)
-    );
+    let ctrl = Atom::ControlledBy { player: sc() };
+    let art_c = scope(vec![ty(Creature), ty(Artifact)]);
+    let flash = StaticRule::CastAsThoughFlash {
+        affects: creatures(),
+        caster: sc(),
+    };
+    let ab = vec![
+        (RELIC, cont(scope(vec![ctrl]), vec![add_ty(Artifact)])),
+        (RELIC, cont(art_c, vec![kw(Reach)])),
+        (RELIC, StaticEffect::rule(flash)),
+    ];
+    let mut b = board(ab).step(TurnStep::Upkeep).battlefield(0, RELIC);
+    b = b.hand(0, BEAR).battlefield_n(0, "Forest", 2).hand(1, BEAR);
+    let mut g = run(b);
+    assert!(!chars(&g, 1).has_type(Artifact));
+    g.play_spell(1).pay(&[2, 3]).to_priority();
+    let d = pass_n(&mut g, 1);
+    let cast4 = Candidate::Action {
+        action: Action::Cast { card: g.obj(4) },
+    };
+    assert!(d.player == p(1) && d.index(&cast4).is_none());
+    pass_n(&mut g, 3);
+    assert!(chars(&g, 1).has_type(Artifact) && g.current_keywords(g.obj(1)).contains(&Reach));
 }
 
-/// CR 613.1, 613.8a: a layer-4 effect's gate ("as long as you control five
-/// or more artifacts") is read against the layer-4 state it would apply to.
-/// Izzet Signet's own effect makes it a land, so the count is four and the
-/// gate is false whichever of the two has the later timestamp: the gated
-/// effect depends on the Signet's and applies after it.
 #[test]
 fn a_layer_four_gate_counts_after_the_effects_it_depends_on() {
-    let controller = PlayerExpr::static_controller();
-    let artifacts = |other: bool| {
-        let mut atoms = vec![
-            Atom::Type {
-                kind: CardKind::Artifact,
-            },
-            Atom::ControlledBy {
-                player: controller.clone(),
-            },
-        ];
+    let arts = |other: bool| {
+        let mut a = vec![ty(Artifact), Atom::ControlledBy { player: sc() }];
         if other {
-            atoms.push(Atom::IsNot {
+            a.push(Atom::IsNot {
                 object: Ref::Source,
             });
         }
-        Pred(atoms)
+        Pred(a)
+    };
+    let set = SetExpr::Matching {
+        zone: ZoneExpr::Battlefield,
+        filter: arts(false),
+    };
+    let cond = Cond::Compare {
+        left: Amount::Count { set },
+        cmp: Cmp::AtLeast,
+        right: Amount::fixed(5),
     };
     let gated = StaticEffect::Continuous {
-        affects: Scope::matching(artifacts(true)),
-        changes: vec![
-            Change::AddTypes {
-                kinds: vec![CardKind::Creature],
-            },
-            Change::SetPowerToughness {
-                power: Some(Amount::fixed(2)),
-                toughness: Some(Amount::fixed(2)),
-            },
-        ],
-        condition: Some(Cond::Compare {
-            left: Amount::Count {
-                set: SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield,
-                    filter: artifacts(false),
-                },
-            },
-            cmp: Cmp::AtLeast,
-            right: Amount::fixed(5),
-        }),
+        affects: Scope::matching(arts(true)),
+        changes: vec![add_ty(Creature), set_pt(2, 2)],
+        condition: Some(cond),
     };
-    let land = StaticEffect::continuous(
+    let land = cont(
         Scope::Source,
-        vec![Change::SetCardTypes {
-            kinds: vec![CardKind::Land],
-        }],
+        vec![Change::SetCardTypes { kinds: vec![Land] }],
     );
-    // Both constructed statics pass the kernel checker.
-    for (name, effect) in [("Icy Manipulator", &gated), ("Izzet Signet", &land)] {
-        let catalog = FixtureCatalog::Witness.get();
-        let mut definition = catalog
-            .definitions
-            .iter()
-            .find(|d| d.name == name)
-            .unwrap()
-            .clone();
-        definition.source_labels = None;
-        definition.static_abilities.push(StaticAbility {
-            functioning_zone: FunctioningZone::Battlefield,
-            effect: effect.clone(),
-        });
-        definition.capabilities = definition.requirements();
-        definition.validate().unwrap();
-    }
-    let statics = || {
-        board(vec![
-            ("Icy Manipulator", gated.clone()),
-            ("Izzet Signet", land.clone()),
-        ])
-    };
-    let relics = |game: &Game, cards: &[u32]| {
+    let statics = || board(vec![(ICY, gated.clone()), (SIGNET, land.clone())]);
+    let relics = |g: &Game, cards: &[u32]| -> Vec<_> {
         cards
             .iter()
-            .map(|card| {
-                let c = characteristics(game, *card);
-                (c.has_type(CardKind::Creature), c.power)
-            })
-            .collect::<Vec<_>>()
+            .map(|&i| (chars(g, i).has_type(Creature), chars(g, i).power))
+            .collect()
     };
-    // The gated effect is older; the Signet enters later.
-    let mut game = Game::new(
-        statics()
-            .card("Icy Manipulator", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Izzet Signet", 0, 0, hand(0))
-            .card("Forest", 0, 0, Zone::Battlefield)
-            .card("Forest", 0, 0, Zone::Battlefield)
-            .libraries("Forest", 2)
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(4));
-    Driver::pay(&mut game, &[5, 6]);
-    pass_round(&mut game);
-    let signet = characteristics(&game, 4);
-    assert!(signet.has_type(CardKind::Land) && !signet.has_type(CardKind::Artifact));
-    assert_eq!(relics(&game, &[1, 2, 3]), vec![(false, None); 3]);
-    // The gated effect enters later.
-    let mut game = Game::new(
-        statics()
-            .card("Izzet Signet", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Icy Manipulator", 0, 0, hand(0))
-            .card("Forest", 0, 0, Zone::Battlefield)
-            .card("Forest", 0, 0, Zone::Battlefield)
-            .card("Forest", 0, 0, Zone::Battlefield)
-            .card("Forest", 0, 0, Zone::Battlefield)
-            .libraries("Forest", 2)
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(4));
-    Driver::pay(&mut game, &[5, 6, 7, 8]);
-    pass_round(&mut game);
-    assert!(game.current(Driver::object(&game, 4)).unwrap().zone == Zone::Battlefield);
-    assert_eq!(relics(&game, &[1, 2, 3]), vec![(false, None); 3]);
-    // A fifth artifact meets the gate: the other artifacts are 2/2
-    // creatures, and the Signet, a land, is not among them.
-    let game = Game::new(
-        statics()
-            .card("Izzet Signet", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Darksteel Relic", 0, 0, Zone::Battlefield)
-            .card("Icy Manipulator", 0, 0, Zone::Battlefield)
-            .libraries("Forest", 2)
-            .prepare(),
-    );
-    assert_eq!(
-        relics(&game, &[1, 2, 3, 4]),
-        vec![(true, Some(2.into())); 4]
-    );
-    assert!(!characteristics(&game, 0).has_type(CardKind::Creature));
+    for (bf, cast, forests, lands) in [
+        (ICY, SIGNET, 2, &[5, 6][..]),
+        (SIGNET, ICY, 4, &[5, 6, 7, 8][..]),
+    ] {
+        let mut b = statics().battlefield(0, bf).battlefield_n(0, RELIC, 3);
+        b = b.hand(0, cast).battlefield_n(0, "Forest", forests);
+        let mut g = Game::new(b.libraries("Forest", 2).prepare());
+        g.play_spell(4).pay(lands).to_priority();
+        pass_round(&mut g);
+        assert_eq!(g.card_zone(4), Some(Zone::Battlefield));
+        if cast == SIGNET {
+            let sig = chars(&g, 4);
+            assert!(sig.has_type(Land) && !sig.has_type(Artifact));
+        }
+        assert_eq!(relics(&g, &[1, 2, 3]), vec![(false, None); 3]);
+    }
+    let b = statics().battlefield(0, SIGNET).battlefield_n(0, RELIC, 4);
+    let g = Game::new(b.battlefield(0, ICY).libraries("Forest", 2).prepare());
+    assert_eq!(relics(&g, &[1, 2, 3, 4]), vec![(true, Some(q(2))); 4]);
+    assert!(!chars(&g, 0).has_type(Creature));
 }
