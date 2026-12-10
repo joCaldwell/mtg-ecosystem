@@ -1,4 +1,5 @@
 import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
+import { commanderDamageBadge, commanderTaxMark, counterBadge, facePair } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayFace, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { liveEffects, type EffectNames } from './live-effects.ts';
@@ -71,11 +72,22 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     .map(({ player }) => player);
   const name = (player: number) => player === view.viewer ? 'You' : `Seat ${player + 1}`;
   // Each player's commanders by their printed front face; the wire names no player.
+  const commanderName = (c: View['commanders'][number]) => printed.get(c.oracle_id)?.faces[0]?.name;
   const commander = (player: number) => {
-    const names = view.commanders.filter((c) => c.history.owner === player).map((c) => printed.get(c.oracle_id)?.faces[0]?.name)
-      .filter((n): n is string => Boolean(n));
+    const names = view.commanders.filter((c) => c.history.owner === player).map(commanderName).filter((n): n is string => Boolean(n));
     return names.length ? { commander: names.join(' & ') } : {};
   };
+  // Commander damage on a player, each commander on its own (CR 903.10a): the
+  // viewer's always show on other players; any other once it has dealt some.
+  const damage = (player: number): PlayBadge[] => view.commanders.flatMap((c) => {
+    const value = c.history.combat_damage[String(player)] ?? '0';
+    if (c.history.owner === player || (value === '0' && c.history.owner !== view.viewer)) return [];
+    return [commanderDamageBadge(`damage:${c.history.owner}:${c.oracle_id}`, commanderName(c) ?? 'Commander', value)];
+  });
+  // A commander card, by Oracle identity and owner (CR 903.3), in any zone
+  // as the playtester shows it: it carries its tax for the next cast (CR 903.8).
+  const commanderOf = (object: VisibleObject) => object.token || object.copied_oracle_id ? undefined
+    : view.commanders.find((c) => c.oracle_id === object.oracle_id && c.history.owner === object.owner);
   const byHandle = new Map(view.objects.map((object) => [object.handle, object]));
   const unlistedGraveyard = new Set(view.objects.filter((object) => object.zone.zone === 'graveyard').map((object) => object.handle));
   const graveyardJoinError = 'Graveyard handles do not match the visible objects in their owners’ piles';
@@ -97,7 +109,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const attached = (object.attachments ?? []).map((handle) => byHandle.get(handle)).filter((o): o is VisibleObject => !!o && o.zone.zone === 'battlefield');
     const c = object.characteristics;
     const faces = object.faces;
+    const isCommander = commanderOf(object);
+    const tax = isCommander ? commanderTaxMark(isCommander.history.command_casts[String(object.owner)] ?? '0') : null;
     const facts = [
+      isCommander ? 'Commander' : null,
       faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
       faces?.on_adventure ? 'On an adventure' : null,
       c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
@@ -107,6 +122,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       object.attached_player != null ? `Attached to ${name(object.attached_player)}` : null,
       attack?.blocked ? `Blocked${attack.blockers.length ? ` by ${attack.blockers.map((h) => faceOf(byHandle.get(h), printed, images).name).join(', ')}` : ''}` : null,
       object.phased_out ? 'Phased out' : null,
+      object.loyalty_used_this_turn ? 'Loyalty ability used this turn' : null,
       object.entered_this_turn ? ENTERED : null,
     ].filter((fact): fact is string => fact !== null);
     const stats = c && c.power !== null && c.toughness !== null ? `${c.power}/${c.toughness}` : null;
@@ -121,12 +137,15 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     return {
       id: object.handle,
       ...(stackKey ? { stackKey } : {}),
-      face: faceOf(object, printed, images),
+      ...facesOf(object, printed, images),
       ...(object.zone.zone === 'battlefield' ? { tapped: object.tapped } : {}),
       ...(object.token ? { token: true } : {}),
       ...(object.face_down ? { faceDown: true } : {}),
       counters: counters(object),
-      marks: object.marked_damage !== '0' ? [{ key: 'damage', short: 'Dmg', label: 'Damage marked', value: object.marked_damage, tone: 'bad' }] : [],
+      marks: [
+        ...(tax ? [tax] : []),
+        ...(object.marked_damage !== '0' ? [{ key: 'damage', short: 'Dmg', label: 'Damage marked', value: object.marked_damage, tone: 'bad' as const }] : []),
+      ],
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
       ...(facts.length ? { facts } : {}),
       seat: seatHandle(object.controller),
@@ -158,7 +177,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const seats: PlaySeat[] = ordered.map((player, i) => {
     const rows = lanes(player.player);
     return {
-      id: seatHandle(player.player), name: name(player.player), ...commander(player.player), life: player.life, counters: badges(player), damage: [],
+      id: seatHandle(player.player), name: name(player.player), ...commander(player.player), life: player.life, counters: badges(player), damage: damage(player.player),
       designations: designations(player), cards: rows.flat().flatMap((lane) => lane.cards), battlefield: rows,
       tone: tones.get(player.player)!, active: view.active === player.player, ...(i < 5 ? { hint: String(i + 1) } : {}),
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
@@ -221,7 +240,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   return {
     player: {
       id: seatHandle(view.viewer), name: name(view.viewer), ...commander(view.viewer), life: viewer?.life ?? '0', counters: viewer ? badges(viewer) : [],
-      designations: viewer ? designations(viewer) : [], zones: [zone('command', 'Command', inZone('command', view.viewer))],
+      designations: viewer ? designations(viewer) : [], zones: [zone('command', 'Command', inZone('command', view.viewer))], damage: damage(view.viewer),
       attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer, hint: '0',
       ...(viewer ? { pool: livePool(viewer, names) } : {}),
     },
@@ -241,15 +260,23 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   };
 }
 
-/** Counters core reports, by kind. */
+/** Counters core reports, by kind, on game-ui's shared badges: +1/+1 and
+ * loyalty come in their own fields (core visible.rs), every other kind in
+ * `counters`. A planeswalker's loyalty badge is its current loyalty (CR 306.5b). */
 function counters(object: VisibleObject): PlayBadge[] {
-  return (object.counters ?? []).filter((counter) => counter.count !== '0').map((counter): PlayBadge => {
+  const own = [
+    { kind: { counter: 'plus_one_plus_one' as const }, count: object.plus_one_counters ?? '0' },
+    { kind: { counter: 'loyalty' as const }, count: object.loyalty_counters ?? '0' },
+  ];
+  const dedicated = (counter: string) => own.some((o) => o.kind.counter === counter);
+  return [...own, ...(object.counters ?? []).filter((counter) => !dedicated(counter.kind.counter))].filter((counter) => counter.count !== '0').map((counter) => {
     const kind = counter.kind;
-    const short = kind.counter === 'plus_one_plus_one' ? '+1/+1' : kind.counter === 'minus_one_minus_one' ? '−1/−1'
-      : kind.counter === 'keyword' ? kind.keyword.replaceAll('_', ' ') : kind.counter === 'named' ? kind.name
+    if (kind.counter === 'plus_one_plus_one') return counterBadge('p1p1', '+1/+1', counter.count);
+    if (kind.counter === 'minus_one_minus_one') return counterBadge('m1m1', '−1/−1', counter.count);
+    if (kind.counter === 'loyalty') return counterBadge('loyalty', 'Loyalty', counter.count);
+    const label = kind.counter === 'keyword' ? kind.keyword.replaceAll('_', ' ') : kind.counter === 'named' ? kind.name
       : kind.counter[0]!.toUpperCase() + kind.counter.slice(1);
-    return { key: JSON.stringify(kind), short, label: `${short} counters`, value: counter.count,
-      ...(kind.counter === 'loyalty' ? { tone: 'loyalty' as const, icon: 'loyalty' as const } : {}) };
+    return counterBadge(kind.counter === 'named' ? kind.name : JSON.stringify(kind), label, counter.count);
   });
 }
 
@@ -261,12 +288,26 @@ function counters(object: VisibleObject): PlayBadge[] {
  * printed card (`copied_oracle_id`, CR 707.2) is drawn as that card, with the
  * face core names (CR 707.8a); any other token has no image. */
 export function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<string, Printed>, images: CardImages): PlayFace {
-  if (!object) return { name: 'Unavailable object' };
+  return facesOf(object, printed, images).face;
+}
+
+/** The face `faceOf` shows, plus the other printed face the preview turns
+ * to (game-ui facePair) and, for the viewer's own face-down card, the face
+ * core lets its controller see (CR 708.5). A split card off the stack is
+ * both halves (CR 709.4): both names, its front half shown first. */
+export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<string, Printed>, images: CardImages): Pick<PlayCard, 'face' | 'otherFace' | 'hiddenFace'> {
+  if (!object) return { face: { name: 'Unavailable object' } };
   const c = object.characteristics;
   // Only what core states: no characteristics leaves the face blank.
   const typeLine = c ? [c.legendary ? 'Legendary' : null, c.kind[0]!.toUpperCase() + c.kind.slice(1)].filter(Boolean).join(' ') : null;
   const stats = c && c.power !== null && c.toughness !== null ? `${c.power}/${c.toughness}` : c?.loyalty ?? null;
-  if (object.face_down) return { name: 'Face-down', typeLine, stats };
+  if (object.face_down) {
+    // An opponent's row carries no identity; the controller's does. Its
+    // characteristics are the face-down 2/2's, so the real face shows only
+    // printed facts.
+    const hidden = object.oracle_id ? facesOf({ ...object, face_down: false, characteristics: null }, printed, images).face : null;
+    return { face: { name: 'Face-down', typeLine, stats }, ...(hidden ? { hiddenFace: hidden } : {}) };
+  }
   const copied = object.copied_oracle_id;
   const card = printed.get(copied ?? object.oracle_id);
   const faces = object.faces ?? null;
@@ -274,15 +315,23 @@ export function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<s
   const named = card?.faces.filter((f) => object.names?.includes(f.name));
   const face = active !== null ? card?.faces.find((f) => f.name === active)
     : card?.faces.length === 1 ? card.faces[0] : named?.length === 1 ? named[0] : undefined;
-  const image = (!object.token || copied) && face?.image_url ? images(face.image_url, object.zone.zone) : null;
-  return {
-    name: object.token?.name ?? face?.name ?? active ?? 'Unidentified card',
-    image,
-    manaCost: face?.mana_cost ?? null,
-    typeLine: face?.type_line ? exceptedTypeLine(face.type_line, object.copy_exceptions) : typeLine,
-    text: face?.oracle_text != null ? exceptedText(face.oracle_text, object.copy_exceptions) : null,
-    stats,
-  };
+  const pictured = !object.token || !!copied;
+  const shown = (f: Printed['faces'][number], own: boolean): PlayFace => ({
+    name: own ? object.token?.name ?? f.name : f.name,
+    image: pictured && f.image_url ? images(f.image_url, object.zone.zone) : null,
+    manaCost: f.mana_cost ?? null,
+    typeLine: f.type_line ? exceptedTypeLine(f.type_line, object.copy_exceptions) : own ? typeLine : null,
+    text: f.oracle_text != null ? exceptedText(f.oracle_text, object.copy_exceptions) : null,
+    stats: own ? stats : null,
+  });
+  if (!face || !card) return { face: { name: object.token?.name ?? active ?? 'Unidentified card', image: null, manaCost: null, typeLine, text: null, stats } };
+  // Only a card core gives a face pair has another face to turn to; a copy
+  // of one half of a split spell has only that half (CR 707.10).
+  const at = card.faces.indexOf(face);
+  if (!faces || card.faces.length < 2 || !pictured) return { face: shown(face, true) };
+  const pair = facePair(card.faces.map((f, i) => shown(f, i === at)), at);
+  const whole = faces.layout === 'split' && faces.active_face === null && object.zone.zone !== 'stack';
+  return whole ? { ...pair, face: { ...pair.face, name: card.faces.map((f) => f.name).join(' // ') } } : pair;
 }
 
 type CopyExceptions = VisibleObject['copy_exceptions'];
