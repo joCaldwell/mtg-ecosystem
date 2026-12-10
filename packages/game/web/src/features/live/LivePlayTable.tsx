@@ -1108,8 +1108,10 @@ function clickable(model: PlayTableModel): Set<string> {
   return all;
 }
 
-/** Every card on the table by handle, for names and images. */
-function tableCards(model: PlayTableModel): Map<string, PlayCard> {
+/** Every card on the table by handle, for names and images, then every
+ * other visible object (graveyard and exile cards below the top, library
+ * cards a search shows). */
+function tableCards(model: LiveTableModel): Map<string, PlayCard> {
   const all = new Map<string, PlayCard>();
   const add = (card: PlayCard) => { all.set(card.id, card); card.attachments?.forEach(add); };
   model.battlefield.flat().forEach((lane) => lane.cards.forEach(add));
@@ -1118,6 +1120,7 @@ function tableCards(model: PlayTableModel): Map<string, PlayCard> {
   model.stack?.cards.forEach(add);
   model.player.zones.forEach((zone) => zone.cards.forEach(add));
   model.piles.forEach((pile) => { if (pile.top) add(pile.top); });
+  for (const [id, card] of model.objects) if (!all.has(id)) all.set(id, card);
   return all;
 }
 

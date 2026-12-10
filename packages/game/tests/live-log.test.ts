@@ -83,8 +83,14 @@ test('a land drop, a cast and its resolution; another player casts from a hidden
   const b = view({ lands: 1, objects: [card('b1', 'land', field), card('s1', 'bear', stack)], stack: [spell('s1')], players: [seat(0, { hand_count: 0 }), seat(1, { hand_count: 5 })] });
   const c = view({ lands: 1, objects: [card('b1', 'land', field), card('b2', 'bear', field), card('s2', 'relic', stack, 1)], stack: [spell('s2', 1)],
     players: [seat(0, { hand_count: 0 }), seat(1, { hand_count: 4 })] });
-  const log = read(a, b, c);
-  assert.deepEqual(lines(log), ['You: Played [Plain Land]', 'You: Cast [Bear]', 'You: Resolved [Bear]', 'Seat 2: Cast [Relic]']);
+  // Relic leaves the stack for the graveyard (countered, say); a trigger
+  // whose source is gone names its printed card.
+  const trigger = spell('', 0, { spell: null, handle: 'tr', triggered: { ability: { origin: 'intrinsic', index: 0 }, handle: 'ta', oracle_id: 'alpha', source: { announced: 'gone', current: null } } });
+  const d = view({ lands: 1, objects: [card('b1', 'land', field), card('b2', 'bear', field), card('g1', 'relic', yard(1), 1)], stack: [trigger],
+    players: [seat(0, { hand_count: 0 }), seat(1, { hand_count: 4 })] });
+  const log = read(a, b, c, d);
+  assert.deepEqual(lines(log), ['You: Played [Plain Land]', 'You: Cast [Bear]', 'You: Resolved [Bear]', 'Seat 2: Cast [Relic]',
+    'Seat 2: [Relic] left the stack for the graveyard', 'You: [Alpha] triggered']);
   const turn = liveLogPanel(log, log.view!, metadata).turns[0]!;
   assert.deepEqual(turn.counts, { drawn: 0, lands: 1, spells: 2 });
   assert.deepEqual(turn.played.map((p) => [p.card.name, p.seat]), [['Plain Land', 0], ['Bear', 0], ['Relic', 1]]);

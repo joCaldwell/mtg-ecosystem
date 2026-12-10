@@ -54,6 +54,10 @@ export interface LiveTableModel extends PlayTableModel {
   readonly pileCards: ReadonlyMap<string, readonly PlayCard[]>;
   /** Each opponent's piles by seat handle, shown while their board is. */
   readonly seatPiles: ReadonlyMap<string, readonly PlayPile[]>;
+  /** Every visible object's card by handle off the stack, wherever it is: a
+   * decision option naming a card in a pile or a library still has its name
+   * and art. A spell's object finds its stack card through `stackAliases`. */
+  readonly objects: ReadonlyMap<string, PlayCard>;
 }
 
 export function livePlayModel(read: SeatResume, metadata: PresentationArtifact | null, images: CardImages = publicZoneImages): LiveTableModel | null {
@@ -185,10 +189,15 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     };
   });
   const named = (handle: string) => faceOf(byHandle.get(handle), printed, images).name;
+  // A stack target as its stack card names it.
   const stackName = (handle: string) => {
     const entry = view.stack.find((e) => e.handle === handle);
-    const spell = entry?.spell ? byHandle.get(entry.spell) : undefined;
-    return spell ? named(spell.handle) : entry?.ability ? `${named(entry.ability.source.current ?? '')}: ability` : 'A stack entry';
+    if (!entry) return 'A stack entry';
+    if (entry.spell) return named(entry.spell);
+    if (entry.triggered?.ability.origin === 'rule') return entry.triggered.ability.label;
+    const source = sourceFace(entry, byHandle, printed, images);
+    const kind = entry.ability ? 'ability' : 'trigger';
+    return source ? `${source.name}: ${kind}` : entry.ability ? 'An ability' : 'A trigger';
   };
   // Each target as core states it now; one that left is said to be gone.
   const targetNames = (entry: View['stack'][number]) => [
@@ -251,6 +260,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     piles: viewer ? pilesOf(viewer, '') : [],
     pileCards,
     seatPiles,
+    objects: new Map(view.objects.filter((object) => object.zone.zone !== 'stack').map((object) => [object.handle, card(object)])),
     stack,
     // The whole mulligan process (CR 103.5) and opening-hand actions (CR
     // 103.6) keep the opening layout, so answering or waiting on another
@@ -414,19 +424,32 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     const shown = card(object);
     return { ...shown, id, facts: [...facts, ...(shown.facts ?? [])] };
   }
-  const source = entry.ability ?? entry.triggered;
-  const oracle = source?.oracle_id ?? null;
-  const face = oracle ? printed.get(oracle)?.faces : undefined;
+  const source = sourceFace(entry, byHandle, printed, images);
   const rule = entry.triggered?.ability.origin === 'rule' ? entry.triggered.ability.label : null;
-  const sourceFace = face?.length === 1 ? face[0] : undefined;
   return {
     id, seat: seatHandle(entry.controller),
     face: {
-      name: rule ?? (sourceFace ? `${sourceFace.name}: ${entry.ability ? 'ability' : 'trigger'}` : entry.ability ? 'Ability' : 'Trigger'),
-      image: sourceFace?.image_url ? images(sourceFace.image_url, 'stack') : null,
+      name: rule ?? (source ? `${source.name}: ${entry.ability ? 'ability' : 'trigger'}` : entry.ability ? 'Ability' : 'Trigger'),
+      image: source?.image ?? null,
       typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
-      text: sourceFace?.oracle_text ?? null,
+      text: source?.text ?? null,
     },
     ...(facts.length ? { facts } : {}),
   };
+}
+
+/** The face of an ability's source, with art as the stack shows it: the
+ * object's face while the source is still visible, so a double-faced source
+ * names its active face; once it has gone, its printed card by Oracle
+ * identity (all names of a several-faced card, with no text, since which
+ * face it had is unknown). */
+function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: ReadonlyMap<string, Printed>, images: CardImages): PlayFace | null {
+  const source = entry.ability ?? entry.triggered;
+  const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;
+  const object = handle ? byHandle.get(handle) : undefined;
+  if (object) return faceOf(object, printed, (url) => images(url, 'stack'));
+  const faces = source?.oracle_id ? printed.get(source.oracle_id)?.faces : undefined;
+  const first = faces?.[0];
+  if (!faces || !first) return null;
+  return { name: faces.map((f) => f.name).join(' // '), image: first.image_url ? images(first.image_url, 'stack') : null, text: faces.length === 1 ? first.oracle_text : null };
 }
