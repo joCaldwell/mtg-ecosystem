@@ -3,7 +3,7 @@ pub use crate::worker::WorkerIdentity;
 use crate::{
     protocol::{
         AutopilotRequest, AutopilotResult, CommandEnvelope, CommandExecution, ExecutionStatus,
-        StreamPage, SubmissionResult,
+        SubmissionResult,
     },
     worker::{ClockControl, Worker},
 };
@@ -107,8 +107,10 @@ pub enum WorkerReply {
         status: ExecutionStatus,
         heads: Heads,
     },
+    /// `page` is the worker's stream page JSON, forwarded to HTTP unparsed.
     Page {
-        page: Box<StreamPage>,
+        entries: u32,
+        page: RawJson,
     },
     Execution {
         execution: Option<CommandExecution>,
@@ -138,6 +140,32 @@ impl WorkerReply {
             | Self::Autopilot { heads, .. } => Some(*heads),
             _ => None,
         }
+    }
+}
+/// JSON bytes carried inside a frame without being parsed.
+#[derive(Clone, Debug, Serialize)]
+#[serde(transparent)]
+pub struct RawJson(Box<serde_json::value::RawValue>);
+impl RawJson {
+    pub fn new(json: String) -> Result<Self, String> {
+        serde_json::value::RawValue::from_string(json)
+            .map(Self)
+            .map_err(|e| e.to_string())
+    }
+    pub fn get(&self) -> &str {
+        self.0.get()
+    }
+}
+impl PartialEq for RawJson {
+    fn eq(&self, other: &Self) -> bool {
+        self.get() == other.get()
+    }
+}
+impl Eq for RawJson {}
+impl<'de> Deserialize<'de> for RawJson {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Self::new(value.to_string()).map_err(serde::de::Error::custom)
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,6 +249,41 @@ pub fn decode<T: DeserializeOwned + Serialize>(body: &[u8]) -> Result<T, FrameEr
     }
     let text = std::str::from_utf8(body).map_err(|_| FrameError::Invalid)?;
     crate::codec::exact(text).map_err(|_| FrameError::Invalid)
+}
+/// A reply frame; a Page reply keeps its page bytes unparsed (the parent only
+/// forwards them), every other reply decodes exactly.
+pub fn decode_reply(body: &[u8]) -> Result<ReplyFrame, FrameError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Frame<'a> {
+        ipc_version: u32,
+        request_id: u64,
+        #[serde(borrow)]
+        reply: &'a serde_json::value::RawValue,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct PageReply {
+        reply: String,
+        entries: u32,
+        page: Box<serde_json::value::RawValue>,
+    }
+    if body.is_empty() || body.len() > MAX_FRAME_BYTES {
+        return Err(FrameError::Oversized);
+    }
+    let text = std::str::from_utf8(body).map_err(|_| FrameError::Invalid)?;
+    let frame: Frame = serde_json::from_str(text).map_err(|_| FrameError::Invalid)?;
+    match serde_json::from_str::<PageReply>(frame.reply.get()) {
+        Ok(page) if page.reply == "page" => Ok(ReplyFrame {
+            ipc_version: frame.ipc_version,
+            request_id: frame.request_id,
+            reply: WorkerReply::Page {
+                entries: page.entries,
+                page: RawJson(page.page),
+            },
+        }),
+        _ => decode(body),
+    }
 }
 pub fn read_frame<R: Read, T: DeserializeOwned + Serialize>(
     reader: &mut R,
@@ -351,8 +414,12 @@ fn handle(worker: &mut Worker, command: WorkerCommand) -> WorkerReply {
         },
         WorkerCommand::Page { seat, after, limit } => {
             match worker.stream_page(seat, after, limit) {
-                Ok(page) => WorkerReply::Page {
-                    page: Box::new(page),
+                Ok(page) => match RawJson::new(page.json) {
+                    Ok(json) => WorkerReply::Page {
+                        entries: page.entries,
+                        page: json,
+                    },
+                    Err(reason) => failure(&reason),
                 },
                 Err(reason)
                     if reason == "invalid private page bound"

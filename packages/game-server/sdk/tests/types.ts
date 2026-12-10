@@ -31,6 +31,7 @@ export function exhaustiveRulesResult(result: RulesResult): string {
 export function exhaustivePublication(publication: Publication): string {
   switch (publication.kind) {
     case 'view_replaced': return String(publication.observation.view.viewer);
+    case 'view_changed': return publication.digest;
     case 'lifecycle': return publication.status.status;
     case 'outcome': return exhaustiveRulesResult(publication.result);
     default: { const unhandled: never = publication; return unhandled; }

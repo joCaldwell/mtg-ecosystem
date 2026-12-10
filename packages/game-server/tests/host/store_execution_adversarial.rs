@@ -112,9 +112,12 @@ fn assert_unchanged(store: &MatchStore, head: &Head, records: usize, cursors: [u
 }
 fn published_transition(store: &MatchStore) -> Transition {
     let mut t = transition(store);
-    t.publications[0].push(Publication::Lifecycle {
-        status: ExecutionStatus::Waiting,
-    });
+    t.publications[0].push(
+        mtg_server::views::Encoded::of(&Publication::Lifecycle {
+            status: ExecutionStatus::Waiting,
+        })
+        .unwrap(),
+    );
     t
 }
 

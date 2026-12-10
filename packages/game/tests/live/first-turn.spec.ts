@@ -7,7 +7,7 @@ import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  GameClient, parsePreparedCommand, parseSeatBootstrap, prepareCommand,
+  GameClient, parsePreparedCommand, parseSeatBootstrap, prepareCommand, resolvePage,
   type Action, type Answer, type Observation,
   type SeatResume, type StreamPage,
 } from '@multiverse/game-server-sdk/browser';
@@ -143,7 +143,9 @@ test('native first turn: App keeps, discovers, pays, resolves commander and reim
           if (read.state.status === 'available') observation = read.state.observation;
         } else if (path.endsWith('/events')) {
           const read = value as StreamPage;
-          for (const entry of read.entries) if (entry.publication.kind === 'view_replaced') observation = entry.publication.observation;
+          // Changes rebuild on the last view; a mismatch waits for the app's resume.
+          const page = await resolvePage(observation ?? null, read).catch(() => null);
+          for (const entry of page?.entries ?? []) if (entry.publication.kind === 'view_replaced') observation = entry.publication.observation;
           revision = read.next;
         } else if (/\/commands$/.test(path)) {
           if (value.status === 'accepted') accepted.add(value.command_id);

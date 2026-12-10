@@ -3,14 +3,15 @@
 use crate::codec::exact as strict_read;
 use crate::protocol::{
     CommandBody, CommandEnvelope, CommandExecutionStatus, Counter, ExecutionStatus, Publication,
-    RejectionReason, RulesResult, StreamPage, SubmissionResult, checked_publication,
+    RejectionReason, RulesResult, SubmissionResult,
 };
-use crate::recent::Recent;
+use crate::recent::{Page, Recent};
 use crate::recovery_hashes::{AfterHashJob, AfterHashPool, BATCH_SIZE};
 use crate::store::{
     CommandCommit, CommitResult, DurableRecord, ExecutionUpdate, Head, MAX_RECORD_BYTES,
     MAX_VIEW_BYTES, MatchStore, Transition,
 };
+use crate::views::{Encoded, Staged};
 use mtg_contracts::{Catalog, canonical, digest, sha256};
 use mtg_core::{
     Advance, Answer, Budget, CoreInputIdentity, Game, InputProcessingCause, InputProcessingFact,
@@ -373,12 +374,13 @@ pub(crate) fn clock_expired(record: &serde_json::Value, seat: usize) -> Result<b
 }
 fn publications(
     game: &Game,
+    previous: &Recent,
     before: &HostState,
     after: &mut HostState,
     coherent: bool,
     terminal: Option<RulesResult>,
-) -> Result<[Vec<Publication>; 4], String> {
-    let mut output: [Vec<Publication>; 4] = std::array::from_fn(|_| vec![]);
+) -> Result<Staged, String> {
+    let mut output = Staged::default();
     if coherent {
         after.ready = [false; 4];
         for seat in 0..4u8 {
@@ -390,77 +392,48 @@ fn publications(
                 after.remaining_ns[index] = DECISION_CLOCK_NS;
             }
             after.decisions[index] = decision;
-            let hash = digest(&view)?;
+            // Serialised once: these bytes give the digest, the durable
+            // latest row and the stream's full form.
+            let value = serde_json::to_value(&view).map_err(|e| e.to_string())?;
+            crate::protocol::check_safe_integers(&value)?;
+            let text = serde_json::to_string(&value).map_err(|e| e.to_string())?;
+            if text.len() > MAX_VIEW_BYTES {
+                return Err("publication resource bound".into());
+            }
+            let hash = sha256(text.as_bytes());
             if before.observation_hashes[index].as_ref() != Some(&hash) {
+                output.rows[index].push(Encoded::view(previous.view(index), &value, &text, &hash)?);
                 after.observation_hashes[index] = Some(hash);
-                output[index].push(Publication::ViewReplaced {
-                    observation: Box::new(view),
-                });
+                output.views[index] = Some(value);
             }
         }
     }
-    if let Some(result) = terminal {
-        if !matches!(before.phase, WorkerPhase::Finished { .. }) {
-            for row in &mut output {
-                row.push(Publication::Outcome {
-                    result: result.clone(),
-                });
-            }
-        }
+    let shared = if let Some(result) = terminal {
+        (!matches!(before.phase, WorkerPhase::Finished { .. }))
+            .then(|| Encoded::of(&Publication::Outcome { result }))
     } else if (matches!(
         after.phase,
         WorkerPhase::Paused { .. } | WorkerPhase::Faulted
     ) || matches!(before.phase, WorkerPhase::Paused { .. }))
         && before.phase.execution_status() != after.phase.execution_status()
     {
-        for row in &mut output {
-            row.push(Publication::Lifecycle {
-                status: after.phase.execution_status(),
-            });
+        Some(Encoded::of(&Publication::Lifecycle {
+            status: after.phase.execution_status(),
+        }))
+    } else {
+        None
+    };
+    if let Some(shared) = shared.transpose()? {
+        for row in &mut output.rows {
+            row.push(shared.clone());
         }
     }
-    for (index, row) in output.iter().enumerate() {
-        for publication in row {
-            after.viewer_cursors[index] = after.viewer_cursors[index]
-                .checked_add(1)
-                .ok_or("private cursor exhausted")?;
-            let page = StreamPage {
-                protocol_version: crate::protocol::PROTOCOL_VERSION,
-                entries: vec![crate::protocol::StreamEntry {
-                    cursor: Counter::new(after.viewer_cursors[index]),
-                    publication: publication.clone(),
-                }],
-                next: Counter::new(after.viewer_cursors[index]),
-                has_more: false,
-            };
-            if checked_publication(&page)?.len() > MAX_VIEW_BYTES {
-                return Err("publication resource bound".into());
-            }
-        }
+    for (index, row) in output.rows.iter().enumerate() {
+        after.viewer_cursors[index] = after.viewer_cursors[index]
+            .checked_add(row.len() as u64)
+            .ok_or("private cursor exhausted")?;
     }
     Ok(output)
-}
-/// Cursor-stamped entries for one transition's publications, per seat.
-fn stream_entries(
-    before: &HostState,
-    pubs: &[Vec<Publication>; 4],
-) -> Result<Vec<(usize, crate::protocol::StreamEntry)>, String> {
-    let mut entries = vec![];
-    for (seat, row) in pubs.iter().enumerate() {
-        for (offset, publication) in row.iter().enumerate() {
-            let cursor = before.viewer_cursors[seat]
-                .checked_add(offset as u64 + 1)
-                .ok_or("private cursor exhausted")?;
-            entries.push((
-                seat,
-                crate::protocol::StreamEntry {
-                    cursor: Counter::new(cursor),
-                    publication: publication.clone(),
-                },
-            ));
-        }
-    }
-    Ok(entries)
 }
 fn finish_advance(host: &mut HostState, stop: &AdvanceStop) -> (bool, Option<RulesResult>) {
     match stop {
@@ -694,7 +667,7 @@ impl Worker {
             if store.latest_entries(seat)?
                 != (
                     cursor.host.viewer_cursors[usize::from(seat)],
-                    cursor.recent.latest(usize::from(seat)),
+                    cursor.recent.latest_entries(usize::from(seat))?,
                 )
             {
                 return Err("latest private publications differ from replay".into());
@@ -749,7 +722,7 @@ impl Worker {
     pub(crate) fn test_clock(&self) -> Instant {
         self.last_sample.unwrap()
     }
-    pub fn stream_page(&self, seat: u8, after: u64, limit: u32) -> Result<StreamPage, String> {
+    pub fn stream_page(&self, seat: u8, after: u64, limit: u32) -> Result<Page, String> {
         let head = *self
             .host
             .viewer_cursors
@@ -791,7 +764,7 @@ impl Worker {
         candidate: CandidateState,
         action: Action,
         elapsed: u64,
-        pubs: [Vec<Publication>; 4],
+        pubs: Staged,
         command: Option<CommandCommit>,
         now: Instant,
     ) -> Result<(), String> {
@@ -800,13 +773,7 @@ impl Worker {
             host,
             execution_updates,
         } = candidate;
-        let hashes: [Result<Vec<String>, String>; 4] = std::array::from_fn(|seat| {
-            pubs[seat].iter().map(digest).collect::<Result<Vec<_>, _>>()
-        });
-        let mut publication_hashes: [Vec<String>; 4] = std::array::from_fn(|_| vec![]);
-        for (index, row) in hashes.into_iter().enumerate() {
-            publication_hashes[index] = row?;
-        }
+        let publication_hashes = pubs.hashes();
         // Inside a step only the step's last record binds a digest
         // (`end_batch`); the bound below reserves its 64 hex digits.
         let state_sha256 = if self.store.batching() {
@@ -841,21 +808,18 @@ impl Worker {
         if canonical(&wrapped)?.len() > MAX_RECORD_BYTES {
             return Err("worker record resource bound".into());
         }
-        let entries = stream_entries(&self.host, &pubs)?;
         let transition = Transition {
             expected: self.head.clone(),
             next_boundary: candidate.rule_boundary(),
             state_sha256,
             record,
             command,
-            publications: pubs,
+            publications: pubs.rows.clone(),
             execution_updates,
         };
         match self.store.commit(self.store.generation(), transition) {
             Ok(CommitResult::Committed(head)) => {
-                for (seat, entry) in entries {
-                    self.recent.push(seat, entry);
-                }
+                self.recent.apply(&self.host.viewer_cursors, pubs);
                 self.game = candidate;
                 self.host = host;
                 self.head = head;
@@ -884,7 +848,7 @@ impl Worker {
             command_id: request.command_id.clone(),
             reason,
         };
-        let pubs = publications(&self.game, &self.host, &mut host, false, None)?;
+        let pubs = publications(&self.game, &self.recent, &self.host, &mut host, false, None)?;
         self.commit(
             CandidateState {
                 game: self.game.fork(),
@@ -1000,7 +964,7 @@ impl Worker {
                 command: Some(CommandStamp::from_request(&request)),
             },
             elapsed,
-            std::array::from_fn(|_| vec![]),
+            Staged::default(),
             Some(CommandCommit {
                 seat,
                 request,
@@ -1052,7 +1016,7 @@ impl Worker {
             command_id: request.command_id.clone(),
             reason: RejectionReason::Cancelled,
         };
-        let pubs = publications(&self.game, &self.host, &mut host, false, None)?;
+        let pubs = publications(&self.game, &self.recent, &self.host, &mut host, false, None)?;
         self.commit(
             CandidateState {
                 game: self.game.fork(),
@@ -1107,7 +1071,14 @@ impl Worker {
             candidate.rule_boundary(),
         )?;
         let (coherent, terminal) = finish_advance(&mut host, &expected_return);
-        let pubs = match publications(&candidate, &self.host, &mut host, coherent, terminal) {
+        let pubs = match publications(
+            &candidate,
+            &self.recent,
+            &self.host,
+            &mut host,
+            coherent,
+            terminal,
+        ) {
             Ok(pubs) => pubs,
             Err(reason)
                 if reason.contains("resource bound") || reason.contains("JavaScript safe") =>
@@ -1123,7 +1094,14 @@ impl Worker {
                         PauseReason::QueryLimit
                     },
                 };
-                let pubs = publications(&self.game, &self.host, &mut paused, false, None)?;
+                let pubs = publications(
+                    &self.game,
+                    &self.recent,
+                    &self.host,
+                    &mut paused,
+                    false,
+                    None,
+                )?;
                 self.commit(
                     CandidateState {
                         game: self.game.fork(),
@@ -1499,7 +1477,7 @@ impl Worker {
         {
             return Ok(self.host.phase.execution_status());
         }
-        let pubs = publications(&self.game, &self.host, &mut host, false, None)?;
+        let pubs = publications(&self.game, &self.recent, &self.host, &mut host, false, None)?;
         self.commit(
             CandidateState {
                 game: self.game.fork(),
@@ -1859,22 +1837,22 @@ impl ReplayCursor {
             }
             Action::Clock { control } => apply_control(&mut host, *control)?,
         }
-        let pubs = publications(&candidate, &before, &mut host, coherent, terminal)?;
+        let pubs = publications(
+            &candidate,
+            &self.recent,
+            &before,
+            &mut host,
+            coherent,
+            terminal,
+        )?;
         if execution_updates != record.execution_updates
             || host != record.after_host
             || candidate.rule_boundary() != durable.head.boundary
         {
             return Err("operation after-state/host/hash mismatch".into());
         }
-        for seat in 0..4u8 {
-            let index = usize::from(seat);
-            let hashes = pubs[index]
-                .iter()
-                .map(digest)
-                .collect::<Result<Vec<_>, _>>()?;
-            if hashes != record.publication_hashes[index] {
-                return Err("private publication hash mismatch".into());
-            }
+        if pubs.hashes() != record.publication_hashes {
+            return Err("private publication hash mismatch".into());
         }
         for update in &execution_updates {
             let expected = crate::protocol::CommandExecution {
@@ -1917,9 +1895,7 @@ impl ReplayCursor {
             expected: durable.head.clone(),
             game: candidate.fork(),
         });
-        for (seat, entry) in stream_entries(&before, &pubs)? {
-            self.recent.push(seat, entry);
-        }
+        self.recent.apply(&before.viewer_cursors, pubs);
         self.game = candidate;
         self.host = host;
         self.expected_head = durable.head;
@@ -2068,12 +2044,39 @@ mod tests {
                 )
                 .with_policy(2, Box::new(Broken), Duration::from_millis(50)),
         );
+        // Seat 0 follows its stream as a client does: each change rebuilds
+        // the digest it names, within one turn; each turn starts full.
+        let (mut cursor, mut view, mut changed, mut turns) = (0, None, 0, vec![]);
+        let mut follow = |worker: &Worker| loop {
+            let page = worker.stream_page(0, cursor, 32).unwrap().decode().unwrap();
+            for entry in page.entries {
+                match entry.publication {
+                    Publication::ViewReplaced { observation } => {
+                        turns.push(observation.view.turn.number);
+                        view = Some(serde_json::to_value(observation).unwrap());
+                    }
+                    Publication::ViewChanged { changes, digest } => {
+                        let view = view.as_mut().unwrap();
+                        crate::views::apply(view, &changes);
+                        assert_eq!(mtg_contracts::digest(view).unwrap(), digest);
+                        assert_eq!(view["view"]["turn"]["number"], turns[turns.len() - 1]);
+                        changed += 1;
+                    }
+                    _ => {}
+                }
+            }
+            cursor = page.next.get();
+            if !page.has_more {
+                return view.clone().unwrap();
+            }
+        };
         let mut human = Scripted::default();
         let mut status = worker.step(Instant::now(), Worker::advance).unwrap();
         for id in 0..60 {
             while matches!(status, ExecutionStatus::Running) {
                 status = worker.step(Instant::now(), Worker::advance).unwrap();
             }
+            follow(&worker);
             // Only the human seat is ever left to act.
             assert!(matches!(status, ExecutionStatus::Waiting));
             assert_eq!(worker.host.ready, [true, false, false, false]);
@@ -2093,6 +2096,13 @@ mod tests {
             ));
             status = ExecutionStatus::Running;
         }
+        let crate::protocol::ResumeState::Available { observation } =
+            worker.resume(0).unwrap().state
+        else {
+            panic!("committed view")
+        };
+        assert_eq!(follow(&worker), serde_json::to_value(observation).unwrap());
+        assert!(changed > 0 && turns.windows(2).any(|pair| pair[0] < pair[1]));
         // The scripted seat plays: lands reach its battlefield.
         assert!(
             observe(&worker.game, 3)
@@ -2266,12 +2276,12 @@ mod tests {
             validator
                 .validate(&serde_json::to_value(&resume).unwrap())
                 .unwrap();
-            assert!(
+            assert_eq!(
                 worker
                     .stream_page(seat, resume.next.get(), 32)
                     .unwrap()
-                    .entries
-                    .is_empty()
+                    .entries,
+                0
             );
         }
         assert_eq!(head, worker.head);
@@ -2291,18 +2301,6 @@ mod tests {
                 .candidates
                 .is_empty()
         );
-        let streamed = worker
-            .stream_page(seat, 0, 32)
-            .unwrap()
-            .entries
-            .into_iter()
-            .rev()
-            .find_map(|entry| match entry.publication {
-                crate::protocol::Publication::ViewReplaced { observation } => Some(observation),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(&streamed, observation);
         worker.clock(ClockControl::Pause, now(&worker)).unwrap();
         let paused = worker.resume(seat).unwrap();
         assert_eq!(before.state, paused.state);
@@ -2429,6 +2427,8 @@ mod tests {
                 worker
                     .stream_page(seat, 0, 32)
                     .unwrap()
+                    .decode()
+                    .unwrap()
                     .entries
                     .iter()
                     .all(|entry| !matches!(entry.publication, Publication::Outcome { .. }))
@@ -2471,7 +2471,7 @@ mod tests {
         ));
         let pages = |worker: &Worker| {
             [0, head - 65, head - 64, head - 3]
-                .map(|after| worker.stream_page(0, after, 32).unwrap())
+                .map(|after| worker.stream_page(0, after, 32).unwrap().decode().unwrap())
         };
         let before = pages(&worker);
         // Cursors older than the ring skip to the latest publication of each kind.
@@ -2636,7 +2636,7 @@ mod tests {
             }
         );
         for seat in 0..4u8 {
-            let page = worker.stream_page(seat, 0, 32).unwrap();
+            let page = worker.stream_page(seat, 0, 32).unwrap().decode().unwrap();
             assert_eq!(
                 page.entries
                     .iter()
@@ -2926,7 +2926,7 @@ mod tests {
                     }],
                 },
             ];
-            let page = StreamPage {
+            let page = crate::protocol::StreamPage {
                 protocol_version: crate::protocol::PROTOCOL_VERSION,
                 entries: vec![StreamEntry {
                     cursor: Counter::new(1),
@@ -2937,8 +2937,11 @@ mod tests {
                 next: Counter::new(1),
                 has_more: false,
             };
-            let text = checked_publication(&page).unwrap();
-            assert_eq!(strict_read::<StreamPage>(&text).unwrap(), page);
+            let text = serde_json::to_string(&page).unwrap();
+            assert_eq!(
+                strict_read::<crate::protocol::StreamPage>(&text).unwrap(),
+                page
+            );
             let text = checked_resume(&resume).unwrap();
             assert_eq!(
                 strict_read::<crate::protocol::SeatResume>(&text).unwrap(),

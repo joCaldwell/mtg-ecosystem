@@ -4,8 +4,7 @@ use crate::codec::exact as strict_read;
 use crate::file_lock::FileLock;
 use crate::protocol::{
     CommandEnvelope, CommandExecution, CommandExecutionStatus, Counter, ExecutionStatus,
-    Publication, RejectionReason, ResumeState, RulesResult, StreamEntry, StreamPage,
-    SubmissionResult, checked_publication,
+    Publication, RejectionReason, ResumeState, RulesResult, StreamEntry, SubmissionResult,
 };
 use mtg_contracts::{canonical, sha256};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -58,7 +57,7 @@ pub struct Transition {
     pub state_sha256: Option<String>,
     pub record: Value,
     pub command: Option<CommandCommit>,
-    pub publications: [Vec<Publication>; 4],
+    pub publications: [Vec<crate::views::Encoded>; 4],
     pub execution_updates: Vec<ExecutionUpdate>,
 }
 #[derive(Debug, PartialEq, Eq)]
@@ -130,30 +129,27 @@ fn latest_entries(connection: &Connection, seat: u8) -> Result<(u64, Vec<StreamE
     for row in rows {
         let (kind, cursor, body) = row.map_err(error)?;
         let cursor = u64::try_from(cursor).map_err(error)?;
-        let page: StreamPage = strict_read(&body.ok_or("resume publication exceeds bound")?)?;
-        if page.protocol_version != crate::protocol::PROTOCOL_VERSION
-            || page.entries.len() != 1
-            || page.has_more
-            || page.next.get() != cursor
-            || page.entries[0].cursor != page.next
-            || cursor == 0
-            || cursor > head
-        {
+        if cursor == 0 || cursor > head {
             return Err("invalid resume publication".into());
         }
-        let entry = page.entries.into_iter().next().expect("checked one entry");
-        if kind != publication_kind(&entry.publication)
-            || matches!(&entry.publication, Publication::ViewReplaced { observation } if observation.view.viewer.0 != seat)
+        let publication: Publication =
+            strict_read(&body.ok_or("resume publication exceeds bound")?)?;
+        if kind != publication_kind(&publication)
+            || matches!(&publication, Publication::ViewReplaced { observation } if observation.view.viewer.0 != seat)
         {
             return Err("invalid resume publication kind or viewer".into());
         }
-        entries.push(entry);
+        entries.push(StreamEntry {
+            cursor: Counter::new(cursor),
+            publication,
+        });
     }
     Ok((head, entries))
 }
 pub(crate) fn publication_kind(publication: &Publication) -> &'static str {
     match publication {
         Publication::ViewReplaced { .. } => "view_replaced",
+        Publication::ViewChanged { .. } => "view_changed",
         Publication::Lifecycle { .. } => "lifecycle",
         Publication::Outcome { .. } => "outcome",
     }
@@ -175,6 +171,7 @@ pub(crate) fn resume_publications(
             }
             Publication::Lifecycle { status } => lifecycle = Some(status),
             Publication::Outcome { result } => outcome = Some(result),
+            Publication::ViewChanged { .. } => return Err("resume row holds changes".into()),
         }
     }
     Ok(CommittedPublications {
@@ -196,7 +193,7 @@ pub struct MatchStore {
     /// step's state digest, by `end_batch`.
     deferred: Option<DurableRecord>,
     /// Each seat's newest publication of each kind in this batch, by cursor.
-    latest: std::collections::BTreeMap<(u8, &'static str), (i64, StreamPage)>,
+    latest: std::collections::BTreeMap<(u8, &'static str), (i64, std::sync::Arc<str>)>,
     // Drop the SQLite connection before releasing ownership.
     _owner_lock: FileLock,
     generation: u64,
@@ -259,11 +256,11 @@ struct TransitionRows<'a> {
     generation: u64,
     expected: &'a Head,
     next: &'a Head,
-    publications: [Vec<Publication>; 4],
+    publications: [Vec<crate::views::Encoded>; 4],
     command: Option<(u8, String, String, String)>,
     execution_updates: Vec<ExecutionUpdate>,
 }
-type LatestRow = (u8, &'static str, i64, StreamPage);
+type LatestRow = (u8, &'static str, i64, std::sync::Arc<str>);
 fn insert_record(connection: &Connection, record: &DurableRecord) -> Result<(), String> {
     let body = canonical(record)?;
     if body.len() > MAX_RECORD_BYTES {
@@ -283,15 +280,11 @@ fn write_latest(
     connection: &Connection,
     rows: impl IntoIterator<Item = LatestRow>,
 ) -> Result<(), String> {
-    for (seat, kind, cursor, page) in rows {
-        let body = checked_publication(&page)?;
-        if body.len() > MAX_VIEW_BYTES {
-            return Err("publication entry exceeds bound".into());
-        }
+    for (seat, kind, cursor, body) in rows {
         connection
             .execute(
                 "INSERT INTO latest VALUES(?1,?2,?3,?4) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
-                params![seat, kind, cursor, body],
+                params![seat, kind, cursor, &*body],
             )
             .map_err(error)?;
     }
@@ -300,7 +293,7 @@ fn write_latest(
 /// A batch's in-memory rows and its last record, bound to the step's digest.
 fn write_batch_tail(
     connection: &Connection,
-    latest: std::collections::BTreeMap<(u8, &'static str), (i64, StreamPage)>,
+    latest: std::collections::BTreeMap<(u8, &'static str), (i64, std::sync::Arc<str>)>,
     deferred: Option<DurableRecord>,
     state_sha256: Option<String>,
 ) -> Result<Option<Head>, String> {
@@ -365,27 +358,14 @@ fn write_transition(
             )
             .map_err(error)?;
         for publication in publications {
-            if matches!(&publication, Publication::ViewReplaced { observation } if observation.view.viewer.0 != seat)
-            {
+            if publication.viewer.is_some_and(|viewer| viewer != seat) {
                 return Err("projection viewer does not match private stream seat".into());
             }
+            if publication.latest.len() > MAX_VIEW_BYTES {
+                return Err("publication entry exceeds bound".into());
+            }
             cursor = cursor.checked_add(1).ok_or("viewer cursor exhausted")?;
-            let entry = StreamEntry {
-                cursor: Counter::new(u64::try_from(cursor).map_err(error)?),
-                publication,
-            };
-            let page = StreamPage {
-                protocol_version: crate::protocol::PROTOCOL_VERSION,
-                entries: vec![entry],
-                next: Counter::new(u64::try_from(cursor).map_err(error)?),
-                has_more: false,
-            };
-            latest.push((
-                seat,
-                publication_kind(&page.entries[0].publication),
-                cursor,
-                page,
-            ));
+            latest.push((seat, publication.kind, cursor, publication.latest));
         }
         tx.execute(
             "UPDATE viewer_heads SET cursor=?2 WHERE seat=?1",

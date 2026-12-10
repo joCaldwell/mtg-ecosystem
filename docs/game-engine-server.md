@@ -28,6 +28,8 @@ Kind: Contract.
 - Transport counters and core quantities encode as exact decimal strings.
 - Each authenticated seat has a private revisioned stream: ≤32 entries per page, ≤20 s long poll.
 - The worker pages each seat's last 64 entries from memory; an older cursor gets the latest publication of each kind and skips forward.
+- A seat's view arrives whole (`view_replaced`) only as its first view, the first of each turn, or for a resume or older cursor. Otherwise `view_changed` carries the changes from that seat's previous permitted view plus the SHA-256 of the new full view's canonical JSON. A client that misses the digest reads `resume`; there are no periodic full sends.
+- Each view is serialised once in the worker; the parent forwards page bytes raw. The site and relay gzip bodies of 1 KiB or more.
 - Stale payment advice returns `409`.
 
 ## Automated seats

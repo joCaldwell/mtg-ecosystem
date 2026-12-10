@@ -1,9 +1,12 @@
-//! Worker-memory private stream pages. Durable storage keeps only each seat's
-//! latest publication per kind (`store::resume_publications`); this ring keeps
-//! the last `RECENT` entries per seat for event paging. A cursor older than the
-//! ring receives the latest publication of each kind, exactly as a resume does.
-use crate::protocol::{Counter, Publication, StreamEntry, StreamPage};
-use std::collections::VecDeque;
+//! Worker-memory private stream pages, kept as the bytes `views::Encoded`
+//! serialised once. Durable storage keeps only each seat's latest publication
+//! per kind (`store::resume_publications`); this ring keeps the last `RECENT`
+//! entries per seat for event paging. A cursor older than the ring receives
+//! the latest publication of each kind (a full view), exactly as a resume does.
+use crate::protocol::{StreamEntry, StreamPage};
+use crate::views::{Encoded, Staged};
+use serde_json::Value;
+use std::{collections::VecDeque, sync::Arc};
 
 /// The web table log compares up to 64 consecutive views (`TRAIL_STEPS`).
 pub(crate) const RECENT: usize = 64;
@@ -16,41 +19,74 @@ const PAGE_BYTES: usize = 2 * 1024 * 1024;
 const _: () =
     assert!(crate::store::MAX_VIEW_BYTES < PAGE_BYTES && PAGE_BYTES < crate::ipc::MAX_FRAME_BYTES);
 
-pub(crate) fn kind(publication: &Publication) -> usize {
-    match publication {
-        Publication::ViewReplaced { .. } => 0,
-        Publication::Lifecycle { .. } => 1,
-        Publication::Outcome { .. } => 2,
+fn kind(kind: &str) -> usize {
+    match kind {
+        "view_replaced" => 0,
+        "lifecycle" => 1,
+        _ => 2,
+    }
+}
+
+/// One stream page as JSON (`protocol::StreamPage`) and its entry count.
+#[derive(Clone, Debug)]
+pub struct Page {
+    pub entries: u32,
+    pub json: String,
+}
+impl Page {
+    pub fn decode(&self) -> Result<StreamPage, String> {
+        serde_json::from_str(&self.json).map_err(|e| e.to_string())
     }
 }
 
 #[derive(Default)]
 pub(crate) struct Recent {
-    entries: [VecDeque<StreamEntry>; 4],
-    latest: [[Option<StreamEntry>; 3]; 4],
+    entries: [VecDeque<(u64, Arc<str>)>; 4],
+    latest: [[Option<(u64, Arc<str>)>; 3]; 4],
+    /// Each seat's latest view, the base its next changes are computed from.
+    views: [Option<Value>; 4],
 }
 impl Recent {
-    pub(crate) fn push(&mut self, seat: usize, entry: StreamEntry) {
+    pub(crate) fn view(&self, seat: usize) -> Option<&Value> {
+        self.views[seat].as_ref()
+    }
+    /// Appends one committed transition after each seat's prior cursor.
+    pub(crate) fn apply(&mut self, cursors: &[u64; 4], staged: Staged) {
+        for (seat, view) in staged.views.into_iter().enumerate() {
+            for (offset, publication) in staged.rows[seat].iter().enumerate() {
+                self.push(seat, cursors[seat] + offset as u64 + 1, publication);
+            }
+            if view.is_some() {
+                self.views[seat] = view;
+            }
+        }
+    }
+    fn push(&mut self, seat: usize, cursor: u64, publication: &Encoded) {
         let ring = &mut self.entries[seat];
         if ring.len() == RECENT {
             ring.pop_front();
         }
-        self.latest[seat][kind(&entry.publication)] = Some(entry.clone());
-        ring.push_back(entry);
+        self.latest[seat][kind(publication.kind)] = Some((cursor, publication.latest.clone()));
+        ring.push_back((cursor, publication.wire.clone()));
     }
-    /// This seat's latest publication of each kind, by cursor.
-    pub(crate) fn latest(&self, seat: usize) -> Vec<StreamEntry> {
+    fn latest(&self, seat: usize) -> Vec<(u64, Arc<str>)> {
         let mut rows: Vec<_> = self.latest[seat].iter().flatten().cloned().collect();
-        rows.sort_by_key(|entry| entry.cursor.get());
+        rows.sort_by_key(|(cursor, _)| *cursor);
         rows
     }
-    pub(crate) fn page(
-        &self,
-        seat: u8,
-        after: u64,
-        head: u64,
-        limit: u32,
-    ) -> Result<StreamPage, String> {
+    /// This seat's latest publication of each kind, by cursor.
+    pub(crate) fn latest_entries(&self, seat: usize) -> Result<Vec<StreamEntry>, String> {
+        self.latest(seat)
+            .into_iter()
+            .map(|(cursor, body)| {
+                Ok(StreamEntry {
+                    cursor: crate::protocol::Counter::new(cursor),
+                    publication: serde_json::from_str(&body).map_err(|e| e.to_string())?,
+                })
+            })
+            .collect()
+    }
+    pub(crate) fn page(&self, seat: u8, after: u64, head: u64, limit: u32) -> Result<Page, String> {
         if seat >= 4 || !(1..=PAGE_ENTRIES).contains(&limit) {
             return Err("invalid private page bound".into());
         }
@@ -59,39 +95,42 @@ impl Recent {
         }
         let index = usize::from(seat);
         let ring = &self.entries[index];
-        let candidates: Vec<StreamEntry> = if ring
-            .front()
-            .is_some_and(|first| first.cursor.get() <= after + 1)
-        {
-            ring.iter()
-                .filter(|entry| entry.cursor.get() > after)
-                .take(limit as usize)
-                .cloned()
-                .collect()
-        } else {
-            self.latest(index)
-                .into_iter()
-                .filter(|entry| entry.cursor.get() > after)
-                .take(limit as usize)
-                .collect()
-        };
-        let mut bytes = 0;
-        let mut entries = Vec::with_capacity(candidates.len());
-        for entry in candidates {
-            bytes += serde_json::to_vec(&entry).map_err(|e| e.to_string())?.len();
-            if bytes > PAGE_BYTES && !entries.is_empty() {
+        let candidates: Vec<(u64, Arc<str>)> =
+            if ring.front().is_some_and(|(first, _)| *first <= after + 1) {
+                ring.iter()
+                    .filter(|(cursor, _)| *cursor > after)
+                    .take(limit as usize)
+                    .cloned()
+                    .collect()
+            } else {
+                self.latest(index)
+                    .into_iter()
+                    .filter(|(cursor, _)| *cursor > after)
+                    .take(limit as usize)
+                    .collect()
+            };
+        let mut json = String::from(r#"{"entries":["#);
+        let (mut count, mut next) = (0, after);
+        for (cursor, publication) in candidates {
+            if json.len() + publication.len() > PAGE_BYTES && count > 0 {
                 break;
             }
-            entries.push(entry);
+            if count > 0 {
+                json.push(',');
+            }
+            json.push_str(&format!(
+                r#"{{"cursor":"{cursor}","publication":{publication}}}"#
+            ));
+            (count, next) = (count + 1, cursor);
         }
-        let next = entries
-            .last()
-            .map_or_else(|| Counter::new(after), |entry| entry.cursor.clone());
-        Ok(StreamPage {
-            protocol_version: crate::protocol::PROTOCOL_VERSION,
-            has_more: next.get() < head,
-            entries,
-            next,
+        json.push_str(&format!(
+            r#"],"has_more":{},"next":"{next}","protocol_version":{}}}"#,
+            next < head,
+            crate::protocol::PROTOCOL_VERSION
+        ));
+        Ok(Page {
+            entries: count,
+            json,
         })
     }
 }

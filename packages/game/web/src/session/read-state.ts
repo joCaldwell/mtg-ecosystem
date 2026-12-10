@@ -57,6 +57,8 @@ export function streamRead(binding: ReadBinding, previous: SeatResume, page: Str
         break;
       case 'lifecycle': next = { ...next, next: entry.cursor, lifecycle: entry.publication.status }; break;
       case 'outcome': next = { ...next, next: entry.cursor, outcome: entry.publication.result }; break;
+      // The controller resolves changes to full views first (SDK resolvePage).
+      case 'view_changed': throw new SessionFailure('incompatible');
     }
   }
   if (page.next !== next.next) throw new SessionFailure('incompatible');
