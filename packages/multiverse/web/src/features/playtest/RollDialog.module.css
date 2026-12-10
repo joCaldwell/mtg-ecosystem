@@ -495,7 +495,7 @@
 @media (max-width: 480px) {
   .top .mode { padding-inline: var(--s-2); gap: var(--s-1); }
 }
-.felt {
+.tray {
   --game-die-text: var(--text);
   --game-die-bg: var(--bg);
   --game-die-sans: var(--font-sans);

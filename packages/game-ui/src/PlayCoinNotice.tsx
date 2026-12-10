@@ -118,7 +118,7 @@ export function PlayCoinNotice({ frame, outcome, anchor, dockSeat, early, announ
     </div>
     {dice ? <div className={styles.roll}>
       <div className={styles.dice}>{dice.map((die, index) => <span key={index} className={styles.die} data-tumble={!landed || undefined}>
-        <DieShape sides={die.sides} value={die.value} blurred={!landed} />
+        <DieShape sides={die.sides} value={landed ? die.value : null} blurred={!landed} />
       </span>)}</div>
       <strong data-landing={!landed || undefined}>{dice.length > 1 ? dice.reduce((sum, die) => sum + die.value, 0) : dice[0]?.value}</strong>
     </div> : <PlayCoins coins={coins} animate={!(expired && landed)} landed={landed} compact />}

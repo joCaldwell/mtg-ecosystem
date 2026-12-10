@@ -28,7 +28,8 @@ export function PlayFaceView({ face, textOnly = false, className }: { face: Play
  * fades in over it. `failed`: text only. */
 type ArtPhase = 'wait' | 'text' | 'art' | 'fade' | 'failed';
 /** A refused download (the image proxy is busy under a burst of requests)
- * is asked for again after these delays, then left as text. */
+ * is asked for again after about these delays, spread so a refused board
+ * does not return as one burst, then left as text. */
 const ART_RETRY_MS = [1000, 3000, 8000];
 
 function ArtFace({ src, className, children }: { src: string; className: string; children: ReactNode }) {
@@ -39,7 +40,7 @@ function ArtFace({ src, className, children }: { src: string; className: string;
   // Before the first paint: an image already in memory shows at once.
   useLayoutEffect(() => {
     const el = img.current;
-    if (el?.complete) { setPhase(el.naturalWidth > 0 ? 'art' : 'failed'); return; }
+    if (el?.complete) { if (el.naturalWidth > 0) setPhase('art'); else setRefused(true); return; }
     const timer = setTimeout(() => setPhase((p) => p === 'wait' ? 'text' : p), ART_GRACE_MS);
     return () => clearTimeout(timer);
   }, []);
@@ -49,7 +50,7 @@ function ArtFace({ src, className, children }: { src: string; className: string;
     const delay = ART_RETRY_MS[attempt];
     if (delay === undefined) { setPhase('failed'); return; }
     setPhase((p) => p === 'wait' ? 'text' : p);
-    const timer = setTimeout(() => { setRefused(false); setAttempt((n) => n + 1); }, delay);
+    const timer = setTimeout(() => { setRefused(false); setAttempt((n) => n + 1); }, delay * (0.5 + Math.random()));
     return () => clearTimeout(timer);
   }, [refused, attempt]);
   function loaded() {
