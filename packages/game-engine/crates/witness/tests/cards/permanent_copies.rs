@@ -17,6 +17,7 @@ const DIREGRAF_GHOUL: &str = record!("6048fc70-0dcc-4b54-977d-16e240225f82");
 const SPARK_DOUBLE: &str = record!("8dcb35e5-ae44-455f-86e3-4a77d496ff34");
 const PHYREXIAN_METAMORPH: &str = record!("340bbe8b-e987-4c3e-ab4e-9dee63e57d4f");
 const VESUVA: &str = record!("4001b868-ada1-43f4-92e2-27ab0e80c913");
+const CURSED_MIRROR: &str = record!("4d67e2a7-4aa7-44cc-853b-500d7aac046d");
 
 fn the_token(g: &Game) -> ObjectId {
     let mut ids: Vec<_> = g
@@ -341,4 +342,22 @@ fn clone_sculpting_steel_and_entry_copy_exceptions() {
             .iter()
             .any(|r| !r.copy_exceptions.is_empty())
     );
+
+    // Cursed Mirror is an Angel with haste until cleanup; a Clone of it stays one (CR 514.2,
+    // 611.2a, 707.2). Search refuses copies (COR-28).
+    let mut g = setup(
+        &[CURSED_MIRROR, CLONE, EXALTED_ANGEL],
+        "0B Exalted Angel; 0H Cursed Mirror; 0H Clone; 0B Mountain; 0B Island*6; libs Forest*20",
+    );
+    exec(
+        &mut g,
+        "play 1 pay=3,4,5 prio; choice; pickc 0; settle; play 2 pay=6,7,8,9 prio; choice; pickc 1; settle; chk has_kw 1=Haste; restore; recover",
+    );
+    let search = SearchWorldWitness::new(&g).capture(PlayerId(0), Budget::unlimited());
+    let Err(SearchRejection::UnsupportedHistory(path)) = search else {
+        panic!()
+    };
+    assert!(path.ends_with("].state"), "COR-28: {path}");
+    exec(&mut g, "next_turn");
+    check(&g, "has_kw 2=Haste; subtypes 2=Angel; kind 1=Artifact");
 }
