@@ -17,3 +17,6 @@
   padding-top: 0;
   border-top: 0;
 }
+
+/* Section heads at one size, a step above the fields under them. */
+.cards h2 { font-size: var(--text-xl); }

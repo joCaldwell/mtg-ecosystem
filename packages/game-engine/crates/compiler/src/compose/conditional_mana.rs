@@ -3,7 +3,7 @@
 //! production per branch, and a controller-relative board or land-play test.
 //! The block account proves the printed sentence; this module lowers its
 //! typed reading.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 pub(super) fn reject() -> Failure {

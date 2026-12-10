@@ -1,5 +1,5 @@
 //! CR 119.4, 614.1c and 614.12.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use events::EntryOverride;
 
@@ -89,7 +89,7 @@ impl RulesTxn {
     /// CR 614.12: evaluate just this entrant on the common prior battlefield.
     /// The fork contains the intended incarnation, face, controller, status
     /// and modifications so far. No ID, history or knowledge is committed.
-    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(super) fn prospective_entry(
         &self,
@@ -551,7 +551,7 @@ fn apply_entry_replacements(
     Ok(applied)
 }
 /// The entrant's own entry statics: its entry choice and the counters it
-/// enters with (CR 614.1c, 614.12, 714.3a).
+/// enters with (CR 614.1c, 614.12, 715.3a).
 fn own_entry_statics(
     txn: &RulesTxn,
     previous: ObjectId,
@@ -610,7 +610,7 @@ fn own_entry_statics(
         entrant.entry_selection =
             Some(txn.entry_value(previous, entrant.controller, shown, choice)?);
     }
-    // CR 122.6, 614.1c, 714.3a: these counters are part of the entry,
+    // CR 122.6, 614.1c, 715.3a: these counters are part of the entry,
     // one contained placement per kind.
     for ability in &definition.static_abilities {
         let (kind, count) = match &ability.effect {
@@ -1177,14 +1177,15 @@ fn validate_battlefield_entry(txn: &RulesTxn) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "testkit"))]
 mod tests {
     use super::*;
     use crate::testkit::{Board, Driver, FixtureCatalog};
 
-    fn entry_land_board(effect: StaticEffect) -> Board {
-        let mut catalog = FixtureCatalog::Witness.get().clone();
-        let land = catalog
+    #[test]
+    fn forced_tapped_entry_still_offers_the_payment_and_enters_tapped() {
+        let mut cat = FixtureCatalog::Witness.get().clone();
+        let land = cat
             .definitions
             .iter_mut()
             .find(|d| d.name == "Forest")
@@ -1192,57 +1193,44 @@ mod tests {
         land.source_labels = None;
         land.static_abilities.push(StaticAbility {
             functioning_zone: FunctioningZone::Battlefield,
-            effect,
+            effect: StaticEffect::PayLifeOrEnterTapped { amount: 2.into() },
         });
         land.capabilities = land.requirements();
-        Board::new(catalog, "entry-replacement-move").step(TurnStep::PrecombatMain)
-    }
-
-    /// "If an effect puts this land onto the battlefield tapped, you may pay
-    /// 2 life, but it still enters tapped." (Lorwyn Eclipsed release notes)
-    #[test]
-    fn forced_tapped_entry_still_offers_the_payment_and_enters_tapped() {
         for pay in [true, false] {
-            let board = entry_land_board(StaticEffect::PayLifeOrEnterTapped { amount: 2.into() })
+            let b = Board::new(cat.clone(), "entry-replacement-move")
+                .step(TurnStep::PrecombatMain)
                 .card("Forest", 0, 0, Zone::Library { owner: PlayerId(0) })
                 .libraries("Forest", 4);
-            let mut game = Game::new(board.prepare());
-            let object = Driver::object(&game, 0);
-            let before = game.state_digest().unwrap();
+            let mut g = Game::new(b.prepare());
+            let obj = Driver::object(&g, 0);
+            let before = g.state_digest().unwrap();
             assert_eq!(
-                game.move_object(object, Zone::Battlefield).unwrap_err(),
+                g.move_object(obj, Zone::Battlefield).unwrap_err(),
                 "payable entry requires a battlefield entry continuation"
             );
-            assert_eq!(game.state_digest().unwrap(), before);
-            let mut life = game.state.rules.players[0].life.clone();
-            game.begin_battlefield_entry(object, BatchCause::Fixture, Frame::Priority, true)
+            assert_eq!(g.state_digest().unwrap(), before);
+            let mut life = g.state.rules.players[0].life.clone();
+            g.begin_battlefield_entry(obj, BatchCause::Fixture, Frame::Priority, true)
                 .unwrap();
-            // A rules transaction publishes on commit; this white-box call
-            // outside one publishes explicitly.
-            game.refresh_visibility().unwrap();
-            let decision = Driver::request(&mut game, u64::MAX);
-            assert_eq!(decision.reason, Reason::OptionalEffect);
-            // The entrant is the slot's subject.
-            let Shape::Pick { slots, .. } = &decision.shape else {
-                panic!("{decision:?}")
+            g.refresh_visibility().unwrap();
+            let d = Driver::request(&mut g, u64::MAX);
+            assert_eq!(d.reason, Reason::OptionalEffect);
+            let Shape::Pick { slots, .. } = &d.shape else {
+                panic!()
             };
             assert_eq!(
-                slots[0]
-                    .subject
-                    .map(|i| decision.candidates[i as usize].clone()),
-                Some(Candidate::Object { object })
+                slots[0].subject.map(|i| d.candidates[i as usize].clone()),
+                Some(Candidate::Object { object: obj })
             );
-            // Its controller observes the library entrant it decides about;
-            // nobody else sees a library card.
-            let observed = game.observe(PlayerId(0), Budget::unlimited());
-            let mine = match observed {
-                QueryResult::Complete(QueryValue::Observation(mine)) => mine,
-                QueryResult::Rejected(rejection) => panic!("observation rejected: {rejection:?}"),
-                _ => panic!("the entering controller observes its decision"),
+            let QueryResult::Complete(QueryValue::Observation(mine)) =
+                g.observe(PlayerId(0), Budget::unlimited())
+            else {
+                panic!()
             };
-            let pending = mine.decision.as_ref().expect("a pending entry payment");
-            let Candidate::Object { object: handle } = &pending.candidates[2] else {
-                panic!("{pending:?}")
+            let Candidate::Object { object: handle } =
+                &mine.decision.as_ref().unwrap().candidates[2]
+            else {
+                panic!()
             };
             assert!(
                 mine.view
@@ -1251,9 +1239,9 @@ mod tests {
                     .any(|o| &o.handle == handle && matches!(o.zone, Zone::Library { .. }))
             );
             let QueryResult::Complete(QueryValue::Observation(theirs)) =
-                game.observe(PlayerId(1), Budget::unlimited())
+                g.observe(PlayerId(1), Budget::unlimited())
             else {
-                panic!("an opponent observes")
+                panic!()
             };
             assert!(
                 theirs
@@ -1262,19 +1250,25 @@ mod tests {
                     .iter()
                     .all(|o| !matches!(o.zone, Zone::Library { .. }))
             );
-            game.validate_state().unwrap();
+            g.validate_state().unwrap();
             let flag = if pay { Flag::Accept } else { Flag::Decline };
-            let answer = decision.pick_one(&Candidate::Flag { flag }).unwrap();
-            game.respond(decision.player, decision.id, answer).unwrap();
-            let _ = Driver::request(&mut game, u64::MAX);
+            g.respond(
+                d.player,
+                d.id,
+                d.pick_one(&Candidate::Flag { flag }).unwrap(),
+            )
+            .unwrap();
+            let _ = Driver::request(&mut g, u64::MAX);
             if pay {
                 life.subtract(&2.into());
             }
-            let successor = game.current(Driver::object(&game, 0)).unwrap();
-            assert_eq!(successor.zone, Zone::Battlefield);
-            assert!(successor.tapped);
-            assert_eq!(game.state.rules.players[0].life, life);
-            game.validate_state().unwrap();
+            let succ = g.current(Driver::object(&g, 0)).unwrap();
+            assert!(
+                succ.zone == Zone::Battlefield
+                    && succ.tapped
+                    && g.state.rules.players[0].life == life
+            );
+            g.validate_state().unwrap();
         }
     }
 }

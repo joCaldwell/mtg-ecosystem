@@ -4,7 +4,7 @@
 //! commander's owner chooses its destination, and the found group moves
 //! together (CR 701.23e, 903.9b). A departing chooser's answer is withdrawn
 //! before it can move their cards (CR 800.4a).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::engine::kir::exec::library::{EntryQuestion, EntryReveals};
 use crate::engine::replacement::ReplacementChoice;

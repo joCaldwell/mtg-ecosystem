@@ -1,10 +1,13 @@
+/* The phone deck's head (DESIGN.md, Plate): the commander plate beside the
+   name, then one line of facts. True black; nothing sits on the art. */
 .head {
   display: grid;
-  gap: var(--s-3);
-  padding: var(--s-4) var(--s-5) var(--s-5);
+  gap: var(--s-4);
+  padding: var(--s-3) var(--s-5) var(--s-6);
+  border-bottom: 1px solid var(--line);
 }
 
-.navigation { display: flex; align-items: center; gap: var(--s-5); }
+.navigation { display: flex; align-items: center; justify-content: space-between; gap: var(--s-5); }
 .archiveNotice { color: var(--text-soft); font-size: var(--text-sm); }
 .back {
   flex: none;
@@ -15,40 +18,39 @@
   color: var(--muted);
 }
 
-.top { font-size: var(--art-editor-title-phone); line-height: var(--art-editor-leading); }
-.lifecycle { margin-inline-start: var(--s-1); vertical-align: middle; }
+.lead { display: grid; grid-template-columns: var(--deck-head-plate-w-phone) minmax(0, 1fr); align-items: start; gap: var(--s-5); }
+.named { display: grid; justify-items: start; gap: var(--s-3); min-width: 0; }
 .title {
-  display: inline;
-  min-width: 0;
-  font-size: var(--art-editor-title-phone);
-  line-height: var(--art-editor-leading);
-  letter-spacing: var(--art-editor-tracking);
-  font-weight: 650;
+  font-family: var(--font-heading);
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-heading);
+  letter-spacing: var(--tracking-heading);
+  line-height: var(--leading-display);
   overflow-wrap: anywhere;
 }
+.commanders { color: var(--text-soft); font-size: var(--text-md); overflow-wrap: anywhere; }
 
-.meta {
+.facts {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-4);
-  color: var(--muted);
-  font-size: var(--text-sm);
+  gap: 0 var(--s-5);
+  color: var(--text-soft);
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
 }
-
-.meta a {
+.facts a {
   display: inline-flex;
   align-items: center;
   gap: var(--s-2);
   min-height: var(--tap);
-  color: var(--muted);
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--faint);
+  text-underline-offset: var(--s-1);
 }
 
-.waiting { margin: 0 calc(var(--s-6) * -1); }
-
-.commanders { min-height: var(--tap); display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-4); color: var(--text-soft); font-size: var(--text-sm); }
-
-.head .commanders button {
+.commanders button {
   --commander-hit-pad: calc((var(--tap) - 1em * var(--leading)) / 2 + var(--s-1) / 2);
   display: inline-block;
   min-height: 0;
@@ -56,13 +58,14 @@
   margin-block: calc(-1 * var(--commander-hit-pad));
   line-height: inherit;
   border-bottom: 0;
+  color: var(--text);
   text-decoration: underline dotted;
   text-decoration-color: var(--faint);
   text-underline-offset: var(--s-1);
 }
-.head .commanders button:hover { text-decoration-color: var(--sel); }
+.commanders button:hover { text-decoration-color: var(--sel); }
 
-.readDeck, .reviewInbox {
+.reviewInbox {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -73,9 +76,9 @@
   background: var(--button-bg);
   box-shadow: var(--edge);
   color: var(--text);
+  font-size: var(--text-sm);
   font-weight: var(--weight-button);
   text-decoration: none;
+  white-space: nowrap;
 }
-.readDeck:hover, .reviewInbox:hover { background: var(--button-bg-hover); box-shadow: var(--edge-hover); }
-.readDeck { width: 100%; }
-.reviewInbox { font-size: var(--text-sm); white-space: nowrap; }
+.reviewInbox:hover { background: var(--button-bg-hover); box-shadow: var(--edge-hover); }

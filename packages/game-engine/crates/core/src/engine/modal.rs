@@ -9,7 +9,7 @@
 //! lists of printed mode indices. Each occurrence has its own targets and
 //! antecedent scope, and resolves in printed order (CR 700.2d, 608.2c).
 //! The public stack exposes the full index list and its union mask.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use chosen_cost::{ChosenFunding, FundingVerdict};
 use costs::SpellCostChoices;

@@ -2,7 +2,7 @@
 use super::*;
 
 /// CR 121.1–121.2c: a count read once and applied one card at a time in APNAP order.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(super) fn lower(cx: &mut StepCx<'_>, draw: &ast::EffectDraw) -> Result<Instruction, Failure> {
     let ast::EffectDraw {
         optional,

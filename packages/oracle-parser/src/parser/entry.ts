@@ -1,6 +1,6 @@
 // Battlefield-entry changes apply to the entering event itself (CR 614.1c–d,
 // 614.12, 122.6, 303.4f–h, 508.4), never later counter/attachment instructions.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, BattlefieldEntryModifiers, Condition, Effect, GainedAbility, ObjectFilter, ObjectRef, PlayerRef, StaticEffect } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseCostList } from "./costs.ts";
@@ -95,7 +95,7 @@ export function parseBattlefieldEntryDetails(c: Cursor, died?: ObjectRef): Entry
     for (;;) {
       const joined = c.attempt(c => c.word("and") !== null && c.isWord("tapped", "attacking", "blocking", "attached", "with", "transformed", "converted", "face") ? true : null);
       if (c.isWord("transformed", "converted")) {
-        // CR 712.14a: enters with its back face up.
+        // CR 712.11a: enters with its back face up.
         if (entry.face) return null;
         entry.face = c.word("transformed", "converted") as "transformed" | "converted";
       } else if (c.isWord("face")) {
@@ -149,7 +149,7 @@ export function parseBattlefieldEntryDetails(c: Cursor, died?: ObjectRef): Entry
         break;
       }
     }
-    // CR 712.15a: a face-down double-faced permanent cannot also be transformed.
+    // CR 712.12a: a face-down double-faced permanent cannot also be transformed.
     if (entry.face && entry.faceDown) return null;
     return { ...details, ...(Object.keys(entry).length ? { entry } : {}) };
   });

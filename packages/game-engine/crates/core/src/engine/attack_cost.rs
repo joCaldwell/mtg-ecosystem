@@ -8,9 +8,9 @@
 //! abilities (CR 508.1i) and spends mana (CR 508.1j). Each chosen creature
 //! still controlled by the player then becomes an attacker (CR 508.1k). A
 //! declaration the player can't pay is illegal and the game returns to the
-//! declaration (CR 508.1, 733.1): reversible mana activations are undone
+//! declaration (CR 508.1, 734.1): reversible mana activations are undone
 //! when the player asks, and the player declares again.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{StaticEffect, StaticRule};
 
@@ -155,7 +155,7 @@ impl RulesTxn {
         declaration_tap_recorded(self, object)
     }
 
-    /// CR 733.1: an abandoned declaration undoes its own taps without
+    /// CR 734.1: an abandoned declaration undoes its own taps without
     /// creating untap occurrences. Retained mana has its own undo authority.
     #[inline]
     pub(super) fn undo_declaration_taps(&mut self) -> Result<(), String> {
@@ -170,7 +170,7 @@ impl RulesTxn {
         attack_payment_request(self, payment)
     }
 
-    /// CR 508.1, 733.1: an unpaid declaration is illegal; the game returns
+    /// CR 508.1, 734.1: an unpaid declaration is illegal; the game returns
     /// to the declaration. Mana activations are reversed where they can be
     /// when `undo` asks for it.
     #[inline]

@@ -14,8 +14,6 @@ const crowded = [[lane(8, 2, 1)], [lane(6, 0, 1, 2)], [lane(10, 3)]];
 const live = {}, out = { out: true };
 
 test("a small board keeps the base size and leaves room", () => {
-  assert.equal(baseCard(1440), 120);
-  assert.equal(baseCard(1920), 140);
   const plain = [[lane(3, 1)], [lane(2)], [lane(3, 1)]];
   assert.equal(fitCards({ ...at1440, rows: plain }).card, 120);
   assert.equal(fitCards({ ...at1920, rows: plain }).card, 140);

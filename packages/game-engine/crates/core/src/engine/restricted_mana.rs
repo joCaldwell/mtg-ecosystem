@@ -1,6 +1,6 @@
-//! CR 106.4, 106.6, 601.2h, 602.2b and 733 (2026-09-25). Restricted mana
+//! CR 106.4, 106.6, 601.2h, 602.2b and 734 (2026-11-06). Restricted mana
 //! is stored by spending predicate and color and offered by payment context.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 pub(super) fn credit(pool: &mut Vec<RestrictedMana>, unit: &RestrictedMana) {

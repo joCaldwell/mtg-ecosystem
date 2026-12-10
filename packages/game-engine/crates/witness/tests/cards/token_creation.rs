@@ -1,545 +1,282 @@
-//! Counted and specified token creation from exact current-cut source on
-//! private boards (CR 111.1-111.4, 111.10, 608.2h, 614.1c): predefined
-//! Treasures from a reviewed trigger, a count read as the ability resolves,
-//! "a token for each [filter]", keywords and tokens entering tapped. Tokens
-//! one instruction creates enter in one event, so each sees the others
-//! enter (CR 603.2c). Every board is checked for state validity, a snapshot
-//! round trip and journal replay at every quantum.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! Counted/specified token creation (Treasures, resolution-time counts, tapped, X) and verified
+//! 256-token capacity truncation across replay, live journal, and pods. CR 111.1-4/10, 603.2c, 608.2h, 614.1c, 903.3.
 use mtg_contracts::kir::{Amount, Verb};
 use mtg_core::testkit::*;
-mod predefined;
+use mtg_witness::{check, exec, record, run, setup};
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+mod predefined;
 
 const RAPACIOUS_DRAGON: &str = record!("0944ec2e-1dd9-459f-8f1d-667242cf52fe");
 const GOBLIN_PIKER: &str = record!("50608184-90d3-43d2-a221-deb186c78323");
 const KRENKO_MOB_BOSS: &str = record!("68418069-f615-40ef-ae0d-764192acae00");
 const SECURE_THE_WASTES: &str = record!("b2347910-d6c6-4681-8316-7ef27056485c");
 const OVERSEER_OF_THE_DAMNED: &str = record!("c1f085ce-5b52-45b3-aef0-f77f36b3da36");
+const CAPACITY_FAULT: &str = "token capacity exceeded";
 
-const P0: PlayerId = PlayerId(0);
-const P1: PlayerId = PlayerId(1);
-
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen token witness failed: {result:?}");
-    };
-    *definition
-}
-
-fn board(records: &[&str]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in records {
-        catalog.definitions.push(lowered(raw));
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r5-token-creation-witness").step(TurnStep::PrecombatMain)
-}
-
-/// Libraries come after the numbered cards, so card ids follow the board.
-fn game(b: Board) -> Game {
-    Game::with_trace(
-        b.libraries("Island", 6).seed([7; 32]).prepare(),
-        TraceMode::Detailed,
-    )
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-}
-
-/// Pass priority until the stack is empty, then check and replay.
-fn resolve(g: &mut Game) {
-    for _ in 0..24 {
-        let d = Driver::request(g, u64::MAX);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            break;
-        }
-        Driver::pass(g);
-    }
-    assert!(g.state.rules.stack.is_empty());
-    checked(g);
-    assert_recoverable((&*g).into());
-}
-
-/// The battlefield tokens `player` controls named `name`.
-fn tokens(g: &Game, player: PlayerId, name: &str) -> Vec<Object> {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| {
-            o.zone == Zone::Battlefield
-                && o.controller == player
-                && g.state.rules.tokens.contains_key(&o.id.card)
-                && g.copiable_definition(o.id).is_ok_and(|d| d.name == name)
-        })
-        .cloned()
-        .collect()
-}
-
-fn bolt(g: &mut Game, bolt: u32, target: ObjectId, mana: &[u32]) {
-    Driver::cast(g, CardId(bolt));
-    Driver::pick_object(g, target);
-    Driver::pay(g, mana);
-}
-
-/// Rapacious Dragon: "When this creature enters, create two Treasure
-/// tokens." The two Treasures come from one reviewed enters trigger
-/// (CR 111.10a); one then pays for Lightning Bolt and is sacrificed.
 #[test]
-fn rapacious_dragon_creates_two_treasures_and_one_pays_for_a_spell() {
-    let mut b = board(&[RAPACIOUS_DRAGON])
-        .permanent_or_hand("Rapacious Dragon", 0, 0, true)
-        .permanent_or_hand("Lightning Bolt", 0, 0, true);
-    for _ in 0..5 {
-        b = b.permanent_or_hand("Mountain", 0, 0, false);
-    }
-    let mut g = game(b.permanent_or_hand("Grizzly Bears", 1, 1, false));
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[2, 3, 4, 5, 6]);
-    resolve(&mut g);
-    let treasures = tokens(&g, P0, "Treasure Token");
-    assert_eq!(treasures.len(), 2);
-    assert!(treasures.iter().all(|t| !t.tapped));
-    let c = g.characteristics(treasures[0].id).unwrap();
-    assert_eq!(c.kind, CardKind::Artifact);
-    assert_eq!(c.subtypes, vec!["Treasure".to_string()]);
-    let bear = Driver::object(&g, 7);
-    Driver::cast(&mut g, CardId(1));
-    Driver::pick_object(&mut g, bear);
-    // CR 111.10a: "{T}, Sacrifice this token: Add one mana of any color."
-    let d = Driver::request(&mut g, u64::MAX);
-    let source = d
-        .index(&Candidate::Action {
-            action: Action::ActivateMana {
-                object: treasures[0].id,
-            },
-        })
-        .unwrap();
-    Driver::answer(
+fn token_creation_treasures_counts_tapped_and_x() {
+    let mut g = setup(
+        &[RAPACIOUS_DRAGON],
+        "any; 0H Rapacious Dragon; 0H Lightning Bolt; 0B Mountain*5; 1B Grizzly Bears; libs Island*6",
+    );
+    exec(&mut g, "play 0 pay=2,3,4,5,6 check");
+    let tr = g.tokens(0, Some("Treasure Token"));
+    assert!(tr.len() == 2 && tr.iter().all(|&t| !g.current(t).unwrap().tapped));
+    let c = g.characteristics(tr[0]).unwrap();
+    assert!(c.kind == CardKind::Artifact && c.subtypes == ["Treasure"]);
+    exec(
         &mut g,
-        u64::MAX,
-        Answer::Pay {
-            pay: PayAnswer::Activate { source },
-        },
+        &format!(
+            "cast 1; t 7; mana {}; col R; finish_undo; settle",
+            tr[0].card.0
+        ),
     );
-    let d = Driver::request(&mut g, u64::MAX);
-    assert!(matches!(d.reason, Reason::ManaColor { .. }), "{d:?}");
-    let red = d.pick_one(&Candidate::Color { color: Color::R }).unwrap();
-    g.respond(d.player, d.id, red).unwrap();
-    Driver::answer(
-        &mut g,
-        u64::MAX,
-        Answer::Pay {
-            pay: PayAnswer::Finish {
-                undo_on_failure: true,
-            },
-        },
-    );
-    g.complete_test_mana();
-    resolve(&mut g);
-    assert!(g.object_id(treasures[0].id.card).is_none());
-    assert_eq!(tokens(&g, P0, "Treasure Token").len(), 1);
-    assert_eq!(
-        g.state.rules.objects[&bear.card].zone,
-        Zone::Graveyard { owner: P1 }
-    );
-}
+    assert!(g.object_id(tr[0].card).is_none());
+    check(&g, "tok 0:Treasure Token=1; zone 7=G1");
 
-/// Krenko, Mob Boss: "{T}: Create X 1/1 red Goblin creature tokens, where
-/// X is the number of Goblins you control." X is read as the ability
-/// resolves (CR 608.2h): a Goblin bolted in response is not counted. The
-/// tokens enter in one event, so Soul's Attendant triggers once for each
-/// (CR 603.2c).
-#[test]
-fn krenko_counts_goblins_as_the_ability_resolves() {
     for respond in [false, true] {
-        let mut g = game(
-            board(&[KRENKO_MOB_BOSS, GOBLIN_PIKER])
-                .permanent_or_hand("Lightning Bolt", 0, 0, true)
-                .permanent_or_hand("Krenko, Mob Boss", 1, 0, false)
-                .permanent_or_hand("Goblin Piker", 0, 0, false)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Soul's Attendant", 0, 0, false)
-                .commander(CardId(1)),
+        let mut g = setup(
+            &[KRENKO_MOB_BOSS, GOBLIN_PIKER],
+            "any; 0H Lightning Bolt; 1>0B! Krenko, Mob Boss; 0B Goblin Piker; 0B Mountain; 0B Soul's Attendant; libs Island*6",
         );
         assert!(crate::has_verb(
-            g.copiable_definition(Driver::object(&g, 1)).unwrap(),
-            |verb| matches!(
-                verb,
+            g.copiable_definition(g.obj(1)).unwrap(),
+            |v| matches!(
+                v,
                 Verb::CreateTokens {
                     count: Amount::Count { .. },
                     ..
                 }
-            ),
+            )
         ));
-        let krenko = Driver::object(&g, 1);
-        Driver::action(
+        exec(
             &mut g,
-            Action::ActivateAbility {
-                object: krenko,
-                ability: ActivatedAbilityIdentity::Printed { index: 0 },
+            if respond {
+                "act 1; play 0 t=2 pay=3 prio"
+            } else {
+                "act 1"
             },
         );
-        if respond {
-            let piker = Driver::object(&g, 2);
-            bolt(&mut g, 0, piker, &[3]);
-        }
-        // Resolve the bolt (if any) and Krenko's ability, stopping when the
-        // Goblins have entered. Two simultaneous entries put two Soul's
-        // Attendant triggers up for ordering; one goes straight to the stack.
-        let expected = if respond { 1 } else { 2 };
-        let mut triggered = 0;
-        for _ in 0..16 {
-            let d = Driver::request(&mut g, u64::MAX);
+        let want = if respond { 1 } else { 2 };
+        let trigs = loop {
+            let d = g.req();
             if d.reason == Reason::OrderTriggers {
-                triggered = d.candidates.len();
-                break;
+                break d.candidates.len();
             }
-            assert_eq!(d.reason, Reason::Priority, "{d:?}");
-            if !tokens(&g, P0, "Goblin Token").is_empty() {
-                triggered = g.state.rules.stack.len();
-                break;
+            if !g.tokens(0, Some("Goblin Token")).is_empty() {
+                break g.state.rules.stack.len();
             }
             Driver::pass(&mut g);
-        }
-        assert_eq!(triggered, expected, "one trigger per token");
-        let goblins = tokens(&g, P0, "Goblin Token");
-        assert_eq!(goblins.len(), expected, "respond {respond}");
-        // CR 111.2, 903.3: the borrowed commander's controller creates
-        // and owns the tokens. Commander designation stays with the card.
-        assert_eq!(g.state.rules.cards[&krenko.card].owner, P1);
-        assert!(g.commander_ledger().history(krenko.card).is_some());
-        for goblin in &goblins {
-            assert_eq!(g.state.rules.cards[&goblin.id.card].owner, P0);
-            assert!(g.commander_ledger().history(goblin.id.card).is_none());
-        }
-        let created = g
-            .trace
-            .records
-            .iter()
-            .find_map(|record| {
-                let EvidenceRecord::Batch { batch } = &record.record else {
-                    return None;
-                };
-                batch.occurrences.iter().find_map(|occurrence| {
-                    if let EventFacts {
-                        creation: Some(TokenCreation { objects, .. }),
-                        ..
-                    } = &occurrence.actual
-                    {
-                        Some(objects)
-                    } else {
-                        None
-                    }
-                })
-            })
-            .unwrap();
-        assert_eq!(
-            created,
-            &goblins.iter().map(|goblin| goblin.id).collect::<Vec<_>>()
+        };
+        let gobs = g.tokens(0, Some("Goblin Token"));
+        assert!(
+            trigs == want
+                && gobs.len() == want
+                && g.state.rules.cards[&CardId(1)].owner == PlayerId(1)
+                && g.commander_ledger().history(CardId(1)).is_some()
         );
-        let c = g.characteristics(goblins[0].id).unwrap();
-        assert_eq!((c.power, c.toughness), (Some(1.into()), Some(1.into())));
-        assert_eq!(c.colors, vec![Color::R]);
-        assert_eq!(c.subtypes, vec!["Goblin".to_string()]);
-        checked(&g);
-        assert_recoverable((&g).into());
+        assert!(
+            gobs.iter()
+                .all(|&id| g.state.rules.cards[&id.card].owner == PlayerId(0)
+                    && g.commander_ledger().history(id.card).is_none())
+        );
+        let created = g
+            .trace()
+            .occurrences()
+            .find_map(|o| o.actual.creation.as_ref().map(|c| &c.objects))
+            .unwrap();
+        let ch = g.characteristics(gobs[0]).unwrap();
+        assert!(
+            created == &gobs
+                && ch.power == Some(1.into())
+                && ch.toughness == Some(1.into())
+                && ch.colors == [Color::R]
+                && ch.subtypes == ["Goblin"]
+        );
+        g.checked_recoverable();
     }
-}
 
-/// Overseer of the Damned: "Whenever a nontoken creature an opponent
-/// controls dies, create a tapped 2/2 black Zombie creature token." The
-/// token enters tapped (CR 614.1c).
-#[test]
-fn overseer_of_the_damned_creates_a_tapped_zombie() {
-    let mut g = game(
-        board(&[OVERSEER_OF_THE_DAMNED])
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Overseer of the Damned", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false),
+    let g = run(
+        &[OVERSEER_OF_THE_DAMNED],
+        "any; 0H Lightning Bolt; 0B Overseer of the Damned; 0B Mountain; 1B Grizzly Bears; libs Island*6",
+        "play 0 t=3 pay=2 check",
+        "tok 0:Zombie Token=1",
     );
-    let bear = Driver::object(&g, 3);
-    bolt(&mut g, 0, bear, &[2]);
-    resolve(&mut g);
-    let zombies = tokens(&g, P0, "Zombie Token");
-    assert_eq!(zombies.len(), 1);
-    assert!(zombies[0].tapped);
-    let c = g.characteristics(zombies[0].id).unwrap();
-    assert_eq!((c.power, c.toughness), (Some(2.into()), Some(2.into())));
-    assert_eq!(c.colors, vec![Color::B]);
+    let z = g.tokens(0, Some("Zombie Token"))[0];
+    let ch = g.characteristics(z).unwrap();
+    assert!(
+        g.current(z).unwrap().tapped
+            && ch.power == Some(2.into())
+            && ch.toughness == Some(2.into())
+            && ch.colors == [Color::B]
+    );
+
+    run(
+        &[SECURE_THE_WASTES],
+        "any; 0H Secure the Wastes; 0B Plains*3; libs Island*6",
+        "cast 0; x 2; pay 1,2,3; settle",
+        "tok 0:Warrior Token=2",
+    );
 }
 
-/// Secure the Wastes: "Create X 1/1 white Warrior creature tokens." The
-/// announced X opens the counted token cell; no fixed count is printed.
 #[test]
-fn secure_the_wastes_reads_the_announced_x() {
-    let mut b = board(&[SECURE_THE_WASTES]).permanent_or_hand("Secure the Wastes", 0, 0, true);
-    for _ in 0..3 {
-        b = b.permanent_or_hand("Plains", 0, 0, false);
-    }
-    let mut g = game(b);
-    Driver::cast(&mut g, CardId(0));
-    let decision = Driver::request(&mut g, u64::MAX);
-    assert_eq!(decision.reason, Reason::AnnounceX);
-    g.respond(
-        decision.player,
-        decision.id,
-        Answer::Number { value: 2.into() },
+fn krenko_capacity_truncation_verified_across_replay_live_journal_and_pods() {
+    use mtg_sim::{
+        play::{OutcomeClass, replay_live_admitted, run_prepared, verify_prepared},
+        pods::testkit,
+        policy::Policy,
+    };
+    use serde_json::{Value, json};
+    let catalog = mtg_witness::catalog(&[KRENKO_MOB_BOSS, GOBLIN_PIKER]);
+    let prepared = Board::from_catalog(catalog.clone(), "r5-token-capacity-witness")
+        .battlefield(0, "Krenko, Mob Boss")
+        .battlefield_n(0, "Goblin Piker", 256)
+        .libraries("Mountain", 2)
+        .seed([7; 32])
+        .prepare();
+    let mut live = Vec::new();
+    let ev = run_prepared(
+        *mtg_sim::SIM_BUILD,
+        &catalog,
+        prepared.clone(),
+        (),
+        PlayerId(0),
+        false,
+        Policy::Develop,
+        [0; 4],
+        1024,
+        None,
+        |r| {
+            serde_json::to_writer(&mut live, r).map_err(|e| e.to_string())?;
+            live.push(b'\n');
+            Ok(())
+        },
     )
     .unwrap();
-    Driver::pay(&mut g, &[1, 2, 3]);
-    resolve(&mut g);
-    assert_eq!(tokens(&g, P0, "Warrior Token").len(), 2);
-}
+    let trunc = format!("resource_truncation: {CAPACITY_FAULT}");
+    assert!(ev.outcome == trunc && ev.turns == 1 && ev.winner.is_none());
+    let recs: Vec<Value> = live
+        .split(|&b| b == b'\n')
+        .filter(|l| !l.is_empty())
+        .map(|l| serde_json::from_slice(l).unwrap())
+        .collect();
 
-/// Krenko, Mob Boss beside 256 Goblin Pikers, ready in a precombat main phase,
-/// asks for 257 Goblins, past the engine's 256 live-token capacity. That
-/// capacity is a finite engine resource, not a rule, so a driven game ends as a
-/// typed resource truncation, never a rules fault. The 41-turn Krenko mirror
-/// that reaches the same fault from an opening is the slow-tier `mtg-sim`
-/// witness; these boards prove the same claims per PR.
-fn krenko_capacity_board() -> (Catalog, Prepared) {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog
-        .definitions
-        .extend([lowered(KRENKO_MOB_BOSS), lowered(GOBLIN_PIKER)]);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut board = Board::new(catalog.clone(), "r5-token-capacity-witness")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Krenko, Mob Boss", 0, 0, false);
-    for _ in 0..256 {
-        board = board.permanent_or_hand("Goblin Piker", 0, 0, false);
-    }
-    let prepared = board.libraries("Mountain", 2).seed([7; 32]).prepare();
-    (catalog, prepared)
-}
-
-const CAPACITY_FAULT: &str = "token capacity exceeded";
-
-/// The capacity board's match evidence and the live journal records it wrote
-/// (a header, the accepted inputs and a footer), driven once per test binary.
-struct CapacityMatch {
-    prepared: Prepared,
-    evidence: mtg_sim::play::Evidence<()>,
-    records: Vec<serde_json::Value>,
-}
-
-fn krenko_capacity_match() -> &'static CapacityMatch {
-    use mtg_sim::{play::run_prepared, policy::Policy};
-    static MATCH: std::sync::OnceLock<CapacityMatch> = std::sync::OnceLock::new();
-    MATCH.get_or_init(|| {
-        let (catalog, prepared) = krenko_capacity_board();
-        let mut live = Vec::new();
-        let evidence = run_prepared(
-            *mtg_sim::SIM_BUILD,
-            &catalog,
-            prepared.clone(),
-            (),
-            P0,
-            false,
-            Policy::Develop,
-            [0; 4],
-            1024,
-            None,
-            |record| {
-                serde_json::to_writer(&mut live, record).map_err(|e| e.to_string())?;
-                live.push(b'\n');
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert_eq!(
-            evidence.outcome,
-            format!("resource_truncation: {CAPACITY_FAULT}")
-        );
-        assert_eq!((evidence.turns, evidence.winner), (1, None));
-        let records = live
-            .split(|byte| *byte == b'\n')
-            .filter(|line| !line.is_empty())
-            .map(|line| serde_json::from_slice(line).unwrap())
-            .collect();
-        CapacityMatch {
-            prepared,
-            evidence,
-            records,
+    let replay_live = |inputs: &[Value], footer: &Value| {
+        let mut bytes = Vec::new();
+        for r in inputs.iter().chain([footer]) {
+            serde_json::to_writer(&mut bytes, r).unwrap();
+            bytes.push(b'\n');
         }
-    })
-}
+        replay_live_admitted(
+            *mtg_sim::SIM_BUILD,
+            std::io::Cursor::new(bytes),
+            |(): ()| Ok(prepared.clone()),
+        )
+    };
 
-/// Verify a live journal of `inputs` closed by `footer`.
-fn replay_capacity_live(
-    prepared: &Prepared,
-    inputs: &[serde_json::Value],
-    footer: &serde_json::Value,
-) -> Result<serde_json::Value, String> {
-    let mut bytes = Vec::new();
-    for record in inputs.iter().chain([footer]) {
-        serde_json::to_writer(&mut bytes, record).unwrap();
-        bytes.push(b'\n');
-    }
-    mtg_sim::play::replay_live_admitted(
-        *mtg_sim::SIM_BUILD,
-        std::io::Cursor::new(bytes),
-        |(): ()| Ok(prepared.clone()),
-    )
-}
-
-/// Both match verifiers reject `claim`, a (live footer field, evidence
-/// field, value) forgery of the truncation, from the same accepted inputs.
-fn assert_capacity_claim_rejected(claim: (&str, &str, serde_json::Value)) {
-    let CapacityMatch {
-        prepared,
-        evidence,
-        records,
-    } = krenko_capacity_match();
-    let (footer_field, evidence_field, value) = claim;
-    let mut claimed = serde_json::to_value(evidence).unwrap();
-    claimed[evidence_field] = value.clone();
-    let claimed: mtg_sim::play::Evidence<()> = serde_json::from_value(claimed).unwrap();
-    assert!(mtg_sim::play::verify_prepared(prepared.clone(), &claimed).is_err());
-    let (footer, inputs) = records.split_last().unwrap();
-    let mut forged = footer.clone();
-    forged[footer_field] = value;
-    assert!(replay_capacity_live(prepared, inputs, &forged).is_err());
-}
-
-/// Both match verifiers reproduce the typed fault from the accepted inputs at
-/// the recorded boundary, reject forged claims, and verify host stops.
-#[test]
-fn krenko_past_token_capacity_is_a_verified_typed_truncation() {
-    let CapacityMatch {
-        prepared,
-        evidence,
-        records,
-    } = krenko_capacity_match();
-    let verified = mtg_sim::play::verify_prepared(prepared.clone(), evidence).unwrap();
-    let fault = serde_json::to_value(&verified.resource_fault).unwrap();
+    let verified = verify_prepared(prepared.clone(), &ev).unwrap();
+    let fj = serde_json::to_value(&verified.resource_fault).unwrap();
     assert_eq!(
-        fault,
-        serde_json::json!({"fault":"token_capacity_exceeded","capacity":256,"created":0,"requested":257})
+        fj,
+        json!({"fault":"token_capacity_exceeded","capacity":256,"created":0,"requested":257})
     );
     assert_eq!(
-        verified.report(&evidence.final_state_sha256),
-        serde_json::json!({
-            "status": "match_replay_verified",
-            "state_sha256": evidence.final_state_sha256,
-            "outcome_verification": "resource_truncation",
-            "resource_fault": fault,
-            "losses": [],
+        verified.report(&ev.final_state_sha256),
+        json!({
+            "status":"match_replay_verified","state_sha256":ev.final_state_sha256,
+            "outcome_verification":"resource_truncation","resource_fault":fj,"losses":[],
         })
     );
-    let (footer, inputs) = records.split_last().unwrap();
-    let report = replay_capacity_live(prepared, inputs, footer).unwrap();
-    assert_eq!(report["status"], "live_journal_footer_verified");
-    assert_eq!(report["outcome_verification"], "resource_truncation");
-    assert_eq!(report["diagnostic_stop_reason_verified"], true);
-    assert_eq!(report["resource_fault"], fault);
-    assert_eq!(report["accepted_inputs"], evidence.decisions);
-    assert_eq!(report["rule_boundary"], evidence.rule_steps);
-    assert_eq!(report["state_sha256"], evidence.final_state_sha256);
+    let (footer, inputs) = recs.split_last().unwrap();
+    let rep = replay_live(inputs, footer).unwrap();
+    assert!(
+        rep["status"] == "live_journal_footer_verified"
+            && rep["outcome_verification"] == "resource_truncation"
+            && rep["diagnostic_stop_reason_verified"] == true
+            && rep["resource_fault"] == fj
+            && rep["accepted_inputs"] == ev.decisions
+            && rep["rule_boundary"] == ev.rule_steps
+            && rep["state_sha256"] == ev.final_state_sha256
+    );
 
-    assert_capacity_claim_rejected((
-        "outcome",
-        "outcome",
-        serde_json::json!(format!("fault: {CAPACITY_FAULT}")),
-    ));
+    let forged_val = json!(format!("fault: {CAPACITY_FAULT}"));
+    let mut claimed = serde_json::to_value(&ev).unwrap();
+    claimed["outcome"] = forged_val.clone();
+    assert!(
+        verify_prepared::<()>(prepared.clone(), &serde_json::from_value(claimed).unwrap()).is_err()
+    );
+    let mut ff = footer.clone();
+    ff["outcome"] = forged_val;
+    assert!(replay_live(inputs, &ff).is_err());
 
     let (_, prefix) = inputs.split_last().unwrap();
-    let mut journal = evidence.journal.clone();
-    journal.decisions.pop();
-    let stopped = Game::replay_with_trace(prepared.clone(), &journal, TraceMode::Off).unwrap();
-    let mut host_footer = footer.clone();
-    host_footer["outcome"] = "host_limit".into();
-    host_footer["state_sha256"] = stopped.state_digest().unwrap().into();
-    host_footer["rule_boundary"] = stopped.rule_boundary().into();
-    let report = replay_capacity_live(prepared, prefix, &host_footer).unwrap();
-    assert_eq!(report["outcome_verification"], "nonterminal_stop_only");
-    assert_eq!(report["diagnostic_stop_reason_verified"], false);
-    assert_eq!(report["resource_fault"], serde_json::Value::Null);
-    assert_eq!(report["accepted_inputs"], evidence.decisions - 1);
-    host_footer["outcome"] = format!("resource_truncation: {CAPACITY_FAULT}").into();
-    assert!(replay_capacity_live(prepared, prefix, &host_footer).is_err());
-}
-
-/// The sampled-pod proof and shared end classifier verify the typed fault at
-/// the recorded boundary and reject other claims.
-#[test]
-fn krenko_capacity_truncation_proves_its_typed_fault_through_pods() {
-    use mtg_sim::{play::OutcomeClass, pods::testkit};
-    let (catalog, prepared) = krenko_capacity_board();
-    let truncated = testkit::truncate(&catalog, prepared);
-    let game = truncated.game();
-    assert_eq!(truncated.detail(), CAPACITY_FAULT);
-    assert_eq!(
-        game.state_digest().unwrap(),
-        krenko_capacity_match().evidence.final_state_sha256
+    let mut j = ev.journal.clone();
+    j.decisions.pop();
+    let stopped = Game::replay_with_trace(prepared.clone(), &j, TraceMode::Off).unwrap();
+    let mut hf = footer.clone();
+    hf["outcome"] = "host_limit".into();
+    hf["state_sha256"] = stopped.state_digest().unwrap().into();
+    hf["rule_boundary"] = stopped.rule_boundary().into();
+    let hr = replay_live(prefix, &hf).unwrap();
+    assert!(
+        hr["outcome_verification"] == "nonterminal_stop_only"
+            && hr["diagnostic_stop_reason_verified"] == false
+            && hr["resource_fault"].is_null()
+            && hr["accepted_inputs"] == ev.decisions - 1
     );
-    let fault = game.typed_fault().unwrap();
-    truncated.prove(&catalog, fault, CAPACITY_FAULT).unwrap();
+    hf["outcome"] = trunc.clone().into();
+    assert!(replay_live(prefix, &hf).is_err());
+
+    let t = testkit::truncate(&catalog, prepared.clone());
+    assert!(
+        t.detail() == CAPACITY_FAULT && t.game().state_digest().unwrap() == ev.final_state_sha256
+    );
+    let fault = t.game().typed_fault().unwrap();
+    t.prove(&catalog, fault, CAPACITY_FAULT).unwrap();
     let mut moved = serde_json::to_value(fault).unwrap();
     moved["requested"] = 63.into();
-    let moved: RuleFault = serde_json::from_value(moved).unwrap();
     assert_eq!(
-        truncated.prove(&catalog, &moved, CAPACITY_FAULT),
+        t.prove(
+            &catalog,
+            &serde_json::from_value(moved).unwrap(),
+            CAPACITY_FAULT
+        ),
         Err("replayed resource fault diverged".into())
     );
     assert_eq!(
-        truncated.prove(&catalog, fault, "stack capacity exceeded"),
+        t.prove(&catalog, fault, "stack capacity exceeded"),
         Err("replayed resource truncation diverged".into())
     );
 
-    let CapacityMatch {
-        prepared, evidence, ..
-    } = krenko_capacity_match();
-    let replay_to = |boundary| {
-        Game::replay_to_boundary(
-            prepared.clone(),
-            &evidence.journal,
-            boundary,
-            TraceMode::Off,
-        )
-        .unwrap()
-    };
-    let truncation = format!("resource_truncation: {CAPACITY_FAULT}");
-    let short = replay_to(evidence.rule_steps - 1);
-    assert_eq!(
-        testkit::verify_claim(&mut short.fork(), &truncation, None),
-        None
-    );
-    let base = replay_to(evidence.rule_steps);
+    let short = Game::replay_to_boundary(
+        prepared.clone(),
+        &ev.journal,
+        ev.rule_steps - 1,
+        TraceMode::Off,
+    )
+    .unwrap();
+    assert_eq!(testkit::verify_claim(&mut short.fork(), &trunc, None), None);
+    let base =
+        Game::replay_to_boundary(prepared, &ev.journal, ev.rule_steps, TraceMode::Off).unwrap();
     let mut end = base.fork();
     assert_eq!(
-        testkit::verify_claim(&mut end, &truncation, None),
+        testkit::verify_claim(&mut end, &trunc, None),
         Some(OutcomeClass::ResourceTruncation)
     );
-    assert_eq!(end.state_digest().unwrap(), evidence.final_state_sha256);
-    for (outcome, winner) in [
+    assert_eq!(end.state_digest().unwrap(), ev.final_state_sha256);
+    for (o, w) in [
         (format!("fault: {CAPACITY_FAULT}"), None),
         ("resource_truncation: stack capacity exceeded".into(), None),
         ("host_limit".into(), None),
         ("advance_limit".into(), None),
         ("draw".into(), None),
-        ("finished".into(), Some(P0)),
-        (truncation, Some(P0)),
+        ("finished".into(), Some(PlayerId(0))),
+        (trunc, Some(PlayerId(0))),
     ] {
         assert_eq!(
-            testkit::verify_claim(&mut base.fork(), &outcome, winner),
+            testkit::verify_claim(&mut base.fork(), &o, w),
             None,
-            "{outcome} {winner:?}"
+            "{o} {w:?}"
         );
     }
 }

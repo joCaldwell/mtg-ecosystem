@@ -1,7 +1,7 @@
 // CR 707.10, 707.10b-c, 115.7d-f: a stack copy is neither cast nor
 // activated. It retains the original decisions and an ability's source;
 // choosing new targets does not change modes or damage division.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Effect, ObjectFilter, ObjectRef, PlayerRef, Sentence, Trigger } from "../ast.ts";
 import { canonicalSubtypeName } from "../vocab.ts";
 import { Cursor } from "./cursor.ts";

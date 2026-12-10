@@ -1,67 +1,58 @@
 use super::*;
 
-fn fixture() -> Game {
-    Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()))
-}
-fn incomplete(result: QueryResult) -> Work {
-    match result {
-        QueryResult::Incomplete {
-            work,
-            required_minimum: 1,
-        } => work,
-        _ => panic!("expected suspended query work"),
-    }
-}
-
 #[test]
 fn initialization_and_first_body_prefix_recover_for_every_query_kind() {
-    let game = fixture();
-    let token = game.next_test_viewer_decision().id.clone();
+    let g = Game::new(FixtureCatalog::Base.admit(ScenarioConfig::land_return()));
+    let token = g.next_test_viewer_decision().id.clone();
+    let v = PlayerId(0);
     let queries = [
-        Query::Observe {
-            viewer: PlayerId(0),
-        },
-        Query::Decision {
-            viewer: PlayerId(0),
-        },
+        Query::Observe { viewer: v },
+        Query::Decision { viewer: v },
         Query::Check {
-            viewer: PlayerId(0),
+            viewer: v,
             token,
-            answer: Answer::Pick {
-                picks: vec![vec![0]],
-            },
+            answer: pass_pick(),
         },
         Query::Search {
-            viewer: PlayerId(0),
+            viewer: v,
             sampling_seed: "initialize-recovery".into(),
         },
     ];
-    let restored = Game::restore((*game.prepared).clone(), &game.snapshot().unwrap()).unwrap();
-    for query in queries {
-        let mut work = game.start_work(query).unwrap();
-        for initialized in [false, true] {
-            assert_eq!(matches!(work.data.task, Task::Initialize), !initialized);
-            let saved = game.save_work(&work).unwrap();
-            let envelope: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    let rest = Game::restore((*g.prepared).clone(), &g.snapshot().unwrap()).unwrap();
+    for q in queries {
+        let mut work = g.start_work(q).unwrap();
+        for init in [false, true] {
+            assert_eq!(matches!(work.data.task, Task::Initialize), !init);
+            let saved = g.save_work(&work).unwrap();
+            let env: serde_json::Value = serde_json::from_str(&saved).unwrap();
             assert_eq!(
-                envelope["work_version"],
+                env["work_version"],
                 mtg_core::testkit::formats::WORK_VERSION
             );
-            let cold = restored.restore_work(&saved).unwrap();
+            let cold = rest.restore_work(&saved).unwrap();
             assert_eq!(cold.data, work.data);
-            assert!(cold.belongs_to_viewer(PlayerId(0)));
-            assert!(!cold.belongs_to_viewer(PlayerId(1)));
-            let mut old = envelope.clone();
+            assert!(cold.belongs_to_viewer(v) && !cold.belongs_to_viewer(PlayerId(1)));
+            let mut old = env.clone();
             old["work_version"] = 23.into();
-            assert!(restored.restore_work(&old.to_string()).is_err());
-            let mut changed = envelope;
-            changed["data"]["units_done"] = (u64::from(initialized) + 1).into();
-            assert!(restored.restore_work(&changed.to_string()).is_err());
-            if !initialized {
-                work = incomplete(game.resume_work(work, Budget::new(1)));
+            assert!(rest.restore_work(&old.to_string()).is_err());
+            let mut ch = env;
+            ch["data"]["units_done"] = (u64::from(init) + 1).into();
+            assert!(rest.restore_work(&ch.to_string()).is_err());
+            if !init {
+                let r = g.resume_work(work, Budget::new(1));
+                let QueryResult::Incomplete {
+                    work: n,
+                    required_minimum: 1,
+                } = r
+                else {
+                    panic!()
+                };
+                work = n;
             }
         }
-        let expected = game.resume_work(work, Budget::unlimited());
-        assert!(matches!(expected, QueryResult::Complete(_)));
+        assert!(matches!(
+            g.resume_work(work, Budget::unlimited()),
+            QueryResult::Complete(_)
+        ));
     }
 }

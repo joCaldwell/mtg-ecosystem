@@ -1,6 +1,6 @@
 //! Funding codes certify what the choosing player can establish from the
 //! published pool and fixed-color intrinsic lands (CR 106, 302.6, 305.6).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use mtg_contracts::{
     CardKind, Catalog, ChosenCostAction, Color, KeywordAbility, Quantity, basic_land_color,
 };
@@ -206,100 +206,24 @@ pub(super) fn funding(
 mod tests {
     use super::*;
     use crate::catalog::ObservationCatalog;
-    use mtg_contracts::{
-        CURRENT_IR_VERSION, ManaSpendPermit, ManaUnitRule, RULES_EDITION, RULES_SHA256,
-        RestrictedMana,
-    };
+    use mtg_contracts::{CURRENT_IR_VERSION, RULES_EDITION, RULES_SHA256, RestrictedMana};
     use std::sync::Arc;
 
-    fn announce_x() -> (ObservationCatalog, Observation) {
-        let catalog = ObservationCatalog::new(Arc::new(Catalog {
+    #[test]
+    fn restricted_mana_leaves_intrinsic_supply_incomplete() {
+        let cat = ObservationCatalog::new(Arc::new(Catalog {
             schema_version: CURRENT_IR_VERSION,
             rules_edition: RULES_EDITION.into(),
             rules_sha256: RULES_SHA256.into(),
             definitions: vec![],
         }));
-        let player = PlayerId(0);
-        let view = PermittedView {
-            known_searched_hand: vec![],
-            known_library_positions: vec![],
-            revealed_library_cards: vec![],
-            revealed_face_down: vec![],
-            random_outcomes: vec![],
-            votes: vec![],
-            sacrifice_choices: vec![],
-            setup: None,
-            effects: vec![],
-            combat: vec![],
-            viewer: player,
-            active: Some(player),
-            turn_owner: player,
-            turn: TurnState::new(1, TurnStep::PrecombatMain),
-            live_turn_order: vec![player],
-            commanders: vec![],
-            priority: Some(player),
-            players: vec![VisiblePlayer {
-                monarch: false,
-                exile: vec![],
-                graveyard: vec![],
-                library_shuffles: 0,
-                poison_counters: 0.into(),
-                energy_counters: 0.into(),
-                player,
-                status: PlayerStatus::Live,
-                life: 40.into(),
-                mana: BTreeMap::from([(Color::C, 2.into())]),
-                restricted_mana: vec![],
-                hand_count: 0,
-                library_count: 0,
-                restrictions: vec![],
-            }],
-            objects: vec![],
-            stack: vec![],
-        };
-        let observation = Observation {
-            decision_context: None,
-            observation_version: 1,
-            view,
-            decision: Some(Decision {
-                id: DecisionToken("x".into()),
-                player,
-                reason: Reason::AnnounceX,
-                candidates: vec![],
-                shape: Shape::Number {
-                    min: 0.into(),
-                    max: None,
-                },
-            }),
-        };
-        (catalog, observation)
-    }
-
-    fn restricted_unit() -> RestrictedMana {
-        RestrictedMana {
-            restriction: ManaUnitRule::new(
-                vec![ManaSpendPermit::Activation {
-                    source: mtg_contracts::kir::Pred::default(),
-                    battlefield: false,
-                }],
-                None,
-            ),
-            color: Color::U,
-            amount: 1.into(),
-        }
-    }
-
-    #[test]
-    fn restricted_mana_leaves_intrinsic_supply_incomplete() {
-        let (catalog, mut observation) = announce_x();
         let pool = BTreeMap::from([(Color::C, 2.into())]);
-        assert_eq!(
-            intrinsic_supply(&catalog, &observation.view),
-            (pool.clone(), true)
-        );
-        observation.view.players[0]
-            .restricted_mana
-            .push(restricted_unit());
-        assert_eq!(intrinsic_supply(&catalog, &observation.view), (pool, false));
+        let turn = serde_json::to_string(&TurnState::new(1, TurnStep::PrecombatMain)).unwrap();
+        let raw = r#"{"viewer":0,"active":0,"turn_owner":0,"turn":$T,"live_turn_order":[0],"commanders":[],"priority":0,"objects":[],"stack":[],"players":[{"player":0,"status":"live","life":"40","mana":{"C":"2"},"restricted_mana":[],"hand_count":0,"library_count":0,"graveyard":[],"exile":[],"library_shuffles":0,"poison_counters":"0","energy_counters":"0","monarch":false,"restrictions":[]}],"effects":[],"combat":[]}"#;
+        let mut view: PermittedView = serde_json::from_str(&raw.replace("$T", &turn)).unwrap();
+        assert_eq!(intrinsic_supply(&cat, &view), (pool.clone(), true));
+        let rm: RestrictedMana = serde_json::from_str(r#"{"restriction":{"permit":[{"purchase":"activation","source":[],"battlefield":false}]},"color":"U","amount":"1"}"#).unwrap();
+        view.players[0].restricted_mana.push(rm);
+        assert_eq!(intrinsic_supply(&cat, &view), (pool, false));
     }
 }

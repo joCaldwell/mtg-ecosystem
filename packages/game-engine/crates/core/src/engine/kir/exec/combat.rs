@@ -1,6 +1,6 @@
 //! CR 608.2b, 611.2c, 514.2: a temporary combat restriction follows either
 //! the legal target incarnation or the current members of a stated class.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
 use mtg_contracts::kir::{CombatProhibitionScope as Scope, CombatRequirement, SetExpr, Until};
 

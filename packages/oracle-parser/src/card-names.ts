@@ -1,7 +1,7 @@
 // Literal names come from source data, never a title-case/prose heuristic.
 // CR 201.2, 201.4b–f, 201.5 distinguish literal names, individual face names,
 // and a source object's self-reference. Token names are separate (111.4).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 export interface CardNameSource {
   name: string;
   layout: string;

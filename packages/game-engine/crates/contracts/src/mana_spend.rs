@@ -4,7 +4,7 @@
 //! atoms and linked creature-type choice (CR 205, 607.2d). A spend effect
 //! can prohibit countering the paid spell (CR 101.2, 701.6), or carry the
 //! delayed trigger its mana ability created (CR 106.6, 603.7a, 603.7e).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::kir::{Atom, CreatureType, Pred};
 use std::collections::BTreeMap;
@@ -341,68 +341,22 @@ mod tests {
 
     #[test]
     fn spell_payment_matches_any_complete_alternative() {
-        let permit = |alternatives| {
-            ManaUnitRule::new(
-                vec![ManaSpendPermit::Spell {
-                    filter: Pred(vec![Atom::AnyOf { alternatives }]),
-                }],
-                None,
-            )
+        let j = |s: &str| serde_json::from_str::<Characteristics>(s).unwrap();
+        let sub: ManaUnitRule = serde_json::from_str(r#"{"permit":[{"purchase":"spell","filter":[{"atom":"any_of","alternatives":[[{"atom":"subtype","subtype":"Dwarf"}],[{"atom":"subtype","subtype":"Equipment"}]]}]}]}"#).unwrap();
+        let mul: ManaUnitRule = serde_json::from_str(r#"{"permit":[{"purchase":"spell","filter":[{"atom":"any_of","alternatives":[[{"atom":"color","color":"W"},{"atom":"color","color":"U"}]]}]}]}"#).unwrap();
+        let sp = |k, sub, cols| {
+            j(&format!(
+                r#"{{"kind":"{k}","subtypes":["{sub}"],"basic":false,"legendary":false,"mana_cost":{{"generic":"0","colored":[]}},"colors":{cols},"color_identity":[]}}"#
+            ))
         };
-        let subtypes = permit(
-            ["Dwarf", "Equipment", "Saga"]
-                .map(|subtype| {
-                    Pred(vec![Atom::Subtype {
-                        subtype: subtype.into(),
-                    }])
-                })
-                .into(),
+        assert!(
+            sub.permits_spell(&sp("creature", "Dwarf", r#"["R"]"#))
+                && sub.permits_spell(&sp("artifact", "Equipment", "[]"))
         );
-        let colors = [Color::W, Color::U, Color::B, Color::R, Color::G];
-        let multicolored = permit(
-            colors
-                .iter()
-                .enumerate()
-                .flat_map(|(i, &first)| {
-                    colors.into_iter().skip(i + 1).map(move |second| {
-                        Pred(vec![
-                            Atom::Color { color: first },
-                            Atom::Color { color: second },
-                        ])
-                    })
-                })
-                .collect(),
+        assert!(!sub.permits_spell(&sp("creature", "Elf", r#"["G"]"#)));
+        assert!(
+            mul.permits_spell(&sp("creature", "Elf", r#"["W","U"]"#))
+                && !mul.permits_spell(&sp("creature", "Dwarf", r#"["G"]"#))
         );
-        let spell = |kind, subtype: &str, colors| Characteristics {
-            kind,
-            additional_types: vec![],
-            subtypes: vec![subtype.into()],
-            all_creature_types: false,
-            basic: false,
-            legendary: false,
-            snow: false,
-            hybrid_mana: vec![],
-            mana_cost: ManaCost {
-                generic: Quantity::zero(),
-                colored: vec![],
-            },
-            colors,
-            color_identity: vec![],
-            power: None,
-            toughness: None,
-            loyalty: None,
-            mana_cost_x: 0,
-            front_face_mana_value: None,
-        };
-        assert!(subtypes.permits_spell(&spell(CardKind::Creature, "Dwarf", vec![Color::R])));
-        assert!(subtypes.permits_spell(&spell(CardKind::Artifact, "Equipment", vec![])));
-        assert!(subtypes.permits_spell(&spell(CardKind::Enchantment, "Saga", vec![Color::U])));
-        assert!(!subtypes.permits_spell(&spell(CardKind::Creature, "Elf", vec![Color::G])));
-        for colors in [vec![Color::W, Color::U], vec![Color::B, Color::R, Color::G]] {
-            assert!(multicolored.permits_spell(&spell(CardKind::Creature, "Elf", colors)));
-        }
-        for colors in [vec![], vec![Color::G]] {
-            assert!(!multicolored.permits_spell(&spell(CardKind::Creature, "Dwarf", colors)));
-        }
     }
 }

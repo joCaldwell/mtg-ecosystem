@@ -1,34 +1,15 @@
-//! Counted target occurrences and "target player or planeswalker" from
-//! exact current-cut source. One printed occurrence announces exactly N, or up
-//! to N, distinct objects in one pick; battlefield removal of the group is one
-//! simultaneous event; a member that left before resolution is skipped and
-//! the spell is countered only when every member is illegal.
-//! Pinned CR 115.1, 115.1d, 115.3, 120.3, 601.2c, 608.2b, 903.9b:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use super::*;
+//! Counted target occurrences: exact-N distinct pick, partial vs full departure fizzle, and
+//! up-to-N zero-target announcement, one simultaneous damage event. CR 115.1d, 115.3, 120.3,
+//! 601.2c, 608.2b, 608.2f.
+use mtg_core::testkit::*;
+use mtg_witness::{check, exec, record, run, setup};
 
-macro_rules! frozen {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+const WICKED_PACT: &str = record!("39e21a5a-b278-478a-854c-17695c0f6246");
+const INTO_THE_VOID: &str = record!("4d5a970b-dd36-4871-a2aa-36ba21917cdf");
+const DUAL_SHOT: &str = record!("e56056dc-637e-4229-ae2c-dfd06d24086b");
 
-/// "Destroy two target nonblack creatures. You lose 5 life."
-const WICKED_PACT: &str = frozen!("39e21a5a-b278-478a-854c-17695c0f6246");
-/// "Return up to two target creatures to their owners' hands."
-const INTO_THE_VOID: &str = frozen!("4d5a970b-dd36-4871-a2aa-36ba21917cdf");
-
-/// The one group slot of a counted occurrence: its pick bounds.
 fn group_slot(d: &Decision<Rules>) -> (u32, u32) {
-    assert!(
-        matches!(&d.reason, Reason::Targets { specs } if specs.len() == 1),
-        "a counted occurrence is one decision slot: {d:?}"
-    );
+    assert!(matches!(&d.reason, Reason::Targets { specs } if specs.len() == 1));
     let Shape::Pick { slots, .. } = &d.shape else {
         panic!("{d:?}")
     };
@@ -38,130 +19,89 @@ fn group_slot(d: &Decision<Rules>) -> (u32, u32) {
     (slot.min, slot.max)
 }
 
-fn life(g: &Game, seat: u8) -> Quantity {
-    g.state.rules.players[seat as usize].life.clone()
-}
-
-/// `elves` owns and controls the Llanowar Elves (card 5).
-fn wicked_pact(elves: u8) -> Game {
-    let prepared = board(&[(WICKED_PACT, Tiers::EXECUTES)])
-        .permanent_or_hand("Wicked Pact", 0, 0, true)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .permanent_or_hand("Llanowar Elves", elves, elves, false)
-        .permanent_or_hand("Typhoid Rats", 1, 1, false)
-        .empty_libraries()
-        .prepare();
-    Game::with_trace(prepared, TraceMode::Detailed)
-}
-
-/// Exactly two distinct nonblack creatures are announced in one pick; the
-/// same creature cannot fill both (CR 115.3, 601.2c). Both are destroyed
-/// and the controller loses 5 life.
 #[test]
-fn wicked_pact_announces_two_distinct_targets_and_destroys_both() {
-    let mut g = wicked_pact(1);
-    let (bears, elves, rats) = (
-        Driver::object(&g, 4),
-        Driver::object(&g, 5),
-        Driver::object(&g, 6),
+fn counted_target_groups_distinctness_departure_and_zero_targets() {
+    // Wicked Pact: exact (2,2) nonblack creatures; rejects duplicate & single; destroys both & loses 5 life.
+    let mut g = setup(
+        &[WICKED_PACT],
+        "empty; 0H Wicked Pact; 0B Swamp*3; 1B Grizzly Bears; 1B Llanowar Elves; 1B Typhoid Rats",
     );
-    let before = life(&g, 0);
-    Driver::cast(&mut g, CardId(0));
-    let d = targets(&mut g);
+    exec(&mut g, "cast 0");
+    let d = g.req();
     assert_eq!(group_slot(&d), (2, 2));
-    assert!(offers(&d, bears) && offers(&d, elves));
-    assert!(!offers(&d, rats), "nonblack");
-    let twice = d.index(&Candidate::Object { object: bears }).unwrap();
+    assert_eq!(d.objects_offered(), [g.obj(4), g.obj(5)]);
+    let i0 = d.index(&Candidate::Object { object: g.obj(4) }).unwrap();
     assert!(
         g.respond(
             d.player,
             d.id,
             Answer::Pick {
-                picks: vec![vec![twice, twice]]
+                picks: vec![vec![i0, i0]]
             }
         )
-        .is_err(),
-        "one occurrence never names an object twice"
+        .is_err()
     );
-    let single = Answer::Pick {
-        picks: vec![vec![twice]],
-    };
-    assert!(g.respond(d.player, d.id, single).is_err(), "exactly two");
-    answer_targets(&mut g, &d, &[bears, elves]);
-    Driver::pay(&mut g, &[1, 2, 3]);
-    checked(&g);
-    settle(&mut g);
-    assert_eq!(zone(&g, 4), Zone::Graveyard { owner: PlayerId(1) });
-    assert_eq!(zone(&g, 5), Zone::Graveyard { owner: PlayerId(1) });
-    assert_eq!(zone(&g, 6), Zone::Battlefield);
-    let mut paid = before;
-    paid.add(&Quantity::from(-5));
-    assert_eq!(life(&g, 0), paid);
-}
+    assert!(
+        g.respond(
+            d.player,
+            d.id,
+            Answer::Pick {
+                picks: vec![vec![i0]]
+            }
+        )
+        .is_err()
+    );
+    exec(&mut g, "t 4,5; pay 1,2,3; restore; settle");
+    check(&g, "zone 4=G1; zone 5=G1; zone 6=B; life 0=35");
 
-/// One target leaves before resolution: the other is still destroyed and
-/// the untargeted life loss happens. When both leave, the spell is
-/// countered and nothing happens (CR 608.2b).
-#[test]
-fn wicked_pact_skips_a_departed_target_and_fizzles_when_both_depart() {
+    // One target departs -> other destroyed + lose 5 life; both depart -> fizzles, no life loss.
     for both in [false, true] {
-        let mut g = wicked_pact(3);
-        let (bears, elves) = (Driver::object(&g, 4), Driver::object(&g, 5));
-        let before = life(&g, 0);
-        Driver::cast(&mut g, CardId(0));
-        let d = targets(&mut g);
-        answer_targets(&mut g, &d, &[bears, elves]);
-        Driver::pay(&mut g, &[1, 2, 3]);
-        g.concede(PlayerId(3)).unwrap();
+        let mut g = setup(
+            &[WICKED_PACT],
+            "empty; 0H Wicked Pact; 0B Swamp*3; 1B Grizzly Bears; 3B Llanowar Elves; 1B Typhoid Rats",
+        );
+        let (bears, elves) = (g.obj(4), g.obj(5));
+        exec(&mut g, "cast 0; t 4,5; pay 1,2,3; concede 3");
         if both {
-            g.concede(PlayerId(1)).unwrap();
+            exec(&mut g, "concede 1");
         }
-        let d = Driver::request(&mut g, u64::MAX);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        assert!(g.current(elves).is_err());
-        assert_eq!(g.current(bears).is_err(), both);
-        checked(&g);
-        settle(&mut g);
-        assert_eq!(zone(&g, 0), Zone::Graveyard { owner: PlayerId(0) });
-        let mut expected = before;
-        if !both {
-            assert_eq!(zone(&g, 4), Zone::Graveyard { owner: PlayerId(1) });
-            expected.add(&Quantity::from(-5));
-        }
-        assert_eq!(life(&g, 0), expected, "both={both}");
+        assert_eq!(g.req().reason, Reason::Priority);
+        assert!(g.current(elves).is_err() && g.current(bears).is_err() == both);
+        exec(&mut g, "restore; settle");
+        check(
+            &g,
+            if both {
+                "zone 0=G0; life 0=40"
+            } else {
+                "zone 0=G0; zone 4=G1; life 0=35"
+            },
+        );
     }
-}
 
-fn into_the_void(commander: bool) -> Game {
-    let mut board = board(&[(INTO_THE_VOID, Tiers::EXECUTES)])
-        .permanent_or_hand("Into the Void", 0, 0, true)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false);
-    if commander {
-        board = board.commander(CardId(5));
-    }
-    Game::with_trace(board.empty_libraries().prepare(), TraceMode::Detailed)
-}
+    // Into the Void: slot (0,2) allows 0 targets and resolves without fizzle.
+    let mut g = setup(
+        &[INTO_THE_VOID],
+        "empty; 0H Into the Void; 0B Island*4; 0B Isamaru, Hound of Konda; 1B Grizzly Bears",
+    );
+    exec(&mut g, "cast 0");
+    assert_eq!(group_slot(&g.req()), (0, 2));
+    exec(&mut g, "t -; pay 1,2,3,4; settle");
+    check(&g, "zone 0=G0; zone 5=B; zone 6=B");
 
-/// "Up to two": zero targets is a legal announcement and the spell
-/// resolves without being countered (CR 115.1d, 601.2c, 608.2b).
-#[test]
-fn into_the_void_may_announce_zero_targets() {
-    let mut g = into_the_void(false);
-    Driver::cast(&mut g, CardId(0));
-    let d = targets(&mut g);
-    assert_eq!(group_slot(&d), (0, 2));
-    answer_targets(&mut g, &d, &[]);
-    Driver::pay(&mut g, &[1, 2, 3, 4]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: PlayerId(0) });
-    assert_eq!(zone(&g, 5), Zone::Battlefield);
-    assert_eq!(zone(&g, 6), Zone::Battlefield);
+    // Dual Shot: one damage event deals 1 to each of both targets (CR 120.3, 608.2f).
+    let g = run(
+        &[DUAL_SHOT],
+        "empty; 0H Dual Shot; 0B Mountain; 1B Grizzly Bears*2",
+        "cast 0; t 2,3; pay 1; settle",
+        "zone 0=G0; dmg 2=1; dmg 3=1",
+    );
+    let damage = |r: &&OccurrenceResult| matches!(r.proposed, ProposedEvent::Damage { .. });
+    assert_eq!(
+        g.trace()
+            .batches()
+            .flat_map(|b| &b.occurrences)
+            .filter(damage)
+            .count(),
+        1
+    );
 }

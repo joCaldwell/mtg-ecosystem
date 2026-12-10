@@ -62,7 +62,11 @@ export class CommandLifecycle {
   #record: JournalRecord<CommandEnvelope> | null = null;
   /** The host accepted #record in this session (or reported it pending). */
   #accepted = false;
-  #busy = false;
+  /** The running transport step, 0 when none. A read can settle it to ready
+   * before its call returns; a move made then starts the next step, so each
+   * step clears only its own mark. */
+  #busy = 0;
+  #steps = 0;
   #attempts = 0;
   /** Journal writes run in order, off the path of a move. */
   #journal: Promise<void> = Promise.resolve();
@@ -138,14 +142,15 @@ export class CommandLifecycle {
       this.#accepted = true;
       this.#update({ phase: 'unresolved', failure: null });
       // The long poll may have brought the new view before this reply.
+      const record = this.#record;
       await this.read();
-      if (this.#record) this.#later(this.#record, 400);
+      if (record && this.#record === record) this.#later(record, 400);
     } else { this.#update({ rejection: result.reason }); this.#resolve(result.reason === 'cancelled' ? 'cancelled' : 'rejected'); }
   }
   async submitIntent(intent: DecisionIntent): Promise<void> {
-    if (!this.#active() || this.#busy || this.#state.phase !== 'ready' || intent.kind !== 'decision' || intent.source !== 'human'
+    if (!this.#active() || this.#state.phase !== 'ready' || intent.kind !== 'decision' || intent.source !== 'human'
       || !sameContext(this.#context(), intent.context)) return;
-    this.#busy = true;
+    const step = this.#busy = ++this.#steps;
     try {
       const prepared = this.#effects.codec.prepare({ protocol_version: this.#effects.protocolVersion, command_id: this.#effects.newId(), expected_revision: intent.context.revision,
         command: { kind: 'decision', token: intent.context.token, answer: intent.response } });
@@ -157,14 +162,14 @@ export class CommandLifecycle {
       this.#store(() => this.#effects.journal.persist(record));
       await this.#submission(await this.#effects.transport.submitExact(record.exactBody, this.#signal));
     } catch (error) { this.#fail(error); }
-    finally { this.#busy = false; }
+    finally { if (this.#busy === step) this.#busy = 0; }
   }
   /** The host's status of the unresolved command, from a read, the later
    * check or the human retry callback. Absent execution row is NEVER a resolution. */
   async reconcile(manual = false): Promise<void> {
     if (!this.#active() || this.#busy || !this.#record || this.#state.failure === 'binding'
       || (this.#state.phase === 'blocked' && !manual) || (!manual && this.#attempts >= 4)) return;
-    this.#busy = true; this.#attempts++;
+    const step = this.#busy = ++this.#steps; this.#attempts++;
     try {
       const record = this.#record;
       const execution = await this.#effects.transport.execution(record.envelope.command_id, this.#signal);
@@ -186,15 +191,15 @@ export class CommandLifecycle {
         }
       }
     } catch (error) { this.#fail(error); }
-    finally { this.#busy = false; }
+    finally { if (this.#busy === step) this.#busy = 0; }
   }
   /** Requests cancellation of a SERVER-QUEUED command. It never cancels a local
    * draft, clears a missing command, or reverses accepted rules input. */
   async cancelQueued(): Promise<void> {
     if (!this.#active() || this.#busy || !this.#record || this.#state.failure === 'binding') return;
-    this.#busy = true;
+    const step = this.#busy = ++this.#steps;
     try { await this.#submission(await this.#effects.transport.cancelQueued(this.#record.envelope.command_id, this.#signal)); }
     catch (error) { this.#fail(error); }
-    finally { this.#busy = false; }
+    finally { if (this.#busy === step) this.#busy = 0; }
   }
 }

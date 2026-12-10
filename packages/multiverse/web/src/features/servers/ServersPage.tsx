@@ -115,7 +115,7 @@ function ServerRow({ server, decks, busy, onStart, onRename, onPause, onRestart,
 }) {
   const update = server.status === "update_required", offline = server.status === "offline";
   const running = server.games.filter(live).length;
-  return <section className={`${styles.server} ${update ? styles.update : ""}`} aria-label={server.name}>
+  return <section className={styles.server} aria-label={server.name}>
     <Dot className={styles.dot} tone={offline ? "neutral" : update ? "warn" : "add"} pulse={!offline && !update} aria-hidden="true" />
     <div className={styles.who}>
       <h2 className={styles.name}>{server.name}</h2>

@@ -1,5 +1,5 @@
 //! CR 111.13, 601.2, 608.2h, 702.144, 704.5d/e, 707.9b/f, 707.10/10f.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{Ref, RetargetMode, Verb};
 use tokens::TokenTemplate;
@@ -1328,119 +1328,49 @@ fn constrained(program: &SpellProgram) -> bool {
 #[cfg(test)]
 mod tuple_tests {
     use super::*;
-    use mtg_contracts::{Chooser, EvaluationStage};
-
-    fn setup() -> (RulesTxn, StackInstance, SpellProgram) {
-        let prepared = Prepared::admit(
-            Catalog::read(include_str!("../../../../tests/fixtures/expected-ir.json")).unwrap(),
-            ScenarioConfig::land_return(),
-        )
-        .unwrap();
-        let txn = RulesTxn::new(prepared);
-        let source = txn.state.rules.objects[&CardId(1)].id;
-        let entry = StackInstance {
-            id: StackId(1),
-            source: Some(source),
-            controller: PlayerId(0),
-            copy_of: None,
-            target_update: None,
-            target_triggers: vec![],
-            mode_mask: None,
-            mode_condition: None,
-            alternative_condition: None,
-            cost_lock: None,
-            hybrid_colors: vec![],
-            selected_additional_costs: None,
-            x: None,
-            counter_removal: None,
-            death_controller: None,
-            sacrificed: None,
-            sacrificed_set: vec![],
-            chosen_payment: vec![],
-            effect_source_handles: vec![],
-            source_facts: None,
-            entity_targets: vec![],
-            announced_entity_targets: vec![],
-            stack_targets: vec![],
-            announced_stack_targets: vec![],
-            kind: StackKind::Spell,
-            source_key: None,
-            source_transforms: 0,
-            player_targets: vec![],
-            targets: vec![],
-            announced_targets: vec![vec![]; 4],
-            paid: None,
-            mana_uncounterable: false,
-            without_mana_cost: false,
-            cast_children: vec![],
-            departure: StackDeparture::Unchanged,
-            total_cost: zero_mana_cost(),
-            play_permission: None,
-            cast_from: Zone::Hand { owner: PlayerId(0) },
-        };
-        let program = txn.program_for(&entry).unwrap().clone();
-        (txn, entry, program)
-    }
-
-    fn pair(program: &mut SpellProgram, second: TargetDomain) {
-        program.targets = [TargetDomain::AnyPlayer, second]
-            .into_iter()
-            .enumerate()
-            .map(|(slot, domain)| TargetSpec {
-                slot: slot as u32,
-                selection_id: format!("target_{slot}"),
-                chooser: Chooser::Controller,
-                stage: EvaluationStage::Announcement,
-                domain,
-                announcement: Default::default(),
-                filter: None,
-            })
-            .collect();
-    }
-
-    fn object_target(object: ObjectId) -> AnnouncedTarget {
-        AnnouncedTarget::Object {
-            object,
-            handles: (0..4)
-                .map(|seat| publish::HandleId::new(seat, 1, None))
-                .collect(),
-        }
-    }
 
     #[test]
     fn copy_tuple_does_not_authenticate_a_foreign_graveyard_card() {
-        let (mut txn, entry, mut program) = setup();
-        pair(
-            &mut program,
-            TargetDomain::PlayerGraveyardCards {
-                owner_slot: 0,
-                maximum: 1,
-            },
-        );
-        let mut announcement = freeze_spell_announcement(&txn, &entry).unwrap();
-        let controller = PlayerId(0);
-        let chosen_owner = PlayerId(1);
-        let own_card = txn.state.rules.objects[&CardId(0)].id;
-        let foreign_card = txn.state.rules.objects[&CardId(2)].id;
-        for (card, owner) in [
-            (own_card.card, controller),
-            (foreign_card.card, chosen_owner),
-        ] {
-            txn.rules_mut().objects.get_mut(&card).unwrap().zone = Zone::Graveyard { owner };
-        }
-        announcement.targets = vec![
-            AnnouncedTarget::Player {
-                player: chosen_owner,
-            },
-            object_target(own_card),
+        let raw = include_str!("../../../../tests/fixtures/expected-ir.json");
+        let prep =
+            Prepared::admit(Catalog::read(raw).unwrap(), ScenarioConfig::land_return()).unwrap();
+        let mut txn = RulesTxn::new(prep);
+        let source = txn.state.rules.objects[&CardId(1)].id;
+        let mut entry: StackInstance = serde_json::from_str(r#"{"id":1,"source":null,"controller":0,"kind":{"entry":"spell"},"targets":[],"announced_targets":[[],[],[],[]],"total_cost":{"generic":"0","colored":[]},"cast_from":{"zone":"hand","owner":0}}"#).unwrap();
+        entry.source = Some(source);
+        let mut prog = txn.program_for(&entry).unwrap().clone();
+        prog.targets = vec![
+            TargetSpec::new(0, "t0", TargetDomain::AnyPlayer),
+            TargetSpec::new(
+                1,
+                "t1",
+                TargetDomain::PlayerGraveyardCards {
+                    owner_slot: 0,
+                    maximum: 1,
+                },
+            ),
         ];
-        let accepted = valid_target_tuple(&txn, &program, &announcement, entry.id);
-        assert!(
-            !accepted,
-            "copy tuple accepted the wrong player's graveyard"
+        let mut ann = freeze_spell_announcement(&txn, &entry).unwrap();
+        let (own, foreign) = (
+            txn.state.rules.objects[&CardId(0)].id,
+            txn.state.rules.objects[&CardId(2)].id,
         );
+        txn.rules_mut().objects.get_mut(&own.card).unwrap().zone =
+            Zone::Graveyard { owner: PlayerId(0) };
+        txn.rules_mut().objects.get_mut(&foreign.card).unwrap().zone =
+            Zone::Graveyard { owner: PlayerId(1) };
+        ann.targets = vec![
+            AnnouncedTarget::Player {
+                player: PlayerId(1),
+            },
+            AnnouncedTarget::Object {
+                object: own,
+                handles: (0..4).map(|s| publish::HandleId::new(s, 1, None)).collect(),
+            },
+        ];
+        assert!(!valid_target_tuple(&txn, &prog, &ann, entry.id));
         assert_eq!(
-            freeze_target_tuple(&entry, &program).unwrap_err(),
+            freeze_target_tuple(&entry, &prog).unwrap_err(),
             "retarget:dependent_target_domain"
         );
     }

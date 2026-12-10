@@ -2,7 +2,7 @@
 // object goes into exactly one pile (700.3a), a pile can be empty (700.3d),
 // and nothing changes zones while grouped (700.3c). A pile is not an object
 // (700.3b), so a pile reference denotes the objects in it.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, ObjectRef, PileSpec, PlayerRef, Sentence } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

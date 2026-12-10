@@ -1,6 +1,6 @@
 //! CR 400.7 and 610.3b–d: the source's departure returns only the objects
 //! actually exiled, as one event for every simultaneous set of departures.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use kir::{EntryQuestion, EntryReveals};
 
@@ -27,7 +27,7 @@ pub struct PendingReturn {
 }
 
 impl RulesTxn {
-    /// A face change or phasing does not make the source leave (CR 701.28c,
+    /// A face change or phasing does not make the source leave (CR 701.27c, 701.28c,
     /// 702.26d). The physical card and incarnation identify this permanent.
     #[inline]
     pub(in crate::engine) fn link_source_on_battlefield(&self, source: ObjectId) -> bool {

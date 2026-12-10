@@ -1,7 +1,7 @@
 // Quantifier shapes of object selections: "each of two target creatures",
 // "two targets", "any other target", "the other", a floating distributive
 // "each" after a plural subject. CR 115.1/3/4, 601.2c, 608.2c.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, DamageTarget, Effect, ObjectFilter, ObjectRef } from "../ast.ts";
 import { wordNumber } from "../vocab.ts";
 import type { Cursor } from "./cursor.ts";

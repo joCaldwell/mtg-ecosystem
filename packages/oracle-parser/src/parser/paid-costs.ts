@@ -1,7 +1,7 @@
 // The object of the verb "pay" when it lists mana and life: "pay {1} and 1
 // life" is both payments, "pays {1} or 1 life" is one of them chosen by the
 // payer (CR 118.1–118.3, 119.4). Single payments keep their existing grammar.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Cost } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseSymbolCosts } from "./costs.ts";

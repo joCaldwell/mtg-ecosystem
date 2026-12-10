@@ -1,7 +1,7 @@
 // "All cards from target player's hand and graveyard": under "all", a second
 // personal zone joined by "and" extends the set to the cards of both zones.
 // The shared possessive or quantifier covers the bare second zone (CR 400.1).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { ObjectFilter, ZoneRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 

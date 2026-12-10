@@ -9,8 +9,7 @@ import { ptString } from "../../../domain/cards.ts";
 import { formatPrice } from "../../../domain/price.ts";
 import { pendingOf } from "../../../domain/grouping.ts";
 import { CardImage, InlineText, ManaCost, OracleText, RichText, useCardLookup, type CardInfo } from "../../../mtg/index.ts";
-import { Box, ButtonLink, Chip, Loading, Text } from "../../../ui/index.ts";
-import { href } from "../../../app/routes.ts";
+import { Box, Button, Chip, Loading, Text } from "../../../ui/index.ts";
 import { proposer } from "../../../domain/changeReview.ts";
 import { useDeckState } from "../DeckStore.tsx";
 import { useDeckUi, type OpenCard } from "../DeckUi.tsx";
@@ -85,7 +84,8 @@ export function CardPanel({ card: open, backRef, bodyRef }: { card: OpenCard; ba
               <InlineText text={proposal.reason} />
             </Text>
           )}
-          <div><ButtonLink size="sm" href={href({ page: "review", deckId: state.deck.id })}>Review changes</ButtonLink></div>
+          {!ui.reviewing && state.deck.category !== "archived" &&
+            <div><Button size="sm" onClick={event => ui.openReview(event.currentTarget)}>Review changes</Button></div>}
         </div>
       )}
 

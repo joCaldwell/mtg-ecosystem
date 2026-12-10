@@ -3,7 +3,7 @@
 //! mapping its static form uses (`rules::statics::restricted_action`), so
 //! a printed rule means the same thing on a permanent and in a resolving
 //! instruction.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::rules::statics::{activate_prohibition, cast_prohibition, restricted_action};
 use kir::{

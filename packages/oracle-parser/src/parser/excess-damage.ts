@@ -1,7 +1,7 @@
 // "Excess damage is dealt to that creature's controller instead." modifies
 // the damage event of the instruction it follows (CR 120.4a), rather than
 // being a later damage instruction or a standing replacement.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Condition, Sentence } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseCondition, parsePlayerRef } from "./refs.ts";

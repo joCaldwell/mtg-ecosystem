@@ -1,6 +1,6 @@
 //! The movement outside the evaluated zone change: the resolving spell's
 //! own shuffle or exile (CR 400.3, 608.2n).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
 
 impl RulesTxn {

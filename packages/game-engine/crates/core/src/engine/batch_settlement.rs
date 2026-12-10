@@ -3,7 +3,7 @@
 //! damage groups from combat, fights, mana riders and evaluated instructions.
 //! A retained batch holds the proposal, checked producer and any selected
 //! replacements until the shared atomic commit (CR 120.4, 615.7, 701.19).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::{Node, Ref, SetExpr, Verb};
 

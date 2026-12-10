@@ -31,8 +31,7 @@ export function DeckBody({ list, panel }: { list: ReactNode; panel: ReactNode })
   const [sheet, setSheet] = useState(false);
   const tabletNow = useRef(tablet);
   tabletNow.current = tablet;
-  // Only a card or an explicit request opens the sheet.
-  useEffect(() => { if (ui.openCard && tablet) setSheet(true); }, [ui.openCard, tablet]);
+  useEffect(() => { if ((ui.openCard || ui.reviewing) && tablet) setSheet(true); }, [ui.openCard, ui.reviewing, tablet]);
   // Opening a header stat can select the current tab again, so listen to
   // the explicit details request as well as changes of tab.
   useEffect(() => {
@@ -104,7 +103,12 @@ export function DeckBody({ list, panel }: { list: ReactNode; panel: ReactNode })
         />
         <div ref={attach} className={styles.panelSlot} />
       </div>}
-      {tablet && sheet && <Dialog title={ui.openCard ? "Deck details" : `Deck details · ${panelViewLabel(ui.tab)}`} placement="sheet" onEscape={ui.openCard ? () => ui.openCardPanel(null) : undefined} onClose={() => { setSheet(false); ui.openCardPanel(null); }}>
+      {tablet && sheet && <Dialog
+        title={ui.openCard ? "Deck details" : ui.reviewing ? "Review changes" : panelViewLabel(ui.tab)}
+        placement="sheet"
+        onEscape={ui.openCard ? () => ui.openCardPanel(null) : ui.reviewing ? ui.closeReview : undefined}
+        onClose={() => { setSheet(false); ui.closeReview(); }}
+      >
         <div ref={attach} className={styles.sheetPanel} />
       </Dialog>}
       {createPortal(panel, host)}

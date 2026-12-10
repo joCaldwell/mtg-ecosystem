@@ -3,7 +3,7 @@
 // rules text." A bracketed paragraph therefore has two texts, and both are
 // parsed: the paragraph with the bracketed words (cast normally) and the
 // paragraph without them (cast for its cleave cost, a text-changing effect).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Ability, SpellLine } from '../ast.ts';
 import type { Token } from '../lexer.ts';
 

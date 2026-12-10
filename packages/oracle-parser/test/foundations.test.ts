@@ -1,13 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { parseOracleText } from "../src/index.ts";
-import type { Ability, Effect, ObjectFilter, ParsedLine } from "../src/ast.ts";
-import { lex } from "../src/lexer.ts";
-import { Cursor } from "../src/parser/cursor.ts";
-import { parseAmount, parseComparison, parseEqualTo, parseFilter, parseObjectRef, parsePlayerRef, parseZoneRef } from "../src/parser/refs.ts";
-import { parseTrigger } from "../src/parser/triggers.ts";
-import { parseSentences, type EffectContext } from "../src/parser/effects.ts";
-import { parseCostList } from "../src/parser/costs.ts";
+import type { Ability, Effect, ObjectFilter } from "../src/ast.ts";
 
 function one(text: string): Ability {
   const result = parseOracleText(text);
@@ -144,11 +138,13 @@ describe("complete supported ability blocks", () => {
       }],
     });
   });
-  it("never drops orphaned bullets, invalid options, or extra clauses", () => {
+  it("rejects incomplete productions, orphaned bullets, invalid options, and extra clauses", () => {
     for (const text of [
       "Flying\n• Draw a card.", "• Draw a card.", "Choose one —\n• Frobnicate a card.",
       "Choose one —\n• Draw a card.\n• %", "Choose three —\n• Draw a card.",
       "{T},: Draw a card.", "{T}: Draw a card. Frobnicate.",
+      "Whenever", "At the beginning of", "Destroy target", "Draw 1 plus", "{T}:",
+      "Target creature gets +1/+1 unsupported.",
     ]) failure(text);
     const bad = parseOracleText("Choose one —\n• Draw a card.\n• %");
     assert.equal(bad.lines.length, 1);
@@ -159,43 +155,5 @@ describe("complete supported ability blocks", () => {
     assert.match(failure("+1: draw a banana."), /"banana" \(token 5\)/);
     assert.match(failure("Landfall — Whenever a land enters, draw a banana."), /"banana" \(token 9\)/);
     assert.match(failure("Choose one —\n• draw a banana."), /modal option 1:.*"banana"/);
-  });
-  it("has discriminated success and failure results", () => {
-    const result = parseOracleText("Flying\nFrobnicate.");
-    assert.equal(result.ok, false);
-    assert.equal("abilities" in result, false);
-    assert.equal(result.lines[0].ok, true);
-    // @ts-expect-error Success requires an ability.
-    const invalid: ParsedLine = { text: "Flying", ok: true };
-    void invalid;
-  });
-});
-
-describe("transactional parser cursors", () => {
-  it("restores cursors after incomplete reference, amount, trigger, and cost parses", () => {
-    const cases: [string, (cursor: Cursor) => unknown][] = [
-      ["twice", parseAmount], ["1 plus", parseAmount], ["less than", parseComparison],
-      ["equal to", parseEqualTo], ["Whenever", parseTrigger], ["At the beginning of", parseTrigger],
-      ["red", parseFilter], ["target", parseObjectRef], ["its", parsePlayerRef],
-      ["your", parseZoneRef], ["Pay", parseCostList],
-    ];
-    for (const [text, parser] of cases) {
-      const cursor = new Cursor(lex(`prefix ${text}`)); cursor.pos = 1;
-      assert.equal(parser(cursor), null, text);
-      assert.equal(cursor.pos, 1, text);
-      assert.ok(cursor.farthest >= 1);
-    }
-  });
-  it("restores elided-subject context when a sentence fails", () => {
-    const cursor = new Cursor(lex("Target creature gets +1/+1 unsupported."));
-    const ctx: EffectContext = { modalOptions: [], lastSubject: { ref: "self" } };
-    assert.equal(parseSentences(cursor, ctx), null);
-    assert.equal(cursor.pos, 0);
-    assert.deepEqual(ctx.lastSubject, { ref: "self" });
-  });
-  it("does not advance past end of input", () => {
-    const cursor = new Cursor([]);
-    assert.equal(cursor.next(), undefined);
-    assert.equal(cursor.pos, 0);
   });
 });

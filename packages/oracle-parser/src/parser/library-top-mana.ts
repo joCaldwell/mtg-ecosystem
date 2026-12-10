@@ -1,6 +1,6 @@
 // Match the complete resolution sequence so "it" keeps the same referent
 // and hand placement is required in both outcomes. CR 608.2c–d, 701.20.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 // https://magic.wizards.com/en/news/feature/march-of-the-machine-release-notes
 import type { Effect } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";

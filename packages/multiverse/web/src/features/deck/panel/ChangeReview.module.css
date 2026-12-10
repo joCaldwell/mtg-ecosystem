@@ -1,0 +1,400 @@
+/* The review of waiting changes (DESIGN.md, Plate). Ivory is the only accent:
+   Keep, the primary Apply and the pending dot. Green and red mark only the
+   + and − glyphs and the cards in a receipt; amber only a real count problem. */
+
+.review {
+  max-width: var(--inbox-detail-w);
+  margin: 0 auto;
+  padding: var(--s-7) var(--s-7) 0;
+}
+
+.top {
+  color: var(--muted);
+  font-size: var(--text-md);
+}
+
+.top a {
+  color: inherit;
+}
+
+.top a:hover {
+  color: var(--text);
+}
+
+.title {
+  margin: var(--s-4) 0 0;
+  font-size: var(--text-2xl);
+  font-weight: 600;
+  line-height: var(--leading-title);
+}
+
+.lede {
+  margin: var(--s-4) 0 var(--s-8);
+  color: var(--muted);
+}
+
+.lede b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.proposal {
+  padding: calc(var(--s-6) + var(--s-3)) 0 var(--s-4);
+  border-top: 1px solid var(--line-strong);
+}
+
+.who {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  color: var(--muted);
+  font-size: var(--text-md);
+}
+
+.who b {
+  color: var(--text);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.summary {
+  margin: var(--s-4) 0 var(--s-5);
+  font-size: var(--text-xl);
+  line-height: 1.4;
+  max-width: 60ch;
+}
+
+.stale {
+  margin: 0 0 var(--s-5);
+  color: var(--warn);
+  font-size: var(--text-md);
+  max-width: 60ch;
+}
+
+/* One change: glyph, the cards, Keep/Skip; the reason below the cards. */
+.change {
+  display: grid;
+  grid-template-columns: calc(var(--s-6) + var(--s-2)) minmax(0, 1fr) auto;
+  gap: var(--s-3) var(--s-6);
+  align-items: center;
+  padding: var(--s-6) 0;
+  border-top: 1px solid var(--line);
+}
+
+.change > .glyph {
+  color: var(--muted);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  text-align: center;
+}
+
+.change > .glyph[data-kind="add"] { color: var(--add); }
+.change > .glyph[data-kind="cut"] { color: var(--cut); }
+
+.pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-5) var(--s-6);
+  min-width: 0;
+}
+
+.cardlet {
+  display: flex;
+  align-items: center;
+  gap: var(--s-5);
+  min-width: 0;
+}
+
+.cardlet > img,
+.blank {
+  flex: none;
+  width: calc(var(--s-8) + var(--s-6) + var(--s-2));
+  height: calc(var(--s-8) + var(--s-3));
+  border-radius: var(--r-sm);
+  object-fit: cover;
+  background: var(--raised);
+}
+
+.cardlet[data-out] > img {
+  filter: grayscale(0.8) brightness(0.6);
+}
+
+.direction { display: none; }
+
+.card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardlet[data-out] .name {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.cost {
+  font-size: var(--text-xs);
+}
+
+.arrow {
+  flex: none;
+  color: var(--faint);
+}
+
+.where {
+  color: var(--faint);
+  font-size: var(--text-md);
+}
+
+.why,
+.reason {
+  grid-column: 2;
+  max-width: 60ch;
+}
+
+.why {
+  color: var(--muted);
+  font-size: var(--text-md);
+}
+
+.why p {
+  margin: 0;
+}
+
+/* Keep / Skip: one choice, pressed again to clear it. */
+.decide {
+  display: inline-flex;
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  align-self: start;
+  padding: var(--s-1);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.decide button {
+  min-width: calc(var(--s-8) * 2 - var(--s-3));
+  height: calc(var(--h-button) - var(--s-2));
+  padding: 0 var(--s-5);
+  border-radius: var(--r-md);
+  color: var(--muted);
+  font-size: var(--text-md);
+  transition: background var(--fast), color var(--fast);
+}
+
+.decide button[aria-pressed="false"]:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.decide .keep[aria-pressed="true"] {
+  background: var(--sel);
+  color: var(--action-ink);
+  font-weight: 600;
+}
+
+.decide .keep[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--action-hover);
+}
+
+.decide .skip[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.change[data-verdict="skip"] .cardlet:not([data-out]) .name {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--faint);
+}
+
+.foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--s-5) 0 var(--s-6);
+}
+
+/* The apply bar stays in view while the list scrolls. */
+.bar {
+  position: sticky;
+  bottom: var(--s-6);
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  gap: var(--s-6);
+  margin: var(--s-6) 0 var(--s-6);
+  padding: var(--s-6) calc(var(--s-6) + var(--s-2));
+  border-radius: var(--r-xl);
+  background: var(--glass-solid);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.count {
+  flex: 1;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.count b {
+  color: var(--text);
+  font-size: var(--text-xl);
+  font-weight: 600;
+}
+
+.warn {
+  color: var(--warn);
+}
+
+/* After Apply: what was kept and skipped, per proposer. */
+.receipts {
+  margin-bottom: var(--s-7);
+}
+
+.receipt {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-5);
+  padding: var(--s-6) 0;
+  border-top: 1px solid var(--line);
+}
+
+.receipt p {
+  flex: 1;
+  margin: 0;
+}
+
+.phrases {
+  color: var(--muted);
+  font-size: var(--text-md);
+}
+
+.add { color: var(--add); }
+.cut { color: var(--cut); }
+
+.quiet {
+  color: var(--faint);
+}
+
+.receiptFoot {
+  display: flex;
+  align-items: center;
+  gap: var(--s-6);
+  padding-top: var(--s-5);
+  border-top: 1px solid var(--line);
+  font-size: var(--text-md);
+}
+
+.receiptFoot p {
+  flex: 1;
+  margin: 0;
+}
+
+@media (max-width: 719px) {
+  .review {
+    padding: var(--s-6) var(--s-6) 0;
+  }
+
+  .change {
+    grid-template-columns: calc(var(--s-6) + var(--s-1)) minmax(0, 1fr);
+  }
+
+  .pair {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--s-3);
+  }
+
+  /* The swap's arrow turns down between the stacked cards; one glyph is enough. */
+  .change > .glyph[data-kind="swap"] { visibility: hidden; }
+
+  .arrow {
+    align-self: flex-start;
+    margin-left: calc(var(--s-7) - var(--s-2));
+    transform: rotate(90deg);
+  }
+
+  .decide {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-column: 2;
+    grid-row: auto;
+    order: 2;
+  }
+
+  .decide button {
+    height: calc(var(--s-8) + var(--s-4));
+  }
+
+  .why { order: 1; }
+  .reason { order: 3; }
+
+  .bar {
+    bottom: 0;
+    flex-wrap: wrap;
+    gap: var(--s-4);
+    margin: var(--s-6) calc(var(--s-6) * -1) 0;
+    padding: var(--s-5) var(--s-6) calc(var(--s-5) + env(safe-area-inset-bottom));
+    border-radius: 0;
+  }
+
+  /* Above the phone's bottom tabs, as the toasts sit. */
+  :global(body:has([data-phone-tabs])) .bar {
+    bottom: calc(var(--phone-tabs-h) + env(safe-area-inset-bottom));
+    padding-bottom: var(--s-5);
+  }
+
+  .count {
+    flex-basis: 100%;
+  }
+
+  .bar > button {
+    flex: 1;
+  }
+}
+
+/* The deck panel can be narrow even on a wide display. Keep full card names
+   and put the decision controls below each change. */
+.embedded { max-width: none; margin: 0; padding: 0; }
+.embedded .title { margin-top: 0; font-size: var(--text-xl); }
+.embedded .lede { margin-block: var(--s-3) var(--s-6); }
+.embedded .who { flex-wrap: wrap; gap: var(--s-2) var(--s-4); }
+.embedded .summary { font-size: var(--text-md); }
+.embedded .change { grid-template-columns: minmax(0, 1fr); gap: var(--s-3); }
+.embedded .pair { flex-direction: column; align-items: stretch; gap: var(--s-3); }
+.embedded .cardlet, .embedded .card { gap: var(--s-3); }
+.embedded .card { flex-direction: row; align-items: baseline; flex-wrap: wrap; }
+.embedded .name, .embedded [data-out] .name { font-weight: 700; white-space: normal; overflow-wrap: anywhere; }
+.embedded .name button {
+  border-bottom: 0;
+  text-decoration: underline dotted var(--faint);
+  text-underline-offset: var(--s-1);
+}
+.embedded .name button:hover { text-decoration-color: var(--sel); }
+.embedded :is(.glyph, .arrow, .cardlet > img, .blank) { display: none; }
+.embedded .direction { display: inline; flex: none; color: var(--add); font-weight: 600; }
+.embedded [data-out] .direction { color: var(--cut); }
+.embedded :is(.decide, .why, .reason) { grid-column: 1; }
+.embedded .decide { grid-row: auto; justify-self: start; }
+.embedded .decide button { min-width: 0; }
+.embedded .reason { width: 100%; }
+.embedded .bar {
+  bottom: 0;
+  flex-wrap: wrap;
+  gap: var(--s-4);
+  margin: 0;
+  padding: var(--s-4);
+  border-radius: var(--r-lg);
+}
+.embedded .count { flex-basis: 100%; }

@@ -14,7 +14,9 @@ export function commandMessage(command: CommandSnapshot, connected: boolean, tab
 }
 function tableLine(command: CommandSnapshot): string | null {
   switch (command.phase) {
-    case 'ready': return command.disposition === 'rejected' ? 'Choice refused · choose again' : null;
+    // A stale refusal answered a decision the game has moved past (as a pass
+    // the host's autopilot gave first): there is nothing to choose again.
+    case 'ready': return command.disposition === 'rejected' && command.rejection !== 'stale_revision' ? 'Choice refused, choose again' : null;
     // Accepted and pending is the normal path: the table's own busy state says it.
     case 'unresolved': return command.failure === 'transport' ? 'Choice not confirmed' : null;
     case 'blocked': return command.failure === 'binding' ? 'Sending blocked: saved choice is for another table' : 'Sending blocked: browser storage unavailable';

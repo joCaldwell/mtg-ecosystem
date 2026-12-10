@@ -2,7 +2,7 @@
 // A condition on a departure event observes the appropriate CR603.10
 // event snapshot; no gate is checked afresh during ability resolution.
 // Saddled's designation and duration are intrinsic under CR702.171b.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Condition, Trigger, TriggerEventGate } from '../ast.ts';
 import { Cursor } from './cursor.ts';
 import { parseCondition, parseObjectRef } from './refs.ts';

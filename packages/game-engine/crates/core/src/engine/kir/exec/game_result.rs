@@ -1,6 +1,6 @@
 //! An effect that makes a player win or lose the game. CR 101.2, 104.2b,
 //! 104.3e, 104.5 and 800.4a.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::*;
 use mtg_contracts::kir::{PlayerAction, PlayerResult};
 

@@ -4,8 +4,7 @@ import { useGameServers } from "../../api/useGameServers.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { gameBrowserHost } from "../../app/game-host.ts";
-import { useSession } from "../../app/Session.tsx";
-import { DeckArt, DeckThumbnail } from "../../mtg/index.ts";
+import { DeckThumbnail } from "../../mtg/index.ts";
 import { ButtonLink, Dot, EmptyState, ErrorLine, Loading, Page, PageHeader, Select, type SelectOption } from "../../ui/index.ts";
 import { OpenGame, openGame } from "./GameLaunch.tsx";
 import { SavedGames } from "./SavedGames.tsx";
@@ -30,7 +29,6 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
   const decks = useQuery(() => api.listDecks(), [], "decks");
   const servers = useGameServers();
   const games = gameBrowserHost.useSavedGames();
-  const { session } = useSession();
   const display = useMemo(() => decks.data && new Map(decks.data.map(deck => [deck.id, {
     name: deck.name, thumbnail: <DeckThumbnail cards={deck.commander_art} className={styles.savedArt} />,
   }] as const)), [decks.data]);
@@ -73,11 +71,11 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
             <ButtonLink variant="ghost" href={href({ page: "servers" })}>{hosts.length ? "Servers" : "Add server"}</ButtonLink>
           </span>}
         </div>
-        <p className={styles.format}><strong>Commander</strong><span>3 automated opponents</span></p>
+        <p className={styles.format}><strong>Commander</strong> against 3 automated opponents</p>
       </div>
       <section className={styles.deck} aria-label="Selected deck">
         {deckId !== undefined ? <SelectedDeck deckId={deckId} host={runOn} open={openCard} onConflict={games.reload} onLaunching={on => setLaunching(on && host ? host.value : null)} key={deckId} /> :
-          <><DeckArt cards={session.backdrop ? [session.backdrop] : null} variant="feature" priority="high" />{openCard}</>}
+          openCard}
       </section>
       <SavedGames query={games} decks={display} loading={decks.loading} />
     </div>

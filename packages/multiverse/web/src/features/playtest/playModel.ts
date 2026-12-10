@@ -114,7 +114,7 @@ export function liveStats(
 }
 
 export function taxMark(obj: TableObject): PlayBadge | null {
-  // CR 903.8 (2026-09-25): {2} more for each previous cast from the command zone.
+  // CR 903.8 (2026-11-06): {2} more for each previous cast from the command zone.
   // Shown from the first cast on; until then there is no tax to pay.
   return obj.role === "commander" && obj.cast_count > 0
     ? { key: "tax", short: "Tax", label: "Commander tax", value: obj.cast_count * 2, icon: "tax", tone: "accent" }
@@ -390,7 +390,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       attackers: attackersOn(seat),
       incoming: incomingOn(seat),
       out: p.defeated_turn === null ? null
-        : { label: `${p.name}, out on turn ${p.defeated_turn}`, short: `${pillName(p.name)} · Out T${p.defeated_turn}` },
+        : { label: `${p.name}, out on turn ${p.defeated_turn}`, short: `${pillName(p.name)}, out T${p.defeated_turn}` },
       ...(f.active === seat ? { active: true } : {}),
     };
   });

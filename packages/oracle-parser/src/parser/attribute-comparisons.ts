@@ -6,7 +6,7 @@
 // reading CR 702.100a spells out for evolve ("power is greater than this
 // creature's power and/or ... toughness is greater than this creature's
 // toughness").
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Condition, ObjectRef } from "../ast.ts";
 import type { ConditionGrammar } from "./conditions.ts";
 import type { Cursor } from "./cursor.ts";

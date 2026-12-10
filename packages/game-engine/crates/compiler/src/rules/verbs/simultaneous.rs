@@ -1,7 +1,7 @@
 //! CR 115.3, 608.2b, 608.2c: one instruction can name several different
 //! objects ("A and B"). Members whose action is the same and does not
 //! repeat on one object share one operand set and one event.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 /// The action of a lowered member without its object operand.

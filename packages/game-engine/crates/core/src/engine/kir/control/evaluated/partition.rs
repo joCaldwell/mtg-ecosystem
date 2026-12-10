@@ -1,7 +1,7 @@
 //! Scry and surveil choose from one private library prefix (CR 701.22a,
 //! 701.25a). Only the chooser sees it, and their departure skips settlement
 //! (CR 401.2, 800.4a).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::LibraryPartitionDestination;
 

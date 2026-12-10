@@ -7,12 +7,50 @@
 //! A tap symbol can accompany a chosen-object cost. Written taps work
 //! with any-color production, and sacrifices work with fixed production
 //! (CR 302.6, 605.3a, 701.21).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::{
     CardKind, Definition, HybridPayment, ManaAbility, ManaCost, ManaProduction,
     ManaReplacementCondition,
 };
+
+pub(super) struct Mana;
+
+impl VerbDesc for Mana {
+    fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
+        let Verb::AddMana {
+            player, production, ..
+        } = verb
+        else {
+            foreign(verb)
+        };
+        walk.player(player)?;
+        if let crate::ManaProduction::Repeated { count, .. } = production {
+            walk.amount(count)?;
+        }
+        Ok(())
+    }
+
+    fn audit(
+        &self,
+        walk: &Walk<'_, '_>,
+        verb: &Verb,
+        _evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
+    ) -> Result<Tiers, KirError> {
+        let Verb::AddMana {
+            player,
+            production,
+            spend_restriction,
+        } = verb
+        else {
+            foreign(verb)
+        };
+        walk.stack_mana_output(player, production, spend_restriction.as_ref())?;
+        Ok(Tiers::EXECUTES)
+    }
+
+    fn capabilities(&self, _verb: &Verb, _out: &mut BTreeSet<Capability>) {}
+}
 
 fn controller(who: &Ref) -> bool {
     *who == Ref::controller(Context::Activated)
@@ -135,7 +173,7 @@ impl Walk<'_, '_> {
         self.audit_verb_amount(count)
     }
 
-    pub(super) fn stack_mana_output(
+    fn stack_mana_output(
         &self,
         player: &PlayerExpr,
         production: &ManaProduction,

@@ -1,6 +1,6 @@
 //! Advice for a committed payment offer, using only the seat's view and public definitions.
 //! CR 601.2f–h, 605.3, 106.12.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::{Planner, Source, Work, active_face, available_tap, granted_mana, production_colors};
 use mtg_contracts::kir::{
     ActivationProhibition, Atom, Change, EventPattern, GrantedAbility, PlayerAction,
@@ -660,7 +660,8 @@ fn source_change(change: &ResolvedChange) -> bool {
         | ResolvedChange::AddTypes { .. }
         | ResolvedChange::AllCreatureTypes
         | ResolvedChange::Colors { .. }
-        | ResolvedChange::Controller { .. } => true,
+        | ResolvedChange::Controller { .. }
+        | ResolvedChange::Owners => true,
         ResolvedChange::PowerToughness { .. } | ResolvedChange::SetPowerToughness { .. } => true,
         ResolvedChange::AddKeywords { .. } | ResolvedChange::GrantAbility { .. } => true,
     }

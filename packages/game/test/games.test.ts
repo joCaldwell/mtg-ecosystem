@@ -18,6 +18,7 @@ function fixture(diagnostic?: GameDiagnosticSink) {
   let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, outcome: null };
   let admitHook: (() => void | Promise<void>) | undefined;
   let ensureHook: (() => void | Promise<void>) | undefined;
+  let clock = 500;
   const adapter: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
     async admit(deck) { await admitHook?.(); return { state: "supported", identity, deck_sha256: deck.sha256, launch_ready: true }; },
@@ -27,8 +28,8 @@ function fixture(diagnostic?: GameDiagnosticSink) {
     async humanBootstrap() { return "human-seat-only"; },
     validateHumanBootstrap: bytes => bytes === "human-seat-only",
   };
-  const coordinator = createGameCoordinator(applicationPorts(db), { native: adapter, diagnostic, browser_session_qualified: true, operation_timeout_ms: 15, human_think_time_ms: 100, game_lifetime_ms: 1000, now: () => 500 });
-  return { db, id, revision, adapter, coordinator, matches, ensured, stops, setStatus: (s: Partial<NativeGameStatus>) => { status = { ...status, ...s }; }, setAdmit: (fn: typeof admitHook) => { admitHook = fn; }, setEnsure: (fn: typeof ensureHook) => { ensureHook = fn; } };
+  const coordinator = createGameCoordinator(applicationPorts(db), { native: adapter, diagnostic, browser_session_qualified: true, operation_timeout_ms: 15, human_think_time_ms: 100, game_lifetime_ms: 1000, now: () => clock });
+  return { db, id, revision, adapter, coordinator, matches, ensured, stops, setStatus: (s: Partial<NativeGameStatus>) => { status = { ...status, ...s }; }, setAdmit: (fn: typeof admitHook) => { admitHook = fn; }, setEnsure: (fn: typeof ensureHook) => { ensureHook = fn; }, advance: (ms: number) => { clock += ms; } };
 }
 const key = "launch_request_0001";
 
@@ -112,7 +113,22 @@ test("native typed completion persists and stops consumers; human clock expiry i
     f.setStatus({ outcome: { kind: "win", winner: 2 }, consumers: ["stopped", "stopped", "stopped"] });
     await f.coordinator.tick();
     assert.deepEqual((await f.coordinator.get(OWNER, game.id)).outcome, { kind: "win", winner: 2 });
+    // The human seat still reads the final view for a moment, then its host stops.
+    f.adapter.proxy = async () => ({ status: 200, body: "final-view" });
+    const read = { method: "GET" as const, path: `/v1/matches/${game.id}/events`, body: "", authorization: "" };
+    assert.equal((await f.coordinator.nativeProxy(OWNER, game.id, read)).body, "final-view");
+    // A browser that leaves cancels its held relayed poll at once.
+    const left = new AbortController();
+    const held = new Promise<AbortSignal>((resolve) => { f.adapter.proxy = (_game, _request, signal) => { resolve(signal); return new Promise((_, reject) => signal.addEventListener("abort", reject)); }; });
+    const leaving = assert.rejects(f.coordinator.nativeProxy(OWNER, game.id, read, left.signal), { status: 503 });
+    const signal = await held; left.abort();
+    assert.ok(signal.aborted); await leaving;
+    f.adapter.proxy = async () => ({ status: 200, body: "final-view" });
+    await f.coordinator.tick();
+    assert.ok(!f.stops.includes("completed"));
+    f.advance(30_000); await f.coordinator.tick();
     assert.ok(f.stops.includes("completed"));
+    await assert.rejects(f.coordinator.nativeProxy(OWNER, game.id, read), { status: 503 });
   } finally { await f.coordinator.close(); f.db.close(); }
   // The native clock stops its seats; that is the human's timeout, not a bot fault.
   const c = fixture();

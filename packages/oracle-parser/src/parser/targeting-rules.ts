@@ -1,7 +1,7 @@
 // "Can be the targets of spells and abilities … as though they didn't have
 // hexproof/shroud." CR 609.4 (the pretense holds only for choosing targets),
 // 702.11b–e (hexproof, including "hexproof from"), 702.18a (shroud).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, ObjectRef, PlayerRef, StaticEffect, TargetingPretense } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseObjectRef, parsePlayerRef } from "./refs.ts";

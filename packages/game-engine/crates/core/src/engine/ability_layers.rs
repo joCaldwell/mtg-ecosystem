@@ -25,7 +25,7 @@
 //! facts. Layer-4 subtype filters and layer-5 color filters reject.
 //! Creature-subtype additions may depend on an earlier resolved animation.
 //!
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::history_query::{HistoryContext, HistoryId};
 use super::*;
 use mtg_contracts::kir::{
@@ -372,7 +372,7 @@ impl RulesTxn {
     /// this transaction reads it: its printed ones unless an effect
     /// removed them (CR 113.10, 603.10), then each one a battlefield static
     /// grants it that no later removal took, named by its grant and the
-    /// grantor's face (CR 712.18). Every trigger collector reads this list.
+    /// grantor's face (CR 712.15). Every trigger collector reads this list.
     #[inline]
     pub(in crate::engine) fn object_triggered_abilities(
         &self,
@@ -412,7 +412,8 @@ fn indexed_battlefield_statics<'a>(
     txn: &'a RulesTxn,
     sources: Option<&'a [CardId]>,
 ) -> impl Iterator<Item = (&'a Object, StaticKey, &'a StaticEffect)> + 'a {
-    txn.battlefield_static_sources(sources)
+    let sources = sources.unwrap_or_else(|| txn.static_source_index());
+    txn.battlefield_static_sources(Some(sources))
         .flat_map(move |source| {
             txn.copiable_definition(source.id)
                 .into_iter()

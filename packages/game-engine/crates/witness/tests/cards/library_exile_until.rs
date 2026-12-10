@@ -1,396 +1,146 @@
-//! Exiling from the top of a library until a card is found, from frozen
-//! R7-2 source. Cascade (CR 702.85a-c): when you cast the spell, exile
-//! cards one at a time until a nonland card with lesser mana value than the
-//! spell is exiled (CR 202.3e); you may cast it without paying its mana cost
-//! while the trigger resolves (CR 608.2g, 118.9); every card still exiled
-//! then goes beneath your library in a random order (CR 401.4). Discover N
-//! (CR 701.57a) finds a nonland card with mana value N or less and puts it
-//! into your hand if you don't cast it. Every finished resolution replays in
-//! all trace modes at quanta 1 and u64::MAX.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Tiers, definition_tiers};
+//! CR 202.3e, 401.4, 608.2g, 701.57a, 702.85, 716.3–4: cascade (hit/miss/adventure/chain) and discover.
 use mtg_core::testkit::*;
+use mtg_witness::{check, exec, record as r7, run, setup};
 use std::collections::BTreeSet;
-
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
 
 const BLOODBRAID_ELF: &str = r7!("3f0c9466-5ab9-4205-a84f-b4b27b5a678e");
 const BITUMINOUS_BLAST: &str = r7!("d291d8f7-bb67-470c-8794-cd553c91e5cc");
-const ETALI_PRIMAL_STORM: &str = r7!("078def07-ae5d-4591-8db6-d156834aab97");
 const DARING_DISCOVERY: &str = r7!("a9564593-b5a6-4a83-be1e-2af8caf647d7");
-const PRIMORDIAL_GNAWER: &str = r7!("80ca6596-9763-4310-b30b-7153ade9f567");
-const HIDDEN_NURSERY: &str = r7!("1a26e2d6-6bfc-4cdc-9bd6-8b37a9be2961");
-const BRAZEN_BORROWER: &str =
-    include_str!("../../../../tests/fixtures/cards/c7b044c3-3cfa-407e-bf20-2875e8e04b7b.json");
-const ASSAULT_BATTERY: &str =
-    include_str!("../../../../tests/fixtures/cards/fcdeb83f-531c-4087-9254-7f19eb065f00.json");
+const BRAZEN_BORROWER: &str = r7!("c7b044c3-3cfa-407e-bf20-2875e8e04b7b");
+const ELF_BOARD: &str = "seed=17; 0H Bloodbraid Elf; 0B Mountain*2; 0B Forest*2";
 
-const P0: PlayerId = PlayerId(0);
-const P1: PlayerId = PlayerId(1);
-
-fn board() -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [
-        BLOODBRAID_ELF,
-        BITUMINOUS_BLAST,
-        ETALI_PRIMAL_STORM,
-        DARING_DISCOVERY,
-        PRIMORDIAL_GNAWER,
-        HIDDEN_NURSERY,
-    ] {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("cascade witness failed to lower: {result:?}");
-        };
-        assert_eq!(
-            definition_tiers(&definition).unwrap(),
-            Tiers::EXECUTES,
-            "{}",
-            definition.name
-        );
-        catalog.definitions.push(*definition);
-    }
-    for raw in [BRAZEN_BORROWER, ASSAULT_BATTERY] {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("two-face witness failed to lower: {result:?}");
-        };
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "cascade")
-        .step(TurnStep::PrecombatMain)
-        .seed([17; 32])
-}
-
-/// State validation and an exact snapshot round trip.
-fn checked(g: &Game) {
-    assert_restorable(g);
-}
-
-/// Pass priority until a choice other than priority is asked.
-fn next_choice(g: &mut Game) -> Decision<Rules> {
-    for _ in 0..24 {
-        let d = Driver::request(g, 1);
-        if d.reason != Reason::Priority {
-            checked(g);
-            return d;
-        }
-        assert!(
-            !g.state.rules.stack.is_empty(),
-            "stack emptied before a choice"
-        );
-        Driver::pass(g);
-    }
-    panic!("no resolution choice");
-}
-
-/// Resolve to an empty stack, then prove replay from the journal.
-fn settle(g: &mut Game) {
-    for _ in 0..32 {
-        let d = Driver::request(g, 1);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            checked(g);
-            assert_recoverable((&*g).into());
-            return;
-        }
-        Driver::pass(g);
-    }
-    panic!("no empty-stack priority");
-}
-
-fn objects(d: &Decision<Rules>) -> Vec<ObjectId> {
-    d.candidates
+fn lib(g: &Game) -> Vec<u32> {
+    g.state.rules.libraries[&PlayerId(0)]
         .iter()
-        .filter_map(|candidate| match candidate {
+        .map(|c| c.0)
+        .collect()
+}
+
+fn offer(g: &mut Game, fronts: &[u32], cast: Option<(u32, bool)>) -> u32 {
+    exec(g, "choice; restore");
+    let d = g.expect_decision(0, Reason::OptionalEffect);
+    assert!(
+        d.index(&Candidate::Flag {
+            flag: Flag::Decline
+        })
+        .is_some()
+    );
+    let offered: Vec<_> = d
+        .candidates
+        .iter()
+        .filter_map(|c| match c {
             Candidate::Action {
                 action: Action::Cast { card },
             } => Some(*card),
             _ => None,
         })
-        .collect()
-}
-
-fn zone(g: &Game, card: u32) -> Zone {
-    g.zone(Driver::object(g, card)).unwrap()
-}
-
-fn life_after(g: &Game, player: PlayerId, damage: i64) -> Quantity {
-    let mut expected = g.state.rules.players[player.0 as usize].life.clone();
-    expected.subtract(&damage.into());
-    expected
-}
-
-fn library(g: &Game, player: PlayerId) -> Vec<u32> {
-    g.state.rules.libraries[&player]
-        .iter()
-        .map(|card| card.0)
-        .collect()
-}
-
-/// The free-cast offer: Decline plus exactly `offered`.
-fn offer(g: &mut Game, offered: &[u32]) -> Decision<Rules> {
-    let d = next_choice(g);
-    assert_eq!(
-        (d.player, &d.reason),
-        (P0, &Reason::OptionalEffect),
-        "{d:?}"
-    );
-    assert!(d.candidates.contains(&Candidate::Flag {
-        flag: Flag::Decline
-    }));
-    let expected: Vec<_> = offered
-        .iter()
-        .map(|&card| Driver::object(g, card))
         .collect();
-    assert_eq!(objects(&d), expected);
-    d
-}
-
-fn pick(g: &mut Game, d: &Decision<Rules>, card: u32) {
-    let object = Driver::object(g, card);
-    let answer = d
-        .pick_one(&Candidate::Action {
-            action: Action::Cast { card: object },
-        })
-        .unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
-}
-
-fn decline(g: &mut Game, d: &Decision<Rules>) {
-    let answer = d
-        .pick_one(&Candidate::Flag {
+    assert_eq!(
+        offered,
+        fronts.iter().map(|&i| g.obj(i)).collect::<Vec<_>>()
+    );
+    let cand = match cast {
+        Some((i, true)) => Candidate::Action {
+            action: Action::CastBackFace { card: g.obj(i) },
+        },
+        Some((i, false)) => Candidate::Action {
+            action: Action::Cast { card: g.obj(i) },
+        },
+        None => Candidate::Flag {
             flag: Flag::Decline,
-        })
-        .unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
+        },
+    };
+    d.index(&cand).unwrap()
 }
 
-fn target(g: &mut Game, entity: TargetEntity) {
-    let d = next_choice(g);
-    assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    let answer = d.entity_targets(vec![entity]);
-    g.respond(d.player, d.id, answer).unwrap();
-}
-
-/// CR 601.2g-h: the payment step still opens, for a total cost of zero.
 fn free(g: &mut Game) {
     let d = Driver::request(g, 1);
-    assert_eq!(d.reason, Reason::Mana { source: None }, "{d:?}");
+    assert_eq!(d.reason, Reason::Mana { source: None });
     let Shape::Pay { cost, .. } = &d.shape else {
-        panic!("{d:?}");
+        panic!("{d:?}")
     };
+    assert!(cost.generic == Quantity::zero() && cost.colored.is_empty());
+    exec(g, "pay -");
+}
+
+#[test]
+fn cascade_hit_miss_adventure_chain_and_discover_hand_bottoming() {
+    // Cascade stops at lower-MV nonland (Bears), opens free payment, bottoms exiled cards randomly.
+    let mut g = setup(
+        &[BLOODBRAID_ELF],
+        &format!(
+            "{ELF_BOARD}; 0L Island; 0L Colossal Dreadmaw; 0L Bloodbraid Elf; 0L Grizzly Bears; 0L Lightning Bolt; libs Island*2"
+        ),
+    );
+    exec(&mut g, "play 0 pay=1..=4 prio");
+    let pick = offer(&mut g, &[8], Some((8, false)));
+    check(&g, "zone 5=E; zone 6=E; zone 7=E; zone 8=E");
+    assert_eq!(lib(&g), [9, 10, 11]);
+    exec(&mut g, &format!("pick {pick}"));
+    free(&mut g);
+    exec(&mut g, "settle; chk zone 0=B; chk zone 8=B");
+    let l = lib(&g);
     assert!(
-        cost.generic == Quantity::zero() && cost.colored.is_empty(),
-        "{cost:?}"
+        l[..3] == [9, 10, 11]
+            && l[3..].iter().copied().collect::<BTreeSet<_>>() == BTreeSet::from([5, 6, 7])
     );
-    Driver::pay(g, &[]);
-}
 
-/// Card 0 Bloodbraid Elf in hand, 1-2 Mountain, 3-4 Forest, then `top`
-/// from card 5 above two Islands in each library. The Elf is cast.
-fn elf(top: &[&str]) -> Game {
-    let mut b = board()
-        .permanent_or_hand("Bloodbraid Elf", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false);
-    for name in top {
-        b = b.library_card(name, 0);
-    }
-    let mut g = Game::new(b.libraries("Island", 2).prepare());
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4]);
-    g
-}
-
-/// Bloodbraid Elf (mana value 4) exiles the Island, Colossal Dreadmaw
-/// (6) and a second Elf (4, not less), then stops at Grizzly Bears (2),
-/// which is the only card offered. Lightning Bolt below it is never
-/// exiled. The Bears are cast free above the Elf, and the three passed
-/// cards go beneath the two Islands in a random order.
-#[test]
-fn bloodbraid_elf_cascades_past_lands_and_equal_or_greater_mana_values() {
-    let mut g = elf(&[
-        "Island",
-        "Colossal Dreadmaw",
-        "Bloodbraid Elf",
-        "Grizzly Bears",
-        "Lightning Bolt",
-    ]);
-    let d = offer(&mut g, &[8]);
-    for card in [5, 6, 7, 8] {
-        assert_eq!(zone(&g, card), Zone::Exile);
-    }
-    assert_eq!(library(&g, P0), [9, 10, 11]);
-    pick(&mut g, &d, 8);
-    free(&mut g);
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Zone::Battlefield);
-    assert_eq!(zone(&g, 8), Zone::Battlefield);
-    let library = library(&g, P0);
-    assert_eq!(library[..3], [9, 10, 11]);
+    // Cascade miss returns all exiled cards to library in random order.
+    let g = run(
+        &[BLOODBRAID_ELF],
+        &format!("{ELF_BOARD}; 0L Colossal Dreadmaw; libs Island*2"),
+        "play 0 pay=1..=4 check",
+        "zone 0=B",
+    );
     assert_eq!(
-        library[3..].iter().copied().collect::<BTreeSet<_>>(),
+        lib(&g).into_iter().collect::<BTreeSet<_>>(),
         BTreeSet::from([5, 6, 7])
     );
-}
 
-/// With no nonland card of lesser mana value, the whole library is exiled
-/// one card at a time, nothing is offered, and every card goes back
-/// beneath in a random order.
-#[test]
-fn cascade_finding_nothing_returns_the_whole_library() {
-    let mut g = elf(&["Colossal Dreadmaw"]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Zone::Battlefield);
-    assert_eq!(
-        library(&g, P0).into_iter().collect::<BTreeSet<_>>(),
-        BTreeSet::from([5, 6, 7])
+    // Cascade casts Adventure back face (Brazen Borrower -> Petty Theft).
+    let mut g = setup(
+        &[BLOODBRAID_ELF, BRAZEN_BORROWER],
+        &format!("any; {ELF_BOARD}; 1B Grizzly Bears; 0L Brazen Borrower; libs Island*2"),
     );
-}
+    exec(&mut g, "play 0 pay=1..=4 prio");
+    let adv = offer(&mut g, &[6], Some((6, true)));
+    exec(&mut g, &format!("pick {adv}; t 5"));
+    free(&mut g);
+    exec(&mut g, "settle; chk zone 0=B; chk zone 5=H1; chk zone 6=E");
 
-/// Bloodbraid Elf (4) finds Brazen Borrower (3). Its Adventure, Petty
-/// Theft (2), is offered beside the creature, since cascade lets you cast
-/// either face whose resulting spell has lesser mana value (CR 702.85a,
-/// 715.3). Petty Theft returns the opponent's Bears, and the Borrower goes
-/// on an adventure in exile (CR 715.4).
-#[test]
-fn cascade_offers_each_face_of_an_adventurer() {
-    let mut g = Game::new(
-        board()
-            .permanent_or_hand("Bloodbraid Elf", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .library_card("Brazen Borrower", 0)
-            .libraries("Island", 2)
-            .prepare(),
+    // Chained cascade: Bituminous Blast -> Bloodbraid Elf -> Lightning Bolt.
+    let mut g = setup(
+        &[BLOODBRAID_ELF, BITUMINOUS_BLAST],
+        "seed=17; 0H Bituminous Blast; 0B Swamp; 0B Mountain*4; 1B Grizzly Bears; 0L Bloodbraid Elf; 0L Island; 0L Lightning Bolt; libs Island*2",
     );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4]);
-    let d = offer(&mut g, &[6]);
-    let card = Driver::object(&g, 6);
-    assert!(d.candidates.contains(&Candidate::Action {
-        action: Action::CastBackFace { card }
-    }));
-    let answer = d
-        .pick_one(&Candidate::Action {
-            action: Action::CastBackFace { card },
-        })
-        .unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
-    let bears = Driver::object(&g, 5);
-    target(&mut g, TargetEntity::Object { object: bears });
+    exec(&mut g, "play 0 t=6 pay=1..=5 prio");
+    let elf = offer(&mut g, &[7], Some((7, false)));
+    exec(&mut g, &format!("pick {elf}"));
     free(&mut g);
-    settle(&mut g);
-    assert_eq!(zone(&g, 0), Zone::Battlefield);
-    assert_eq!(zone(&g, 5), Zone::Hand { owner: P1 });
-    assert_eq!(zone(&g, 6), Zone::Exile);
-}
-
-/// Card 0 Bituminous Blast in hand, 1 Swamp, 2-5 Mountain, 6 the
-/// opponent's Grizzly Bears, then `top` from card 7 above two Islands in
-/// each library. The Blast is cast targeting the Bears.
-fn blast(top: &[&str]) -> Game {
-    let mut b = board()
-        .permanent_or_hand("Bituminous Blast", 0, 0, true)
-        .permanent_or_hand("Swamp", 0, 0, false);
-    for _ in 0..4 {
-        b = b.permanent_or_hand("Mountain", 0, 0, false);
-    }
-    b = b.permanent_or_hand("Grizzly Bears", 1, 1, false);
-    for name in top {
-        b = b.library_card(name, 0);
-    }
-    let mut g = Game::new(b.libraries("Island", 2).prepare());
-    Driver::cast(&mut g, CardId(0));
-    let bears = Driver::object(&g, 6);
-    target(&mut g, TargetEntity::Object { object: bears });
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
-    g
-}
-
-/// Bituminous Blast (5) cascades into Bloodbraid Elf (4); casting the Elf
-/// triggers its own cascade, which waits until the Blast's trigger has
-/// finished, then finds Lightning Bolt (1) below the Island. Each spell
-/// resolves in turn: Bolt, Elf, Blast (CR 603.3, 608.2g).
-#[test]
-fn a_cascaded_spell_cascades_again() {
-    let mut g = blast(&["Bloodbraid Elf", "Island", "Lightning Bolt"]);
-    let expected = life_after(&g, P1, 3);
-    let d = offer(&mut g, &[7]);
-    pick(&mut g, &d, 7);
+    assert_eq!(lib(&g), [8, 9, 10, 11]);
+    let bolt = offer(&mut g, &[9], Some((9, false)));
+    exec(
+        &mut g,
+        &format!("chk zone 8=E; pick {bolt}; choice; req; chk reason=Targets; t p1"),
+    );
     free(&mut g);
-    assert_eq!(library(&g, P0), [8, 9, 10, 11]);
-    let d = offer(&mut g, &[9]);
-    assert_eq!(zone(&g, 8), Zone::Exile);
-    pick(&mut g, &d, 9);
-    let d = next_choice(&mut g);
-    assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-    let answer = d.entity_targets(vec![TargetEntity::Player { player: P1 }]);
-    g.respond(d.player, d.id, answer).unwrap();
-    free(&mut g);
-    settle(&mut g);
-    assert_eq!(g.state.rules.players[1].life, expected);
-    assert_eq!(zone(&g, 6), Zone::Graveyard { owner: P1 });
-    assert_eq!(zone(&g, 7), Zone::Battlefield);
-    assert_eq!(zone(&g, 9), Zone::Graveyard { owner: P0 });
-    assert_eq!(library(&g, P0), [10, 11, 8]);
-}
+    exec(
+        &mut g,
+        "settle; chk life 1=37; chk zone 6=G1; chk zone 7=B; chk zone 9=G0",
+    );
+    assert_eq!(lib(&g), [10, 11, 8]);
 
-/// Card 0 Daring Discovery in hand, 1 Mountain, 2-5 Swamp, 6 the
-/// opponent's Grizzly Bears, then `top` from card 7 above two Islands in
-/// each library. The spell is cast targeting the Bears.
-fn daring(top: &[&str]) -> Game {
-    let mut b = board()
-        .permanent_or_hand("Daring Discovery", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false);
-    for _ in 0..4 {
-        b = b.permanent_or_hand("Swamp", 0, 0, false);
-    }
-    b = b.permanent_or_hand("Grizzly Bears", 1, 1, false);
-    for name in top {
-        b = b.library_card(name, 0);
-    }
-    let mut g = Game::new(b.libraries("Island", 2).prepare());
-    Driver::cast(&mut g, CardId(0));
-    let bears = Driver::object(&g, 6);
-    target(&mut g, TargetEntity::Object { object: bears });
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5]);
-    g
-}
-
-/// Discover 4 passes Colossal Dreadmaw (6) and the Island, finds Grizzly
-/// Bears (2) and offers only it. Declined, the Bears go to your hand,
-/// not beneath the library with the two passed cards (CR 701.57a).
-#[test]
-fn daring_discovery_puts_an_uncast_discovered_card_into_your_hand() {
-    let mut g = daring(&[
-        "Colossal Dreadmaw",
-        "Island",
-        "Grizzly Bears",
-        "Lightning Bolt",
-    ]);
-    let d = offer(&mut g, &[9]);
-    decline(&mut g, &d);
-    settle(&mut g);
-    assert_eq!(zone(&g, 9), Zone::Hand { owner: P0 });
-    assert_eq!(zone(&g, 0), Zone::Graveyard { owner: P0 });
-    let library = library(&g, P0);
-    assert_eq!(library[..3], [10, 11, 12]);
-    assert_eq!(
-        library[3..].iter().copied().collect::<BTreeSet<_>>(),
-        BTreeSet::from([7, 8])
+    // Discover: declining cast puts hit card in hand and bottoms the rest.
+    let mut g = setup(
+        &[DARING_DISCOVERY],
+        "seed=17; 0H Daring Discovery; 0B Mountain; 0B Swamp*4; 1B Grizzly Bears; 0L Colossal Dreadmaw; 0L Island; 0L Grizzly Bears; 0L Lightning Bolt; libs Island*2",
+    );
+    exec(&mut g, "play 0 t=6 pay=1..=5 prio");
+    offer(&mut g, &[9], None);
+    exec(&mut g, "opt n; settle; chk zone 9=H0; chk zone 0=G0");
+    let l = lib(&g);
+    assert!(
+        l[..3] == [10, 11, 12]
+            && l[3..].iter().copied().collect::<BTreeSet<_>>() == BTreeSet::from([7, 8])
     );
 }

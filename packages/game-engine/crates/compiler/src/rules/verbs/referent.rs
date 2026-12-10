@@ -8,7 +8,7 @@
 //! action never acts on a spell or card (CR 110.1), nor on an object an
 //! earlier instruction moved (CR 400.7). A node the account did not resolve,
 //! or a referent KIR cannot name here, rejects at a located operand code.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 #[cfg(test)]
 use crate::reference_trace::{self, Bound};

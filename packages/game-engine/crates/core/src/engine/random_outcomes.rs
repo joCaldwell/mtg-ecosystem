@@ -7,8 +7,8 @@
 //! still reaches one observation (a cleanup-step flip gets no priority,
 //! CR 514.3a). The record grants no rules permission and no rule reads it.
 //!
-//! Pinned Comprehensive Rules 2026-09-25:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! Pinned Comprehensive Rules 2026-11-06:
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_view::{DecisionSourceKind, FlippedCoin, RandomOutcome, RandomOutcomeSource, RolledDie};
 use publish::StoredObjectHandle;

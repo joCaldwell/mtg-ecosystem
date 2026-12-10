@@ -1,6 +1,6 @@
 //! CR 109.5, 400.7, 401.4, 608.2c/h, 701.22a-d, 701.25a-d. Looking and same-zone ordering
 //! never create successor incarnations or a priority window.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::LibraryPartitionDestination;
 

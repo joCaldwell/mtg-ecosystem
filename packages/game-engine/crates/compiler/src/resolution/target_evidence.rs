@@ -556,145 +556,70 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    fn ability(raw: &str, kind: &str) -> ast::Ability {
-        let row: Value = serde_json::from_str(raw).unwrap();
-        let printed = row["faces"][0]["result"]["abilities"]
+    fn ability(id: &str, kind: &str) -> ast::Ability {
+        let p = format!(
+            "{}/../../tests/fixtures/cards/{id}.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let row: Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+        let a = row["faces"][0]["result"]["abilities"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|ability| ability["kind"] == kind)
+            .find(|a| a["kind"] == kind)
             .unwrap();
-        ast::Ability::deserialize(printed).unwrap()
+        ast::Ability::deserialize(a).unwrap()
     }
 
-    fn block(path: &str, scope: Option<&str>) -> BlockResolution {
-        let mut entry = json!({"path":path,"ref":{"ref":"target","slot":0}});
-        if let Some(scope) = scope {
-            entry["scope"] = json!(scope);
+    fn blk(path: &str, scope: Option<&str>) -> BlockResolution {
+        let mut e = json!({"path":path,"ref":{"ref":"target","slot":0}});
+        if let Some(s) = scope {
+            e["scope"] = json!(s);
         }
-        serde_json::from_value(json!({
-            "refs":[entry],"steps":[],"spans":{"certificate":{"bytes":0,"segments":[]}}
-        }))
+        serde_json::from_value(
+            json!({"refs":[e],"steps":[],"spans":{"certificate":{"bytes":0,"segments":[]}}}),
+        )
         .unwrap()
     }
 
-    #[test]
-    fn a_child_target_cannot_borrow_the_enclosing_slot() {
-        let outer = ability(
-            include_str!(
-                "../../../../tests/fixtures/cards/4457ed35-7c10-48c8-9776-456485fdf070.json"
-            ),
-            "spell",
-        );
-        let child = ability(
-            include_str!(
-                "../../../../tests/fixtures/cards/1817acd5-5ed0-47b8-8e56-4715a488867e.json"
-            ),
-            "triggered",
-        );
-        let slot = |selection: &str| TargetSpec {
+    fn slot(sel: &str, domain: TargetDomain) -> TargetSpec {
+        TargetSpec {
             slot: 0,
-            selection_id: selection.to_owned(),
+            selection_id: sel.into(),
             chooser: Chooser::Controller,
             stage: EvaluationStage::Announcement,
-            domain: TargetDomain::AnyDamageTarget,
+            domain,
             announcement: Default::default(),
             filter: None,
-        };
-        let outer_target = [slot("line:0:6")];
-        let child_target = [slot("line:1:21")];
-        assert!(
-            verify(
-                &block("/effects/0/steps/0/to", None),
-                &outer,
-                &outer_target,
-                None
-            )
-            .is_ok()
-        );
-        let scope = "/effects/1/steps/0";
-        let path = "/effects/1/steps/0/effects/0/steps/0/to";
-        assert!(
-            verify(
-                &block(path, Some(scope)),
-                &child,
-                &outer_target,
-                Some(&child_target)
-            )
-            .is_ok()
-        );
-        assert!(
-            verify(
-                &block(path, None),
-                &child,
-                &outer_target,
-                Some(&child_target)
-            )
-            .is_err()
-        );
-        assert!(
-            verify(
-                &block(path, Some(scope)),
-                &child,
-                &outer_target,
-                Some(&outer_target)
-            )
-            .is_err()
-        );
+        }
     }
 
     #[test]
-    fn a_zone_owner_can_follow_the_announced_player() {
-        let spell = ability(
-            include_str!(
-                "../../../../tests/fixtures/cards/281ea9b6-055a-4274-90b3-c74311a6f863.json"
-            ),
-            "spell",
+    fn child_target_scopes_and_zone_owner_follow() {
+        let outer = ability("4457ed35-7c10-48c8-9776-456485fdf070", "spell");
+        let child = ability("1817acd5-5ed0-47b8-8e56-4715a488867e", "triggered");
+        let ot = [slot("line:0:6", TargetDomain::AnyDamageTarget)];
+        let ct = [slot("line:1:21", TargetDomain::AnyDamageTarget)];
+        assert!(verify(&blk("/effects/0/steps/0/to", None), &outer, &ot, None).is_ok());
+        let (sc, p) = (
+            "/effects/1/steps/0",
+            "/effects/1/steps/0/effects/0/steps/0/to",
         );
-        let slot = TargetSpec {
-            slot: 0,
-            selection_id: "line:0:0".to_owned(),
-            chooser: Chooser::Controller,
-            stage: EvaluationStage::Announcement,
-            domain: TargetDomain::AnyPlayer,
-            announcement: Default::default(),
-            filter: None,
-        };
+        assert!(verify(&blk(p, Some(sc)), &child, &ot, Some(&ct)).is_ok());
+        assert!(verify(&blk(p, None), &child, &ot, Some(&ct)).is_err());
+        assert!(verify(&blk(p, Some(sc)), &child, &ot, Some(&ot)).is_err());
+
+        let spell = ability("281ea9b6-055a-4274-90b3-c74311a6f863", "spell");
+        let sp = [slot("line:0:0", TargetDomain::AnyPlayer)];
         let owner = "/effects/0/bindings/0/value/of/zone/owner";
-        let non_operand = "/effects/0/bindings/0/value/of/zone";
-        let along_with_target = |path| {
-            let mut account = block(path, None);
-            account
-                .refs
-                .extend(block("/effects/0/steps/0/who", None).refs);
-            account
+        let with_who = |path| {
+            let mut b = blk(path, None);
+            b.refs.extend(blk("/effects/0/steps/0/who", None).refs);
+            b
         };
-        assert!(
-            verify(
-                &along_with_target(owner),
-                &spell,
-                std::slice::from_ref(&slot),
-                None
-            )
-            .is_ok()
-        );
-        assert!(
-            verify(
-                &along_with_target(non_operand),
-                &spell,
-                std::slice::from_ref(&slot),
-                None
-            )
-            .is_err()
-        );
-        assert!(
-            verify(
-                &block(owner, None),
-                &spell,
-                std::slice::from_ref(&slot),
-                None
-            )
-            .is_err()
-        );
+        assert!(verify(&with_who(owner), &spell, &sp, None).is_ok());
+        let z = "/effects/0/bindings/0/value/of/zone";
+        assert!(verify(&with_who(z), &spell, &sp, None).is_err());
+        assert!(verify(&blk(owner, None), &spell, &sp, None).is_err());
     }
 }

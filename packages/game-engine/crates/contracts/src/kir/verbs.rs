@@ -79,7 +79,7 @@ impl<T> CombatProhibitionScope<T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FaceChange {
-    /// CR 701.27, 712.18: expose the other printed face on the same object.
+    /// CR 701.27, 712.15: expose the other printed face on the same object.
     OtherPrintedFace,
     /// CR 708.8: reveal the front face of a face-down permanent.
     RevealFront,
@@ -194,7 +194,7 @@ pub enum CounterKind {
     /// CR 122.1d: untapping removes one instead.
     #[serde(deserialize_with = "no_operands")]
     Stun,
-    /// CR 714.2b and 714.4.
+    /// CR 715.2b and 715.4.
     #[serde(deserialize_with = "no_operands")]
     Lore,
     Named {
@@ -206,9 +206,9 @@ pub enum CounterKind {
 /// 107.17 ticket, 122.1b keywords, 122.1c shield, 122.1d stun, 122.1e
 /// loyalty, 122.1f poison, 122.1g defense, 122.1h finality, 122.1i rad,
 /// 122.1j hone, 702.24 age, 702.32 fade, 702.62/702.63 time, 711 level,
-/// 714 lore, 107.14 energy, and experience. A [`CounterKind::Named`] is a
+/// 715 lore, 107.14 energy, and experience. A [`CounterKind::Named`] is a
 /// counter with none of these meanings (CR 122.1).
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 const RULES_COUNTER_NAMES: &[&str] = &[
     "age",
     "decayed",
@@ -617,6 +617,28 @@ impl Verb {
                 affects: CombatProhibitionScope::Target { target },
                 ..
             } => whole(target),
+            // CR 120.3, 608.2f: one damage event, hit `k` dealing the shared
+            // amount to slot `k`; an illegal member's hit has no recipient.
+            // One hit is the one-target form its own slot rules decide.
+            Self::Damage {
+                source: Ref::Source,
+                hits,
+            } if count >= 2 => hits.first().is_some_and(|DamageHit { amount, .. }| {
+                let reads = Node::Do(Self::damage(
+                    Ref::Source,
+                    DamageTo::Ref { who: Ref::Source },
+                    amount.clone(),
+                ));
+                hits.len() == count
+                    && target_slots(&reads).is_empty()
+                    && (0..count as u32).zip(hits).all(|(slot, hit)| {
+                        hit.amount == *amount
+                            && hit.to
+                                == [DamageTo::Ref {
+                                    who: Ref::Target { slot },
+                                }]
+                    })
+            }),
             _ => false,
         }
     }
@@ -1281,7 +1303,70 @@ pub enum Verb {
     },
 }
 
-/// CR 725.1: a designation belongs to a player, independently of any card.
+/// The checker module that describes a verb: its operands, audit, nesting
+/// limits, capabilities and step result (`kir::check`'s `VerbDesc`). A new
+/// verb names its family here and is described in that family's module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VerbFamily {
+    Player,
+    Play,
+    Stack,
+    Damage,
+    Destroy,
+    MoveZone,
+    Status,
+    Counters,
+    Tokens,
+    Library,
+    Mana,
+    Modify,
+}
+
+impl Verb {
+    pub(crate) fn family(&self) -> VerbFamily {
+        use VerbFamily as F;
+        match self {
+            Self::Draw { .. }
+            | Self::GainLife { .. }
+            | Self::LoseLife { .. }
+            | Self::GameResult { .. }
+            | Self::SetDesignation { .. }
+            | Self::AddPhases { .. }
+            | Self::Discard { .. } => F::Player,
+            Self::GrantPlay { .. } | Self::Play { .. } | Self::AdditionalLandPlays { .. } => {
+                F::Play
+            }
+            Self::CopyStackObject { .. }
+            | Self::RetargetStackObject { .. }
+            | Self::Counter { .. } => F::Stack,
+            Self::Damage { .. } | Self::Fight { .. } => F::Damage,
+            Self::Destroy { .. } | Self::Sacrifice { .. } => F::Destroy,
+            Self::Move { .. } | Self::ReturnFromLinkedExile => F::MoveZone,
+            Self::Tap { .. }
+            | Self::Untap { .. }
+            | Self::PhaseOut { .. }
+            | Self::ChangeFace { .. } => F::Status,
+            Self::GiveCounters { .. }
+            | Self::PutCounters { .. }
+            | Self::AddExistingCounters { .. }
+            | Self::RemoveCounters { .. } => F::Counters,
+            Self::CreateTokens { .. } | Self::CopyCard { .. } => F::Tokens,
+            Self::Mill { .. }
+            | Self::ExileLibraryTop { .. }
+            | Self::Search { .. }
+            | Self::Shuffle { .. }
+            | Self::PartitionLibraryTop { .. } => F::Library,
+            Self::AddMana { .. } => F::Mana,
+            Self::Continuous { .. }
+            | Self::RestrictCombat { .. }
+            | Self::InstallReplacement { .. }
+            | Self::InstallRule { .. }
+            | Self::Attach { .. } => F::Modify,
+        }
+    }
+}
+
+/// CR 726.1: a designation belongs to a player, independently of any card.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]

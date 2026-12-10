@@ -1,6 +1,6 @@
 // Unlocking a door of a Room (CR 709.5c, 709.5f, 709.5j): the instruction and
 // the count of unlocked doors.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Effect, ObjectFilter } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseFilter, parseObjectRef } from "./refs.ts";

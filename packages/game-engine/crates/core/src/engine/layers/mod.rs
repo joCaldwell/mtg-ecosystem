@@ -4,7 +4,7 @@
 //! would decide. Layer 2 (control) and layer 4 (types) each own a module;
 //! layers 5-7 stay with their readers until a consumer needs them here.
 //!
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(in crate::engine) mod control;
 pub(in crate::engine) mod types;
 

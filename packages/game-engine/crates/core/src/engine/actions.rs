@@ -98,7 +98,7 @@ impl StackKind {
         }
     }
 
-    /// CR 113.7a, 712.18: the grantor values a granted ability reads. An
+    /// CR 113.7a, 712.15: the grantor values a granted ability reads. An
     /// activation records them; a trigger's identity names them, so they
     /// have one authority.
     pub(crate) fn grantor_key(&self) -> Option<copiable_identity::ValuesKey> {
@@ -168,7 +168,7 @@ impl GrantorFacts {
 
 /// CR 113.7a, 113.10a: what granted an activated ability on the stack: the
 /// values of the face that granted it, fixed at activation (CR 113.7a,
-/// 712.18), and its grantor or effect as announced.
+/// 712.15), and its grantor or effect as announced.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GrantorRecord {
@@ -239,7 +239,7 @@ impl RulesTxn {
     // CR 603.3a/608.2c/701.9a-b/701.21a: the damaged player is frozen by the
     // actual trigger occurrence. The invocation's controller remains "you";
     // neither source control changes nor departures rebind either player.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(crate) fn action_hand(&self, player: PlayerId) -> Vec<ObjectId> {
         action_hand(self, player)
@@ -257,7 +257,7 @@ impl RulesTxn {
 
     // CR 602.2, 113.7a/113.8: a nonmana ability is its own stack object;
     // sacrificing its source pays the cost without moving a card to the stack.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(super) fn activate_ability(
         &mut self,

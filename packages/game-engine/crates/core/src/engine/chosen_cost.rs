@@ -1,6 +1,6 @@
 //! CR 602.2b, 601.2g-h, 701.9, 701.13, 701.26: choose exact objects
 //! after targets and any mana window, then pay all terms in one rule step.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use ChosenCostAction::{Discard, Exile, ReturnToHand, Sacrifice, Tap};
 use mtg_contracts::kir::{Atom, Pred};

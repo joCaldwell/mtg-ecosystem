@@ -8,7 +8,7 @@
 //! registers its printed step watcher before the first turn (CR 103.6b).
 //!
 //! CR 400.7j, 513.2, 603.7a–e, 603.12.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::tokens::{TokenOrigin, TokenTemplate};
 use super::*;
 use history_query::{ExilingInstruction, HistoryFact, HistoryId};
@@ -85,9 +85,9 @@ struct Firing {
 #[serde(deny_unknown_fields)]
 pub struct ResolutionTrigger {
     source: ObjectId,
-    /// CR 113.7a, 712.18: the values whose program created this trigger.
+    /// CR 113.7a, 712.15: the values whose program created this trigger.
     source_key: copiable_identity::ValuesKey,
-    /// CR 701.27f: the source's transform count when this trigger was
+    /// CR 701.27g: the source's transform count when this trigger was
     /// created.
     #[serde(default, skip_serializing_if = "state::is_zero_count")]
     source_transforms: u32,
@@ -363,7 +363,7 @@ impl RulesTxn {
         resolution_trigger_key(self, creator)
     }
 
-    /// CR 701.27f: the creating source's transform count at creation.
+    /// CR 701.27g: the creating source's transform count at creation.
     #[inline]
     pub(super) fn resolution_trigger_transforms(&self, creator: StackId) -> Result<u32, String> {
         resolution_trigger_transforms(self, creator)
@@ -936,18 +936,18 @@ fn exiled_member(
 #[cfg(test)]
 #[test]
 fn exiling_instruction_captures_only_the_actual_exile() {
-    let previous = ObjectId {
+    let prev = ObjectId {
         card: CardId(1),
         incarnation: 2,
         face: CardFace::Front,
     };
-    let successor = ObjectId {
+    let succ = ObjectId {
         incarnation: 3,
-        ..previous
+        ..prev
     };
-    let movement = MoveOutcome {
-        previous,
-        successor,
+    let mv = MoveOutcome {
+        previous: prev,
+        successor: succ,
         from: Zone::Battlefield,
         destination: Zone::Exile,
         redirect: None,
@@ -955,29 +955,30 @@ fn exiling_instruction_captures_only_the_actual_exile() {
     assert_eq!(
         exiled_member(
             &InstructionOutcome::Moved {
-                movement: movement.clone()
+                movement: mv.clone()
             },
-            previous
+            prev
         ),
-        Ok(Some(successor))
+        Ok(Some(succ))
     );
-    let destination = Zone::Graveyard { owner: PlayerId(0) };
-    let replaced = InstructionOutcome::Moved {
+    let gy = Zone::Graveyard { owner: PlayerId(0) };
+    let redir = ZoneRedirect {
+        proposed_destination: Zone::Exile,
+        destination: gy,
+        applied: vec![MoveReplacementKey::Commander],
+    };
+    let rep = InstructionOutcome::Moved {
         movement: MoveOutcome {
-            destination,
-            redirect: Some(ZoneRedirect {
-                proposed_destination: Zone::Exile,
-                destination,
-                applied: vec![MoveReplacementKey::Commander],
-            }),
-            ..movement
+            destination: gy,
+            redirect: Some(redir),
+            ..mv
         },
     };
-    assert_eq!(exiled_member(&replaced, previous), Ok(None));
+    assert_eq!(exiled_member(&rep, prev), Ok(None));
     assert_eq!(
         exiled_member(
-            &InstructionOutcome::ObjectNoLongerPresent { target: previous },
-            previous
+            &InstructionOutcome::ObjectNoLongerPresent { target: prev },
+            prev
         ),
         Ok(None)
     );
@@ -1255,7 +1256,7 @@ fn capture_for<'a>(txn: &'a RulesTxn, frame: &Resolving) -> Result<&'a Capture, 
         .ok_or_else(|| "missing resolution trigger capture".into())
 }
 
-/// CR 400.7, 712.18, 702.26b: changing zones makes a new object.
+/// CR 400.7, 712.15, 702.26b: changing zones makes a new object.
 /// Transforming keeps the incarnation. Act on the current face if present.
 fn resolution_capture_members(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<ObjectId>, String> {
     let capture = capture_for(txn, frame)?;
@@ -1558,7 +1559,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 || (row.firing.is_none()
                     && row.retired != (expired || !txn.is_live(row.controller)))
                 || in_flight.contains(&creator) != (row.firing.is_some() && !row.retired)
-                // CR 712.18: only a transforming card changes face or count.
+                // CR 712.15: only a transforming card changes face or count.
                 || (row.source_transforms > 0
                     && !txn.physical_definition(row.source.card)?.transforms())
                 || rules.objects.get(&row.source.card).is_some_and(|object| {

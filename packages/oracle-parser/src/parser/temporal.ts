@@ -1,5 +1,5 @@
-// CR500.7-8,505.1b,724.1-2. No implicit owner/anchor inference.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// CR500.7-8,505.1b,725.1-2. No implicit owner/anchor inference.
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Condition, Effect, PlayerRef, SkippableTime, StaticEffect, Trigger, TurnRef } from '../ast.ts';
 import { Cursor } from './cursor.ts';
 interface Grammar {

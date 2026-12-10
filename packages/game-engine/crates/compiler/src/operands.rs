@@ -652,7 +652,7 @@ pub(crate) struct Floor {
 // rejects under `operand:<kind>:<shape>`: the AST field or variant it does
 // not represent. No printed field is skipped and no JSON literal is compared.
 // Pinned CR 115, 601.2c, 608.2b-h, 202.3a.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 // ---------------------------------------------------------------------------
 
 /// Decode a JSON fixture as its generated AST operand type. Reject explicit
@@ -1120,7 +1120,7 @@ fn lower_filter_for(
 /// printed or flavour name are the same Oracle card (CR 201.3), so the
 /// Oracle name is the whole comparison. This is the only lowering of
 /// both atoms, shared by board and target filters.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn name_atoms(filter: &ast::ObjectFilter, kind: &str) -> Result<Vec<Atom>, Failure> {
     let mut atoms = vec![];
     if let Some(printed) = &filter.name {
@@ -1245,7 +1245,7 @@ pub(crate) fn lower_fixed_property(property: &ast::PropertyConstraint) -> Result
 /// number read for the controller: a fixed number, the controller's own
 /// battlefield or hand count, or their sum. Other player filters (life,
 /// damage and event history) and other compared numbers reject by name.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(crate) fn lower_player_count(
     count: &ast::AmountPlayerCount,
     context: Context,
@@ -1404,7 +1404,7 @@ fn fixed_comparison(
 
 // CR 122.1: count markers on the current permanent. Targets read the
 // same facts at announcement and the resolution recheck (CR 601.2c, 608.2b).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn lower_counter_constraints(
     filter: &ast::ObjectFilter,
     family: &str,
@@ -2151,7 +2151,7 @@ pub(crate) fn lower_creature_token(
 
 /// CR 115.1d, 601.2c: one printed target occurrence. The controller
 /// announces one object, or zero if the text allows up to one.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(crate) fn target_occurrence(
     what: &ast::ObjectRef,
 ) -> Result<(&ast::ObjectFilter, &str, bool), Failure> {
@@ -2316,7 +2316,7 @@ pub(crate) fn lower_target_filter(
     let non_colors = filter.non_colors.iter().flatten().map(color).collect();
     // CR 109.5, 601.2c, 608.2b: the invocation's controller supplies "you"
     // both when announcing a target and when rechecking it.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     let (domain, opponent) = match &filter.control {
         None => (TargetDomain::BattlefieldPermanent, false),
         Some(ast::ObjectFilterControl::Opponent | ast::ObjectFilterControl::NotYou) => {
@@ -3153,7 +3153,7 @@ pub(crate) fn fixed_product(factors: Vec<Amount>) -> Result<Amount, Failure> {
 
 /// CR 400.2, 402.3, 608.2h: count objects matching a public filter, or the
 /// size of your hand. The engine never counts filtered hidden cards.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(crate) fn lower_count(count: &ast::AmountCount, context: Context) -> Result<Amount, Failure> {
     lower_count_with(&count.of, context, None, |filter| {
         lower_filter(filter, context)
@@ -3226,7 +3226,7 @@ pub(crate) fn lower_count_with(
 /// filter matches as the step is performed, counted once. A filter term
 /// outside the count tables, or an object reference ("for each creature
 /// destroyed this way"), rejects.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(crate) fn lower_for_each(
     for_each: &ast::ObjectFilter,
     per_object: &ast::Amount,
@@ -3293,7 +3293,7 @@ pub(crate) fn lower_each_filter(
 /// of a public set, the greatest power, toughness or mana value among
 /// permanents, or your devotion (CR 700.5). A count announced at casting,
 /// another player's referent or any other quantity rejects by name.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(crate) fn lower_x_binding(
     bindings: &[ast::SentenceBindingsItem],
     context: Context,
@@ -3328,12 +3328,45 @@ pub(crate) fn lower_x_binding(
             }))
         }
         ast::Amount::PlayerCount(count) => lower_player_count(count, context, vars).map(Some),
+        // CR 208.3, 202.3: the source's own power, toughness or mana value
+        // as the reading step is performed.
+        ast::Amount::Attribute(attribute)
+            if matches!(
+                *attribute.of,
+                ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+            ) =>
+        {
+            use ast::PropertyConstraintProperty as Property;
+            let stat = match attribute.attribute {
+                Property::Power => kir::Stat::Power,
+                Property::Toughness => kir::Stat::Toughness,
+                Property::ManaValue => kir::Stat::ManaValue,
+                _ => return Err(operand("bindings", "attribute")),
+            };
+            Ok(Some(Amount::StatOf {
+                object: Ref::Source,
+                stat,
+            }))
+        }
+        amount @ (ast::Amount::CastCount(_)
+        | ast::Amount::LifeChange(_)
+        | ast::Amount::ManaSpent(_)) => lower_history_amount(amount, "bindings").map(Some),
         other => Err(operand("bindings", variant(other))),
     }
 }
 
+/// CR 119.3, 601.2h, 903.8: a number read from committed history
+/// ([`crate::compose::history_amount`]), or its refusal under `kind`.
+pub(crate) fn lower_history_amount(amount: &ast::Amount, kind: &str) -> Result<Amount, Failure> {
+    match crate::compose::history_amount(amount) {
+        Ok(Some(query)) => Ok(query.amount()),
+        Ok(None) => Err(operand(kind, variant(amount))),
+        Err(reason) => Err(operand(kind, reason)),
+    }
+}
+
 /// CR 208.1, 202.3, 608.2h: the greatest current stat in a public set.
-/// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+/// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 pub(crate) fn lower_greatest(
     extremum: &ast::AmountAttributeExtremum,
     context: Context,

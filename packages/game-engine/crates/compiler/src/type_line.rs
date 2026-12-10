@@ -1,5 +1,5 @@
 //! CR 205.1, 205.2, 205.3, 205.4: type-line components are independent.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 pub(crate) struct ParsedTypes {
     pub kind: CardKind,
@@ -10,7 +10,7 @@ pub(crate) struct ParsedTypes {
     pub subtypes: Vec<String>,
 }
 /// `adventure`: the line belongs to an adventurer's inset part, whose only
-/// admitted subtype is Adventure on an instant or sorcery (CR 715.2).
+/// admitted subtype is Adventure on an instant or sorcery (CR 716.2).
 pub(super) fn parse(line: &str, adventure: bool) -> Result<ParsedTypes, Failure> {
     let (head, tail) = line.split_once(" — ").unwrap_or((line, ""));
     let mut types = BTreeSet::new();

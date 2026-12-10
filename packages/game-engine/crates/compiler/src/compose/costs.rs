@@ -3,8 +3,8 @@
 //!
 //! CR 602.1a (cost before the colon), 118.1-118.3 (costs are paid in full),
 //! 701.21a (sacrifice), 106.1/107.4 (mana symbols), 119.4 (paying life) -
-//! pinned 2026-09-25.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! pinned 2026-11-06.
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 pub(crate) mod chosen;

@@ -5,7 +5,7 @@
 // decision at once. Pure, so the review screen, the Inbox and History word
 // the same changes the same way.
 
-import type { Proposal, ProposalItem } from "../api/client.ts";
+import type { DeckState, Proposal, ProposalItem } from "../api/client.ts";
 import { pendingItems } from "./inbox.ts";
 
 export type Verdict = "keep" | "skip";
@@ -28,6 +28,10 @@ export interface Change {
 /** Proposals with something still waiting, oldest first. */
 export function waitingProposals(proposals: readonly Proposal[]): Proposal[] {
   return proposals.filter((p) => pendingItems(p).length > 0).sort((a, b) => a.id - b.id);
+}
+
+export function waitingDeckChanges({ deck, proposals }: Pick<DeckState, "deck" | "proposals">): Change[] {
+  return deck.category === "archived" ? [] : waitingProposals(proposals).flatMap(changesOf);
 }
 
 /** A proposal's pending items as changes, in the order the proposer gave them. */

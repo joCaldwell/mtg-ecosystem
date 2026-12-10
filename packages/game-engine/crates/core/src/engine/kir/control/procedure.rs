@@ -2,7 +2,7 @@
 //! A suspended transaction names the owning checked step by its frame link.
 //! Destruction uses CR 701.8, countering uses CR 701.6, and status and face changes use
 //! CR 701.26–701.27.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use mtg_contracts::kir::Evaluated;
 

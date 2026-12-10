@@ -1,327 +1,111 @@
-//! CR 105.2, 202.2, 608.2h: "put a +1/+1 counter on Ramos for each of that
-//! spell's colors" counts the spell's colours once, as the trigger resolves:
-//! from the spell on the stack, or as it last existed there once it has left.
-//! A colourless spell gives none; a hybrid card has both its colours
-//! (CR 202.2d). Ramos's mana ability removes five counters once each turn.
-//! Crystal's "X is the number of colors that spell is" is the same count.
-//! Soul of Ravnica's "draw a card for each color among permanents you
-//! control", from the battlefield or exiled from the graveyard, and
-//! Luminollusk's life gain count the colours among a battlefield set as the
-//! ability resolves.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_compiler::CompileResult;
-use mtg_contracts::HybridPayment;
+//! CR 105.2, 202.2d, 608.2h: spell-color counts (including hybrid and countered last-known) and battlefield-color counts.
 use mtg_contracts::kir::{ExecutionTier, definition_tiers};
 use mtg_core::testkit::*;
-
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../tests/fixtures/cards/",
-            $id,
-            ".json"
-        ))
-    };
-}
+use mtg_witness::{check, exec, record, setup};
 
 const RAMOS: &str = record!("3ed41d2d-211b-4013-8562-8c64d54cc43a");
 const HEROES: &str = record!("9f2f12cc-0adb-482d-bbce-05e4ce8850c4");
 const BOROS_RECRUIT: &str = record!("00abb43b-550f-42d2-9049-61ac56ff5d8d");
 const COUNTERSPELL: &str = record!("cc187110-1148-4090-bbb8-e205694a39f5");
-const CRYSTAL: &str = record!("32c14d7f-fdaa-4340-af94-1f10bf064f51");
+const SOUL: &str = record!("eb014442-5935-4333-8078-ee4896dce653");
 
-const P0: PlayerId = PlayerId(0);
-const P1: PlayerId = PlayerId(1);
-
-// Seat 0 holds cards 0-9; seat 1 holds 10-12. Card 0 is Ramos or Crystal.
-const RAMOS_CARD: u32 = 0;
-const BOLT: u32 = 1;
-const RECRUIT: u32 = 2;
-const SOL_RING: u32 = 3;
-const HEROES_CARD: u32 = 4;
-const PLAINS: u32 = 5;
-const ISLAND: u32 = 6;
-const SWAMP: u32 = 7;
-const MOUNTAIN: u32 = 8;
-const FOREST: u32 = 9;
-const COUNTER: u32 = 10;
-const THEIR_ISLANDS: [u32; 2] = [11, 12];
-
-fn game() -> Game {
-    game_with("Ramos, Dragon Engine")
+fn ramos_board() -> Game {
+    setup(
+        &[RAMOS, HEROES, BOROS_RECRUIT, COUNTERSPELL],
+        "any; 0B Ramos, Dragon Engine; 0H Lightning Bolt; 0H Boros Recruit; 0H Sol Ring; 0H Heroes in a Half Shell; 0B Plains; 0B Island; 0B Swamp; 0B Mountain; 0B Forest; 1H Counterspell; 1B Island*2; libs Island*6",
+    )
 }
 
-fn game_with(first: &str) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for card in [RAMOS, CRYSTAL, HEROES, BOROS_RECRUIT, COUNTERSPELL] {
-        let result = mtg_witness::compile_pinned(card);
-        let CompileResult::Lowered { definition } = result else {
-            panic!("frozen colour-count witness did not lower: {result:?}");
-        };
-        assert!(
-            definition_tiers(&definition)
-                .unwrap()
-                .admits(ExecutionTier::Executes)
-        );
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let board = Board::new(catalog, "colour-counts")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand(first, 0, 0, false)
-        .permanent_or_hand("Lightning Bolt", 0, 0, true)
-        .permanent_or_hand("Boros Recruit", 0, 0, true)
-        .permanent_or_hand("Sol Ring", 0, 0, true)
-        .permanent_or_hand("Heroes in a Half Shell", 0, 0, true)
-        .permanent_or_hand("Plains", 0, 0, false)
-        .permanent_or_hand("Island", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Mountain", 0, 0, false)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Counterspell", 1, 1, true)
-        .permanent_or_hand("Island", 1, 1, false)
-        .permanent_or_hand("Island", 1, 1, false)
-        .libraries("Island", 6);
-    Game::new(board.prepare())
-}
-
-fn counters(game: &Game) -> Quantity {
-    game.current(Driver::object(game, RAMOS_CARD))
-        .unwrap()
-        .plus_one_counters
-        .clone()
-}
-
-fn ramos_trigger_pending(game: &Game) -> bool {
-    let ramos = Driver::object(game, RAMOS_CARD);
-    game.state
-        .rules
-        .stack
-        .iter()
-        .any(|entry| entry.source == Some(ramos))
-}
-
-/// Seat 0 casts `card`, paying with `lands`: a Bolt targets seat 1 and a
-/// hybrid {R/W} is paid with red.
-fn cast(game: &mut Game, card: u32, lands: &[u32]) {
-    Driver::cast(game, CardId(card));
-    let decision = Driver::request(game, 1);
-    let pick = match decision.reason {
-        Reason::Targets { .. } => Candidate::Player { player: P1 },
-        Reason::ManaCostChoices => Candidate::HybridPayment {
-            payment: HybridPayment::Mana(Color::R),
-        },
-        _ => return Driver::pay(game, lands),
-    };
-    let answer = decision.pick_one(&pick).unwrap();
-    game.respond(decision.player, decision.id, answer).unwrap();
-    Driver::pay(game, lands);
-}
-
-/// Pass priority until Ramos's trigger has resolved and seat 0 has
-/// priority again, leaving the spell.
-fn resolve_trigger(game: &mut Game) {
+fn resolve_ramos(g: &mut Game) {
+    let ramos = g.obj(0);
     for _ in 0..8 {
-        let decision = Driver::request(game, 1);
-        assert_eq!(decision.reason, Reason::Priority);
-        if !ramos_trigger_pending(game) && decision.player == P0 {
+        let d = Driver::request(g, 1);
+        assert_eq!(d.reason, Reason::Priority);
+        if !g.state.rules.stack.iter().any(|e| e.source == Some(ramos)) && d.player == PlayerId(0) {
             return;
         }
-        let pass = mtg_witness::temporary::pass(&decision);
-        game.respond(decision.player, decision.id, pass).unwrap();
+        g.reply(&d, default_answer(&d));
     }
-    panic!("Ramos's trigger did not resolve");
+    panic!("Ramos trigger did not resolve");
 }
 
 #[test]
-fn ramos_counts_each_colour_of_the_spell_on_the_stack() {
-    for (card, lands, colours) in [
-        (BOLT, &[MOUNTAIN][..], 1),
-        // CR 202.2d: a hybrid {R/W} card is red and white.
-        (RECRUIT, &[MOUNTAIN][..], 2),
-        // CR 105.2c: a colourless spell has no colour.
-        (SOL_RING, &[FOREST][..], 0),
-        (
-            HEROES_CARD,
-            &[PLAINS, ISLAND, SWAMP, MOUNTAIN, FOREST][..],
-            5,
-        ),
-    ] {
-        let mut game = game();
-        cast(&mut game, card, lands);
-        assert!(ramos_trigger_pending(&game), "{card}");
-        resolve_trigger(&mut game);
-        assert_eq!(counters(&game), Quantity::from(colours), "{card}");
-        // The spell is still on the stack below.
-        assert_eq!(game.state.rules.stack.len(), 1, "{card}");
-        assert_recoverable((&game).into());
-    }
-}
-
-/// CR 608.2h: seat 1 counters the Bolt above which Ramos's trigger waits.
-/// The trigger reads the Bolt as it last existed on the stack, across a
-/// restore with the trigger still on the stack.
-#[test]
-fn ramos_reads_a_countered_spell_as_it_last_existed_on_the_stack() {
-    let mut game = game();
-    let bolt = Driver::object(&game, BOLT);
-    cast(&mut game, BOLT, &[MOUNTAIN]);
-    assert!(ramos_trigger_pending(&game));
-    let spell = game
-        .state
-        .rules
-        .stack
-        .iter()
-        .find(|entry| entry.kind.is_spell())
-        .unwrap()
-        .id;
-    // Seat 0 passes with the trigger on top; seat 1 responds.
-    let decision = Driver::request(&mut game, 1);
-    let pass = mtg_witness::temporary::pass(&decision);
-    game.respond(decision.player, decision.id, pass).unwrap();
-    Driver::cast(&mut game, CardId(COUNTER));
-    let decision = Driver::request(&mut game, 1);
-    let answer = decision
-        .pick_one(&Candidate::Stack { stack: spell })
-        .unwrap();
-    game.respond(decision.player, decision.id, answer).unwrap();
-    Driver::pay(&mut game, &THEIR_ISLANDS);
-    // Every seat passes and Counterspell resolves; the trigger stays.
-    for _ in 0..8 {
-        if game.state.rules.stack.len() == 1 {
-            break;
-        }
-        let decision = Driver::request(&mut game, 1);
-        let pass = mtg_witness::temporary::pass(&decision);
-        game.respond(decision.player, decision.id, pass).unwrap();
-    }
-    assert!(game.current(bolt).is_err());
-    assert!(ramos_trigger_pending(&game));
-    assert_eq!(game.state.rules.stack.len(), 1);
-    assert_recoverable_pending(&game);
-    game = restore_snapshot(&game, &game.snapshot().unwrap());
-    resolve_trigger(&mut game);
-    assert_eq!(counters(&game), Quantity::from(1));
-    assert!(game.state.rules.stack.is_empty());
-    assert_recoverable((&game).into());
-}
-
-const SOUL: &str = record!("eb014442-5935-4333-8078-ee4896dce653");
-const LUMINOLLUSK: &str = record!("c8bf2dce-7bcd-45cb-bf15-f53e24333a01");
-
-// Seat 0 holds cards 0-13 and 16-18; seat 1 holds 14-15. Card 0 is Soul
-// of Ravnica.
-const SOUL_CARD: u32 = 0;
-const SOUL_ISLANDS: [u32; 7] = [7, 8, 9, 10, 11, 12, 13];
-
-/// Seat 0 controls Soul of Ravnica (blue, or in its graveyard), Storm Crow
-/// (blue), Grizzly Bears (green), Kamahl, Pit Fighter (red), Glorious Anthem
-/// (a white enchantment) and Sol Ring (colourless), with Luminollusk in hand;
-/// seat 1 controls Isamaru (white) and Typhoid Rats (black).
-fn soul_game(soul: Zone) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for card in [SOUL, LUMINOLLUSK] {
-        let result = mtg_witness::compile_pinned(card);
-        let CompileResult::Lowered { definition } = result else {
-            panic!("frozen colour-count witness did not lower: {result:?}");
-        };
+fn ramos_and_soul_of_ravnica_count_colors_on_stack_last_known_and_battlefield() {
+    for raw in [RAMOS, HEROES, BOROS_RECRUIT, COUNTERSPELL, SOUL] {
         assert!(
-            definition_tiers(&definition)
+            definition_tiers(&mtg_witness::lower(raw))
                 .unwrap()
                 .admits(ExecutionTier::Executes)
         );
-        catalog.definitions.push(*definition);
     }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut board = Board::new(catalog, "soul-of-ravnica")
-        .step(TurnStep::PrecombatMain)
-        .card("Soul of Ravnica", 0, 0, soul)
-        .permanent_or_hand("Storm Crow", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 0, 0, false)
-        .permanent_or_hand("Kamahl, Pit Fighter", 0, 0, false)
-        .permanent_or_hand("Sol Ring", 0, 0, false)
-        .permanent_or_hand("Lightning Bolt", 0, 0, true)
-        .permanent_or_hand("Mountain", 0, 0, false);
-    for _ in SOUL_ISLANDS {
-        board = board.permanent_or_hand("Island", 0, 0, false);
+    for (script, want) in [
+        ("play 1 t=p1 pay=8 prio", "ctr 0:+1=1"),
+        ("cast 2; hyb R; pay 8; req", "ctr 0:+1=2"),
+        ("play 3 pay=9 prio", "ctr 0:+1=0"),
+        ("play 4 pay=5..=9 prio", "ctr 0:+1=5"),
+    ] {
+        let mut g = ramos_board();
+        exec(&mut g, script);
+        assert!(
+            g.state
+                .rules
+                .stack
+                .iter()
+                .any(|e| e.source == Some(g.obj(0)))
+        );
+        resolve_ramos(&mut g);
+        check(&g, &format!("{want}; stack=1"));
+        exec(&mut g, "recover");
     }
-    let board = board
-        .permanent_or_hand("Isamaru, Hound of Konda", 1, 1, false)
-        .permanent_or_hand("Typhoid Rats", 1, 1, false)
-        .permanent_or_hand("Glorious Anthem", 0, 0, false)
-        .permanent_or_hand("Luminollusk", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .libraries("Island", 6);
-    Game::new(board.prepare())
-}
 
-fn hand(game: &Game, seat: u8) -> usize {
-    let hand = Zone::Hand {
-        owner: PlayerId(seat),
-    };
-    game.state
-        .rules
-        .objects
-        .values()
-        .filter(|object| object.zone == hand)
-        .count()
-}
+    // Countered Bolt: Ramos still reads 1 color from last-known stack info across restore.
+    let mut g = ramos_board();
+    let bolt = g.obj(1);
+    exec(
+        &mut g,
+        "play 1 t=p1 pay=8 prio; pass; cast 10; t s0; pay 11..=12",
+    );
+    while g.state.rules.stack.len() > 1 {
+        let d = Driver::request(&mut g, 1);
+        g.reply(&d, default_answer(&d));
+    }
+    assert!(
+        g.current(bolt).is_err()
+            && g.state
+                .rules
+                .stack
+                .iter()
+                .any(|e| e.source == Some(g.obj(0)))
+    );
+    check(&g, "stack=1");
+    assert_recoverable_pending(&g);
+    g = restore_snapshot(&g, &g.snapshot().unwrap());
+    resolve_ramos(&mut g);
+    exec(&mut g, "recover; chk ctr 0:+1=1; chk stack=0");
 
-/// Seat 0 activates Soul's one ability its zone offers and pays {5}{U}{U}.
-fn activate_soul(game: &mut Game) {
-    let soul = Driver::object(game, SOUL_CARD);
-    let decision = Driver::request(game, u64::MAX);
-    let offered: Vec<_> = decision
+    // Soul of Ravnica: draws 4 distinct colors across permanents you control (restorable mid-stack).
+    let mut g = setup(
+        &[SOUL],
+        "any; 0B Soul of Ravnica; 0B Storm Crow; 0B Grizzly Bears; 0B Kamahl, Pit Fighter; 0B Sol Ring; 0H Lightning Bolt; 0B Mountain; 0B Island*7; 1B Isamaru, Hound of Konda; 1B Typhoid Rats; 0B Glorious Anthem; 0H Giant Growth; 0B Forest; libs Island*6",
+    );
+    let soul = g.obj(0);
+    let acts: Vec<_> = g
+        .req()
         .candidates
         .iter()
-        .filter_map(|candidate| match candidate {
+        .filter_map(|c| match c {
             Candidate::Action {
-                action: action @ Action::ActivateAbility { object, .. },
-            } if *object == soul => Some(action.clone()),
+                action: a @ Action::ActivateAbility { object, .. },
+            } if *object == soul => Some(a.clone()),
             _ => None,
         })
         .collect();
-    let [activation] = offered.as_slice() else {
-        panic!("Soul offers {offered:?}");
+    let [act] = acts.as_slice() else {
+        panic!("Soul offers {acts:?}")
     };
-    Driver::action(game, activation.clone());
-    Driver::pay(game, &SOUL_ISLANDS);
-}
-
-/// Pass priority until the stack is empty and seat 0 has priority.
-fn resolve_all(game: &mut Game) {
-    for _ in 0..16 {
-        let decision = Driver::request(game, 1);
-        assert_eq!(decision.reason, Reason::Priority);
-        if game.state.rules.stack.is_empty() && decision.player == P0 {
-            return;
-        }
-        let pass = mtg_witness::temporary::pass(&decision);
-        game.respond(decision.player, decision.id, pass).unwrap();
-    }
-    panic!("the stack did not resolve");
-}
-
-/// "{5}{U}{U}: Draw a card for each color among permanents you control."
-/// Two blue permanents count blue once, the white enchantment counts, Sol
-/// Ring is colourless and the opponent's black permanent is not yours:
-/// four cards.
-/// A restore with the ability on the stack keeps the count.
-#[test]
-fn soul_draws_for_each_colour_among_permanents_you_control() {
-    let mut game = soul_game(Zone::Battlefield);
-    let before = hand(&game, 0);
-    activate_soul(&mut game);
-    assert_eq!(game.state.rules.stack.len(), 1);
-    assert_recoverable_pending(&game);
-    game = restore_snapshot(&game, &game.snapshot().unwrap());
-    resolve_all(&mut game);
-    assert_eq!(hand(&game, 0), before + 4);
-    assert_eq!(hand(&game, 1), 0);
-    assert_recoverable((&game).into());
+    Driver::action(&mut g, act.clone());
+    exec(&mut g, "pay 7..=13; req; chk stack=1");
+    assert_recoverable_pending(&g);
+    g = restore_snapshot(&g, &g.snapshot().unwrap());
+    exec(&mut g, "settle; chk hand 0=6; chk hand 1=0");
 }

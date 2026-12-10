@@ -6,7 +6,7 @@
 //! the card's timing and costs (CR 305.2, 601.2, 601.3).
 //! Other permission holders, alternative or extra costs, timing riders,
 //! use limits and other durations reject by name.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 pub(super) fn lower(

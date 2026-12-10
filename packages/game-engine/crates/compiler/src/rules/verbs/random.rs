@@ -15,8 +15,8 @@
 //! row, a pick from another zone and an "up to" pick reject under
 //! `verb:roll-dice:<detail>` or `verb:choose-random:<detail>`.
 //!
-//! Pinned Comprehensive Rules 2026-09-25:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! Pinned Comprehensive Rules 2026-11-06:
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 fn reject_roll(detail: &str) -> Failure {

@@ -1,6 +1,6 @@
 //! Independent codec tests; these structural DTOs are not admitted game states.
 use mtg_server::protocol::{
-    CommandDecoder, JS_MAX_SAFE_INTEGER, StreamPage, checked_publication, command_schema,
+    CommandDecoder, JS_MAX_SAFE_INTEGER, StreamPage, check_safe_integers, command_schema,
     stream_schema, submission_schema,
 };
 use serde_json::{Value, json};
@@ -81,8 +81,8 @@ fn page(number: u64, expiry: u64) -> StreamPage {
 fn public_numeric_schema_and_publication_guard_agree_at_the_js_safe_edge() {
     let validate = validator(serde_json::to_value(stream_schema()).unwrap());
     let safe = page(JS_MAX_SAFE_INTEGER, JS_MAX_SAFE_INTEGER);
-    let encoded = checked_publication(&safe).unwrap();
-    let value: Value = serde_json::from_str(&encoded).unwrap();
+    let value = serde_json::to_value(&safe).unwrap();
+    check_safe_integers(&value).unwrap();
     assert!(validate.is_valid(&value));
     assert_eq!(value["next"], u64::MAX.to_string());
     assert_eq!(
@@ -94,7 +94,7 @@ fn public_numeric_schema_and_publication_guard_agree_at_the_js_safe_edge() {
         page(1, JS_MAX_SAFE_INTEGER + 1),
     ] {
         let value = serde_json::to_value(&unsafe_page).unwrap();
-        assert!(checked_publication(&unsafe_page).is_err());
+        assert!(check_safe_integers(&value).is_err());
         assert!(
             !validate.is_valid(&value),
             "schema admitted an unpublished unsafe integer"
@@ -172,6 +172,7 @@ fn nonempty_commander_maps_roundtrip_publication_store_and_exact_framed_ipc() {
         ipc::{self, ReplyFrame, WorkerReply},
         protocol::{Counter, Publication, StreamEntry},
         store::{CommitResult, MatchStore, Transition},
+        views::Encoded,
     };
     let original = page_with_commander_history();
     let from_value: StreamPage = serde_json::from_value(original.clone()).unwrap();
@@ -197,12 +198,12 @@ fn nonempty_commander_maps_roundtrip_publication_store_and_exact_framed_ipc() {
         &"0".repeat(64),
     )
     .unwrap();
-    let mut publications: [Vec<Publication>; 4] = std::array::from_fn(|_| vec![]);
-    publications[0].push(typed.clone());
+    let mut publications: [Vec<Encoded>; 4] = std::array::from_fn(|_| vec![]);
+    publications[0].push(Encoded::of(&typed).unwrap());
     let transition = Transition {
         expected: store.head().unwrap(),
         next_boundary: 1,
-        state_sha256: "1".repeat(64),
+        state_sha256: Some("1".repeat(64)),
         record: json!({"structural_codec_fixture":1}),
         command: None,
         publications,
@@ -233,14 +234,12 @@ fn nonempty_commander_maps_roundtrip_publication_store_and_exact_framed_ipc() {
         ipc_version: ipc::IPC_VERSION,
         request_id: 7,
         reply: WorkerReply::Page {
-            page: Box::new(stored),
+            entries: 1,
+            page: ipc::RawJson::new(serde_json::to_string(&stored).unwrap()).unwrap(),
         },
     };
     let framed = ipc::encode(&reply).unwrap();
-    let mut input = framed.as_slice();
-    let decoded: ReplyFrame = ipc::read_frame(&mut input).unwrap().unwrap();
-    assert_eq!(decoded, reply);
-    assert!(input.is_empty());
+    assert_eq!(ipc::decode_reply(&framed[4..]).unwrap(), reply);
     drop(store);
     std::fs::remove_dir_all(directory).unwrap();
     assert!(

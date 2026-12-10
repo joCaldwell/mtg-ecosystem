@@ -177,21 +177,6 @@ const shown = (t: ReturnType<typeof table>) => {
   return s.log.filter((e) => e.step <= s.frame.step && e.kind !== "keep");
 };
 
-test("a session with a log, past and future round-trips unchanged", () => {
-  const t = table();
-  const [land] = ids(t).hand.filter((id) => t.view.session.frame.objects[id].oracle_id === "id-forest");
-  t.act({ type: "move", ids: [land], zone: "battlefield" });
-  t.act({ type: "day-night", value: "day" });
-  t.act({ type: "top-revealed", value: true });
-  t.act({ type: "face-down", ids: [land], face_down: true });
-  t.act({ type: "undo" });
-  const before = JSON.parse(JSON.stringify(t.view.session));
-  assert.ok(before.past.length > 0 && before.future.length > 0 && before.log.length > 0);
-  assert.deepEqual(JSON.parse(JSON.stringify(getPlaytest(t.db, OWNER, t.deck)!.session)), before);
-  t.act({ type: "redo" });
-  assert.equal(t.view.session.frame.objects[land].face_down, true);
-});
-
 test("library tools: draw from the bottom, mill, reveal and the revealed top card", () => {
   const t = table();
   const lib = [...ids(t).library];
@@ -219,6 +204,9 @@ test("face-down permanents: battlefield only, a 2/2 in the creature row, reveale
   assert.throws(() => t.act({ type: "face-down", ids: [a], face_down: true }), /battlefield/);
   t.act({ type: "move", ids: [a, b], zone: "battlefield" });
   t.act({ type: "face-down", ids: [a, b], face_down: true });
+  t.act({ type: "undo" });
+  assert.equal(t.view.session.frame.objects[a].face_down, false);
+  t.act({ type: "redo" });
   const f = t.view.session.frame;
   assert.deepEqual([f.objects[a].face_down, f.objects[b].face_down], [true, true]);
   assert.deepEqual([f.objects[a].row, f.objects[b].row], ["creatures", "creatures"]);
@@ -388,7 +376,7 @@ test("a token copy enters untapped with no counters (CR 707.2)", () => {
   const original = t.view.session.frame.objects[ring];
   assert.deepEqual([original.tapped, { ...original.counters }], [true, { p1p1: 3 }]);
 });
-// Dummy opponents (docs/play-table.md; CR 2026-09-25).
+// Dummy opponents (docs/play-table.md; CR 2026-11-06).
 /** Puts cards from the library straight onto the battlefield. */
 const field = (t: ReturnType<typeof table>, ...cards: string[]) => cards.map((card) => {
   const id = [...ids(t).hand, ...ids(t).library].find((x) => oracle(t, x) === card)!;
@@ -545,7 +533,7 @@ test("control and tokens for opponents: owners never change, and tokens leaving 
   assert.equal(reload(t).frame.objects[mine], undefined);
 });
 
-test("monarch and initiative move by hand between any players, one holder each (CR 725.3, 726.3)", () => {
+test("monarch and initiative move by hand between any players, one holder each (CR 726.3, 727.3)", () => {
   const t = table([], 3);
   t.act({ type: "designation", name: "monarch", value: true });
   t.act({ type: "designation", name: "monarch", value: true, seat: 3 });

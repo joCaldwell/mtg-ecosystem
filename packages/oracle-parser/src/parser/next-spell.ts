@@ -1,7 +1,7 @@
 // "The next [quality] spell you cast this turn has convoke / can't be
 // countered." CR 611.2f: the effect waits for that player's next matching
 // spell, begins as it is put onto the stack, and applies to it alone.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Effect, GainedAbility, ObjectFilter, PlayerRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import { parseFilter } from "./refs.ts";

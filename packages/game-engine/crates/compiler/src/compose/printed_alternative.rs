@@ -7,7 +7,7 @@
 //! announces the cost ([`kir::CondSite::SpellAnnouncement`]). Any other
 //! form, or a second alternative cost on the card (CR 118.9a), rejects by
 //! name.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 fn reject(what: &str) -> Failure {

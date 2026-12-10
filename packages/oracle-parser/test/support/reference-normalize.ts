@@ -17,7 +17,7 @@ import { canonicalizeNamePunctuation, type CardNameCatalog } from "../../src/car
 // CR 207.2a: parenthetical reminder text summarizes a rule rather than adding
 // an ability. Remove a whole balanced parenthetical, including nested pairs,
 // but never remove its line boundaries or join the words on either side.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 function stripReminderText(text: string): string {
   let result = "";
   let copiedThrough = 0;
@@ -142,7 +142,7 @@ export function normalizeOracleText(text: string, cardName?: string, catalog?: C
       // Vengeant). Source metadata establishes the named character: require
       // an exact initial name word matching a printed planeswalker subtype.
       // Never shorten an arbitrary creature/card name to its first word.
-      // CR 201.5c: https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+      // CR 201.5c: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
       const prefix = name.split(" ")[0];
       const subtypes = typeLine.split(/—|\s-\s/u)[1]?.trim().split(/\s+/u) ?? [];
       if (name !== prefix && subtypes.includes(prefix)) t = replaceName(t, prefix, protect, true);
@@ -208,7 +208,7 @@ export function normalizeOracleText(text: string, cardName?: string, catalog?: C
 // no singular object is mentioned between the self-reference and the pronoun,
 // and the line prints no neuter pronoun of its own (which would then denote
 // something else: "…equal to its power to him"). Otherwise it becomes "~".
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 const WORD = "[\\p{L}\\p{M}\\p{N}_'-]";
 const PRONOUN = new RegExp(`(?<!${WORD})(?:he's|she's|himself|herself|he|she|him|her|his)(?!${WORD})`, "giu");

@@ -9,7 +9,7 @@
 //! generates: a basic land type set on a land source removes them (CR 305.7),
 //! except for the effect doing so (an effect never depends on itself).
 //!
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::super::ability_layers::{StaticKey, first_layer};
 use super::super::condition::CondCtx;
 use super::super::*;
@@ -780,60 +780,34 @@ fn apply_layer4_effect(
 mod tests {
     use super::*;
 
-    /// CR 613.8a: what a land- or creature-subtype setter does depends on
-    /// the recipient's card types, so the scheduler compares it.
     #[test]
     fn subtype_setters_take_effect_only_on_matching_types() {
-        let mut facts = Characteristics {
-            kind: CardKind::Land,
-            additional_types: vec![],
-            subtypes: vec!["Forest".into()],
-            all_creature_types: false,
-            basic: false,
-            legendary: false,
-            snow: false,
-            hybrid_mana: vec![],
-            mana_cost: ManaCost {
-                generic: Quantity::zero(),
-                colored: vec![],
-            },
-            colors: vec![],
-            color_identity: vec![],
-            power: None,
-            toughness: None,
-            loyalty: None,
-            mana_cost_x: 0,
-            front_face_mana_value: None,
-        };
-        let mountain = Change::Subtypes {
-            op: ChangeOp::Set,
-            family: SubtypeFamily::Land,
-            subtypes: vec!["Mountain".into()],
-        };
-        let elk = Change::Subtypes {
-            op: ChangeOp::Set,
-            family: SubtypeFamily::Creature,
-            subtypes: vec!["Elk".into()],
-        };
-        assert!(change_takes_effect(&mountain, &facts));
-        assert!(!change_takes_effect(&elk, &facts));
-        let printed = facts.clone();
+        let mut f: Characteristics = serde_json::from_str(r#"{"kind":"land","subtypes":["Forest"],"basic":false,"legendary":false,"mana_cost":{"generic":"0","colored":[]},"colors":[],"color_identity":[]}"#).unwrap();
+        let mtn: Change = serde_json::from_str(
+            r#"{"change":"subtypes","op":"set","family":"land","subtypes":["Mountain"]}"#,
+        )
+        .unwrap();
+        let elk: Change = serde_json::from_str(
+            r#"{"change":"subtypes","op":"set","family":"creature","subtypes":["Elk"]}"#,
+        )
+        .unwrap();
+        assert!(change_takes_effect(&mtn, &f) && !change_takes_effect(&elk, &f));
+        let printed = f.clone();
         apply_type_change(
-            &mut facts,
+            &mut f,
             &Change::SetCardTypes {
                 kinds: vec![CardKind::Creature],
             },
             &printed,
             &mut false,
         );
-        assert!(facts.subtypes.is_empty() && facts.power.is_some());
-        assert!(!change_takes_effect(&mountain, &facts));
-        assert!(change_takes_effect(&elk, &facts));
+        assert!(f.subtypes.is_empty() && f.power.is_some());
+        assert!(!change_takes_effect(&mtn, &f) && change_takes_effect(&elk, &f));
         assert!(!change_takes_effect(
             &Change::RemoveCardTypes {
                 kinds: vec![CardKind::Land]
             },
-            &facts
+            &f
         ));
     }
 }

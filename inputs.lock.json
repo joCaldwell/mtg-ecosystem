@@ -24,18 +24,17 @@
       "captured": "2026-12-08",
       "usedBy": "Paper scope, parser archive writer and registered compile manifests"
     },
-    "ComprehensiveRules-20260925.txt": {
-      "sha256": "8d860e451f20f38865b725b42d82feb714c725373dd8f3b32b8652b3eeb070ca",
-      "bytes": 977752,
-      "origin": "https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt",
-      "captured": "2026-10-10",
-      "usedBy": "R7 archive writer and rules citations",
-      "legacyPath": "generated/stage2-sweep4/pinned-cr.txt"
+    "ComprehensiveRules-20261106.txt": {
+      "sha256": "524f5195a1e5f54bb13c735edf399ac717a4458e2713f398d1a3e6877186b829",
+      "bytes": 985613,
+      "origin": "https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt",
+      "captured": "2026-12-08",
+      "usedBy": "R7 archive writer and rules citations"
     },
-    "oracle-ast-str22-scryfall-20261208.jsonl": {
-      "sha256": "6b827adffe8bba8aac393fbb3420b1974a0cefe53d7dd94874ae6a5ec9206426",
+    "oracle-ast-str23-rules-20261106.jsonl": {
+      "sha256": "9e901a8afc19df04ac324c165f50049626a2c0f12d3b44824c1da78c09dcc325",
       "bytes": 434578218,
-      "origin": "Frozen parser cut with header SHA-256 6aa10f03fa310e7acc1b32d89c9d46faf5bae879635bf9291fb2324a6919562c",
+      "origin": "Frozen parser cut with header SHA-256 2c17d2041d2f0e113f6deeda45d7509cee4cbdb5766439d22d047faa55dc1d42",
       "captured": "2026-12-08",
       "usedBy": "Registered archive admission, witnesses and cut comparisons"
     },

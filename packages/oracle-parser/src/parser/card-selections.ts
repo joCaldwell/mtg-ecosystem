@@ -69,7 +69,7 @@ function hasAmbiguousTrailingModifier(filter: ObjectFilter): boolean {
  * https://magic.wizards.com/en/news/feature/core-set-2020-release-notes-2019-06-25
  * https://magic.wizards.com/en/news/feature/magic-origins-release-notes-2015-07-08
  * CR608.2c/d, 701.23b (hidden-zone fail-to-find does not change printed counts):
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 export function parseCardExtractionGroup(c: Cursor, g: Grammar): Group | null {
   return c.attempt(c => {
     if (!startsSlot(c)) return null;

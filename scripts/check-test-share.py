@@ -6,8 +6,8 @@ Usage: check-test-share.py [BASE]   (default: the merge base with origin/main)
 Counts added lines in Rust, TypeScript and Python source between BASE and HEAD.
 A line is test code when its file is test code (a `tests/` directory, the
 witness crate, `*.test.*`/`*.spec.*`, `test-*.py`) or it sits at or below the
-first `#[cfg(test)]` in a Rust file. Generated data (JSON, snapshots) is not
-counted. Test lines are net (added minus deleted, at least 0), so folding
+first inline `#[cfg(test)] mod name {` in a Rust file. Generated data (JSON,
+snapshots) is not counted. Test lines are net (added minus deleted, at least 0), so folding
 duplicated test helpers never fails. Net test lines may be at most 25% of the
 added code plus net test lines, or 30 lines, whichever is larger, so a small
 bug fix can still carry its one test.
@@ -37,9 +37,14 @@ def first_test_line(rev: str, path: str) -> float:
         text = git("show", f"{rev}:{path}")
     except subprocess.CalledProcessError:
         return float("inf")
-    for number, line in enumerate(text.splitlines(), 1):
-        if line.strip().startswith("#[cfg(test)]"):
-            return number
+    lines = text.splitlines()
+    for number, line in enumerate(lines, 1):
+        # Only an inline `#[cfg(test)] mod name {` opens the test tail; a gated
+        # fn, statement or `mod name;` declaration is not test code below it.
+        if line.startswith("#[cfg(test)]"):
+            following = next((rest for rest in lines[number:] if rest.strip()), "")
+            if re.match(r"(?:pub(?:\([^)]*\))? )?mod \w+ \{", following):
+                return number
     return float("inf")
 
 

@@ -55,36 +55,25 @@
   .strip:is(:hover, :focus-within) .crop img { transform: scale(var(--art-gallery-zoom)); }
 }
 
-/* The owner's header: a native-size sharp crop at the right, and a dim
-   blurred wash across the canvas. Every text contrast floor is a scrim;
-   neither blur nor the source image's brightness is needed for readability. */
-.editor, .banner {
-  --band: 0px;
+/* The editor's header: the commander's art at native size on the right,
+   fading left into the black canvas the title sits on, over a dim blurred
+   wash of the same art. */
+.editor {
   background: linear-gradient(120deg, color-mix(in srgb, var(--deck-tint) var(--art-editor-tint), transparent), transparent), var(--bg);
   flex: none;
   overflow: clip;
-  min-height: var(--art-editor-h);
   border-bottom: 1px solid var(--line);
 }
-.editor[data-art], .banner[data-art] { padding-top: 0; }
-.editor .visual, .banner .visual {
-  inset: 0 0 0 auto;
-  width: min(100%, var(--art-editor-width));
-  height: 100%;
-  mask-image: var(--art-editor-mask);
-}
-.editor .visual:has(.crop + .crop), .banner .visual:has(.crop + .crop) { width: min(100%, var(--art-editor-pair-width)); }
-.editor .crop, .banner .crop { overflow: hidden; }
-.editor .crop img, .banner .crop img { object-position: center top; }
-.editor .visual::after, .banner .visual::after { background: var(--art-editor-bottom); }
-.editor::after, .banner::after { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--art-editor-scrim); pointer-events: none; }
+.editor[data-art] { padding-top: 0; }
+.editor .visual { inset: 0 0 0 auto; width: min(100%, var(--art-editor-width)); height: 100%; mask-image: var(--art-editor-mask); }
+.editor .visual:has(.crop + .crop) { width: min(100%, var(--art-editor-pair-width)); }
+.editor .crop { overflow: hidden; }
+.editor .crop img { object-position: center top; }
+.editor .visual::after { background: var(--art-editor-bottom); }
+.editor::after { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--art-editor-scrim); pointer-events: none; }
 .atmosphere { position: absolute; inset: 0; z-index: -2; display: flex; overflow: hidden; opacity: var(--art-editor-wash-opacity); pointer-events: none; }
 .atmosphere img { width: 100%; min-width: 0; object-fit: cover; filter: blur(var(--art-editor-blur)); }
-.editor .credit, .banner .credit {
-  top: var(--s-3);
-  right: var(--s-4);
-  transform: none;
-}
+.editor .credit { top: auto; bottom: var(--s-3); right: var(--s-4); transform: none; }
 
 .backdrop .visual { height: calc(var(--band) + var(--s-8)); }
 .backdrop .visual::after { background: linear-gradient(to bottom, transparent, var(--art-overlay-top) calc(var(--band) * 0.6), var(--art-overlay-text) var(--band), var(--surface)); }
@@ -96,17 +85,7 @@
 .thumbnail .visual { position: static; height: 100%; }
 .thumbnail .visual::after { content: none; }
 
-@media (max-width: 1099px) {
-  .editor { min-height: var(--art-editor-tablet-h); }
-}
-/* A phone has no room beside the art: it takes a band of its own above the
-   text, so the title never sits on the commander's face. */
 @media (max-width: 719px) {
-  .editor, .banner { --band: var(--art-editor-phone-band); min-height: 0; }
-  .editor[data-art], .banner[data-art] { padding-top: var(--band); }
-  .editor .visual, .banner .visual { inset: 0 0 auto; width: 100%; height: calc(var(--band) + var(--s-8)); mask-image: linear-gradient(to bottom, black calc(var(--band) - var(--s-5)), transparent); }
-  .editor .visual::after, .banner .visual::after { background: none; }
-  .editor .credit, .banner .credit { top: calc(var(--band) - var(--s-2)); right: var(--s-3); transform: translateY(-100%); }
   .backdrop { --band: var(--art-backdrop-phone-space); }
 }
 

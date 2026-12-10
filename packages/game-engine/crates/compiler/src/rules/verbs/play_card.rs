@@ -6,7 +6,7 @@
 //! announced target in your graveyard, and the cards an earlier local step
 //! exiled. Other owners' graveyards, other holders, paid costs, timing and
 //! cost riders, conditions and plays of lands reject by name.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 pub(super) fn lower(

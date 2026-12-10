@@ -1,7 +1,7 @@
 // Ability grants that are not a plain keyword or a quoted ability: a choice
 // among keywords, the abilities of other objects, keyword costs stated in a
 // following sentence, and "can't have" prohibitions (CR 113.10–113.11).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { AbilityRemoval, CounterSpec, Effect, GainedAbility, GrantedKeywordCost, KeywordInstance, ObjectRef, Sentence } from "../ast.ts";
 import { isManaSymbol } from "../symbols.ts";
 import type { Cursor } from "./cursor.ts";

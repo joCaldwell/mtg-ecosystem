@@ -1,5 +1,5 @@
 // Behold (CR 701.4): cost, imperative and "was beheld" condition forms.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, Condition, Cost, Effect, ObjectFilter } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { parseObjectSelection } from "./refs.ts";

@@ -9,6 +9,7 @@ pub use crate::engine::*;
 mod board;
 pub use board::*;
 mod driver;
+mod play;
 use crate::engine::{
     keywords::KeywordSource, object_facts::DerivedObject, payments::AnnouncementPayment,
     stored_history::StoredPermittedView,
@@ -16,10 +17,11 @@ use crate::engine::{
 pub use crate::{build_id, formats, query};
 pub use driver::{
     Driver, JournalCase, assert_recoverable, assert_recoverable_pending, assert_restorable,
-    full_recovery, restore_snapshot,
+    restore_snapshot,
 };
 pub use mtg_contracts::kir::{Amount, Context, EventPlayerRole, PlayerExpr, Ref, SetExpr, Verb};
 pub use mtg_contracts::*;
+pub use play::*;
 
 thread_local! {
     static SACRIFICE_REPLACEMENT_SUBJECT: std::cell::Cell<Option<ObjectId>> =

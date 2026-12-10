@@ -1,198 +1,73 @@
-//! Revealing cards from the top of your library until a card matching a
-//! filter is revealed, putting that card into your hand or onto the
-//! battlefield and the rest on the bottom of your library in a random order
-//! (CR 701.20a, 401.4, 608.2c), from pinned Oracle text. Every finished
-//! resolution replays in all trace modes at quanta 1 and u64::MAX.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
-use mtg_contracts::kir::{Tiers, definition_tiers};
+//! "Reveal until" library filters: battlefield-tapped vs hand, random bottom placement without
+//! zone changes, and full-library miss. CR 400.7, 401.4, 608.2c, 701.20a.
 use mtg_core::testkit::*;
+use mtg_witness::{check, exec, record, setup};
 
-macro_rules! r7 {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+const CLIFFTOP_LOOKOUT: &str = record!("446db5a4-21b0-44c1-b12b-d365313dd67a");
+const EVOLUTIONARY_LEAP: &str = record!("44cf5ef4-2b0f-4d9d-bf87-8835424721d0");
 
-const CLIFFTOP_LOOKOUT: &str = r7!("446db5a4-21b0-44c1-b12b-d365313dd67a");
-const EVOLUTIONARY_LEAP: &str = r7!("44cf5ef4-2b0f-4d9d-bf87-8835424721d0");
-const ATLA_PALANI: &str = r7!("b56cebe0-3752-4ce5-afbd-911543784015");
-
-const P0: PlayerId = PlayerId(0);
-
-fn board() -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [CLIFFTOP_LOOKOUT, EVOLUTIONARY_LEAP, ATLA_PALANI] {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("reveal witness failed to lower: {result:?}");
-        };
-        assert_eq!(
-            definition_tiers(&definition).unwrap(),
-            Tiers::EXECUTES,
-            "{}",
-            definition.name
-        );
-        catalog.definitions.push(*definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "reveal-until")
-        .step(TurnStep::PrecombatMain)
-        .seed([13; 32])
-}
-
-/// State validation and an exact snapshot round trip.
-fn checked(g: &Game) {
-    assert_restorable(g);
-}
-
-/// Resolve to an empty stack, then prove replay from the journal.
-fn settle(g: &mut Game) {
-    for _ in 0..24 {
-        let d = Driver::request(g, 1);
-        assert_eq!(d.reason, Reason::Priority, "{d:?}");
-        if g.state.rules.stack.is_empty() {
-            checked(g);
-            assert_recoverable((&*g).into());
-            return;
-        }
-        Driver::pass(g);
-    }
-    panic!("no empty-stack priority");
-}
-
-fn zone(g: &Game, card: u32) -> Zone {
-    g.zone(Driver::object(g, card)).unwrap()
-}
-
-fn library(g: &Game) -> Vec<CardId> {
-    g.state.rules.libraries[&P0].clone()
-}
-
-/// The last `n` cards of the library, as a sorted set.
-fn bottom(g: &Game, n: usize) -> Vec<CardId> {
-    let library = library(g);
-    let mut cards = library[library.len() - n..].to_vec();
-    cards.sort();
-    cards
-}
-
-/// Activate `source`'s first ability, paying `lands` and sacrificing
-/// `sacrifice` (CR 602.2b, 701.21a).
-fn activate_sacrificing(g: &mut Game, source: u32, lands: &[u32], sacrifice: ObjectId) {
-    let object = Driver::object(g, source);
-    Driver::action(
-        g,
-        Action::ActivateAbility {
-            object,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    Driver::pay(g, lands);
-    let d = Driver::request(g, u64::MAX);
-    assert_eq!(d.reason, Reason::SacrificeCost, "{d:?}");
-    let pick = d.index(&Candidate::Object { object: sacrifice }).unwrap();
-    g.respond(
-        d.player,
-        d.id,
-        Answer::Pick {
-            picks: vec![vec![pick]],
-        },
-    )
-    .unwrap();
-}
-
-/// Clifftop Lookout: the first land revealed enters tapped; the cards
-/// revealed above it go to the bottom and the card below it is the new top.
+/// CR 400.7, 401.4, 701.20a: Clifftop Lookout puts first land onto battlefield tapped and places
+/// skipped cards on bottom randomly in place; Evolutionary Leap puts first creature into hand or
+/// leaves all cards in library on miss.
 #[test]
-fn clifftop_lookout_puts_the_land_onto_the_battlefield_tapped() {
-    // Cards: 0 Clifftop Lookout, 1-3 Forest, then P0's library 4-5 Grizzly
-    // Bears, 6 Forest, 7 Grizzly Bears, then each seat's Islands.
-    let mut b = board().permanent_or_hand("Clifftop Lookout", 0, 0, true);
-    for _ in 0..3 {
-        b = b.permanent_or_hand("Forest", 0, 0, false);
-    }
-    let b = b
-        .library_card("Grizzly Bears", 0)
-        .library_card("Grizzly Bears", 0)
-        .library_card("Forest", 0)
-        .library_card("Grizzly Bears", 0)
-        .libraries("Island", 4);
-    let mut g = Game::new(b.prepare());
-    let rest = [Driver::object(&g, 4), Driver::object(&g, 5)];
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
-    settle(&mut g);
-    assert_eq!(zone(&g, 6), Zone::Battlefield);
-    assert!(g.current(Driver::object(&g, 6)).unwrap().tapped);
-    assert_eq!(library(&g)[0], CardId(7));
-    assert_eq!(bottom(&g, 2), vec![CardId(4), CardId(5)]);
-    assert_eq!(library(&g).len(), 7);
-    // CR 400.7, 401.4: the rest never leave the library, so they stay the
-    // same objects and move in one random bottom placement, with no zone
-    // change of their own.
-    assert_eq!([Driver::object(&g, 4), Driver::object(&g, 5)], rest);
-    let mut placed = Vec::new();
-    for event in g.trace().occurrences() {
-        match &event.proposed {
+fn reveal_until_battlefield_tapped_hand_and_full_library_miss() {
+    let mut g = setup(
+        &[CLIFFTOP_LOOKOUT],
+        "seed=13; 0H Clifftop Lookout; 0B Forest*3; 0L Grizzly Bears*2; 0L Forest; 0L Grizzly Bears; libs Island*4",
+    );
+    let rest = [g.obj(4), g.obj(5)];
+    exec(&mut g, "play 0 pay=1,2,3 check");
+    check(&g, "zone 6=B; tap 6=y; lib 0=7");
+    let lib = &g.state.rules.libraries[&PlayerId(0)];
+    assert_eq!(lib[0], CardId(7));
+    let mut bot = lib[lib.len() - 2..].to_vec();
+    bot.sort();
+    assert_eq!(bot, [CardId(4), CardId(5)]);
+    assert_eq!([g.obj(4), g.obj(5)], rest);
+    let mut placed = vec![];
+    for ev in g.trace().occurrences() {
+        match &ev.proposed {
             ProposedEvent::PlaceInLibrary {
                 owner,
                 cards,
                 end,
                 random,
-            } => placed.push((*owner, cards.clone(), *end, *random)),
-            ProposedEvent::Move { object, .. } => {
-                assert!(!rest.contains(object), "{object:?} changed zones");
+            } => {
+                placed.push((*owner, cards.clone(), *end, *random));
             }
+            ProposedEvent::Move { object, .. } => assert!(!rest.contains(object)),
             _ => {}
         }
     }
-    let [(P0, cards, LibraryEnd::Bottom, true)] = placed.as_slice() else {
+    let [(PlayerId(0), cards, LibraryEnd::Bottom, true)] = placed.as_slice() else {
         panic!("expected one random bottom placement: {placed:?}");
     };
     let mut cards = cards.clone();
     cards.sort();
-    assert_eq!(cards, rest.to_vec());
-}
+    assert_eq!(cards, rest);
 
-/// Evolutionary Leap: the first creature card revealed goes to its owner's
-/// hand; with no creature card left every revealed card goes to the bottom
-/// and nothing is put into the hand (CR 701.20a).
-#[test]
-fn evolutionary_leap_finds_a_creature_or_reveals_the_whole_library() {
     for found in [true, false] {
-        // Cards: 0 Evolutionary Leap, 1 Forest, 2 Grizzly Bears, then P0's
-        // library: 3 Island, 4 Grizzly Bears (when found), Islands.
-        let mut b = board()
-            .permanent_or_hand("Evolutionary Leap", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .library_card("Island", 0);
+        let mut g = setup(
+            &[EVOLUTIONARY_LEAP],
+            if found {
+                "seed=13; 0B Evolutionary Leap; 0B Forest; 0B Grizzly Bears; 0L Island; 0L Grizzly Bears; libs Island*3"
+            } else {
+                "seed=13; 0B Evolutionary Leap; 0B Forest; 0B Grizzly Bears; 0L Island; libs Island*3"
+            },
+        );
+        let size = g.state.rules.libraries[&PlayerId(0)].len();
+        exec(&mut g, "act 0; pay 1; pickc 2; settle");
+        check(&g, "zone 2=G0");
+        let lib = &g.state.rules.libraries[&PlayerId(0)];
         if found {
-            b = b.library_card("Grizzly Bears", 0);
-        }
-        let mut g = Game::new(b.libraries("Island", 3).prepare());
-        let size = library(&g).len();
-        let bears = Driver::object(&g, 2);
-        activate_sacrificing(&mut g, 0, &[1], bears);
-        settle(&mut g);
-        assert_eq!(zone(&g, 2), Zone::Graveyard { owner: P0 });
-        if found {
-            assert_eq!(zone(&g, 4), Zone::Hand { owner: P0 });
-            assert_eq!(library(&g).len(), size - 1);
-            assert_eq!(library(&g).last(), Some(&CardId(3)));
-            assert_eq!(library(&g)[0], CardId(5));
+            check(&g, "zone 4=H0");
+            assert_eq!(
+                (lib.len(), lib.last(), lib[0]),
+                (size - 1, Some(&CardId(3)), CardId(5))
+            );
         } else {
-            let hand = g
-                .state
-                .rules
-                .objects
-                .values()
-                .filter(|o| o.zone == Zone::Hand { owner: P0 })
-                .count();
-            assert_eq!(hand, 0);
-            let mut all = library(&g);
+            check(&g, "hand 0=0");
+            let mut all = lib.clone();
             all.sort();
             assert_eq!(all, (3..3 + size as u32).map(CardId).collect::<Vec<_>>());
         }

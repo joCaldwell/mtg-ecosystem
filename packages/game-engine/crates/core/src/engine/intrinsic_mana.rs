@@ -1,6 +1,6 @@
 //! CR 305.6, 602.2, 605.3: choose WHICH intrinsic ability before activation.
 //! A paid explicit ability's later production-color choice is a separate stage.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 impl RulesTxn {
     #[inline]

@@ -1,272 +1,92 @@
-//! Counted quantities read by the shared evaluator and the layer system,
-//! from exact current-cut source on private boards: "+N/+M for each
-//! [filter]" (CR 608.2h, 613.4c), lord scopes over a union of creature
-//! filters, token counts read when the step is performed (a life total, a
-//! cost's sacrificed object, a destroyed target's last-known mana value,
-//! "that many"; CR 111.1, 608.2h), halves rounded as printed (CR 107.1a),
-//! sacrifice costs by color (CR 105.2, 701.21a) and entry counters counted
-//! as the permanent enters (CR 614.1c, 614.12). Each board is checked for
-//! state validity, a snapshot round trip and journal replay.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! CR 107.1a, 122.6, 608.2h, 613.4c, 614.12: dynamic static counts, evaluated token counts, halves, and entry counters.
 use mtg_contracts::kir::{CounterKind, SetExpr, StaticEffect, Verb, ZoneExpr};
 use mtg_core::testkit::*;
+use mtg_witness::{exec, record, run, run_cases, setup};
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
-
-const WIGHT_OF_PRECINCT_SIX: &str = record!("6397c046-4c59-4f0b-9b44-2a804eb95edf");
-const BENALISH_HONOR_GUARD: &str = record!("0595b074-8f25-469d-9e82-ed60c4a7a2cd");
+const WIGHT: &str = record!("6397c046-4c59-4f0b-9b44-2a804eb95edf");
+const HONOR_GUARD: &str = record!("0595b074-8f25-469d-9e82-ed60c4a7a2cd");
 const DEATH_BARON: &str = record!("99024aa8-5687-4d38-8a4b-feef42d6c1ff");
 const STORM_HERD: &str = record!("30aa362b-7ab1-486e-9802-1171e0dc2416");
-const GHOULCALLER_GISA: &str = record!("0dd894cb-1968-471c-af08-ea7ec5ce8428");
+const GISA: &str = record!("0dd894cb-1968-471c-af08-ea7ec5ce8428");
 const ENDLESS_RANKS: &str = record!("69d4ecac-4735-4667-bfc1-c8800b436d08");
 const INFERNAL_CONTRACT: &str = record!("4372205f-45e6-49c7-b1fd-13a41e20d4de");
-const DIREGRAF_COLOSSUS: &str = record!("fd62ad01-601f-4250-bc2a-8ef3982e45c4");
-const GATEKEEPER_GARGOYLE: &str = record!("a175de44-3a7e-4165-8f9a-8173c0df13d6");
+const DIREGRAF: &str = record!("fd62ad01-601f-4250-bc2a-8ef3982e45c4");
+const GARGOYLE: &str = record!("a175de44-3a7e-4165-8f9a-8173c0df13d6");
 
-const P0: PlayerId = PlayerId(0);
-
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen counted-amount witness must lower: {result:?}");
-    };
-    definition.validate().unwrap();
-    *definition
-}
-
-fn board(records: &[&str]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog
-        .definitions
-        .extend(records.iter().map(|raw| lowered(raw)));
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog.validate().unwrap();
-    Board::new(catalog, "r5-counted-amounts-witness").step(TurnStep::PrecombatMain)
-}
-
-fn game(b: Board) -> Game {
-    Game::with_trace(
-        b.libraries("Island", 8).seed([11; 32]).prepare(),
-        TraceMode::Detailed,
-    )
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-}
-
-/// Pass priority until the stack is empty, then check and replay.
-fn resolve(g: &mut Game) {
-    for _ in 0..32 {
-        let d = Driver::request(g, u64::MAX);
-        if g.state.rules.stack.is_empty() && d.reason == Reason::Priority {
-            break;
-        }
-        match d.reason {
-            Reason::Priority => Driver::pass(g),
-            Reason::OrderTriggers => {
-                let order = (0..u32::try_from(d.candidates.len()).unwrap()).collect();
-                g.respond(d.player, d.id, Answer::Order { order }).unwrap();
-            }
-            ref other => panic!("unexpected decision {other:?}"),
-        }
-    }
-    assert!(g.state.rules.stack.is_empty());
-    checked(g);
-    assert_recoverable((&*g).into());
-}
-
-fn q(value: i64) -> Quantity {
-    Quantity::from(value)
-}
-
-fn pt(g: &Game, id: u32) -> (Quantity, Quantity) {
-    let c = g.characteristics(Driver::object(g, id)).unwrap();
-    (c.power.unwrap(), c.toughness.unwrap())
-}
-
-fn graveyard(owner: u8) -> Zone {
-    Zone::Graveyard {
-        owner: PlayerId(owner),
-    }
-}
-
-/// The battlefield tokens `player` controls named `name`.
-fn tokens(g: &Game, player: PlayerId, name: &str) -> Vec<Object> {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| {
-            o.zone == Zone::Battlefield
-                && o.controller == player
-                && g.state.rules.tokens.contains_key(&o.id.card)
-                && g.copiable_definition(o.id).is_ok_and(|d| d.name == name)
-        })
-        .cloned()
-        .collect()
-}
-
-fn evaluated_tokens(d: &Definition) -> bool {
+fn eval_tokens(d: &Definition) -> bool {
     crate::has_verb(
         d,
-        |verb| matches!(verb, Verb::CreateTokens { count, .. } if count.as_fixed().is_none()),
+        |v| matches!(v, Verb::CreateTokens { count, .. } if count.as_fixed().is_none()),
     )
 }
 
-/// CR 608.2h, 611.3a: the count is read whenever the stat is: Wight of
-/// Precinct Six grows as an opponent's creature dies and ignores its own
-/// controller's graveyard. Benalish Honor Guard counts only the legendary
-/// creatures its controller controls.
 #[test]
-fn counted_static_modifications_recount_as_objects_move() {
-    let mut g = game(
-        board(&[WIGHT_OF_PRECINCT_SIX, BENALISH_HONOR_GUARD])
-            .permanent_or_hand("Wight of Precinct Six", 0, 0, false)
-            .permanent_or_hand("Benalish Honor Guard", 0, 0, false)
-            .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, false)
-            .permanent_or_hand("Isamaru, Hound of Konda", 1, 1, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand("Lightning Bolt", 0, 0, true)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .card("Grizzly Bears", 1, 1, graveyard(1))
-            .card("Lightning Bolt", 1, 1, graveyard(1))
-            .card("Grizzly Bears", 0, 0, graveyard(0)),
+fn dynamic_counts_evaluated_tokens_halves_and_entry_counters() {
+    let mut g = setup(
+        &[WIGHT, HONOR_GUARD],
+        "any; 0B Wight of Precinct Six; 0B Benalish Honor Guard; 0B Isamaru, Hound of Konda; 1B Isamaru, Hound of Konda; 1B Grizzly Bears; 0H Lightning Bolt; 0B Mountain; 1G Grizzly Bears; 1G Lightning Bolt; 0G Grizzly Bears",
     );
-    // One creature card in the opponent's graveyard; an instant and the
-    // controller's own creature card do not count.
-    assert_eq!(pt(&g, 0), (q(2), q(2)));
-    // One legendary creature the guard's controller controls.
-    assert_eq!(pt(&g, 1), (q(3), q(2)));
-    let bears = Driver::object(&g, 4);
-    Driver::cast(&mut g, CardId(5));
-    Driver::pick_object(&mut g, bears);
-    Driver::pay(&mut g, &[6]);
-    resolve(&mut g);
-    assert_eq!(g.zone(Driver::object(&g, 4)), Some(graveyard(1)));
-    assert_eq!(pt(&g, 0), (q(3), q(3)));
-    assert_eq!(pt(&g, 1), (q(3), q(2)));
-}
-
-/// CR 111.1, 608.2h: Storm Herd ({8}{W}{W}) creates one Pegasus for each
-/// point of its caster's life total as it resolves.
-#[test]
-fn storm_herd_creates_tokens_equal_to_the_life_total() {
-    let herd = lowered(STORM_HERD);
-    assert!(evaluated_tokens(&herd));
-    let mut b = board(&[STORM_HERD])
-        .permanent_or_hand("Storm Herd", 0, 0, true)
-        .life(P0, q(6));
-    for _ in 0..10 {
-        b = b.permanent_or_hand("Plains", 0, 0, false);
-    }
-    let mut g = game(b);
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    resolve(&mut g);
-    assert_eq!(g.zone(Driver::object(&g, 0)), Some(graveyard(0)));
-    let pegasi = tokens(&g, P0, "Pegasus Token");
-    assert_eq!(pegasi.len(), 6);
-    assert!(g.has_keyword(pegasi[0].id, KeywordAbility::Flying));
-}
-
-/// CR 601.2h, 602.2b, 608.2h: Ghoulcaller Gisa's X is the power of the
-/// creature sacrificed to pay the cost, read from its last-known
-/// information after it left.
-#[test]
-fn ghoulcaller_gisa_reads_the_sacrificed_creatures_power() {
-    let mut g = game(
-        board(&[GHOULCALLER_GISA])
-            .permanent_or_hand("Ghoulcaller Gisa", 0, 0, false)
-            .permanent_or_hand("Colossal Dreadmaw", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false),
-    );
-    assert!(evaluated_tokens(
-        g.copiable_definition(Driver::object(&g, 0)).unwrap()
-    ));
-    let gisa = Driver::object(&g, 0);
-    Driver::action(
+    exec(
         &mut g,
-        Action::ActivateAbility {
-            object: gisa,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
+        "chk pt 0=2/2; chk pt 1=3/2; play 5 t=4 pay=6 check; chk zone 4=G1; chk pt 0=3/3; chk pt 1=3/2",
     );
-    Driver::pay(&mut g, &[2]);
-    let d = Driver::request(&mut g, u64::MAX);
-    assert_eq!(d.reason, Reason::SacrificeCost, "{d:?}");
-    // "Another creature": Gisa is not offered.
-    let dreadmaw = Driver::object(&g, 1);
-    assert_eq!(d.candidates, vec![Candidate::Object { object: dreadmaw }]);
-    Driver::pick_object(&mut g, dreadmaw);
-    resolve(&mut g);
-    assert_eq!(g.zone(Driver::object(&g, 1)), Some(graveyard(0)));
-    assert_eq!(tokens(&g, P0, "Zombie Token").len(), 6);
-}
 
-/// CR 107.1a: Infernal Contract loses half the life total, rounded up;
-/// Endless Ranks of the Dead lowers half its Zombie count, rounded down.
-#[test]
-fn halves_round_as_printed() {
-    let ranks = lowered(ENDLESS_RANKS);
-    let printed = format!("{:?}", ranks.triggered);
-    assert!(printed.contains("Half"), "{printed}");
-    assert!(!printed.contains("round_up: true"), "{printed}");
-    assert!(evaluated_tokens(&ranks));
-    let mut g = game(
-        board(&[INFERNAL_CONTRACT])
-            .permanent_or_hand("Infernal Contract", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .life(P0, q(7)),
+    assert!(eval_tokens(&mtg_witness::lower(STORM_HERD)));
+    let g = run(
+        &[STORM_HERD],
+        "any; life 0=6; 0H Storm Herd; 0B Plains*10",
+        "play 0 pay=1..=10 check",
+        "zone 0=G0; tok 0:Pegasus Token=6",
     );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
-    resolve(&mut g);
-    assert_eq!(g.state.rules.players[0].life, q(3));
-}
+    assert!(g.has_keyword(
+        g.tokens(0, Some("Pegasus Token"))[0],
+        KeywordAbility::Flying
+    ));
 
-/// CR 614.1c, 614.12, 122.6: Diregraf Colossus enters with a counter for
-/// each Zombie card in its incoming controller's graveyard; an opponent's
-/// Zombie card does not count. Gatekeeper Gargoyle counts Gates on the
-/// battlefield the same way.
-#[test]
-fn entry_counters_count_as_the_permanent_enters() {
-    let gargoyle = lowered(GATEKEEPER_GARGOYLE);
-    assert!(gargoyle.static_abilities.iter().any(|a| matches!(
-        &a.effect,
-        StaticEffect::EntersWithCounters {
-            kind: CounterKind::PlusOnePlusOne,
-            per: Some(SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
-                ..
-            }),
-            ..
-        }
-    )));
-    let mut g = game(
-        board(&[DIREGRAF_COLOSSUS, DEATH_BARON])
-            .permanent_or_hand("Diregraf Colossus", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .card("Death Baron", 0, 0, graveyard(0))
-            .card("Diregraf Colossus", 0, 0, graveyard(0))
-            .card("Grizzly Bears", 0, 0, graveyard(0))
-            .card("Death Baron", 1, 1, graveyard(1)),
+    let mut g = setup(
+        &[GISA],
+        "any; 0B Ghoulcaller Gisa; 0B Colossal Dreadmaw; 0B Swamp",
     );
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
-    resolve(&mut g);
-    let colossus = Driver::object(&g, 0);
-    assert_eq!(g.zone(colossus), Some(Zone::Battlefield));
-    assert_eq!(g.current(colossus).unwrap().plus_one_counters, q(2));
-    assert_eq!(pt(&g, 0), (q(4), q(4)));
+    assert!(eval_tokens(g.copiable_definition(g.obj(0)).unwrap()));
+    exec(
+        &mut g,
+        "act 0; pay 2; req; chk reason=0:SacrificeCost; chk offer_objs=1; pickc 1; settle_order; chk zone 1=G0; chk tok 0:Zombie Token=6",
+    );
+
+    let ranks = mtg_witness::lower(ENDLESS_RANKS);
+    let dbg = format!("{:?}", ranks.triggered);
+    assert!(dbg.contains("Half") && !dbg.contains("round_up: true") && eval_tokens(&ranks));
+    assert!(
+        mtg_witness::lower(GARGOYLE)
+            .static_abilities
+            .iter()
+            .any(|a| matches!(
+                &a.effect,
+                StaticEffect::EntersWithCounters {
+                    kind: CounterKind::PlusOnePlusOne,
+                    per: Some(SetExpr::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        ..
+                    }),
+                    ..
+                }
+            ))
+    );
+
+    run_cases(&[
+        (
+            "Infernal Contract rounds half of 7 up",
+            &[INFERNAL_CONTRACT],
+            "any; life 0=7; 0H Infernal Contract; 0B Swamp*3",
+            "play 0 pay=1..=3 check",
+            "life 0=3",
+        ),
+        (
+            "Diregraf Colossus counts own graveyard Zombies",
+            &[DIREGRAF, DEATH_BARON],
+            "any; 0H Diregraf Colossus; 0B Swamp*3; 0G Death Baron; 0G Diregraf Colossus; 0G Grizzly Bears; 1G Death Baron",
+            "play 0 pay=1..=3 check",
+            "zone 0=B; ctr 0:+1=2; pt 0=4/4",
+        ),
+    ]);
 }

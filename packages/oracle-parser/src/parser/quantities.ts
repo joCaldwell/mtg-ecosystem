@@ -2,7 +2,7 @@
 // keeps what is measured, whose, and over which period or event; none of them
 // is an object count. CR 103.4, 107.1–107.3, 119.1–119.4, 120.3–120.4,
 // 120.10, 608.2h and 700.5.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Amount, ChosenValueRef, Color, EventQuantity, ObjectRef, PlayerRef } from "../ast.ts";
 import type { Cursor } from "./cursor.ts";
 import { COLORS } from "../vocab.ts";

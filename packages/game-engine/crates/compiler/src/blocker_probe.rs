@@ -240,7 +240,10 @@ fn run(accepted: &AcceptedArchive, row: &VerifiedRow, lengths: &[usize], start: 
                     .copied();
                 let tagged = reason_code(&failure.path, &failure.reason, node);
                 let (_, plain) = code(failure);
-                out.blocks.entry((face, block)).or_default().push((tagged, plain));
+                out.blocks
+                    .entry((face, block))
+                    .or_default()
+                    .push((tagged, plain));
             }
         }
         if let Some(failure) = failure {
@@ -319,7 +322,11 @@ fn deepen(
 /// block (its own failures, then those found by removal), then card-wide
 /// failures. The first blocker whose plain code is `reason`, the failure
 /// `lower` reports, is marked primary.
-pub(super) fn blockers(accepted: &AcceptedArchive, row: &VerifiedRow, reason: &str) -> Vec<Blocker> {
+pub(super) fn blockers(
+    accepted: &AcceptedArchive,
+    row: &VerifiedRow,
+    reason: &str,
+) -> Vec<Blocker> {
     probe::with(|p| {
         *p = probe::Probe::default();
         p.collect = true;
@@ -327,18 +334,19 @@ pub(super) fn blockers(accepted: &AcceptedArchive, row: &VerifiedRow, reason: &s
     let mut found = probe_row(accepted, row);
     probe::with(|p| *p = probe::Probe::default());
     let mut out: Vec<Blocker> = vec![];
-    let mut push = |kind, at: Option<(usize, usize)>, (code, plain): Code, depth, after_removing| {
-        let primary = !out.iter().any(|b: &Blocker| b.primary) && plain == reason;
-        out.push(Blocker {
-            kind,
-            face: at.map(|at| at.0),
-            block: at.map(|at| at.1),
-            code,
-            depth,
-            after_removing,
-            primary,
-        });
-    };
+    let mut push =
+        |kind, at: Option<(usize, usize)>, (code, plain): Code, depth, after_removing| {
+            let primary = !out.iter().any(|b: &Blocker| b.primary) && plain == reason;
+            out.push(Blocker {
+                kind,
+                face: at.map(|at| at.0),
+                block: at.map(|at| at.1),
+                code,
+                depth,
+                after_removing,
+                primary,
+            });
+        };
     for code in found.0.bindings {
         push(BlockerKind::Binding, None, code, 0, String::new());
     }

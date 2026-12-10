@@ -3,7 +3,7 @@
 // 201.5: text that refers to the object it's on by name means just that
 // object, which is what "this token" says; the creating card's own name (~)
 // keeps its separate meaning (201.5a).
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import { lex, type Token } from "../lexer.ts";
 
 /** Every occurrence of the name (exact printed words; the last may be

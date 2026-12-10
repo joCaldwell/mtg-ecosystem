@@ -8,8 +8,8 @@
 //! `Optional` records a decision. Any other chooser, pool or quantity
 //! rejects under `verb:choose-object:<detail>`.
 //!
-//! Pinned Comprehensive Rules 2026-09-25:
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! Pinned Comprehensive Rules 2026-11-06:
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 fn reject(detail: &str) -> Failure {

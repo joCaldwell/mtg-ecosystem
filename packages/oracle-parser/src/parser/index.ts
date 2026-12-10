@@ -141,8 +141,8 @@ function parseLineTokensUnchecked(tokens: Token[], options: Token[][], session: 
   // Mechanical Case keywords cannot fall through to inert ability words.
   if (startsCaseKeyword(tokens)) return parseCaseAbility(session.cursor(tokens),
     child => parseLineTokens(child, options, session));
-  // Chapter symbols are triggered abilities, never flavor words (CR 714.2).
-  // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+  // Chapter symbols are triggered abilities, never flavor words (CR 715.2).
+  // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
   const roman = new Map([['i', 1], ['ii', 2], ['iii', 3], ['iv', 4], ['v', 5], ['vi', 6], ['vii', 7], ['viii', 8], ['ix', 9], ['x', 10]]);
   // A chapter number is followed by "," or "—"; "X target creatures ..." is
   // an ordinary sentence whose X is a number.
@@ -275,7 +275,7 @@ function tryAbilityWord(tokens: Token[], options: Token[][], session: LineSessio
   // CR 702.57 / 702.142 / 702.177 / 702.193: these name activated abilities
   // and impose intrinsic timing/zone/history/payment rules. Forecast also
   // keeps its source revealed beyond paying its printed reveal cost.
-  // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+  // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
   if (name === "boast" || name === "exhaust" || name === "power-up" || name === "forecast") {
     const ability = parseLineCore(rest, options, undefined, session);
     return ability?.kind === "activated" ? { ...ability, keyword: name } : null;
@@ -310,7 +310,7 @@ function parseLineCore(tokens: Token[], options: Token[][], abilityWord: string 
     // Exact self combat-damage trigger and hand-cast grant. The trigger creates
     // the grant on resolution, and each later cast supplies its own recipient.
     // CR 109.5, 603.2/3a, 611.2a/c/f, 601.2, 702.85:
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     const castGrant = !abilityWord && !options.length && c.attempt((c): TriggeredAbility | null => {
       if (!c.words("whenever") || !c.selfref() || !c.words("deals", "combat", "damage", "to", "a", "player") ||
           !c.punct(",") || !c.words("as", "you", "cast", "spells", "from", "your", "hand", "this", "turn") ||
@@ -460,7 +460,7 @@ function parseLineCore(tokens: Token[], options: Token[][], abilityWord: string 
 
 /** Nested granted abilities own their own target declarations. Delayed
  * triggers use delayed.ts's distinct capture/announcement policy instead.
- * https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt */
+ * https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt */
 function hasMatchTimeTarget(value: unknown): boolean {
   if (!value || typeof value !== "object") return false;
   if ("kind" in value) return false;
@@ -617,7 +617,7 @@ export function parseNormalizedOracleText(lines: string[], text: string, cardNam
   // Dungeon room names and their graph are rules-bearing (CR 309, 701.46).
   // The text alone lacks graph edges, so ordinary flavor-word parsing cannot
   // certify these cards. They remain failures in the unchanged corpus scope.
-  // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+  // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
   if (context.layout === "dungeon" || /^Dungeon\b/.test(context.typeLine ?? "")) {
     return { name: cardName ?? "", ok: false, lines: (lines.length ? lines : [""]).map(text => ({ text, ok: false, error: "unsupported dungeon room structure" })) };
   }

@@ -5,7 +5,7 @@
 //! permanent casting and no recursion prevent accumulating episodes. Two Healers
 //! tap at most once before cleanup, so two Growths +Disfigure +Fog +two shields
 //! give <=6 live resolved effects (reviewed cap16). <=24 positive combat edges.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 mod characteristics;
 pub(crate) use characteristics::distinct_values;
@@ -59,7 +59,7 @@ pub enum DamageKind {
     Noncombat,
 }
 /// The granted ability whose program created an effect: its grant and the
-/// grantor's face (CR 113.7a, 712.18).
+/// grantor's face (CR 113.7a, 712.15).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GrantedOrigin {
@@ -76,7 +76,7 @@ pub struct EffectOrigin {
     /// whose static holds the program that created the effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub granted: Option<GrantedOrigin>,
-    /// CR 113.7a, 712.18: the values whose program created the effect.
+    /// CR 113.7a, 712.15: the values whose program created the effect.
     pub source_key: copiable_identity::ValuesKey,
     pub stack_id: StackId,
     pub source: ObjectId,
@@ -148,8 +148,8 @@ impl ResolvedEffect {
 }
 impl ResolvedEffectKind {
     /// CR 613.1b: the captured objects and the player a resolved control
-    /// change gives them to.
-    pub(super) fn control_change(&self) -> Option<(&[ObjectId], PlayerId)> {
+    /// change gives them to; `None` gives each to its owner (CR 108.3).
+    pub(super) fn control_change(&self) -> Option<(&[ObjectId], Option<PlayerId>)> {
         let Self::Continuous {
             targets, changes, ..
         } = self
@@ -157,7 +157,8 @@ impl ResolvedEffectKind {
             return None;
         };
         changes.iter().find_map(|change| match change {
-            ResolvedChange::Controller { player } => Some((targets.as_slice(), *player)),
+            ResolvedChange::Controller { player } => Some((targets.as_slice(), Some(*player))),
+            ResolvedChange::Owners => Some((targets.as_slice(), None)),
             _ => None,
         })
     }

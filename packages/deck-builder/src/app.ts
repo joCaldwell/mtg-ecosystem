@@ -219,6 +219,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
   const state = (actor: Actor, id: number) => deckState(db, actor, id);
 
   if (mode === "hosted") {
+    if (auth) route("POST", /^\/api\/settings\/gemini-client$/, (actor, _p, body, _url, req) => auth.createGeminiClient(actor, req, body.redirect_uri));
     route("DELETE", /^\/api\/account\/oauth$/, (actor,_p,body) => disconnectClient(db,actor,String(body.client_id ?? "")));
     route("GET", /^\/api\/account$/, actor => accountInfo(db, actor));
     route("PATCH", /^\/api\/account\/handle$/, (actor,_p,body) => chooseHandle(db,actor,String(body.handle ?? "")));
@@ -926,7 +927,7 @@ export function createApp(db: Database, opts: AppOptions = {}) {
       if (mode === "hosted" && req.method === "GET" && url.pathname === "/consent") {
         if (!actor) { res.writeHead(302,{Location:`/${url.search}`});return void res.end(); }
         if (!auth) return json(503,{error:"Authentication is not configured"});
-        const client = await auth.consentIdentity(url.search.slice(1));
+        const client = await auth.consentIdentity(actor, url.search.slice(1));
         const index = join(opts.webDist ?? WEB_DIST,"index.html");
         const css = existsSync(index) ? [...readFileSync(index,"utf8").matchAll(/href="([^" ]+\.css)"/g)].map(m=>m[1]) : [];
         res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"});return void res.end(consentHtml(client,css));

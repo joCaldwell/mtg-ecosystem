@@ -159,7 +159,7 @@ impl RulesTxn {
     }
 
     // CR 101.1, 510.1a: the static rule changes the assignment amount.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     fn combat_damage_amount(&self, source: ObjectId) -> Result<Quantity, String> {
         combat_damage_amount(self, source)
@@ -1339,7 +1339,7 @@ fn validate_split(
         }
     }
     // CR510.1c/e: no order; validate the entire source distribution.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     if seen.len() != recipients.len() || sum != txn.combat_damage_amount(source)? {
         return Err("incomplete damage distribution".into());
     }
@@ -1779,7 +1779,7 @@ fn stabilization_wave_with_legends(
     }
     // Freeze the CR 702.2b/704.5h observation window before deciding SBAs.
     // CR 704.3 repeats checks, not old damage. Marks remain until CR 514.2.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     let checked_deathtouch = txn
         .state
         .rules
@@ -1793,11 +1793,11 @@ fn stabilization_wave_with_legends(
     // A reason exists only for a battlefield creature.
     let sources = txn.static_source_index();
     for o in txn.state.rules.objects.values() {
-        if let Some(sacrifice) = txn.saga_sacrifice(o, Some(&sources))? {
+        if let Some(sacrifice) = txn.saga_sacrifice(o, Some(sources))? {
             occurrences.push(sacrifice);
             continue;
         }
-        let reason = txn.creature_sba_reason_with_sources(o.id, Some(&sources))?;
+        let reason = txn.creature_sba_reason_with_sources(o.id, Some(sources))?;
         if let Some(reason) = reason {
             occurrences.push(ProposedEvent::StateBasedGraveyard {
                 object: o.id,
@@ -1810,7 +1810,7 @@ fn stabilization_wave_with_legends(
         if o.present_on_battlefield()
             && o.loyalty_counters == Quantity::zero()
             && txn
-                .characteristics_with_sources(o.id, Some(&sources))?
+                .characteristics_with_sources(o.id, Some(sources))?
                 .has_type(CardKind::Planeswalker)
         {
             occurrences.push(ProposedEvent::Move {

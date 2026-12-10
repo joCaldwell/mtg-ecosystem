@@ -1,4 +1,4 @@
-import { ColorIdentity, CardRef, DeckArt } from "../../mtg/index.ts";
+import { ColorIdentity, CardRef, DeckPlate } from "../../mtg/index.ts";
 // A deck on a phone (contract §11): the same read-only composition as a shared
 // page, fed by the owner's own deck. Waiting changes open their review page,
 // which is the only place a phone writes to a deck. The deck store refetches
@@ -7,8 +7,9 @@ import { ColorIdentity, CardRef, DeckArt } from "../../mtg/index.ts";
 import { useMemo } from "react";
 import { href, useScrollRestore } from "../../app/routes.ts";
 import { DECK_CATEGORY_LABELS } from "../../domain/deckCategory.ts";
+import { waitingDeckChanges } from "../../domain/changeReview.ts";
 import { fromOwner } from "../../domain/readOnlyDeck.ts";
-import { DeckProvider, ReadOnlyDeck, useDeck, useDeckView, DeckScrollHeading, useScrolledDeckHero, WaitingStrip } from "../deck/index.ts";
+import { DeckProvider, ReadOnlyDeck, useDeck, useDeckView, DeckScrollHeading, useScrolledDeckHero, DeckReviewAction } from "../deck/index.ts";
 import { Banner, ButtonLink, Chip, EmptyState, ErrorPanel, Icon, Loading } from "../../ui/index.ts";
 import styles from "./PhoneDeck.module.css";
 import { VISIBILITY_ICON, VISIBILITY_LABEL } from "../../domain/visibility.ts";
@@ -37,40 +38,43 @@ function Deck() {
   useScrollRestore(true);
   const model = useMemo(() => fromOwner(state!), [state]);
   const deck = state!.deck;
+  const commanders = state!.cards.filter(c => c.role === "commander" && !c.maybe);
   const edits = state!.document_edits.filter((e) => e.group_id == null || e.group_id === e.id).length;
+  const review = <DeckReviewAction count={waitingDeckChanges(state!).length} href={href({ page: "review", deckId: deck.id })} />;
   return (
     <ReadOnlyDeck
       model={model}
       useView={useDeckView}
       header={<>
-        <DeckScrollHeading deck={deck} shown={passed} />
-        <div ref={hero}>
-        <DeckArt cards={state!.cards.filter(c => c.role === "commander" && !c.maybe)} identity={deck.color_identity} variant="banner" priority="auto"><header className={styles.head}>
+        <DeckScrollHeading deck={deck} shown={passed} review={review} />
+        <div ref={hero}><header className={styles.head}>
           <div className={styles.navigation}>
             <a className={styles.back} href={href({ page: "decks" })}><Icon name="back" /> Decks</a>
             {deck.category === "archived" && <p className={styles.archiveNotice}>Read-only. Switch to Paper or Theorycrafted, or fork to edit.</p>}
+            {review}
           </div>
-          <div className={styles.top}>
-            <h1 className={styles.title}>{deck.name}</h1>
-             <Chip className={styles.lifecycle}>{DECK_CATEGORY_LABELS[deck.category]}</Chip>
+          <div className={styles.lead}>
+            <DeckPlate cards={commanders} identity={deck.color_identity} priority="high" />
+            <div className={styles.named}>
+              <h1 className={styles.title}>{deck.name}</h1>
+              {commanders.length > 0 && <p className={styles.commanders}>
+                {commanders.map((c, i) => <span key={c.oracle_id}>{i > 0 && " and "}<CardRef name={c.name} card={c} /></span>)}
+              </p>}
+              <Chip>{DECK_CATEGORY_LABELS[deck.category]}</Chip>
+            </div>
           </div>
-          <div className={styles.commanders}>
-            {state!.cards.filter(c => c.role === "commander" && !c.maybe).map(c => <CardRef key={c.oracle_id} name={c.name} card={c} />)}
+          <p className={styles.facts}>
             <ColorIdentity colors={deck.color_identity} />
-          </div>
-          <a className={styles.readDeck} href="#deck-list">Read deck · {model.list.computed.card_count} cards</a>
-          {deck.visibility !== "private" && deck.slug && <div className={styles.meta}>
-            <a href={href({ page: "shared", slug: deck.slug })}><Icon name={VISIBILITY_ICON[deck.visibility]} /> {VISIBILITY_LABEL[deck.visibility]} page</a>
-          </div>}
-        </header></DeckArt>
-        </div>
+            <a href="#deck-list">{model.list.computed.card_count} of 100 cards</a>
+            {deck.visibility !== "private" && deck.slug && <a href={href({ page: "shared", slug: deck.slug })}><Icon name={VISIBILITY_ICON[deck.visibility]} /> {VISIBILITY_LABEL[deck.visibility]} page</a>}
+          </p>
+        </header></div>
         {edits > 0 && (
           <Banner tone="neutral" actions={<a className={styles.reviewInbox} href={href({ page: "inbox" })}>Review in inbox</a>}>
             {edits} proposed brief {edits === 1 ? "edit waits" : "edits wait"} for you.
           </Banner>
         )}
       </>}
-      notice={<WaitingStrip className={styles.waiting} />}
     />
   );
 }

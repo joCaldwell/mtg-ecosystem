@@ -289,7 +289,7 @@ impl RulesTxn {
     /// Object-table-ordered sources for `*_with_sources`, valid only while
     /// the rules state it was read from is unchanged.
     #[inline]
-    pub(in crate::engine) fn static_source_index(&self) -> Vec<CardId> {
+    pub(in crate::engine) fn static_source_index(&self) -> &[CardId] {
         static_source_index(self)
     }
 
@@ -403,7 +403,7 @@ impl RulesTxn {
     }
 
     // CR 400.2, 401.2, 402.3: own hand is visible; all libraries and other
-    // hands remain hidden. https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+    // hands remain hidden. https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(in crate::engine) fn visible_to(&self, viewer: PlayerId, object: &Object) -> bool {
         visible_to(self, viewer, object)
@@ -445,7 +445,7 @@ impl RulesTxn {
         visible_player_indexed(self, viewer, player, index)
     }
 
-    /// Keep only aliases already issued for this incarnation. CR 733.1:
+    /// Keep only aliases already issued for this incarnation. CR 734.1:
     /// an exact reversal restores the old object and its disclosed identity.
     #[inline]
     pub(in crate::engine) fn issued_object_handles(
@@ -780,14 +780,16 @@ fn indexed_static_source(txn: &RulesTxn, object: &Object) -> bool {
             .copiable_definition(object.id)
             .is_ok_and(|definition| definition.static_abilities.is_empty())
 }
-fn static_source_index(txn: &RulesTxn) -> Vec<CardId> {
-    txn.state
-        .rules
-        .objects
-        .iter()
-        .filter(|(_, object)| txn.indexed_static_source(object))
-        .map(|(card, _)| card)
-        .collect()
+fn static_source_index(txn: &RulesTxn) -> &[CardId] {
+    txn.state.rules.static_source_cache().get_or_init(|| {
+        txn.state
+            .rules
+            .objects
+            .iter()
+            .filter(|(_, object)| txn.indexed_static_source(object))
+            .map(|(card, _)| card)
+            .collect()
+    })
 }
 fn projection_index(txn: &RulesTxn) -> ProjectionIndex {
     let mut index = ProjectionIndex::default();
@@ -2168,7 +2170,7 @@ fn publish_full(
     // and back faces above; the object incarnation and its dirty chunk; active
     // effects, stack, turn number, mana uses, combat, and the designations,
     // life totals and live seats a static condition can read (CR 611.3a,
-    // 725.3, 800.4a).
+    // 726.3, 800.4a).
     // Static sources can read other permanents, so a dirty board with a static
     // source in either revision or an active effect invalidates the whole layer.
     // Reusing a viewer row also requires unchanged viewer knowledge, the same
@@ -2458,14 +2460,12 @@ mod tests {
         );
         let object = Driver::object(&game, 0);
         let mut txn = RulesTxn::fork(&game);
-        // Model a member whose departure occurs before one seat's disclosure.
         txn.state.knowledge.visibility[1]
             .handles
             .retain_objects(&BTreeSet::new());
         let issued = txn.issued_object_handles(object);
-        let original = issued[0].as_ref().expect("first seat had an alias");
+        let original = issued[0].as_ref().unwrap();
         assert!(issued[1].is_none());
-
         txn.state.knowledge.visibility[0]
             .handles
             .retain_objects(&BTreeSet::new());

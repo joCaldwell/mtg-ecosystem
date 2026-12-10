@@ -1,7 +1,7 @@
 // Some later clauses replace an earlier instruction of the SAME resolving
 // spell/ability. CR 608.2c, 614.15 and 616.1a distinguish these from later
 // ordinary actions and from continuous event replacements.
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 import type { Condition, Effect, Sentence } from "../ast.ts";
 import type { Token } from "../lexer.ts";
 import { Cursor } from "./cursor.ts";

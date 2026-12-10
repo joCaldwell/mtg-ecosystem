@@ -1,5 +1,63 @@
-//! Tap and untap operands (CR 701.26).
+//! Permanent status verbs: tap, untap, phase out and face change
+//! (CR 701.26, 702.26, 701.27).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+
+pub(super) struct Status;
+
+impl VerbDesc for Status {
+    fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
+        match verb {
+            Verb::Tap { what } | Verb::Untap { what } | Verb::PhaseOut { what } => walk.set(what),
+            Verb::ChangeFace { what, .. } => {
+                walk.expect(what, &[RefKind::Object], "object").map(drop)
+            }
+            _ => foreign(verb),
+        }
+    }
+
+    fn audit(
+        &self,
+        walk: &Walk<'_, '_>,
+        verb: &Verb,
+        evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
+    ) -> Result<Tiers, KirError> {
+        let Some((_, operands)) = evaluated else {
+            foreign(verb)
+        };
+        match operands {
+            // CR 702.26b: the same battlefield permanent operands as a tap.
+            Evaluated::TapStatus { what, .. } | Evaluated::PhaseOut { what } => {
+                walk.check_tap_status(what)?;
+                Ok(Tiers::EXECUTES)
+            }
+            // CR 701.27a,g: a permanent's own ability transforms that permanent.
+            Evaluated::ChangeFace {
+                what: Ref::Source,
+                change: FaceChange::OtherPrintedFace,
+            } if matches!(walk.env.context, Context::Activated | Context::Triggered) => {
+                Ok(Tiers::EXECUTES)
+            }
+            Evaluated::ChangeFace { .. } => unaudited("face change operand"),
+            _ => foreign(verb),
+        }
+    }
+
+    fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
+        match verb {
+            Verb::Tap { what } => tap_capabilities(what, out),
+            Verb::ChangeFace { .. } => {
+                out.insert(Capability::TransformSourceV1);
+            }
+            Verb::Untap { what } => untap_capabilities(what, out),
+            // CR 702.26.
+            Verb::PhaseOut { .. } => {
+                out.insert(Capability::PhaseOutV1);
+            }
+            _ => foreign(verb),
+        }
+    }
+}
 
 impl Walk<'_, '_> {
     pub(super) fn battlefield_target_set(&self, slots: &[u32]) -> Result<(), KirError> {
@@ -51,7 +109,7 @@ impl Walk<'_, '_> {
     /// CR 701.26, 608.2b, 608.2h: read the same permanent operand for
     /// either status change. A targeted-player filter uses the shared
     /// status executor’s live query for that player’s creatures.
-    pub(super) fn check_tap_status(&self, what: &SetExpr) -> Result<(), KirError> {
+    fn check_tap_status(&self, what: &SetExpr) -> Result<(), KirError> {
         match what {
             // CR 301.5f, 303.4m: the source's host.
             SetExpr::One {
@@ -98,7 +156,7 @@ impl Walk<'_, '_> {
     }
 }
 
-pub(super) fn tap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
+fn tap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
     if matches!(
         what,
         SetExpr::One { .. }
@@ -112,7 +170,7 @@ pub(super) fn tap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
     }
 }
 
-pub(super) fn untap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
+fn untap_capabilities(what: &SetExpr, out: &mut BTreeSet<Capability>) {
     match what {
         SetExpr::One { .. } => {
             out.insert(Capability::UntapPermanentV1);

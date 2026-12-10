@@ -3,5 +3,5 @@ mod history_memo_adversarial;
 mod search_adversarial;
 mod search_work;
 mod state_recovery;
-#[path = "../support/shared.rs"]
+#[path = "../support/mod.rs"]
 mod support;

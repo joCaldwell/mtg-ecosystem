@@ -6,23 +6,22 @@
   min-width: 0;
   min-height: 0;
   border-left: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--bg);
   container-type: inline-size;
 }
 
-.navigation { flex: none; padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--line); }
-.navigation[data-inspecting] { border-bottom: 0; }
-.navigation:has(.links) { padding: 0; }
+.navigation { flex: none; border-bottom: 1px solid var(--line); }
+.navigation[data-inspecting] { padding: var(--s-3) var(--s-4); border-bottom: 0; }
+.reviewHeader { display: flex; flex: none; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--line); }
+.reviewHeader > h2 { font-size: var(--text-md); font-weight: 600; }
 /* Each view's whole column of the strip is its target: full strip height and
    at least one touch target wide, with no dead gap between neighbours. */
 .links { display: flex; flex-wrap: nowrap; align-items: stretch; overflow-x: auto; }
-/* The 360px minimum fits all seven labels and the waiting badge when the
-   strip has no extra horizontal gutters. Keep every target at least 44px. */
+/* Keep every target at least 44px. */
 .links > button { position: relative; display: inline-flex; flex: 1 0 auto; align-items: center; justify-content: center; gap: var(--s-2); min-width: var(--tap); padding: calc(var(--s-3) + var(--s-2)) 0; color: var(--muted); font-size: var(--text-sm); white-space: nowrap; }
 .links > button:hover { color: var(--text); }
 .links > button:focus-visible { outline-offset: -2px; border-radius: var(--r-sm); }
-/* One highlight: the current view is bright with a 2 px bar along its foot;
-   every other view is grey. Review's waiting decisions are a plain count. */
+/* The current view is bright with a 2 px bar along its foot. */
 .links > button::after { content: ""; position: absolute; right: var(--s-2); bottom: 0; left: var(--s-2); height: 2px; border-radius: var(--r-pill); background: transparent; }
 .links > button[aria-current] { color: var(--text); }
 .links > button[aria-current]::after { background: var(--text); }
@@ -41,6 +40,7 @@
   overflow-y: auto;
 }
 .body[hidden] { display: none; }
+.body[data-reviewing] { padding-bottom: 0; }
 .retained { display: contents; }
 .retained[hidden] { display: none; }
 

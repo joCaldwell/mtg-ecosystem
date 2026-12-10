@@ -4,7 +4,7 @@
 // resolution-time test nor a separate ability. Folded properties use the same
 // fields as the one-sentence wording ("… by paying life … rather than paying
 // its mana cost", "… as though they had flash").
-// https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
 import type {
   BattlefieldEntryModifiers, CardPlayInstruction, Effect, GainedAbility, ObjectFilter, PermissionRider, PlayerRef, Sentence,

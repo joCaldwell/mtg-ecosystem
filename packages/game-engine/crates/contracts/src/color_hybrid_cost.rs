@@ -1,7 +1,7 @@
 //! Ordered choices for printed two-color hybrid, monocolored hybrid and
 //! single-color Phyrexian symbols.
 //! CR 107.4e-f, 119.4, 202.3d/f, 601.2b and 601.2f–h.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

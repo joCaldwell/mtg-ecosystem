@@ -1,6 +1,6 @@
 /* The turn over whose it is, in a fixed room beside the steps; a stop is a dot under its step. */
 .turn { display: inline-grid; justify-items: center; gap: 3px; inline-size: 6.5rem; padding-inline-end: 6px; }
-.turn small { max-inline-size: 100%; overflow: hidden; color: var(--game-muted); font: 500 11px/1 var(--game-sans); text-overflow: ellipsis; }
+.turn small { max-inline-size: 100%; overflow: hidden; color: var(--game-muted); font: 500 var(--game-text-small)/1 var(--game-sans); text-overflow: ellipsis; }
 .dot { inline-size: 4px; block-size: 4px; border-radius: 50%; background: var(--game-seat-0); }
 /* Primary and notes share a room the bar keeps whatever they say: the
    primary from its start, the notes from its end. Notes give way first;

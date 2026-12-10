@@ -186,12 +186,16 @@ try {
     await choose(session, combo('Connection method'), 'claude-code');
     await choose(session, combo('Currency'), 'EUR');
     assert.equal(await value(combo('Store')), 'lowest');
-    await choose(session, combo('Store'), 'cardmarket');
-    await page.getByRole('button', { name: 'Save price source', exact: true }).click(); await settle(page, watch);
+    const priceSaved = (currency, store) => page.waitForResponse(response => response.url() === origin + '/api/settings' && response.ok()
+      && response.request().method() === 'PUT' && response.request().postDataJSON()?.price_source?.currency === currency
+      && response.request().postDataJSON()?.price_source?.store === store);
+    await Promise.all([priceSaved('EUR', 'cardmarket'), choose(session, combo('Store'), 'cardmarket')]);
     assert.deepEqual((await api('/api/settings')).price_source, { currency: 'EUR', store: 'cardmarket' });
-    await choose(session, combo('Currency'), settings.price_source.currency);
-    await choose(session, combo('Store'), settings.price_source.store);
-    await page.getByRole('button', { name: 'Save price source', exact: true }).click(); await settle(page, watch);
+    const { currency, store } = settings.price_source;
+    await Promise.all([priceSaved(currency, store), (async () => {
+      await choose(session, combo('Currency'), currency);
+      if (store !== 'lowest') await choose(session, combo('Store'), store);
+    })()]);
     assert.deepEqual((await api('/api/settings')).price_source, settings.price_source);
 
     // The deck: toolbar choices, and the card panel's writes.

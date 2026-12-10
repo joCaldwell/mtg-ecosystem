@@ -38,7 +38,7 @@ export function SignInDialog({ title, onClose }: { title: string; onClose: () =>
       location.assign(result.url);
     } catch (e) { setError(`Couldn't start signing in. ${errorWords(e)}`); setBusy(false); }
   }
-  return <Dialog title={title} onClose={onClose} busy={busy} art={session.backdrop ?? undefined}>
+  return <Dialog title={title} width="sm" onClose={onClose} busy={busy}>
     <form method="post" aria-label={title} onSubmit={event => {
       event.preventDefault();
       const submitter = (event.nativeEvent as SubmitEvent).submitter;

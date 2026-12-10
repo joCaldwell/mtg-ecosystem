@@ -1,7 +1,7 @@
 //! Phasing out a set of permanents and their return timing. Phasing uses
 //! exact battlefield incarnations (CR 502.1, 702.26a, 702.26d, 702.26g–i,
 //! 702.26k, 702.26n).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020260925.txt
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
 /// Rule-owned projection of phased-out incarnations. Each indirect member is

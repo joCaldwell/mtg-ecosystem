@@ -604,7 +604,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     generic: Quantity::zero(),
                     colored: vec![],
                 };
-                // CR 701.27f: the transform count as an ability is put on
+                // CR 701.27g: the transform count as an ability is put on
                 // the stack, or as a delayed trigger was created.
                 let source_transforms = match trigger.ability {
                     EffectiveTriggerAbility::Followup { creator } => {

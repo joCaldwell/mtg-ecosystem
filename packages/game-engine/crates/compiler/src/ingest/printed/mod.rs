@@ -67,7 +67,6 @@ impl ArchivedResult {
     }
 }
 
-
 pub(super) fn verify(
     source: &Value,
     faces: &[Schema5Face],
@@ -280,50 +279,43 @@ mod tests {
 
     #[test]
     fn typescript_golden_normalizations_replay_in_rust() {
-        let vectors: Vec<Value> = serde_json::from_str(include_str!(
+        let vecs: Vec<Value> = serde_json::from_str(include_str!(
             "../../../../../tests/fixtures/printed-text-golden.json"
         ))
         .unwrap();
-        for vector in vectors {
-            let Some(original) = vector["text"].as_str() else {
+        for v in vecs {
+            let (Some(orig), Some(norm)) = (v["text"].as_str(), v["normalized"].as_str()) else {
                 continue;
             };
-            let Some(normalized) = vector["normalized"].as_str() else {
+            let Some(edits) = v["edits"].as_array() else {
+                assert!(v["reason"].is_string());
                 continue;
             };
-            let Some(edits) = vector["edits"].as_array() else {
-                assert!(vector["reason"].is_string());
-                continue;
-            };
-            let removed: Vec<_> =
-                edits
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(index, edit)| {
-                        edit["reminder"].as_array().into_iter().flatten().map(
-                            move |o| json!({"fact":"removed-reminder", "editIndex":index, "o":o}),
-                        )
-                    })
-                    .collect();
-            let wire = json!({
-                "sourceFaceIndex":0,"status":"read","original":{"bytes":0,"sha256":""},
-                "normalized":{"bytes":0,"sha256":""}, "edits":edits,"removedReminders":removed,
-                "blocks":[],"lines":[],
-            });
+            let rem: Vec<_> = edits
+                .iter()
+                .enumerate()
+                .flat_map(|(i, e)| {
+                    e["reminder"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(move |o| json!({"fact":"removed-reminder","editIndex":i,"o":o}))
+                })
+                .collect();
+            let wire = json!({"sourceFaceIndex":0,"status":"read","original":{"bytes":0,"sha256":""},"normalized":{"bytes":0,"sha256":""},"edits":edits,"removedReminders":rem,"blocks":[],"lines":[]});
             let PrintedFace::Read(face) = PrintedFace::decode(&wire.to_string()).unwrap() else {
                 unreachable!()
             };
-            let mut claims = NameClaims::default();
-            let result = text::verify(
-                original,
-                normalized,
+            let res = text::verify(
+                orig,
+                norm,
                 &face.edits,
                 &face.removed_reminders,
-                vector["name"].as_str().unwrap_or(""),
-                vector["typeLine"].as_str().unwrap_or(""),
-                &mut claims,
+                v["name"].as_str().unwrap_or(""),
+                v["typeLine"].as_str().unwrap_or(""),
+                &mut NameClaims::default(),
             );
-            assert!(result.is_ok(), "{}: {result:?}", vector["id"]);
+            assert!(res.is_ok(), "{}: {res:?}", v["id"]);
         }
     }
 }

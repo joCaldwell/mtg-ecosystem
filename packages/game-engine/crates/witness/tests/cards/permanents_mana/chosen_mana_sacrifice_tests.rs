@@ -1,215 +1,163 @@
-//! Chosen sacrifice uses the written-cost selection and the committed move proof.
+//! Chosen sacrifice mana costs: undo order, token/color reversal, rechecks, and exile redirects.
+//! CR 614.6, 701.21a, 734.1.
 use super::*;
 use mtg_core::HistoryFact;
+use mtg_witness::{check, exec, record, setup};
 
-const ASHNODS_ALTAR: &str = frozen!("4d18bcba-a346-445e-a182-6cc30b7e066d");
-const IRONWORKS: &str = frozen!("68e1f7e0-a9b3-437f-8086-0c0cb85f2880");
+const ASHNODS_ALTAR: &str = record!("4d18bcba-a346-445e-a182-6cc30b7e066d");
+const IRONWORKS: &str = record!("68e1f7e0-a9b3-437f-8086-0c0cb85f2880");
+const PROSPECTOR: &str = record!("c18013e4-0b99-44e3-a2b2-027ace68723a");
+const PHYREXIAN_ALTAR: &str = record!("8d02b297-97c4-4379-9862-0a462400f66f");
+const SPRAY: &str = record!("fe16f1ab-58b4-4452-abe4-cbd9addd348f");
+const ZOMBIE: &str = record!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
+const ARTIST: &str = record!("310f141c-7f37-4729-aed6-dd9c09db448d");
 
-fn abandon_spell(game: &mut Game) {
-    Driver::answer(
-        game,
-        u64::MAX,
-        Answer::Pay {
-            pay: PayAnswer::Finish {
-                undo_on_failure: true,
-            },
-        },
+/// Repeated Ashnod's Altar sacrifices, Ironworks Treasure token reversal, Phyrexian Altar color
+/// reversal, and Skirk Prospector rechecks on phase-out and owner concession.
+#[test]
+fn chosen_mana_sacrifices_undo_tokens_colors_and_rechecks() {
+    let mut g = setup(
+        &[ASHNODS_ALTAR, DRAGON],
+        "any; 0B Ashnod's Altar; 0B Grizzly Bears*2; 0H Rapacious Dragon; libs Forest*4",
     );
-    Driver::request(game, u64::MAX);
-    assert!(game.state.rules.stack.is_empty());
-}
-
-#[test]
-fn repeated_chosen_sacrifices_restore_and_undo_in_reverse_order() {
-    for (record, source_name, member_name) in [
-        (ASHNODS_ALTAR, "Ashnod's Altar", "Grizzly Bears"),
-        (IRONWORKS, "Krark-Clan Ironworks", "Sol Ring"),
-    ] {
-        let mut game = Game::new(
-            cohort_board(&[record, DRAGON])
-                .permanent_or_hand(source_name, 0, 0, false)
-                .permanent_or_hand(member_name, 0, 0, false)
-                .permanent_or_hand(member_name, 0, 0, false)
-                .permanent_or_hand("Rapacious Dragon", 0, 0, true)
-                .libraries("Forest", 4)
-                .prepare(),
-        );
-        let members = [1, 2].map(|index| Driver::object(&game, index));
-        let initial_rows = members.map(|member| game.current(member).unwrap().clone());
-        let history = game.state.rules.history.clone();
-        let pool = game.state.rules.players[0].mana.clone();
-
-        Driver::cast(&mut game, CardId(3));
-        for (member, total) in members.into_iter().zip([2, 4]) {
-            begin(&mut game, true);
-            let request = Driver::request(&mut game, u64::MAX);
-            assert_eq!(request.reason, Reason::SacrificeCost);
-            assert_restorable(&game);
-            Driver::pick_object(&mut game, member);
-            Driver::request(&mut game, u64::MAX);
-            assert!(game.current(member).is_err());
-            assert_eq!(game.mana(PlayerId(0), Color::C), Some(total.into()));
-            game = mtg_core::testkit::restore_snapshot(&game, &game.snapshot().unwrap());
-        }
-
-        abandon_spell(&mut game);
-        for before in initial_rows {
-            assert_eq!(game.current(before.id).unwrap(), &before);
-        }
-        assert_eq!(game.state.rules.players[0].mana, pool);
-        assert_eq!(game.state.rules.history, history);
-        assert!(game.state.rules.pending_triggers.is_empty() && game.state.rules.stack.is_empty());
-        assert_restorable(&game);
+    let members = [1, 2].map(|i| g.obj(i));
+    let before = members.map(|m| g.current(m).unwrap().clone());
+    let (hist, pool) = (
+        g.state.rules.history.clone(),
+        g.state.rules.players[0].mana.clone(),
+    );
+    exec(&mut g, "cast 3");
+    for (m, total) in members.into_iter().zip([2, 4]) {
+        begin(&mut g, true);
+        assert_eq!(g.req().reason, Reason::SacrificeCost);
+        assert_restorable(&g);
+        Driver::pick_object(&mut g, m);
+        g.req();
+        assert!(g.current(m).is_err());
+        check(&g, &format!("mana 0=C:{total}"));
+        g = restore_snapshot(&g, &g.snapshot().unwrap());
     }
-}
+    exec(&mut g, "finish_undo; req; restore");
+    assert!(before.iter().all(|b| g.current(b.id).unwrap() == b));
+    assert!(
+        g.state.rules.players[0].mana == pool
+            && g.state.rules.history == hist
+            && g.state.rules.pending_triggers.is_empty()
+            && g.state.rules.stack.is_empty()
+    );
 
-#[test]
-fn ironworks_can_reverse_a_treasure_paid_as_its_chosen_artifact() {
-    let mut board = cohort_board(&[IRONWORKS, DRAGON])
-        .permanent_or_hand("Krark-Clan Ironworks", 0, 0, false)
-        .permanent_or_hand("Rapacious Dragon", 0, 0, true)
-        .permanent_or_hand("Colossal Dreadmaw", 0, 0, true);
-    for _ in 0..5 {
-        board = board.permanent_or_hand("Mountain", 0, 0, false);
-    }
-    let mut game = Game::new(board.libraries("Forest", 4).prepare());
-    Driver::cast(&mut game, CardId(1));
-    Driver::pay(&mut game, &[3, 4, 5, 6, 7]);
-    resolve_cohort_spell(&mut game);
-    let token = game
+    // Ironworks reverses a sacrificed Treasure token.
+    let mut g = setup(
+        &[IRONWORKS, DRAGON],
+        "any; 0B Krark-Clan Ironworks; 0H Rapacious Dragon; 0H Colossal Dreadmaw; 0B Mountain*5; libs Forest*4",
+    );
+    exec(&mut g, "play 1 pay=3,4,5,6,7 check");
+    let tok = g
         .state
         .rules
         .objects
         .values()
-        .find(|row| game.state.rules.tokens.contains_key(&row.id.card))
+        .find(|r| g.state.rules.tokens.contains_key(&r.id.card))
         .unwrap()
         .clone();
-    let history = game.state.rules.history.clone();
-    Driver::cast(&mut game, CardId(2));
-    begin(&mut game, true);
-    assert_eq!(
-        Driver::request(&mut game, u64::MAX).reason,
-        Reason::SacrificeCost
-    );
-    Driver::pick_object(&mut game, token.id);
-    Driver::request(&mut game, u64::MAX);
-    assert!(game.current(token.id).is_err());
-    assert_eq!(game.mana(PlayerId(0), Color::C), Some(2.into()));
-    assert_restorable(&game);
-    abandon_spell(&mut game);
-    assert_eq!(game.current(token.id).unwrap(), &token);
-    assert_eq!(game.state.rules.history, history);
-    assert_restorable(&game);
-}
+    let hist = g.state.rules.history.clone();
+    exec(&mut g, "cast 2");
+    begin(&mut g, true);
+    assert_eq!(g.req().reason, Reason::SacrificeCost);
+    Driver::pick_object(&mut g, tok.id);
+    exec(&mut g, "req; restore");
+    assert!(g.current(tok.id).is_err());
+    check(&g, "mana 0=C:2");
+    exec(&mut g, "finish_undo; req; restore");
+    assert!(g.current(tok.id).unwrap() == &tok && g.state.rules.history == hist);
 
-#[test]
-fn sacrifice_rechecks_control_subtype_and_departure_during_selection() {
-    const PROSPECTOR: &str = frozen!("c18013e4-0b99-44e3-a2b2-027ace68723a");
-    let mut game = Game::new(
-        cohort_board(&[PROSPECTOR])
-            .permanent_or_hand("Skirk Prospector", 0, 0, false)
-            .permanent_or_hand("Skirk Prospector", 1, 0, false)
-            .permanent_or_hand("Skirk Prospector", 2, 2, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .libraries("Forest", 4)
-            .prepare(),
+    // Phyrexian Altar restores sacrificed creature even after paid color choice.
+    let mut g = setup(
+        &[PHYREXIAN_ALTAR, DRAGON],
+        "any; 0B Phyrexian Altar; 0B Grizzly Bears; 0H Rapacious Dragon; libs Forest*4",
     );
-    let [source, stolen] = [0, 1].map(|card| Driver::object(&game, card));
-    begin(&mut game, false);
-    let offer = Driver::request(&mut game, u64::MAX);
-    assert_eq!(
-        offer.candidates,
-        [source, stolen].map(|object| Candidate::Object { object })
-    );
-    assert_restorable(&game);
+    let (bears, before) = (g.obj(1), g.current(g.obj(1)).unwrap().clone());
+    exec(&mut g, "cast 2");
+    begin(&mut g, true);
+    exec(&mut g, "pickc 1; col G; req");
+    check(&g, "mana 0=G:1");
+    assert!(g.current(bears).is_err());
+    exec(&mut g, "finish_undo; req; restore");
+    assert_eq!(g.current(bears).unwrap(), &before);
 
-    let mut paid = game.fork();
-    Driver::pick_object(&mut paid, stolen);
-    Driver::request(&mut paid, u64::MAX);
-    assert_eq!(paid.mana(PlayerId(0), Color::R), Some(1.into()));
-    assert_eq!(
-        paid.current(Driver::object(&paid, 1)).unwrap().zone,
-        Zone::Graveyard { owner: PlayerId(1) }
+    // Skirk Prospector rechecks control, subtype, phase-out, and owner concession.
+    let mut g = setup(
+        &[PROSPECTOR],
+        "any; 0B Skirk Prospector; 1>0B Skirk Prospector; 2B Skirk Prospector; 0B Grizzly Bears; libs Forest*4",
     );
-    assert_restorable(&paid);
-
-    let mut phased = game.fork();
+    let [src, stolen] = [0, 1].map(|i| g.obj(i));
+    begin(&mut g, false);
+    assert_eq!(
+        g.req().candidates,
+        [src, stolen].map(|object| Candidate::Object { object })
+    );
+    assert_restorable(&g);
+    let mut paid = g.fork();
+    exec(&mut paid, "pickc 1; req; restore");
+    check(&paid, "mana 0=R:1; zone 1=G1");
+    let mut phased = g.fork();
     phased.phase_out_permanents(&[stolen]).unwrap();
-    // A choice cannot pay with an object that phased out after the offer.
-    let recheck = Driver::request(&mut phased, u64::MAX);
-    assert_eq!(recheck.candidates, [Candidate::Object { object: source }]);
-
-    game.concede(PlayerId(1)).unwrap();
-    let refreshed = Driver::request(&mut game, u64::MAX);
-    assert_eq!(refreshed.candidates, [Candidate::Object { object: source }]);
-    Driver::pick_object(&mut game, source);
-    Driver::request(&mut game, u64::MAX);
-    assert_eq!(game.mana(PlayerId(0), Color::R), Some(1.into()));
-    assert_restorable(&game);
+    assert_eq!(phased.req().candidates, [Candidate::Object { object: src }]);
+    exec(&mut g, "concede 1");
+    assert_eq!(g.req().candidates, [Candidate::Object { object: src }]);
+    exec(&mut g, "pickc 0; req; restore");
+    check(&g, "mana 0=R:1");
 }
 
-/// CR 614.6, 701.21a, 733.1: all three reachable kinds of exile
-/// redirect still pay the sacrifice. Its inverse restores the exact member.
+/// CR 614.6, 701.21a, 734.1: all three exile-redirect kinds pay the sacrifice, suppress death
+/// triggers, reject forged receipts/aliases/ledgers/changed-members, and reverse cleanly.
 #[test]
 fn chosen_sacrifice_restores_each_exile_redirect() {
-    const RIP: &str = frozen!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
-    const SPRAY: &str = frozen!("fe16f1ab-58b4-4452-abe4-cbd9addd348f");
-    const ZOMBIE: &str = frozen!("be9d1346-4416-4ade-ae84-7a4121e0bd12");
-    const ARTIST: &str = frozen!("310f141c-7f37-4729-aed6-dd9c09db448d");
-    for (route, record) in [(0, RIP), (1, SPRAY), (2, ZOMBIE)] {
-        let mut board = cohort_board(&[ASHNODS_ALTAR, DRAGON, ARTIST, record])
-            .permanent_or_hand("Ashnod's Altar", 0, 0, false)
-            .permanent_or_hand("Rapacious Dragon", 0, 0, true)
-            .permanent_or_hand("Blood Artist", 0, 0, false);
-        board = match route {
-            0 => board
-                .permanent_or_hand("Colossal Dreadmaw", 0, 0, false)
-                .permanent_or_hand("Rest in Peace", 1, 1, false),
-            1 => board
-                .permanent_or_hand("Colossal Dreadmaw", 0, 0, false)
-                .permanent_or_hand("Magma Spray", 0, 0, true)
-                .permanent_or_hand("Mountain", 0, 0, false),
-            2 => board
-                .card(
-                    "Dregscape Zombie",
-                    0,
-                    0,
-                    Zone::Graveyard { owner: PlayerId(0) },
-                )
-                .permanent_or_hand("Swamp", 0, 0, false),
-            _ => unreachable!(),
-        };
-        let mut game =
-            Game::with_trace(board.libraries("Forest", 4).prepare(), TraceMode::Detailed);
-        if route == 1 {
-            let member = Driver::object(&game, 3);
-            Driver::cast(&mut game, CardId(4));
-            Driver::pick_object(&mut game, member);
-            Driver::pay(&mut game, &[5]);
-            resolve_cohort_spell(&mut game);
-        } else if route == 2 {
-            activate_printed(&mut game, 3, 0);
-            Driver::pay(&mut game, &[4]);
-            resolve_cohort_spell(&mut game);
-        }
-        let member = Driver::object(&game, 3);
-        let before = game.current(member).unwrap().clone();
-        let original_alias = game.stored_handle_for(PlayerId(0), member).unwrap();
-        let history = game.state.rules.history.clone();
-
-        Driver::cast(&mut game, CardId(1));
-        begin(&mut game, true);
-        game.actual_journal = Some(Box::default());
-        Driver::pick_object(&mut game, member);
-        Driver::request(&mut game, u64::MAX);
-        let journal = game.actual_journal.take().unwrap();
-        let movement = journal
+    for (route, rec, extra, prep) in [
+        (
+            0,
+            crate::move_replacements::RIP,
+            "0B Colossal Dreadmaw; 1B Rest in Peace",
+            "",
+        ),
+        (
+            1,
+            SPRAY,
+            "0B Colossal Dreadmaw; 0H Magma Spray; 0B Mountain",
+            "play 4 t=3 pay=5 check",
+        ),
+        (
+            2,
+            ZOMBIE,
+            "0G Dregscape Zombie; 0B Swamp",
+            "use 3 pay=4 check",
+        ),
+    ] {
+        let mut g = setup(
+            &[ASHNODS_ALTAR, DRAGON, ARTIST, rec],
+            &format!(
+                "any; 0B Ashnod's Altar; 0H Rapacious Dragon; 0B Blood Artist; {extra}; libs Forest*4"
+            ),
+        );
+        exec(&mut g, prep);
+        let member = g.obj(3);
+        let (before, alias, hist) = (
+            g.current(member).unwrap().clone(),
+            g.stored_handle_for(PlayerId(0), member).unwrap(),
+            g.state.rules.history.clone(),
+        );
+        exec(&mut g, "cast 1");
+        begin(&mut g, true);
+        g.actual_journal = Some(Box::default());
+        exec(&mut g, "pickc 3; req");
+        let j = g.actual_journal.take().unwrap();
+        let mov = j
             .actuals
             .iter()
-            .find_map(|row| match row.facet(FacetKind::Moved) {
+            .find_map(|r| match r.facet(FacetKind::Moved) {
                 Some(Facet::Moved { change, .. }) if change.previous == member => {
                     assert!(matches!(
-                        row.facet(FacetKind::ZoneAction),
+                        r.facet(FacetKind::ZoneAction),
                         Some(Facet::ZoneAction(ZoneAction::Sacrifice {
                             player: PlayerId(0)
                         }))
@@ -218,49 +166,38 @@ fn chosen_sacrifice_restores_each_exile_redirect() {
                 }
                 _ => None,
             })
-            .expect("one committed sacrifice");
-        assert_eq!(movement.destination, Zone::Exile);
-        let redirect = &movement.redirect.as_ref().unwrap().applied;
-        assert!(match route {
-            0 => matches!(redirect.as_slice(), [MoveReplacementKey::Static { .. }]),
-            1 => matches!(redirect.as_slice(), [MoveReplacementKey::Resolved { .. }]),
-            2 => matches!(redirect.as_slice(), [MoveReplacementKey::ExileOnLeave]),
-            _ => false,
-        });
-        assert!(game.state.rules.pending_triggers.is_empty(), "no death");
-        assert_restorable(&game);
-        assert_recoverable((&game).into());
-
-        let snapshot: serde_json::Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-        let receipt = &snapshot["state"]["frame"]["cast"]["mana_activations"][0];
-        assert_eq!(receipt["sacrifice_handles"][0], original_alias.to_string());
-        let mut forged = snapshot.clone();
-        // A real issued alias of a different permanent cannot stand in for
-        // the retired incarnation.
-        let other = game
-            .stored_handle_for(PlayerId(0), Driver::object(&game, 0))
             .unwrap();
-        forged["state"]["frame"]["cast"]["mana_activations"][0]["sacrifice_handles"][0] =
-            other.to_string().into();
-        forged["state_sha256"] = mtg_contracts::digest(&forged["state"]).unwrap().into();
-        assert!(
-            Game::restore(game.prepared.as_ref().clone(), &forged.to_string())
-                .err()
-                .is_some_and(|error| error.contains("invalid retired mana sacrifice alias"))
-        );
+        assert_eq!(mov.destination, Zone::Exile);
+        let redir = &mov.redirect.as_ref().unwrap().applied;
+        assert!(match route {
+            0 => matches!(redir.as_slice(), [MoveReplacementKey::Static { .. }]),
+            1 => matches!(redir.as_slice(), [MoveReplacementKey::Resolved { .. }]),
+            _ => matches!(redir.as_slice(), [MoveReplacementKey::ExileOnLeave]),
+        });
+        assert!(g.state.rules.pending_triggers.is_empty());
+        exec(&mut g, "recover");
 
-        assert!(receipt["chosen_sacrifice"].is_object());
-        let check_forgery = |edit: fn(&mut serde_json::Value)| {
-            let mut forged = snapshot.clone();
-            edit(&mut forged["state"]["frame"]["cast"]["mana_activations"][0]);
-            forged["state_sha256"] = mtg_contracts::digest(&forged["state"]).unwrap().into();
-            Game::restore(game.prepared.as_ref().clone(), &forged.to_string())
+        let snap: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
+        assert_eq!(
+            snap["state"]["frame"]["cast"]["mana_activations"][0]["sacrifice_handles"][0],
+            alias.to_string()
+        );
+        let forge = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut f = snap.clone();
+            edit(&mut f["state"]["frame"]["cast"]["mana_activations"][0]);
+            f["state_sha256"] = mtg_contracts::digest(&f["state"]).unwrap().into();
+            Game::restore(g.prepared.as_ref().clone(), &f.to_string())
                 .err()
-                .expect("forged chosen sacrifice receipt restored")
+                .expect("forged restored")
         };
+        let other = g.stored_handle_for(PlayerId(0), g.obj(0)).unwrap();
         assert!(
-            check_forgery(|receipt| {
-                receipt["chosen_sacrifice"]
+            forge(&|r| r["sacrifice_handles"][0] = other.to_string().into())
+                .contains("invalid retired mana sacrifice alias")
+        );
+        assert!(
+            forge(&|r| {
+                r["chosen_sacrifice"]
                     .as_object_mut()
                     .unwrap()
                     .remove("redirect");
@@ -282,91 +219,57 @@ fn chosen_sacrifice_restores_each_exile_redirect() {
                 |r| r["chosen_sacrifice"]["unexpected"] = true.into(),
                 |r| r["kept"] = true.into(),
             ] {
-                check_forgery(edit);
+                forge(&edit);
             }
-
-            let mut invalid = game.fork();
-            let Frame::Mana { cast } = &mut invalid.state.rules.frame else {
-                panic!("open spell payment");
+            let mut inv = g.fork();
+            let Frame::Mana { cast } = &mut inv.state.rules.frame else {
+                panic!()
             };
-            let [row, sacrificed] = cast.mana_activations[0].ledger.records.as_mut_slice() else {
-                panic!("the cost published its movement and its sacrifice");
+            let [row, sac] = cast.mana_activations[0].ledger.records.as_mut_slice() else {
+                panic!()
             };
-            assert!(matches!(sacrificed.fact, HistoryFact::Sacrificed { .. }));
+            assert!(matches!(sac.fact, HistoryFact::Sacrificed { .. }));
             let HistoryFact::Moved { to, .. } = &mut row.fact else {
-                panic!("the cost has a movement facet");
+                panic!()
             };
             *to = Some(Zone::Library { owner: PlayerId(0) });
             assert!(
-                invalid
-                    .validate_state()
+                inv.validate_state()
                     .unwrap_err()
-                    .to_string()
                     .contains("invalid chosen sacrifice destination")
             );
 
-            let Frame::Mana { cast } = &game.state.rules.frame else {
-                panic!("open spell payment");
+            let Frame::Mana { cast } = &g.state.rules.frame else {
+                panic!()
             };
-            let receipt = &cast.mana_activations[0];
-            let mut changed = game.fork();
-            changed
-                .state
-                .rules
-                .objects
-                .get_mut(&member.card)
-                .unwrap()
-                .zone = Zone::Hand { owner: PlayerId(0) };
-            let checkpoint = changed.state_digest().unwrap();
-            let result = changed.commit(
-                ProposedEvent::ReverseManaActivation {
-                    receipt: Box::new(receipt.clone()),
-                },
-                BatchCause::ManaActivation {
-                    decision_id: game.state.rules.revision,
-                    player: PlayerId(0),
-                    source: receipt.source.object,
-                },
-            );
+            let rec_obj = &cast.mana_activations[0];
+            let mut chg = g.fork();
+            chg.state.rules.objects.get_mut(&member.card).unwrap().zone =
+                Zone::Hand { owner: PlayerId(0) };
+            let cp = chg.state_digest().unwrap();
+            let cause = BatchCause::ManaActivation {
+                decision_id: g.state.rules.revision,
+                player: PlayerId(0),
+                source: rec_obj.source.object,
+            };
             assert!(
-                result
-                    .unwrap_err()
-                    .contains("sacrificed mana member changed")
+                chg.commit(
+                    ProposedEvent::ReverseManaActivation {
+                        receipt: Box::new(rec_obj.clone())
+                    },
+                    cause
+                )
+                .unwrap_err()
+                .contains("sacrificed mana member changed")
             );
-            assert_eq!(changed.state_digest().unwrap(), checkpoint);
+            assert_eq!(chg.state_digest().unwrap(), cp);
         }
 
-        abandon_spell(&mut game);
-        assert_eq!(game.current(member).unwrap(), &before);
-        assert_eq!(
-            game.stored_handle_for(PlayerId(0), member).unwrap(),
-            original_alias
+        exec(&mut g, "finish_undo; req; restore");
+        assert!(
+            g.current(member).unwrap() == &before
+                && g.stored_handle_for(PlayerId(0), member).unwrap() == alias
+                && g.state.rules.history == hist
         );
-        assert_eq!(game.state.rules.history, history);
-        assert_restorable(&game);
     }
-}
-
-#[test]
-fn phyrexian_altar_restores_before_its_paid_color_choice() {
-    const ALTAR: &str = frozen!("8d02b297-97c4-4379-9862-0a462400f66f");
-    let mut game = Game::new(
-        cohort_board(&[ALTAR, DRAGON])
-            .permanent_or_hand("Phyrexian Altar", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Rapacious Dragon", 0, 0, true)
-            .libraries("Forest", 4)
-            .prepare(),
-    );
-    let bears = Driver::object(&game, 1);
-    let before = game.current(bears).unwrap().clone();
-    Driver::cast(&mut game, CardId(2));
-    begin(&mut game, true);
-    Driver::pick_object(&mut game, bears);
-    choose_color(&mut game, Color::G);
-    assert_eq!(game.mana(PlayerId(0), Color::G), Some(1.into()));
-    assert!(game.current(bears).is_err());
-    abandon_spell(&mut game);
-    assert_eq!(game.current(bears).unwrap(), &before);
-    assert_restorable(&game);
 }

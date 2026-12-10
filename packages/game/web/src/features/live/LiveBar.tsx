@@ -172,7 +172,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
       <span className={styles.clip}>{passed.running !== null ? passed.running : <>{passed.last!.name}{passed.last!.times > 1 && ` ×${passed.last!.times}`}</>}</span>
     </TableBarChip>
     <TableMenu label="Passed for you" {...passedMenu.menu} items={passed.entries.length ? [
-      { kind: 'heading', id: 'passed', label: 'Passed for you · This turn' },
+      { kind: 'heading', id: 'passed', label: 'Passed for you this turn' },
       ...passed.entries.map((e): TableMenuItem => e.action
         ? { kind: 'action', id: e.id, label: e.name, sub: e.sub, media: e.media, detail: e.action.label, detailTone: 'link', onSelect: e.action.run }
         : { kind: 'text', id: e.id, label: e.name, sub: e.sub, media: e.media }),
@@ -213,7 +213,7 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
         {more.point}
       </>} />
     <TableMenu label={combatMenu.label} {...combatStops.menu} align="start" items={[
-      { kind: 'heading', id: 'combat', label: `Combat · ${own ? 'Your turn' : "Others' turns"}` },
+      { kind: 'heading', id: 'combat', label: `Combat on ${own ? 'your turn' : "others' turns"}` },
       ...COMBAT_STEPS.map((s): TableMenuItem => {
         const on = stops[side].includes(s);
         const condition = on ? stopConditionOf(side, s, stops) : null;
@@ -227,7 +227,6 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
       { kind: 'action', id: 'all', label: 'All stops…', detail: preset, onSelect: () => setEditing(true) },
     ]} />
     <TableMenu label="Settings" {...settings.menu} variant="settings" items={[
-      { kind: 'heading', id: 'table', label: 'Table' },
       ...(onEffectMarksChange ? [{ kind: 'switch', id: 'marks', label: 'Effect marks on cards and life', checked: effectMarks,
         onToggle: () => onEffectMarksChange(!effectMarks) } as const] : []),
       ...(onRowsChange ? [{ kind: 'radio', id: 'rows', label: 'Rows', value: String(rows),
@@ -242,7 +241,6 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
       ...(onMoveSoundChange ? [{ kind: 'switch', id: 'sound', label: "Sound when it's your move", checked: !!moveSound,
         onToggle: () => onMoveSoundChange(!moveSound) } as const] : []),
       { kind: 'separator', id: 'rule' },
-      { kind: 'heading', id: 'stops', label: 'Stops' },
       { kind: 'action', id: 'edit', label: 'Edit all stops…', detail: preset, onSelect: () => setEditing(true) },
       ...(onKeys ? [{ kind: 'separator', id: 'keys-rule' } as const, { kind: 'action', id: 'keys', label: 'Keyboard shortcuts', keys: ['?'], onSelect: onKeys } as const] : []),
     ]} />

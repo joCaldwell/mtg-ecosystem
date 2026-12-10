@@ -122,7 +122,7 @@ function direction(change: Change): 'up' | 'down' | 'control' | 'other' {
     case 'add_keywords': return change.keywords.length ? 'up' : 'other';
     case 'grant_ability': return 'up';
     case 'remove_all_abilities': return 'down';
-    case 'controller': return 'control';
+    case 'controller': case 'owners': return 'control';
     default: return 'other';
   }
 }
@@ -428,6 +428,7 @@ export function changeText(change: Change, names: EffectNames, all: readonly Cha
     }
     case 'all_creature_types': return `${verb('has', 'have')} all creature types`;
     case 'controller': return change.player === names.viewer ? 'under your control' : `controlled by ${names.player(change.player)}`;
+    case 'owners': return verb("under its owner's control", "under their owners' control");
   }
 }
 

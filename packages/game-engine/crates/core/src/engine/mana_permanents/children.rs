@@ -108,7 +108,7 @@ fn take_mana_children(
             trigger.id,
         )
     });
-    // CR 733.1: the immediate children leave the pending queue, so
+    // CR 734.1: the immediate children leave the pending queue, so
     // retain their once-per-turn uses with the activation that caused them.
     receipt.child_uses.extend(
         output
