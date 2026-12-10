@@ -23,7 +23,7 @@ export function DecisionPanel({ binding, request, labels, context, onComplete, l
   if (identity !== state.identity || fingerprint !== state.fingerprint) {
     setState({ identity, fingerprint,
       draft: start,
-      announcement: identity === state.identity ? 'Decision options updated. Previous selections cleared.' : 'Decision changed. Previous draft discarded.' });
+      announcement: identity === state.identity ? `Decision options updated. Previous selections ${start === emptyDraft ? 'cleared' : 'reset'}.` : 'Decision changed. Previous draft discarded.' });
   }
   const draft: LocalDraft = identity === state.identity ? state.draft : start;
   const bound = binding.token === request.token && binding.seat === request.player;

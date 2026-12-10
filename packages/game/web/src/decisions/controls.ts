@@ -264,6 +264,8 @@ export function candidateOption(
 }
 /** Spend field ids for restricted pool buckets, by index; colour ids are single letters. */
 const RESTRICTED = 'restricted:';
+/** CR 106.6: what a restricted unit may pay for, in short. */
+const PURCHASE = { spell: 'spells', activation: 'abilities', resolution: 'costs while resolving' } as const;
 export function decisionSurface(
   request: Decision,
   labels: readonly Label[],
@@ -375,10 +377,11 @@ export function decisionSurface(
             maximum,
           })),
           // CR 106.6: each restricted bucket core says this payment may use.
-          ...(shape.pool.restricted ?? []).map((unit, i) => ({
+          ...(shape.pool.restricted ?? []).map((unit, i, all) => ({
             id: `${RESTRICTED}${i}`,
-            label: `${unit.color} (restricted)`,
-            detail: `Available ${unit.amount}`,
+            // Same-colour buckets are numbered in the pool's canonical order.
+            label: `${unit.color} (restricted${all.filter((u) => u.color === unit.color).length > 1 ? ` ${all.slice(0, i + 1).filter((u) => u.color === unit.color).length}` : ''})`,
+            detail: `Available ${unit.amount}; for ${[...new Set(unit.restriction.permit.map((p) => PURCHASE[p.purchase]))].join(' or ')}`,
             maximum: unit.amount,
           })),
         ],
