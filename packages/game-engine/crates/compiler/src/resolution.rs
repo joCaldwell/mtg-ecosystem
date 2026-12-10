@@ -225,9 +225,6 @@ impl Resolution {
                     .map(crate::rules::cast_keyword_operands)
                     .unwrap_or_default(),
             );
-            if crate::compose::linked_exile::pair(typed).is_some_and(|(_, leave)| leave == index) {
-                closed.extend(crate::compose::linked_exile::RETURN_OPERANDS.map(str::to_owned));
-            }
             closed.extend(crate::compose::linked_exile::read_operands(typed, index));
             if let Some(path) = operands.iter().find(|p| {
                 !resolved.contains(p.as_str())

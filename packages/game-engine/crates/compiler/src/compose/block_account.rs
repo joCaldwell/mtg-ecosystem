@@ -186,7 +186,6 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
     let permanent = permanent(&source.type_line);
     let entry_choices = entry_choices(&typed);
     let cost_object = cost_object(&typed);
-    let linked_exile = linked_exile::pair(&typed);
     let linked_reads: Vec<_> = (0..typed.len())
         .map(|block| linked_exile::read_operands(&typed, block))
         .collect();
@@ -212,9 +211,6 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
         let mut whole = attached_attack.clone();
         whole.extend(omit.map(str::to_owned));
         whole.extend(crate::rules::cast_keyword_operands(typed));
-        if linked_exile.is_some_and(|(_, leave)| leave == block) {
-            whole.extend(linked_exile::RETURN_OPERANDS.map(str::to_owned));
-        }
         whole.extend(linked_reads[block].iter().cloned());
         for operand in &whole {
             paths.omit_subtree(operand);
