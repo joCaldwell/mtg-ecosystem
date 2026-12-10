@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
-import { PlayCoins, coinSummary, coinTossDuration, type CoinFace, type CoinResult } from "@multiverse/game-ui";
+import { DieShape, PlayCoins, coinSummary, coinTossDuration, type CoinFace, type CoinResult } from "@multiverse/game-ui";
 import { createPortal } from "react-dom";
 import {
   addDie, decodePool, DIE_SIDES, poolDice, poolNotation, poolSize, removeDie, rollPool, subtotals,
@@ -7,7 +7,6 @@ import {
 } from "../../domain/dice.ts";
 import { parseRange, rollInRange } from "../../domain/random.ts";
 import { ErrorLine, Icon, IconButton, pressesFocusedControl, useLocalStorage } from "../../ui/index.ts";
-import { DieShape } from "./Die.tsx";
 import styles from "./RollDialog.module.css";
 
 /** A table roll: dice, a coin flip or an inclusive number range. Rolls stay in the browser:
