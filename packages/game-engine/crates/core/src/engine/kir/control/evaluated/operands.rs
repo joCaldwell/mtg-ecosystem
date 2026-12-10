@@ -74,7 +74,7 @@ impl RulesTxn {
         task: &Task,
         step: u32,
     ) -> Result<Option<&StepResult>, String> {
-        Ok(read_step_result(self, task, step)?.0)
+        read_step_result(self, task, step)
     }
 
     /// The step's recorded result with the verb that produced it.
@@ -84,7 +84,7 @@ impl RulesTxn {
         task: &Task,
         step: u32,
     ) -> Result<(Option<&StepResult>, EvaluatedVerb), String> {
-        read_step_result(self, task, step)
+        read_step_result_by(self, task, step)
     }
 
     #[inline]
@@ -472,6 +472,14 @@ fn enclosing_seq(txn: &RulesTxn, task: &Task) -> Option<(Task, u32)> {
 }
 
 fn read_step_result<'txn>(
+    txn: &'txn RulesTxn,
+    task: &Task,
+    step: u32,
+) -> Result<Option<&'txn StepResult>, String> {
+    Ok(read_step_result_by(txn, task, step)?.0)
+}
+
+fn read_step_result_by<'txn>(
     txn: &'txn RulesTxn,
     task: &Task,
     step: u32,
