@@ -10,6 +10,9 @@ use mtg_contracts::bulk_catalog::{
 use std::sync::LazyLock;
 
 pub const DYNAMIC_PROFILE: &str = "commander-dynamic-headless-v1";
+/// The hosted profile over the same bulk catalog and tier: a match's catalog
+/// is the projection of its four decks (`validate_pod`).
+pub const HOSTED_DYNAMIC_PROFILE: &str = "commander-dynamic";
 // v4 admits every definition whose cells execute (the `Executes` tier):
 // no hand-listed capability set gates headless pods. A runtime fault is a
 // pod's `RulesFault`; analytics, search and hosting require higher tiers.
@@ -22,23 +25,24 @@ const DECK_SIZE: u64 = 100;
 const POLICY_SHA256: &str = "71b1aa15189c83820fe654933e5ad28d79897b7e46c3f71155a16cd3430424da";
 const POLICY: &str = include_str!("../../../../tests/fixtures/commander-banned-2026-10-15.json");
 
-struct DynamicPolicy {
-    banned_ids: BTreeSet<String>,
-    digest: String,
+pub(super) struct DynamicPolicy {
+    /// Banned Oracle ID to printed name.
+    pub(super) banned: BTreeMap<String, String>,
+    pub(super) digest: String,
 }
 static POLICY_STATE: LazyLock<Result<DynamicPolicy, String>> = LazyLock::new(|| {
     if sha256(POLICY.as_bytes()) != POLICY_SHA256 {
         return Err("dynamic Commander ban policy pin mismatch".into());
     }
-    let banned_ids = parse_commander_bans(POLICY)
+    let banned = parse_commander_bans(POLICY)
         .map_err(|e| e.to_string())?
         .into_iter()
-        .map(|ban| ban.oracle_id)
+        .map(|ban| (ban.oracle_id, ban.name))
         .collect();
     let digest = digest(&(ADMISSION_DOMAIN, POLICY_SHA256, HEADLESS_TIER))?;
-    Ok(DynamicPolicy { banned_ids, digest })
+    Ok(DynamicPolicy { banned, digest })
 });
-fn policy() -> Result<&'static DynamicPolicy, String> {
+pub(super) fn policy() -> Result<&'static DynamicPolicy, String> {
     POLICY_STATE.as_ref().map_err(Clone::clone)
 }
 
@@ -273,7 +277,7 @@ fn inspect(
         if allowed_pair
             && records.iter().all(|row| {
                 row.facts.commander
-                    && !policy.banned_ids.contains(&row.oracle_id)
+                    && !policy.banned.contains_key(&row.oracle_id)
                     && row.facts.commander_legality == CommanderLegality::Legal
                     && !row.facts.conspiracy
                     && !row.facts.ante
@@ -301,7 +305,7 @@ fn inspect(
         if identities[id] != 1 {
             issues.push(CardGapIssue::new(CardGapCode::DuplicateOracleId));
         }
-        if policy.banned_ids.contains(id) {
+        if policy.banned.contains_key(id) {
             issues.push(CardGapIssue::new(CardGapCode::Banned));
         }
         if !is_oracle_id(id) {
@@ -337,6 +341,28 @@ fn inspect(
         }
     }
     report
+}
+
+/// Every Oracle ID a deck may hold on its own merits: it executes, is
+/// Commander-legal and unbanned. Deck rules (size, singleton, colors) still apply.
+pub fn playable_oracle_ids(artifact: &BulkArtifact) -> Result<Vec<String>, String> {
+    let policy = policy()?;
+    Ok(artifact
+        .catalog()
+        .catalog()
+        .definitions
+        .iter()
+        .filter(|d| {
+            let mut issues = Vec::new();
+            match artifact.lookup(&d.oracle_id) {
+                Some(row) => inspect_index_row(row, DeckRole::Main, &mut issues),
+                None => return false,
+            }
+            inspect_definition(d, None, DeckRole::Main, 1, &BTreeMap::new(), &mut issues);
+            issues.is_empty() && !policy.banned.contains_key(&d.oracle_id)
+        })
+        .map(|d| d.oracle_id.clone())
+        .collect())
 }
 
 fn inspect_index_row(row: &BulkIndexRow, role: DeckRole, issues: &mut Vec<CardGapIssue>) {

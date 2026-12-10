@@ -1,11 +1,17 @@
 //! Pinned offline bulk catalog format. Validation uses typed values and byte proofs.
 use crate::{
     CURRENT_IR_VERSION, Catalog, Color, Definition, JsonByteProof, RULES_EDITION, RULES_SHA256,
-    Sha256Sink, SourceProvenance, accepted_archives, strict_read,
+    Sha256Sink, SourceProvenance, accepted_archives, strict_read, strict_read_seekable_verified,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::{collections::BTreeMap, io::Write, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File},
+    io::Write,
+    path::Path,
+    sync::Arc,
+};
 
 pub const BULK_FORMAT_VERSION: u32 = 2;
 pub const ARCHIVE_MAX_BYTES: u64 = 1024 * 1024 * 1024;
@@ -136,6 +142,36 @@ impl BulkProvenance {
             }
         }
         Ok(())
+    }
+}
+
+impl BulkProvenance {
+    /// Return the text to a detached projection: each of `catalog`'s
+    /// definitions takes its own text, found by Oracle ID.
+    pub fn attach_projection(self, catalog: &mut Catalog) -> Result<(), String> {
+        let wanted = catalog
+            .definitions
+            .iter()
+            .map(|d| d.oracle_id.as_str())
+            .collect::<BTreeSet<_>>();
+        let mut texts = BTreeMap::new();
+        for text in self.definitions {
+            if wanted.contains(text.oracle_id.as_str()) {
+                texts.insert(text.oracle_id.clone(), text);
+            }
+        }
+        let mut ordered = Vec::with_capacity(catalog.definitions.len());
+        for d in &catalog.definitions {
+            ordered.push(
+                texts
+                    .remove(&d.oracle_id)
+                    .ok_or_else(|| format!("bulk provenance lacks {}", d.oracle_id))?,
+            );
+        }
+        Self {
+            definitions: ordered,
+        }
+        .attach(catalog)
     }
 }
 
@@ -487,6 +523,39 @@ impl BulkArtifact {
         })
     }
 
+    /// Load `manifest.json`, `catalog.json` and `index.json` from `directory`.
+    /// `pin` is the manifest's expected SHA-256; without one the manifest's
+    /// own digest identifies the artifact (a packaged release pins it instead).
+    pub fn load(directory: &Path, pin: Option<&str>, producer: &str) -> Result<Self, String> {
+        let manifest: (BulkManifest, _) =
+            read_bulk_file(&directory.join("manifest.json"), MANIFEST_MAX_BYTES)?;
+        let pin = pin.unwrap_or(&manifest.1.sha256).to_owned();
+        if manifest.1.sha256 != pin {
+            return Err("bulk manifest pin mismatch".into());
+        }
+        manifest.0.validate(producer)?;
+        let catalog = read_bulk_file(&directory.join("catalog.json"), manifest.0.catalog.bytes)?;
+        let index = read_bulk_file(&directory.join("index.json"), manifest.0.index.bytes)?;
+        Self::verify(manifest, &pin, producer, catalog, index)
+    }
+
+    /// The pinned `provenance.json` sidecar beside a loaded artifact.
+    pub fn provenance(&self, directory: &Path) -> Result<BulkProvenance, String> {
+        let manifest: (BulkManifest, _) =
+            read_bulk_file(&directory.join("manifest.json"), MANIFEST_MAX_BYTES)?;
+        if manifest.1.sha256 != self.manifest_sha256 {
+            return Err("bulk manifest changed since load".into());
+        }
+        let (provenance, proof) = read_bulk_file(
+            &directory.join("provenance.json"),
+            manifest.0.provenance.bytes,
+        )?;
+        if proof != manifest.0.provenance {
+            return Err("bulk provenance byte proof mismatch".into());
+        }
+        Ok(provenance)
+    }
+
     pub fn manifest_sha256(&self) -> &str {
         &self.manifest_sha256
     }
@@ -496,6 +565,22 @@ impl BulkArtifact {
     pub fn lookup(&self, id: &str) -> Option<&BulkIndexRow> {
         self.index.lookup(id)
     }
+}
+
+/// One regular bulk file, strictly decoded with its byte proof.
+pub fn read_bulk_file<T: DeserializeOwned>(
+    path: &Path,
+    limit: u64,
+) -> Result<(T, JsonByteProof), String> {
+    let metadata = fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !metadata.is_file() || metadata.len() > limit {
+        return Err(format!(
+            "invalid regular input file or byte limit: {}",
+            path.display()
+        ));
+    }
+    let mut file = File::open(path).map_err(|e| e.to_string())?;
+    strict_read_seekable_verified(&mut file, limit).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 struct IndexSource {

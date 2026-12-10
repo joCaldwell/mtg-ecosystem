@@ -622,6 +622,13 @@ pub async fn run(root: &Path) -> Result<(), String> {
 
 /// Read-only operator discovery of exact native pins and the reviewed public pod.
 pub fn profile_info(name: &str) -> Result<(), String> {
+    if name == mtg_core::HOSTED_DYNAMIC_PROFILE {
+        println!(
+            "{}",
+            serde_json::json!({"profile": name, "catalog_sha256": crate::bulk::manifest_sha256(&crate::bulk::directory()?)?, "engine_build_id":crate::ENGINE_BUILD.id, "server_build_id":*crate::SERVER_BUILD_ID})
+        );
+        return Ok(());
+    }
     let profile = match_profile(name).ok_or("unknown profile")?;
     profile
         .require_feature(profile.catalog(), mtg_core::Feature::Hosting)

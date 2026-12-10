@@ -105,7 +105,18 @@ impl ValidatedPod {
     pub fn physical_config(&self) -> &ScenarioConfig {
         &self.config
     }
-    pub fn identity_digest(&self) -> Result<String, String> {
+    /// `catalog_sha256` is the admitted catalog's digest: a reviewed
+    /// profile's pinned pool, or a dynamic pod's projection.
+    pub fn identity_digest(&self, catalog_sha256: &str) -> Result<String, String> {
+        if self.match_config.profile == super::dynamic_admission::HOSTED_DYNAMIC_PROFILE {
+            let policy = super::dynamic_admission::policy()?;
+            return digest(&(
+                &self.match_config.profile,
+                catalog_sha256,
+                &policy.digest,
+                &self.match_config,
+            ));
+        }
         let p = match_profile(&self.match_config.profile).ok_or("unknown profile")?;
         digest(&(
             &p.name,
@@ -115,20 +126,6 @@ impl ValidatedPod {
             &self.match_config,
         ))
     }
-}
-fn known_ban(
-    profile: &MatchProfile,
-    player: PlayerId,
-    id: &str,
-) -> Result<(), MatchAdmissionError> {
-    if let Some(name) = profile.banned_commander_card(id) {
-        return Err(MatchAdmissionError::BannedCard {
-            player,
-            oracle_id: id.into(),
-            name: name.into(),
-        });
-    }
-    Ok(())
 }
 /// CR 903.3: a commander is a legendary creature card, Vehicle card, or
 /// Spacecraft card with a power/toughness box.
@@ -179,33 +176,85 @@ fn validate_deck_colors(
     }
     Ok(())
 }
+/// The rules a pod is admitted under: a reviewed profile with its fixed pool,
+/// or the hosted dynamic profile whose catalog is exactly its decks' projection
+/// of the bulk catalog, every definition of which executes.
+enum PodRules {
+    Profile(&'static MatchProfile),
+    Dynamic(&'static super::dynamic_admission::DynamicPolicy),
+}
+impl PodRules {
+    fn of(profile: &str) -> Result<Self, MatchAdmissionError> {
+        if profile == super::dynamic_admission::HOSTED_DYNAMIC_PROFILE {
+            return super::dynamic_admission::policy()
+                .map(Self::Dynamic)
+                .map_err(|detail| MatchAdmissionError::InvalidCatalog { detail });
+        }
+        match_profile(profile)
+            .map(Self::Profile)
+            .ok_or(MatchAdmissionError::UnsupportedProfile)
+    }
+    fn ban(&self, player: PlayerId, id: &str) -> Result<(), MatchAdmissionError> {
+        let name = match self {
+            Self::Profile(p) => p.banned_commander_card(id),
+            Self::Dynamic(policy) => policy.banned.get(id).map(String::as_str),
+        };
+        match name {
+            Some(name) => Err(MatchAdmissionError::BannedCard {
+                player,
+                oracle_id: id.into(),
+                name: name.into(),
+            }),
+            None => Ok(()),
+        }
+    }
+    fn check_catalog(&self, catalog: &Catalog, config: &MatchConfig) -> Result<(), String> {
+        match self {
+            Self::Profile(profile) => {
+                catalog.validate()?;
+                if digest(catalog)? != profile.catalog_sha256 {
+                    return Err(format!(
+                        "catalog differs from reviewed {} pool: expected {} definitions, received {}",
+                        profile.name,
+                        reviewed_catalog_size(&profile.catalog_sha256)
+                            .ok_or("missing reviewed catalog metadata")?,
+                        catalog.definitions.len(),
+                    ));
+                }
+            }
+            Self::Dynamic(_) => {
+                // Attached: the presentation reads each card's pinned source.
+                catalog.validate()?;
+                let decks = config
+                    .decks
+                    .iter()
+                    .flat_map(|deck| &deck.cards)
+                    .map(|row| row.oracle_id.as_str())
+                    .collect::<BTreeSet<_>>();
+                let pool = catalog
+                    .definitions
+                    .iter()
+                    .map(|d| d.oracle_id.as_str())
+                    .collect::<BTreeSet<_>>();
+                if decks != pool || pool.len() != catalog.definitions.len() {
+                    return Err("catalog is not the projection of the pod's decks".into());
+                }
+            }
+        }
+        Ok(())
+    }
+}
 pub fn validate_pod(
     catalog: &Catalog,
     config: &MatchConfig,
 ) -> Result<ValidatedPod, MatchAdmissionError> {
-    let profile = match_profile(&config.profile).ok_or(MatchAdmissionError::UnsupportedProfile)?;
+    let rules = PodRules::of(&config.profile)?;
     if config.starting_player.0 >= 4 {
         return Err(MatchAdmissionError::InvalidStartingPlayer);
     }
-    catalog
-        .validate()
+    rules
+        .check_catalog(catalog, config)
         .map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?;
-    if digest(catalog).map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?
-        != profile.catalog_sha256
-    {
-        return Err(MatchAdmissionError::InvalidCatalog {
-            detail: format!(
-                "catalog differs from reviewed {} pool: expected {} definitions, received {}",
-                profile.name,
-                reviewed_catalog_size(&profile.catalog_sha256).ok_or_else(|| {
-                    MatchAdmissionError::InvalidCatalog {
-                        detail: "missing reviewed catalog metadata".into(),
-                    }
-                })?,
-                catalog.definitions.len(),
-            ),
-        });
-    }
     let definitions = catalog
         .definitions
         .iter()
@@ -214,8 +263,10 @@ pub fn validate_pod(
     let mut normalized = config.clone();
     for (seat, deck) in config.decks.iter().enumerate() {
         let player = PlayerId(seat as u8);
-        known_ban(profile, player, &deck.commander)?;
-        if !profile.commanders.contains(&deck.commander) {
+        rules.ban(player, &deck.commander)?;
+        if let PodRules::Profile(profile) = rules
+            && !profile.commanders.contains(&deck.commander)
+        {
             // A commander outside the profile is unsupported here, not illegal.
             return Err(MatchAdmissionError::UnsupportedCommander {
                 player,
@@ -253,7 +304,7 @@ pub fn validate_pod(
             if total > 100 {
                 return Err(MatchAdmissionError::InvalidDeckSize { player, total });
             }
-            known_ban(profile, player, &row.oracle_id)?;
+            rules.ban(player, &row.oracle_id)?;
             let count = counts.entry(row.oracle_id.clone()).or_default();
             *count = count
                 .checked_add(row.count)
@@ -283,14 +334,8 @@ pub fn validate_pod(
                     name: d.name.clone(),
                 });
             }
-            match profile.commander_policy.color_identity {
-                ColorIdentityPolicy::CommanderSubset => validate_deck_colors(
-                    player,
-                    id,
-                    &d.characteristics,
-                    &commander.characteristics,
-                )?,
-            }
+            // Both profile kinds apply CR 903.4 (`ColorIdentityPolicy::CommanderSubset`).
+            validate_deck_colors(player, id, &d.characteristics, &commander.characteristics)?;
         }
         normalized.decks[seat].cards = counts
             .into_iter()
@@ -298,7 +343,7 @@ pub fn validate_pod(
             .collect();
     }
     Ok(ValidatedPod {
-        config: physical_match_config(&profile.name, &normalized.decks),
+        config: physical_match_config(&config.profile, &normalized.decks),
         match_config: normalized,
     })
 }
@@ -416,8 +461,8 @@ mod tests {
         let eq = validate_pod(&c, &reord).unwrap();
         assert!(pod.match_config == eq.match_config && pod.config == eq.config);
         assert_eq!(
-            pod.identity_digest().unwrap(),
-            eq.identity_digest().unwrap()
+            pod.identity_digest("").unwrap(),
+            eq.identity_digest("").unwrap()
         );
         let flips: [fn(&mut MatchConfig); 2] =
             [|x| x.seed[0] ^= 1, |x| x.starting_player = PlayerId(2)];
@@ -425,8 +470,8 @@ mod tests {
             let mut ch = input.clone();
             f(&mut ch);
             assert_ne!(
-                pod.identity_digest().unwrap(),
-                validate_pod(&c, &ch).unwrap().identity_digest().unwrap()
+                pod.identity_digest("").unwrap(),
+                validate_pod(&c, &ch).unwrap().identity_digest("").unwrap()
             );
         }
         let prof = match_profile("commander-foundations-v1").unwrap();
