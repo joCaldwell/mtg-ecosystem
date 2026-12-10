@@ -1,5 +1,6 @@
 import type { Observation } from '@multiverse/game-server-sdk';
 import type { PlayFace, PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
+import { facePair } from '@multiverse/game-ui/badges';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { faceOf, publicZoneImages, seatTones, type CardImages, type View } from './live-play.ts';
 
@@ -336,7 +337,9 @@ function table(lines: Lines, before: View, view: View, wasCasting: LiveLog['cast
         break;
       case 'graveyard':
         if (source === 'battlefield') lines.add(from!.controller, [{ object: to }, isType(from!, 'creature') ? ' died' : ' went to the graveyard']);
-        else if (source === 'stack') lines.add(spellEntry(before, from!.handle)?.controller ?? to.owner, ['Resolved ', { object: to }]);
+        // Resolved, countered or with every target gone (CR 608.2b): the
+        // view does not say which, so the line names only the move.
+        else if (source === 'stack') lines.add(spellEntry(before, from!.handle)?.controller ?? to.owner, [{ object: to }, ' left the stack for the graveyard']);
         else if (source === 'hand') lines.group(to.owner, 'Discarded', to);
         else if (source === 'library') lines.group(to.owner, 'Milled', to);
         else lines.add(to.owner, [{ object: to }, ` went to the graveyard${words}`]);
@@ -380,12 +383,15 @@ function abilities(lines: Lines, before: View, view: View, was: ReadonlyMap<stri
   const source = (handle: string | null | undefined) => (handle ? now.get(handle) ?? was.get(handle) : undefined);
   for (const entry of view.stack) {
     if (!entry.handle || entry.spell || !entry.cast_complete || prior.get(entry.handle)?.cast_complete) continue;
+    // A source that has left (a delayed trigger's, say) is named by its
+    // printed card.
     if (entry.ability) {
       const object = source(entry.ability.source.current ?? entry.ability.source.announced);
-      lines.add(entry.controller, object ? ['Activated ', { object }] : ['Activated an ability']);
+      lines.add(entry.controller, object ? ['Activated ', { object }] : ['Activated ', { oracle_id: entry.ability.oracle_id }]);
     } else if (entry.triggered && entry.triggered.ability.origin !== 'rule') {
       const object = source(entry.triggered.source?.current ?? entry.triggered.source?.announced);
-      lines.add(entry.controller, object ? [{ object }, ' triggered'] : ['An ability triggered']);
+      const oracle_id = entry.triggered.oracle_id;
+      lines.add(entry.controller, object ? [{ object }, ' triggered'] : oracle_id ? [{ oracle_id }, ' triggered'] : ['An ability triggered']);
     }
   }
 }
@@ -486,14 +492,16 @@ export function liveLogPanel(log: LiveLog | null, view: View, metadata: Presenta
   };
   // A card named by Oracle identity alone has no object, so its zone is
   // unknown: the image follows the private-zone rule, as printedSources does.
+  // A several-faced card shows its first face, named by all of them, and
+  // turns to the second in the preview.
   const named = (oracle_id: string): PlayLogCard => {
-    const printedFace = printed.get(oracle_id)?.faces;
-    const one = printedFace?.length === 1 ? printedFace[0] : undefined;
-    const face: PlayFace = {
-      name: one?.name ?? 'Unidentified card', image: one?.image_url ? images(one.image_url, 'hand') : null,
-      manaCost: one?.mana_cost ?? null, typeLine: one?.type_line ?? null, text: one?.oracle_text ?? null, stats: null,
-    };
-    return { key: oracle_id, name: face.name, image: face.image ?? null, whole: true, preview: () => ({ id: `log:${oracle_id}`, face }) };
+    const faces = (printed.get(oracle_id)?.faces ?? []).map((f): PlayFace => ({
+      name: f.name, image: f.image_url ? images(f.image_url, 'hand') : null,
+      manaCost: f.mana_cost ?? null, typeLine: f.type_line ?? null, text: f.oracle_text ?? null, stats: null,
+    }));
+    const pair = faces.length ? facePair(faces, 0) : { face: { name: 'Unidentified card' } };
+    const face = faces.length > 1 ? { ...pair.face, name: faces.map((f) => f.name).join(' // ') } : pair.face;
+    return { key: oracle_id, name: face.name, image: face.image ?? null, whole: true, preview: () => ({ id: `log:${oracle_id}`, face, otherFace: pair.otherFace ?? null }) };
   };
   const part = (p: LogPart): PlayLogPart => (typeof p === 'string' ? p : 'object' in p ? card(p.object) : named(p.oracle_id));
   const entries = log?.entries ?? [];

@@ -159,6 +159,13 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   if (sp.state.status !== 'available') assert.fail();
   const inHand = sp.state.observation.view.objects.find(o => o.zone.zone === 'hand')!;
   Object.assign(inHand, { oracle_id: halves.oracle_id, faces: { layout: 'split', front_name: 'Left', back_name: 'Right', active_face: null } });
-  const splitCard = livePlayModel(sp, { ...metadata, cards: [...metadata.cards, halves] })!.hand.cards.find(c => c.id === inHand.handle)!;
+  // A trigger whose source has gone names every face of its printed card.
+  sp.state.observation.view.stack = [{ spell: null, controller: 0, cast_complete: true, targets: [], handle: 'tr',
+    triggered: { handle: 'ta', ability: { origin: 'intrinsic', index: 0 }, oracle_id: halves.oracle_id, source: { announced: 'gone', current: null } } }];
+  const spModel = livePlayModel(sp, { ...metadata, cards: [...metadata.cards, halves] })!;
+  const splitCard = spModel.hand.cards.find(c => c.id === inHand.handle)!;
   assert.deepEqual([splitCard.face.name, splitCard.otherFace?.name], ['Left // Right', 'Right']);
+  assert.equal(spModel.stack?.cards[0]?.face.name, 'Left // Right: trigger');
+  // Every visible object is named for decision options, wherever it is.
+  assert.equal(spModel.objects.size, sp.state.observation.view.objects.length);
 });
