@@ -1,6 +1,6 @@
 import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-feed.ts';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { effectBoard, panelNames, PlayEffects, PlayLog, PlayTable, TableAction, TableActionChip, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
+import { effectBoard, panelNames, PlayEffects, PlayLog, PlayTable, PlayZoneView, TableAction, TableActionChip, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { activateAnswer, adviceAt, answerText, autoPayState, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type PaymentSource, type Pilot } from '../../decisions/payment.ts';
 import { addYield, autoPass, autoPassStep, declareNothing, DECLARE_LABELS, dropRule, expireYields, priorityMoment, putRule, sameKey, stepName, toggleStop, yieldHolds, yieldLabel, type PassRule, type PassWhy, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
@@ -13,7 +13,7 @@ import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } f
 import { effectsPanel, effectsPanelAfter } from './effects-panel.ts';
 import type { LiveLogPanel } from '../../presentation/live-log.ts';
 import { decisionImage, stackAliases, type LiveTableModel, type PrintedSource, type View } from '../../presentation/live-play.ts';
-import { LiveCountPrompt, LiveKeysDialog, LivePileView } from './LiveTableParts.tsx';
+import { LiveCountPrompt, LiveKeysDialog } from './LiveTableParts.tsx';
 import { LiveDecision } from './LiveDecision.tsx';
 import { LiveBar, type LiveBack, type LivePassed, type LivePrimary, type PassOffer } from './LiveBar.tsx';
 import styles from './LivePlayTable.module.css';
@@ -862,8 +862,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onSubmit={(n) => { setPairs(dropPairs(splitting.ids.slice(-n), splitting.seat)); setSplitting(null); }} onClose={() => setSplitting(null)} />,
     overlayAnchor: splitting.seat, overlayPlacement: 'popover' as const, onOverlayDismiss: () => setSplitting(null),
   } : viewed ? {
-    overlay: <LivePileView label={viewed.seat ? `${chipNames.get(viewed.seat) ?? 'Seat'}, ${viewed.label}` : viewed.label}
-      cards={pileCards.get(viewed.id) ?? NO_CARDS} onClose={() => setViewing(null)} />,
+    // Look only: live cards move by core's answers.
+    overlay: <PlayZoneView key={viewed.id} label={viewed.seat ? `${chipNames.get(viewed.seat) ?? 'Seat'}, ${viewed.label}` : viewed.label}
+      cards={pileCards.get(viewed.id) ?? NO_CARDS} zone={viewed.id.split(':').at(-1)!} pile={viewed.id} onClose={() => setViewing(null)} />,
     overlayAnchor: viewed.id, overlayPlacement: 'pile' as const, onOverlayDismiss: () => setViewing(null),
   } : {};
   // The viewer's move: any decision of theirs the client does not answer.
