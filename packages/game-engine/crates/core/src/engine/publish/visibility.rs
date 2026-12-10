@@ -1800,6 +1800,7 @@ fn project_stack_entry<
                     .map(|source| txn.visible_ability_oracle_id(source).map(str::to_owned))
                     .transpose()?,
                 ability: txn.visible_trigger_ability(*ability, grantor.as_deref(), viewer)?,
+                text: txn.stack_ability_line(instance).map(Into::into),
             }),
         ),
         StackKind::Activated {
@@ -1848,6 +1849,7 @@ fn project_stack_entry<
                         return Err("a stack item holds a gained ability".into());
                     }
                 },
+                text: txn.stack_ability_line(instance).map(Into::into),
             }),
             None,
         ),
@@ -1889,12 +1891,13 @@ fn project_stack_entry<
             }),
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let chosen_modes = txn.announced_mode_indices(instance)?;
+    let (chosen_modes, chosen_mode_labels) = txn.announced_modes(instance)?.unzip();
     Ok(VisibleStackEntry {
         mode_mask: chosen_modes
             .as_ref()
             .map(|modes| modes.iter().fold(0, |mask, &index| mask | (1 << index))),
         chosen_modes,
+        chosen_mode_labels: chosen_mode_labels.unwrap_or_default(),
         selected_additional_costs: instance.selected_additional_costs.clone(),
         x: instance.x.clone(),
         hybrid_colors: instance.hybrid_colors.clone(),

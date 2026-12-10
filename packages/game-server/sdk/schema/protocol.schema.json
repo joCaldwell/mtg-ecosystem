@@ -33863,6 +33863,13 @@
           },
           "source": {
             "$ref": "#/definitions/VisibleTarget"
+          },
+          "text": {
+            "description": "CR 113.7a: the line the ability was activated from, as it was then.\nAbsent for a gained ability.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -35478,6 +35485,13 @@
           "cast_complete": {
             "type": "boolean"
           },
+          "chosen_mode_labels": {
+            "description": "CR 700.2: each chosen mode's printed line, in `chosen_modes` order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "chosen_modes": {
             "description": "Zero-based indices in printed order, including each repeated choice.\nAbsent until modes are announced.",
             "items": {
@@ -35775,6 +35789,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "text": {
+            "description": "CR 113.7a: the line the ability triggered from, as it was then.",
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -50080,6 +50101,13 @@
           },
           "source": {
             "$ref": "#/definitions/VisibleTarget"
+          },
+          "text": {
+            "description": "CR 113.7a: the line the ability was activated from, as it was then.\nAbsent for a gained ability.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -51695,6 +51723,13 @@
           "cast_complete": {
             "type": "boolean"
           },
+          "chosen_mode_labels": {
+            "description": "CR 700.2: each chosen mode's printed line, in `chosen_modes` order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "chosen_modes": {
             "description": "Zero-based indices in printed order, including each repeated choice.\nAbsent until modes are announced.",
             "items": {
@@ -51992,6 +52027,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "text": {
+            "description": "CR 113.7a: the line the ability triggered from, as it was then.",
+            "type": [
+              "string",
+              "null"
             ]
           }
         },

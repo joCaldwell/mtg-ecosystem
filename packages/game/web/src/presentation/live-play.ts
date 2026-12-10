@@ -464,7 +464,8 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const modes = entry.chosen_modes ?? (mask == null ? null : [...Array(8).keys()].filter((bit) => mask & (1 << bit)));
   const facts = [
     entry.spell_copy ? 'Copy' : null,
-    modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(', ') : 'None'}` : null,
+    entry.chosen_mode_labels?.length ? `Modes: ${entry.chosen_mode_labels.join('; ')}`
+      : modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(', ') : 'None'}` : null,
     entry.x != null ? `X = ${entry.x}` : null,
     entry.flashback ? 'Cast for its flashback cost' : null,
     entry.cant_be_countered ? "Can't be countered" : null,
@@ -483,7 +484,8 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
       name: rule ?? (source ? `${source.name}: ${entry.ability ? 'ability' : 'trigger'}` : entry.ability ? 'Ability' : 'Trigger'),
       image: source?.image ?? null,
       typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
-      text: source?.text ?? null,
+      // Core's line for the ability as it was put on the stack; else its source's text.
+      text: entry.ability?.text ?? entry.triggered?.text ?? source?.text ?? null,
     },
     ...(facts.length ? { facts } : {}),
   };

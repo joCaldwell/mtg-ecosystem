@@ -82,6 +82,10 @@ pub struct VisibleAbility<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
     pub source: VisibleTarget<O>,
     pub oracle_id: String,
     pub ability: ActivatedAbilityIdentity<O, E>,
+    /// CR 113.7a: the line the ability was activated from, as it was then.
+    /// Absent for a gained ability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 impl<H, O, E> VisibleAbility<H, O, E> {
     pub fn map_handles<T, P: for<'a> From<&'a O>, F: for<'a> From<&'a E>>(
@@ -95,6 +99,7 @@ impl<H, O, E> VisibleAbility<H, O, E> {
             ability: self
                 .ability
                 .map_handles(|object| P::from(&object), |effect| F::from(&effect)),
+            text: self.text,
         }
     }
 }
@@ -172,6 +177,9 @@ pub struct VisibleTriggered<H = StackHandle, O = ObjectHandle, E = EffectHandle>
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oracle_id: Option<String>,
     pub ability: VisibleTriggerAbility<O, E>,
+    /// CR 113.7a: the line the ability triggered from, as it was then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 impl<H, O, E> VisibleTriggered<H, O, E> {
     pub fn map_handles<T, P: for<'a> From<&'a O>, F: for<'a> From<&'a E>>(
@@ -185,6 +193,7 @@ impl<H, O, E> VisibleTriggered<H, O, E> {
             ability: self
                 .ability
                 .map_handles(|object| P::from(&object), |effect| F::from(&effect)),
+            text: self.text,
         }
     }
 }
@@ -512,6 +521,9 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     /// Absent until modes are announced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chosen_modes: Option<Vec<u8>>,
+    /// CR 700.2: each chosen mode's printed line, in `chosen_modes` order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chosen_mode_labels: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_additional_costs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -554,6 +566,7 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
         VisibleStackEntry {
             mode_mask: self.mode_mask,
             chosen_modes: self.chosen_modes,
+            chosen_mode_labels: self.chosen_mode_labels,
             selected_additional_costs: self.selected_additional_costs,
             x: self.x,
             hybrid_colors: self.hybrid_colors,
