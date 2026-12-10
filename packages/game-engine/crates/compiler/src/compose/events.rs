@@ -54,6 +54,7 @@ use super::*;
 /// | `attacks` | `what`, `whom` |
 /// | `attacks-and-isnt-blocked` | `what` |
 /// | `player-attacks` | `who`, `per`, `with`, `count`, `whom`, `whomPermanents`, `whomGrouping` |
+/// | `you-attack` | (none) |
 /// | `cast` | `who`, `what`, `from`, `notFrom` |
 /// | `copy` | `who`, `what` |
 /// | `plays` | `who`, `what`, `from`, `notFrom` |
@@ -95,6 +96,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             shaped(&attack.what, Shape::Attacker)?;
         }
         T::IsAttacked(_) => reads(&["who"])?,
+        T::YouAttack(_) => reads(&[])?,
         T::PlayerAttacks(_) => reads(&[
             "who",
             "per",
@@ -698,6 +700,20 @@ pub(super) fn pattern(
         T::PlayerAttacks(attack) => tiers(
             None,
             typed_fields(trigger).and_then(|()| attack_declaration(attack)),
+            &none,
+        ),
+        // CR 508.3d: "whenever you attack" is one declaration of one or
+        // more attackers by the ability's controller.
+        T::YouAttack(_) => tiers(
+            None,
+            Ok(EventPattern::AttackDeclaration {
+                player: you(),
+                attackers: Pred::default(),
+                cmp: kir::Cmp::AtLeast,
+                count: 1,
+                defender: None,
+                per_defender: false,
+            }),
             &none,
         ),
         T::Cast(cast) => tiers(None, cast_trigger(cast), &none),

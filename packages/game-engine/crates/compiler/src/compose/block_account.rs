@@ -1147,6 +1147,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::Leaves(_)
                 | T::PhaseInTurn(_)
                 | T::PlayerAttacks(_)
+                | T::YouAttack(_)
                 | T::Plays(_)
                 | T::PutIntoGraveyard(_)
                 | T::Sacrifices(_)
