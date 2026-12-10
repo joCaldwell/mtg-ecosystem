@@ -100,8 +100,9 @@ test('deaths, discards, mills and tokens read by where a card came from', () => 
   // Seat 2's hand shrank by one: one card was discarded; the other left the library.
   const b = view({ objects: [card('g1', 'bear', yard(1), 1), card('g2', 'alpha', yard(1), 1), card('g3', 'bravo', yard(1), 1),
     card('t1', 'relic', field, 0, { token: { name: 'Gem', keywords: [] } }), card('t2', 'relic', field, 0, { token: { name: 'Gem', keywords: [] } })],
-  players: [seat(0), seat(1, { hand_count: 4, library_count: 39 })] });
-  assert.deepEqual(lines(read(a, b)), ['Seat 2: [Bear] died', 'Seat 2: Discarded [Alpha]', 'Seat 2: Milled [Bravo]', 'You: Created 2 [Gem]']);
+  players: [seat(0), seat(1, { hand_count: 4, library_count: 39 })], revealed_library_cards: [[1, 'relic']] });
+  assert.deepEqual(lines(read(a, b)), ['Seat 2: [Bear] died', 'Seat 2: Discarded [Alpha]', 'Seat 2: Milled [Bravo]', 'You: Created 2 [Gem]',
+    'Seat 2: Revealed [Relic] from the library']);
 });
 test('attacks, blocks, life and dice', () => {
   const objects = [card('x', 'alpha', field), card('y', 'bravo', field), card('z', 'bear', field, 1)];
