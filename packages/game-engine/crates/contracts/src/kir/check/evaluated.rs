@@ -165,7 +165,7 @@ impl Walk<'_, '_> {
     }
 
     /// A player expression that denotes at most one player when read.
-    fn evaluated_singleton(player: &PlayerExpr) -> bool {
+    pub(super) fn evaluated_singleton(player: &PlayerExpr) -> bool {
         match player {
             PlayerExpr::Is { who } => matches!(
                 who,

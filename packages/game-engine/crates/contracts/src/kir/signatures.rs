@@ -537,9 +537,13 @@ const PHASE_OUT: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::PhaseOut,
     ..TAP_STATUS
 };
+/// CR 701.8a, 608.2h: the permanents the destruction moved off the
+/// battlefield and their number, read by last-known information.
 const DESTROY: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Destroy,
     slots: &[BATTLEFIELD_SUBJECTS],
+    object_result_read: ObjectUse::ReadCurrentOrLastKnown,
+    projections: &[StepRole::Amount, StepRole::Objects],
     ..TAP_STATUS
 };
 /// CR 608.2c, 611.2c: a continuous step's objects are the battlefield
@@ -609,7 +613,8 @@ const SACRIFICE: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Sacrifice,
     slots: SACRIFICE_SLOTS,
     distribution: Distribution::CollectThenSimultaneous,
-    object_result_read: ObjectUse::ActOnLiveIncarnation,
+    // CR 608.2h: a sacrificed permanent is read as it last existed.
+    object_result_read: ObjectUse::ReadCurrentOrLastKnown,
     projections: &[StepRole::Amount, StepRole::Objects, StepRole::Player],
 };
 
