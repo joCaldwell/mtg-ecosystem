@@ -167,7 +167,7 @@ fn pick_one(
 }
 
 /// table-choice.ts `offeredPass`: the pass of a one-choice priority pick.
-fn offered_pass(decision: &Decision<Viewer>) -> Option<Answer> {
+pub(crate) fn offered_pass(decision: &Decision<Viewer>) -> Option<Answer> {
     let Shape::Pick { slots, .. } = &decision.shape else {
         return None;
     };
