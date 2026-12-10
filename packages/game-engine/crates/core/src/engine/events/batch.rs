@@ -459,20 +459,12 @@ fn facts(
                 {
                     stack.insert(effect.origin.stack_id);
                 }
-                match &effect.kind {
-                    ResolvedEffectKind::Continuous { targets, .. } => objects.extend(targets),
-                    ResolvedEffectKind::RegenerationShield { target }
-                    | ResolvedEffectKind::ActivationProhibition { target, .. }
-                    | ResolvedEffectKind::UntapSkip { target, .. }
-                    | ResolvedEffectKind::Copy { target, .. }
-                    | ResolvedEffectKind::CombatProhibition {
-                        affects: mtg_contracts::kir::CombatProhibitionScope::Target { target },
-                        ..
-                    } => {
-                        objects.insert(*target);
+                match effect.kind.footprint_objects() {
+                    EffectObjects::Each(targets) => objects.extend(targets),
+                    EffectObjects::One(target) => {
+                        objects.insert(target);
                     }
-
-                    _ => {}
+                    EffectObjects::None => {}
                 }
             }
             ProposedEvent::Damage { .. } | ProposedEvent::CleanupEffects => {
