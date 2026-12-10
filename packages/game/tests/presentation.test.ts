@@ -98,7 +98,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.equal(copy.typeLine, legend.faces[0]!.type_line!.replace('Legendary Creature', 'Artifact Creature'));
   assert.ok(copy.text?.endsWith('Haste'));
   // A token from a recipe reads its keywords as text; a phased-out one is a ghost (CR 702.26b).
-  Object.assign(obj, { oracle_id: '', copied_oracle_id: null, token: { name: 'Spirit', keywords: ['flying'] }, keywords: ['flying', 'first_strike'], phased_out: true });
+  Object.assign(obj, { oracle_id: '', copied_oracle_id: null, token: { name: 'Spirit', keywords: ['flying', 'first_strike'] }, keywords: ['flying', 'first_strike', 'haste'], phased_out: true });
   const spirit = findCard(livePlayModel(fd, metadata, route)!);
   assert.deepEqual([spirit.face.name, spirit.face.text, spirit.phasedOut], ['Spirit', 'Flying, first strike', true]);
 

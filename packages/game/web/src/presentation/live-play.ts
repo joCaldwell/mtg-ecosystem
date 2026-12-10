@@ -110,11 +110,11 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   // Each blocker by the attackers it blocks (CR 509.1).
   const blocking = new Map<string, string[]>();
   for (const attack of view.combat) for (const blocker of attack.blockers) blocking.set(blocker, [...blocking.get(blocker) ?? [], attack.attacker]);
-  // A planeswalker attacked is named; one that has left combat leaves the
-  // creature attacking nothing (CR 506.4).
-  const attackLabel = (attack: View['combat'][number]) => !attack.planeswalker ? `Attacking ${name(attack.defender)}`
-    : attack.defender_removed ? `Attacking ${name(attack.defender)}'s planeswalker, which has left`
-      : `Attacking ${faceOf(byHandle.get(attack.planeswalker), printed, images).name} (${name(attack.defender)})`;
+  // A planeswalker attacked is named; once it has left, core drops it and
+  // the creature attacks nothing (CR 506.4).
+  const attackLabel = (attack: View['combat'][number]) => attack.defender_removed ? `Attacking ${name(attack.defender)}'s planeswalker, which has left`
+    : attack.planeswalker ? `Attacking ${faceOf(byHandle.get(attack.planeswalker), printed, images).name} (${name(attack.defender)})`
+      : `Attacking ${name(attack.defender)}`;
   const card = (object: VisibleObject): PlayCard => {
     const attack = attacks.get(object.handle);
     const tone = attack ? tones.get(attack.defender) ?? 0 : 0;
@@ -146,7 +146,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     // through game-ui candidateSplit.
     const { handle: _, tapped: _t, mana_ability_used: _m, entered_this_turn: _e, attack_ready: _a, zone: _z, ...rest } = object;
     const stackKey = object.zone.zone === 'battlefield' && !object.attached_to && !attached.length && !object.face_down
-      ? JSON.stringify([rest, !!attack, facts.filter((fact) => fact !== ENTERED)]) : null;
+      ? JSON.stringify([rest, attack ? attackLabel(attack) : null, blocking.get(object.handle) ?? null, facts.filter((fact) => fact !== ENTERED)]) : null;
     return {
       id: object.handle,
       ...(stackKey ? { stackKey } : {}),
@@ -166,7 +166,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       ...(facts.length ? { facts } : {}),
       seat: seatHandle(object.controller),
       ...(attached.length ? { attachments: attached.map(card) } : {}),
-      ...(attack ? { attack: { seat: seatHandle(attack.defender), short: attack.defender === view.viewer ? '→ You' : `→ ${attack.defender + 1}`,
+      ...(attack ? { attack: { seat: seatHandle(attack.defender), short: attack.defender_removed ? '→ none' : attack.defender === view.viewer ? '→ You' : `→ ${attack.defender + 1}`,
         label: attackLabel(attack), tone } } : {}),
     };
   };
@@ -290,6 +290,8 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
 const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');
 /** Keyword abilities as rules text: "Flying, first strike". */
 const keywordText = (keywords: readonly string[]) => keywords.length ? words(keywords.map((k) => k.replaceAll('_', ' ')).join(', ')) : null;
+/** Card types in the order type lines print them: "Artifact Creature". */
+const TYPE_ORDER = ['enchantment', 'artifact', 'land', 'creature', 'planeswalker', 'instant', 'sorcery'];
 const COLOR_WORDS: Record<string, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' };
 const RESTRICTION_WORDS: Record<string, string> = {
   cant_attack: "Can't attack", cant_block: "Can't block", cant_be_blocked: "Can't be blocked", cant_attack_or_block: "Can't attack or block",
@@ -354,7 +356,8 @@ export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<
   if (!object) return { face: { name: 'Unavailable object' } };
   const c = object.characteristics;
   // Only what core states: no characteristics leaves the face blank.
-  const typeLine = c ? `${[c.legendary ? 'Legendary' : null, ...[c.kind, ...(c.additional_types ?? [])].map(words)].filter(Boolean).join(' ')}${
+  const typeLine = c ? `${[c.legendary ? 'Legendary' : null, c.basic ? 'Basic' : null, c.snow ? 'Snow' : null,
+    ...[c.kind, ...(c.additional_types ?? [])].sort((a, b) => TYPE_ORDER.indexOf(a) - TYPE_ORDER.indexOf(b)).map(words)].filter(Boolean).join(' ')}${
     c.subtypes?.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
   const stats = c && c.power !== null && c.toughness !== null ? `${c.power}/${c.toughness}` : c?.loyalty ?? null;
   if (object.face_down) {
@@ -381,7 +384,7 @@ export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<
     stats: own ? stats : null,
   });
   // A token from a recipe has no printed card: its keywords are its text.
-  const tokenText = object.token ? keywordText(object.keywords ?? object.token.keywords) : null;
+  const tokenText = object.token ? keywordText(object.token.keywords) : null;
   if (!face || !card) return { face: { name: object.token?.name ?? active ?? 'Unidentified card', image: null, manaCost: null, typeLine, text: tokenText, stats } };
   // Only a card core gives a face pair has another face to turn to; a copy
   // of one half of a split spell has only that half (CR 707.10).

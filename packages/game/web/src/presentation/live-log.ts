@@ -155,9 +155,6 @@ function advance(log: LiveLog, cursor: string, view: View): LiveLog {
   return { scope: log.scope, cursor, view, since, rolled, casting, owners, entries };
 }
 
-/** Mulligans and keeps from the opening's public tally. CR 103.5: a hand of
- * seven; CR 103.5c: a Commander game's first mulligan is free, so a kept hand
- * bottoms one card fewer than its mulligans (core: setup.rs, Bottom). */
 /** The (player, Oracle id) rows `now` holds more often than `before`. */
 function addedRows(before: readonly [number, string][] | undefined, now: readonly [number, string][] | undefined): [number, string][] {
   const seen = new Map<string, number>();
@@ -169,6 +166,9 @@ function addedRows(before: readonly [number, string][] | undefined, now: readonl
   });
 }
 
+/** Mulligans and keeps from the opening's public tally. CR 103.5: a hand of
+ * seven; CR 103.5c: a Commander game's first mulligan is free, so a kept hand
+ * bottoms one card fewer than its mulligans (core: setup.rs, Bottom). */
 function opening(lines: Lines, before: View | null, view: View): void {
   const was = new Map((before?.setup?.players ?? []).map((p) => [p.player, p]));
   // The opening ends once every player kept.
