@@ -292,6 +292,11 @@ pub(crate) fn announced_terms(
         }
         terms.push(term);
     }
+    // CR 107.3a, 107.3i: one X names both the mana and the counters removed;
+    // the counter removal is chosen apart from the mana announcement.
+    if x > 0 && costs.iter().any(crate::rules::removes_x_counters) {
+        return Err(unsupported("compose.cost", "x-mana-and-counter-x"));
+    }
     Ok((ActivationCost(terms), hybrid, x))
 }
 
@@ -304,8 +309,9 @@ fn same_slot(left: &CostTerm, right: &CostTerm) -> bool {
 
 /// CR 601.2b, 601.2f-h, 701.21a: "As an additional cost to cast this spell,
 /// sacrifice a/an [quality]." The caster chooses the permanent after mana
-/// and sacrifices it as part of the total cost; every other additional cost
-/// has no runtime row and rejects.
+/// and sacrifices it as part of the total cost. CR 107.3a, 119.4: "...pay
+/// X life" pays the X the caster announced. Every other additional cost has
+/// no runtime row and rejects.
 pub(super) fn spell_additional(
     costs: &[ast::Cost],
     line: &str,
@@ -316,12 +322,22 @@ pub(super) fn spell_additional(
     let [cost] = costs else {
         return Err(reject("terms"));
     };
+    if !spell.additional_costs.is_empty() {
+        return Err(reject("printed"));
+    }
+    if crate::rules::pays_x_life(cost) {
+        if line != "As an additional cost to cast this spell, pay X life." {
+            return Err(reject("printed"));
+        }
+        spell.additional_costs.push(CostTerm::PayLife {
+            amount: CostQuantity::X,
+        });
+        return Ok(());
+    }
     if !matches!(cost, ast::Cost::Sacrifice(_)) {
         return Err(reject(&variant(cost)));
     }
-    if !line.starts_with("As an additional cost to cast this spell, sacrifice ")
-        || !spell.additional_costs.is_empty()
-    {
+    if !line.starts_with("As an additional cost to cast this spell, sacrifice ") {
         return Err(reject("printed"));
     }
     let cost = chosen::lower(cost).map_err(|_| reject("sacrifice-filter"))?;

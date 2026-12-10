@@ -48,6 +48,8 @@ const CRUISE: &str = record!("5b6bdf5a-2742-4851-92cd-a857a3852836");
 const HOUR: &str = record!("3bc13640-03f8-4b19-b0a4-7e7cb5271c0c");
 const DRUM: &str = record!("bdeb440d-a714-40e8-9038-f651e6ae45fb");
 const ORGANIC: &str = record!("d9e24d7c-0907-45c1-b5d3-9fb16a929868");
+const TOXIC_DELUGE: &str = record!("afaef788-34d1-460b-b884-9d7ae6ddeb18");
+const CRUEL_SADIST: &str = record!("9fceca3c-fc10-4e46-a727-122aafcef349");
 
 fn pick(g: &mut Game, seat: u8, reason: Reason<Rules>, candidates: &[Candidate<Rules>]) {
     let d = g.expect_decision(seat, reason);
@@ -113,7 +115,26 @@ fn core_cost_mechanics_table() {
             "",
             "can_cast 0=n",
         ),
+        (
+            "toxic deluge pays announced X life; all creatures get -X/-X",
+            &[TOXIC_DELUGE],
+            "life 0=20; 0H Toxic Deluge; 0B Swamp*3; 1B Grizzly Bears; 1B Colossal Dreadmaw",
+            "play 0 x=2 pay=1..=3 check",
+            "life 0=18; zone 4=G1; pt 5=4/4",
+        ),
+        (
+            "cruel sadist removes X +1/+1 counters and deals X damage",
+            &[CRUEL_SADIST],
+            "0B Cruel Sadist; 0B Swamp*4; 1B Grizzly Bears",
+            "use 0 pay=1 check; to_turn 0; to_main 0; act 0.1; num 1; t 5; pay 2..=4; settle",
+            "ctr 0:+1=0; dmg 5=1; life 0=39",
+        ),
     ]);
+    // CR 119.4: a life X is announced at most the life total.
+    let mut g = setup(&[TOXIC_DELUGE], "life 0=3; 0H Toxic Deluge; 0B Swamp*3");
+    exec(&mut g, "cast 0");
+    let d = g.expect_decision(0, Reason::AnnounceX);
+    assert!(matches!(&d.shape, Shape::Number { max: Some(max), .. } if *max == 3.into()));
     // Vault Skirge at 2 life pays 2 life and dies before priority.
     let mut g = setup(
         &[VAULT_SKIRGE],

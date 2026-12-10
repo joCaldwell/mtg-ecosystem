@@ -84,8 +84,14 @@ fn printed_alternative_departures_reject_by_name() {
     }];
     let mut flare = lowered(fx!("1766f1f4-0924-4436-8379-94030adcccc5"));
     assert!(definition_tiers(&flare).is_ok());
-    flare.spell.as_mut().unwrap().additional_costs =
-        flare.alternative_cost.as_ref().unwrap().terms.clone();
+    flare.spell.as_mut().unwrap().additional_costs = flare
+        .alternative_cost
+        .as_ref()
+        .unwrap()
+        .terms
+        .iter()
+        .map(|t| t.map_life(|n| mtg_contracts::CostQuantity::Fixed(n.clone())))
+        .collect();
     assert!(
         [with_kicker(printed.condition), skewer, x, hyb, flare]
             .iter()

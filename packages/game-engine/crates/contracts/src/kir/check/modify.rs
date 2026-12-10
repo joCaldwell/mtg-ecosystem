@@ -1152,6 +1152,9 @@ impl Walk<'_, '_> {
                 SetExpr::One {
                     object: Ref::Target { slot },
                 } => permanent_target(*slot)?,
+                // CR 107.3a, 611.2c: a board-wide set reads the announced
+                // X as the effect begins, like a resolution count.
+                SetExpr::Matching { .. } => return self.counted_pump_recipient(what),
                 _ => false,
             };
             return if valid {

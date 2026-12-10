@@ -57,7 +57,8 @@ fn card(c: &Catalog, id: &str) -> Result<i32, String> {
         .map(|i| i as i32 + 1)
         .map_err(|_| format!("missing visible catalog identity {id}"))
 }
-/// A finite payment ceiling is justified only for a fully modeled AnnounceX.
+/// A finite payment ceiling is justified only for a fully modeled AnnounceX
+/// of a mana X; mana supply never bounds an X paid in another cost.
 pub fn number_bound(c: &catalog::ObservationCatalog, o: &Observation) -> Option<Quantity> {
     if !o
         .decision
@@ -68,9 +69,10 @@ pub fn number_bound(c: &catalog::ObservationCatalog, o: &Observation) -> Option<
     }
     let v = &o.view;
     if c.has_visible_reducer(v)
-        || v.objects
-            .iter()
-            .any(|o| o.zone == Zone::Stack && c.reduces_cost(&o.oracle_id))
+        || v.objects.iter().any(|o| {
+            o.zone == Zone::Stack
+                && (c.reduces_cost(&o.oracle_id) || c.announces_non_mana_x(&o.oracle_id))
+        })
     {
         return None;
     }

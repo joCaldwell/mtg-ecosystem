@@ -1357,7 +1357,7 @@ impl Strategy<'_> {
     ) -> Option<Quantity> {
         // A public upper estimate from production symbols and floating mana;
         // no deck-size bound or catalog fingerprint is involved.
-        let upper = v
+        let mana_upper = v
             .objects
             .iter()
             .filter(|o| super::in_play(o) && o.controller == v.viewer && !o.tapped)
@@ -1426,6 +1426,17 @@ impl Strategy<'_> {
                         .sum::<usize>()
                 })
                 .unwrap_or(0);
+        // CR 107.3a, 119.4, 704.5a: an X paid in life is bounded by life,
+        // and never spends all of it.
+        let upper = if d.announces_x() || !d.cost_announces_x() {
+            mana_upper
+        } else {
+            v.players
+                .iter()
+                .find(|r| r.player == v.viewer)
+                .and_then(|r| r.life.to_usize())
+                .map_or(0, |life| life.saturating_sub(1))
+        };
         // CR 601.2b-c: an exact- or up-to-X group names at most the
         // objects this policy would choose, and a "mana value X or less"
         // card needs X of at least its printed mana value.

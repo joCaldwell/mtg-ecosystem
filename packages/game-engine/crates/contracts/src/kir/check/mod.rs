@@ -3373,6 +3373,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 object: Ref::Source,
                 ..
             } => Ok(()),
+            // CR 107.3a, 602.2b: the number the activation cost paid, which
+            // the reference audit admits only where the cost records it.
+            Amount::Var {
+                of: Ref::CostResult {
+                    role: StepRole::Amount,
+                },
+            } => Ok(()),
             _ => unaudited("resolution count"),
         }
     }

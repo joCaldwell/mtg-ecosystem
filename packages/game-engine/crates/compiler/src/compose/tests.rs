@@ -756,7 +756,6 @@ fn unlowered_mirror_and_ast_local_accounts() {
         lc(raw).unwrap();
     }
     for row in [
-        r#"0|2|/costs/0/count|{"amount":"x"}|account:account_binding_x_unannounced"#,
         r#"0|2|/costs/0/counter|"any"|cost:source_counter_removal_of_any_counter_kind"#,
         r#"1|0|/effects/0/steps/0/spec/inAddition|"types"|verb:become:type_operation"#,
     ] {

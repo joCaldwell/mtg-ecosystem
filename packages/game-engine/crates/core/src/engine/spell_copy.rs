@@ -472,7 +472,7 @@ fn validate_frozen_announcement(
         .characteristics
         .stack_mana_value(announcement.x.as_ref());
     if mana_value != receipt.mana_value
-        || announcement.x.is_some() != definition.announces_x()
+        || announcement.x.is_some() != definition.cost_announces_x()
         || announcement.mode_mask.is_some() != definition.modal_spell.is_some()
         || announcement.costs.as_deref().unwrap_or_default() != receipt.paid_costs
         || announcement.sacrificed.is_some() != program.printed_sacrifice().is_some()
