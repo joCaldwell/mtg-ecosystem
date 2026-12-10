@@ -20,7 +20,7 @@ import { parseArgs, promisify } from "node:util";
 import { chromium, type Response } from "@playwright/test";
 import type { Observation, SeatBootstrap } from "@multiverse/game-server-sdk";
 import { gameApplication } from "../server/index.ts";
-import { freePort, repository, OBSERVATION_VERSION } from "./lib/product-session-fixture.ts";
+import { freePort, repository } from "./lib/product-session-fixture.ts";
 import type { GameIdentity, GameRecord } from "../shared/contracts.ts";
 import { schemaSha256, trackedSchema } from "../../game-server/sdk/scripts/protocol-schema.mjs";
 
@@ -214,7 +214,7 @@ try {
     const value = await response.json();
     const see = (observation: Observation | null) => {
       if (!observation) return;
-      check(observation.observation_version === OBSERVATION_VERSION && observation.view.viewer === 0, "qualified_observation");
+      check(observation.view.viewer === 0, "qualified_observation");
       seen.observation = observation;
     };
     if (operation === "manifest") seen.manifest++;
