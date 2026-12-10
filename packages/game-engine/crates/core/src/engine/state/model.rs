@@ -123,6 +123,11 @@ pub struct Object {
     /// copy of, fixed for as long as it stays on the battlefield.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy: Option<CopiedValues>,
+    /// CR 611.2a, 514.2: `copy` ends in the next cleanup step. Any future
+    /// CR 707.4 "becomes a copy" writer of `copy` sets or clears this too
+    /// (CR 613.7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_ends: Option<CopyEnd>,
     pub marked_damage: Quantity,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deathtouch_damage: bool,

@@ -835,6 +835,13 @@ fn apply_effect_event(
             txn.rules_mut()
                 .effects
                 .retain(|e| e.survives_cleanup(owner, turn));
+            // CR 514.2, 611.2a, 613.7: an entry copy made "until end of
+            // turn" ends; the copy it covered is in effect again.
+            for object in txn.rules_mut().objects.values_mut() {
+                if let Some(CopyEnd { then }) = object.copy_ends.take() {
+                    object.copy = then;
+                }
+            }
             let previous = txn
                 .rules_mut()
                 .objects
