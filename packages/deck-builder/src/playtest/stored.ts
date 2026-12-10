@@ -25,7 +25,7 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       (o.attached_to && !f.zones.battlefield.includes(o.attached_to)) ||
       // Seats exist; a board-only seat owns only tokens; the controller is
       // the last seat given control, or else the owner, as off the
-      // battlefield; a face-down permanent sits with the creatures (CR
+      // battlefield; a face-down card sits with the creatures (CR
       // 708.2a); a creature attacks a live player other than its
       // controller (CR 508.1b).
       o.owner > seats ||
@@ -33,6 +33,10 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       o.control.some((seat) => seat > seats) ||
       o.controller !== (o.control.at(-1) ?? o.owner) ||
       (o.face_down && o.row !== "creatures") ||
+      // Only the battlefield and exile hold a card face down; only a card
+      // face down in exile is foretold (CR 702.143a).
+      (o.face_down && !onField && !f.zones.exile.includes(id)) ||
+      (o.foretold !== undefined && (!o.face_down || !f.zones.exile.includes(id))) ||
       (o.owner !== 0 && (o.token ? !onField : !f.opponents[o.owner - 1]!.deck)) ||
       (!onField && o.controller !== o.owner) ||
       (o.attacking !== null &&

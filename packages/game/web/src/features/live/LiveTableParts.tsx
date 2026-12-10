@@ -1,30 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { PlayCardView, type PlayCard } from '@multiverse/game-ui';
+import { useEffect, useId, useRef, useState } from 'react';
 import styles from './LiveTableParts.module.css';
-
-/** A public pile's cards beside it, as the playtester's zone viewer shows
- * them: look only, since live cards move by core's answers. It takes focus
- * on opening and Escape closes it; PlayTable closes it on an outside press. */
-export function LivePileView({ label, cards, onClose }: {
-  readonly label: string;
-  /** Newest first where core orders the pile. */
-  readonly cards: readonly PlayCard[];
-  readonly onClose: () => void;
-}) {
-  const root = useRef<HTMLElement>(null);
-  useLayoutEffect(() => { root.current?.focus({ preventScroll: true }); }, []);
-  return <section ref={root} tabIndex={-1} className={styles.viewer} aria-label={`${label}, ${cards.length} ${cards.length === 1 ? 'card' : 'cards'}`}
-    data-empty={cards.length === 0 || undefined} style={{ '--cols': Math.min(Math.max(cards.length, 1), 5) } as CSSProperties}
-    onKeyDown={(e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); onClose(); } }}>
-    <header className={styles.head}>
-      <h2 className={styles.title}>{label}<span className={styles.count}>{cards.length}</span></h2>
-      <button type="button" className={styles.close} aria-label={`Close ${label}`} onClick={onClose}>×</button>
-    </header>
-    {cards.length ? <ol className={styles.grid}>
-      {cards.map((card) => <li key={card.id}><PlayCardView card={card} zone="graveyard" size="grid" /></li>)}
-    </ol> : <p className={styles.empty}>Empty</p>}
-  </section>;
-}
 
 const QUICK = [1, 2, 3, 4, 5, 6, 7] as const;
 
