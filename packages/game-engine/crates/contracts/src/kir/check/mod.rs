@@ -2906,6 +2906,38 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     _ => None,
                 };
+                // CR 107.3f: an X nothing else defines is chosen as the
+                // payer starts an optional mana payment. The price is a
+                // fixed amount plus that X, and only the payment and its
+                // body read it.
+                if let Node::IfPays { x: Some(var), .. } = node {
+                    let reads_x = |amount: &Amount| matches!(amount, Amount::Var { of: Ref::BoundVar { id } } if id == var);
+                    let priced = match payment {
+                        ResolutionCost::Mana { cost } if cost.hybrid_mana.is_empty() => {
+                            match &cost.generic {
+                                Amount::Sum { terms } => matches!(terms.as_slice(),
+                                    [Amount::Fixed { .. }, x] if reads_x(x)),
+                                generic => reads_x(generic),
+                            }
+                        }
+                        _ => false,
+                    };
+                    if !priced
+                        || reflexive.is_some()
+                        || matches!(node, Node::IfPays { required: true, .. })
+                    {
+                        return unaudited("resolution payment X");
+                    }
+                    let ResolutionCost::Mana { cost } = payment else {
+                        unreachable!("priced above");
+                    };
+                    self.bind(*var, RefKind::Number)?;
+                    let result = self
+                        .nonnegative_control_amount(&cost.generic)
+                        .and_then(|()| self.control_body(body, true));
+                    self.bound.pop();
+                    return result;
+                }
                 if matches!(node, Node::IfPays { required: true, .. })
                     && !matches!(
                         payment,

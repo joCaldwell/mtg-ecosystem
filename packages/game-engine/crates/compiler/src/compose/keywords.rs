@@ -2704,6 +2704,7 @@ pub(super) fn triggered(
                         }],
                     }),
                     required: false,
+                    x: None,
                     node: Box::new(Node::Seq(vec![
                         Node::Do(Verb::LoseLife {
                             player: PlayerExpr::opponents(Context::Triggered),

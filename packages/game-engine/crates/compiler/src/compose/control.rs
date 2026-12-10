@@ -247,6 +247,14 @@ pub(super) fn peel_at<'e>(effects: &'e [ast::Sentence], root: &str) -> Result<Pe
         if let Some((step, unless, named)) =
             paid_sentence(sentence, printed.peek().map(|(_, next)| *next))
         {
+            // CR 107.3f: an X only the payment prints is the payer's
+            // choice, which the "If you do" sentence reads.
+            if pays_x(sentence, printed.peek().map(|(_, next)| *next)) {
+                crate::references::payment_binds_x(
+                    format!("{root}/effects/{}", index + 1),
+                    format!("{root}/effects/{index}/steps/0"),
+                );
+            }
             payment = Some(Kind::Pays {
                 path: format!("{root}/effects/{index}/steps/0"),
                 step,
@@ -568,6 +576,13 @@ fn paid_sentence<'e>(
         _ => return None,
     };
     Some((step, unless, who.is_some()))
+}
+
+/// CR 107.3f: `sentence` is an optional mana payment printing {X} that
+/// the "If you do" sentence `next` reads.
+pub(super) fn pays_x(sentence: &ast::Sentence, next: Option<&ast::Sentence>) -> bool {
+    matches!(paid_sentence(sentence, next), Some((PaymentStep::Pay(pay), false, _))
+        if reads_x(&pay.costs) && next.is_some_and(|next| !reflexive_reader(next)))
 }
 
 /// A sentence that is only "When you do, ...": a reflexive trigger whose
@@ -1122,10 +1137,19 @@ impl Site<'_> {
                 if reader != payer {
                     return reject("decision_player");
                 }
+                let x = crate::references::payment_x_var(path);
                 let payment = match step {
                     PaymentStep::Pay(pay) => {
                         self.implicit_payer(&format!("{path}/costs/0/payer"), &payer)?;
-                        payment(&pay.costs, None)?
+                        if x.is_none() && reads_x(&pay.costs) {
+                            return reject("payment:x_unread");
+                        }
+                        payment(
+                            &pay.costs,
+                            x.map(|id| kir::Amount::Var {
+                                of: kir::Ref::BoundVar { id },
+                            }),
+                        )?
                     }
                     // CR 701.21a: the one chosen-object lowerer, for any
                     // permanent type (`costs::chosen`).
@@ -1168,6 +1192,7 @@ impl Site<'_> {
                         payer,
                         payment,
                         required,
+                        x,
                         node,
                     }
                 }

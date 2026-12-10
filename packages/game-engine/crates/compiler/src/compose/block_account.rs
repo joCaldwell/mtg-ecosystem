@@ -1567,6 +1567,9 @@ struct Walker<'a> {
     counter_x: Option<String>,
     /// The sentence binding that defines X ("where X is ..."), in scope.
     bound_x: Option<String>,
+    /// CR 107.3f: the optional payment (a step path) whose printed {X} is
+    /// the block's only X, which its "If you do" sentence reads.
+    payment_x: Option<String>,
     /// A keyword cost's or a condition's payer other than a controller.
     payer: Option<Payer>,
     /// The source moves to another zone outside its trigger.
@@ -1952,6 +1955,18 @@ fn controller(role: You) -> ResolvedRef {
 }
 
 /// The block's reference account, sorted by path.
+impl Walker<'_> {
+    /// CR 107.3f: `path` lies in the "If you do" sentence after the payment
+    /// whose X is the block's only X.
+    fn payment_reader(&self, path: &str) -> bool {
+        self.payment_x
+            .as_deref()
+            .and_then(|payment| payment.strip_prefix("/effects/")?.strip_suffix("/steps/0"))
+            .and_then(|index| index.parse::<usize>().ok())
+            .is_some_and(|index| path.starts_with(&format!("/effects/{}/", index + 1)))
+    }
+}
+
 fn refs(
     paths: &AbilityPaths<'_>,
     tree: &Tree<'_>,
@@ -2024,6 +2039,24 @@ fn refs(
         }),
         _ => permanent && x_cost && entering,
     };
+    let payment_x = match (
+        typed,
+        evidence.x_symbols.iter().collect::<Vec<_>>().as_slice(),
+    ) {
+        (ast::Ability::Triggered(block), [carrier]) if !x_announced && counter_x.is_none() => {
+            carrier
+                .strip_prefix("/effects/")
+                .and_then(|rest| rest.strip_suffix("/steps/0/costs/0"))
+                .and_then(|index| index.parse::<usize>().ok())
+                .filter(|index| {
+                    block.effects.get(*index).is_some_and(|sentence| {
+                        super::control::pays_x(sentence, block.effects.get(index + 1))
+                    })
+                })
+                .map(|index| format!("/effects/{index}/steps/0"))
+        }
+        _ => None,
+    };
     let event_objects = trigger.map_or_else(Vec::new, |trigger| {
         trigger_object_mentions(trigger, "/trigger")
     });
@@ -2069,6 +2102,7 @@ fn refs(
         x_announced,
         counter_x,
         bound_x: None,
+        payment_x,
         payer: None,
         moved: object_evidence::moves_source(paths, true),
         instruction_moved: object_evidence::moves_source(paths, false),
@@ -3159,6 +3193,9 @@ impl<'a> Walker<'a> {
                 (Some(id), false, None) => bound_var(id),
                 (None, true, None) => announced_x(),
                 (None, false, Some(cost)) => step_result(cost.clone(), StepResultRole::Quantity),
+                (None, false, None) if self.payment_reader(path) => {
+                    bound_var(self.payment_x.as_deref().unwrap_or_default())
+                }
                 _ => return Err(no("binding:x-unannounced")),
             };
             self.refer(path.to_owned(), entry);
@@ -3173,6 +3210,9 @@ impl<'a> Walker<'a> {
             ) {
                 (None, true) => announced_x(),
                 (Some(id), false) => bound_var(id),
+                (None, false) if path.strip_suffix("/costs/0") == self.payment_x.as_deref() => {
+                    bound_var(self.payment_x.as_deref().unwrap_or_default())
+                }
                 _ => return Err(no("binding:x-symbol")),
             };
             for member in &object.members {
