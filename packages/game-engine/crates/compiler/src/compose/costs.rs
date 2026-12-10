@@ -302,9 +302,9 @@ fn same_slot(left: &CostTerm, right: &CostTerm) -> bool {
     std::mem::discriminant(left) == std::mem::discriminant(right)
 }
 
-/// CR 601.2b, 601.2f-h, 701.21a: "As an additional cost to cast this spell,
-/// sacrifice a/an [quality]." The caster chooses the permanent after mana
-/// and sacrifices it as part of the total cost; every other additional cost
+/// CR 601.2b, 601.2f-h: "As an additional cost to cast this spell, [act on]
+/// a/an [quality]." The caster chooses the one object after mana and acts
+/// on it as part of the total cost; a term that chooses no single object
 /// has no runtime row and rejects.
 pub(super) fn spell_additional(
     costs: &[ast::Cost],
@@ -316,17 +316,25 @@ pub(super) fn spell_additional(
     let [cost] = costs else {
         return Err(reject("terms"));
     };
-    if !matches!(cost, ast::Cost::Sacrifice(_)) {
+    if !matches!(
+        cost,
+        ast::Cost::Sacrifice(_)
+            | ast::Cost::Discard(_)
+            | ast::Cost::Reveal(_)
+            | ast::Cost::TapObjects(_)
+            | ast::Cost::Exile(_)
+            | ast::Cost::Return(_)
+    ) {
         return Err(reject(&variant(cost)));
     }
-    if !line.starts_with("As an additional cost to cast this spell, sacrifice ")
+    if !line.starts_with("As an additional cost to cast this spell, ")
         || !spell.additional_costs.is_empty()
     {
         return Err(reject("printed"));
     }
-    let cost = chosen::lower(cost).map_err(|_| reject("sacrifice-filter"))?;
+    let cost = chosen::lower(cost).map_err(|_| reject(&format!("{}-filter", variant(cost))))?;
     if cost.count != 1 || cost.another {
-        return Err(reject("sacrifice_count"));
+        return Err(reject("chosen_count"));
     }
     spell.additional_costs.push(CostTerm::Object {
         cost: ObjectCost::Chosen(cost),

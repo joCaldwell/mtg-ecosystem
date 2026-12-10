@@ -301,9 +301,10 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
     }
 }
 
-/// CR 601.2h, 118.8: only a printed additional sacrifice names a cost object.
+/// CR 601.2h, 118.8: only a printed additional cost of one chosen object
+/// names a cost object.
 pub(crate) fn spell_cost_object(p: &SpellProgram) -> bool {
-    p.printed_sacrifice().is_some_and(|cost| cost.count == 1)
+    p.printed_cost_object().is_some_and(|cost| cost.count == 1)
 }
 
 /// CR 602.2b, 118.8: an activation's cost records exactly one object when it

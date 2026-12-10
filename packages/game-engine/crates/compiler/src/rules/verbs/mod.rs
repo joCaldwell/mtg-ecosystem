@@ -321,10 +321,11 @@ fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Fai
             slot: bind_printed_target(cx.program, cx.slots, object, TargetRequirement::Permanent)?,
         }),
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::resolve(cx, object),
-        // CR 601.2h, 602.2b: the one permanent the invocation's cost
-        // sacrificed, a spell's additional cost or an ability's; the checker
-        // admits it only where the cost records exactly one object.
-        ast::ObjectRef::Related(related) if crate::resolution::sacrifice_cost_object(related) => {
+        // CR 601.2h, 602.2b: the one object the invocation's cost acted on,
+        // a spell's additional cost or an ability's, as the account linked
+        // it; the checker admits it only where the cost records exactly one
+        // object.
+        ast::ObjectRef::Related(_) if crate::references::names_cost(object) => {
             Ok(Ref::CostResult {
                 role: kir::StepRole::Objects,
             })

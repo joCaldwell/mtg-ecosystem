@@ -840,10 +840,10 @@ fn spell_proposal_obstacle(
     source: &Characteristics,
 ) -> Result<Option<&'static str>, String> {
     if program
-        .printed_sacrifice()
-        .is_some_and(|cost| txn.sacrifice_candidates(player, &cost.filter).is_empty())
+        .printed_cost_object()
+        .is_some_and(|cost| !txn.spell_cost_payable(player, cost))
     {
-        return Ok(Some("no payable sacrifice cost"));
+        return Ok(Some("no payable additional cost"));
     }
     // A spell names no battlefield source, so no target excludes one.
     if !txn.has_target_domain(program, player, source, None)? {

@@ -214,6 +214,7 @@ pub enum CostChoiceAction {
     Exile {
         from: mtg_contracts::CostCardZone,
     },
+    Reveal,
     ReturnToHand,
     Sacrifice,
     Tap,
@@ -229,6 +230,7 @@ impl From<mtg_contracts::ChosenCostAction> for CostChoiceAction {
         match action {
             ChosenCostAction::Discard => Self::Discard,
             ChosenCostAction::Exile { from } => Self::Exile { from },
+            ChosenCostAction::Reveal => Self::Reveal,
             ChosenCostAction::ReturnToHand => Self::ReturnToHand,
             ChosenCostAction::Sacrifice => Self::Sacrifice,
             ChosenCostAction::Tap => Self::Tap,

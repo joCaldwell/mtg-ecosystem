@@ -2,7 +2,7 @@
 //! after targets and any mana window, then pay all terms in one rule step.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use ChosenCostAction::{Discard, Exile, ReturnToHand, Sacrifice, Tap};
+use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
 use mtg_contracts::kir::{Atom, Pred};
 
 mod mana;
@@ -19,7 +19,11 @@ pub(in crate::engine) struct PaidObject {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum CostOutcome {
     Moved(MoveOutcome),
-    Tapped { later_untapped: bool },
+    Tapped {
+        later_untapped: bool,
+    },
+    /// CR 701.20a-b: shown to every player; the card stays in its zone.
+    Revealed,
 }
 
 impl RulesTxn {
@@ -82,6 +86,11 @@ impl RulesTxn {
         source: ObjectId,
     ) -> Result<bool, String> {
         source_tap_payable(self, player, source)
+    }
+
+    #[inline]
+    pub(super) fn spell_cost_payable(&self, player: PlayerId, cost: &ChosenObjectCost) -> bool {
+        spell_cost_payable(self, player, cost)
     }
 
     #[inline]
@@ -173,6 +182,13 @@ impl RulesTxn {
         tap_facts: Vec<ObjectBefore>,
     ) -> Result<(), String> {
         record_chosen_payment(self, occurrences, tap_facts)
+    }
+
+    /// CR 701.20a: a card revealed to pay a cost stays revealed from
+    /// announcement until its spell or ability leaves the stack.
+    #[inline]
+    pub(in crate::engine) fn cost_revealed(&self, object: ObjectId) -> bool {
+        cost_revealed(self, object)
     }
 
     #[inline]
@@ -375,45 +391,72 @@ fn eligible_cost_objects(
             cost.another.then_some(source),
         ));
     }
-    let mut eligible = vec![];
-    for object in txn.state.rules.objects.values() {
-        if (cost.another || cost.action == Tap && reserve_source_tap) && object.id == source {
-            continue;
-        }
-        let matches_zone = match cost.action {
-            Discard => object.zone == (Zone::Hand { owner: player }),
-            Exile {
-                from: CostCardZone::Graveyard,
-            } => object.zone == (Zone::Graveyard { owner: player }),
-            Exile {
-                from: CostCardZone::Hand,
-            } => object.zone == (Zone::Hand { owner: player }),
-            Tap | Sacrifice | ReturnToHand => {
-                object.present_on_battlefield()
-                    && object.controller == player
-                    && (cost.action != Tap || !object.tapped)
-            }
-        };
-        // A returned token would cease to exist in the hand (CR 111.8), and
-        // its payment receipt could not be checked; a token cannot pay a
-        // return cost here, so it is not offered.
-        if matches_zone
-            && (matches!(cost.action, Tap | Sacrifice)
-                || !txn.state.rules.tokens.contains_key(&object.id.card))
-            && {
-                let facts = txn.object_facts(object);
-                if cost.action == Tap {
-                    crate::query::matches_battlefield_pred(&facts, player, &cost.filter)
-                } else {
-                    crate::query::matches_pred(&facts, player, &cost.filter)
-                }
-                .is_yes()
-            }
-        {
-            eligible.push(object.id);
-        }
+    Ok(txn
+        .state
+        .rules
+        .objects
+        .values()
+        .filter(|object| {
+            !((cost.another || cost.action == Tap && reserve_source_tap) && object.id == source)
+                && cost_candidate(txn, player, cost, object)
+        })
+        .map(|object| object.id)
+        .collect())
+}
+/// CR 601.2h: whether `player` has objects to pay a spell's printed chosen
+/// cost. A proposal may count the spell's own card; once it is on the stack
+/// it is no candidate, and an unpayable choice reverses the cast.
+fn spell_cost_payable(txn: &RulesTxn, player: PlayerId, cost: &ChosenObjectCost) -> bool {
+    if cost.action == Sacrifice {
+        return !txn.sacrifice_candidates(player, &cost.filter).is_empty();
     }
-    Ok(eligible)
+    txn.state
+        .rules
+        .objects
+        .values()
+        .filter(|object| cost_candidate(txn, player, cost, object))
+        .nth(
+            usize::try_from(cost.count)
+                .unwrap_or(usize::MAX)
+                .saturating_sub(1),
+        )
+        .is_some()
+}
+fn cost_candidate(
+    txn: &RulesTxn,
+    player: PlayerId,
+    cost: &ChosenObjectCost,
+    object: &Object,
+) -> bool {
+    let matches_zone = match cost.action {
+        Discard | Reveal => object.zone == (Zone::Hand { owner: player }),
+        Exile {
+            from: CostCardZone::Graveyard,
+        } => object.zone == (Zone::Graveyard { owner: player }),
+        Exile {
+            from: CostCardZone::Hand,
+        } => object.zone == (Zone::Hand { owner: player }),
+        Tap | Sacrifice | ReturnToHand => {
+            object.present_on_battlefield()
+                && object.controller == player
+                && (cost.action != Tap || !object.tapped)
+        }
+    };
+    // A returned token would cease to exist in the hand (CR 111.8), and
+    // its payment receipt could not be checked; a token cannot pay a
+    // return cost here, so it is not offered.
+    matches_zone
+        && (matches!(cost.action, Tap | Sacrifice)
+            || !txn.state.rules.tokens.contains_key(&object.id.card))
+        && {
+            let facts = txn.object_facts(object);
+            if cost.action == Tap {
+                crate::query::matches_battlefield_pred(&facts, player, &cost.filter)
+            } else {
+                crate::query::matches_pred(&facts, player, &cost.filter)
+            }
+            .is_yes()
+        }
 }
 fn crew_power(txn: &RulesTxn, object: ObjectId) -> Result<Quantity, String> {
     txn.characteristics(object)?
@@ -723,6 +766,13 @@ fn record_chosen_payment(
         .into_iter()
         .map(|event| {
             let (id, outcome) = match event.actual {
+                // CR 701.20b: the revealed card stays where it is.
+                EventFacts { objects, .. }
+                    if matches!(event.proposed, ProposedEvent::RevealFound { .. }) =>
+                {
+                    let [object] = objects.try_into().map_err(|_| "missing revealed card")?;
+                    (object, CostOutcome::Revealed)
+                }
                 EventFacts {
                     movements,
                     action: Some(ZoneAction::Discard { .. }),
@@ -762,6 +812,14 @@ fn record_chosen_payment(
         .ok_or("missing chosen-cost activation")?
         .chosen_payment = paid;
     Ok(())
+}
+fn cost_revealed(txn: &RulesTxn, object: ObjectId) -> bool {
+    let rules = &txn.state.rules;
+    rules.stack.iter().chain(rules.detached.values()).any(|e| {
+        e.chosen_payment
+            .iter()
+            .any(|p| p.before.object == object && p.outcome == CostOutcome::Revealed)
+    })
 }
 fn mark_chosen_cost_untapped(txn: &mut RulesTxn, object: ObjectId) {
     let matches = |p: &PaidObject| {
@@ -947,6 +1005,18 @@ fn validate_paid_object(
                 && (live.is_none_or(|o| {
                     o.id != id || (o.zone == Zone::Battlefield && (o.tapped || *later_untapped))
                 }))
+        }
+        // CR 701.20a-b: an owned hand card, still that object or since moved.
+        (CostOutcome::Revealed, Reveal) => {
+            paid.before.owner == player
+                && paid.before.zone == (Zone::Hand { owner: player })
+                && match live {
+                    Some(o) => {
+                        o.id.incarnation > id.incarnation
+                            || o.id == id && o.zone == paid.before.zone
+                    }
+                    None => !txn.is_live(player),
+                }
         }
         (CostOutcome::Moved(movement), Discard | Exile { .. } | ReturnToHand) => {
             let (from, to) = match action {

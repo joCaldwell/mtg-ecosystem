@@ -185,7 +185,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
     }
     let permanent = permanent(&source.type_line);
     let entry_choices = entry_choices(&typed);
-    let cost_sacrifice = cost_sacrifice(&typed);
+    let cost_object = cost_object(&typed);
     let linked_exile = linked_exile::pair(&typed);
     let linked_reads: Vec<_> = (0..typed.len())
         .map(|block| linked_exile::read_operands(&typed, block))
@@ -235,7 +235,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             permanent,
             source.mana_cost.contains("{X}"),
             &linked,
-            cost_sacrifice.as_ref(),
+            cost_object.as_ref(),
         ) {
             Ok(refs) => refs,
             Err(decline) => return Ok(Err(decline)),
@@ -324,11 +324,17 @@ fn entry_choices(abilities: &[ast::Ability]) -> Vec<Choice> {
     choices
 }
 
+/// The one object a spell's additional cost records and the event that
+/// acted on it.
+type CostObject = (Choice, ast::ObjectRelationEventResultEvent);
+
 /// CR 601.2b, 601.2h, 118.8: the one object a spell's additional cost
 /// records, when the face's additional costs are exactly one mandatory term
-/// and it sacrifices one selected permanent. Any other term, or more than
-/// one, records no single object "the sacrificed creature" can name.
-fn cost_sacrifice(abilities: &[ast::Ability]) -> Option<Choice> {
+/// and it acts on one selected object. Any other term, or more than one,
+/// records no single object "the sacrificed creature" or "the revealed
+/// card" can name.
+fn cost_object(abilities: &[ast::Ability]) -> Option<CostObject> {
+    use ast::ObjectRelationEventResultEvent as Event;
     let mut terms = abilities.iter().enumerate().flat_map(|(block, ability)| {
         let (costs, optional) = match ability {
             ast::Ability::AdditionalCost(cost) => (cost.costs.as_slice(), cost.optional.is_some()),
@@ -340,14 +346,26 @@ fn cost_sacrifice(abilities: &[ast::Ability]) -> Option<Choice> {
             .map(move |(index, cost)| (block, index, cost, optional))
     });
     let (block, index, cost, optional) = terms.next()?;
-    if terms.next().is_some() || optional || !object_evidence::selects_sacrifice(Some(cost), None) {
+    let event = match cost {
+        ast::Cost::Sacrifice(_) if object_evidence::selects_sacrifice(Some(cost), None) => {
+            Event::Sacrifice
+        }
+        ast::Cost::Reveal(cost) if object_evidence::evaluated(&cost.what) => Event::Reveal,
+        _ => return None,
+    };
+    if terms.next().is_some() || optional {
         return None;
     }
-    Some(Choice {
-        block,
-        step: format!("/costs/{index}/what"),
-        category: "sacrifice".into(),
-    })
+    let step = format!("/costs/{index}/what");
+    let category = "cost".into();
+    Some((
+        Choice {
+            block,
+            step,
+            category,
+        },
+        event,
+    ))
 }
 
 /// "The chosen" value a carrier names (CR 607.2d).
@@ -1549,7 +1567,7 @@ struct Walker<'a> {
     /// The face's entry choices other blocks make.
     linked: &'a [Choice],
     /// The one object the face's spell additional cost records.
-    cost_sacrifice: Option<&'a Choice>,
+    cost_object: Option<&'a CostObject>,
     /// The choices this block's instructions made so far.
     choices: Vec<Choice>,
     /// The block's typed choices, chosen-value carriers and `{X}` symbols.
@@ -1951,7 +1969,7 @@ fn refs(
     permanent: bool,
     x_cost: bool,
     linked: &[Choice],
-    cost_sacrifice: Option<&Choice>,
+    cost_object: Option<&CostObject>,
 ) -> Proof<Vec<RefEntry>> {
     let typed = paths.ability("").ok_or_else(|| no("block:kind"))?;
     let kind = typed.tag();
@@ -2046,7 +2064,7 @@ fn refs(
         copies: vec![],
         delayed: vec![],
         linked,
-        cost_sacrifice,
+        cost_object,
         choices: vec![],
         evidence: &evidence,
         permanent,
@@ -3401,14 +3419,26 @@ impl<'a> Walker<'a> {
                     );
                 }
                 // CR 701.21a: "the sacrificed creature" is the one object
-                // the block's sacrifice selected. CR 601.2b, 601.2h: in a
-                // spell, it may instead be the one object the spell's
-                // additional cost recorded, an earlier block of the face.
+                // the block's sacrifice selected. CR 601.2b, 601.2h, 701.20a:
+                // in a spell, it or "the revealed card" may instead be the
+                // one object the spell's additional cost recorded, an
+                // earlier block of the face.
                 Reference::Object(ObjectRef::Related(related))
-                    if resolution::contextual_sacrifice(related) =>
+                    if let Some(event) = resolution::contextual_result(related)
+                        && (event == ast::ObjectRelationEventResultEvent::Sacrifice
+                            || self.cost_object.is_some_and(|(_, cost)| *cost == event)) =>
                 {
-                    let cost = self.cost_sacrifice.filter(|_| self.kind == "spell");
-                    let reference = match (self.sacrificed.as_slice(), cost) {
+                    let cost = self
+                        .cost_object
+                        .filter(|(_, cost)| self.kind == "spell" && *cost == event)
+                        .map(|(choice, _)| choice);
+                    let sacrificed = match event {
+                        ast::ObjectRelationEventResultEvent::Sacrifice => {
+                            self.sacrificed.as_slice()
+                        }
+                        _ => &[],
+                    };
+                    let reference = match (sacrificed, cost) {
                         ([step], None) => {
                             if !step.starts_with("/costs/")
                                 && !step_of(step).is_some_and(|s| {

@@ -188,6 +188,7 @@ fn check_cost_term(
                     .current(source)
                     .is_ok_and(|o| o.present_on_battlefield() && o.controller == player),
                 ChosenCostAction::Exile { .. }
+                | ChosenCostAction::Reveal
                 | ChosenCostAction::ReturnToHand
                 | ChosenCostAction::Tap => false,
             };
@@ -209,6 +210,8 @@ fn payment_order_label<'a>(
         (ChosenCostAction::Discard, false) => "Discard the chosen cards",
         (ChosenCostAction::Exile { .. }, true) => "Exile this card",
         (ChosenCostAction::Exile { .. }, false) => "Exile the chosen cards",
+        (ChosenCostAction::Reveal, true) => "Reveal this card",
+        (ChosenCostAction::Reveal, false) => "Reveal the chosen cards",
         (ChosenCostAction::ReturnToHand, _) => "Return the chosen permanents",
         (ChosenCostAction::Sacrifice, true) => "Sacrifice this permanent",
         (ChosenCostAction::Sacrifice, false) => "Sacrifice the chosen permanents",
@@ -281,6 +284,11 @@ pub(super) fn object_cost_event(
         },
         ChosenCostAction::Sacrifice => ProposedEvent::Sacrifice { object, player },
         ChosenCostAction::Tap => ProposedEvent::Tap { object },
+        // CR 701.20a: shown to every player.
+        ChosenCostAction::Reveal => ProposedEvent::RevealFound {
+            player,
+            objects: vec![object],
+        },
     })
 }
 
@@ -913,6 +921,9 @@ fn complete_stack_payment(
                             ProposedEvent::Tap { object }
                             | ProposedEvent::DiscardCard { object, .. }
                             | ProposedEvent::Move { object, .. } => object == *subject,
+                            ProposedEvent::RevealFound { ref objects, .. } => {
+                                objects == &[*subject]
+                            }
                             _ => false,
                         })
                         .cloned(),

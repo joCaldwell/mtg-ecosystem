@@ -81,10 +81,7 @@ fn spell_costs(p: &SpellProgram, context: Context) -> bool {
             && matches!(p.additional_costs.as_slice(), [] | [_])
             && p.additional_costs.iter().all(|term| {
                 term.chosen_object().is_some_and(|cost| {
-                    cost.action == ChosenCostAction::Sacrifice
-                        && cost.count == 1
-                        && !cost.another
-                        && cost.valid()
+                    cost.count == 1 && !cost.another && cost.minimum_power.is_none() && cost.valid()
                 })
             })
             && p.optional_additional_costs
@@ -2111,7 +2108,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             .any(|term| term.chosen_object().is_some());
     if chosen_graveyard_cost
         && d.spell_programs().any(|p| {
-            p.printed_sacrifice().is_some()
+            p.printed_cost_object().is_some()
                 || p.optional_additional_costs.iter().any(|cost| {
                     cost.terms
                         .iter()

@@ -1327,11 +1327,16 @@ pub struct SpellProgram {
 }
 
 impl SpellProgram {
-    pub fn printed_sacrifice(&self) -> Option<&ChosenObjectCost> {
+    /// CR 601.2b, 601.2h: the printed additional cost's chosen objects.
+    pub fn printed_cost_object(&self) -> Option<&ChosenObjectCost> {
         self.additional_costs
             .iter()
-            .filter_map(CostTerm::chosen_object)
-            .find(|cost| cost.action == ChosenCostAction::Sacrifice)
+            .find_map(CostTerm::chosen_object)
+    }
+
+    pub fn printed_sacrifice(&self) -> Option<&ChosenObjectCost> {
+        self.printed_cost_object()
+            .filter(|cost| cost.action == ChosenCostAction::Sacrifice)
     }
 }
 
@@ -1404,6 +1409,7 @@ impl ModeCost {
                     ChosenCostAction::Discard => return refuse("discard"),
                     ChosenCostAction::Exile { .. } => return refuse("exile"),
                     ChosenCostAction::ReturnToHand => return refuse("return_to_hand"),
+                    ChosenCostAction::Reveal => return refuse("reveal"),
                 }
                 if cost.minimum_power.is_some() {
                     return refuse("minimum_power");

@@ -841,12 +841,22 @@ pub(crate) fn object_role(label: &str) -> Option<kir::EventObjectRole> {
         .find(|&role| object_role_label(role) == label)
 }
 
-pub(crate) fn contextual_sacrifice(related: &ast::ObjectRefRelated) -> bool {
-    related.number == ast::ObjectRefCopyResultNumber::Singular
-        && matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
-            if event.event == ast::ObjectRelationEventResultEvent::Sacrifice
+/// CR 608.2c: "the sacrificed creature", "the revealed card": one object
+/// a contextual event acted on, with no player or period of its own.
+pub(crate) fn contextual_result(
+    related: &ast::ObjectRefRelated,
+) -> Option<ast::ObjectRelationEventResultEvent> {
+    match related.relation.as_ref() {
+        ast::ObjectRelation::EventResult(event)
+            if related.number == ast::ObjectRefCopyResultNumber::Singular
                 && event.scope == ast::ObjectRelationEventResultScope::Contextual
-                && event.period.is_none() && event.who.is_none())
+                && event.period.is_none()
+                && event.who.is_none() =>
+        {
+            Some(event.event)
+        }
+        _ => None,
+    }
 }
 
 /// CR 406.2, 608.2c: "the cards exiled this way" or "the exiled card",
@@ -855,16 +865,6 @@ pub(crate) fn exile_event_result(related: &ast::ObjectRefRelated) -> bool {
     matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
         if event.event == ast::ObjectRelationEventResultEvent::Exile
             && event.period.is_none() && event.who.is_none())
-}
-
-pub(crate) fn sacrifice_cost_object(related: &ast::ObjectRefRelated) -> bool {
-    contextual_sacrifice(related)
-        && present_fields(&related.filter) == ["types"]
-        && related
-            .filter
-            .types
-            .as_deref()
-            .is_some_and(|types| types == ["creature"])
 }
 
 pub(crate) fn entry_path(entry: &RefEntry) -> &str {

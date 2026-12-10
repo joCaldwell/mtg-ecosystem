@@ -1105,6 +1105,9 @@ fn visible_to(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
     }) {
         return true;
     }
+    if txn.cost_revealed(object.id) {
+        return true;
+    }
     // CR 701.22a, 701.23a, 701.25a: only the player searching, scrying
     // or surveiling sees the library cards of their own choice, while it
     // waits; no position or other card is published.
