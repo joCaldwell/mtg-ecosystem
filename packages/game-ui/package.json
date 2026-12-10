@@ -11,6 +11,10 @@
     "./model": {
       "types": "./src/play-model.ts",
       "default": "./src/play-model.ts"
+    },
+    "./badges": {
+      "types": "./src/play-badges.ts",
+      "default": "./src/play-badges.ts"
     }
   },
   "peerDependencies": {

@@ -212,7 +212,8 @@ test("double-click and Play/Cast carry the intent: lands are played, spells go t
     { type: "move", ids: ["l", "i", "c", "s"], zone: "battlefield", index: undefined, row: undefined },
   ]);
   // Drags: a land or permanent from the hand is played or cast; an instant
-  // dragged to the battlefield is only put there; off the stack it resolves.
+  // dragged to the battlefield is only put there; one dragged off the stack
+  // to the graveyard only moves, since it may have been countered.
   play.adapter.move(["l", "c", "i"], { zone: "battlefield", before: null, lane: "lands" });
   play.adapter.move(["si"], { zone: "graveyard", before: null });
   play.adapter.move(["c"], { zone: "stack", before: null });
@@ -222,7 +223,7 @@ test("double-click and Play/Cast carry the intent: lands are played, spells go t
       { type: "move", ids: ["i"], zone: "battlefield", row: "lands" },
       { type: "move", ids: ["c"], zone: "battlefield", row: "lands", intent: "cast" },
     ] },
-    { type: "move", ids: ["si"], zone: "graveyard", intent: "resolve" },
+    { type: "move", ids: ["si"], zone: "graveyard" },
     { type: "move", ids: ["c"], zone: "stack", intent: "cast" },
   ]);
 });

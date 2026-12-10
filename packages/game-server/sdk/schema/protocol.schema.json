@@ -11437,6 +11437,15 @@
                   "required": {
                     "description": "A player who can pay must start payment.",
                     "type": "boolean"
+                  },
+                  "x": {
+                    "description": "CR 107.3f: the variable binding an X nothing else defines, which\nthe payer chooses as they start to pay; `payment` and `node`\nread it.",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -28569,6 +28578,16 @@
                   "required": {
                     "description": "A player who can pay must start payment.",
                     "type": "boolean"
+                  },
+                  "x": {
+                    "description": "CR 107.3f: the variable binding an X nothing else defines, which\nthe payer chooses as they start to pay; `payment` and `node`\nread it.",
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -44459,6 +44478,16 @@
                   "required": {
                     "description": "A player who can pay must start payment.",
                     "type": "boolean"
+                  },
+                  "x": {
+                    "description": "CR 107.3f: the variable binding an X nothing else defines, which\nthe payer chooses as they start to pay; `payment` and `node`\nread it.",
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
                   }
                 },
                 "required": [

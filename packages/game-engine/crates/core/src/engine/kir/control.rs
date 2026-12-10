@@ -53,6 +53,9 @@ enum Binding {
         record: u64,
         ballots: Vec<(PlayerId, u32)>,
     },
+    /// CR 107.3f: the X a payer chose as they started a resolution
+    /// payment, never negative.
+    Number(Quantity),
 }
 
 /// CR 705.2: how a flipped coin came up and, for a called flip, the call
@@ -135,12 +138,13 @@ fn bound_values(task: &Task, filter: &Pred) -> Result<Pred, String> {
     Ok(pred)
 }
 
-/// CR 705.2, 706.2: the number a coin flip or die roll an enclosing choice
-/// bound to `id`.
+/// CR 705.2, 706.2, 107.3f: the number a coin flip, die roll or payment's
+/// chosen X an enclosing node bound to `id`.
 pub(super) fn bound_number(task: &Task, id: u32) -> Result<Quantity, String> {
     match task.bindings.get(&id) {
         Some(Binding::Coin(flip)) => Ok(flip.reading()),
         Some(Binding::Die { value, .. }) => Ok(Quantity::from(i64::from(*value))),
+        Some(Binding::Number(value)) => Ok(value.clone()),
         _ => Err("amount variable has no number binding".into()),
     }
 }
@@ -302,6 +306,15 @@ impl Task {
     /// (`Node::at`); a durable result records it as its origin.
     pub(in crate::engine) fn path(&self) -> &[u32] {
         &self.path
+    }
+
+    /// CR 107.3f: this task with `var` bound to the X its payer chose.
+    pub(in crate::engine) fn with_number(&self, var: u32, value: Quantity) -> Result<Self, String> {
+        let mut task = self.clone();
+        if value.is_negative() || task.bindings.insert(var, Binding::Number(value)).is_some() {
+            return Err("invalid kernel number binding".into());
+        }
+        Ok(task)
     }
 
     pub(in crate::engine) fn with_player(

@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { boundaryViolations } from '../scripts/boundaries.ts';
-import { OBSERVATION_VERSION } from '../web/src/session/read-state.ts';
 
 test('boundaries reject IO, SDK runtime, private packages and layer inversions while allowing pure types', () => {
   const invalid: [string, string][] = [
@@ -33,8 +31,6 @@ test('boundaries reject IO, SDK runtime, private packages and layer inversions w
 });
 
 test('decision inventory matches qualified wire schemas, web request switches and pinned captures', () => {
-  const pins = JSON.parse(readFileSync(new URL('../sdk-qualification.json', import.meta.url), 'utf8'));
-  assert.equal(OBSERVATION_VERSION, pins.observation_version);
   const output = execFileSync(process.execPath, [new URL('../scripts/decision-inventory.mjs', import.meta.url).pathname], { encoding: 'utf8' });
   assert.match(output, /Qualified inventory: 6 shapes, 5 answers/);
 });

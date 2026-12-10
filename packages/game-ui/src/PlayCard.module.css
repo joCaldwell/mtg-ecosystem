@@ -63,6 +63,7 @@
 /* A card leaving the hand sits lower and dimmer; its marks keep their colour. */
 .slot[data-set-aside] > .card { translate: 0 1.125rem; }
 .slot[data-set-aside] .face { filter: saturate(.55) brightness(.72); }
+.slot[data-phased-out] > .card { opacity: .38; filter: grayscale(1); }
 .card:hover { box-shadow: 0 0 0 1px rgb(255 255 255 / .35), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card[data-selected] { outline-color: var(--game-accent); box-shadow: 0 0 0 4px rgb(242 239 230 / .28), 0 .5rem 1.25rem rgb(0 0 0 / .55); }
 .card:focus-visible { outline: 2px solid var(--game-text); outline-offset: 2px; }
