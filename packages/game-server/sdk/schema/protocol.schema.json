@@ -33865,7 +33865,7 @@
             "$ref": "#/definitions/VisibleTarget"
           },
           "text": {
-            "description": "CR 113.7a: the line the ability was activated from, as it was then.\nAbsent for a gained ability.",
+            "description": "CR 113.7a: the line the ability was activated from, as it was then.",
             "type": [
               "string",
               "null"
@@ -50103,7 +50103,7 @@
             "$ref": "#/definitions/VisibleTarget"
           },
           "text": {
-            "description": "CR 113.7a: the line the ability was activated from, as it was then.\nAbsent for a gained ability.",
+            "description": "CR 113.7a: the line the ability was activated from, as it was then.",
             "type": [
               "string",
               "null"

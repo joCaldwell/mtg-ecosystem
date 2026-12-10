@@ -83,7 +83,6 @@ pub struct VisibleAbility<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
     pub oracle_id: String,
     pub ability: ActivatedAbilityIdentity<O, E>,
     /// CR 113.7a: the line the ability was activated from, as it was then.
-    /// Absent for a gained ability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
 }
