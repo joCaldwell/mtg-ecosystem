@@ -45,7 +45,8 @@ function rig(overrides: Partial<ReadTransport> = {}) {
 test('lock precedes reads, snapshots are frozen, duplicate/unavailable/late locks never read host', async () => {
   const r = rig();
   const running = r.controller.join('seat0'); await flush();
-  assert.deepEqual(r.calls, ['manifest', 'presentation', 'resume']);
+  // The opening reads start together; the resume is checked last.
+  assert.deepEqual(r.calls, ['resume', 'presentation', 'manifest']);
   assert.equal(r.controller.getSnapshot().connection, 'ready');
   assert.equal(r.controller.getSnapshot(), r.controller.getSnapshot());
   assert.ok(Object.isFrozen(r.controller.getSnapshot().read?.state));
@@ -141,7 +142,9 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
     session = browserCommandSession('4'.repeat(64), scoped ? { endpoint: prefix, ...(injected ? { requestFetch } : {}) } : undefined);
     try {
       await session.join(file());
-      assert.deepEqual(seen.map(p => p.slice(prefix.length)), ['/client-config.json', `/v1/matches/${identity.match_id}/manifest`, `/v1/matches/${identity.match_id}/presentation`, `/v1/matches/${identity.match_id}/resume`, `/v1/matches/${identity.match_id}/events`]);
+      // A second session on the same game reuses its manifest.
+      const manifest = mode === 'hosted-injected' ? [] : [`/v1/matches/${identity.match_id}/manifest`];
+      assert.deepEqual(seen.map(p => p.slice(prefix.length)), ['/client-config.json', `/v1/matches/${identity.match_id}/resume`, `/v1/matches/${identity.match_id}/presentation`, ...manifest, `/v1/matches/${identity.match_id}/events`]);
     } finally { session.stop(); restore(); }
   }
 

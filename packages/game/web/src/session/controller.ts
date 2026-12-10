@@ -142,20 +142,26 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
         try {
           if (!initialized) {
             this.#update({ connection: 'authenticating' });
+            // The opening reads run at once (each is a relay round trip); the
+            // resume is checked only after the manifest and presentation are.
+            const resuming = transport.resume(signal);
+            resuming.catch(() => {});
             let assets: VerifiedReads | undefined = verification?.reads;
             if (!assets) {
+              const presenting = transport.presentation(signal);
+              presenting.catch(() => {});
               if (!verification) {
                 const manifest = await transport.manifest(signal);
                 if (!this.#current(run)) return;
                 checkManifest(binding, manifest);
                 verification = { manifest: immutable(manifest) };
               }
-              const metadata = await transport.presentation(signal);
+              const metadata = await presenting;
               if (!this.#current(run)) return;
               if (metadata && metadata.catalog_sha256 !== binding.catalog_sha256) throw new SessionFailure('incompatible');
               assets = verification.reads = immutable({ manifest: verification.manifest, metadata });
             }
-            const read = resumeRead(binding, this.#snapshot.read, await transport.resume(signal));
+            const read = resumeRead(binding, this.#snapshot.read, await resuming);
             if (!this.#current(run)) return;
             const { metadata } = assets;
             this.#update({ read, trail: extendTrail(this.#snapshot.trail, read), metadata, metadataMissing: metadata === null });

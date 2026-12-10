@@ -36,7 +36,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land'
     : {...base,reason:{reason:'announce_x'},candidates:[],shape:{shape:'number',min:'1',max:'3'}};
   // Past the opening, so stops and yields read a turn step.
   // Priority waits in Main 1, a Standard stop on the viewer's own turn.
-  if (mode === 'priority' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block') {
+  if (mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block') {
     read.state.observation.view.setup = null;
     read.state.observation.view.turn.step = (options.step ?? (mode === 'attack' ? 'declare_attackers' : mode === 'block' ? 'declare_blockers' : 'precombat_main')) as never;
   }
@@ -180,6 +180,15 @@ test('a yield answers only the offered priority pass, and cancelling it is one c
   await page.getByRole('button', { name: 'Cancel: Passing until end of turn', exact: true }).click();
   await expect(page.getByText('Passing until end of turn', { exact: true })).toHaveCount(0);
 });
+test('a played land shows on the battlefield before core answers', async ({ page }) => {
+  const proof = await host(page, 'land');
+  await page.getByRole('group', { name: /^Hand, / }).locator(`[data-play-id="${proof.handle}"]`).click();
+  await expect.poll(() => proof.commands.length).toBe(1);
+  // The host never consumes, so only the optimistic overlay can move it.
+  await expect(page.getByRole('group', { name: 'Lands', exact: true }).locator(`[data-play-id="${proof.handle}"]`)).toBeVisible();
+  await expect(page.getByRole('group', { name: /^Hand, / }).locator(`[data-play-id="${proof.handle}"]`)).toHaveCount(0);
+});
+
 test('Space passes priority from the table, once', async ({ page }) => {
   const proof = await host(page, 'priority');
   // Focus on the table itself, not on a control that answers Space.

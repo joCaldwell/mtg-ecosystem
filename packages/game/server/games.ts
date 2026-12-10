@@ -472,7 +472,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   }
   return {
     admission, launch, resume, servers, pauseServer, restartServer, serverRemoved, endGame, removeGame,
-    async nativeProxy(actor: Actor, id: string, request: NativeGameProxyRequest): Promise<NativeGameProxyResponse> {
+    async nativeProxy(actor: Actor, id: string, request: NativeGameProxyRequest, disconnected?: AbortSignal): Promise<NativeGameProxyResponse> {
       const game = await sql(() => read(actor, id));
       const native = adapterFor(game);
       // A finished game still answers the human seat's reads for a moment.
@@ -484,7 +484,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         // The bridge independently validates exact routes and human authority.
         // Keep the original body bytes and never hold SQLite during native I/O.
         const captured = { method: request.method, path: request.path, body: request.body, authorization: request.authorization };
-        response = await call(signal => native.proxy!(structuredClone(game), captured, signal), 25_000);
+        response = await call(signal => native.proxy!(structuredClone(game), captured, disconnected ? AbortSignal.any([signal, disconnected]) : signal), 25_000);
         if (!Number.isInteger(response.status) || response.status < 200 || response.status > 599 || typeof response.body !== "string" || Buffer.byteLength(response.body) > 8 * 1024 * 1024) throw Error("Invalid native reply");
       } catch { throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503); }
       const current = await sql(() => read(actor, id));
