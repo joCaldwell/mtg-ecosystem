@@ -19,10 +19,12 @@ import styles from './LiveSessionTable.module.css';
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
-export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, interactive = true, images = publicZoneImages, account, back }: {
+export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, images = publicZoneImages, account, back }: {
   readonly session: ReadSession<File>; readonly snapshot: ReadSnapshot;
   readonly headingLevel?: 1 | 2; readonly emptyActions?: ReactNode; readonly diagnostics?: boolean;
-  readonly interactive?: boolean;
+  /** The host's word for a game that is not live ("Paused", "Seat 4 wins"):
+   * input is off and the bar says it. A rules outcome the session read wins. */
+  readonly stopped?: string | undefined;
   /** Where card images come from: the product's own origin, or public zones only. */
   readonly images?: CardImages;
   /** The product account whose phase stops and table settings are kept;
@@ -33,6 +35,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   readonly back?: LiveBack | undefined;
 }) {
   const Heading = headingLevel === 1 ? 'h1' : 'h2';
+  const interactive = stopped === undefined;
   const currentContext = session.commandContext();
   const observation = snapshot.read?.state.status === 'available' ? snapshot.read.state.observation : null;
   const request = observation?.decision ?? null;
@@ -85,6 +88,10 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const connected = interactive && snapshot.connection === 'ready';
   const onRetry = () => { if (interactive) void session.retryCommand(); };
   const outcome = snapshot.read?.outcome;
+  // An ended game says who won in the bar; a stale connection line or seat
+  // still "deciding" would only mislead.
+  const over = outcome ? outcome.outcome === 'draw' ? 'Draw' : outcome.player === snapshot.binding?.viewer ? 'You win' : `Seat ${outcome.player + 1} wins`
+    : stopped ?? null;
   // Before a table shows: still on the way to one, or stopped.
   const busy = waitingTitle(snapshot).endsWith('…');
   // The row above the hand says what needs saying: a connection that is not
@@ -92,14 +99,13 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const notes = [
     // Only a connection problem shows on a table: the brief re-verify after
     // each choice ('authenticating', 'pending') would blink on every move.
-    TROUBLE.has(snapshot.connection) && <TableActionNote key="connection" className={styles.note}><b>{connectionLabel(snapshot)}</b></TableActionNote>,
-    outcome && <TableActionNote key="outcome">Rules outcome: <b>{outcome.outcome === 'draw' ? 'Draw' : `Seat ${outcome.player + 1} wins`}</b></TableActionNote>,
+    over === null && TROUBLE.has(snapshot.connection) && <TableActionNote key="connection" className={styles.note}><b>{connectionLabel(snapshot)}</b></TableActionNote>,
     commandMessage(snapshot.command, connected, true) !== null && <CommandStatus key="command" table command={snapshot.command} connected={connected} onRetry={onRetry} />,
   ].filter(Boolean);
   const menuNote = <>
     {connectionLabel(snapshot)}
-    {diagnostics && snapshot.read?.lifecycle && <> · Host status: {snapshot.read.lifecycle.status.replaceAll('_', ' ')}</>}
-    {snapshot.metadataMissing && <> · Printed card details unavailable</>}
+    {diagnostics && snapshot.read?.lifecycle && <>, host status: {snapshot.read.lifecycle.status.replaceAll('_', ' ')}</>}
+    {snapshot.metadataMissing && <>, printed card details unavailable</>}
   </>;
   return <GameSurface className={styles.liveSurface}>{model && observation && logPanel
     ? <div className={styles.table}><div className={styles.hidden} role="status" aria-live="polite"><h2>{connectionLabel(snapshot)}</h2></div><LivePlayTable model={model} view={observation.view} draft={draft} request={request} enabled={openingEnabled}
@@ -113,7 +119,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
         rows={rows} onRowsChange={(next) => { setRows(next); saveRows(account, next); }}
         cardMarks={cardMarks} onCardMarksChange={(next) => { setCardMarks(next); saveCardMarks(account, next); }}
         textCards={textCards} onTextCardsChange={(next) => { setTextCards(next); saveTextCards(account, next); }}
-        advise={interactive ? session.paymentAdvice : undefined} back={back} menuNote={menuNote}
+        advise={interactive ? session.paymentAdvice : undefined} pilot={interactive ? session.autopilot : undefined} back={back} menuNote={menuNote} over={over}
         menu={snapshot.connection === 'idle' ? [] : [{ kind: 'action', id: 'release', label: 'Release seat and clear view', onSelect: session.stop }]} /></div>
     : diagnostics
       // The operator's harness keeps the session's own terms.

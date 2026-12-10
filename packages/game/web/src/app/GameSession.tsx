@@ -11,8 +11,9 @@ export interface GameSessionProps {
   /** Obtained by the host's authenticated coordinator. Memory only. */
   readonly bootstrapFile: File;
   readonly headingLevel?: 1 | 2;
-  /** Host-owned pause/result disables input without settling saved commands. */
-  readonly interactive?: boolean;
+  /** The host's word for a paused or finished game; disables input without
+   * settling saved commands. */
+  readonly stopped?: string | undefined;
   /** Host transport for the app-selected same-origin game proxy. */
   readonly requestFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   /** Same-origin card image route; without it only public zones show images. */
@@ -22,14 +23,14 @@ export interface GameSessionProps {
   /** The way out of the game, at the start of the table's bar and in its ⋯ menu. */
   readonly back?: LiveBack | undefined;
 }
-function OwnedGameSession({ gameId, bootstrapFile, headingLevel = 2, interactive = true, requestFetch, cardImages, account, back }: GameSessionProps) {
+function OwnedGameSession({ gameId, bootstrapFile, headingLevel = 2, stopped, requestFetch, cardImages, account, back }: GameSessionProps) {
   const [session] = useState(() => browserCommandSession(protocolSchemaHash, {
     endpoint: `/api/games/${gameId}/native`, ...(requestFetch ? { requestFetch } : {}),
   }));
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const images = useMemo(() => cardImages ? ownOriginImages(cardImages) : undefined, [cardImages]);
   useEffect(() => { void session.join(bootstrapFile); return () => session.stop(); }, [session, bootstrapFile]);
-  return <LiveSessionTable session={session} snapshot={snapshot} headingLevel={headingLevel} interactive={interactive} {...(images ? { images } : {})} {...(account ? { account } : {})} back={back} />;
+  return <LiveSessionTable session={session} snapshot={snapshot} headingLevel={headingLevel} stopped={stopped} {...(images ? { images } : {})} {...(account ? { account } : {})} back={back} />;
 }
 /** Router-free real session, separate from the harness fixtures. An imported
  * bootstrap never selects a proxy target; the host explicitly selects gameId. */

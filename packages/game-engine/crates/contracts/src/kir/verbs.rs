@@ -617,6 +617,28 @@ impl Verb {
                 affects: CombatProhibitionScope::Target { target },
                 ..
             } => whole(target),
+            // CR 120.3, 608.2f: one damage event, hit `k` dealing the shared
+            // amount to slot `k`; an illegal member's hit has no recipient.
+            // One hit is the one-target form its own slot rules decide.
+            Self::Damage {
+                source: Ref::Source,
+                hits,
+            } if count >= 2 => hits.first().is_some_and(|DamageHit { amount, .. }| {
+                let reads = Node::Do(Self::damage(
+                    Ref::Source,
+                    DamageTo::Ref { who: Ref::Source },
+                    amount.clone(),
+                ));
+                hits.len() == count
+                    && target_slots(&reads).is_empty()
+                    && (0..count as u32).zip(hits).all(|(slot, hit)| {
+                        hit.amount == *amount
+                            && hit.to
+                                == [DamageTo::Ref {
+                                    who: Ref::Target { slot },
+                                }]
+                    })
+            }),
             _ => false,
         }
     }
@@ -1279,6 +1301,69 @@ pub enum Verb {
     Shuffle {
         player: PlayerExpr,
     },
+}
+
+/// The checker module that describes a verb: its operands, audit, nesting
+/// limits, capabilities and step result (`kir::check`'s `VerbDesc`). A new
+/// verb names its family here and is described in that family's module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VerbFamily {
+    Player,
+    Play,
+    Stack,
+    Damage,
+    Destroy,
+    MoveZone,
+    Status,
+    Counters,
+    Tokens,
+    Library,
+    Mana,
+    Modify,
+}
+
+impl Verb {
+    pub(crate) fn family(&self) -> VerbFamily {
+        use VerbFamily as F;
+        match self {
+            Self::Draw { .. }
+            | Self::GainLife { .. }
+            | Self::LoseLife { .. }
+            | Self::GameResult { .. }
+            | Self::SetDesignation { .. }
+            | Self::AddPhases { .. }
+            | Self::Discard { .. } => F::Player,
+            Self::GrantPlay { .. } | Self::Play { .. } | Self::AdditionalLandPlays { .. } => {
+                F::Play
+            }
+            Self::CopyStackObject { .. }
+            | Self::RetargetStackObject { .. }
+            | Self::Counter { .. } => F::Stack,
+            Self::Damage { .. } | Self::Fight { .. } => F::Damage,
+            Self::Destroy { .. } | Self::Sacrifice { .. } => F::Destroy,
+            Self::Move { .. } | Self::ReturnFromLinkedExile => F::MoveZone,
+            Self::Tap { .. }
+            | Self::Untap { .. }
+            | Self::PhaseOut { .. }
+            | Self::ChangeFace { .. } => F::Status,
+            Self::GiveCounters { .. }
+            | Self::PutCounters { .. }
+            | Self::AddExistingCounters { .. }
+            | Self::RemoveCounters { .. } => F::Counters,
+            Self::CreateTokens { .. } | Self::CopyCard { .. } => F::Tokens,
+            Self::Mill { .. }
+            | Self::ExileLibraryTop { .. }
+            | Self::Search { .. }
+            | Self::Shuffle { .. }
+            | Self::PartitionLibraryTop { .. } => F::Library,
+            Self::AddMana { .. } => F::Mana,
+            Self::Continuous { .. }
+            | Self::RestrictCombat { .. }
+            | Self::InstallReplacement { .. }
+            | Self::InstallRule { .. }
+            | Self::Attach { .. } => F::Modify,
+        }
+    }
 }
 
 /// CR 726.1: a designation belongs to a player, independently of any card.

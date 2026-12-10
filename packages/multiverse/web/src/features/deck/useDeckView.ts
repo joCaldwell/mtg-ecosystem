@@ -3,7 +3,7 @@
 // keystroke elsewhere on the page.
 
 import { useMemo } from "react";
-import type { Memory } from "../../api/client.ts";
+import type { Memory, ProposalItem } from "../../api/client.ts";
 import { matchDeckList, type DeckFilterMatches } from "../../domain/deckSearch.ts";
 import { layoutDeck, type DeckLayout } from "../../domain/grouping.ts";
 import { cardMarks, type CardMark } from "../../domain/marks.ts";
@@ -14,16 +14,17 @@ export interface DeckViewModel {
   layout: DeckLayout;
   marks: Map<string, CardMark>;
   matches: DeckFilterMatches;
+  reviewCuts?: ReadonlySet<string>;
 }
 
 /** `memories: false` for read-only views: a shared deck's viewer has no
  *  memories to mark, and the phone view does not show them. */
-export function useDeckView(memories: Memory[] = []): DeckViewModel {
+export function useDeckView(memories: Memory[] = [], additions?: readonly ProposalItem[]): DeckViewModel {
   const { state } = useDeckList();
   const { groupBy, sortBy, searchTerm, tagIds, tagMatch, tagInverted } = useDeckUi();
   // Active memories of every scope; cardMarks keeps the global ones and this deck's.
 
-  const layout = useMemo(() => layoutDeck(state, groupBy, sortBy), [state, groupBy, sortBy]);
+  const layout = useMemo(() => layoutDeck(state, groupBy, sortBy, additions), [state, groupBy, sortBy, additions]);
   const marks = useMemo(() => cardMarks(state, memories), [state, memories]);
   const matches = useMemo(() => matchDeckList(
     layout,

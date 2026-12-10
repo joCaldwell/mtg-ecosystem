@@ -1,18 +1,19 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { BetterAuthOptions } from "better-auth";
 import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
 import { APIError } from "better-auth/api";
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from "jose";
 import type { Database } from "./sqlite.ts";
-import type { Actor } from "./actor.ts";
+import { requireUi, type Actor } from "./actor.ts";
 import { databaseGate } from "./auth-database.ts";
-import { authConfiguration, configureAuth } from "./auth-config.ts";
+import { authConfiguration, configureAuth, registerGeminiClient } from "./auth-config.ts";
 import { withTransaction } from "./db.ts";
 import { ServiceError } from "./errors.ts";
 import { readRequestBody } from "./http-body.ts";
 import { containsSlur, reservedHandle } from "./handles.ts";
 import { accountKey, identityBanned, identityKey } from "./safety.ts";
-import { consentIdentity } from "./oauth-policy.ts";
+import { consentIdentity, GEMINI_CLIENT_NAME, geminiRedirect } from "./oauth-policy.ts";
 import { fetchClientMetadata } from "./cimd-transport.ts";
 import { publicOrigin } from "./mode.ts";
 import { logging } from "./logging.ts";
@@ -82,7 +83,7 @@ export function createHostedAuth(db: Database, env = process.env, metadataFetch 
   // adapter's transaction. Principal/invite writes BEFORE auth insertion
   // are synchronous and roll back with a failed provider account creation.
   const claims = new Set<string>();
-  options.databaseHooks = { user: { create: {
+  const databaseHooks: BetterAuthOptions["databaseHooks"] = { user: { create: {
     before: async (user, ctx) => {
       if (user.email && identityBanned(db, [identityKey("email", user.email)])) throw new APIError("FORBIDDEN", { message: BANNED });
       const id = randomUUID();
@@ -99,7 +100,7 @@ export function createHostedAuth(db: Database, env = process.env, metadataFetch 
     if (!user) return false;
     if (user.standing === "banned") throw new APIError("FORBIDDEN", { message: BANNED });
   } } } };
-  const auth = configureAuth(options), ready = auth.$context;
+  const auth = configureAuth({ ...options, databaseHooks }), ready = auth.$context;
   let publicKeys: { expires:number; keys:ReturnType<typeof createLocalJWKSet> } | undefined;
   let cleanupAfter=0;
   const nodeHandler = toNodeHandler({ handler: async (request:Request) => {
@@ -122,7 +123,15 @@ export function createHostedAuth(db: Database, env = process.env, metadataFetch 
     legal: { operator_name:env.DECKBUILDER_OPERATOR_NAME.trim(),contact_email:env.DECKBUILDER_CONTACT_EMAIL.trim() },
     invitesRequired: env.DECKBUILDER_INVITES_REQUIRED!=="0",
     claimsEnabled: Boolean(env.DECKBUILDER_CLAIM_CODE),
-    consentIdentity: (query:string) => consentIdentity(db,query,env.BETTER_AUTH_SECRET!),
+    consentIdentity: (actor: Actor, query: string) => consentIdentity(db, actor, query, env.BETTER_AUTH_SECRET!),
+    async createGeminiClient(actor: Actor, req: IncomingMessage, redirect: unknown) {
+      requireUi(actor, "create Gemini credentials");
+      const uri = typeof redirect === "string" ? redirect.trim() : "";
+      if (!geminiRedirect(uri)) throw new ServiceError("Paste the redirect URI copied from Gemini.", 400);
+      const { client_id, client_secret } = await registerGeminiClient(auth.api, fromNodeHeaders(req.headers), uri);
+      if (!client_secret) throw new Error("Gemini client registration did not return a secret");
+      return { client_id, client_secret };
+    },
     async resolveUiActor(req: IncomingMessage): Promise<Actor | null> {
       const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
       if (!session) return null;
@@ -137,7 +146,7 @@ export function createHostedAuth(db: Database, env = process.env, metadataFetch 
       await ready;
       if(Date.now()>=cleanupAfter)await databaseGate(db).run(()=>{
         cleanupAfter=Date.now()+3_600_000;
-        // Anonymous native registrations without grants expire after a day.
+        // Native and manual registrations without grants expire after a day.
         db.prepare(`DELETE FROM oauthClient WHERE clientDiscoveryId IS NULL
           AND createdAt < ?
           AND NOT EXISTS(SELECT 1 FROM oauthConsent WHERE clientId=oauthClient.clientId)
@@ -171,7 +180,9 @@ export function createHostedAuth(db: Database, env = process.env, metadataFetch 
         if (payload.cnf !== undefined) return null; // Bearer door never downgrades a DPoP-bound token.
         if (typeof payload.client_id !== "string" || typeof payload.scope !== "string" || !payload.scope.split(" ").includes("deck-builder")) return null;
         const user = db.prepare("SELECT id FROM users WHERE auth_id=? AND deleted_at IS NULL AND standing!='banned'").get(payload.sub!) as { id: number } | undefined;
-        const client = db.prepare('SELECT name FROM oauthClient WHERE clientId=? AND (disabled IS NULL OR disabled=0)').get(payload.client_id) as { name: string | null } | undefined;
+        const client = db.prepare(`SELECT name FROM oauthClient WHERE clientId=? AND (disabled IS NULL OR disabled=0)
+          AND (name IS NOT ? OR clientDiscoveryId IS NOT NULL OR applicationType IS NOT 'web' OR userId=?)`)
+          .get(payload.client_id, GEMINI_CLIENT_NAME, payload.sub!) as { name: string | null } | undefined;
         const consent = db.prepare('SELECT scopes FROM oauthConsent WHERE clientId=? AND userId=?').get(payload.client_id, payload.sub!) as { scopes: string } | undefined;
         const cutoff=user?db.prepare("SELECT value FROM user_settings WHERE user_id=? AND key=?").get(user.id,"oauth:revoked:"+payload.client_id) as {value:string}|undefined:undefined;
         if(cutoff && payload.iat!<=Number(cutoff.value))return null;

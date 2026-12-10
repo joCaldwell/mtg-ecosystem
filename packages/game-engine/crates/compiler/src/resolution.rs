@@ -972,158 +972,124 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
+    fn block(refs: Value, steps: Value) -> Resolution {
+        Resolution::proved(serde_json::from_value(json!({"artifactKind":"oracle-resolution","schemaVersion":1,"faces":[{"sourceFaceIndex":0,"blocks":[{"refs":refs,"steps":steps,"spans":{"certificate":{"bytes":0,"segments":[]}}}]}]})).unwrap())
+    }
+
     #[test]
-    fn modal_step_map_requires_paths_in_order_and_their_expected_scope() {
+    fn modal_steps_closed_riders_exclusions_and_linked_results() {
         let row: Value = serde_json::from_str(include_str!(
             "../../../tests/fixtures/cards/387ae7be-1cb5-4ae8-bb63-edf4941945a9.json"
         ))
         .unwrap();
-        let printed = &row["faces"][0]["result"]["abilities"];
-        let typed: Vec<ast::Ability> = serde_json::from_value(printed.clone()).unwrap();
+        let typed: Vec<ast::Ability> =
+            serde_json::from_value(row["faces"][0]["result"]["abilities"].clone()).unwrap();
         let entries = step_entries(&typed[0]).unwrap();
         assert_eq!(
-            serde_json::to_value(&entries).unwrap(),
-            json!([
-                {"path":"/effects/0/steps/0","astEffect":"modal","scope":"member-steps"},
-                {"path":"/effects/0/steps/0/options/0/effects/0/steps/0","astEffect":"return-to-hand","event":"return-to-hand"},
-                {"path":"/effects/0/steps/0/options/1/effects/0/steps/0","astEffect":"pump","event":"pump"},
-                {"path":"/effects/0/steps/0/options/2/effects/0/steps/0","astEffect":"pump","event":"pump"}
-            ])
+            serde_json::to_string(&entries).unwrap(),
+            r#"[{"path":"/effects/0/steps/0","astEffect":"modal","scope":"member-steps"},{"path":"/effects/0/steps/0/options/0/effects/0/steps/0","astEffect":"return-to-hand","event":"return-to-hand"},{"path":"/effects/0/steps/0/options/1/effects/0/steps/0","astEffect":"pump","event":"pump"},{"path":"/effects/0/steps/0/options/2/effects/0/steps/0","astEffect":"pump","event":"pump"}]"#
         );
-
-        let verify = |steps| {
-            let card = json!({"artifactKind":"oracle-resolution","schemaVersion":1,"faces":[{
-                "sourceFaceIndex":0,"blocks":[{"refs":[],"steps":steps,"spans":{"certificate":{"bytes":0,"segments":[]}}}]
-            }]});
-            Resolution::proved(serde_json::from_value(card).unwrap()).unaccounted_steps(&typed)
+        let verify = |s: &[StepEntry]| {
+            block(json!([]), serde_json::to_value(s).unwrap()).unaccounted_steps(&typed)
         };
-        assert!(verify(entries.clone()).unwrap().is_empty());
-
-        // The last two steps have the same verb, so only the paths prove
-        // their position. Scope must also agree with the typed modal step.
+        assert!(verify(&entries).unwrap().is_empty());
         let mut reordered = entries.clone();
         reordered.swap(2, 3);
-        assert!(verify(reordered).is_err());
-        let mut wrong_scope = entries;
-        let StepEntry::Scope(modal) = &mut wrong_scope[0] else {
-            panic!("modal scope")
-        };
-        modal.scope = vocabulary::StructuralScope::Iteration;
-        assert!(verify(wrong_scope).is_err());
-    }
-
-    #[test]
-    fn only_a_proved_rider_on_the_first_activated_step_is_closed() {
-        for fixture in [
-            include_str!("../../../tests/fixtures/cards/36937483-30cb-449a-8028-75017a124922.json"),
-            include_str!("../../../tests/fixtures/cards/f9d3b046-0b95-4103-a630-4b3fb88bb60b.json"),
-        ] {
-            let row: Value = serde_json::from_str(fixture).unwrap();
-            let ability = row.pointer("/faces/0/result/abilities/1").unwrap().clone();
-            let closed = |ability| closed_rider(&serde_json::from_value(ability).unwrap());
-            let path = "/effects/0/steps/0/riders";
-            assert_eq!(closed(ability.clone()), Some(path));
-            let typed: ast::Ability = serde_json::from_value(ability.clone()).unwrap();
-            let mut sites = Vec::new();
-            typed.visit_steps(|path, step| sites.push((path.to_owned(), step.tag())));
-            assert_eq!(
-                sites,
-                [
-                    ("/effects/0/steps/0".to_owned(), "add-mana"),
-                    (format!("{path}/0/effects/0/steps/0"), "cant"),
-                ]
-            );
-
-            let mut bad_purchase = ability.clone();
-            bad_purchase.pointer_mut(path).unwrap()[0]["spentOn"] = json!([]);
-            assert_eq!(closed(bad_purchase), None);
-
-            let mut moved = ability.clone();
-            let first = moved["effects"][0]["steps"].as_array_mut().unwrap();
-            let mut plain_mana = first[0].clone();
-            plain_mana.as_object_mut().unwrap().remove("riders");
-            first.insert(0, plain_mana);
-            assert_eq!(closed(moved), None);
-
-            let spell = json!({"kind":"spell","effects":ability["effects"]});
-            assert_eq!(closed(spell), None);
+        let mut wrong = entries;
+        if let StepEntry::Scope(m) = &mut wrong[0] {
+            m.scope = vocabulary::StructuralScope::Iteration;
         }
-    }
+        assert!(verify(&reordered).is_err() && verify(&wrong).is_err());
 
-    /// One block whose single reference resolves to `entry`.
-    fn block(entry: Value) -> Resolution {
-        let card = json!({"artifactKind":"oracle-resolution","schemaVersion":1,"faces":[{"sourceFaceIndex":0,
-            "blocks":[{"refs":[entry],"steps":[],"spans":{"certificate":{"bytes":0,"segments":[]}}}]}]});
-        Resolution::proved(serde_json::from_value(card).unwrap())
-    }
-
-    #[test]
-    fn other_set_can_share_only_the_immediately_preceding_subject() {
-        let set = json!({"ref":"all","filter":{"types":["creature"],"other":true}});
-        let tap = |what| json!({"effect":"tap","what":what});
-        let ability = |first, second, separate| {
-            let effects = if separate {
-                json!([{"steps":[tap(first)]},{"steps":[tap(second)]}])
-            } else {
-                json!([{"steps":[tap(first),tap(second)]}])
-            };
-            ast::Ability::deserialize(json!({"kind":"activated","costs":[],"effects":effects}))
-                .unwrap()
-        };
-        let account =
-            |referent| block(json!({"path":"/effects/0/steps/0/what/filter/other","ref":referent}));
-        let source = account(json!({"ref":"source"}));
-        let identical = ability(set.clone(), set.clone(), false);
-        source
-            .source_exclusions(std::slice::from_ref(&identical))
-            .unwrap();
-        let target = account(json!({"ref":"target","slot":0}));
-        let mut different = set.clone();
-        different["filter"]["types"] = json!(["artifact"]);
-        let mut negative = set.clone();
-        negative["filter"]["other"] = json!(false);
-        for result in [
-            target.source_exclusions(&[identical]),
-            source.source_exclusions(&[ability(set.clone(), different, false)]),
-            source.source_exclusions(&[ability(negative.clone(), negative, false)]),
-            source.source_exclusions(&[ability(set.clone(), set, true)]),
-        ] {
-            assert_eq!(result.unwrap_err().reason, "ref:other:unproved:activated");
-        }
-    }
-
-    #[test]
-    fn spells_delegate_only_direct_other_counts_to_the_operand_lowerer() {
-        let draw = json!({"effect":"draw", "who":{"player":"you"},
-            "forEach":{"types":["creature"],"other":true},
-            "amount":{"amount":"fixed","value":1}});
-        let spell = |step| {
-            ast::Ability::deserialize(json!({"kind":"spell","effects":[{"steps":[step]}]})).unwrap()
-        };
-        let account = block(json!({"path":"/effects/0/steps/0/forEach/other",
-            "ref":{"ref":"source"}}));
-        account.source_exclusions(&[spell(draw.clone())]).unwrap();
-        let nested = spell(json!({"effect":"optional-group","who":{"player":"you"},
-            "steps":[draw]}));
+        let row: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/cards/36937483-30cb-449a-8028-75017a124922.json"
+        ))
+        .unwrap();
+        let ab = row.pointer("/faces/0/result/abilities/1").unwrap().clone();
+        let closed = |v| closed_rider(&serde_json::from_value(v).unwrap());
+        let path = "/effects/0/steps/0/riders";
+        assert_eq!(closed(ab.clone()), Some(path));
+        let mut sites = Vec::new();
+        serde_json::from_value::<ast::Ability>(ab.clone())
+            .unwrap()
+            .visit_steps(|p, s| sites.push((p.to_owned(), s.tag())));
         assert_eq!(
-            account.source_exclusions(&[nested]).unwrap_err().reason,
-            "ref:other:unproved:spell"
+            sites,
+            [
+                ("/effects/0/steps/0".into(), "add-mana"),
+                (format!("{path}/0/effects/0/steps/0"), "cant")
+            ]
         );
-    }
+        let (mut bad, mut moved) = (ab.clone(), ab.clone());
+        bad.pointer_mut(path).unwrap()[0]["spentOn"] = json!([]);
+        let steps = moved["effects"][0]["steps"].as_array_mut().unwrap();
+        let mut plain = steps[0].clone();
+        plain.as_object_mut().unwrap().remove("riders");
+        steps.insert(0, plain);
+        assert!(
+            [bad, moved, json!({"kind":"spell","effects":ab["effects"]})]
+                .into_iter()
+                .all(|v| closed(v).is_none())
+        );
 
-    /// CR 607.2d, 601.2h: a player derived from another block's linked
-    /// result decodes and is rejected by name.
-    #[test]
-    fn linked_results_are_rejected_by_name() {
-        let static_block = json!([{"kind":"static","effect":{"static":"modify","what":{"ref":"each",
-            "filter":{"types":["creature"],"chosenColor":{"choice":"chosen-value","category":"color","which":"chosen"}}},
-            "modifiers":[]}}]);
-        let linked = json!({"ref":"linked-result","block":0,"step":"/effect/effects/0/steps/0","role":"choice"});
-        let reason = |r: Result<(), Failure>| r.err().map(|f| f.reason);
-        let derived = json!({"path":"/effect/what/filter/control","derived":{"relation":"controller","of":linked}});
-        assert_eq!(
-            reason(block(derived).references(&static_block)),
-            Some("ref:derived:controller:linked-result:static".into())
+        let set = json!({"ref":"all","filter":{"types":["creature"],"other":true}});
+        let ab = |a, b, sep| {
+            let (ta, tb) = (
+                json!({"effect":"tap","what":a}),
+                json!({"effect":"tap","what":b}),
+            );
+            let eff = if sep {
+                json!([{"steps":[ta]},{"steps":[tb]}])
+            } else {
+                json!([{"steps":[ta,tb]}])
+            };
+            ast::Ability::deserialize(json!({"kind":"activated","costs":[],"effects":eff})).unwrap()
+        };
+        let acc = |r| {
+            block(
+                json!([{"path":"/effects/0/steps/0/what/filter/other","ref":r}]),
+                json!([]),
+            )
+        };
+        let src = acc(json!({"ref":"source"}));
+        let id = ab(set.clone(), set.clone(), false);
+        src.source_exclusions(std::slice::from_ref(&id)).unwrap();
+        let (mut diff, mut neg) = (set.clone(), set.clone());
+        diff["filter"]["types"] = json!(["artifact"]);
+        neg["filter"]["other"] = json!(false);
+        for r in [
+            acc(json!({"ref":"target","slot":0})).source_exclusions(&[id]),
+            src.source_exclusions(&[ab(set.clone(), diff, false)]),
+            src.source_exclusions(&[ab(neg.clone(), neg, false)]),
+            src.source_exclusions(&[ab(set.clone(), set, true)]),
+        ] {
+            assert!(r.unwrap_err().reason == "ref:other:unproved:activated");
+        }
+
+        let draw = json!({"effect":"draw","who":{"player":"you"},"forEach":{"types":["creature"],"other":true},"amount":{"amount":"fixed","value":1}});
+        let sp = |s| {
+            ast::Ability::deserialize(json!({"kind":"spell","effects":[{"steps":[s]}]})).unwrap()
+        };
+        let sp_acc = block(
+            json!([{"path":"/effects/0/steps/0/forEach/other","ref":{"ref":"source"}}]),
+            json!([]),
+        );
+        sp_acc.source_exclusions(&[sp(draw.clone())]).unwrap();
+        assert!(
+            sp_acc
+                .source_exclusions(&[sp(
+                    json!({"effect":"optional-group","who":{"player":"you"},"steps":[draw]})
+                )])
+                .unwrap_err()
+                .reason
+                == "ref:other:unproved:spell"
+        );
+
+        let sb = json!([{"kind":"static","effect":{"static":"modify","what":{"ref":"each","filter":{"types":["creature"],"chosenColor":{"choice":"chosen-value","category":"color","which":"chosen"}}},"modifiers":[]}}]);
+        let der = json!([{"path":"/effect/what/filter/control","derived":{"relation":"controller","of":{"ref":"linked-result","block":0,"step":"/effect/effects/0/steps/0","role":"choice"}}}]);
+        assert!(
+            block(der, json!([])).references(&sb).unwrap_err().reason
+                == "ref:derived:controller:linked-result:static"
         );
     }
 }

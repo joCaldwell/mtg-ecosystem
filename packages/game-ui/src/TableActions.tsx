@@ -76,8 +76,8 @@ export function TableActionGroup({ divided, className, children }: {
   return <span className={`${styles.group} ${divided ? styles.divided : ''} ${className ?? ''}`}>{children}</span>;
 }
 
-/** Space performs `run` while focus is inside `scope` and on nothing that
- * answers Space itself (see takesPrimaryKey). One per table: the host
+/** Space performs `run` while focus is inside `scope` (or nowhere) and on
+ * nothing that answers Space itself (see takesPrimaryKey). One per table: the host
  * passes whichever command is primary now, or null; `ctrl` also takes
  * Space with Ctrl held. */
 export function useSpaceAction(scope: RefObject<Element | null>, run: (() => void) | null | undefined, options: SpaceOptions = {}) {
@@ -93,7 +93,18 @@ export function useSpaceAction(scope: RefObject<Element | null>, run: (() => voi
       e.stopPropagation();
       current.current();
     }
+    // A mouse click leaves no focus on the table's buttons and cards, so the
+    // next Space passes instead of pressing what was just clicked. Keyboard
+    // presses (detail 0) keep focus.
+    function click(e: MouseEvent) {
+      const target = e.target as Element | null;
+      if (e.detail === 0 || !target || typeof target.closest !== 'function' || !scope.current?.contains(target)) return;
+      const control = target.closest('button, [role="button"]');
+      if (!control || control.closest('[role="menu"], [role="dialog"], dialog')) return;
+      setTimeout(() => { if (owner!.activeElement === control) (control as HTMLElement).blur(); });
+    }
     owner.addEventListener('keydown', key, true);
-    return () => owner.removeEventListener('keydown', key, true);
+    owner.addEventListener('click', click);
+    return () => { owner.removeEventListener('keydown', key, true); owner.removeEventListener('click', click); };
   }, [scope, ctrl]);
 }

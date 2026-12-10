@@ -46,7 +46,7 @@ function decodeSaved(raw: string | null): Saved {
 }
 
 function coinNotation(count: number, call: CoinFace | null) {
-  return `${count} ${count === 1 ? "coin" : "coins"}${call ? ` · call ${call}` : ""}`;
+  return `${count} ${count === 1 ? "coin" : "coins"}${call ? `, call ${call}` : ""}`;
 }
 
 function decodeRange(raw: string | null) {

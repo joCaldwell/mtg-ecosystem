@@ -134,12 +134,10 @@ try {
   assert.equal(await input.inputValue(), '4');
   await page.waitForTimeout(SETTLE + 300); await settle(page, watch);
   assert.deepEqual(writes.map(write => write.body), [{ quantity: 4 }]);
-  // Tabbing off a typed number through the arrows still saves it.
+  // Tabbing off a typed number onto an arrow still saves it.
   writes.length = 0;
   await input.click(); await page.keyboard.type('6'); await page.keyboard.press('Tab');
-  assert.equal(await down.evaluate(el => el === document.activeElement), true, 'Tab reaches down, then up');
-  await page.keyboard.press('Tab');
-  assert.equal(await up.evaluate(el => el === document.activeElement), true);
+  assert.equal(await up.evaluate(el => el === document.activeElement), true, 'Tab reaches up');
   await page.waitForTimeout(SETTLE + 300); await settle(page, watch);
   assert.deepEqual(writes.map(write => write.body), [{ quantity: 6 }]);
   // Keys press the arrows too.

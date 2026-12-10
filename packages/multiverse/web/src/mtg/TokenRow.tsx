@@ -6,7 +6,7 @@ import { tokenCardInfo } from "./tokenCard.ts";
 import styles from "./TokenRow.module.css";
 
 /**
- * One token or emblem a deck makes, on one dense line: name, "P/T · type"
+ * One token or emblem a deck makes, on one dense line: name, "P/T, type"
  * (or "Emblem"), its colours and how many of the deck's cards make it. The
  * whole line is one button; hovering shows the token's own picture, ? on a
  * focused row inspects it, as on a card row.

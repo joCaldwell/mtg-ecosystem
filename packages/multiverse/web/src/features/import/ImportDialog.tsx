@@ -56,7 +56,7 @@ export function ImportDialog({ deckId = null, onClose, onApplied }: {
       onApplied?.(result); onClose();
       if (deckId === null) navigate({ page: "deck", deckId: id });
       const { applied, log_id } = result.import;
-      toast(`Imported: ${applied.added} added · ${applied.cut} cut.`, {
+      toast(`Imported: ${applied.added} added, ${applied.cut} cut.`, {
         duration: 12000,
         ...(log_id === null ? {} : { action: {
           label: "Undo",
@@ -91,7 +91,7 @@ export function ImportDialog({ deckId = null, onClose, onApplied }: {
     <div ref={body} className={styles.content}>
       {diff ? <>
         <Row justify="between" wrap>
-          <Text as="h3" size="lg" weight="medium">{deckId === null ? importName(name, diff) : "Review changes"}{deckId === null && <Text tone="muted" weight="normal"> · {category === "paper" ? "Paper" : "Theorycrafted"}</Text>}</Text>
+          <Text as="h3" size="lg" weight="medium">{deckId === null ? importName(name, diff) : "Review changes"}{deckId === null && <Text tone="muted" weight="normal">, {category === "paper" ? "paper" : "theorycrafted"}</Text>}</Text>
           <Button size="touch" variant="ghost" disabled={busy} onClick={() => { setDiff(null); setConfirming(false); setError(null); }}>Edit list</Button>
         </Row>
         <ImportPreview diff={diff} />

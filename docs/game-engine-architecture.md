@@ -16,6 +16,7 @@ Rules baseline: frozen [2026-11-06 Comprehensive Rules](https://media.wizards.co
 
 ### Verb signatures
 
+- **Verb families:** `Verb::family` names the `kir::check` module that describes a verb (`VerbDesc`: operands, audit, nesting, capabilities, step facts). A new or extended verb edits its family module, not the walk in `check/mod.rs`.
 - **Absent ≠ zero:** an unexecuted producer yields absent, not `0`.
 - **Last-known information:** LKI is read-only (CR 400.7, 608.2h).
 - **Hidden zones and targets:** hand and library contents are never filtered-counted (CR 400.2). Illegal targets at resolution supply nothing (CR 608.2b).

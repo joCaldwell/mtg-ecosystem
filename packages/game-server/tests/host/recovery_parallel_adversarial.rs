@@ -4,7 +4,7 @@ use mtg_contracts::{Catalog, digest};
 use mtg_core::{Answer, Decision, MatchConfig, Observation, PlayerId, Reason};
 use mtg_server::{
     protocol::{
-        CommandBody, CommandEnvelope, CommandExecutionStatus, Counter, Publication, StreamEntry,
+        CommandBody, CommandEnvelope, CommandExecutionStatus, Counter, ResumeState, StreamEntry,
         SubmissionResult,
     },
     worker::{ClockControl, Worker, WorkerPhase},
@@ -60,7 +60,11 @@ fn stream(worker: &Worker, seat: u8) -> Vec<StreamEntry> {
     let mut entries = vec![];
     let mut cursor = 0;
     loop {
-        let page = worker.stream_page(seat, cursor, 32).unwrap();
+        let page = worker
+            .stream_page(seat, cursor, 32)
+            .unwrap()
+            .decode()
+            .unwrap();
         cursor = page.next.get();
         entries.extend(page.entries);
         if !page.has_more {
@@ -70,13 +74,10 @@ fn stream(worker: &Worker, seat: u8) -> Vec<StreamEntry> {
 }
 fn offered(worker: &Worker) -> Observation {
     for seat in 0..4 {
-        let latest = stream(worker, seat)
-            .into_iter()
-            .filter_map(|entry| match entry.publication {
-                Publication::ViewReplaced { observation } => Some(*observation),
-                _ => None,
-            })
-            .next_back();
+        let latest = match worker.resume(seat).unwrap().state {
+            ResumeState::Available { observation } => Some(*observation),
+            _ => None,
+        };
         if let Some(observation) = latest
             && observation.decision.is_some()
         {

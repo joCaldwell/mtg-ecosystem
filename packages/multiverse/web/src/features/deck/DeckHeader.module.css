@@ -1,20 +1,18 @@
-/* The editor's head (DESIGN.md, Plate): the commander plate at its own
-   size, then the name, the commander, one quiet line of facts and the count
-   box; the deck's actions at the far end. True black, no art behind text. */
+/* The editor's head (DESIGN.md): the name, the commander, one quiet line of
+   facts and the counts on the black canvas, with the commander's art
+   fading in from the right (DeckArt editor); the actions are one glass Toolbar. */
 .header {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas: "plate main actions";
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "main actions";
   align-items: start;
   gap: var(--s-7);
+  min-height: calc(var(--art-editor-h) - 1px);
   padding: var(--s-6) var(--s-7);
-  border-bottom: 1px solid var(--line);
-  background: var(--bg);
   color: var(--text);
 }
-.plate { grid-area: plate; width: var(--deck-head-plate-w); }
 .main { grid-area: main; display: grid; justify-items: start; align-content: start; min-width: 0; }
-.actions { grid-area: actions; display: flex; flex-wrap: nowrap; align-items: center; gap: var(--s-2); }
+.actions { grid-area: actions; display: flex; }
 
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4) var(--s-6); max-width: 100%; }
 .title {
@@ -38,32 +36,30 @@ button.name:hover { text-decoration: underline dotted var(--faint); text-underli
 .powerLink { color: inherit; text-align: left; text-decoration: underline dotted var(--faint); text-underline-offset: var(--s-1); }
 .powerLink:hover { color: var(--text); text-decoration-color: var(--sel); }
 
-/* The count box (the review's apply bar count): two figures, each opening
-   the tab that explains it. One hairline; the figures carry the colour. */
+/* The counts: two figures, each opening the tab that explains it. No box;
+   the figures carry the colour. */
 .count {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  margin-top: var(--s-5);
-  border-radius: var(--r-lg);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  gap: var(--s-7);
+  margin-top: var(--s-4);
   font-variant-numeric: tabular-nums;
 }
-.count > button {
+.stat {
   display: inline-flex;
   align-items: baseline;
   gap: var(--s-2);
-  padding: var(--s-3) var(--s-5);
-  border-radius: var(--r-lg);
+  padding: var(--s-2) 0;
+  border-radius: var(--r-sm);
   color: var(--text-soft);
   font-size: var(--text-md);
   white-space: nowrap;
 }
-.count > button + button { box-shadow: inset 1px 0 0 var(--line); border-radius: 0 var(--r-lg) var(--r-lg) 0; }
-.count > button:hover { color: var(--text); }
-.count b { color: var(--text); font-size: var(--text-xl); font-weight: var(--weight-heading); }
-.count b.warn { color: var(--warn); }
-.count b.error { color: var(--cut); }
+.stat:hover { color: var(--text); }
+.stat b { color: var(--text); font-size: var(--text-xl); font-weight: var(--weight-heading); }
+.stat b.warn { color: var(--warn); }
+.stat b.error { color: var(--cut); }
 .clear { align-self: center; color: var(--add); }
 
 .archiveNotice { margin-bottom: var(--s-4); color: var(--text-soft); font-size: var(--text-sm); }
@@ -84,7 +80,18 @@ button.name:hover { text-decoration: underline dotted var(--faint); text-underli
   grid-template-areas: "main actions";
   align-items: center;
   height: var(--deck-compact-h);
+  min-height: 0;
   padding: var(--s-4) var(--s-6);
+  position: relative;
+  isolation: isolate;
+}
+/* The folded bar's canvas and title fade in with the fold; its actions are
+   the page's only actions on desktop and never move or fade, so the hero
+   hides its own copy there. */
+.compact::before { content: ""; position: absolute; inset: 0; z-index: -1; border-bottom: 1px solid var(--line); background: var(--bg); opacity: min(1, var(--deck-compact-opacity, 0) * 2); }
+.compact .main { opacity: var(--deck-compact-opacity, 0); }
+@media (min-width: 1100px) {
+  .header:not(.compact) .actions { display: none; }
 }
 .compact .top { flex-wrap: nowrap; min-width: 0; }
 .compact .title { font-family: inherit; font-size: var(--text-xl); font-weight: var(--weight-heading); letter-spacing: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -92,17 +99,16 @@ button.name:hover { text-decoration: underline dotted var(--faint); text-underli
 
 @media (max-width: 1099px) {
   .header {
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-areas: "plate main" "plate actions";
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "main" "actions";
     gap: var(--s-4) var(--s-6);
     padding: var(--s-5);
   }
-  .plate { width: var(--deck-head-plate-w-tablet); }
   .title { font-size: var(--text-2xl); }
   .actions { justify-self: start; }
   .count { margin-top: var(--s-4); }
-  .actions > :is(a, button), .count > button, .lifecycle [aria-haspopup="menu"], button.name, .powerLink { min-height: var(--tap); }
-  .actions > :is(a, button) { min-width: var(--tap); }
+  .actions [role="group"] > :is(a, button), .stat, .lifecycle [aria-haspopup="menu"], button.name, .powerLink { min-height: var(--tap); }
+  .actions [role="group"] > :is(a, button) { min-width: var(--tap); }
   .sub .commander button {
     --commander-hit-pad: calc((var(--tap) - 1em * var(--leading)) / 2 + var(--s-1) / 2);
     display: inline-block;

@@ -106,7 +106,7 @@ async fn read_reply(output: &mut ChildStdout) -> Result<ReplyFrame, BridgeError>
         .read_exact(&mut body)
         .await
         .map_err(|_| BridgeError::TransportUncertain)?;
-    ipc::decode(&body).map_err(|_| BridgeError::Protocol)
+    ipc::decode_reply(&body).map_err(|_| BridgeError::Protocol)
 }
 async fn show(unit: &str) -> Result<String, BridgeError> {
     // The selected properties are bounded scalar values, not logs/environment.
@@ -277,6 +277,10 @@ fn reply_matches(command: &WorkerCommand, reply: &WorkerReply) -> bool {
                 WorkerReply::Execution { .. }
             )
             | (WorkerCommand::Clock { .. }, WorkerReply::Clocked { .. })
+            | (
+                WorkerCommand::Autopilot { .. },
+                WorkerReply::Autopilot { .. }
+            )
             | (WorkerCommand::Shutdown, WorkerReply::Stopped)
     )
 }

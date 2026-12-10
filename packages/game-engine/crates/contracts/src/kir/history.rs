@@ -145,6 +145,10 @@ pub enum HistoryAggregate {
         field: HistoryField,
     },
     DistinctDefenders {},
+    /// CR 105.1, 105.2c, 601.2h, 702.44a: "the number of colors of mana
+    /// spent": the colours among the mana paid on the matched casts.
+    /// Colorless is not a colour.
+    Colors {},
     /// CR 119.3, 800.4i: the greatest total over the players the occurrences
     /// are keyed to, departed players included. With no field each matched
     /// occurrence weighs one; with a field it weighs that recorded value.
@@ -276,6 +280,28 @@ impl HistoryQuery {
                 ..HistoryCast::default()
             },
         )
+    }
+
+    /// CR 119.3, 119.10: the life one player or a group gained or lost
+    /// over a window, in points.
+    pub fn life(window: HistoryWindow, player: HistoryPlayer, gain: bool) -> Self {
+        Self {
+            window,
+            event: HistoryEvent::Life { gain },
+            player,
+            aggregate: HistoryAggregate::Sum {
+                field: HistoryField::Amount {},
+            },
+        }
+    }
+
+    /// CR 105.1, 601.2h, 702.44a: the colours of mana paid on one committed
+    /// cast.
+    pub fn colors_spent() -> Self {
+        Self {
+            aggregate: HistoryAggregate::Colors {},
+            ..Self::mana_spent(None)
+        }
     }
 
     /// CR 601.2h, 400.7d: the amount of this type, or of all mana, paid on
@@ -418,6 +444,7 @@ impl HistoryQuery {
                 },
             )
             | (MaxPerPlayer { field: None }, _)
+            | (Colors {}, Cast { .. })
             | (
                 Sum {
                     field: HistoryField::Amount {},

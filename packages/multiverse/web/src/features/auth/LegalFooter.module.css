@@ -1,0 +1,5 @@
+.footer { display: grid; gap: var(--s-2); padding-block-start: var(--s-5); border-top: 1px solid var(--line); color: var(--faint); font-size: var(--text-xs); line-height: 1.5; }
+.footer p { margin: 0; max-width: 72ch; }
+.links { display: flex; gap: var(--s-5); }
+.links a { color: var(--muted); }
+.links a:hover { color: var(--text); }

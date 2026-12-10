@@ -58,17 +58,12 @@
   min-width: 0;
 }
 
-.footer {
-  padding: var(--s-6);
-  border-top: 1px solid var(--line);
-  color: var(--faint);
-  font-size: var(--text-xs);
-  text-align: center;
-}
+/* Full width on the bar's gutter: shared pages differ in width, the frame does not. */
+.footer { padding: var(--s-8) var(--s-6) var(--s-7); }
 
 @media (max-width: 719px) {
-  .bar {
-    padding: 0 var(--s-4);
+  .bar, .footer {
+    padding-inline: var(--s-4);
   }
 }
 

@@ -243,6 +243,11 @@ fn read_private(path: &Path, owner: u32) -> Result<String, String> {
     String::from_utf8(bytes).map_err(error)
 }
 fn write_new(path: &Path, bytes: &[u8], owner: u32) -> Result<(), String> {
+    write_unsynced(path, bytes, owner)?;
+    sync_directory(path.parent().ok_or("missing file parent")?)
+}
+/// `write_new` without the directory sync, for staging trees synced once.
+fn write_unsynced(path: &Path, bytes: &[u8], owner: u32) -> Result<(), String> {
     if bytes.len() as u64 > MAX_REGISTRY_FILE_BYTES {
         return Err("registry file exceeds bound".into());
     }
@@ -268,7 +273,7 @@ fn write_new(path: &Path, bytes: &[u8], owner: u32) -> Result<(), String> {
     if !same_file(&metadata, &file.metadata().map_err(error)?) {
         return Err("registry file changed while writing".into());
     }
-    sync_directory(path.parent().ok_or("missing file parent")?)
+    Ok(())
 }
 fn validate_credentials(credentials: &CredentialHashes, id: &str) -> Result<(), String> {
     if credentials.match_id != id || !valid_id(id) {
@@ -495,17 +500,38 @@ impl MatchRegistry {
         }
         Ok(result)
     }
+    /// Every operation rechecks the match set, records and credentials
+    /// against what `open` admitted. Catalogs and configs are admitted once:
+    /// the worker binds both through its bootstrap and identity.
     fn verify_current(&self) -> Result<(), String> {
-        let current = self.scan()?;
-        if current.len() != self.entries.len()
-            || current.iter().any(|(id, entry)| {
-                self.entries.get(id).is_none_or(|known| {
-                    known.registered.metadata != entry.registered.metadata
-                        || known.credentials != entry.credentials
-                })
-            })
-        {
-            return Err("registry changed outside its owner".into());
+        self.ready()?;
+        let changed = || "registry changed outside its owner".to_string();
+        let mut seen = 0;
+        for entry in fs::read_dir(self.root.join("matches")).map_err(error)? {
+            let id = entry
+                .map_err(error)?
+                .file_name()
+                .into_string()
+                .map_err(|_| changed())?;
+            let known = self.entries.get(&id).ok_or_else(changed)?;
+            let directory = self.directory(&id)?;
+            private_directory(&directory, Some(self.owner_uid))?;
+            let metadata: RegistryMetadata = crate::codec::exact(&read_private(
+                &directory.join("record.json"),
+                self.owner_uid,
+            )?)?;
+            let credentials: CredentialFile = crate::codec::exact(&read_private(
+                &directory.join("credentials.json"),
+                self.owner_uid,
+            )?)?;
+            if metadata != known.registered.metadata || credentials.credentials != known.credentials
+            {
+                return Err(changed());
+            }
+            seen += 1;
+        }
+        if seen != self.entries.len() {
+            return Err(changed());
         }
         Ok(())
     }
@@ -663,17 +689,17 @@ impl MatchRegistry {
         let destination = self.directory(id)?;
         create_directory(&staging, self.owner_uid)?;
         let preparation = (|| {
-            write_new(
+            write_unsynced(
                 &staging.join("catalog.json"),
                 catalog_body.as_bytes(),
                 self.owner_uid,
             )?;
-            write_new(
+            write_unsynced(
                 &staging.join("config.json"),
                 config_body.as_bytes(),
                 self.owner_uid,
             )?;
-            write_new(
+            write_unsynced(
                 &staging.join("credentials.json"),
                 canonical(&CredentialFile {
                     registry_version: VERSION,
@@ -684,7 +710,7 @@ impl MatchRegistry {
             )?;
             initializer(&staging.join("worker"), catalog, config)?;
             sync_initializer_tree(&staging.join("worker"), self.owner_uid, 0, &mut 0, &mut 0)?;
-            write_new(
+            write_unsynced(
                 &staging.join("record.json"),
                 canonical(&metadata)?.as_bytes(),
                 self.owner_uid,

@@ -6,7 +6,7 @@ use crate::{
     ipc::{WorkerCommand, WorkerReply},
     protocol::{ResumeState, RulesResult},
     registry::MatchRegistry,
-    worker::{ClockControl, Worker},
+    worker::ClockControl,
 };
 use mtg_core::{Decklist, MatchConfig, PlayerId, match_profile, validate_pod};
 use serde::{Deserialize, Serialize};
@@ -145,6 +145,26 @@ fn save(path: &Path, value: &impl Serialize) -> Result<(), String> {
     File::open(path.parent().ok_or("missing parent")?)
         .and_then(|f| f.sync_all())
         .map_err(err)
+}
+/// A projection rebuilt on restart (status.json, wait.json): atomic rename, no
+/// fsync, and no write when the bytes did not change since the last one.
+fn project(path: &Path, value: &impl Serialize, last: &mut Option<String>) -> Result<(), String> {
+    let bytes = mtg_contracts::canonical(value)?;
+    if last.as_ref() == Some(&bytes) {
+        return Ok(());
+    }
+    let temporary = path.with_extension("pending");
+    OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temporary)
+        .and_then(|mut file| file.write_all(bytes.as_bytes()))
+        .and_then(|()| fs::rename(&temporary, path))
+        .map_err(err)?;
+    *last = Some(bytes);
+    Ok(())
 }
 fn check(binding: &Binding) -> Result<MatchConfig, String> {
     if binding.version != 1
@@ -318,8 +338,9 @@ fn quiesce(root: &Path) -> Result<(), String> {
         let _ = systemctl(&["kill", "--kill-whom=all", "--signal=KILL", &unit]);
         let _ = systemctl(&["stop", &unit]);
     }
+    // A known-stopped unit needs no systemctl round trip on the next start.
     if unit_inactive(&unit)? {
-        Ok(())
+        fs::remove_file(&path).map_err(err)
     } else {
         Err("owned worker unit remains active".into())
     }
@@ -408,30 +429,25 @@ pub async fn run(root: &Path) -> Result<(), String> {
         return Err("immutable lifecycle configuration differs".into());
     }
     let mut registry = MatchRegistry::open(&root.join("registry"))?;
-    let matches = registry.load_all_matches()?;
+    let mut matches = registry.load_all_matches()?;
     if matches.is_empty() {
         if fenced(root, &alive, binding.generation) {
             return Err("lifecycle stopped".into());
         }
         let profile = match_profile(&binding.profile).ok_or("unsupported profile")?;
-        registry.create(
+        // The worker process creates its own storage in this empty private
+        // directory on first start, so nothing is replayed before Ready.
+        matches.push(registry.create(
             &binding.id,
             profile.catalog(),
             &config,
             &root.join("operator.json"),
-            |dir, catalog, config| {
-                drop(Worker::create(
-                    dir,
-                    catalog.clone(),
-                    config.clone(),
-                    &binding.id,
-                    Instant::now(),
-                )?);
-                Ok(())
+            |dir, _, _| {
+                use std::os::unix::fs::DirBuilderExt;
+                fs::DirBuilder::new().mode(0o700).create(dir).map_err(err)
             },
-        )?;
+        )?);
     }
-    let mut matches = registry.load_all_matches()?;
     if matches.len() != 1 {
         return Err("lifecycle requires exactly one match".into());
     }
@@ -478,7 +494,7 @@ pub async fn run(root: &Path) -> Result<(), String> {
         binary: std::env::current_exe().map_err(err)?,
         directory: item.worker_directory.clone(),
         catalog: registry.match_path(&binding.id)?.join("catalog.json"),
-        config: None,
+        config: Some(registry.match_path(&binding.id)?.join("config.json")),
         automation: crate::policy::Automation {
             seats: [false, true, true, true],
             pace: std::time::Duration::from_millis(
@@ -496,11 +512,9 @@ pub async fn run(root: &Path) -> Result<(), String> {
         .ok_or("missing native auth")?;
     let manifest =
         crate::protocol::PublicManifest::new(binding.id.clone(), item.catalog, &item.config)?;
-    let mut waiting: Wait = if root.join("wait.json").exists() {
-        read(&root.join("wait.json"))?
-    } else {
-        Wait::default()
-    };
+    // A torn projection from a power loss restarts the wait.
+    let mut waiting: Wait = read(&root.join("wait.json")).unwrap_or_default();
+    let (mut wait_written, mut status_written) = (None, None);
     let resume_lifetime: bool = if root.join("resume-lifetime.json").exists() {
         read(&root.join("resume-lifetime.json"))?
     } else {
@@ -554,10 +568,10 @@ pub async fn run(root: &Path) -> Result<(), String> {
             seen = Some(resume.next.get());
             allow_recovery_pause = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::Running | crate::protocol::ExecutionStatus::Waiting | crate::protocol::ExecutionStatus::Applied | crate::protocol::ExecutionStatus::Queued));
             let token = match &resume.state { ResumeState::Available { observation } => observation.decision.as_ref().map(|d| d.id.0.clone()), ResumeState::Pending => None };
-            if token != waiting.token { waiting = Wait { since: if token.is_some() { Some(now()?) } else { None }, token }; save(&root.join("wait.json"), &waiting)?; }
+            if token != waiting.token { waiting = Wait { since: if token.is_some() { Some(now()?) } else { None }, token }; project(&root.join("wait.json"), &waiting, &mut wait_written)?; }
             let human_clock_expired = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused)) && broker.clock_expired(0).await.map_err(|_| "native clock unavailable")?;
             let stalled = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused | crate::protocol::ExecutionStatus::Faulted));
-            save(&root.join("status.json"), &Status { version: 1, human_waiting_since: waiting.since, human_decision_token: waiting.token.as_deref(), human_clock_expired, stalled, outcome: &resume.outcome })?;
+            project(&root.join("status.json"), &Status { version: 1, human_waiting_since: waiting.since, human_decision_token: waiting.token.as_deref(), human_clock_expired, stalled, outcome: &resume.outcome }, &mut status_written)?;
             if !ready {
                 println!("{}", serde_json::json!({"version":1,"origin":native_origin,"session":epoch.file_name().and_then(|n| n.to_str()).ok_or("invalid session")?}));
                 std::io::stdout().flush().map_err(err)?;

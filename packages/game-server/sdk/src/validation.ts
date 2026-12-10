@@ -7,9 +7,11 @@ import type { SeatResume } from '../generated/resume.js';
 import type { PaymentAdviceRequest } from '../generated/payment_advice_request.js';
 import type { PaymentAdviceResponse } from '../generated/payment_advice.js';
 import type { SeatBootstrap } from '../generated/bootstrap.js';
+import type { AutopilotRequest } from '../generated/autopilot_request.js';
+import type { AutopilotResult } from '../generated/autopilot.js';
 import { commandValidator, streamValidator, submissionValidator, executionValidator,
   manifestValidator, commandIdValidator, counterValidator, resumeValidator, bootstrapValidator,
-  payment_advice_requestValidator, payment_adviceValidator } from '../generated/validators.js';
+  payment_advice_requestValidator, payment_adviceValidator, autopilot_requestValidator, autopilotValidator } from '../generated/validators.js';
 import { PROTOCOL_VERSION } from '../generated/protocol.ts';
 export { PROTOCOL_VERSION } from '../generated/protocol.ts';
 export class ProtocolError extends Error {
@@ -41,6 +43,14 @@ export function resume(value: unknown): SeatResume {
 }
 export function paymentAdviceRequest(value: unknown): PaymentAdviceRequest {
   if (!payment_advice_requestValidator(value)) throw new ProtocolError('Invalid payment advice request');
+  return value;
+}
+export function autopilotRequest(value: unknown): AutopilotRequest {
+  if (!autopilot_requestValidator(value)) throw new ProtocolError('Invalid autopilot request');
+  return value;
+}
+export function autopilotResult(value: unknown): AutopilotResult {
+  if (!autopilotValidator(value)) throw new ProtocolError('Invalid autopilot result');
   return value;
 }
 export function paymentAdviceResponse(value: unknown): PaymentAdviceResponse {

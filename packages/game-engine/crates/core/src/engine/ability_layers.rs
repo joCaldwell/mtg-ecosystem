@@ -412,7 +412,8 @@ fn indexed_battlefield_statics<'a>(
     txn: &'a RulesTxn,
     sources: Option<&'a [CardId]>,
 ) -> impl Iterator<Item = (&'a Object, StaticKey, &'a StaticEffect)> + 'a {
-    txn.battlefield_static_sources(sources)
+    let sources = sources.unwrap_or_else(|| txn.static_source_index());
+    txn.battlefield_static_sources(Some(sources))
         .flat_map(move |source| {
             txn.copiable_definition(source.id)
                 .into_iter()

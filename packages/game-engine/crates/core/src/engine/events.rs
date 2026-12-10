@@ -1096,35 +1096,31 @@ mod footprint_tests {
     #[test]
     fn streaming_conflicts_match_pairwise_reference_exhaustively() {
         let keys = [FactKey::Object(CardId(0)), FactKey::Mana(PlayerId(1))];
-        let sets = (0..4)
-            .map(|mask| {
+        let sets: Vec<BTreeSet<_>> = (0..4)
+            .map(|m| {
                 keys.iter()
                     .enumerate()
-                    .filter(|(index, _)| mask & (1 << index) != 0)
-                    .map(|(_, key)| *key)
-                    .collect::<BTreeSet<_>>()
+                    .filter(|(i, _)| m & (1 << i) != 0)
+                    .map(|(_, k)| *k)
+                    .collect()
             })
-            .collect::<Vec<_>>();
-        let footprints = sets
+            .collect();
+        let fps: Vec<_> = sets
             .iter()
-            .flat_map(|reads| {
-                sets.iter()
-                    .map(move |writes| (reads.clone(), writes.clone()))
-            })
-            .collect::<Vec<_>>();
+            .flat_map(|r| sets.iter().map(move |w| (r.clone(), w.clone())))
+            .collect();
         assert!(independent_footprints([]));
-        for a in &footprints {
+        for a in &fps {
             assert!(independent_footprints([a.clone()]));
-            for b in &footprints {
-                for c in &footprints {
-                    let sequence = [a.clone(), b.clone(), c.clone()];
-                    let reference = (0..sequence.len()).all(|i| {
-                        (i + 1..sequence.len()).all(|j| {
-                            sequence[i].1.is_disjoint(&sequence[j].0)
-                                && sequence[j].1.is_disjoint(&sequence[i].0)
+            for b in &fps {
+                for c in &fps {
+                    let seq = [a.clone(), b.clone(), c.clone()];
+                    let exp = (0..3).all(|i| {
+                        (i + 1..3).all(|j| {
+                            seq[i].1.is_disjoint(&seq[j].0) && seq[j].1.is_disjoint(&seq[i].0)
                         })
                     });
-                    assert_eq!(independent_footprints(sequence), reference);
+                    assert_eq!(independent_footprints(seq), exp);
                 }
             }
         }

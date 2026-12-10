@@ -1,171 +1,64 @@
-//! Printed triggered keywords lowered to their defining triggers, from exact
-//! current-cut source on private boards: CR 702.108 (prowess), 702.45
-//! (bushido), 702.135 (afterlife) and 702.46 (soulshift).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! Printed triggered keywords: prowess (double instance, noncreature only), bushido (blocked vs
+//! unblocked), and afterlife (flying Spirit tokens). CR 509.3c, 702.45a, 702.108b, 702.135a.
 use super::*;
 use mtg_contracts::kir::Atom;
+use mtg_witness::{check, exec, record, run, setup};
 
 const THOR_ODINSON: &str = record!("ec9b74d0-e4fe-4764-b628-992a62f2a1cf");
 const JADE_AVENGER: &str = record!("177248b7-f3fd-42f8-b325-2625a2bb28ff");
 const MINISTRANT_OF_OBLIGATION: &str = record!("0cee5539-d10b-4de2-aee8-e02f0e24ac26");
 
-fn power_toughness(g: &Game, object: ObjectId) -> (Option<Quantity>, Option<Quantity>) {
-    let c = g.characteristics(object).unwrap();
-    (c.power, c.toughness)
-}
-
-fn pt(power: i64, toughness: i64) -> (Option<Quantity>, Option<Quantity>) {
-    (Some(power.into()), Some(toughness.into()))
-}
-
-/// Cast Lightning Bolt (`bolt`) at the opponent, paying with `mountain`.
-fn bolt_opponent(g: &mut Game, bolt: u32, mountain: u32) {
-    Driver::cast(g, CardId(bolt));
-    let d = Driver::request(g, u64::MAX);
-    let answer = d
-        .pick_one(&Candidate::Player {
-            player: PlayerId(1),
-        })
-        .unwrap();
-    g.respond(d.player, d.id, answer).unwrap();
-    Driver::pay(g, &[mountain]);
-}
-
-/// Thor Odinson prints "prowess, prowess": each instance triggers
-/// separately on a noncreature spell (CR 702.108b), so Lightning Bolt puts
-/// two triggers on the stack and Thor gets +2/+2. Casting a creature spell
-/// triggers neither.
 #[test]
-fn prowess_instances_trigger_separately_on_noncreature_spells_only() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[THOR_ODINSON], TurnStep::PrecombatMain)
-                .permanent_or_hand("Thor Odinson", 0, 0, false)
-                .permanent_or_hand("Lightning Bolt", 0, 0, true)
-                .permanent_or_hand("Grizzly Bears", 0, 0, true)
-                .permanent_or_hand("Mountain", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false),
-        ),
-        TraceMode::Detailed,
+fn keyword_triggers_prowess_bushido_and_afterlife() {
+    let mut g = setup(
+        &[THOR_ODINSON],
+        "0B Thor Odinson; 0H Lightning Bolt; 0H Grizzly Bears; 0B Mountain; 0B Forest*2; libs Island*6",
     );
-    let thor = Driver::object(&g, 0);
-    let definition = g.definition(CardId(0)).unwrap();
-    assert_eq!(definition.triggered.len(), 2);
-    assert!(definition.triggered.iter().all(|t| matches!(
+    let thor = g.obj(0);
+    let trigs = &g.definition(CardId(0)).unwrap().triggered;
+    assert!(trigs.len() == 2 && trigs.iter().all(|t| matches!(
         t.condition.pattern(),
         EventPattern::Cast { spell, .. } if spell.0 == [Atom::NotType { kind: CardKind::Creature }]
     )));
-    bolt_opponent(&mut g, 1, 3);
-    drive(&mut g, &[], |g| g.state.rules.stack.len() == 3);
+    exec(&mut g, "cast 1; t p1; pay 3; order 0,1; req");
+    check(&g, "stack=3");
     assert!(
         g.state.rules.stack[1..]
             .iter()
             .all(|s| s.source == Some(thor) && matches!(s.kind, StackKind::Triggered { .. }))
     );
-    checked(&g);
-    settle(&mut g);
-    assert_eq!(power_toughness(&g, thor), pt(6, 6));
-    Driver::cast(&mut g, CardId(2));
-    Driver::pay(&mut g, &[4, 5]);
-    let d = Driver::request(&mut g, u64::MAX);
-    assert_eq!(d.reason, Reason::Priority);
-    assert_eq!(
-        g.state.rules.stack.len(),
-        1,
-        "a creature spell triggers no prowess"
-    );
-    settle(&mut g);
-    assert_eq!(power_toughness(&g, thor), pt(6, 6));
-    assert_recoverable((&g).into());
-}
+    exec(&mut g, "restore; settle");
+    check(&g, "pt 0=6/6");
+    exec(&mut g, "play 2 pay=4,5 prio");
+    assert_eq!(g.req().reason, Reason::Priority);
+    check(&g, "stack=1");
+    exec(&mut g, "settle");
+    check(&g, "pt 0=6/6");
 
-/// Jade Avenger ("Bushido 2") attacks. Blocked by Grizzly Bears, it becomes
-/// blocked and gets +2/+2 before damage, killing the Bears and surviving;
-/// unblocked, nothing triggers (CR 702.45a, 509.3c).
-#[test]
-fn bushido_pumps_when_the_creature_becomes_blocked() {
-    for blocked in [true, false] {
-        let mut g = Game::with_trace(
-            prepare(
-                board(&[JADE_AVENGER], TurnStep::BeginningCombat)
-                    .permanent_or_hand("Jade Avenger", 0, 0, false)
-                    .permanent_or_hand("Grizzly Bears", 1, 1, false),
-            ),
-            TraceMode::Detailed,
+    let b = "step=BeginCombat; 0B Jade Avenger; 1B Grizzly Bears; libs Island*6";
+    let mut g = setup(&[JADE_AVENGER], b);
+    exec(&mut g, "atk 0->1; blk 1->0; settle");
+    check(&g, "step=Blockers; pt 0=4/4");
+    exec(&mut g, "to EndCombat");
+    check(&g, "zone 0=B; zone 1=G1");
+    run(
+        &[JADE_AVENGER],
+        b,
+        "atk 0->1; blk -; to EndCombat",
+        "zone 0=B; zone 1=B; pt 0=2/2",
+    );
+
+    let g = run(
+        &[MINISTRANT_OF_OBLIGATION],
+        "0B Ministrant of Obligation; 1H Lightning Bolt; 1B Mountain; libs Island*6",
+        "pass; play 1 t=0 pay=2 check",
+        "zone 0=G0; tok 0=2",
+    );
+    for id in g.tokens(0, None) {
+        let c = id.card.0;
+        check(
+            &g,
+            &format!("pt {c}=1/1; col {c}=W,B; subtypes {c}=Spirit; has_kw {c}=flying"),
         );
-        let (avenger, bears) = (Driver::object(&g, 0), Driver::object(&g, 1));
-        for _ in 0..64 {
-            let d = Driver::request(&mut g, u64::MAX);
-            if g.state.rules.turn.step == TurnStep::DeclareBlockers
-                && d.reason == Reason::Priority
-                && g.state.rules.stack.is_empty()
-            {
-                break;
-            }
-            let answer = match &d.reason {
-                Reason::Priority => mtg_witness::temporary::pass(&d),
-                Reason::Attackers => d.attack(vec![(avenger, PlayerId(1))]),
-                Reason::Blockers => d.block(if blocked {
-                    vec![(bears, avenger)]
-                } else {
-                    vec![]
-                }),
-                other => panic!("unexpected decision {other:?}"),
-            };
-            g.respond(d.player, d.id, answer).unwrap();
-        }
-        assert_eq!(g.state.rules.turn.step, TurnStep::DeclareBlockers);
-        let expected = if blocked { pt(4, 4) } else { pt(2, 2) };
-        assert_eq!(power_toughness(&g, avenger), expected);
-        checked(&g);
-        drive(&mut g, &[], |g| {
-            g.state.rules.turn.step == TurnStep::EndCombat
-        });
-        assert_eq!(g.current(avenger).unwrap().zone, Zone::Battlefield);
-        assert_eq!(g.current(bears).is_err(), blocked);
-        assert_recoverable((&g).into());
     }
-}
-
-/// Ministrant of Obligation ("Afterlife 2") dies to Lightning Bolt; its
-/// controller creates two 1/1 white and black Spirit tokens with flying
-/// (CR 702.135a).
-#[test]
-fn afterlife_creates_flying_spirits_when_the_permanent_dies() {
-    let mut g = Game::with_trace(
-        prepare(
-            board(&[MINISTRANT_OF_OBLIGATION], TurnStep::PrecombatMain)
-                .permanent_or_hand("Ministrant of Obligation", 0, 0, false)
-                .permanent_or_hand("Lightning Bolt", 1, 1, true)
-                .permanent_or_hand("Mountain", 1, 1, false),
-        ),
-        TraceMode::Detailed,
-    );
-    let ministrant = Driver::object(&g, 0);
-    Driver::pass(&mut g);
-    Driver::cast(&mut g, CardId(1));
-    Driver::pick_object(&mut g, ministrant);
-    Driver::pay(&mut g, &[2]);
-    settle(&mut g);
-    assert!(g.current(ministrant).is_err());
-    let spirits: Vec<_> = g
-        .state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == Zone::Battlefield && g.state.rules.tokens.contains_key(&o.id.card))
-        .cloned()
-        .collect();
-    assert_eq!(spirits.len(), 2);
-    for spirit in &spirits {
-        assert_eq!(spirit.controller, PlayerId(0));
-        let c = g.characteristics(spirit.id).unwrap();
-        assert_eq!((c.power, c.toughness), pt(1, 1));
-        assert_eq!(c.colors, vec![Color::W, Color::B]);
-        assert_eq!(c.subtypes, vec!["Spirit".to_string()]);
-        let keywords = &g.copiable_definition(spirit.id).unwrap().keywords;
-        assert_eq!(keywords, &vec![KeywordAbility::Flying]);
-    }
-    assert_recoverable((&g).into());
 }

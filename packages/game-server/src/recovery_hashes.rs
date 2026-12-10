@@ -158,7 +158,7 @@ impl AfterHashPool {
             if actual.sequence != expected.sequence || actual.boundary != expected.boundary {
                 return Err("recovery hash result identity mismatch".into());
             }
-            if actual.digest? != expected.state_sha256 {
+            if Some(actual.digest?) != expected.state_sha256 {
                 return Err("operation after-State hash mismatch".into());
             }
         }
@@ -221,7 +221,7 @@ mod tests {
             expected: Head {
                 sequence,
                 boundary: game.rule_boundary(),
-                state_sha256: game.state_digest().unwrap(),
+                state_sha256: Some(game.state_digest().unwrap()),
             },
             game: game.fork(),
         }

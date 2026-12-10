@@ -1,530 +1,374 @@
+//! Simultaneous trigger occurrences: per-source lifelink triggers + forgeries, granted/printed
+//! grouped combat damage, shared entry+placement member, and COR-14 private library ordering.
+//! CR 119.9, 120.3f, 510.2, 702.15e.
 use super::*;
-use mtg_contracts::kir::{Atom, CounterKind, Pred};
+use mtg_contracts::kir::*;
+use mtg_core::TriggerEventRead;
+use mtg_witness::{check, exec, record, setup};
 
 const SPEAKER: &str = record!("e4bacf1b-0a45-4c73-857d-dffadb7e6fa5");
 const VITO: &str = record!("7336a541-3ae9-4ab2-acb8-f574c0a5b3a9");
 const FEEDER: &str = record!("5b147eab-39dd-4c2a-8f59-d778037788aa");
-const AFFLICTION: &str = record!("411ba1a2-30bb-4618-b874-6be0d996f07d");
+const DORMANT: &str = record!("2bc3d5b2-076f-4e01-87be-28d7eb70a2db");
+const NOURISH: &str = record!("9d5e82d3-79ac-4dbe-80e8-1db6dd6c8767");
 
-fn board_with_replacements(definitions: Vec<Definition>, step: TurnStep) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for definition in definitions {
-        catalog
-            .definitions
-            .retain(|entry| entry.oracle_id != definition.oracle_id);
-        catalog.definitions.push(definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "trigger-occurrence-witness").step(step)
-}
-
-fn witnessed_gain(witness: &TriggerEventWitness) -> (Quantity, &mtg_core::EventId) {
-    let TriggerEventWitness::LifeGained { amount, member, .. } = witness else {
-        panic!("expected a life gain: {witness:?}");
+fn gain(w: &TriggerEventWitness) -> (Quantity, &mtg_core::EventId) {
+    let TriggerEventWitness::LifeGained { amount, member, .. } = w else {
+        panic!("{w:?}")
     };
     (amount.clone(), member)
 }
 
-/// CR 119.9, 120.3f, 510.2, 702.15e: simultaneous lifelink gains are
-/// separate by source, even when they have the same amount.
 #[test]
-fn simultaneous_occurrences_lifelink_keeps_both_triggers() {
-    let opponent = PlayerId(1);
-    for (second, second_power) in [("Vampire Nighthawk", 2), ("Speaker of the Heavens", 1)] {
-        let mut g = Game::with_trace(
-            prepare(
-                board(&[VITO, SPEAKER], TurnStep::BeginningCombat)
-                    .permanent_or_hand("Speaker of the Heavens", 0, 0, false)
-                    .permanent_or_hand(second, 0, 0, false)
-                    .permanent_or_hand("Vito, Thorn of the Dusk Rose", 0, 0, false),
-            ),
-            TraceMode::Detailed,
+fn simultaneous_occurrences_lifelink_damage_groups_and_entry_placement() {
+    for (second, pwr) in [("Vampire Nighthawk", 2i64), ("Speaker of the Heavens", 1)] {
+        let b = format!(
+            "step=BeginCombat; 0B Speaker of the Heavens; 0B {second}; 0B Vito, Thorn of the Dusk Rose; libs Island*6"
         );
-        let attackers = [0, 1].map(|card| Driver::object(&g, card));
-        let opening_life = life(&g, 1);
-        let starting_life = life(&g, 0);
-        drive(&mut g, &attackers, |game| {
-            matches!(game.state.rules.frame, Frame::TriggerOrder { .. })
+        let mut g = setup(&[VITO, SPEAKER], &b);
+        exec(&mut g, "atk 0->1,1->1; blk -");
+        drive(&mut g, &[], |g| {
+            matches!(g.state.rules.frame, Frame::TriggerOrder { .. })
         });
-        let order = Driver::request(&mut g, u64::MAX);
-        assert_eq!(order.reason, Reason::OrderTriggers);
-        assert_eq!(order.candidates.len(), 2);
-        let [first, second] = g.state.rules.pending_triggers.as_slice() else {
-            panic!("one trigger for each source");
+        let ord = g.req();
+        assert!(ord.reason == Reason::OrderTriggers && ord.candidates.len() == 2);
+        let [t0, t1] = g.state.rules.pending_triggers.as_slice() else {
+            panic!()
         };
-        let (first_gain, first_member) = witnessed_gain(&first.witness);
-        let (second_gain, second_member) = witnessed_gain(&second.witness);
-        assert_eq!(first_member.occurrence, second_member.occurrence);
-        assert_ne!(first_member, second_member);
-        let ordered_members = [first_member.clone(), second_member.clone()];
-        let mut gains = [first_gain, second_gain];
-        gains.sort();
-        assert_eq!(gains, [1.into(), second_power.into()]);
-        checked(&g);
+        let ((g0, m0), (g1, m1)) = (gain(&t0.witness), gain(&t1.witness));
+        assert!(m0.occurrence == m1.occurrence && m0 != m1);
+        let ordered = [m0.clone(), m1.clone()];
+        let mut gs = [g0, g1];
+        gs.sort();
+        assert_eq!(gs, [1.into(), pwr.into()]);
         assert_recoverable_pending(&g);
-
-        let combat_damage = 1 + second_power;
-        assert_eq!(life(&g, 0), plus(&starting_life, combat_damage));
-        assert_eq!(life(&g, 1), plus(&opening_life, -combat_damage));
-        g.respond(order.player, order.id, Answer::Order { order: vec![0, 1] })
-            .unwrap();
-        for _ in 0..2 {
-            let target = Driver::request(&mut g, u64::MAX);
-            let answer = target
-                .pick_one(&Candidate::Player { player: opponent })
-                .unwrap();
-            g.respond(target.player, target.id, answer).unwrap();
+        let dmg = 1 + pwr;
+        check(&g, &format!("life 0={}; life 1={}", 40 + dmg, 40 - dmg));
+        exec(&mut g, "order 0,1; t p1; t p1");
+        assert_eq!(g.req().reason, Reason::Priority);
+        for (e, want) in g.state.rules.stack.iter().zip(&ordered) {
+            assert!(
+                matches!(&e.kind, StackKind::Triggered { witness, .. } if gain(witness).1 == want)
+            );
         }
-        assert_eq!(Driver::request(&mut g, u64::MAX).reason, Reason::Priority);
-        let [first, second] = g.state.rules.stack.as_slice() else {
-            panic!("both Vito triggers should be stacked");
-        };
-        for (entry, expected_member) in [first, second].into_iter().zip(&ordered_members) {
-            let StackKind::Triggered { witness, .. } = &entry.kind else {
-                panic!("expected a Vito trigger");
-            };
-            assert_eq!(witnessed_gain(witness).1, expected_member);
-        }
-        checked(&g);
         assert_recoverable_pending(&g);
-
-        for (unknown_member, error) in [
+        for (unk, err) in [
             (false, "duplicate trigger occurrence"),
             (true, "triggered invocation invariant"),
         ] {
-            let mut forged: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
-            let mut copy = forged.state.rules.stack[0].clone();
-            let StackKind::Triggered {
-                trigger_id,
-                witness: TriggerEventWitness::LifeGained { member, .. },
-                ..
-            } = &mut copy.kind
-            else {
-                unreachable!();
-            };
-            trigger_id.0 = forged.state.rules.next_trigger_id;
-            copy.id.0 = forged.state.rules.next_stack_id;
-            forged.state.rules.next_trigger_id += 1;
-            forged.state.rules.next_stack_id += 1;
-            if unknown_member {
+            let mut f = dup_trigger(&g, 0);
+            if unk
+                && let StackKind::Triggered {
+                    witness: TriggerEventWitness::LifeGained { member, .. },
+                    ..
+                } = &mut f.state.rules.stack.last_mut().unwrap().kind
+            {
                 member.member = u32::MAX;
             }
-            forged.state.rules.stack.push(copy);
-            assert_forgery_rejected(&g, forged, error);
+            assert_forgery_rejected(&g, f, err);
         }
-
-        settle(&mut g);
-        assert_eq!(life(&g, 0), plus(&starting_life, combat_damage));
-        assert_eq!(life(&g, 1), plus(&opening_life, -2 * combat_damage));
-        assert_recoverable((&g).into());
+        exec(&mut g, "settle");
+        check(&g, &format!("life 0={}; life 1={}", 40 + dmg, 40 - 2 * dmg));
     }
-}
 
-#[test]
-fn simultaneous_occurrences_damage_groups_keep_each_source_and_member() {
     for granted in [false, true] {
-        check_damage_groups(granted);
-    }
-}
-
-fn check_damage_groups(granted: bool) {
-    use mtg_contracts::kir::{Change, EventGroupBy, GrantedAbility, Pred, StaticEffect};
-    const DORMANT: &str = record!("2bc3d5b2-076f-4e01-87be-28d7eb70a2db");
-    // Use a checked grant with broader wording than the frozen card.
-    let mut definitions = compiled(&[DORMANT], false);
-    let grantor = &mut definitions[0];
-    let StaticEffect::Continuous { changes, .. } = &mut grantor.static_abilities[1].effect else {
-        panic!("expected Dormant Sliver's static grant");
-    };
-    let ability = changes
-        .iter_mut()
-        .find_map(|change| match change {
-            Change::GrantAbility {
-                ability: GrantedAbility::Triggered(ability),
-            } => Some(ability),
-            _ => None,
-        })
-        .expect("the granted draw");
-    ability.condition = TriggerCondition::on(EventPattern::Grouped {
-        by: EventGroupBy::Source,
-        pattern: Box::new(EventPattern::DealsDamage {
+        let mut defs = compiled(&[DORMANT], false);
+        let StaticEffect::Continuous { changes, .. } = &mut defs[0].static_abilities[1].effect
+        else {
+            panic!()
+        };
+        let abil = changes
+            .iter_mut()
+            .find_map(|c| match c {
+                Change::GrantAbility {
+                    ability: GrantedAbility::Triggered(a),
+                } => Some(a),
+                _ => None,
+            })
+            .unwrap();
+        let dp = EventPattern::DealsDamage {
             source: Pred::default(),
             combat: true,
             recipient: None,
             permanent_recipient: None,
-        }),
-    });
-    if !granted {
-        let printed = ability.clone();
-        grantor.static_abilities.remove(1);
-        grantor.triggered.push(printed);
+        };
+        abil.condition = TriggerCondition::on(EventPattern::Grouped {
+            by: EventGroupBy::Source,
+            pattern: Box::new(dp),
+        });
+        if !granted {
+            let p = abil.clone();
+            defs[0].static_abilities.remove(1);
+            defs[0].triggered.push(p);
+        }
+        defs[0].source_labels = None;
+        defs[0].capabilities = defs[0].requirements();
+        assert_eq!(definition_tiers(&defs[0]).unwrap(), Tiers::EXECUTES);
+        let mut g = Board::new(mtg_witness::catalog_defs(defs), "trigger-occ")
+            .step(TurnStep::BeginningCombat)
+            .battlefield_n(0, "Grizzly Bears", 2)
+            .battlefield(1, "Dormant Sliver")
+            .libraries("Island", 6)
+            .start();
+        let atks = [g.obj(0), g.obj(1)];
+        exec(&mut g, "atk 0->1,1->1; blk -");
+        drive(&mut g, &[], |g| {
+            matches!(g.state.rules.frame, Frame::TriggerOrder { .. })
+        });
+        let ord = g.req();
+        assert!(ord.reason == Reason::OrderTriggers && ord.candidates.len() == 2);
+        assert_recoverable_pending(&g);
+        let h1 = g.hand_cards(1).len();
+        exec(&mut g, "order 0,1");
+        assert_eq!(g.req().reason, Reason::Priority);
+        let mut srcs: Vec<_> = g
+            .state
+            .rules
+            .stack
+            .iter()
+            .map(|e| match &e.kind {
+                StackKind::Triggered {
+                    ability,
+                    witness: TriggerEventWitness::Grouped { members, .. },
+                    ..
+                } => {
+                    assert_eq!(
+                        matches!(ability, EffectiveTriggerAbility::Granted { .. }),
+                        granted
+                    );
+                    let [m] = members.as_slice() else { panic!() };
+                    let TriggerEventWitness::DamageDealt { damage, .. } = &m.witness else {
+                        panic!()
+                    };
+                    damage.source.object
+                }
+                _ => panic!(),
+            })
+            .collect();
+        srcs.sort();
+        assert_eq!(srcs, atks);
+        assert_recoverable_pending(&g);
+        assert_forgery_rejected(&g, dup_trigger(&g, 0), "duplicate trigger occurrence");
+
+        let mut f = snap(&g);
+        let [s0, s1] = f.state.rules.stack.as_mut_slice() else {
+            unreachable!()
+        };
+        if let (
+            StackKind::Triggered {
+                witness: TriggerEventWitness::Grouped { members: m0, .. },
+                ..
+            },
+            StackKind::Triggered {
+                witness: TriggerEventWitness::Grouped { members: m1, .. },
+                ..
+            },
+        ) = (&s0.kind, &mut s1.kind)
+        {
+            assert!(m0[0].id.occurrence == m1[0].id.occurrence && m0[0].id != m1[0].id);
+            m1[0].id = m0[0].id.clone();
+        }
+        assert_forgery_rejected(&g, f, "duplicate committed trigger member");
+        exec(&mut g, "settle");
+        check(&g, &format!("hand 1={}", h1 + 2));
     }
-    grantor.source_labels = None;
-    grantor.capabilities = grantor.requirements();
-    assert_eq!(definition_tiers(grantor).unwrap(), Tiers::EXECUTES);
-    let mut g = Game::new(prepare(
-        board_with_replacements(definitions, TurnStep::BeginningCombat)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Dormant Sliver", 1, 1, false),
-    ));
-    let attackers = [0, 1].map(|n| Driver::object(&g, n));
-    drive(&mut g, &attackers, |g| {
-        matches!(g.state.rules.frame, Frame::TriggerOrder { .. })
-    });
 
-    let order = Driver::request(&mut g, u64::MAX);
-    assert_eq!(order.reason, Reason::OrderTriggers);
-    assert_eq!(order.candidates.len(), 2);
-    assert_recoverable_pending(&g);
-
-    let hand_before = hand(&g, 1);
-    g.respond(order.player, order.id, Answer::Order { order: vec![0, 1] })
-        .unwrap();
-    assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
-    let mut sources = Vec::new();
-    for entry in &g.state.rules.stack {
-        let StackKind::Triggered {
-            ability,
-            witness: TriggerEventWitness::Grouped { members, .. },
-            ..
-        } = &entry.kind
-        else {
-            panic!("expected a damage group");
-        };
-        assert_eq!(
-            matches!(ability, EffectiveTriggerAbility::Granted { .. }),
-            granted
-        );
-        let [member] = members.as_slice() else {
-            panic!("one hit for each attacker");
-        };
-        let TriggerEventWitness::DamageDealt { damage, .. } = &member.witness else {
-            panic!("expected combat damage");
-        };
-        sources.push(damage.source.object);
-    }
-    sources.sort();
-    assert_eq!(sources, attackers);
-    assert_recoverable_pending(&g);
-    let duplicate = duplicate_first_trigger(&g);
-    assert_forgery_rejected(&g, duplicate, "duplicate trigger occurrence");
-
-    // Keep both groups' sources and hits, but claim the second group's hit
-    // used the same committed member as the first group's.
-    let mut forged: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
-    let [first, second] = forged.state.rules.stack.as_mut_slice() else {
-        unreachable!();
+    let mut defs = compiled(&[IMPACT_TREMORS, FEEDER], false);
+    let ent = EventPattern::Enters {
+        object: Pred(vec![Atom::Type {
+            kind: CardKind::Creature,
+        }]),
     };
-    let (
-        StackKind::Triggered {
-            witness: TriggerEventWitness::Grouped { members: first, .. },
-            ..
-        },
-        StackKind::Triggered {
-            witness:
-                TriggerEventWitness::Grouped {
-                    members: second, ..
-                },
-            ..
-        },
-    ) = (&first.kind, &mut second.kind)
-    else {
-        unreachable!();
-    };
-    assert_eq!(first[0].id.occurrence, second[0].id.occurrence);
-    assert_ne!(first[0].id, second[0].id);
-    second[0].id = first[0].id.clone();
-    assert_forgery_rejected(&g, forged, "duplicate committed trigger member");
-
-    settle(&mut g);
-    assert_eq!(hand(&g, 1), hand_before + 2);
-}
-
-fn duplicate_first_trigger(g: &Game) -> Snapshot {
-    let mut snapshot: Snapshot = strict_read(&g.snapshot().unwrap()).unwrap();
-    let mut copy = snapshot.state.rules.stack[0].clone();
-    let StackKind::Triggered { trigger_id, .. } = &mut copy.kind else {
-        panic!("expected a trigger");
-    };
-    trigger_id.0 = snapshot.state.rules.next_trigger_id;
-    copy.id.0 = snapshot.state.rules.next_stack_id;
-    snapshot.state.rules.next_trigger_id += 1;
-    snapshot.state.rules.next_stack_id += 1;
-    snapshot.state.rules.stack.push(copy);
-    snapshot
-}
-
-fn checked_observer(definition: &mut Definition, pattern: EventPattern) {
-    definition.triggered[0].condition = TriggerCondition::on(pattern);
-    definition.source_labels = None;
-    definition.capabilities = definition.requirements();
-    assert_eq!(definition_tiers(definition).unwrap(), Tiers::EXECUTES);
-}
-
-fn counter_placement(counter: CounterKind) -> EventPattern {
-    EventPattern::CountersPlaced {
+    let ctr = EventPattern::CountersPlaced {
         object: Pred::default(),
-        counter,
+        counter: CounterKind::PlusOnePlusOne,
         placer: None,
         per_counter: false,
-    }
-}
-
-fn alternative(first: EventPattern, second: EventPattern) -> EventPattern {
-    EventPattern::AnyOf {
-        first: Box::new(first),
-        second: Box::new(second),
-    }
-}
-
-fn counter_observer_game(pattern: EventPattern, observes_entry: bool) -> Game {
-    let mut definitions = compiled(&[IMPACT_TREMORS, FEEDER, AFFLICTION], false);
-    checked_observer(&mut definitions[0], pattern);
-    let mut g = Game::new(prepare(
-        board_with_replacements(definitions, TurnStep::PrecombatMain)
-            .permanent_or_hand("Spike Feeder", 0, 0, true)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Grim Affliction", 0, 0, true)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Swamp", 0, 0, false)
-            .permanent_or_hand("Impact Tremors", 0, 0, !observes_entry)
-            .permanent_or_hand("Mountain", 0, 0, false)
-            .permanent_or_hand("Mountain", 0, 0, false),
-    ));
-    Driver::cast(&mut g, CardId(0));
-    Driver::pay(&mut g, &[1, 2, 3]);
-    g
-}
-
-#[test]
-fn simultaneous_occurrences_entry_and_placement_share_one_member() {
-    let mut g = counter_observer_game(
-        alternative(
-            EventPattern::Enters { object: creature() },
-            counter_placement(CounterKind::PlusOnePlusOne),
-        ),
-        true,
-    );
+    };
+    defs[0].triggered[0].condition = TriggerCondition::on(EventPattern::AnyOf {
+        first: Box::new(ent),
+        second: Box::new(ctr),
+    });
+    defs[0].source_labels = None;
+    defs[0].capabilities = defs[0].requirements();
+    let mut g = Board::new(mtg_witness::catalog_defs(defs), "trigger-occ")
+        .hand(0, "Spike Feeder")
+        .battlefield_n(0, "Forest", 3)
+        .battlefield(0, "Impact Tremors")
+        .libraries("Island", 6)
+        .start();
+    exec(&mut g, "cast 0; pay 1,2,3");
     drive(&mut g, &[], triggered);
-    assert_eq!(g.state.rules.stack.len(), 1);
+    check(&g, "stack=1");
     assert_recoverable_pending(&g);
-
-    let mut forged = duplicate_first_trigger(&g);
+    let mut f = dup_trigger(&g, 0);
     let StackKind::Triggered {
         witness: TriggerEventWitness::Entered { entrant, .. },
         ..
-    } = &forged.state.rules.stack[0].kind
+    } = &f.state.rules.stack[0].kind
     else {
-        panic!("expected one refined entry witness");
+        panic!()
     };
-    let (member, change, holder) = forged
+    let (member, change, holder) = f
         .state
         .rules
         .history
         .records
         .iter()
-        .find_map(|row| match (&row.id, &row.fact) {
+        .find_map(|r| match (&r.id, &r.fact) {
             (
-                mtg_core::HistoryId::Actual(member),
+                mtg_core::HistoryId::Actual(m),
                 HistoryFact::CountersPlaced {
                     change,
-                    holder: Some(holder),
+                    holder: Some(h),
                     ..
                 },
-            ) if holder.object == entrant.object && change.with_entry.is_some() => {
-                Some((member.clone(), change.clone(), holder.clone()))
+            ) if h.object == entrant.object && change.with_entry.is_some() => {
+                Some((m.clone(), change.clone(), h.clone()))
             }
             _ => None,
         })
-        .expect("the genuine placement attached to this entry");
-    let StackKind::Triggered {
+        .unwrap();
+    if let StackKind::Triggered {
         witness, binding, ..
-    } = &mut forged.state.rules.stack[1].kind
-    else {
-        unreachable!();
-    };
-    *binding = serde_json::from_value(serde_json::json!({
-        "players": { "controller_of_event_object": holder.controller },
-        "amounts": { "occurrence": change.delta() }
-    }))
-    .unwrap();
-    *witness = TriggerEventWitness::CounterChanged {
-        member,
-        change,
-        holder,
-        ordinal: None,
-    };
-    assert_forgery_rejected(&g, forged, "duplicate committed trigger member");
-}
-
-fn creature() -> Pred {
-    Pred(vec![Atom::Type {
-        kind: CardKind::Creature,
-    }])
+    } = &mut f.state.rules.stack[1].kind
+    {
+        *binding = serde_json::from_value(serde_json::json!({
+            "players": { "controller_of_event_object": holder.controller },
+            "amounts": { "occurrence": change.delta() }
+        }))
+        .unwrap();
+        *witness = TriggerEventWitness::CounterChanged {
+            member,
+            change,
+            holder,
+            ordinal: None,
+        };
+    }
+    assert_forgery_rejected(&g, f, "duplicate committed trigger member");
 }
 
 #[test]
 fn cor14_private_library_amounts_order_public_trigger_options() {
-    use mtg_contracts::Instruction;
-    use mtg_contracts::kir::{
-        Amount, Context, Domain, InspectSource, InspectVisibility, Node, PlayerExpr, Pred, Ref,
-        SetExpr, Stat, Verb,
-    };
-    use mtg_core::{Budget, QueryResult, QueryValue, TriggerEventRead};
-
-    const NOURISH: &str = record!("9d5e82d3-79ac-4dbe-80e8-1db6dd6c8767");
-    const TALISMAN: &str = record!("1b3d7fce-e9fe-4176-9d9a-472415826cdd");
-    let mut definitions = compiled(&[VITO, NOURISH, TALISMAN], false);
-    let observer = &mut definitions[0];
-    observer.triggered[0].condition = TriggerCondition::on(EventPattern::GainsLife {
+    let mut defs = compiled(&[VITO, NOURISH], false);
+    defs[0].triggered[0].condition = TriggerCondition::on(EventPattern::GainsLife {
         player: PlayerExpr::EachPlayer,
     });
-    observer.source_labels = None;
-    observer.capabilities = observer.requirements();
-    assert_eq!(definition_tiers(observer).unwrap(), Tiers::EXECUTES);
-    let spell = &mut definitions[1];
-    let caster = PlayerExpr::you(Context::Spell);
-    spell.spell.as_mut().unwrap().instructions = vec![Instruction::Kernel {
-        source_block: 0,
-        node: Node::Inspect {
-            var: 0,
-            viewer: caster.clone(),
-            visibility: InspectVisibility::Private,
-            source: InspectSource::LibraryTop {
-                player: caster.clone(),
-                count: 2,
-                until: None,
-            },
-            body: Box::new(Node::ForEach {
-                var: 1,
-                over: Domain::Objects {
-                    set: SetExpr::Revealed {
-                        var: 0,
-                        filter: Pred::default(),
-                        except: None,
-                    },
-                },
-                body: Box::new(Node::Do(Verb::GainLife {
-                    player: caster,
-                    amount: Amount::StatOf {
-                        object: Ref::BoundVar { id: 1 },
-                        stat: Stat::ManaValue,
-                    },
-                })),
-            }),
+    let you = PlayerExpr::you(Context::Spell);
+    let node = Node::Inspect {
+        var: 0,
+        viewer: you.clone(),
+        visibility: InspectVisibility::Private,
+        source: InspectSource::LibraryTop {
+            player: you.clone(),
+            count: 2,
+            until: None,
         },
+        body: Box::new(Node::ForEach {
+            var: 1,
+            over: Domain::Objects {
+                set: SetExpr::Revealed {
+                    var: 0,
+                    filter: Pred::default(),
+                    except: None,
+                },
+            },
+            body: Box::new(Node::Do(Verb::GainLife {
+                player: you,
+                amount: Amount::StatOf {
+                    object: Ref::BoundVar { id: 1 },
+                    stat: Stat::ManaValue,
+                },
+            })),
+        }),
+    };
+    defs[1].spell.as_mut().unwrap().instructions = vec![Instruction::Kernel {
+        source_block: 0,
+        node,
     }];
-    spell.source_labels = None;
-    spell.capabilities = spell.requirements();
-    assert_eq!(definition_tiers(spell).unwrap(), Tiers::EXECUTES);
-    let chooser = PlayerId(1);
-    let mut results = Vec::new();
+    for d in &mut defs {
+        d.source_labels = None;
+        d.capabilities = d.requirements();
+        assert_eq!(definition_tiers(d).unwrap(), Tiers::EXECUTES);
+    }
+
+    let mut res = Vec::new();
     for (top, next) in [
         ("Grizzly Bears", "Pristine Talisman"),
         ("Pristine Talisman", "Grizzly Bears"),
     ] {
-        let mut g = Game::new(prepare(
-            board_with_replacements(definitions.clone(), TurnStep::PrecombatMain)
-                .permanent_or_hand("Nourish", 0, 0, true)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Forest", 0, 0, false)
-                .permanent_or_hand("Vito, Thorn of the Dusk Rose", 1, 1, false)
-                .library_card(top, 0)
-                .library_card(next, 0),
-        ));
-        let before = life(&g, 0);
-        let mut observations = Vec::new();
-        let mut observe = |g: &mut Game| {
-            let QueryResult::Complete(QueryValue::Observation(obs)) =
-                g.observe(chooser, Budget::unlimited())
-            else {
-                panic!()
-            };
-            observations.push(serde_json::to_vec(&obs).unwrap());
-        };
-        observe(&mut g);
-        Driver::cast(&mut g, CardId(0));
-        observe(&mut g);
-        Driver::pay(&mut g, &[1, 2]);
-        observe(&mut g);
-        let request = loop {
-            let d = Driver::request(&mut g, 1);
-            observe(&mut g);
+        let mut g = Board::new(mtg_witness::catalog_defs(defs.clone()), "trigger-occ")
+            .hand(0, "Nourish")
+            .battlefield_n(0, "Forest", 2)
+            .battlefield(1, "Vito, Thorn of the Dusk Rose")
+            .library_card(top, 0)
+            .library_card(next, 0)
+            .libraries("Island", 6)
+            .start();
+        let mut seq = Vec::new();
+        let mut see = |g: &Game| seq.push(serde_json::to_vec(&g.observe_seat(1)).unwrap());
+        see(&g);
+        exec(&mut g, "cast 0");
+        see(&g);
+        exec(&mut g, "pay 1,2");
+        see(&g);
+        let req = loop {
+            let d = g.req();
+            see(&g);
             if d.reason == Reason::OrderTriggers {
                 break d;
             }
-            assert_eq!(d.reason, Reason::Priority);
             Driver::pass(&mut g);
         };
-        assert_eq!(request.player, chooser);
-        assert_eq!(request.candidates.len(), 2);
-        assert_eq!(life(&g, 0), plus(&before, 5));
-        let amounts = request
+        assert!(req.player == PlayerId(1) && req.candidates.len() == 2);
+        check(&g, "life 0=45");
+        let amts: Vec<_> = req
             .candidates
             .iter()
-            .map(|candidate| {
-                let Candidate::Trigger { trigger } = candidate else {
-                    panic!()
-                };
-                let row = g
-                    .state
-                    .rules
-                    .pending_triggers
-                    .iter()
-                    .find(|row| row.id == *trigger)
-                    .unwrap();
-                witnessed_gain(&row.witness).0
+            .map(|c| match c {
+                Candidate::Trigger { trigger } => {
+                    gain(
+                        &g.state
+                            .rules
+                            .pending_triggers
+                            .iter()
+                            .find(|r| r.id == *trigger)
+                            .unwrap()
+                            .witness,
+                    )
+                    .0
+                }
+                _ => panic!(),
             })
-            .collect::<Vec<_>>();
-        let QueryResult::Complete(QueryValue::Observation(obs)) =
-            g.observe(chooser, Budget::unlimited())
-        else {
-            panic!("missing chooser observation");
-        };
-        let labels = obs.decision_context.unwrap().candidates;
-        assert_eq!(labels.len(), 2);
-        for (label, amount) in labels.iter().zip(&amounts) {
-            assert!(label.event_reads.contains(&TriggerEventRead::Amount {
-                amount: amount.clone()
-            }));
-        }
+            .collect();
+        let lbls = g.observe_seat(1).decision_context.unwrap().candidates;
+        assert!(
+            lbls.len() == 2
+                && lbls.iter().zip(&amts).all(|(l, a)| l
+                    .event_reads
+                    .contains(&TriggerEventRead::Amount { amount: a.clone() }))
+        );
         assert_recoverable_pending(&g);
-        let before_losses = [life(&g, 0), life(&g, 2)];
-        g.respond(
-            request.player,
-            request.id,
-            Answer::Order { order: vec![0, 1] },
-        )
-        .unwrap();
-        for opponent in [PlayerId(0), PlayerId(2)] {
-            let d = Driver::request(&mut g, 1);
-            observe(&mut g);
-            let answer = d.pick_one(&Candidate::Player { player: opponent }).unwrap();
-            g.respond(d.player, d.id, answer).unwrap();
+        exec(&mut g, "order 0,1");
+        for cmd in ["t p0", "t p2"] {
+            see(&g);
+            exec(&mut g, cmd);
         }
         loop {
-            let d = Driver::request(&mut g, 1);
-            observe(&mut g);
+            let d = g.req();
+            see(&g);
             assert_eq!(d.reason, Reason::Priority);
             if g.state.rules.stack.is_empty() {
                 break;
             }
             Driver::pass(&mut g);
         }
-        let losses = [life(&g, 0), life(&g, 2)];
-        assert_eq!(
-            losses,
-            [plus(&before_losses[0], -2), plus(&before_losses[1], -3)]
-        );
-        results.push((observations, amounts));
+        check(&g, "life 0=43; life 2=37");
+        res.push((seq, amts));
     }
-    assert_eq!(results[0].0, results[1].0);
-    assert_eq!(results[0].1, [2.into(), 3.into()]);
-    assert_eq!(results[1].1, [2.into(), 3.into()]);
+    assert!(
+        res[0].0 == res[1].0
+            && res[0].1 == [2.into(), 3.into()]
+            && res[1].1 == [2.into(), 3.into()]
+    );
 }

@@ -1,132 +1,27 @@
-//! A delayed move or sacrifice at the next end step captures every token the immediately preceding
-//! creation made, each as the incarnation that entered (CR 111.1, 400.7,
-//! 603.7c, 607.3), from exact current-cut source on private boards:
-//! - Rakdos Guildmage (activated) and Daring Piracy (triggered) exile their
-//!   token at the next end step.
-//! - Under Doubling Season the creation makes two tokens, and "it" names
-//!   both (CR 614.1, 614.16).
-//! - Activated during an end step, the trigger waits for the next turn's end
-//!   step, and a same-recipe token from an earlier activation is not touched.
-//! - A token that left the battlefield is not followed (CR 400.7).
-//! - A noncreature (Treasure) token is captured the same way.
-//! - The creator's instruction fixes membership even after the tokens cease to exist.
-//!
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! CR 111.1, 400.7, 603.7c–d, 607.3, 614.16: delayed resolution-trigger capture of created tokens.
 use mtg_core::testkit::*;
+use mtg_witness::{check, exec, record, reject_forged, setup};
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
-
-/// "{3}{B}, Discard a card: Target player loses 2 life. ... {3}{R}: Create a
-/// 1/1 red Goblin creature token with haste. Exile it at the beginning of
-/// the next end step."
 const RAKDOS_GUILDMAGE: &str = record!("650949ca-609b-46c5-bc6b-6f782cdcb6d2");
 const DOUBLING_SEASON: &str = record!("01546b7d-a233-4176-8843-d732074dc5b6");
 const TIDAL_WAVE: &str = record!("c5f5b7e5-af1e-4c8a-8d44-3e2152955d4e");
 const CONTROL_MAGIC: &str = record!("cd0d7141-46d2-4aa3-bc77-6b3b4513803e");
 
-const P0: PlayerId = PlayerId(0);
-/// Rakdos Guildmage's "{3}{R}: Create ..." activated ability.
-const GOBLIN: u32 = 1;
-
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("created-capture witness failed to lower: {result:?}");
-    };
-    *definition
-}
-
-fn board(definitions: Vec<Definition>) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.extend(definitions);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "s3d-d4-created-capture")
-        .step(TurnStep::PrecombatMain)
-        .seed([7; 32])
-}
-
-/// Card 0 is `source` on seat 0's battlefield, then `extra` cards, then
-/// `mountains` Mountains.
-fn game(
-    definitions: Vec<Definition>,
-    source: &str,
-    extra: &[(&str, bool)],
-    mountains: usize,
-) -> Game {
-    let mut b = board(definitions).permanent_or_hand(source, 0, 0, false);
-    for (name, hand) in extra {
-        b = b.permanent_or_hand(name, 0, 0, *hand);
-    }
-    for _ in 0..mountains {
-        b = b.permanent_or_hand("Mountain", 0, 0, false);
-    }
-    Game::new(b.libraries("Island", 8).prepare())
-}
-
-fn checked(g: &Game) {
-    g.validate_state().unwrap();
-    assert_recoverable(g.into());
-}
-
-/// Activate the Guildmage's token ability, paying with `lands`.
-fn activate(g: &mut Game, lands: &[u32]) {
-    Driver::action(
-        g,
-        Action::ActivateAbility {
-            object: Driver::object(g, 0),
-            ability: ActivatedAbilityIdentity::Printed { index: GOBLIN },
-        },
-    );
-    Driver::pay(g, lands);
-}
-
-/// Pass priority, declare no attackers or blockers, until `done` holds at a
-/// priority decision.
-fn run_until(g: &mut Game, quantum: u64, done: impl Fn(&Game, &Decision<Rules>) -> bool) {
+fn run_until(g: &mut Game, q: u64, done: impl Fn(&Game, &Decision<Rules>) -> bool) {
     for _ in 0..400 {
-        let d = Driver::request(g, quantum);
-        let answer = match d.reason {
+        let d = Driver::request(g, q);
+        let ans = match d.reason {
             Reason::Priority if done(g, &d) => return,
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(vec![]),
             Reason::Blockers => d.block(vec![]),
-            ref reason => panic!("unexpected decision {reason:?}"),
+            r => panic!("unexpected {r:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, ans);
     }
-    panic!("did not reach the expected priority at {:?}", g.turn());
+    panic!("never reached {:?}", g.turn());
 }
 
-fn settled(g: &Game, _: &Decision<Rules>) -> bool {
-    g.state.rules.stack.is_empty()
-}
-
-/// Seat 0 holds priority in turn `turn`'s end step with its trigger waiting.
-fn end_step_trigger(turn: u64) -> impl Fn(&Game, &Decision<Rules>) -> bool {
-    move |g, d| {
-        g.state.rules.turn.number == turn
-            && g.state.rules.turn.step == TurnStep::End
-            && !g.state.rules.stack.is_empty()
-            && d.player == P0
-    }
-}
-
-/// Turn `turn`'s end step after its triggers resolved.
-fn end_step_done(turn: u64) -> impl Fn(&Game, &Decision<Rules>) -> bool {
-    move |g, _| {
-        g.state.rules.turn.number == turn
-            && g.state.rules.turn.step == TurnStep::End
-            && g.state.rules.stack.is_empty()
-    }
-}
-
-/// The battlefield tokens.
 fn tokens(g: &Game) -> Vec<ObjectId> {
     g.state
         .rules
@@ -137,209 +32,178 @@ fn tokens(g: &Game) -> Vec<ObjectId> {
         .collect()
 }
 
-/// The objects any committed event moved to exile.
 fn exiled(g: &Game) -> Vec<ObjectId> {
     g.trace()
         .occurrences()
-        .filter_map(|event| event.actual.movement.as_ref())
-        .filter(|movement| movement.destination == Zone::Exile)
-        .map(|movement| movement.previous)
+        .filter_map(|e| e.actual.movement.as_ref())
+        .filter(|m| m.destination == Zone::Exile)
+        .map(|m| m.previous)
         .collect()
 }
 
-fn sacrificed(g: &Game) -> Vec<(u64, PlayerId, ObjectId)> {
-    g.trace()
-        .occurrences()
-        .filter_map(|event| match event.proposed {
-            ProposedEvent::Sacrifice { player, object } => Some((event.id.batch, player, object)),
-            _ => None,
-        })
-        .collect()
+fn at_end(turn: u64, trigger: bool) -> impl Fn(&Game, &Decision<Rules>) -> bool {
+    move |g, d| {
+        g.turn().number == turn
+            && g.turn().step == TurnStep::End
+            && (!g.state.rules.stack.is_empty()) == trigger
+            && (!trigger || d.player == PlayerId(0))
+    }
 }
 
-fn restore_rejection(g: &Game, edit: impl FnOnce(&mut serde_json::Value)) -> String {
-    let mut snapshot: serde_json::Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-    edit(&mut snapshot["state"]);
-    snapshot["state_sha256"] = mtg_contracts::digest(&snapshot["state"]).unwrap().into();
-    Game::restore(g.prepared.as_ref().clone(), &snapshot.to_string())
-        .err()
-        .expect("forged capture restored")
-}
-
-/// Rakdos Guildmage, activated in the precombat main phase and again in
-/// response to that token's end-step trigger. The first token is exiled at
-/// this end step. The second was made during the end step, so "next" is the
-/// following turn's end step (CR 603.7c), and the earlier trigger leaves this
-/// same-source, same-recipe token alone (CR 400.7, 607.3).
 #[test]
-fn rakdos_guildmage_exiles_each_token_at_its_next_end_step() {
-    for quantum in [1, u64::MAX] {
-        let mut g = game(vec![lowered(RAKDOS_GUILDMAGE)], "Rakdos Guildmage", &[], 8);
-        let turn = g.state.rules.turn.number;
-        activate(&mut g, &[1, 2, 3, 4]);
-        run_until(&mut g, quantum, settled);
+fn rakdos_guildmage_and_doubling_season_created_captures() {
+    for q in [1, u64::MAX] {
+        // Two activations: precombat token exiled this end step; end-step token waits until next turn's end step.
+        let mut g = setup(
+            &[RAKDOS_GUILDMAGE],
+            "any; profile=s3d-d4-created-capture; 0B Rakdos Guildmage; 0B Mountain*8; libs Island*8",
+        );
+        let turn = g.turn().number;
+        exec(&mut g, "use 0.1 pay=1..=4 prio");
+        run_until(&mut g, q, |g, _| g.state.rules.stack.is_empty());
         let [first] = tokens(&g)[..] else {
-            panic!("expected one Goblin: {:?}", tokens(&g));
+            panic!("one goblin")
         };
-        checked(&g);
-        run_until(&mut g, quantum, end_step_trigger(turn));
-        checked(&g);
-        activate(&mut g, &[5, 6, 7, 8]);
-        run_until(&mut g, quantum, settled);
+        exec(&mut g, "restore; recover");
+        run_until(&mut g, q, at_end(turn, true));
+        exec(&mut g, "restore; recover; use 0.1 pay=5..=8 prio");
+        run_until(&mut g, q, |g, _| g.state.rules.stack.is_empty());
         let [second] = tokens(&g)[..] else {
-            panic!("expected only the second Goblin: {:?}", tokens(&g));
+            panic!("second goblin")
         };
-        assert_ne!(second.card, first.card);
-        assert_eq!(exiled(&g), [first]);
-        checked(&g);
-        run_until(&mut g, quantum, |g, _| {
-            g.state.rules.turn.number == turn + 1 && g.state.rules.turn.step == TurnStep::End
+        assert!(second.card != first.card && exiled(&g) == [first]);
+        exec(&mut g, "restore; recover");
+        run_until(&mut g, q, |g, _| {
+            g.turn().number == turn + 1 && g.turn().step == TurnStep::End
         });
         assert_eq!(tokens(&g), [second]);
-        checked(&g);
-        run_until(&mut g, quantum, end_step_done(turn + 1));
-        assert!(tokens(&g).is_empty());
-        assert_eq!(exiled(&g), [first, second]);
-        checked(&g);
-    }
-}
+        exec(&mut g, "restore; recover");
+        run_until(&mut g, q, at_end(turn + 1, false));
+        assert!(tokens(&g).is_empty() && exiled(&g) == [first, second]);
+        exec(&mut g, "restore; recover");
 
-/// Under Doubling Season the creation makes two Goblins (CR 614.1, 614.16),
-/// and "it" names both: each is exiled at the end step (CR 111.1, 607.3).
-/// Validation rejects a capture that drops a member or names an object the
-/// creation did not make.
-#[test]
-fn doubling_season_goblins_are_both_exiled() {
-    for quantum in [1, u64::MAX] {
-        let mut g = game(
-            vec![lowered(RAKDOS_GUILDMAGE), lowered(DOUBLING_SEASON)],
-            "Rakdos Guildmage",
-            &[("Doubling Season", false)],
-            4,
+        // Doubling Season: captures both Goblins; forged capture mutations are rejected.
+        let mut g = setup(
+            &[RAKDOS_GUILDMAGE, DOUBLING_SEASON],
+            "any; profile=s3d-d4-created-capture; 0B Rakdos Guildmage; 0B Doubling Season; 0B Mountain*4; libs Island*8",
         );
-        let turn = g.state.rules.turn.number;
-        activate(&mut g, &[2, 3, 4, 5]);
-        run_until(&mut g, quantum, settled);
+        let turn = g.turn().number;
+        exec(&mut g, "use 0.1 pay=2..=5 prio");
+        run_until(&mut g, q, |g, _| g.state.rules.stack.is_empty());
         let goblins = tokens(&g);
         assert_eq!(goblins.len(), 2);
-        checked(&g);
-        forged_captures_are_rejected(&g, &goblins);
-        run_until(&mut g, quantum, end_step_trigger(turn));
-        checked(&g);
-        run_until(&mut g, quantum, end_step_done(turn));
-        assert!(tokens(&g).is_empty());
-        let mut moved = exiled(&g);
-        moved.sort();
-        assert_eq!(moved, goblins);
-        checked(&g);
-    }
-}
-
-/// The capture is private state; reach it through the snapshot encoding.
-fn forged_captures_are_rejected(g: &Game, goblins: &[ObjectId]) {
-    let forge = |edit: &dyn Fn(&mut Vec<serde_json::Value>)| {
-        restore_rejection(g, |state| {
-            let rows = state["resolution_triggers"].as_object_mut().unwrap();
-            assert_eq!(rows.len(), 1);
-            let row = rows.values_mut().next().unwrap();
-            let created = row["capture"]["created"].as_array_mut().unwrap();
-            assert_eq!(created.len(), goblins.len());
-            edit(created);
-        })
-    };
-    let invariant = "resolution trigger created capture invariant";
-    // One member of the creation alone: the other has the same source,
-    // recipe and entry, so the capture is not the whole creation.
-    assert_eq!(forge(&|created| drop(created.pop())), invariant);
-    assert_eq!(forge(&Vec::clear), invariant);
-    // A member the creation did not make: a Mountain.
-    let mountain = serde_json::to_value(Driver::object(g, 2)).unwrap();
-    assert_eq!(forge(&|created| created[1] = mountain.clone()), invariant);
-    // The Guildmage itself, a nontoken.
-    let source = serde_json::to_value(Driver::object(g, 0)).unwrap();
-    assert_eq!(forge(&|created| created[0] = source.clone()), invariant);
-}
-
-/// Tidal Wave creates the complete set, then its delayed ability sacrifices
-/// the members its controller can still sacrifice (CR 603.7d, 701.21a).
-#[test]
-fn tidal_wave_sacrifices_its_controlled_walls_after_the_spell_leaves() {
-    for quantum in [1, u64::MAX] {
-        for steal in [false, true] {
-            let mut g = Game::new(
-                board(vec![
-                    lowered(TIDAL_WAVE),
-                    lowered(DOUBLING_SEASON),
-                    lowered(CONTROL_MAGIC),
-                ])
-                .permanent_or_hand("Tidal Wave", 0, 0, true)
-                .permanent_or_hand("Doubling Season", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Island", 0, 0, false)
-                .permanent_or_hand("Control Magic", 1, 1, true)
-                .permanent_or_hand("Island", 1, 1, false)
-                .permanent_or_hand("Island", 1, 1, false)
-                .permanent_or_hand("Island", 1, 1, false)
-                .permanent_or_hand("Island", 1, 1, false)
-                .libraries("Island", 8)
-                .prepare(),
-            );
-            let turn = g.turn().number + 1;
-            run_until(&mut g, quantum, |g, d| {
-                g.turn().number == turn
-                    && g.turn().step == TurnStep::PrecombatMain
-                    && d.player == P0
-            });
-            Driver::cast(&mut g, CardId(0));
-            Driver::pay(&mut g, &[2, 3, 4]);
-            run_until(&mut g, quantum, settled);
-            let [first, second] = tokens(&g)[..] else {
-                panic!("expected two Walls")
-            };
-            let spell = Driver::object(&g, 0);
-            assert_eq!(g.zone(spell), Some(Zone::Graveyard { owner: P0 }));
-            checked(&g);
-            assert_eq!(
-                restore_rejection(&g, |state| {
-                    let row = state["resolution_triggers"]
+        exec(&mut g, "restore; recover");
+        let (mtn, src) = (
+            serde_json::to_value(g.obj(2)).unwrap(),
+            serde_json::to_value(g.obj(0)).unwrap(),
+        );
+        #[allow(clippy::type_complexity)]
+        let edits: [&dyn Fn(&mut Vec<serde_json::Value>); 4] = [
+            &|c| drop(c.pop()),
+            &Vec::clear,
+            &|c| c[1] = mtn.clone(),
+            &|c| c[0] = src.clone(),
+        ];
+        for edit in edits {
+            reject_forged(
+                &g,
+                |s| {
+                    let c = s["resolution_triggers"]
                         .as_object_mut()
                         .unwrap()
                         .values_mut()
                         .next()
+                        .unwrap()["capture"]["created"]
+                        .as_array_mut()
                         .unwrap();
-                    row["creator_program"]["mode"] = 1.into();
-                }),
-                "missing resolution trigger creator program"
+                    assert_eq!(c.len(), 2);
+                    edit(c);
+                },
+                "resolution trigger created capture invariant",
             );
+        }
+        run_until(&mut g, q, at_end(turn, true));
+        exec(&mut g, "restore; recover");
+        run_until(&mut g, q, at_end(turn, false));
+        let mut moved = exiled(&g);
+        moved.sort();
+        assert!(tokens(&g).is_empty() && moved == goblins);
+        exec(&mut g, "restore; recover");
+    }
+}
 
+#[test]
+fn tidal_wave_sacrifices_controlled_walls_after_spell_leaves() {
+    for q in [1, u64::MAX] {
+        for steal in [false, true] {
+            let mut g = setup(
+                &[TIDAL_WAVE, DOUBLING_SEASON, CONTROL_MAGIC],
+                "any; profile=s3d-d4-created-capture; seed=7; unstarted; 0H Tidal Wave; 0B Doubling Season; 0B Island*3; 1H Control Magic; 1B Island*4; libs Island*8",
+            );
+            let turn = g.turn().number + 1;
+            run_until(&mut g, q, |g, d| {
+                g.turn().number == turn
+                    && g.turn().step == TurnStep::PrecombatMain
+                    && d.player == PlayerId(0)
+            });
+            exec(&mut g, "cast 0; pay 2..=4");
+            run_until(&mut g, q, |g, _| g.state.rules.stack.is_empty());
+            let [first, second] = tokens(&g)[..] else {
+                panic!("two walls")
+            };
+            let spell = g.obj(0);
+            check(&g, "zone 0=G0");
+            exec(&mut g, "restore; recover");
+            reject_forged(
+                &g,
+                |s| {
+                    s["resolution_triggers"]
+                        .as_object_mut()
+                        .unwrap()
+                        .values_mut()
+                        .next()
+                        .unwrap()["creator_program"]["mode"] = 1.into();
+                },
+                "missing resolution trigger creator program",
+            );
             if steal {
-                let p1 = PlayerId(1);
-                run_until(&mut g, quantum, |_, decision| decision.player == p1);
-                Driver::cast(&mut g, CardId(5));
+                run_until(&mut g, q, |_, d| d.player == PlayerId(1));
+                exec(&mut g, "cast 5");
                 Driver::pick_object(&mut g, first);
-                Driver::pay(&mut g, &[6, 7, 8, 9]);
-                run_until(&mut g, quantum, settled);
-                assert_eq!(g.current(first).unwrap().controller, p1);
+                exec(&mut g, "pay 6..=9");
+                run_until(&mut g, q, |g, _| g.state.rules.stack.is_empty());
+                assert_eq!(g.current(first).unwrap().controller, PlayerId(1));
             }
-            run_until(&mut g, quantum, end_step_trigger(turn));
-            let trigger = g.state.rules.stack.last().unwrap();
-            assert_eq!(trigger.controller, P0);
-            let source = trigger.source.unwrap();
-            assert_eq!(source.card, spell.card);
-            assert!(source.incarnation < spell.incarnation);
-            checked(&g);
-            run_until(&mut g, quantum, end_step_done(turn));
-            let moves = sacrificed(&g);
+            run_until(&mut g, q, at_end(turn, true));
+            let trig = g.top().unwrap();
+            let tsrc = trig.source.unwrap();
+            assert!(
+                trig.controller == PlayerId(0)
+                    && tsrc.card == spell.card
+                    && tsrc.incarnation < spell.incarnation
+            );
+            exec(&mut g, "restore; recover");
+            run_until(&mut g, q, at_end(turn, false));
+            let moves: Vec<_> = g
+                .trace()
+                .occurrences()
+                .filter_map(|e| match e.proposed {
+                    ProposedEvent::Sacrifice { player, object } => {
+                        Some((e.id.batch, player, object))
+                    }
+                    _ => None,
+                })
+                .collect();
             let batch = moves[0].0;
             if steal {
-                assert_eq!(moves, [(batch, P0, second)]);
-                assert_eq!(tokens(&g), [first]);
+                assert!(moves == [(batch, PlayerId(0), second)] && tokens(&g) == [first]);
             } else {
-                assert_eq!(moves, [(batch, P0, first), (batch, P0, second)]);
-                assert!(tokens(&g).is_empty());
+                assert!(
+                    moves == [(batch, PlayerId(0), first), (batch, PlayerId(0), second)]
+                        && tokens(&g).is_empty()
+                );
             }
-            checked(&g);
+            exec(&mut g, "restore; recover");
         }
     }
 }

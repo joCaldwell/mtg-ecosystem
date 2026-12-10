@@ -1,6 +1,6 @@
 /** A real seat consumer for the finite pass/draw policy; no trusted engine APIs. */
 import {
-  GameClient, HttpError, ProtocolError, TransportError, PROTOCOL_VERSION,
+  GameClient, HttpError, ProtocolError, TransportError, PROTOCOL_VERSION, resolvePage,
   type CommandEnvelope, type Observation, type Answer, type Shape,
   type PublicManifest, type RulesResult,
 } from '../client.ts';
@@ -237,7 +237,7 @@ export async function runFoundationsConsumer(input: ConsumerBootstrap, options: 
       active();
       let more: boolean;
       do {
-        const page = await request(signal => client.poll({ after: cursor, limit: 32, waitMs: 20_000, signal }));
+        const page = await resolvePage(observation ?? null, await request(signal => client.poll({ after: cursor, limit: 32, waitMs: 20_000, signal })));
         counts.poll_pages++;
         for (const entry of page.entries) {
           counts.publications++;

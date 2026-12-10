@@ -17,8 +17,8 @@ export function AccountCard() {
   async function remove() {setBusy(true);setError(null);try{await api.deleteAccount(handle);location.assign("/");}catch(e){setError(`Couldn't delete your account. ${errorWords(e)}`);}finally{setBusy(false);}}
   async function signOut(){try{await api.signOut();location.assign("/");}catch(e){failed(`Couldn't sign out. ${errorWords(e)}`,signOut);}}
   return <section><Stack gap={4}>
-    <Text as="h2" size="lg" weight="bold">Account · @{user.handle}</Text>
-    <Text tone="muted">{user.display_name}</Text>
+    <Text as="h2" size="lg" weight="bold">Account</Text>
+    <Text tone="muted">{user.display_name}, @{user.handle}</Text>
     <Row gap={3} wrap><Button onClick={download} disabled={busy}>Export all my data</Button><Button onClick={signOut} disabled={busy}>Sign out</Button><Button tone="cut" icon={<Icon name="trash" />} disabled={!user.can_delete || busy} onClick={()=>setConfirm(true)}>Delete account</Button></Row>
     {user.deletion_reason && <Text tone="muted" size="sm">{user.deletion_reason}</Text>}
   </Stack>{confirm && <Dialog title="Delete your account?" width="sm" onClose={()=>setConfirm(false)} footer={<><Button variant="ghost" data-autofocus onClick={()=>setConfirm(false)}>Keep account</Button><Button variant="primary" tone="cut" onClick={remove} disabled={handle !== user.handle || busy}>Delete account</Button></>}>

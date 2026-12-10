@@ -53,6 +53,10 @@
   margin-left: var(--s-1);
 }
 
+.add, .cut { flex: none; font-weight: 600; }
+.add { color: var(--add); }
+.cut { color: var(--cut); }
+
 .purpose {
   display: block;
   overflow: hidden;
@@ -77,6 +81,10 @@
 
 .bold .name {
   font-weight: 600;
+}
+
+.row:has(.add, .cut) .name {
+  font-weight: 700;
 }
 
 /* The selection outline also reads over inspection and review backgrounds. */

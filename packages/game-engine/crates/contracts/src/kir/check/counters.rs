@@ -1,12 +1,236 @@
-//! Counter operands (CR 122).
+//! Counter verbs: put, give, proliferate and remove counters (CR 122,
+//! 701.34).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
-impl Walk<'_, '_> {
-    pub(super) fn audit_player_counters(
+pub(super) struct Counters;
+
+impl VerbDesc for Counters {
+    fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
+        match verb {
+            Verb::GiveCounters { player, amount, .. } => {
+                walk.player(player)?;
+                walk.amount(amount)
+            }
+            Verb::RemoveCounters { from, amount, .. } => {
+                if *amount <= Quantity::zero() {
+                    return kind("counter removal amount must be positive");
+                }
+                walk.expect(from, &[RefKind::Object], "counter removal target")
+                    .map(|_| ())
+            }
+            Verb::AddExistingCounters {
+                on,
+                players,
+                amount,
+            } => {
+                walk.set(on)?;
+                walk.player(players)?;
+                walk.amount(amount)
+            }
+            // CR 122.6, 608.2c: each clause is one part; a repeated
+            // (recipients, kind) pair is one clause written twice.
+            Verb::PutCounters { parts } => {
+                if parts.is_empty() {
+                    return kind("empty counter parts");
+                }
+                for (
+                    index,
+                    CounterPart {
+                        on,
+                        counter,
+                        amount,
+                    },
+                ) in parts.iter().enumerate()
+                {
+                    if matches!(counter, CounterKind::Named { name } if name.is_empty()) {
+                        return kind("empty counter name");
+                    }
+                    if parts[..index]
+                        .iter()
+                        .any(|earlier| earlier.on == *on && earlier.counter == *counter)
+                    {
+                        return kind("repeated counter part");
+                    }
+                    walk.set(on)?;
+                    walk.amount(amount)?;
+                }
+                walk.part_reads(&parts.iter().map(|part| &part.amount).collect::<Vec<_>>())
+            }
+            _ => foreign(verb),
+        }
+    }
+
+    fn audit(
         &self,
-        player: &PlayerExpr,
+        walk: &Walk<'_, '_>,
+        verb: &Verb,
+        evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
+    ) -> Result<Tiers, KirError> {
+        match (verb, evaluated) {
+            // CR 122.6, 608.2c: the placement is as hosted as its least
+            // hosted part.
+            (_, Some((_, Evaluated::Counters { parts }))) => {
+                let mut tiers = Tiers::HOSTING;
+                for CounterPart {
+                    on,
+                    counter,
+                    amount,
+                } in parts
+                {
+                    walk.audit_quantity(amount)?;
+                    tiers = tiers.meet(walk.audit_evaluated_counters(on, counter, amount)?);
+                }
+                Ok(tiers)
+            }
+            // CR 701.34a: the chosen permanents and players (both bound by
+            // enclosing choices) get a fixed number more of each kind.
+            (_, Some((_, Evaluated::ExistingCounters { amount, .. }))) => {
+                if amount.as_fixed().is_none() {
+                    return unaudited("existing counter amount");
+                }
+                Ok(Tiers::EXECUTES)
+            }
+            (Verb::GiveCounters { player, amount, .. }, None) => {
+                walk.audit_player_counters(player, amount)?;
+                Ok(Tiers::EXECUTES)
+            }
+            (
+                Verb::RemoveCounters {
+                    from,
+                    counter,
+                    amount,
+                },
+                None,
+            ) => match from {
+                // CR 113.6, 113.7: the source of an activated or triggered
+                // ability that functions on the battlefield.
+                Ref::Source
+                    if walk.env.context != Context::Spell
+                        && walk.env.source_zone == FunctioningZone::Battlefield
+                        && counter.admitted()
+                        && *amount > Quantity::zero() =>
+                {
+                    Ok(Tiers::EXECUTES)
+                }
+                Ref::Target { slot }
+                    if counter.admitted()
+                        && *amount > Quantity::zero()
+                        && walk.domain(*slot)?.is_battlefield_permanent() =>
+                {
+                    Ok(Tiers::EXECUTES)
+                }
+                _ => unaudited("counter removal recipient or amount"),
+            },
+            _ => foreign(verb),
+        }
+    }
+
+    fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
+        match verb {
+            Verb::GiveCounters { .. } => unaudited("keyword action needs a top-level instruction"),
+            Verb::RemoveCounters { .. } => unaudited("counter removal needs a direct instruction"),
+            _ => nested_default(verb),
+        }
+    }
+
+    fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
+        match verb {
+            Verb::GiveCounters { .. } => {
+                out.insert(Capability::PlayerCountersV1);
+            }
+            // CR 701.34a.
+            Verb::AddExistingCounters { .. } => {
+                out.insert(Capability::ProliferateV1);
+            }
+            Verb::PutCounters { parts } => {
+                for part in parts {
+                    capabilities(&part.counter, &part.amount, out);
+                }
+            }
+            Verb::RemoveCounters {
+                counter: CounterKind::Lore,
+                ..
+            } => {
+                out.insert(Capability::SagaV1);
+            }
+            Verb::RemoveCounters { .. } => {}
+            _ => foreign(verb),
+        }
+    }
+}
+
+impl Walk<'_, '_> {
+    /// CR 122.1, 122.6: every recipient gets the same number of counters in
+    /// one placement.
+    fn audit_evaluated_counters(
+        &self,
+        on: &SetExpr,
+        counter: &CounterKind,
         amount: &Amount,
-    ) -> Result<(), KirError> {
+    ) -> Result<Tiers, KirError> {
+        if !counter.admitted() {
+            return unaudited("verb");
+        }
+        match on {
+            SetExpr::One { object } => match object {
+                Ref::Source
+                | Ref::AttachedTo
+                | Ref::EventObject { .. }
+                | Ref::BoundVar { .. }
+                | Ref::CostResult { .. } => {}
+                Ref::Target { slot } => self.audit_counter_target_domain(*slot)?,
+                _ => return unaudited("counter recipient"),
+            },
+            SetExpr::Matching {
+                zone: ZoneExpr::Battlefield,
+                filter,
+            } => self.audited_relative_filter(filter)?,
+            SetExpr::Pool {
+                pool: Ref::BoundVar { .. } | Ref::StepResult { .. },
+            } => {}
+            SetExpr::LiveResult {
+                zone: ResultZone::Battlefield,
+                ..
+            } => {}
+            SetExpr::EventMembers { role } => self.event_members(*role)?,
+            // CR 608.2b, 608.2f: one placement on each legal target of the
+            // counted occurrence.
+            SetExpr::Targets { slots } => {
+                for slot in slots {
+                    self.audit_counter_target_domain(*slot)?;
+                }
+            }
+            _ => return unaudited("counter recipient"),
+        }
+        let fixed = amount.as_fixed().is_some_and(|n| *n >= Quantity::from(1));
+        if *counter == CounterKind::PlusOnePlusOne && fixed {
+            if *on == SetExpr::source() {
+                return Ok(Tiers::HOSTING);
+            }
+            if let SetExpr::One {
+                object: Ref::Target { slot },
+            } = on
+                && self.creature_target(*slot)?
+            {
+                return Ok(Tiers::HOSTING);
+            }
+        }
+        Ok(Tiers::EXECUTES)
+    }
+
+    /// CR 122.1, 122.1a-b, 208.3: counters can be placed on any permanent the
+    /// target domain admits. P/T and keyword counters act while their meaning applies.
+    fn audit_counter_target_domain(&self, slot: u32) -> Result<(), KirError> {
+        match self.domain(slot)? {
+            TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent => {
+                Ok(())
+            }
+            _ => unaudited("counter target domain"),
+        }
+    }
+
+    fn audit_player_counters(&self, player: &PlayerExpr, amount: &Amount) -> Result<(), KirError> {
         if !player.is_you() && !player.is_opponents_of_you() {
             return unaudited("player counter recipient");
         }

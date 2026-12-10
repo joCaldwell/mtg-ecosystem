@@ -16,8 +16,9 @@ export interface StepperProps extends TextFieldProps {
   downDisabled?: boolean;
 }
 
-/** A number you can type or nudge. Arrows with shafts, side by side: nothing
- *  here opens a list, and each button is a whole target at every width. */
+/** A number you can type or nudge: down on the left, up on the right, the
+ *  number centred between. Nothing here opens a list, and each button is a
+ *  whole target at every width. */
 export const Stepper = forwardRef<HTMLInputElement, StepperProps>(function Stepper(
   { onStepUp, onStepDown, upLabel, downLabel, upDisabled = false, downDisabled = false, className, disabled, ...rest },
   ref,
@@ -36,8 +37,8 @@ export const Stepper = forwardRef<HTMLInputElement, StepperProps>(function Stepp
   );
   return (
     <span className={cx(styles.stepper, className)}>
-      <TextField ref={ref} className={styles.input} inputMode="numeric" disabled={disabled} {...rest} />
       {arrow("arrowDown", downLabel, downDisabled || !!disabled, onStepDown)}
+      <TextField ref={ref} className={styles.input} inputMode="numeric" disabled={disabled} {...rest} />
       {arrow("arrowUp", upLabel, upDisabled || !!disabled, onStepUp)}
     </span>
   );

@@ -41,8 +41,6 @@ export interface ReadOnlyDeckProps {
   header?: ReactNode;
   /** The public page's lead: heads the side column, which then carries no price or thesis of its own. */
   lead?: ReactNode;
-  /** Drawn between the header and the list: the phone's waiting-changes strip. */
-  notice?: ReactNode;
   /** A shared deck's comments (§19.3): the side panel becomes Brief, Stats and this tab. */
   comments?: { label: string; open?: boolean; panel: ReactNode };
 }
@@ -73,7 +71,7 @@ function usePublicView(): DeckViewModel {
   }), [layout]);
 }
 
-function ReadOnlyBody({ model, header, lead, notice, comments, useView = usePublicView }: ReadOnlyDeckProps) {
+function ReadOnlyBody({ model, header, lead, comments, useView = usePublicView }: ReadOnlyDeckProps) {
   const ui = useDeckUi();
   // With the lead holding the thesis and price, a reader's Brief may have nothing left.
   const briefEmpty = !!lead && model.viewer && !model.brief.constraints_md.trim() && model.engines.length === 0
@@ -109,7 +107,6 @@ function ReadOnlyBody({ model, header, lead, notice, comments, useView = usePubl
           if (event.key === "Escape" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) ui.cancelCardLookup();
         }}>
           {header}
-          {notice}
           <div className={styles.body} data-lead={lead ? "" : undefined}>
             {lead && <div className={styles.lead}>{lead}</div>}
             <section id="deck-list" tabIndex={-1} className={styles.list} aria-label="Deck list">

@@ -1,4 +1,4 @@
-import type { PaymentAdviceResponse, PublicManifest, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
+import type { Observation, PassStops, PaymentAdviceResponse, PublicManifest, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import type { ExternalStore } from './contracts.ts';
 import { CommandLifecycle, disabledCommand, journalBinding, type CommandContext, type CommandEffects, type CommandSnapshot, type DecisionIntent } from './command.ts';
@@ -10,12 +10,22 @@ export interface ReadTransport {
   retryAfter?(): number;
   manifest(signal: AbortSignal): Promise<PublicManifest>;
   resume(signal: AbortSignal): Promise<SeatResume>;
-  poll(after: string, signal: AbortSignal): Promise<StreamPage>;
+  /** Entries with changes applied to `base`; null when they do not reach the
+   *  host's digest, so the caller reads a full view. */
+  poll(after: string, signal: AbortSignal, base: Observation | null): Promise<StreamPage | null>;
   /** Null means an explicit missing metadata response, never failed validation. */
   presentation(signal: AbortSignal): Promise<PresentationArtifact | null>;
   /** Core's read-only preview of the seat's current payment, bound to the
    * decision token and the revision it was offered at. */
   paymentAdvice?(revision: string, token: string, signal: AbortSignal): Promise<PaymentAdviceResponse>;
+  /** The host answers for the seat: its pass stops, and auto-pay of the
+   * open payment decision. True when the payment moved past that decision. */
+  autopilot?(request: AutopilotAsk, signal: AbortSignal): Promise<boolean>;
+}
+/** The seat's pass stops (none: the host passes nothing) and the payment to auto-pay. */
+export interface AutopilotAsk {
+  readonly stops: { readonly [K in keyof PassStops]: PassStops[K] extends readonly (infer T)[] ? readonly T[] : PassStops[K] } | null;
+  readonly pay?: { readonly revision: string; readonly token: string };
 }
 export interface Authorization { readonly binding: ReadBinding; readonly transport: ReadTransport; readonly commands?: CommandEffects }
 export interface SessionEffects<Input> {
@@ -91,6 +101,12 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     if (!run || !this.#current(run) || !run.transport?.paymentAdvice) return null;
     return run.transport.paymentAdvice(request.revision, request.token, AbortSignal.any([signal, run.cancel.signal]));
   };
+  /** Sets the seat's autopilot; null without a current session. */
+  autopilot = async (request: AutopilotAsk, signal?: AbortSignal): Promise<boolean | null> => {
+    const run = this.#run;
+    if (!run || !this.#current(run) || !run.transport?.autopilot) return null;
+    return run.transport.autopilot(request, signal ? AbortSignal.any([signal, run.cancel.signal]) : run.cancel.signal);
+  };
   submitIntent = async (intent: DecisionIntent): Promise<void> => { await this.#run?.commands?.submitIntent(intent); };
   retryCommand = async (): Promise<void> => { await this.#run?.commands?.reconcile(true); };
   cancelQueuedCommand = async (): Promise<void> => { await this.#run?.commands?.cancelQueued(); };
@@ -128,20 +144,26 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
         try {
           if (!initialized) {
             this.#update({ connection: 'authenticating' });
+            // The opening reads run at once (each is a relay round trip); the
+            // resume is checked only after the manifest and presentation are.
+            const resuming = transport.resume(signal);
+            resuming.catch(() => {});
             let assets: VerifiedReads | undefined = verification?.reads;
             if (!assets) {
+              const presenting = transport.presentation(signal);
+              presenting.catch(() => {});
               if (!verification) {
                 const manifest = await transport.manifest(signal);
                 if (!this.#current(run)) return;
                 checkManifest(binding, manifest);
                 verification = { manifest: immutable(manifest) };
               }
-              const metadata = await transport.presentation(signal);
+              const metadata = await presenting;
               if (!this.#current(run)) return;
               if (metadata && metadata.catalog_sha256 !== binding.catalog_sha256) throw new SessionFailure('incompatible');
               assets = verification.reads = immutable({ manifest: verification.manifest, metadata });
             }
-            const read = resumeRead(binding, this.#snapshot.read, await transport.resume(signal));
+            const read = resumeRead(binding, this.#snapshot.read, await resuming);
             if (!this.#current(run)) return;
             const { metadata } = assets;
             this.#update({ read, trail: extendTrail(this.#snapshot.trail, read), metadata, metadataMissing: metadata === null });
@@ -159,15 +181,20 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
             const current = this.#snapshot.read!;
             const pollCancel = this.#effects.cancellation();
             run.pollCancel = pollCancel;
-            let page: StreamPage;
-            try { page = await transport.poll(current.next, pollCancel.signal); }
+            // Changes apply to the current view; when they do not lead to the
+            // host's digest, a full view (resume) replaces it.
+            const base = current.state.status === 'available' ? current.state.observation : null;
+            let full: StreamPage | null;
+            try { full = await transport.poll(current.next, pollCancel.signal, base); }
             finally { if (run.pollCancel === pollCancel) run.pollCancel = null; }
             if (!this.#current(run)) return;
-            empty = page.entries.length === 0;
-            const read = streamRead(binding, current, page);
+            empty = full?.entries.length === 0;
+            const resumed = full ? null : await transport.resume(signal);
+            if (!this.#current(run)) return;
+            const read = full ? streamRead(binding, current, full) : resumeRead(binding, current, resumed!);
             // One publish (one render) carries the view and the move it settled.
             const command = run.commands?.settle(position(read));
-            this.#update({ read, trail: extendTrail(this.#snapshot.trail, read, page), ...(command ? { command } : {}) });
+            this.#update({ read, trail: extendTrail(this.#snapshot.trail, read, full ?? undefined), ...(command ? { command } : {}) });
           }
           // A successful recovery resume alone cannot renew the retry budget:
           // the next poll may still fail. Only a successful stream read does.

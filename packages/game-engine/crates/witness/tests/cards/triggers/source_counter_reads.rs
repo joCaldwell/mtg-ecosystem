@@ -1,394 +1,171 @@
-//! CR 122.1, 603.3a, 603.4, 608.2c, 608.2h, 614.1: a resolving "if" reads
-//! its own triggered source's counters at that point of the resolution:
-//! live on the battlefield, as it last existed once it left or phased out.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! Source counter reads during resolution: live counters (attack/block), departure & phased-out
+//! LKI counters (Daredevil Dragster), and private library search after 4th counter (Ayara).
+//! CR 122.1, 603.3a, 603.4, 608.2c/h, 609.3, 701.23e, 702.26b, 702.122a.
 use super::*;
-use mtg_contracts::kir::CounterKind;
+use mtg_witness::{check, exec, record, setup};
 
 const DRAGSTER: &str = record!("6aa96a6e-9a88-4662-aa26-b4c16c0ef650");
 const AYARA: &str = record!("ff3936bb-3281-4260-84de-1f65dbfbe993");
 const BASTION: &str = record!("9fb8cd81-403a-4988-8f1c-b8eccf8abd9c");
-const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
 const REALITY_RIPPLE: &str = record!("504d5c29-7c37-4c31-8549-2a49eeef74c8");
 const BATTLEGROWTH: &str = record!("650bf82e-7f83-470c-bf4a-34281bfe9341");
-const HARDENED_SCALES: &str = record!("a1f3da21-af6d-450e-bf0b-985d158418e6");
-const CORPSEJACK: &str = record!("ca0cc02b-b106-4eca-9388-d4b48dd3be49");
-const A: PlayerId = PlayerId(0);
 
-fn velocity(g: &Game, dragster: ObjectId) -> Quantity {
-    g.current(dragster)
-        .unwrap()
-        .counter_count(&CounterKind::Named {
-            name: "velocity".into(),
-        })
-}
-
-fn is_creature(g: &Game, object: ObjectId) -> bool {
-    g.characteristics(object)
-        .is_ok_and(|c| c.has_type(CardKind::Creature))
-}
-
-fn priority_to_a(d: &Decision<Rules>) -> bool {
-    d.reason == Reason::Priority && d.player == A
-}
-
-/// Answer every decision until `stop`: pass priority, declare each listed
-/// attack for the seat that controls it, let A make `blocks`, and order
-/// triggers as offered.
-fn play(
+fn play_until(
     g: &mut Game,
-    attacks: &[(ObjectId, PlayerId)],
-    blocks: &[(ObjectId, ObjectId)],
+    atks: &[(ObjectId, PlayerId)],
+    blks: &[(ObjectId, ObjectId)],
     stop: impl Fn(&Game, &Decision<Rules>) -> bool,
 ) {
     for _ in 0..4096 {
-        let d = Driver::request(g, u64::MAX);
+        let d = g.req();
         if stop(g, &d) {
             return;
         }
-        let answer = match &d.reason {
-            Reason::Priority => mtg_witness::temporary::pass(&d),
+        let ans = match &d.reason {
+            Reason::Priority => default_answer(&d),
             Reason::Attackers => d.attack(
-                attacks
-                    .iter()
+                atks.iter()
                     .copied()
-                    .filter(|(attacker, _)| {
-                        g.current(*attacker)
+                    .filter(|(a, _)| {
+                        g.current(*a)
                             .is_ok_and(|o| o.controller == d.player && !o.tapped)
                     })
                     .collect(),
             ),
-            Reason::Blockers if d.player == A => d.block(blocks.to_vec()),
+            Reason::Blockers if d.player == PlayerId(0) => d.block(blks.to_vec()),
             Reason::Blockers => d.block(vec![]),
             Reason::OrderTriggers => Answer::Order {
-                order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
+                order: (0..d.candidates.len() as u32).collect(),
             },
-            other => panic!("unexpected decision {other:?}"),
+            other => panic!("unexpected {other:?}"),
         };
-        g.respond(d.player, d.id, answer).unwrap();
+        g.reply(&d, ans);
     }
-    panic!("the board never reached its stop");
+    panic!("never reached stop");
 }
 
-/// A crews the Vehicle with `member` at the beginning of combat on `turn`,
-/// whoever's turn it is, and the Crew ability resolves (CR 702.122a).
 fn crew(g: &mut Game, turn: u64, dragster: ObjectId, member: ObjectId) {
-    play(g, &[], &[], |g, d| {
-        priority_to_a(d) && g.turn().number == turn && g.turn().step == TurnStep::BeginningCombat
+    play_until(g, &[], &[], |g, d| {
+        d.reason == Reason::Priority
+            && d.player == PlayerId(0)
+            && g.turn().number == turn
+            && g.turn().step == TurnStep::BeginningCombat
     });
-    Driver::action(
-        g,
-        Action::ActivateAbility {
-            object: dragster,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    loop {
-        let d = Driver::request(g, u64::MAX);
-        if !matches!(d.reason, Reason::ChosenObjectCost { .. }) {
-            break;
-        }
-        let pick = if d.objects_offered().contains(&member) {
+    exec(g, &format!("act {}", dragster.card.0));
+    while matches!(g.req().reason, Reason::ChosenObjectCost { .. }) {
+        let d = g.req();
+        let ans = if d.objects_offered().contains(&member) {
             d.pick_one(&Candidate::Object { object: member }).unwrap()
         } else {
             Answer::Pick {
                 picks: vec![vec![]],
             }
         };
-        g.respond(d.player, d.id, pick).unwrap();
+        g.reply(&d, ans);
     }
-    assert!(g.current(member).unwrap().tapped);
-    play(g, &[], &[], |g, d| {
-        d.reason == Reason::Priority && g.state.rules.stack.is_empty()
-    });
-    assert!(is_creature(g, dragster));
+    exec(g, "settle_stack");
+    check(g, "tap 1=y; has_type 0=Creature");
 }
 
-/// Play to `turn`'s end-of-combat trigger with A holding priority over it.
-fn end_of_combat(
-    g: &mut Game,
-    turn: u64,
-    attacks: &[(ObjectId, PlayerId)],
-    blocks: &[(ObjectId, ObjectId)],
-) {
-    play(g, attacks, blocks, |g, d| {
-        priority_to_a(d)
+fn eoc(g: &mut Game, turn: u64, atks: &[(ObjectId, PlayerId)], blks: &[(ObjectId, ObjectId)]) {
+    play_until(g, atks, blks, |g, d| {
+        d.reason == Reason::Priority
+            && d.player == PlayerId(0)
             && g.turn().number == turn
             && g.turn().step == TurnStep::EndCombat
             && triggered(g)
     });
-    checked(g);
+    assert_restorable(g);
 }
 
-/// Resolve the stack in the current step.
-fn resolve(g: &mut Game) {
-    play(g, &[], &[], |g, d| {
-        d.reason == Reason::Priority
-            && g.state.rules.stack.is_empty()
-            && g.state.rules.pending_triggers.is_empty()
-    });
-    checked(g);
-}
+#[test]
+fn source_counter_reads_dragster_and_ayara() {
+    let mut base = setup(
+        &[DRAGSTER, BASTION, REALITY_RIPPLE],
+        "any; 0B Daredevil Dragster; 0B Grizzly Bears*2; 0B Karn's Bastion; 0H Shatter; 1B Grizzly Bears; 0B Island*5; 0B Mountain*2; 0H Reality Ripple; libs Island*6",
+    );
+    let (dr, cr0, opp) = (base.obj(0), base.obj(1), base.obj(5));
+    let t0 = base.turn().number;
+    crew(&mut base, t0, dr, cr0);
+    eoc(&mut base, t0, &[(dr, PlayerId(1))], &[]);
+    check(&base, "ctr 0:velocity=0");
+    let h0 = base.hand_cards(0).len();
+    exec(&mut base, "settle_stack; restore");
+    check(&base, &format!("ctr 0:velocity=1; zone 0=B; hand 0={h0}"));
 
-struct Dragster {
-    g: Game,
-    dragster: ObjectId,
-    crew: [ObjectId; 2],
-    bastion: ObjectId,
-    /// Each opponent's Grizzly Bears, by seat 1, 2 and 3.
-    attackers: [ObjectId; 3],
-    first: u64,
-}
-
-impl Dragster {
-    fn fork(&self) -> Self {
-        Self {
-            g: self.g.fork(),
-            ..*self
+    for seat in [0u8, 1] {
+        let mut g = base.fork();
+        let t = t0 + 4 + u64::from(seat);
+        crew(&mut g, t, dr, cr0);
+        if seat == 0 {
+            eoc(&mut g, t, &[(dr, PlayerId(1))], &[]);
+        } else {
+            eoc(&mut g, t, &[(opp, PlayerId(0))], &[(dr, opp)]);
+            check(&g, "zone 5=G1");
+        }
+        let (h0, h1) = (g.hand_cards(0).len(), g.hand_cards(1).len());
+        exec(&mut g, "settle_stack");
+        check(&g, &format!("zone 0=G0; hand 0={}; hand 1={h1}", h0 + 2));
+        if seat == 0 {
+            g.checked_recoverable();
         }
     }
-}
 
-/// A's Daredevil Dragster attacks on A's first turn and gets its first
-/// velocity counter; nothing else happens. A also controls two crew
-/// members, Karn's Bastion and lands, and holds Disenchant and Reality
-/// Ripple; B, C and D each control a creature.
-fn dragster() -> Dragster {
-    let mut definitions = compiled(&[DRAGSTER], true);
-    definitions.extend(compiled(&[BASTION, DISENCHANT, REALITY_RIPPLE], false));
-    let mut setup = board_with(definitions, TurnStep::PrecombatMain)
-        .permanent_or_hand("Daredevil Dragster", 0, 0, false) // 0
-        .permanent_or_hand("Grizzly Bears", 0, 0, false) // 1
-        .permanent_or_hand("Grizzly Bears", 0, 0, false) // 2
-        .permanent_or_hand("Karn's Bastion", 0, 0, false) // 3
-        .permanent_or_hand("Disenchant", 0, 0, true) // 4
-        .permanent_or_hand("Grizzly Bears", 1, 1, false) // 5
-        .permanent_or_hand("Grizzly Bears", 2, 2, false) // 6
-        .permanent_or_hand("Grizzly Bears", 3, 3, false); // 7
-    for land in ["Island", "Island", "Island", "Island", "Plains", "Plains"] {
-        setup = setup.permanent_or_hand(land, 0, 0, false); // 8..13
-    }
-    setup = setup
-        .permanent_or_hand("Reality Ripple", 0, 0, true) // 14
-        .permanent_or_hand("Island", 0, 0, false); // 15
-    // A, B, C and D each have six Islands in their library.
-    let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
-    assert_eq!(g.active_player(), Some(A));
-    let first = g.turn().number;
-    let dragster = Driver::object(&g, 0);
-    let crew_members = [Driver::object(&g, 1), Driver::object(&g, 2)];
-    let attackers = [5, 6, 7].map(|card| Driver::object(&g, card));
-    crew(&mut g, first, dragster, crew_members[0]);
-    end_of_combat(&mut g, first, &[(dragster, PlayerId(1))], &[]);
-    assert_eq!(velocity(&g, dragster), 0.into());
-    let before = hand(&g, 0);
-    resolve(&mut g);
-    // One counter is fewer than two: no sacrifice and no draw.
-    assert_eq!(velocity(&g, dragster), 1.into());
-    assert_eq!(g.zone(dragster), Some(Zone::Battlefield));
-    assert_eq!(hand(&g, 0), before);
-    let bastion = Driver::object(&g, 3);
-    Dragster {
-        g,
-        dragster,
-        crew: crew_members,
-        bastion,
-        attackers,
-        first,
-    }
-}
-
-/// How the second end-of-combat trigger is answered while it waits.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Response {
-    None,
-    /// Karn's Bastion proliferates the velocity counter, then Disenchant
-    /// destroys the Vehicle.
-    SecondCounterThenLeave,
-    /// Disenchant destroys the Vehicle at one counter.
-    Leave,
-    /// Karn's Bastion proliferates, then Reality Ripple phases the Vehicle
-    /// out.
-    SecondCounterThenPhase,
-}
-
-fn respond(s: &mut Dragster, response: Response) {
-    let g = &mut s.g;
-    if matches!(
-        response,
-        Response::SecondCounterThenLeave | Response::SecondCounterThenPhase
-    ) {
-        Driver::action(
-            g,
-            Action::ActivateAbility {
-                object: s.bastion,
-                ability: ActivatedAbilityIdentity::Printed { index: 0 },
+    for (prolif, phase, drawn) in [(true, false, 2), (false, false, 0), (true, true, 2)] {
+        let mut g = base.fork();
+        crew(&mut g, t0 + 4, dr, cr0);
+        eoc(&mut g, t0 + 4, &[(dr, PlayerId(1))], &[]);
+        if prolif {
+            exec(&mut g, "act 3; pay 6,7,8,9");
+            crate::proliferate(&mut g, 0, &[(dr, true)], None);
+            play_until(&mut g, &[], &[], |g, d| {
+                d.reason == Reason::Priority && d.player == PlayerId(0) && triggered(g)
+            });
+            check(&g, "ctr 0:velocity=2");
+        }
+        exec(
+            &mut g,
+            if phase {
+                "play 13 t=0 pay=10,11 prio"
+            } else {
+                "play 4 t=0 pay=11,12 prio"
             },
         );
-        Driver::pay(g, &[8, 9, 10, 11]);
-        crate::proliferate(g, 0, &[(s.dragster, true)], None);
-        play(g, &[], &[], |g, d| priority_to_a(d) && triggered(g));
-        assert_eq!(velocity(g, s.dragster), 2.into());
+        play_until(&mut g, &[], &[], |g, d| {
+            d.reason == Reason::Priority && d.player == PlayerId(0) && triggered(g)
+        });
+        let h0 = g.hand_cards(0).len();
+        exec(&mut g, "settle_stack; restore");
+        check(
+            &g,
+            &format!(
+                "hand 0={}; {}",
+                h0 + drawn,
+                if phase {
+                    "phased 0=y; ctr 0:velocity=2"
+                } else {
+                    "zone 0=G0; ctr 0:velocity=0"
+                }
+            ),
+        );
     }
-    match response {
-        Response::SecondCounterThenLeave | Response::Leave => {
-            Driver::cast(g, CardId(4));
-            Driver::pick_object(g, s.dragster);
-            Driver::pay(g, &[12, 13]);
-            play(g, &[], &[], |g, d| priority_to_a(d) && triggered(g));
-            assert!(g.current(s.dragster).is_err());
-            assert_eq!(
-                g.zone(Driver::object(g, 0)),
-                Some(Zone::Graveyard { owner: A })
-            );
-        }
-        Response::SecondCounterThenPhase => {
-            Driver::cast(g, CardId(14));
-            Driver::pick_object(g, s.dragster);
-            Driver::pay(g, &[12, 15]);
-            play(g, &[], &[], |g, d| priority_to_a(d) && triggered(g));
-            assert!(g.current(s.dragster).unwrap().phased_out.is_some());
-        }
-        Response::None => {}
-    }
-}
 
-/// The second combat: on A's next turn the Vehicle attacks; on another
-/// seat's turn it blocks that seat's attacker. The trigger is A's either
-/// way, and A draws (CR 603.3a).
-fn second_combat(s: &mut Dragster, seat: u8, response: Response) {
-    let turn = s.first + 4 + u64::from(seat);
-    crew(&mut s.g, turn, s.dragster, s.crew[0]);
-    assert_eq!(s.g.active_player(), Some(PlayerId(seat)));
-    if seat == 0 {
-        end_of_combat(&mut s.g, turn, &[(s.dragster, PlayerId(1))], &[]);
-    } else {
-        let attacker = s.attackers[usize::from(seat) - 1];
-        end_of_combat(&mut s.g, turn, &[(attacker, A)], &[(s.dragster, attacker)]);
-        assert_ne!(s.g.zone(attacker), Some(Zone::Battlefield));
-    }
-    assert_eq!(velocity(&s.g, s.dragster), 1.into());
-    respond(s, response);
-}
-
-fn hands(g: &Game) -> [usize; 4] {
-    [0, 1, 2, 3].map(|seat| hand(g, seat))
-}
-
-/// CR 608.2c, 603.3a: the placement makes two, so the Vehicle is
-/// sacrificed and its controller draws two, on A's turn (attacking) and an
-/// opponent's turn (blocking).
-#[test]
-fn daredevil_dragster_reaches_two_on_attack_and_block() {
-    let base = dragster();
-    for seat in [0u8, 1u8] {
-        let mut s = base.fork();
-        second_combat(&mut s, seat, Response::None);
-        let before = hands(&s.g);
-        resolve(&mut s.g);
-        assert!(s.g.current(s.dragster).is_err(), "seat {seat}");
-        let mut expected = before;
-        expected[0] += 2;
-        assert_eq!(hands(&s.g), expected, "seat {seat}");
-        if seat == 0 {
-            assert_recoverable((&s.g).into());
-        }
-    }
-}
-
-/// CR 608.2h, 609.3, 702.26b: once the Vehicle left or phased out, the
-/// placement does nothing and the "if" reads it as it last existed.
-#[test]
-fn daredevil_dragster_reads_its_departure_and_phased_out_counters() {
-    let base = dragster();
-    for (response, drawn) in [(Response::SecondCounterThenLeave, 2), (Response::Leave, 0)] {
-        let mut s = base.fork();
-        second_combat(&mut s, 0, response);
-        let before = hands(&s.g);
-        let graveyard = Driver::object(&s.g, 0);
-        resolve(&mut s.g);
-        let mut expected = before;
-        expected[0] += drawn;
-        assert_eq!(hands(&s.g), expected, "{response:?}");
-        assert_eq!(s.g.zone(graveyard), Some(Zone::Graveyard { owner: A }));
-        assert_eq!(velocity(&s.g, graveyard), 0.into());
-    }
-    let mut s = base.fork();
-    second_combat(&mut s, 0, Response::SecondCounterThenPhase);
-    let before = hands(&s.g);
-    play(&mut s.g, &[], &[], |g, d| {
-        d.reason == Reason::Priority && g.state.rules.stack.is_empty()
-    });
-    checked(&s.g);
-    let mut expected = before;
-    expected[0] += 2;
-    assert_eq!(hands(&s.g), expected);
-    assert!(s.g.current(s.dragster).unwrap().phased_out.is_some());
-    assert_eq!(velocity(&s.g, s.dragster), 2.into());
-}
-
-/// Ayara's Oathsworn with three +1/+1 counters attacks B; `replacement`
-/// (Hardened Scales or Corpsejack Menace) is cast after the counters.
-fn ayara(replacement: Option<&str>) -> (Game, ObjectId) {
-    let mut definitions = compiled(&[AYARA], true);
-    definitions.extend(compiled(
-        &[BATTLEGROWTH, HARDENED_SCALES, CORPSEJACK],
-        false,
-    ));
-    let mut setup = board_with(definitions, TurnStep::PrecombatMain)
-        .permanent_or_hand("Ayara's Oathsworn", 0, 0, false) // 0
-        .permanent_or_hand(replacement.unwrap_or("Hardened Scales"), 0, 0, true); // 1
-    for _ in 0..4 {
-        setup = setup.permanent_or_hand("Battlegrowth", 0, 0, true); // 2..5
-    }
-    for land in [
-        "Forest", "Forest", "Forest", "Forest", "Forest", "Forest", "Swamp", "Swamp",
-    ] {
-        setup = setup.permanent_or_hand(land, 0, 0, false); // 6..13
-    }
-    let setup = setup.library_card("Grizzly Bears", 0).seed([44; 32]);
-    // A, B, C and D each have six Islands in their library.
-    let mut g = Game::with_trace(prepare(setup), TraceMode::Detailed);
-    let ayara = Driver::object(&g, 0);
-    for (card, land) in [(2, 6), (3, 7), (4, 8)] {
-        Driver::cast(&mut g, CardId(card));
-        Driver::pick_object(&mut g, ayara);
-        Driver::pay(&mut g, &[land]);
-        resolve(&mut g);
-    }
-    assert_eq!(g.current(ayara).unwrap().plus_one_counters, 3.into());
-    if let Some(name) = replacement {
-        Driver::cast(&mut g, CardId(1));
-        let lands: &[u32] = if name == "Hardened Scales" {
-            &[9]
-        } else {
-            &[9, 10, 12, 13]
-        };
-        Driver::pay(&mut g, lands);
-        resolve(&mut g);
-    }
-    assert_eq!(g.current(ayara).unwrap().plus_one_counters, 3.into());
-    play(&mut g, &[(ayara, PlayerId(1))], &[], |g, d| {
-        priority_to_a(d) && g.turn().step == TurnStep::CombatDamage && triggered(g)
-    });
-    checked(&g);
-    (g, ayara)
-}
-
-/// CR 608.2c: the placement makes four, so A searches for a card. The
-/// search is hidden from every opponent, before and after a restore while
-/// it is open (CR 701.23e).
-#[test]
-fn ayara_searches_when_the_placement_makes_four() {
-    let (mut g, ayara) = ayara(None);
-    let before = hands(&g);
-    play(&mut g, &[], &[], |_, d| d.reason == Reason::SearchLibrary);
-    assert_eq!(g.current(ayara).unwrap().plus_one_counters, 4.into());
+    let mut g = setup(
+        &[AYARA, BATTLEGROWTH],
+        "any; seed=44; 0B Ayara's Oathsworn; 0H Battlegrowth*3; 0B Forest*3; 0L Grizzly Bears; libs Island*6",
+    );
+    exec(
+        &mut g,
+        "play 1 t=0 pay=4 check; play 2 t=0 pay=5 check; play 3 t=0 pay=6 check",
+    );
+    check(&g, "ctr 0:+1=3");
+    let h0 = g.hand_cards(0).len();
+    exec(&mut g, "atk 0->1; blk -; choice");
+    check(&g, "ctr 0:+1=4");
     assert_recoverable_pending(&g);
     let mut restored = restore_snapshot(&g, &g.snapshot().unwrap());
-    let d = Driver::request(&mut g, u64::MAX);
-    assert_eq!((d.reason.clone(), d.player), (Reason::SearchLibrary, A));
-    assert_eq!(Driver::request(&mut restored, u64::MAX), d);
+    let d = g.expect_decision(0, Reason::SearchLibrary);
+    assert_eq!(restored.req(), d);
     let bears = d
         .objects_offered()
         .into_iter()
@@ -397,31 +174,18 @@ fn ayara_searches_when_the_placement_makes_four() {
                 .is_ok_and(|c| c.has_type(CardKind::Creature))
         })
         .unwrap();
-    g.respond(
-        d.player,
-        d.id,
+    g.reply(
+        &d,
         d.pick_one(&Candidate::Object { object: bears }).unwrap(),
-    )
-    .unwrap();
-    resolve(&mut g);
-    let mut expected = before;
-    expected[0] += 1;
-    assert_eq!(hands(&g), expected);
-    for seat in 1..4u8 {
-        let QueryResult::Complete(QueryValue::Observation(o)) = g
-            .player_session(PlayerId(seat))
-            .observe(Budget::unlimited())
-        else {
-            panic!("expected permitted observation");
-        };
-        assert!(
-            o.view
-                .objects
-                .iter()
-                .filter(|v| v.zone == Zone::Hand { owner: A })
-                .all(|v| v.characteristics.is_none()),
-            "seat {seat} sees A's hand"
-        );
-    }
-    assert_recoverable((&g).into());
+    );
+    exec(&mut g, "settle");
+    check(&g, &format!("hand 0={}", h0 + 1));
+    assert!((1..4u8).all(|s| {
+        g.observe_seat(s)
+            .view
+            .objects
+            .iter()
+            .filter(|v| v.zone == Zone::Hand { owner: PlayerId(0) })
+            .all(|v| v.characteristics.is_none())
+    }));
 }

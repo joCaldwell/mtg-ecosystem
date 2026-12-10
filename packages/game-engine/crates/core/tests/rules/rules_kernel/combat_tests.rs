@@ -1,667 +1,272 @@
 use super::*;
 
-fn game() -> Game {
-    Game::new(FixtureCatalog::Base.admit(ScenarioConfig::combat_interactions()))
+const ALL: &[u8] = &[0, 1, 2, 3];
+fn mill_ev(g: &Game, seat: u8, n: i64) -> ProposedEvent {
+    let cards = g.library_prefix(p(seat), &q(n)).unwrap();
+    ProposedEvent::Mill {
+        player: p(seat),
+        count: q(n),
+        cards,
+    }
 }
-fn object(game: &Game, card: u32) -> ObjectId {
-    game.object_id(CardId(card)).unwrap()
+fn fix_sim(g: &mut Game, occurrences: Vec<ProposedEvent>) -> CommittedBatch {
+    let grp = EventGroup::Simultaneous { occurrences };
+    g.commit_batch(BatchCause::Fixture, grp).unwrap()
 }
-fn answer(game: &mut Game, response: Answer) {
-    let finish = matches!(
-        response,
-        Answer::Pay {
-            pay: PayAnswer::Finish { .. }
-        }
-    );
-    let Advance::AwaitingDecision(r) = game.advance(Budget::unlimited()) else {
-        panic!("decision")
+
+#[test]
+fn sba_losses_damage_aggregation_and_cleanup_repeat_contracts() {
+    let base = base_game(ScenarioConfig::combat_interactions());
+
+    let mut g = base.fork();
+    for pl in &mut g.state.rules.players {
+        pl.life = q(0);
+    }
+    g.stabilize().unwrap();
+    let susp = Advance::Suspended {
+        required_minimum: 1,
     };
-    game.respond(r.player, r.id, response).unwrap();
-    if finish {
-        game.complete_test_mana();
-    }
-}
-#[test]
-fn simultaneous_all_player_loss_is_draw_without_intermediate_winner() {
-    let mut g = game();
-    for p in &mut g.state.rules.players {
-        p.life = Quantity::zero();
-    }
+    assert_eq!(g.advance(Budget::new(0)), susp);
+    assert!(g.advance(Budget::new(1)) == Advance::Draw && g.live_players().is_empty());
+    assert_eq!(diag_n(&g, |e| matches!(e, Event::GameWon { .. })), 0);
+    assert_eq!(diag_n(&g, |e| matches!(e, Event::GameDrawn)), 1);
+
+    let mut g = base.fork();
     g.stabilize().unwrap();
-    assert_eq!(
-        g.advance(Budget::new(0)),
-        Advance::Suspended {
-            required_minimum: 1
-        }
-    );
-    assert_eq!(g.advance(Budget::new(1)), Advance::Draw);
-    assert!(g.live_players().is_empty());
-    assert!(
-        !g.trace()
-            .diagnostics()
-            .any(|e| matches!(e, Event::GameWon { .. }))
-    );
-    assert_eq!(
-        g.trace()
-            .diagnostics()
-            .filter(|e| matches!(e, Event::GameDrawn))
-            .count(),
-        1
-    );
-}
-#[test]
-fn empty_library_requires_attempt_and_loss_preserves_surviving_turn_order() {
-    let mut g = game();
+    g.req();
+    let draw = ProposedEvent::DrawAttempt { player: p(1) };
+    let cause = BatchCause::DrawStep { player: p(1) };
+    g.commit(draw, cause).unwrap();
     g.stabilize().unwrap();
-    assert!(matches!(
-        g.advance(Budget::unlimited()),
-        Advance::AwaitingDecision(_)
-    ));
-    g.commit(
-        ProposedEvent::DrawAttempt {
-            player: PlayerId(1),
-        },
-        BatchCause::DrawStep {
-            player: PlayerId(1),
-        },
-    )
-    .unwrap();
-    g.stabilize().unwrap();
-    assert!(matches!(
-        g.advance(Budget::unlimited()),
-        Advance::AwaitingDecision(_)
-    ));
-    assert_eq!(
-        g.live_players(),
-        vec![PlayerId(0), PlayerId(2), PlayerId(3)]
-    );
-    assert!(g.trace().batches().any(|batch| {
-        batch
-            .player_losses()
-            .eq([(PlayerId(1), PlayerLossReason::FailedDraw)])
-    }));
-}
-#[test]
-fn zero_toughness_and_lethal_damage_are_distinct_typed_state_based_moves() {
-    let mut g = game();
-    Arc::make_mut(&mut Arc::make_mut(&mut g.prepared).catalog)
-        .definitions
-        .iter_mut()
-        .find(|d| d.oracle_id == BEARS)
-        .unwrap()
-        .characteristics
-        .toughness = Some(Quantity::zero());
+    g.req();
+    assert_eq!(g.live_players(), [p(0), p(2), p(3)]);
+    let lost = |b: &CommittedBatch| b.player_losses().eq([(p(1), PlayerLossReason::FailedDraw)]);
+    assert!(g.trace().batches().any(lost));
+
+    let mut g = base.fork();
+    let defs = &mut Arc::make_mut(&mut Arc::make_mut(&mut g.prepared).catalog).definitions;
+    let def = defs.iter_mut().find(|d| d.oracle_id == BEARS).unwrap();
+    def.characteristics.toughness = Some(q(0));
     g.stabilize().unwrap();
     g.advance(Budget::unlimited());
-    assert_eq!(
-        g.trace()
-            .occurrences()
-            .filter(|e| matches!(
-                e,
-                OccurrenceResult {
-                    actual: EventFacts {
-                        creature_loss: Some(CreatureLossReason::ZeroToughness),
-                        ..
-                    },
-                    ..
-                }
-            ))
-            .count(),
-        6
-    );
-    assert!(!g.trace().occurrences().any(|e| matches!(
-        e,
-        OccurrenceResult {
-            actual: EventFacts {
-                creature_loss: Some(CreatureLossReason::LethalDamage),
-                ..
-            },
-            ..
-        }
-    )));
-}
-#[test]
-fn damage_aggregate_sums_shared_recipients_and_preserves_pre_state_facts() {
-    let mut g = game();
-    let a = object(&g, 0);
-    let b = object(&g, 3);
-    let c = object(&g, 4);
-    for blocker in [b, c] {
-        g.state
-            .rules
-            .objects
-            .get_mut(&blocker.card)
-            .unwrap()
-            .counters = vec![CounterStack {
-            kind: mtg_contracts::kir::CounterKind::MinusOneMinusOne,
-            count: 1.into(),
-            timestamp: 1,
-        }];
-    }
-    let batch = g
-        .commit_combat_damage(vec![
-            DamageOccurrence {
-                source: b,
-                controller: PlayerId(1),
-                recipient: DamageRecipient::Permanent { object: a },
-                amount: 1.into(),
-            },
-            DamageOccurrence {
-                source: c,
-                controller: PlayerId(1),
-                recipient: DamageRecipient::Permanent { object: a },
-                amount: 1.into(),
-            },
-            DamageOccurrence {
-                source: a,
-                controller: PlayerId(0),
-                recipient: DamageRecipient::Permanent { object: b },
-                amount: 2.into(),
-            },
-        ])
-        .unwrap();
-    assert_eq!(g.current(a).unwrap().marked_damage, Quantity::from(2));
-    assert_eq!(
-        g.characteristics(a).unwrap().toughness,
-        Some(Quantity::from(2))
-    );
-    assert!(
-        batch
-            .before
-            .objects
-            .iter()
-            .all(|o| o.marked_damage == Quantity::zero())
-    );
-    assert!(
-        matches!(batch.result(&[]),Some(EventFacts { damage: Some(DamageSettlement { results, .. }), .. }) if results.len()==2)
-    );
+    let occs = || g.trace().occurrences();
+    let loss_n = |r| occs().filter(|e| e.actual.creature_loss == Some(r)).count();
+    assert_eq!(loss_n(CreatureLossReason::ZeroToughness), 6);
+    assert_eq!(loss_n(CreatureLossReason::LethalDamage), 0);
+
+    let mut g = base.fork();
+    let (a, b, c_obj) = (g.obj(0), g.obj(3), g.obj(4));
+    let kind = mtg_contracts::kir::CounterKind::MinusOneMinusOne;
+    let ctr = CounterStack {
+        kind,
+        count: q(1),
+        timestamp: 1,
+    };
+    obj_mut(&mut g, 3).counters = vec![ctr.clone()];
+    obj_mut(&mut g, 4).counters = vec![ctr];
+    let pa = DamageRecipient::Permanent { object: a };
+    let pb = DamageRecipient::Permanent { object: b };
+    let hits = vec![
+        dmg_occ(b, 1, pa, 1),
+        dmg_occ(c_obj, 1, pa, 1),
+        dmg_occ(a, 0, pb, 2),
+    ];
+    let batch = g.commit_combat_damage(hits).unwrap();
+    assert_eq!(g.current(a).unwrap().marked_damage, q(2));
+    assert_eq!(g.characteristics(a).unwrap().toughness, Some(q(2)));
+    assert!(batch.before.objects.iter().all(|o| o.marked_damage == q(0)));
+    let res = batch.result(&[]).unwrap();
+    assert_eq!(res.damage.as_ref().unwrap().results.len(), 2);
     g.stabilize().unwrap();
     g.advance(Budget::new(1));
-    assert_eq!(
-        g.zone(object(&g, 0)),
-        Some(Zone::Graveyard { owner: PlayerId(0) })
-    );
-    assert_eq!(
-        g.zone(object(&g, 3)),
-        Some(Zone::Graveyard { owner: PlayerId(1) })
-    );
-}
-#[test]
-fn cleanup_sba_exception_grants_priority_then_repeats_cleanup_and_clears_damage() {
-    let mut g = game();
-    g.state.rules.turn.step = TurnStep::Cleanup;
-    g.state.rules.turn.schedule = PhaseSchedule::printed_through(TurnStep::Cleanup);
-    g.state.rules.frame = Frame::CleanupClear;
-    g.state.rules.players[1].life = Quantity::zero();
-    g.state
-        .rules
-        .objects
-        .get_mut(&CardId(0))
-        .unwrap()
-        .marked_damage = Quantity::from(1);
-    assert!(matches!(
-        g.advance(Budget::unlimited()),
-        Advance::AwaitingDecision(Decision {
-            player: PlayerId(0),
-            reason: Reason::Priority,
-            ..
-        })
-    ));
-    assert!(g.state.rules.cleanup_repeat);
-    assert_eq!(
-        g.state.rules.objects[&CardId(0)].marked_damage,
-        Quantity::zero()
-    );
-    for _ in 0..3 {
-        {
-            let selected_answer = Answer::Pick {
-                picks: vec![vec![0]],
-            };
-            answer(&mut g, selected_answer)
-        };
-    }
-    assert!(matches!(
-        g.advance(Budget::unlimited()),
-        Advance::AwaitingDecision(Decision {
-            player: PlayerId(2),
-            reason: Reason::Priority,
-            ..
-        })
-    ));
-    assert_eq!(g.state.rules.turn.number, 2);
-    assert_eq!(g.state.rules.turn.step, TurnStep::Upkeep);
-    assert_eq!(
-        g.trace()
-            .occurrences()
-            .filter(|e| matches!(
-                e,
-                OccurrenceResult {
-                    proposed: ProposedEvent::CleanupEffects,
-                    ..
-                }
-            ))
-            .count(),
-        2
-    );
+    assert!(g.card_zone(0) == Some(gy(0)) && g.card_zone(3) == Some(gy(1)));
+
+    let mut g = base;
+    let r = &mut g.state.rules;
+    r.turn.step = TurnStep::Cleanup;
+    r.turn.schedule = PhaseSchedule::printed_through(TurnStep::Cleanup);
+    r.frame = Frame::CleanupClear;
+    r.players[1].life = q(0);
+    obj_mut(&mut g, 0).marked_damage = q(1);
+    let d = g.req();
+    assert!(d.player == p(0) && d.reason == Reason::Priority && g.state.rules.cleanup_repeat);
+    assert_eq!(g.state.rules.objects[&c(0)].marked_damage, q(0));
+    let d = pass_n(&mut g, 3);
+    let t = &g.state.rules.turn;
+    assert!(d.player == p(2) && d.reason == Reason::Priority);
+    assert!(t.number == 2 && t.step == TurnStep::Upkeep);
+    let is_clean = |e: &OccurrenceResult| matches!(e.proposed, ProposedEvent::CleanupEffects);
+    assert_eq!(g.trace().occurrences().filter(|e| is_clean(e)).count(), 2);
 }
 
 #[test]
 fn hidden_library_order_and_opponent_hand_do_not_change_public_projection() {
-    let prepared = FixtureCatalog::Base.admit(ScenarioConfig::combat_game());
-    let left = Game::new(prepared);
+    let left = base_game(ScenarioConfig::combat_game());
     let mut right = left.fork();
-    right
-        .state
-        .rules
-        .libraries
-        .get_mut(&PlayerId(0))
-        .unwrap()
-        .reverse();
-    let a = right.state.rules.cards[&CardId(18)].oracle_id.clone();
-    let b = right.state.rules.cards[&CardId(19)].oracle_id.clone();
-    Arc::make_mut(&mut right.state.rules.cards)
-        .get_mut(&CardId(18))
-        .unwrap()
-        .oracle_id = b;
-    Arc::make_mut(&mut right.state.rules.cards)
-        .get_mut(&CardId(19))
-        .unwrap()
-        .oracle_id = a;
+    lib_mut(&mut right, 0).reverse();
+    let cards = Arc::make_mut(&mut right.state.rules.cards);
+    let a = cards[&c(18)].oracle_id.clone();
+    let b = std::mem::replace(&mut cards.get_mut(&c(19)).unwrap().oracle_id, a);
+    cards.get_mut(&c(18)).unwrap().oracle_id = b;
     right.refresh_visibility().unwrap();
-    let QueryResult::Complete(QueryValue::Observation(a)) =
-        left.observe(PlayerId(0), Budget::unlimited())
-    else {
-        panic!("observation")
-    };
-    let QueryResult::Complete(QueryValue::Observation(b)) =
-        right.observe(PlayerId(0), Budget::unlimited())
-    else {
-        panic!("observation")
-    };
-    assert_eq!(a, b);
+    assert_eq!(left.observe_seat(0), right.observe_seat(0));
 }
 
 #[test]
 fn unordered_hidden_entries_keep_existing_observer_trigger_positions_private() {
-    let owner = PlayerId(0);
-    let catalog = FixtureCatalog::Match.get();
-    // The copies have IDs 0 and 1 in the left game and 0 and 3 in the
-    // right. The Warden is ID 2 in both games and already public.
-    let left = Game::new(
-        Board::new(catalog.clone(), "unordered-hidden-entry-existing-observer")
-            .library_card("Elvish Visionary", 0)
-            .library_card("Elvish Visionary", 0)
-            .card("Essence Warden", 0, 0, Zone::Battlefield)
-            .library_card("Forest", 0)
-            .empty_libraries()
-            .prepare(),
-    );
-    let mut right = Game::new(
-        Board::new(catalog.clone(), "unordered-hidden-entry-existing-observer")
-            .library_card("Elvish Visionary", 0)
-            .library_card("Forest", 0)
-            .card("Essence Warden", 0, 0, Zone::Battlefield)
-            .library_card("Elvish Visionary", 0)
-            .empty_libraries()
-            .prepare(),
-    );
-    // Keep the order of card identities the same while changing which
-    // physical copy enters. Both libraries are hidden to every seat.
-    let left_library = &left.state.rules.libraries[&owner];
-    let right_library = right.state.rules.libraries.get_mut(&owner).unwrap();
-    *right_library = left_library
-        .iter()
-        .map(|card| match card.0 {
-            1 => CardId(3),
-            3 => CardId(1),
-            _ => *card,
-        })
-        .collect();
+    let (v, w, f) = ("Elvish Visionary", "Essence Warden", "Forest");
+    let c1 = [(0, 'l', v), (0, 'l', v), (0, 'b', w), (0, 'l', f)];
+    let c2 = [(0, 'l', v), (0, 'l', f), (0, 'b', w), (0, 'l', v)];
+    let mut left = match_game("unordered-hidden", &c1);
+    let mut right = match_game("unordered-hidden", &c2);
+    let swap = |id: &CardId| c([0, 3, 2, 1][id.0 as usize]);
+    *lib_mut(&mut right, 0) = left.state.rules.libraries[&p(0)].iter().map(swap).collect();
     right.refresh_visibility().unwrap();
-    assert_hidden_entry_trigger_parity(left, right, 4);
-}
-
-fn assert_hidden_entry_trigger_parity(mut left: Game, mut right: Game, count: usize) {
-    let owner = PlayerId(0);
-    let compare = |left: &Game, right: &Game| {
-        for seat in (0..4).map(PlayerId) {
-            assert_eq!(
-                crate::support::observe(left, seat),
-                crate::support::observe(right, seat)
-            );
-        }
+    compare_views(&left, &right, ALL);
+    for g in [&mut left, &mut right] {
+        let top2 = g.library_prefix(p(0), &q(2)).unwrap();
+        let occs = top2.into_iter().map(|o| mv(o, Zone::Battlefield)).collect();
+        let b = fix_sim(g, occs);
+        let moved = b.occurrences.iter().filter(|r| r.actual.movement.is_some());
+        assert_eq!(moved.count(), 2);
+        g.stabilize().unwrap();
+    }
+    let (a, b) = pair_dec(&mut left, &mut right, ALL);
+    assert!(a.reason == Reason::OrderTriggers && b.reason == Reason::OrderTriggers);
+    let ord = Answer::Order {
+        order: vec![3, 2, 1, 0],
     };
-    compare(&left, &right);
-    for game in [&mut left, &mut right] {
-        let cards = game.library_prefix(owner, &2.into()).unwrap();
-        let batch = game
-            .commit_batch(
-                BatchCause::Fixture,
-                EventGroup::Simultaneous {
-                    occurrences: cards
-                        .into_iter()
-                        .map(|object| ProposedEvent::Move {
-                            object,
-                            destination: Zone::Battlefield,
-                        })
-                        .collect(),
-                },
-            )
-            .unwrap();
-        assert_eq!(
-            batch
-                .occurrences
-                .iter()
-                .filter(|row| row.actual.movement.is_some())
-                .count(),
-            2
-        );
-        game.stabilize().unwrap();
+    for (g, d) in [(&mut left, a), (&mut right, b)] {
+        assert_eq!(d.candidates.len(), 4);
+        g.reply(&d, ord.clone());
     }
-    let mut ordered = false;
-    for _ in 0..100 {
-        let a = left.advance(Budget::new(1));
-        let b = right.advance(Budget::new(1));
-        compare(&left, &right);
-        match (a, b) {
-            (Advance::Suspended { .. }, Advance::Suspended { .. }) => {}
-            (Advance::AwaitingDecision(a), Advance::AwaitingDecision(b))
-                if a.reason == Reason::OrderTriggers && b.reason == Reason::OrderTriggers =>
-            {
-                assert!(!ordered);
-                for (game, decision) in [(&mut left, a), (&mut right, b)] {
-                    assert_eq!(decision.candidates.len(), count);
-                    game.respond(
-                        owner,
-                        decision.id,
-                        Answer::Order {
-                            order: (0..count).rev().map(|index| index as u32).collect(),
-                        },
-                    )
-                    .unwrap();
-                }
-                ordered = true;
-            }
-            (Advance::AwaitingDecision(a), Advance::AwaitingDecision(b))
-                if a.reason == Reason::Priority && b.reason == Reason::Priority =>
-            {
-                assert!(ordered);
-                assert_eq!(
-                    crate::support::observe(&left, owner).view.stack.len(),
-                    count
-                );
-                return;
-            }
-            (a, b) => panic!("trigger placement diverged: {a:?} / {b:?}"),
-        }
-    }
-    panic!("no priority after ordering triggers");
+    let (a, b) = pair_dec(&mut left, &mut right, ALL);
+    assert!(a.reason == Reason::Priority && b.reason == Reason::Priority);
+    assert_eq!(obs(&left, 0).view.stack.len(), 4);
 }
 
 #[test]
 fn mill_keeps_the_known_top_and_hides_the_rest_of_a_shared_wave() {
-    let owner = PlayerId(0);
-    let other_owner = PlayerId(1);
-    let informed = PlayerId(2);
-    let catalog = FixtureCatalog::Match.get();
-    let mut left = Game::new(
-        Board::new(catalog.clone(), "partly-known-mill")
-            .library_card("Forest", 0)
-            .library_card("Grizzly Bears", 0)
-            .library_card("Island", 0)
-            .library_card("Swamp", 1)
-            .empty_libraries()
-            .prepare(),
+    let (f, gb, i, sw) = ("Forest", "Grizzly Bears", "Island", "Swamp");
+    let mut left = match_game(
+        "partly-known-mill",
+        &[(0, 'l', f), (0, 'l', gb), (0, 'l', i), (1, 'l', sw)],
     );
-    let top = left.library_prefix(owner, &1.into()).unwrap()[0];
-    left.state.knowledge.visibility[informed.0 as usize]
+    let top = left.library_prefix(p(0), &q(1)).unwrap()[0];
+    left.state.knowledge.visibility[2]
         .looked_library
         .insert(top);
     left.refresh_visibility().unwrap();
     let mut right = left.fork();
-    right
-        .state
-        .rules
-        .libraries
-        .get_mut(&owner)
-        .unwrap()
-        .swap(1, 2);
+    lib_mut(&mut right, 0).swap(1, 2);
     right.refresh_visibility().unwrap();
-    let compare = |left: &Game, right: &Game| {
-        for seat in (0..4).map(PlayerId) {
-            assert_eq!(
-                crate::support::observe(left, seat),
-                crate::support::observe(right, seat)
-            );
-        }
-    };
-    compare(&left, &right);
-    let prior = crate::support::observe(&left, informed);
-    assert_eq!(prior.view.known_library_positions.len(), 1);
-    assert_eq!(prior.view.known_library_positions[0].position, 1);
+    compare_views(&left, &right, ALL);
+    let kp = &obs(&left, 2).view.known_library_positions;
     assert!(
-        crate::support::observe(&left, owner)
-            .view
-            .known_library_positions
-            .is_empty()
+        kp.len() == 1
+            && kp[0].position == 1
+            && obs(&left, 0).view.known_library_positions.is_empty()
     );
-    for game in [&mut left, &mut right] {
-        let occurrences = [(owner, 3), (other_owner, 1)]
-            .map(|(player, count)| ProposedEvent::Mill {
-                player,
-                count: count.into(),
-                cards: game.library_prefix(player, &count.into()).unwrap(),
-            })
-            .into();
-        let batch = game
-            .commit_batch(
-                BatchCause::Fixture,
-                EventGroup::Simultaneous { occurrences },
-            )
-            .unwrap();
-        assert_eq!(batch.occurrences[0].actual.movements.len(), 3);
-        assert_eq!(batch.occurrences[1].actual.movements.len(), 1);
-        game.refresh_visibility().unwrap();
+    for g in [&mut left, &mut right] {
+        let b = fix_sim(g, vec![mill_ev(g, 0, 3), mill_ev(g, 1, 1)]);
         assert!(
-            crate::support::observe(game, informed)
-                .view
-                .known_library_positions
-                .is_empty()
+            b.occurrences[0].actual.movements.len() == 3
+                && b.occurrences[1].actual.movements.len() == 1
         );
+        g.refresh_visibility().unwrap();
+        assert!(obs(g, 2).view.known_library_positions.is_empty());
     }
-    compare(&left, &right);
-    for seat in (0..4).map(PlayerId) {
-        let view = crate::support::observe(&left, seat).view;
-        assert_eq!(view.players[0].graveyard.len(), 3);
-        assert_eq!(view.players[1].graveyard.len(), 1);
-        assert!(view.players[2..].iter().all(|row| row.graveyard.is_empty()));
+    compare_views(&left, &right, ALL);
+    for seat in 0..4 {
+        let pls = &obs(&left, seat).view.players;
+        assert!(pls[0].graveyard.len() == 3 && pls[1].graveyard.len() == 1);
+        assert!(pls[2..].iter().all(|r| r.graveyard.is_empty()));
     }
 }
 
 #[test]
 fn identical_copies_stay_interchangeable_after_a_public_copy_is_concealed() {
-    let owner = PlayerId(0);
-    let viewer = PlayerId(1);
-    let library = Zone::Library { owner };
-    let graveyard = Zone::Graveyard { owner };
-    let mut left = Game::new(
-        Board::new(
-            FixtureCatalog::Match.get().clone(),
-            "milled-identical-copies",
-        )
-        .seed([21; 32])
-        .permanent_or_hand("Forest", 0, 0, false)
-        .library_card("Forest", 0)
-        .empty_libraries()
-        .prepare(),
-    );
-    let revealed = object(&left, 0);
-    let old_handle = left.handle_for(viewer, revealed).unwrap();
-    left.commit(
-        ProposedEvent::Move {
-            object: revealed,
-            destination: library,
-        },
-        BatchCause::Fixture,
-    )
-    .unwrap();
-    left.commit(
-        ProposedEvent::ShuffleLibrary { player: owner },
-        BatchCause::Fixture,
-    )
-    .unwrap();
-    left.refresh_visibility().unwrap();
-    assert!(left.resolve_handle(viewer, &old_handle).is_err());
-    let mut right = left.fork();
-    let reverse = |game: &mut Game| {
-        game.state
-            .rules
-            .libraries
-            .get_mut(&owner)
-            .unwrap()
-            .reverse()
+    let cat = FixtureCatalog::Match.get().clone();
+    let mut b = Board::new(cat, "milled-identical-copies").seed([21; 32]);
+    b = b.battlefield(0, "Forest").library_card("Forest", 0);
+    let mut left = Game::new(b.empty_libraries().prepare());
+    let old_h = left.handle_for(p(1), left.obj(0)).unwrap();
+    let fix = |g: &mut Game, e| {
+        g.commit(e, BatchCause::Fixture).unwrap();
+        g.refresh_visibility().unwrap();
     };
-    let compare = |left: &Game, right: &Game| {
-        for seat in (0..4).map(PlayerId) {
-            assert_eq!(
-                crate::support::observe(left, seat),
-                crate::support::observe(right, seat)
-            );
-        }
-    };
-    for _ in 0..2 {
-        reverse(&mut right);
-        compare(&left, &right);
-        let mut picked = Vec::new();
-        for game in [&mut left, &mut right] {
-            let cards = game.library_prefix(owner, &2.into()).unwrap();
-            game.commit(
-                ProposedEvent::Mill {
-                    player: owner,
-                    count: 2.into(),
-                    cards,
-                },
-                BatchCause::Fixture,
-            )
-            .unwrap();
-            game.refresh_visibility().unwrap();
-            let observed = crate::support::observe(game, viewer);
-            let pile = &observed.view.players[0].graveyard;
-            assert_eq!(pile.len(), 2);
-            let selected = pile.last().unwrap().clone();
-            let id = game.resolve_handle(viewer, &selected).unwrap();
-            assert_eq!(game.zone(id), Some(graveyard));
-            picked.push((selected, id));
-        }
-        compare(&left, &right);
-        assert_eq!(picked[0].0, picked[1].0);
-        assert_ne!(picked[0].1.card, picked[1].1.card);
-        for (game, (_, selected)) in [&mut left, &mut right].into_iter().zip(picked) {
-            game.commit(
-                ProposedEvent::Move {
-                    object: selected,
-                    destination: Zone::Exile,
-                },
-                BatchCause::Fixture,
-            )
-            .unwrap();
-            game.refresh_visibility().unwrap();
-        }
-        compare(&left, &right);
-        for game in [&mut left, &mut right] {
-            for card in [0, 1] {
-                game.commit(
-                    ProposedEvent::Move {
-                        object: object(game, card),
-                        destination: library,
-                    },
-                    BatchCause::Fixture,
-                )
+    let conceal = |g: &mut Game, cards: &[u32]| {
+        for &id in cards {
+            g.commit(mv(g.obj(id), lib(0)), BatchCause::Fixture)
                 .unwrap();
-            }
-            game.commit(
-                ProposedEvent::ShuffleLibrary { player: owner },
-                BatchCause::Fixture,
-            )
-            .unwrap();
-            game.refresh_visibility().unwrap();
+        }
+        fix(g, ProposedEvent::ShuffleLibrary { player: p(0) });
+    };
+    conceal(&mut left, &[0]);
+    assert!(left.resolve_handle(p(1), &old_h).is_err());
+    let mut right = left.fork();
+    for _ in 0..2 {
+        lib_mut(&mut right, 0).reverse();
+        compare_views(&left, &right, ALL);
+        let mut picked = Vec::new();
+        for g in [&mut left, &mut right] {
+            let m = mill_ev(g, 0, 2);
+            fix(g, m);
+            let pile = &obs(g, 1).view.players[0].graveyard;
+            assert_eq!(pile.len(), 2);
+            let sel = pile.last().unwrap().clone();
+            let id = g.resolve_handle(p(1), &sel).unwrap();
+            assert_eq!(g.zone(id), Some(gy(0)));
+            picked.push((sel, id));
+        }
+        compare_views(&left, &right, ALL);
+        assert!(picked[0].0 == picked[1].0 && picked[0].1.card != picked[1].1.card);
+        for (g, (_, sel)) in [&mut left, &mut right].into_iter().zip(picked) {
+            fix(g, mv(sel, Zone::Exile));
+        }
+        compare_views(&left, &right, ALL);
+        for g in [&mut left, &mut right] {
+            conceal(g, &[0, 1]);
         }
     }
 }
 
 #[test]
 fn cleanup_discards_publish_the_same_set_across_private_orders() {
-    use crate::support::{observe, submit};
-
-    let owner = PlayerId(0);
-    let seats = [PlayerId(1), PlayerId(2), PlayerId(3)];
-    let [mut left, mut right] =
-        [["Grizzly Bears", "Island"], ["Island", "Grizzly Bears"]].map(|hand| {
-            let mut board = Board::new(FixtureCatalog::Match.get().clone(), "paired-cleanup")
-                .step(TurnStep::End)
-                .library_card("Forest", 1);
-            for name in hand.into_iter().chain(["Forest"; 7]) {
-                board = board.permanent_or_hand(name, 0, 0, true);
-            }
-            let mut game = Game::new(board.empty_libraries().prepare());
-            for _ in 0..4 {
-                Driver::pass(&mut game);
-            }
-            let discard = Driver::request(&mut game, 1);
-            assert_eq!((discard.reason, discard.player), (Reason::Discard, owner));
-            game
-        });
-    let compare = |left: &Game, right: &Game| {
-        for seat in seats {
-            assert_eq!(observe(left, seat), observe(right, seat));
+    let cat = FixtureCatalog::Match.get().clone();
+    let mk = |h: [&str; 2]| {
+        let mut b = Board::new(cat.clone(), "paired-cleanup").step(TurnStep::End);
+        b = b.library_card("Forest", 1);
+        for name in h.into_iter().chain(["Forest"; 7]) {
+            b = b.hand(0, name);
         }
+        let mut g = Game::new(b.empty_libraries().prepare());
+        let d = pass_n(&mut g, 4);
+        assert!(d.reason == Reason::Discard && d.player == p(0));
+        g
     };
-    compare(&left, &right);
-    for (game, reverse) in [(&mut left, false), (&mut right, true)] {
-        let view = observe(game, owner);
-        let mut picks = ["Grizzly Bears", "Island"].map(|name| {
-            view.view
-                .objects
-                .iter()
-                .find(|row| {
-                    row.zone == (Zone::Hand { owner })
-                        && row
-                            .names
-                            .as_ref()
-                            .is_some_and(|names| names.iter().any(|n| n == name))
-                })
-                .unwrap()
-                .handle
-                .clone()
-        });
-        if reverse {
+    let (mut left, mut right) = (
+        mk(["Grizzly Bears", "Island"]),
+        mk(["Island", "Grizzly Bears"]),
+    );
+    compare_views(&left, &right, &[1, 2, 3]);
+    for (g, rev) in [(&mut left, false), (&mut right, true)] {
+        let view = obs(g, 0);
+        let find = |nm: &str| {
+            let ok = |r: &&VisibleObject| {
+                r.zone == hand(0) && r.names.as_deref().unwrap_or(&[]).iter().any(|n| n == nm)
+            };
+            view.view.objects.iter().find(ok).unwrap().handle.clone()
+        };
+        let mut picks = [find("Grizzly Bears"), find("Island")];
+        if rev {
             picks.reverse();
         }
-        submit(game, view.decision.unwrap().pick_objects(picks.into()));
+        crate::support::submit(g, view.decision.unwrap().pick_objects(picks.into()));
     }
-    let mut finished = false;
-    for _ in 0..100 {
-        let a = left.advance(Budget::new(1));
-        let b = right.advance(Budget::new(1));
-        compare(&left, &right);
-        match (a, b) {
-            (Advance::AwaitingDecision(_), Advance::AwaitingDecision(_)) => {
-                finished = true;
-                break;
-            }
-            (Advance::Suspended { .. }, Advance::Suspended { .. }) => {}
-            (a, b) => panic!("cleanup diverged: {a:?} / {b:?}"),
-        }
-    }
-    assert!(finished, "cleanup did not reach the next decision");
-    let view = observe(&left, seats[0]);
-    let graveyard = view
-        .view
-        .objects
-        .iter()
-        .filter(|row| row.zone == (Zone::Graveyard { owner }));
-    assert_eq!(graveyard.count(), 2);
-    for game in [&left, &right] {
-        mtg_core::testkit::assert_recoverable(game.into());
-    }
+    pair_dec(&mut left, &mut right, &[1, 2, 3]);
+    let objs = &obs(&left, 1).view.objects;
+    assert_eq!(objs.iter().filter(|r| r.zone == gy(0)).count(), 2);
+    assert_recoverable((&left).into());
+    assert_recoverable((&right).into());
 }

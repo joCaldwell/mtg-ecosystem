@@ -78,6 +78,10 @@ def testkit_errors(root):
         if name in TESTKIT_CRATES:
             continue
         for feature, enables in manifest.get('features', {}).items():
+            # A provider's own never-default `testkit` may forward to another
+            # provider's; only TESTKIT_CRATES can turn either on.
+            if name in TESTKIT_PROVIDERS and feature == 'testkit':
+                continue
             for e in enables:
                 provider = e.split('/')[0].rstrip('?').removeprefix('dep:')
                 if '/' in e and e.split('/')[-1] == 'testkit' and provider in TESTKIT_PROVIDERS:

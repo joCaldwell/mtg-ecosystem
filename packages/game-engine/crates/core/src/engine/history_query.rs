@@ -1091,6 +1091,7 @@ fn read_history(
     let mut total = Quantity::zero();
     let mut by_player: [Quantity; 4] = Default::default();
     let mut defenders = BTreeSet::new();
+    let mut colors = BTreeSet::new();
     for record in records {
         if query.window == HistoryWindow::CommittedCast {
             if !matches!(record.id, HistoryId::Cast(id) if Some(id) == context.cast) {
@@ -1130,10 +1131,23 @@ fn read_history(
                     defenders.insert(player);
                 }
             }
+            // CR 105.1, 105.2c: the five colours, not colorless.
+            HistoryAggregate::Colors {} => {
+                let HistoryFact::Cast { cast } = &record.fact else {
+                    return Err("spent colours read a non-cast occurrence".into());
+                };
+                colors.extend(
+                    cast.spent
+                        .iter()
+                        .filter(|(color, paid)| **color != Color::C && **paid != Quantity::zero())
+                        .map(|(color, _)| *color),
+                );
+            }
         }
     }
     Ok(match query.aggregate {
         HistoryAggregate::DistinctDefenders {} => Quantity::from_u64(defenders.len() as u64),
+        HistoryAggregate::Colors {} => Quantity::from_u64(colors.len() as u64),
         HistoryAggregate::MaxPerPlayer { .. } => by_player.into_iter().max().unwrap_or_default(),
         _ => total,
     })
@@ -1336,105 +1350,68 @@ mod tests {
 
     #[test]
     fn combat_history_contains_attackers_and_blockers_until_combat_ends() {
-        let mut game = Game::new(
-            Board::new(
-                FixtureCatalog::Witness.get().clone(),
-                "combat-window-history",
-            )
-            .step(TurnStep::BeginningCombat)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .libraries("Forest", 4)
-            .prepare(),
-        );
-        let attacker = Driver::object(&game, 0);
-        let blocker = Driver::object(&game, 1);
-        let mut query = HistoryQuery::count(
-            HistoryWindow::Combat,
-            HistoryEvent::CombatDeclaration {
-                role: HistoryCombatRole::Either,
-                participant: Pred::source(),
-                defender: None,
-                counterpart: None,
-                candidate: false,
-            },
-            HistoryPlayer::Any,
-        );
-        query.check().unwrap();
-        let context = |source| HistoryContext {
-            source: Some(source),
+        let board = Board::new(
+            FixtureCatalog::Witness.get().clone(),
+            "combat-window-history",
+        )
+        .step(TurnStep::BeginningCombat)
+        .permanent_or_hand("Grizzly Bears", 0, 0, false)
+        .permanent_or_hand("Grizzly Bears", 1, 1, false)
+        .libraries("Forest", 4);
+        let mut g = Game::new(board.prepare());
+        let (atk, blk) = (Driver::object(&g, 0), Driver::object(&g, 1));
+        let mut q: HistoryQuery = serde_json::from_str(r#"{"window":"combat","player":"any","event":{"event":"combat_declaration","role":"either","participant":[{"atom":"is","object":{"ref":"source"}}],"candidate":false},"aggregate":{"aggregate":"count"}}"#).unwrap();
+        q.check().unwrap();
+        let mut rel: HistoryQuery = serde_json::from_str(r#"{"window":"combat","player":"any","event":{"event":"combat_declaration","role":"attacker","participant":[{"atom":"type","kind":"creature"}],"counterpart":[{"atom":"type","kind":"creature"}],"candidate":true},"aggregate":{"aggregate":"exists"}}"#).unwrap();
+        assert!(rel.check().is_err());
+        let ctx = |s| HistoryContext {
+            source: Some(s),
             ..HistoryContext::for_controller(PlayerId(0))
         };
-        loop {
-            let decision = Driver::request(&mut game, 1);
-            if game.state.rules.turn.step == TurnStep::EndCombat {
-                break;
-            }
-            let answer = match decision.reason {
-                Reason::Priority => decision
-                    .pick_one(&Candidate::Action {
-                        action: Action::Pass,
-                    })
-                    .unwrap(),
-                Reason::Attackers => decision.attack(vec![(attacker, PlayerId(1))]),
-                Reason::Blockers => decision.block(vec![(blocker, attacker)]),
-                reason => panic!("unexpected combat decision: {reason:?}"),
-            };
-            game.respond(decision.player, decision.id, answer).unwrap();
-        }
-        assert_eq!(
-            game.read_history(&query, context(attacker)).unwrap(),
-            1.into()
-        );
-        assert_eq!(
-            game.read_history(&query, context(blocker)).unwrap(),
-            1.into()
-        );
-        let mut relation = HistoryQuery {
-            window: HistoryWindow::Combat,
-            event: HistoryEvent::CombatDeclaration {
-                role: HistoryCombatRole::Attacker,
-                participant: Pred::creatures(),
-                defender: None,
-                counterpart: Some(Pred::creatures()),
-                candidate: true,
-            },
-            player: HistoryPlayer::Any,
-            aggregate: HistoryAggregate::Exists {},
-        };
-        assert!(relation.check().is_err());
-        let read = |game: &Game, query: &HistoryQuery| {
-            game.read_history(
-                query,
+        let read = |g: &Game, h: &HistoryQuery| {
+            g.read_history(
+                h,
                 HistoryContext {
-                    candidate: Some(attacker),
+                    candidate: Some(atk),
                     ..HistoryContext::for_controller(PlayerId(0))
                 },
             )
             .unwrap()
         };
-        assert_eq!(read(&game, &relation), 1.into());
-        while game.state.rules.turn.step == TurnStep::EndCombat {
-            Driver::pass(&mut game);
-            Driver::request(&mut game, 1);
+        loop {
+            let d = Driver::request(&mut g, 1);
+            if g.state.rules.turn.step == TurnStep::EndCombat {
+                break;
+            }
+            let ans = match d.reason {
+                Reason::Priority => d
+                    .pick_one(&Candidate::Action {
+                        action: Action::Pass,
+                    })
+                    .unwrap(),
+                Reason::Attackers => d.attack(vec![(atk, PlayerId(1))]),
+                Reason::Blockers => d.block(vec![(blk, atk)]),
+                r => panic!("{r:?}"),
+            };
+            g.respond(d.player, d.id, ans).unwrap();
         }
-        assert_eq!(
-            game.read_history(&query, context(attacker)).unwrap(),
-            0.into()
+        assert!(
+            g.read_history(&q, ctx(atk)).unwrap() == 1.into()
+                && g.read_history(&q, ctx(blk)).unwrap() == 1.into()
         );
-        query.window = HistoryWindow::Turn;
-        assert_eq!(
-            game.read_history(&query, context(attacker)).unwrap(),
-            1.into()
-        );
-        assert_recoverable((&game).into());
-        // This scenario has one scheduled combat. Start an extra combat
-        // window directly to check the distinct ledger scope (CR 500.8).
-        assert_eq!(read(&game, &relation), 0.into());
-        game.rules_mut().history.combat = Some(game.state.rules.next_batch_id);
-        assert_eq!(read(&game, &relation), 0.into());
-        relation.window = HistoryWindow::Turn;
-        assert_eq!(read(&game, &relation), 1.into());
+        assert_eq!(read(&g, &rel), 1.into());
+        while g.state.rules.turn.step == TurnStep::EndCombat {
+            Driver::pass(&mut g);
+            Driver::request(&mut g, 1);
+        }
+        assert!(g.read_history(&q, ctx(atk)).unwrap() == 0.into() && read(&g, &rel) == 0.into());
+        q.window = HistoryWindow::Turn;
+        assert_eq!(g.read_history(&q, ctx(atk)).unwrap(), 1.into());
+        assert_recoverable((&g).into());
+        g.rules_mut().history.combat = Some(g.state.rules.next_batch_id);
+        assert_eq!(read(&g, &rel), 0.into());
+        rel.window = HistoryWindow::Turn;
+        assert_eq!(read(&g, &rel), 1.into());
     }
 }
 

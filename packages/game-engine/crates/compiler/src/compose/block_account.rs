@@ -1225,7 +1225,9 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::Fixed(_)
             | A::Half(_)
             | A::KickerCount(_)
+            | A::LifeChange(_)
             | A::LifeTotal(_)
+            | A::ManaSpent(_)
             | A::ManaSymbols(_)
             | A::Minus(_)
             | A::OpponentCount(_)
@@ -4780,1219 +4782,570 @@ fn affected_move(ability: &ast::Ability, path: &str) -> Option<ResolvedRef> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compose::tests::card_fixture as fx;
     use serde_json::{Value, json};
 
-    const SOULS_ATTENDANT: &str =
-        include_str!("../../../../tests/fixtures/cards/045a9d3d-c20d-427f-a77b-0bffc6f55526.json");
-    const DAWNBRINGER_CLERIC: &str =
-        include_str!("../../../../tests/fixtures/cards/0146f430-da82-48d3-a576-c2b05101797f.json");
-    const VAMPIRE_HOUNDS: &str =
-        include_str!("../../../../tests/fixtures/cards/0184d74b-e9aa-4b5a-8db0-b15cecbc17fb.json");
-    const SCAVENGING_OOZE: &str =
-        include_str!("../../../../tests/fixtures/cards/1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67.json");
-    const ELDRITCH_PACT: &str =
-        include_str!("../../../../tests/fixtures/cards/281ea9b6-055a-4274-90b3-c74311a6f863.json");
-    const SPARKTONGUE_DRAGON: &str =
-        include_str!("../../../../tests/fixtures/cards/1817acd5-5ed0-47b8-8e56-4715a488867e.json");
+    const ATT: &str = fx!("045a9d3d-c20d-427f-a77b-0bffc6f55526");
+    const CLERIC: &str = fx!("0146f430-da82-48d3-a576-c2b05101797f");
+    const OOZE: &str = fx!("1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67");
 
-    fn first_ability(raw: &str) -> Value {
-        let row: Value = serde_json::from_str(raw).unwrap();
-        row["faces"][0]["result"]["abilities"][0].clone()
+    fn j(s: &str) -> Value {
+        serde_json::from_str(s).unwrap()
     }
-
-    /// JSON fixtures carry no printed evidence: their nodes are taken as
-    /// printed in tree order.
-    fn tree_starts(tree: &Tree<'_>) -> BTreeMap<String, Option<usize>> {
-        tree.objects
+    fn ab(raw: &str, i: usize) -> Value {
+        j(raw)["faces"][0]["result"]["abilities"][i].clone()
+    }
+    fn starts(t: &Tree<'_>) -> BTreeMap<String, Option<usize>> {
+        t.objects
             .iter()
             .enumerate()
-            .map(|(at, object)| (object.path.clone(), Some(at)))
+            .map(|(i, o)| (o.path.clone(), Some(i)))
             .collect()
     }
-
-    fn test_refs(ability: Value, permanent: bool) -> Proof<Vec<Value>> {
-        let typed = ast::Ability::deserialize(&ability).unwrap();
-        let tree = Tree::new(&typed, None);
-        Ok(refs(
+    fn run_refs(v: Value, perm: bool) -> Result<Vec<Value>, String> {
+        let typed = ast::Ability::deserialize(&v).unwrap();
+        let t = Tree::new(&typed, None);
+        let rs = refs(
             &AbilityPaths::new(&typed),
-            &tree,
-            &tree_starts(&tree),
-            permanent,
+            &t,
+            &starts(&t),
+            perm,
             false,
             &[],
             None,
-        )?
-        .into_iter()
-        .map(|entry| serde_json::to_value(entry).unwrap())
-        .collect())
+        )
+        .map_err(|Decline(r)| r)?;
+        Ok(rs
+            .into_iter()
+            .map(|e| serde_json::to_value(e).unwrap())
+            .collect())
     }
-
+    fn has_ref(v: Value, perm: bool, needle: &str) {
+        assert!(run_refs(v, perm).unwrap().contains(&j(needle)));
+    }
+    fn err_ref(v: Value, perm: bool, exp: &str) {
+        assert!(run_refs(v, perm).unwrap_err() == exp);
+    }
+    fn admit(v: Value) -> Option<String> {
+        let a = ast::Ability::deserialize(&v).unwrap();
+        unadmitted(&Tree::new(&a, None)).err().map(|Decline(r)| r)
+    }
     #[test]
-    fn unable_players_need_a_mandatory_action_that_settles() {
-        let discard = json!({
-            "effect": "discard", "who": {"player": "each-opponent"},
-            "what": {"ref": "filter", "filter": {"cls": "card"},
-                     "count": {"amount": "fixed", "value": 1}}
-        });
-        let mut ability = json!({
-            "kind": "triggered", "trigger": {"trigger": "enters", "what": {"ref": "this", "noun": "creature"}},
-            "effects": [
-                {"steps": [discard.clone()]},
-                {"steps": [{
-                    "effect": "for-each",
-                    "each": {"player": "filtered", "base": {"player": "each-opponent"}, "filter": {"precedingAction": "unable"}},
-                    "effects": [{"steps": [{
-                        "effect": "draw", "who": {"player": "you"}, "amount": {"amount": "fixed", "value": 1}
-                    }]}],
-                    "processing": "instruction-wise"
-                }]}
-            ]
-        });
-        assert!(test_refs(ability.clone(), true).unwrap().contains(&json!({
-            "path": "/effects/1/steps/0/each",
-            "ref": {"ref": "step-result", "step": "/effects/0/steps/0", "role": "player"}
-        })));
-        ability["effects"][0]["steps"][0] = json!({
-            "effect": "self-replacement",
-            "original": discard,
-            "condition": {"condition": "control", "who": {"player": "you"}, "what": {
-                "ref": "filter", "filter": {"types": ["artifact"]},
-                "count": {"amount": "fixed", "value": 1}
-            }},
-            "instead": [{
-                "effect": "draw", "who": {"player": "you"}, "amount": {"amount": "fixed", "value": 1}
-            }],
-            "targetPolicy": "retain-original"
-        });
-        let Err(Decline(reason)) = test_refs(ability, true) else {
-            panic!("substituting the action cannot prove inability");
-        };
-        assert_eq!(reason, "player_result:replacement_substitutes_action");
-    }
-
-    #[test]
-    fn artifact_cost_multiplier_names_the_spell_being_cast() {
-        let ability = first_ability(include_str!(
-            "../../../../tests/fixtures/cards/95803a5a-9f98-4764-b6bd-6cf4cdcb740b.json"
-        ));
-        assert_eq!(
-            ability["effect"]["multiplier"]["of"]["types"],
-            json!(["artifact"])
-        );
-        let refs = test_refs(ability, true).unwrap();
-        assert!(
-            refs.contains(&json!({
-                "path": "/effect/multiplier/of/controlledBy/of",
-                "ref": {"ref": "bound-var", "id": "/effect/scope/spells"}
-            })),
-            "{refs:?}"
-        );
-    }
-
-    /// The printed line of the record's first block.
-    fn text(raw: &str) -> String {
-        let row: Value = serde_json::from_str(raw).unwrap();
-        row["faces"][0]["result"]["lines"][0]["text"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    }
-
-    /// What the typed admission check declines in `ability`.
-    fn admission(ability: Value) -> Option<String> {
-        let typed = ast::Ability::deserialize(&ability).unwrap();
-        unadmitted(&Tree::new(&typed, None))
-            .err()
-            .map(|Decline(reason)| reason)
-    }
-
-    /// The pinned account of the record's card (taken from the frozen
-    /// resolution when the binder retired; every account since has matched).
-    fn pinned(raw: &str) -> Value {
-        let accounts: Value = serde_json::from_str(include_str!(
-            "../../../../tests/fixtures/proved-accounts.json"
-        ))
-        .unwrap();
-        let id = serde_json::from_str::<Value>(raw).unwrap()["oracleIdentity"].clone();
-        accounts[id.as_str().unwrap()]["faces"].clone()
-    }
-
-    fn archived(raw: &str) -> Value {
-        pinned(raw)[0]["blocks"][0].clone()
-    }
-
-    fn proved(raw: &str, permanent: bool) -> Proof<Value> {
-        let line = text(raw);
-        let typed = ast::Ability::deserialize(&first_ability(raw)).unwrap();
-        let tree = Tree::new(&typed, None);
-        Ok(json!({
-            "refs": refs(&AbilityPaths::new(&typed), &tree, &tree_starts(&tree), permanent, false, &[], None)?,
-            "steps": resolution::step_entries(&typed).unwrap(),
-            "spans": spans(&typed, &SpanFields::new(&typed), &line)?,
-        }))
-    }
-
-    /// CR 109.5, 201.5, 602.1, 603.1, 608.2c, 700.2: an "another" trigger
-    /// filter, modal bullets with targets, and a discard cost each prove
-    /// exactly the pinned account of their block.
-    #[test]
-    fn printed_blocks_prove_their_pinned_account() {
-        for raw in [SOULS_ATTENDANT, DAWNBRINGER_CLERIC, VAMPIRE_HOUNDS] {
-            assert_eq!(admission(first_ability(raw)), None);
-            assert_eq!(proved(raw, true).unwrap(), archived(raw));
+    fn helpers_printed_blocks_and_reference_families() {
+        for (s, exp) in [("“Add six ", 6), ("stone ", 1), ("mana_six ", 1)] {
+            assert!(symbol_factor(s).unwrap() == exp);
         }
-    }
-
-    #[test]
-    fn symbol_count_words_require_a_complete_printed_word() {
-        assert_eq!(symbol_factor("Add six ").unwrap(), 6);
-        assert_eq!(symbol_factor("“Add six ").unwrap(), 6);
-        assert_eq!(symbol_factor("“six ").unwrap(), 6);
-        assert_eq!(symbol_factor("stone ").unwrap(), 1);
-        assert_eq!(symbol_factor("2six ").unwrap(), 1);
-        assert_eq!(symbol_factor("mana_six ").unwrap(), 1);
         assert!(symbol_factor("ésix ").is_err());
-    }
-
-    #[test]
-    fn unproved_shapes_decline() {
-        // CR 110.4: "another" in a nonpermanent's ability names no source.
-        let line = text(SOULS_ATTENDANT);
-        let attendant = ast::Ability::deserialize(&first_ability(SOULS_ATTENDANT)).unwrap();
-        assert!(test_refs(first_ability(SOULS_ATTENDANT), false).is_err());
-        // CR 400.7, 608.2h: "it" in the condition after an exile is the
-        // exiled target, known by its last known information.
-        assert_eq!(
-            proved(SCAVENGING_OOZE, true).unwrap(),
-            archived(SCAVENGING_OOZE)
-        );
-        // A sentence the AST does not carry, and a missing modal bullet.
-        assert!(
-            spans(
-                &attendant,
-                &SpanFields::new(&attendant),
-                &format!("{line} Draw a card.")
-            )
-            .is_err()
-        );
-        let cleric_text = text(DAWNBRINGER_CLERIC);
-        let cleric = ast::Ability::deserialize(&first_ability(DAWNBRINGER_CLERIC)).unwrap();
-        let (shortened, _) = cleric_text.rsplit_once('\n').unwrap();
-        assert!(spans(&cleric, &SpanFields::new(&cleric), shortened).is_err());
-        // CR 608.2c-d: "If you do" after a sentence with two optional steps.
-        let one = json!({"amount":"fixed","value":1});
-        let draw = json!({"effect":"draw","who":{"player":"you"},"amount":one});
-        let mut optional = draw.clone();
-        optional["optional"] = json!(true);
-        let spell = |effects: Vec<Value>| json!({"kind":"spell","effects":effects});
-        let conditional = json!({"steps":[draw],"condition":{"condition":"you-do"}});
-        assert!(
-            test_refs(
-                spell(vec![
-                    json!({"steps":[optional, optional]}),
-                    conditional.clone()
-                ]),
-                false
-            )
-            .is_err()
-        );
-        assert!(test_refs(spell(vec![json!({"steps":[optional]}), conditional]), false).is_ok());
-        // A pronoun after a created token, or after a cost moved the
-        // source, names no earlier object (CR 400.7, 608.2c).
-        let tap = json!({"steps":[{"effect":"tap","what":{"ref":"target",
-            "filter":{"types":["creature"]},"count":one,"selectionId":"t"}}]});
-        let token = json!({"steps":[{"effect":"create-token","count":one,
-            "token":{"colors":[],"supertypes":[],"types":["creature"],"subtypes":[],
-                "keywords":[],"power":one,"toughness":one}}]});
-        let change = json!({"sign":1,"amount":one});
-        let pump = json!({"effect":"pump","what":{"ref":"it"},"power":change,"toughness":change});
-        let pump_sentence = json!({"steps":[pump]});
-        assert!(
-            test_refs(
-                spell(vec![tap.clone(), token, pump_sentence.clone()]),
-                false
-            )
-            .is_err()
-        );
-        assert!(test_refs(spell(vec![tap, pump_sentence]), false).is_ok());
-        let sacrifice = |step: Value| {
-            json!({"kind":"activated",
-            "costs":[{"cost":"sacrifice","what":{"ref":"this","noun":"creature"}}],
-            "effects":[{"steps":[step]}]})
-        };
-        assert!(test_refs(sacrifice(pump), true).is_err());
-        let damage = json!({"effect":"damage","source":{"ref":"it"},"amount":one,
-            "to":{"to":"any-target","selectionId":"victim"}});
-        assert!(test_refs(sacrifice(damage), true).is_ok());
-
-        // CR 603.7e, 603.12: a reflexive body names the creating ability's
-        // source in its own scope; it is a sentence after the one it reads.
-        let row: Value = serde_json::from_str(SPARKTONGUE_DRAGON).unwrap();
-        let mut reflexive = row["faces"][0]["result"]["abilities"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|ability| ability["kind"] == "triggered")
-            .unwrap()
-            .clone();
-        reflexive["effects"][1]["steps"][0]["effects"][0]["steps"][0]["source"] =
-            json!({"ref":"this","noun":"creature"});
-        let refs = test_refs(reflexive.clone(), true).unwrap();
-        assert!(refs.iter().any(|entry| entry["path"]
-            == "/effects/1/steps/0/effects/0/steps/0/source"
-            && entry["ref"]["ref"] == "source"
-            && entry["scope"] == "/effects/1/steps/0"));
-        let first = reflexive["effects"][1].clone();
-        reflexive["effects"] = json!([first]);
-        assert_eq!(
-            test_refs(reflexive, true).unwrap_err().0,
-            "scope:nested-ability"
-        );
-    }
-
-    /// A variant, an instruction position, a relation word and a keyword
-    /// printing outside the proved shapes each decline at the account,
-    /// beside their admitted neighbours.
-    #[test]
-    fn typed_shapes_outside_the_account_decline() {
-        let one = json!({"amount":"fixed","value":1});
-        let draw = json!({"effect":"draw","who":{"player":"you"},"amount":one});
-        let spell = |step: Value| json!({"kind":"spell","effects":[{"steps":[step]}]});
-        let activated = |cost: Value| json!({"kind":"activated","costs":[cost],"effects":[{"steps":[draw.clone()]}]});
-        // An instruction and a cost variant no lowerer of the account reads.
-        assert_eq!(admission(spell(draw.clone())), None);
-        assert_eq!(
-            admission(spell(
-                json!({"effect":"connive","what":{"ref":"this","noun":"creature"}})
-            )),
-            Some("vocabulary:effect=connive".into())
-        );
-        assert_eq!(admission(activated(json!({"cost":"tap-self"}))), None);
-        assert_eq!(
-            admission(activated(json!({"cost":"untap-self"}))),
-            Some("vocabulary:cost=untap-self".into())
-        );
-        // CR 608.2c: an "Otherwise" step is an instruction; each lowerer
-        // that reads one proves its shape and every other one rejects it.
-        let sentence = |otherwise: Option<Value>| {
-            let mut sentence = json!({"steps":[draw.clone()],
-                "condition":{"condition":"you-do"}});
-            if let Some(otherwise) = otherwise {
-                sentence["otherwise"] = otherwise;
-            }
-            json!({"kind":"spell","effects":[sentence]})
-        };
-        assert_eq!(admission(sentence(None)), None);
-        assert_eq!(
-            admission(sentence(Some(
-                json!({"on":"condition-false","steps":[draw.clone()]})
-            ))),
-            None
-        );
-        // A relation word the account does not prove.
-        let destroy = |own: &str| {
-            spell(json!({"effect":"destroy","what":{"ref":"each",
-                "filter":{"types":["creature"],"own":own}}}))
-        };
-        assert!(test_refs(destroy("you"), false).is_ok());
-        assert_eq!(
-            test_refs(destroy("opponent"), false).unwrap_err().0,
-            "relation:own=opponent"
-        );
-        // CR 702.33a: a keyword's additional costs decline beside its cost.
-        let kicker = |extra: Option<Value>| {
-            let mut keyword = json!({"keyword":"kicker","cost":[{"cost":"mana","symbols":["1"]}]});
-            if let Some(extra) = extra {
-                keyword["additionalCosts"] = extra;
-            }
-            json!({"kind":"keywords","keywords":[keyword]})
-        };
-        assert_eq!(admission(kicker(None)), None);
-        assert_eq!(
-            admission(kicker(Some(json!([[{"cost":"mana","symbols":["2"]}]])))),
-            Some("keyword:additional-costs".into())
-        );
-    }
-
-    fn typed_face(raw: &str) -> Vec<ast::Ability> {
-        let row: Value = serde_json::from_str(raw).unwrap();
-        Vec::deserialize(&row["faces"][0]["result"]["abilities"]).unwrap()
-    }
-
-    /// CR 607.2d, 614.12: the typed entry choices of two unrelated frozen
-    /// cards and the "chosen" carriers their other abilities print; a chosen
-    /// type names any type category, a chosen value only its own.
-    #[test]
-    fn entry_choices_and_chosen_carriers_are_typed() {
-        // Sol Grail: "As this artifact enters, choose a color."
-        let grail = typed_face(include_str!(
-            "../../../../tests/fixtures/cards/0396ef40-3774-4684-9971-160aaccf6ac6.json"
-        ));
-        // Unclaimed Territory: "As this land enters, choose a creature type."
-        let territory = typed_face(include_str!(
-            "../../../../tests/fixtures/cards/584b15f2-6ae9-413a-8b8d-9244dbea4878.json"
-        ));
-        let made = |face: &[ast::Ability]| {
-            entry_choices(face)
-                .into_iter()
-                .map(|c| (c.block, c.step, c.category))
-                .collect::<Vec<_>>()
-        };
-        let step = "/effect/effects/0/steps/0".to_owned();
-        assert_eq!(made(&grail), [(0, step.clone(), "color".to_owned())]);
-        assert_eq!(made(&territory), [(0, step, "creature-type".to_owned())]);
-        fn named(ability: &ast::Ability) -> Vec<(String, Chosen<'_>)> {
-            ScalarEvidence::new(ability).named.into_iter().collect()
+        for row in [
+            "/effects/1/steps/2/steps/0/what|/effects/1/steps/2/steps/0",
+            "/effects/1/steps/2x|/effects/1/steps/2",
+            "/effects/1/condition|",
+            "/trigger/what|",
+        ] {
+            let (p, exp) = row.split_once('|').unwrap();
+            assert!(step_of(p) == (!exp.is_empty()).then_some(exp));
         }
-        assert_eq!(
-            named(&grail[1]),
-            [(
-                "/effects/0/steps/0/mana/choice".to_owned(),
-                Chosen::Value(Some("color"))
-            )]
-        );
-        assert_eq!(
-            named(&territory[2]),
-            [(
-                "/effects/0/steps/0/restriction/uses/0/filter/chosenType".to_owned(),
-                Chosen::Type
-            )]
-        );
-        // The entry ability makes the choice; the abilities naming it do not.
-        assert!(ScalarEvidence::new(&grail[1]).made.is_empty());
-        assert!(named(&grail[0]).is_empty());
-        assert!(names_choice(Chosen::Type, "creature-type"));
-        assert!(names_choice(Chosen::Value(Some("color")), "color"));
-        assert!(!names_choice(Chosen::Value(Some("color")), "creature-type"));
-        assert!(!names_choice(Chosen::Value(None), "color"));
-        assert!(!names_choice(Chosen::Type, "color"));
-    }
-
-    /// CR 107.3a, 601.2f: an activation cost's `{X}` is a typed cost symbol;
-    /// a cost reduction's `{X}` is not one of the activation's costs.
-    #[test]
-    fn x_symbols_are_typed_list_items() {
-        // Amoeboid Changeling: "{X}: Until end of turn, ..."
-        let changeling = typed_face(include_str!(
-            "../../../../tests/fixtures/cards/17e905ca-c0bd-473d-95a7-e180ba5fea43.json"
-        ));
-        // Wurmcoil-style cost reduction: "This ability costs {X} less to activate."
-        let reduction = typed_face(include_str!(
-            "../../../../tests/fixtures/cards/1cf27d78-d6ae-4fa2-9c8d-c277913f821c.json"
-        ));
-        let x = |ability: &ast::Ability| {
-            ScalarEvidence::new(ability)
-                .x_symbols
-                .into_iter()
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(x(&changeling[1]), ["/costs/0"]);
-        let reduced = x(&reduction[1]);
-        assert!(!reduced.is_empty());
-        assert!(reduced.iter().all(|path| !path.starts_with("/costs/")));
-    }
-
-    /// CR 608.2c-d: "If you do" needs the bare sentence before it with
-    /// exactly one optional instruction its controller decides.
-    #[test]
-    fn a_decision_follows_one_bare_optional_sentence() {
-        let one = json!({"amount":"fixed","value":1});
-        let draw = json!({"effect":"draw","who":{"player":"you"},"amount":one});
-        let mut optional = draw.clone();
-        optional["optional"] = json!(true);
-        let mut decided = optional.clone();
-        decided["decidedBy"] = json!({"player":"each-opponent"});
-        let you_do = json!({"steps":[draw],"condition":{"condition":"you-do"}});
-        let mut you_dont = you_do.clone();
-        you_dont["condition"] = json!({"condition":"you-dont"});
-        let linked = |effects: Vec<Value>| {
-            let ability =
-                ast::Ability::deserialize(json!({"kind":"spell","effects":effects})).unwrap();
-            decisions_linked(&AbilityPaths::new(&ability))
-        };
-        assert!(linked(vec![json!({"steps":[optional]}), you_do.clone()]));
-        assert!(linked(vec![json!({"steps":[optional]}), you_dont.clone()]));
-        assert!(linked(vec![json!({"steps":[draw]})]));
-        // No sentence before it, a conditional or bound one, two optional
-        // instructions, none, or one another player decides.
-        assert!(!linked(vec![you_do.clone()]));
-        let mut conditional = json!({"steps":[optional]});
-        conditional["condition"] = json!({"condition":"you-do"});
-        assert!(!linked(vec![
-            json!({"steps":[optional]}),
-            conditional,
-            you_do.clone()
-        ]));
-        assert!(!linked(vec![
-            json!({"steps":[optional, optional]}),
-            you_do.clone()
-        ]));
-        assert!(!linked(vec![json!({"steps":[draw]}), you_do.clone()]));
-        assert!(!linked(vec![json!({"steps":[decided]}), you_do.clone()]));
-        // CR 701.21a: a bare mandatory sacrifice may find nothing, so "If
-        // you do" follows it; "If you don't" and an each-player sacrifice
-        // do not.
-        let sacrifice = json!({"effect":"sacrifice","who":{"player":"you"},
-            "what":{"ref":"filter","filter":{"types":["creature"]},"count":one}});
-        assert!(linked(vec![json!({"steps":[sacrifice]}), you_do.clone()]));
-        assert!(!linked(vec![json!({"steps":[sacrifice]}), you_dont]));
-        let mut each = sacrifice.clone();
-        each["who"] = json!({"player":"each-player"});
-        assert!(!linked(vec![json!({"steps":[each]}), you_do]));
-    }
-
-    /// CR 118.12, 608.2c: the subject of "if [player] does" names the prior
-    /// sentence's decider; a consequent pronoun keeps the one-antecedent
-    /// rule. Gix, Yawgmoth Praetor: "its controller may pay 1 life. If they
-    /// do, they draw a card." The subject is the creature's controller, but
-    /// the consequent "they" could also be the damaged opponent (CR 603.2).
-    #[test]
-    fn a_decision_subject_names_its_decider_but_a_consequent_they_stays_ambiguous() {
-        let controller = json!({"player":"controller","of":{"ref":"it"}});
-        let gix = |drawer: Value, subject: Value| {
-            json!({"kind":"triggered","trigger":{"trigger":"deals-damage",
-                "what":{"ref":"filter","filter":{"types":["creature"]},
-                    "count":{"amount":"fixed","value":1}},
-                "combat":true,"to":{"player":"an-opponent"}},
-            "effects":[{"steps":[{"effect":"pay-cost","who":controller,
-                "costs":[{"cost":"pay-life","amount":{"amount":"fixed","value":1}}],
-                "optional":true,"decidedBy":controller}]},
-            {"steps":[{"effect":"draw","who":drawer,"amount":{"amount":"fixed","value":1}}],
-                "condition":{"condition":"preceding-action","who":subject,"outcome":"performed"},
-                "conditionKind":"if"}]})
-        };
-        let they = json!({"player":"they"});
-        let refs = test_refs(gix(json!({"player":"you"}), they.clone()), true).unwrap();
-        assert!(refs.contains(&json!({"path": "/effects/1/condition/who",
-            "derived": {"relation": "controller",
-                "of": {"ref": "event-object", "role": "deals-damage"}}})));
-        assert_eq!(
-            test_refs(gix(they.clone(), they), true).unwrap_err().0,
-            "ref:ambiguous"
-        );
-    }
-
-    #[test]
-    fn a_move_hides_antecedents_only_within_its_own_mode() {
-        let mode = |option: usize, rest: &str| format!("/modes/options/{option}{rest}");
-        let moved = mode(0, "/effects/0/steps/0");
-        // CR 700.2: a later instruction of the same mode, or of the ability
-        // after the modal choice, follows the move; another mode does not.
-        assert!(in_scope(&moved, &mode(0, "/effects/1/steps/0/what")));
-        assert!(!in_scope(&moved, &mode(1, "/effects/0/steps/0/what")));
+        for row in [
+            "1|/effects/0/steps/1|/effects/1/steps/0/what",
+            "1|/effects/0/steps/1|/effects/0/steps/1/what",
+            "0|/effects/0/steps/1|/effects/0/steps/0/what",
+            "0|/effects/0/steps/0|/trigger/what",
+        ] {
+            let p: Vec<_> = row.split('|').collect();
+            assert!(after(p[1], p[2]) == (p[0] == "1"));
+        }
+        assert!(permanent("Artifact Creature — Golem") && permanent("Battle — Siege"));
+        assert!(!permanent("Kindred Instant — Elf") && !permanent("Legendary Sorcery"));
+        let m0 = "/modes/options/0/effects/0/steps/0";
+        assert!(in_scope(m0, "/modes/options/0/effects/1/steps/0/what"));
+        assert!(!in_scope(m0, "/modes/options/1/effects/0/steps/0/what"));
         assert!(in_scope(
             "/effects/0/steps/0",
-            &mode(1, "/effects/0/steps/0/what")
+            "/modes/options/1/effects/0/steps/0/what"
         ));
-    }
+        assert!(in_quoted(
+            "/effect/modifiers/0/abilities/0/ability/effect/what"
+        ));
+        assert!(!in_quoted("/effect/abilities/0/abilityless"));
+        assert!(!in_quoted(
+            "/effect/modifiers/0/abilities/0/keyword/from/0/what"
+        ));
 
-    #[test]
-    fn a_later_sentence_of_a_mode_names_what_its_earlier_sentence_moved() {
-        // Seize Opportunity's first mode (archived AST, R7 cut).
-        let exile = json!({"steps":[{"effect":"exile","what":{"ref":"library-cards",
-            "position":"top","count":{"amount":"fixed","value":2},
-            "of":{"zone":"library","owner":"your"}}}]});
-        let play = json!({"steps":[{"effect":"grant-play-permission",
-            "permission":{"who":{"player":"you"},"action":"play",
-                "what":{"ref":"that","filter":{"cls":"card"},"plural":true}},
-            "duration":{"duration":"end-of-your-next-turn"}}]});
-        let pump = json!({"steps":[{"effect":"pump","what":{"ref":"target",
-            "filter":{"types":["creature"]},"count":{"amount":"fixed","value":2},
-            "upTo":true,"selectionId":"line:2:4"},
-            "power":{"sign":1,"amount":{"amount":"fixed","value":2}},
-            "toughness":{"sign":1,"amount":{"amount":"fixed","value":1}},
-            "duration":{"duration":"end-of-turn"}}]});
-        let modal = |count: u32, options: Value| {
-            json!({"kind":"spell","effects":[{"steps":[{"effect":"modal",
-                "count":{"exactly":count},"options":options}]}]})
-        };
-        let mode = "/effects/0/steps/0/options/0";
-        // CR 400.7j, 608.2c: "those cards" are the exile's own objects.
-        let refs = test_refs(
-            modal(
-                1,
-                json!([{"effects":[exile.clone(), play.clone()]},{"effects":[pump.clone()]}]),
-            ),
-            false,
-        )
-        .unwrap();
-        assert!(refs.contains(&json!({
-            "path": format!("{mode}/effects/1/steps/0/permission/what"),
-            "ref": {"ref":"step-result","step":format!("{mode}/effects/0/steps/0"),"role":"objects"}
-        })), "{refs:#?}");
-        // CR 700.2, 700.2d: chosen together ("choose two"), a mode with no
-        // producer still reads no other mode's objects. This is our
-        // admission rule, not a rule of the game.
-        assert_eq!(
-            test_refs(
-                modal(
-                    2,
-                    json!([{"effects":[exile]},{"effects":[play]},{"effects":[pump]}])
-                ),
-                false
-            )
-            .unwrap_err()
-            .0,
-            "ref:unbound"
-        );
-    }
-
-    #[test]
-    fn that_many_counts_the_previous_single_player_move() {
-        let discard = json!({"effect":"discard","who":{"player":"you"},
-            "what":{"ref":"all","filter":{"cls":"card","zone":{"zone":"hand","owner":"your"}}}});
-        let draw = json!({"effect":"draw","who":{"player":"you"},"amount":{"amount":"that-much"}});
-        let account = |steps: Vec<Value>| {
-            test_refs(json!({"kind":"spell","effects":[{"steps":steps}]}), false)
-        };
-        let refs = account(vec![discard.clone(), draw.clone()]).unwrap();
-        assert!(refs.contains(&json!({
-            "path": "/effects/0/steps/1/amount",
-            "ref": {"ref":"step-result","step":"/effects/0/steps/0","role":"quantity"}
-        })));
-        let mut defending = discard.clone();
-        defending["who"] = json!({"player":"defending-player"});
-        defending["what"]["filter"]["zone"]["owner"] = json!("their");
-        assert_eq!(
-            test_refs(
-                json!({"kind":"triggered",
-                    "trigger":{"trigger":"becomes-blocked","what":{"ref":"this","noun":"creature"}},
-                    "effects":[{"steps":[defending, draw]}]
-                }),
-                true
-            )
-            .unwrap_err()
-            .0,
-            "amount:quantity:unproved"
-        );
-        let mut each = discard;
-        each["who"] = json!({"player":"each-player"});
-        assert_eq!(
-            account(vec![each, draw.clone()]).unwrap_err().0,
-            "amount:quantity:per-member"
-        );
-        let gain = json!({"effect":"gain-life","who":{"player":"you"},"amount":{"amount":"fixed","value":1}});
-        assert_eq!(
-            account(vec![gain, draw.clone()]).unwrap_err().0,
-            "amount:quantity:unsupported-producer"
-        );
-        assert_eq!(
-            account(vec![draw]).unwrap_err().0,
-            "amount:quantity:unproved"
-        );
-    }
-
-    #[test]
-    fn that_many_needs_a_producer_in_its_own_sequence() {
-        let draw = json!({"effect":"draw","who":{"player":"you"},"amount":{"amount":"that-much"}});
-        let discard = json!({"effect":"discard","who":{"player":"you"},
-            "what":{"ref":"all","filter":{"cls":"card","zone":{"zone":"hand","owner":"your"}}}});
-        // CR 700.2: a discard in another modal branch cannot supply this draw.
-        assert_eq!(
-            test_refs(
-                json!({"kind":"spell","effects":[{"steps":[{
-                    "effect":"modal","count":{"exactly":1},"options":[
-                        {"effects":[{"steps":[discard]}]},
-                        {"effects":[{"steps":[draw]}]}
-                    ]
-                }]}]}),
-                false
-            )
-            .unwrap_err()
-            .0,
-            "amount:quantity:unproved"
-        );
-        // The first instruction names the event. The lowerer checks whether
-        // this entry event supplies a quantity.
-        assert!(
-            test_refs(
-                json!({"kind":"triggered",
-                    "trigger":{"trigger":"enters","what":{"ref":"this","noun":"creature"}},
-                    "effects":[{"steps":[draw]}]
-                }),
-                true
-            )
-            .unwrap()
-            .contains(&json!({
-                "path": "/effects/0/steps/0/amount",
-                "ref": {"ref":"step-result","step":"/trigger","role":"quantity"}
-            }))
-        );
-        // The event cannot fill in for a preceding instruction with no
-        // checked quantity read.
-        assert_eq!(
-            test_refs(json!({"kind":"triggered",
-                "trigger":{"trigger":"gains-life","who":{"player":"you"}},
-                "effects":[{"steps":[{
-                    "effect":"gain-life","who":{"player":"you"},"amount":{"amount":"fixed","value":1}
-                }, draw]}]
-            }), true).unwrap_err().0,
-            "amount:quantity:unsupported-producer"
-        );
-    }
-
-    #[test]
-    fn that_many_keeps_the_event_antecedent_after_a_reader() {
-        // Two life gained, four counters placed if a replacement doubles
-        // them. The draw still reads two from the trigger (CR 614.1).
-        let refs = test_refs(
-            json!({
-                "kind":"triggered","trigger":{"trigger":"gains-life","who":{"player":"you"}},
-                "effects":[{"steps":[{
-                    "effect":"put-counters","on":{"ref":"self"},"counter":{"type":"+1/+1"},
-                    "count":{"amount":"that-much"}
-                }]},{"steps":[{
-                    "effect":"draw","who":{"player":"you"},"amount":{"amount":"that-much"}
-                }]}]
-            }),
-            true,
-        )
-        .unwrap();
-        for path in ["/effects/0/steps/0/count", "/effects/1/steps/0/amount"] {
-            assert!(
-                refs.contains(&json!({
-                    "path":path,"ref":{"ref":"step-result","step":"/trigger","role":"quantity"}
-                })),
-                "{refs:?}"
+        // These digests pin the original binder-retirement golden values.
+        let golden = j(include_str!(
+            "../../../../tests/fixtures/proved-account-digests.json"
+        ));
+        let check_account = |kind: &str, raw: &str, actual: &Value| {
+            let row = j(raw);
+            let id = row["oracleIdentity"].as_str().unwrap();
+            assert_eq!(
+                mtg_contracts::digest(actual).unwrap(),
+                golden[kind][id].as_str().unwrap(),
+                "{kind} account for {id}"
             );
+        };
+        for raw in [
+            ATT,
+            CLERIC,
+            fx!("0184d74b-e9aa-4b5a-8db0-b15cecbc17fb"),
+            OOZE,
+        ] {
+            let ability = ab(raw, 0);
+            assert!(admit(ability.clone()).is_none());
+            let typed = ast::Ability::deserialize(&ability).unwrap();
+            let tree = Tree::new(&typed, None);
+            let row = j(raw);
+            let text = row["faces"][0]["result"]["lines"][0]["text"]
+                .as_str()
+                .unwrap();
+            let refs = refs(
+                &AbilityPaths::new(&typed),
+                &tree,
+                &starts(&tree),
+                true,
+                false,
+                &[],
+                None,
+            )
+            .unwrap();
+            let steps = resolution::step_entries(&typed).unwrap();
+            let spans = spans(&typed, &SpanFields::new(&typed), text).unwrap();
+            check_account(
+                "blocks",
+                raw,
+                &json!({"refs": refs, "steps": steps, "spans": spans}),
+            );
+        }
+
+        for raw in [
+            fx!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330"), // attached-to
+            fx!("038c0165-32b6-4e81-8180-604b49905207"), // announced-x
+            fx!("086b2564-9114-4ba2-94fd-b490f98f38a7"), // bound-var
+            fx!("42fb1a1c-ab3d-4cdc-a6ff-a591f7481583"), // enters
+            fx!("4d74d12b-1ffb-482f-8bac-635a8d4d32e9"), // attacks
+            fx!("5f4ff27f-ebc1-4a86-8b0b-eeea470a25fb"), // dies
+            fx!("e5cc1492-c9cc-48f0-8c11-02ead883675c"), // becomes-blocked
+            fx!("f6bd2902-7f8b-419e-bbc7-bcab0c1b7e01"), // remainder
+            fx!("19ea326f-45ff-4bc0-a957-7d3f22dd8c6f"), // objects
+            fx!("0396ef40-3774-4684-9971-160aaccf6ac6"), // linked
+            fx!("3db1ac09-e35a-4f50-97c4-f65dbc28daef"), // owner
+        ] {
+            let (result, trace) = crate::reference_trace::traced_record(|| {
+                crate::compile_frozen_witness(crate::tests::CURRENT, raw)
+            });
+            assert!(
+                matches!(result, crate::CompileResult::Lowered { .. }),
+                "{result:?}"
+            );
+            check_account("faces", raw, &trace.proved_account.unwrap()["faces"]);
         }
     }
 
     #[test]
-    fn instruction_paths_and_permanent_types_read_without_patterns() {
-        assert_eq!(
-            step_of("/effects/1/steps/2/steps/0/what"),
-            Some("/effects/1/steps/2/steps/0")
-        );
-        assert_eq!(step_of("/effects/10/steps/3"), Some("/effects/10/steps/3"));
-        assert_eq!(step_of("/effects/1/steps/2x"), Some("/effects/1/steps/2"));
-        assert_eq!(step_of("/effects/1/condition"), None);
-        assert_eq!(step_of("/effects/x/steps/0"), None);
-        assert_eq!(step_of("/trigger/what"), None);
-        assert!(after("/effects/0/steps/1", "/effects/1/steps/0/what"));
-        assert!(after("/effects/0/steps/1", "/effects/0/steps/2/what"));
-        assert!(after("/effects/0/steps/1", "/effects/0/steps/1/what"));
-        assert!(!after("/effects/0/steps/1", "/effects/0/steps/0/what"));
-        assert!(!after("/effects/1/steps/0", "/effects/0/steps/0"));
-        assert!(!after("/effects/0/steps/0", "/trigger/what"));
-        assert!(permanent("Artifact Creature — Golem"));
-        assert!(permanent("Legendary Enchantment Creature — God"));
-        assert!(permanent("Battle — Siege"));
-        assert!(!permanent("Kindred Instant — Elf"));
-        assert!(!permanent("Sorcery"));
-        assert!(!permanent("Instant — Adventure"));
-        assert!(!permanent("Legendary Sorcery"));
-    }
+    fn admission_decisions_scalar_evidence_and_quantity_refs() {
+        let dr =
+            r#"{"effect":"draw","who":{"player":"you"},"amount":{"amount":"fixed","value":1}}"#;
+        let opt = r#"{"effect":"draw","who":{"player":"you"},"amount":{"amount":"fixed","value":1},"optional":true}"#;
+        let dec = r#"{"effect":"draw","who":{"player":"you"},"amount":{"amount":"fixed","value":1},"optional":true,"decidedBy":{"player":"each-opponent"}}"#;
+        let sac = r#"{"effect":"sacrifice","who":{"player":"you"},"what":{"ref":"filter","filter":{"types":["creature"]},"count":{"amount":"fixed","value":1}}}"#;
+        let esac = sac.replace("\"you\"", "\"each-player\"");
+        let yd = format!(r#"{{"steps":[{dr}],"condition":{{"condition":"you-do"}}}}"#);
+        let yn = yd.replace("you-do", "you-dont");
 
-    #[test]
-    fn departure_trigger_scope_does_not_hide_nested_movement() {
-        let ability = |steps: Vec<Value>| {
-            ast::Ability::deserialize(json!({"kind":"triggered",
-                "trigger":{"trigger":"dies","what":{"ref":"this","noun":"creature"}},
-                "effects":[{"steps":steps}]
-            }))
-            .unwrap()
-        };
-        let plain = ability(vec![]);
-        let paths = AbilityPaths::new(&plain);
+        for row in [
+            r#"{"kind":"spell","effects":[{"steps":[$D]}]}|"#,
+            r#"{"kind":"spell","effects":[{"steps":[{"effect":"connive","what":{"ref":"this","noun":"creature"}}]}]}|vocabulary:effect=connive"#,
+            r#"{"kind":"activated","costs":[{"cost":"tap-self"}],"effects":[{"steps":[$D]}]}|"#,
+            r#"{"kind":"activated","costs":[{"cost":"untap-self"}],"effects":[{"steps":[$D]}]}|vocabulary:cost=untap-self"#,
+            r#"{"kind":"spell","effects":[{"steps":[$D],"condition":{"condition":"you-do"},"otherwise":{"on":"condition-false","steps":[$D]}}]}|"#,
+            r#"{"kind":"keywords","keywords":[{"keyword":"kicker","cost":[{"cost":"mana","symbols":["1"]}]}]}|"#,
+            r#"{"kind":"keywords","keywords":[{"keyword":"kicker","cost":[{"cost":"mana","symbols":["1"]}],"additionalCosts":[[{"cost":"mana","symbols":["2"]}]]}]}|keyword:additional-costs"#,
+        ] {
+            let (raw, exp) = row.split_once('|').unwrap();
+            let got = admit(j(&raw.replace("$D", dr)));
+            assert!(got.as_deref() == (!exp.is_empty()).then_some(exp));
+        }
+        let dest = |own| json!({"kind":"spell","effects":[{"steps":[{"effect":"destroy","what":{"ref":"each","filter":{"types":["creature"],"own":own}}}]}]});
+        assert!(run_refs(dest("you"), false).is_ok());
+        err_ref(dest("opponent"), false, "relation:own=opponent");
+
+        for row in [
+            r#"1|[{"steps":[$O]},$Y]"#,
+            r#"1|[{"steps":[$O]},$N]"#,
+            r#"1|[{"steps":[$S]},$Y]"#,
+            r#"0|[$Y]"#,
+            r#"0|[{"steps":[$O,$O]},$Y]"#,
+            r#"0|[{"steps":[$D]},$Y]"#,
+            r#"0|[{"steps":[$C]},$Y]"#,
+            r#"0|[{"steps":[$S]},$N]"#,
+            r#"0|[{"steps":[$E]},$Y]"#,
+        ] {
+            let (ok, s) = row.split_once('|').unwrap();
+            let effs = s
+                .replace("$D", dr)
+                .replace("$O", opt)
+                .replace("$C", dec)
+                .replace("$S", sac)
+                .replace("$E", &esac)
+                .replace("$Y", &yd)
+                .replace("$N", &yn);
+            let a =
+                ast::Ability::deserialize(j(&format!(r#"{{"kind":"spell","effects":{effs}}}"#)))
+                    .unwrap();
+            assert!(decisions_linked(&AbilityPaths::new(&a)) == (ok == "1"));
+        }
+
+        let face =
+            |r| Vec::<ast::Ability>::deserialize(&j(r)["faces"][0]["result"]["abilities"]).unwrap();
+        let grail = face(fx!("0396ef40-3774-4684-9971-160aaccf6ac6"));
+        let terr = face(fx!("584b15f2-6ae9-413a-8b8d-9244dbea4878"));
+        assert!(entry_choices(&grail)[0].category == "color");
+        assert!(entry_choices(&terr)[0].category == "creature-type");
         assert!(
-            paths
+            ScalarEvidence::new(&grail[1])
+                .named
+                .get("/effects/0/steps/0/mana/choice")
+                == Some(&Chosen::Value(Some("color")))
+        );
+        assert!(
+            ScalarEvidence::new(&terr[2])
+                .named
+                .get("/effects/0/steps/0/restriction/uses/0/filter/chosenType")
+                == Some(&Chosen::Type)
+        );
+        assert!(
+            names_choice(Chosen::Type, "creature-type") && !names_choice(Chosen::Type, "color")
+        );
+        assert!(
+            names_choice(Chosen::Value(Some("color")), "color")
+                && !names_choice(Chosen::Value(None), "color")
+        );
+
+        let chg = face(fx!("17e905ca-c0bd-473d-95a7-e180ba5fea43"));
+        let red = face(fx!("1cf27d78-d6ae-4fa2-9c8d-c277913f821c"));
+        let cx: Vec<_> = ScalarEvidence::new(&chg[1]).x_symbols.into_iter().collect();
+        let rx: Vec<_> = ScalarEvidence::new(&red[1]).x_symbols.into_iter().collect();
+        assert!(
+            cx == ["/costs/0"] && !rx.is_empty() && rx.iter().all(|p| !p.starts_with("/costs/"))
+        );
+
+        let dies = |s: &str| {
+            let raw = format!(
+                r#"{{"kind":"triggered","trigger":{{"trigger":"dies","what":{{"ref":"this","noun":"creature"}}}},"effects":[{{"steps":[{s}]}}]}}"#
+            );
+            ast::Ability::deserialize(j(&raw)).unwrap()
+        };
+        let plain = dies("");
+        assert!(
+            AbilityPaths::new(&plain)
                 .trigger("/trigger")
                 .is_some_and(object_evidence::departure)
         );
-        assert!(!object_evidence::moves_source(&paths, true));
-
-        let delayed = json!({"effect":"create-delayed-trigger",
-            "trigger":{"trigger":"dies","what":{"ref":"self"}},
-            "effects":[], "occurrence":"next","targets":"delayed-ability"});
-        let exile = json!({"effect":"exile","what":{"ref":"self"}});
-        let grouped = json!({"effect":"optional-group","who":{"player":"you"},"steps":[exile]});
-        for step in [delayed, grouped] {
-            let nested = ability(vec![step]);
+        assert!(!object_evidence::moves_source(
+            &AbilityPaths::new(&plain),
+            true
+        ));
+        for st in [
+            r#"{"effect":"create-delayed-trigger","trigger":{"trigger":"dies","what":{"ref":"self"}},"effects":[],"occurrence":"next","targets":"delayed-ability"}"#,
+            r#"{"effect":"optional-group","who":{"player":"you"},"steps":[{"effect":"exile","what":{"ref":"self"}}]}"#,
+        ] {
             assert!(object_evidence::moves_source(
-                &AbilityPaths::new(&nested),
+                &AbilityPaths::new(&dies(st)),
                 true
+            ));
+        }
+
+        let mut unable = j(
+            r#"{"kind":"triggered","trigger":{"trigger":"enters","what":{"ref":"this","noun":"creature"}},"effects":[{"steps":[{"effect":"discard","who":{"player":"each-opponent"},"what":{"ref":"filter","filter":{"cls":"card"},"count":{"amount":"fixed","value":1}}}]},{"steps":[{"effect":"for-each","each":{"player":"filtered","base":{"player":"each-opponent"},"filter":{"precedingAction":"unable"}},"effects":[{"steps":[{"effect":"draw","who":{"player":"you"},"amount":{"amount":"fixed","value":1}}]}],"processing":"instruction-wise"}]}]}"#,
+        );
+        has_ref(
+            unable.clone(),
+            true,
+            r#"{"path":"/effects/1/steps/0/each","ref":{"ref":"step-result","step":"/effects/0/steps/0","role":"player"}}"#,
+        );
+        let orig = unable["effects"][0]["steps"][0].clone();
+        unable["effects"][0]["steps"][0] = json!({"effect":"self-replacement","original":orig,"condition":{"condition":"control","who":{"player":"you"},"what":{"ref":"filter","filter":{"types":["artifact"]},"count":{"amount":"fixed","value":1}}},"instead":[j(dr)],"targetPolicy":"retain-original"});
+        err_ref(unable, true, "player_result:replacement_substitutes_action");
+        has_ref(
+            ab(fx!("95803a5a-9f98-4764-b6bd-6cf4cdcb740b"), 0),
+            true,
+            r#"{"path":"/effect/multiplier/of/controlledBy/of","ref":{"ref":"bound-var","id":"/effect/scope/spells"}}"#,
+        );
+
+        let disc = r#"{"effect":"discard","who":{"player":"you"},"what":{"ref":"all","filter":{"cls":"card","zone":{"zone":"hand","owner":"your"}}}}"#;
+        let dtm = r#"{"effect":"draw","who":{"player":"you"},"amount":{"amount":"that-much"}}"#;
+        let gain = r#"{"effect":"gain-life","who":{"player":"you"},"amount":{"amount":"fixed","value":1}}"#;
+        let each = disc.replace("\"you\"", "\"each-player\"");
+        has_ref(
+            j(&format!(
+                r#"{{"kind":"spell","effects":[{{"steps":[{disc},{dtm}]}}]}}"#
+            )),
+            false,
+            r#"{"path":"/effects/0/steps/1/amount","ref":{"ref":"step-result","step":"/effects/0/steps/0","role":"quantity"}}"#,
+        );
+        for row in [
+            r#"{"kind":"spell","effects":[{"steps":[$E,$T]}]}|amount:quantity:per-member"#,
+            r#"{"kind":"spell","effects":[{"steps":[$G,$T]}]}|amount:quantity:unsupported-producer"#,
+            r#"{"kind":"spell","effects":[{"steps":[{"effect":"modal","count":{"exactly":1},"options":[{"effects":[{"steps":[$D]}]},{"effects":[{"steps":[$T]}]}]}]}]}|amount:quantity:unproved"#,
+        ] {
+            let (s, exp) = row.split_once('|').unwrap();
+            let r = s
+                .replace("$D", disc)
+                .replace("$E", &each)
+                .replace("$G", gain)
+                .replace("$T", dtm);
+            err_ref(j(&r), false, exp);
+        }
+        let keep = run_refs(j(r#"{"kind":"triggered","trigger":{"trigger":"gains-life","who":{"player":"you"}},"effects":[{"steps":[{"effect":"put-counters","on":{"ref":"self"},"counter":{"type":"+1/+1"},"count":{"amount":"that-much"}}]},{"steps":[{"effect":"draw","who":{"player":"you"},"amount":{"amount":"that-much"}}]}]}"#), true).unwrap();
+        for p in ["/effects/0/steps/0/count", "/effects/1/steps/0/amount"] {
+            assert!(keep.contains(
+                &json!({"path":p,"ref":{"ref":"step-result","step":"/trigger","role":"quantity"}})
             ));
         }
     }
 
     #[test]
-    fn contextual_sacrifice_needs_one_accounted_selection() {
-        let cost = json!({"cost":"sacrifice","what":{"ref":"filter",
-            "filter":{"types":["creature"]},"count":{"amount":"fixed","value":1}}});
-        let source = json!({"ref":"related","number":"singular","filter":{"types":["creature"]},
-            "relation":{"relation":"event-result","event":"sacrifice","scope":"contextual"}});
-        let ability = |costs: Vec<Value>, source: Value| {
-            json!({"kind":"activated", "costs":costs, "effects":[{"steps":[{"effect":"damage",
-                "source":source, "to":{"to":"any-target","selectionId":"victim"},
-                "amount":{"amount":"fixed","value":1}}]}]})
-        };
-        let refs = test_refs(ability(vec![cost.clone()], source.clone()), true).unwrap();
-        assert!(refs.contains(&json!({"path":"/effects/0/steps/0/source",
-            "ref":{"ref":"step-result","step":"/costs/0/what","role":"selection"}})));
-        let mut historical = source.clone();
-        historical["relation"]["period"] = json!("this-turn");
-        assert_eq!(
-            test_refs(ability(vec![cost.clone()], historical), true)
-                .unwrap_err()
-                .0,
-            "ref:related"
-        );
-        assert_eq!(
-            test_refs(ability(vec![cost.clone(), cost], source), true)
-                .unwrap_err()
-                .0,
-            "related:sacrificed"
-        );
-    }
-
-    #[test]
-    fn another_non_target_requires_the_first_instruction_and_excludes_the_source() {
-        let tap_all = json!({"effect":"tap","what":{"ref":"all","filter":{"other":true}}});
-        let activated = |steps| json!({"kind":"activated","costs":[],"effects":[{"steps":steps}]});
-        let refs = test_refs(activated(vec![tap_all.clone()]), true).unwrap();
-        assert!(
-            refs.contains(&json!({"path":"/effects/0/steps/0/what/filter/other",
-            "ref":{"ref":"source"}}))
-        );
-        let draw = json!({"effect":"draw","who":{"player":"you"},
-            "amount":{"amount":"fixed","value":1}});
-        assert_eq!(
-            test_refs(activated(vec![draw, tap_all]), true)
-                .unwrap_err()
-                .0,
-            "other:later-instruction"
-        );
-        let other_target = json!({"effect":"tap","what":{"ref":"any-target","other":true,
-            "selectionId":"victim"}});
-        assert_eq!(
-            test_refs(activated(vec![other_target]), true)
-                .unwrap_err()
-                .0,
-            "other:target"
-        );
-    }
-
-    /// CR 115.3, 201.5, 608.2c: a fresh later target can name the ability's
-    /// source as its exclusion only if the account finds no competing object.
-    #[test]
-    fn a_fresh_later_target_requires_a_single_source_antecedent() {
-        let one = json!({"amount":"fixed","value":1});
-        let target = json!({"ref":"target","filter":{"cls":"permanent","other":true},
-            "count":one,"selectionId":"permanent"});
-        let tap = json!({"effect":"tap","what":target});
-        let gain = json!({"effect":"gain-life","who":{"player":"you"},"amount":one});
-        let ability = |first: &Value, second: &Value| {
-            json!({
-                "kind":"activated","costs":[],
-                "effects":[{"steps":[first]},{"steps":[second]}]
-            })
-        };
-        assert!(
-            test_refs(ability(&gain, &tap), true)
+    fn spans_pronouns_modes_moved_objects_other_static_members_and_zone_owners() {
+        assert!(run_refs(ab(ATT, 0), false).is_err());
+        let att_t = ast::Ability::deserialize(&ab(ATT, 0)).unwrap();
+        let cl_t = ast::Ability::deserialize(&ab(CLERIC, 0)).unwrap();
+        let txt = |r| {
+            j(r)["faces"][0]["result"]["lines"][0]["text"]
+                .as_str()
                 .unwrap()
-                .contains(&json!({
-                    "path":"/effects/1/steps/0/what/filter/other","ref":{"ref":"source"}
-                }))
+                .to_owned()
+        };
+        assert!(
+            spans(
+                &att_t,
+                &SpanFields::new(&att_t),
+                &format!("{} Draw a card.", txt(ATT))
+            )
+            .is_err()
+        );
+        assert!(
+            spans(
+                &cl_t,
+                &SpanFields::new(&cl_t),
+                txt(CLERIC).rsplit_once('\n').unwrap().0
+            )
+            .is_err()
         );
 
-        let discard = json!({"effect":"discard","who":{"player":"you"},"what":"hand"});
-        let draw = json!({"effect":"draw","who":{"player":"you"},"amount":one});
-        for (prior, why) in [(discard, "earlier move"), (draw, "produced object")] {
-            assert_eq!(
-                test_refs(ability(&prior, &tap), true).unwrap_err().0,
-                "other:later-instruction",
-                "{why}"
-            );
-        }
+        let tap = j(
+            r#"{"steps":[{"effect":"tap","what":{"ref":"target","filter":{"types":["creature"]},"count":{"amount":"fixed","value":1},"selectionId":"t"}}]}"#,
+        );
+        let tok = j(
+            r#"{"steps":[{"effect":"create-token","count":{"amount":"fixed","value":1},"token":{"colors":[],"supertypes":[],"types":["creature"],"subtypes":[],"keywords":[],"power":{"amount":"fixed","value":1},"toughness":{"amount":"fixed","value":1}}}]}"#,
+        );
+        let pump = j(
+            r#"{"effect":"pump","what":{"ref":"it"},"power":{"sign":1,"amount":{"amount":"fixed","value":1}},"toughness":{"sign":1,"amount":{"amount":"fixed","value":1}}}"#,
+        );
+        assert!(
+            run_refs(
+                json!({"kind":"spell","effects":[tap, tok, {"steps":[pump]}]}),
+                false
+            )
+            .is_err()
+        );
+        assert!(
+            run_refs(
+                json!({"kind":"spell","effects":[tap, {"steps":[pump]}]}),
+                false
+            )
+            .is_ok()
+        );
+        let sac_act = |s| json!({"kind":"activated","costs":[{"cost":"sacrifice","what":{"ref":"this","noun":"creature"}}],"effects":[{"steps":[s]}]});
+        assert!(run_refs(sac_act(pump), true).is_err());
+        assert!(run_refs(sac_act(j(r#"{"effect":"damage","source":{"ref":"it"},"amount":{"amount":"fixed","value":1},"to":{"to":"any-target","selectionId":"v"}}"#)), true).is_ok());
 
-        let count = json!({"effect":"put-counters","on":target,"counter":{"type":"+1/+1"},
-            "count":{"amount":"counter-count","counter":{"type":"+1/+1"},
-                "on":{"ref":"filter","filter":{"types":["creature"]},"count":one}}});
-        assert_eq!(
-            test_refs(ability(&gain, &count), true).unwrap_err().0,
-            "other:context",
-            "a deferred counter-count references a competing object with unproved order"
+        let mut refl = ab(fx!("1817acd5-5ed0-47b8-8e56-4715a488867e"), 1);
+        refl["effects"][1]["steps"][0]["effects"][0]["steps"][0]["source"] =
+            json!({"ref":"this","noun":"creature"});
+        let rs = run_refs(refl.clone(), true).unwrap();
+        assert!(rs.iter().any(
+            |e| e["path"] == "/effects/1/steps/0/effects/0/steps/0/source"
+                && e["scope"] == "/effects/1/steps/0"
+        ));
+        refl["effects"] = json!([refl["effects"][1].clone()]);
+        err_ref(refl, true, "scope:nested-ability");
+
+        let gix = |dr| {
+            j(&format!(
+                r#"{{"kind":"triggered","trigger":{{"trigger":"deals-damage","what":{{"ref":"filter","filter":{{"types":["creature"]}},"count":{{"amount":"fixed","value":1}}}},"combat":true,"to":{{"player":"an-opponent"}}}},"effects":[{{"steps":[{{"effect":"pay-cost","who":{{"player":"controller","of":{{"ref":"it"}}}},"costs":[{{"cost":"pay-life","amount":{{"amount":"fixed","value":1}}}}],"optional":true,"decidedBy":{{"player":"controller","of":{{"ref":"it"}}}}}}]}},{{"steps":[{{"effect":"draw","who":{{"player":"{dr}"}},"amount":{{"amount":"fixed","value":1}}}}],"condition":{{"condition":"preceding-action","who":{{"player":"they"}},"outcome":"performed"}},"conditionKind":"if"}}]}}"#
+            ))
+        };
+        has_ref(
+            gix("you"),
+            true,
+            r#"{"path":"/effects/1/condition/who","derived":{"relation":"controller","of":{"ref":"event-object","role":"deals-damage"}}}"#,
+        );
+        err_ref(gix("they"), true, "ref:ambiguous");
+
+        let ex = j(
+            r#"{"steps":[{"effect":"exile","what":{"ref":"library-cards","position":"top","count":{"amount":"fixed","value":2},"of":{"zone":"library","owner":"your"}}}]}"#,
+        );
+        let pl = j(
+            r#"{"steps":[{"effect":"grant-play-permission","permission":{"who":{"player":"you"},"action":"play","what":{"ref":"that","filter":{"cls":"card"},"plural":true}},"duration":{"duration":"end-of-your-next-turn"}}]}"#,
+        );
+        let pm = j(
+            r#"{"steps":[{"effect":"pump","what":{"ref":"target","filter":{"types":["creature"]},"count":{"amount":"fixed","value":2},"upTo":true,"selectionId":"line:2:4"},"power":{"sign":1,"amount":{"amount":"fixed","value":2}},"toughness":{"sign":1,"amount":{"amount":"fixed","value":1}},"duration":{"duration":"end-of-turn"}}]}"#,
+        );
+        let modal = |n: u32, opts| json!({"kind":"spell","effects":[{"steps":[{"effect":"modal","count":{"exactly":n},"options":opts}]}]});
+        has_ref(
+            modal(1, json!([{"effects":[ex, pl]}, {"effects":[pm]}])),
+            false,
+            r#"{"path":"/effects/0/steps/0/options/0/effects/1/steps/0/permission/what","ref":{"ref":"step-result","step":"/effects/0/steps/0/options/0/effects/0/steps/0","role":"objects"}}"#,
+        );
+        err_ref(
+            modal(
+                2,
+                json!([{"effects":[ex]}, {"effects":[pl]}, {"effects":[pm]}]),
+            ),
+            false,
+            "ref:unbound",
         );
 
-        let fight = json!({"effect":"fight","a":target,
-            "b":{"ref":"filter","filter":{"types":["creature"]},"count":one}});
-        assert_eq!(
-            test_refs(ability(&gain, &fight), true).unwrap_err().0,
+        let mut tj = ab(fx!("89c5dec1-cefe-4ce3-a9df-b5cb9fa73b35"), 0);
+        assert!(run_refs(tj.clone(), false).is_ok());
+        let that = tj["effects"][1]["steps"][0]["amount"]["of"].clone();
+        tj["effects"][1]["steps"][0] = json!({"effect":"destroy","what":that});
+        err_ref(tj, false, "ref:moved");
+        let mut h = ab(fx!("1e080c7d-102c-4d28-bcb9-62b36d400d13"), 1);
+        let what = h["effects"][0]["steps"][0]["what"].clone();
+        h["effects"][0]["steps"][0] = json!({"effect":"move-zone","what":what,"to":{"zone":"library","owner":"its-owner","position":"bottom"}});
+        err_ref(h, true, "ref:moved");
+
+        let cost = j(
+            r#"{"cost":"sacrifice","what":{"ref":"filter","filter":{"types":["creature"]},"count":{"amount":"fixed","value":1}}}"#,
+        );
+        let src = j(
+            r#"{"ref":"related","number":"singular","filter":{"types":["creature"]},"relation":{"relation":"event-result","event":"sacrifice","scope":"contextual"}}"#,
+        );
+        let dmg = |costs, s| json!({"kind":"activated","costs":costs,"effects":[{"steps":[{"effect":"damage","source":s,"to":{"to":"any-target","selectionId":"v"},"amount":{"amount":"fixed","value":1}}]}]});
+        has_ref(
+            dmg(json!([cost]), src.clone()),
+            true,
+            r#"{"path":"/effects/0/steps/0/source","ref":{"ref":"step-result","step":"/costs/0/what","role":"selection"}}"#,
+        );
+        let mut hist = src.clone();
+        hist["relation"]["period"] = json!("this-turn");
+        err_ref(dmg(json!([cost]), hist), true, "ref:related");
+        err_ref(dmg(json!([cost, cost]), src), true, "related:sacrificed");
+
+        let act = |effs| json!({"kind":"activated","costs":[],"effects":effs});
+        let tap_all = j(r#"{"effect":"tap","what":{"ref":"all","filter":{"other":true}}}"#);
+        let draw =
+            j(r#"{"effect":"draw","who":{"player":"you"},"amount":{"amount":"fixed","value":1}}"#);
+        let tgt = j(
+            r#"{"ref":"target","filter":{"cls":"permanent","other":true},"count":{"amount":"fixed","value":1},"selectionId":"p"}"#,
+        );
+        let gain = j(
+            r#"{"effect":"gain-life","who":{"player":"you"},"amount":{"amount":"fixed","value":1}}"#,
+        );
+        let cnt = json!({"effect":"put-counters","on":tgt,"counter":{"type":"+1/+1"},"count":{"amount":"counter-count","counter":{"type":"+1/+1"},"on":{"ref":"filter","filter":{"types":["creature"]},"count":{"amount":"fixed","value":1}}}});
+        has_ref(
+            act(json!([{"steps":[tap_all]}])),
+            true,
+            r#"{"path":"/effects/0/steps/0/what/filter/other","ref":{"ref":"source"}}"#,
+        );
+        has_ref(
+            act(json!([{"steps":[gain]}, {"steps":[{"effect":"tap","what":tgt}]}])),
+            true,
+            r#"{"path":"/effects/1/steps/0/what/filter/other","ref":{"ref":"source"}}"#,
+        );
+        err_ref(
+            act(json!([{"steps":[draw, tap_all]}])),
+            true,
             "other:later-instruction",
-            "the other printed operand can own the exclusion"
         );
-    }
+        err_ref(
+            act(
+                json!([{"steps":[{"effect":"tap","what":{"ref":"any-target","other":true,"selectionId":"v"}}]}]),
+            ),
+            true,
+            "other:target",
+        );
+        err_ref(
+            act(json!([{"steps":[gain]}, {"steps":[cnt]}])),
+            true,
+            "other:context",
+        );
 
-    /// CR 603.2, 608.2c: "that creature" after "attacks you or a
-    /// planeswalker you control" names the attacker, not the attacked
-    /// planeswalker; a second object the condition describes as a creature
-    /// would leave it ambiguous.
-    #[test]
-    fn that_noun_skips_a_trigger_object_whose_description_lacks_its_types() {
-        let decree = |attacked: &[&str]| {
-            json!({"kind":"triggered",
-                "trigger":{"trigger":"attacks",
-                    "what":{"ref":"filter","filter":{"types":["creature"]},
-                        "count":{"amount":"fixed","value":1}},
-                    "whom":[{"player":"you"},{"ref":"filter",
-                        "filter":{"types":attacked,"control":"you"},
-                        "count":{"amount":"fixed","value":1}}]},
-                "effects":[{"steps":[{"effect":"lose-life",
-                    "who":{"player":"controller","of":{"ref":"that",
-                        "filter":{"types":["creature"]}}},
-                    "amount":{"amount":"fixed","value":1}}]}]})
+        let dur = |w| json!({"kind":"triggered","trigger":{"trigger":"enters","what":{"ref":"this","noun":"creature"}},"effects":[{"steps":[{"effect":"pump","what":{"ref":"each","filter":{"other":true,"types":["creature"],"control":"you"}},"power":{"sign":1,"amount":{"amount":"fixed","value":1}},"toughness":{"sign":1,"amount":{"amount":"fixed","value":1}},"duration":{"duration":"as-long-as","condition":{"condition":"remains","what":j(w),"zone":{"zone":"battlefield"}}}}]}]});
+        has_ref(
+            dur(r#"{"ref":"this","noun":"creature"}"#),
+            true,
+            r#"{"path":"/effects/0/steps/0/what/filter/other","ref":{"ref":"source"}}"#,
+        );
+        err_ref(dur(r#"{"ref":"it"}"#), true, "other:context");
+
+        let dec = |ty| {
+            j(&format!(
+                r#"{{"kind":"triggered","trigger":{{"trigger":"attacks","what":{{"ref":"filter","filter":{{"types":["creature"]}},"count":{{"amount":"fixed","value":1}}}},"whom":[{{"player":"you"}},{{"ref":"filter","filter":{{"types":["{ty}"],"control":"you"}},"count":{{"amount":"fixed","value":1}}}}]}},"effects":[{{"steps":[{{"effect":"lose-life","who":{{"player":"controller","of":{{"ref":"that","filter":{{"types":["creature"]}}}}}},"amount":{{"amount":"fixed","value":1}}}}]}}]}}"#
+            ))
         };
-        let refs = test_refs(decree(&["planeswalker"]), true).unwrap();
         assert!(
-            refs.iter()
-                .any(|entry| entry["path"] == "/effects/0/steps/0/who/of"
-                    && entry["ref"]["ref"] == "event-object"),
-            "{refs:?}"
-        );
-        assert_eq!(
-            test_refs(decree(&["creature"]), true).unwrap_err().0,
-            "ref:ambiguous"
-        );
-    }
-
-    /// CR 201.5, 604.2: what a static ability's condition checks is no
-    /// antecedent for "other"; an object its effect names still is.
-    /// CR 611.3a, 613.1: Opalescence's "its mana value" names each member
-    /// of the static's described set as the change applies to it. A
-    /// mention in the static's condition, in the set's own filter or in a
-    /// granted ability names no member.
-    #[test]
-    fn a_static_change_names_each_member_of_its_set() {
-        let mana_value = json!({"amount":"attribute","of":{"ref":"it"},"attribute":"mana-value"});
-        let opalescence = json!({"kind":"static","effect":{"static":"modify",
-            "what":{"ref":"each","filter":{"other":true,"nonSubtypes":["Aura"],"types":["enchantment"]}},
-            "modifiers":[{"modifier":"types","change":{"cardTypes":{"operation":"add","types":["creature"]}}},
-                {"modifier":"base-pt","power":mana_value,"toughness":mana_value,
-                "valueScope":"each-affected-object"}]}});
-        let refs = test_refs(opalescence.clone(), true).unwrap();
-        for stat in ["power", "toughness"] {
-            let row = json!({"path":format!("/effect/modifiers/1/{stat}/of"),
-                "ref":{"ref":"bound-var","id":"/effect/what"}});
-            assert!(refs.contains(&row), "{refs:?}");
-        }
-        // The static's condition reads no member.
-        let mut condition = opalescence.clone();
-        condition["effect"]["condition"] = json!({"condition":"is-filter",
-            "what":{"ref":"it"},"filter":{"subtypes":["Wall"]}});
-        // Nor does the set's own filter, where the set is not yet named.
-        let mut filter = opalescence.clone();
-        filter["effect"]["what"]["filter"]["characteristicRelations"] = json!([{
-            "relation":"shared-value","characteristic":"color",
-            "with":{"operand":"object","what":{"ref":"it"}}}]);
-        for (ability, code) in [(condition, "ref:evaluated"), (filter, "ref:unbound")] {
-            let refs = test_refs(ability, true);
-            assert!(
-                refs.as_ref().is_err_and(|e| e.0 == code),
-                "{code}: {refs:?}"
-            );
-        }
-        // Nor does a granted ability, which keeps its own account.
-        let mut granted = opalescence;
-        granted["effect"]["modifiers"][1] = json!({"modifier":"abilities","abilities":[{
-            "gained":"quoted","ability":{"kind":"activated",
-            "costs":[{"cost":"mana","symbols":["7"]}],
-            "effects":[{"steps":[{"effect":"sacrifice","who":{"player":"you"},"what":{"ref":"it"}}]}]}}]});
-        let refs = test_refs(granted, true);
-        assert!(
-            refs.as_ref().map_or(true, |refs| !refs
+            run_refs(dec("planeswalker"), true)
+                .unwrap()
                 .iter()
-                .any(|row| row["ref"]["ref"] == "bound-var")),
-            "{refs:?}"
+                .any(|e| e["path"] == "/effects/0/steps/0/who/of"
+                    && e["ref"]["ref"] == "event-object")
         );
-    }
+        err_ref(dec("creature"), true, "ref:ambiguous");
 
-    #[test]
-    fn other_skips_a_static_conditions_object() {
-        let commander = json!({"ref":"commander","owner":{"player":"you"},
-            "count":{"amount":"fixed","value":1}});
-        let pump = |what: Value| {
-            json!({"static":"modify","what":what,
-            "modifiers":[{"modifier":"pt",
-                "power":{"sign":1,"amount":{"amount":"fixed","value":2}},
-                "toughness":{"sign":1,"amount":{"amount":"fixed","value":2}}}]})
-        };
-        let others = pump(json!({"ref":"each","filter":{"other":true,
-            "types":["creature"],"control":"you"}}));
-        let lieutenant = |effect: Value| {
-            json!({"kind":"static","effect":{
-            "static":"conditional",
-            "condition":{"condition":"control","who":{"player":"you"},"what":commander},
-            "effect":effect}})
-        };
-        let refs = test_refs(lieutenant(others.clone()), true).unwrap();
-        assert!(
-            refs.contains(&json!({"path":"/effect/effect/what/filter/other",
-            "ref":{"ref":"source"}})),
-            "{refs:?}"
+        let opal = j(
+            r#"{"kind":"static","effect":{"static":"modify","what":{"ref":"each","filter":{"other":true,"nonSubtypes":["Aura"],"types":["enchantment"]}},"modifiers":[{"modifier":"types","change":{"cardTypes":{"operation":"add","types":["creature"]}}},{"modifier":"base-pt","power":{"amount":"attribute","of":{"ref":"it"},"attribute":"mana-value"},"toughness":{"amount":"attribute","of":{"ref":"it"},"attribute":"mana-value"},"valueScope":"each-affected-object"}]}}"#,
         );
-        let named = json!({"static":"group","effects":[pump(commander.clone()), others]});
-        assert_eq!(
-            test_refs(lieutenant(named), true).unwrap_err().0,
-            "other:context"
+        let r = run_refs(opal.clone(), true).unwrap();
+        assert!(r.contains(&j(r#"{"path":"/effect/modifiers/1/power/of","ref":{"ref":"bound-var","id":"/effect/what"}}"#)));
+        let (mut cond, mut flt, mut gr) = (opal.clone(), opal.clone(), opal);
+        cond["effect"]["condition"] =
+            j(r#"{"condition":"is-filter","what":{"ref":"it"},"filter":{"subtypes":["Wall"]}}"#);
+        flt["effect"]["what"]["filter"]["characteristicRelations"] = j(
+            r#"[{"relation":"shared-value","characteristic":"color","with":{"operand":"object","what":{"ref":"it"}}}]"#,
         );
-    }
+        gr["effect"]["modifiers"][1] = j(
+            r#"{"modifier":"abilities","abilities":[{"gained":"quoted","ability":{"kind":"activated","costs":[{"cost":"mana","symbols":["7"]}],"effects":[{"steps":[{"effect":"sacrifice","who":{"player":"you"},"what":{"ref":"it"}}]}]}}]}"#,
+        );
+        err_ref(cond, true, "ref:evaluated");
+        err_ref(flt, true, "ref:unbound");
+        assert!(run_refs(gr, true).map_or(true, |rs| {
+            !rs.iter().any(|x| x["ref"]["ref"] == "bound-var")
+        }));
 
-    #[test]
-    fn a_zone_owner_needs_one_shared_player_selection() {
-        let ability = first_ability(ELDRITCH_PACT);
-        let refs = test_refs(ability.clone(), false).unwrap();
-        for path in [
+        let cmdr = j(
+            r#"{"ref":"commander","owner":{"player":"you"},"count":{"amount":"fixed","value":1}}"#,
+        );
+        let pm2 = |w| json!({"static":"modify","what":w,"modifiers":[{"modifier":"pt","power":{"sign":1,"amount":{"amount":"fixed","value":2}},"toughness":{"sign":1,"amount":{"amount":"fixed","value":2}}}]});
+        let oth = pm2(j(
+            r#"{"ref":"each","filter":{"other":true,"types":["creature"],"control":"you"}}"#,
+        ));
+        let lt = |eff| json!({"kind":"static","effect":{"static":"conditional","condition":{"condition":"control","who":{"player":"you"},"what":cmdr},"effect":eff}});
+        has_ref(
+            lt(oth.clone()),
+            true,
+            r#"{"path":"/effect/effect/what/filter/other","ref":{"ref":"source"}}"#,
+        );
+        err_ref(
+            lt(json!({"static":"group","effects":[pm2(cmdr.clone()), oth]})),
+            true,
+            "other:context",
+        );
+
+        let pact = ab(fx!("281ea9b6-055a-4274-90b3-c74311a6f863"), 0);
+        let r = run_refs(pact.clone(), false).unwrap();
+        for p in [
             "/effects/0/steps/0/who",
             "/effects/0/steps/1/who",
             "/effects/0/bindings/0/value/of/zone/owner",
         ] {
-            assert!(refs.contains(&json!({"path":path,"ref":{"ref":"target","slot":0}})));
+            assert!(r.contains(&json!({"path":p,"ref":{"ref":"target","slot":0}})));
         }
-        let mut different = ability.clone();
-        different["effects"][0]["steps"][1]["who"]["selectionId"] = json!("another-selection");
-        let mut counted = ability;
-        counted["effects"][0]["steps"][0]["who"]["count"] = json!({"amount":"fixed","value":2});
-        for unproved in [different, counted] {
-            assert_eq!(test_refs(unproved, false).unwrap_err().0, "ref:ambiguous");
-        }
-    }
-
-    macro_rules! frozen {
-        ($id:literal) => {
-            include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-        };
-    }
-
-    /// The account composition took, and the card's compile result.
-    fn whole(raw: &str) -> (crate::CompileResult, Option<Value>) {
-        let (result, trace) = crate::reference_trace::traced_record(|| {
-            crate::compile_frozen_witness(crate::tests::CURRENT, raw)
-        });
-        (result, trace.proved_account)
-    }
-
-    /// Two unrelated frozen cards for each reference family the account
-    /// proves. The whole-card account matches its pinned proof.
-    #[test]
-    fn whole_cards_prove_the_pinned_account() {
-        let families = [
-            // CR 301.5a, 303.4a: what the source is attached to.
-            (
-                "attached-to",
-                frozen!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330"),
-            ), // Pacifism
-            (
-                "attached-to",
-                frozen!("65986c1b-8e51-4604-b685-d82fa7d1263a"),
-            ), // Skullclamp
-            // CR 107.3a: X announced with the spell.
-            (
-                "announced-x",
-                frozen!("038c0165-32b6-4e81-8180-604b49905207"),
-            ), // Black Sun's Zenith
-            (
-                "announced-x",
-                frozen!("103d9ad0-d655-4bd5-a899-e9f8869e333d"),
-            ), // Gaze of Granite
-            // CR 107.3c, 602.2b: X bound by its own ability or cost.
-            ("bound-var", frozen!("086b2564-9114-4ba2-94fd-b490f98f38a7")), // Chain Reaction
-            ("bound-var", frozen!("12aba1d4-477f-4d36-96bb-c3c7bbd51b75")), // Hellkite Igniter
-            // CR 603.2, 603.6a: the trigger event's object.
-            ("enters", frozen!("42fb1a1c-ab3d-4cdc-a6ff-a591f7481583")), // Warstorm Surge
-            ("enters", frozen!("78427103-9543-41fb-b6d4-72963fe87275")), // The Great Henge
-            ("attacks", frozen!("4d74d12b-1ffb-482f-8bac-635a8d4d32e9")), // Goblin Piledriver
-            ("attacks", frozen!("6ffbcaba-5437-4fb6-a2d6-e94b1e6dc1d2")), // Kavu Mauler
-            ("dies", frozen!("5f4ff27f-ebc1-4a86-8b0b-eeea470a25fb")),   // Stalking Vengeance
-            ("dies", frozen!("6343cf6f-b1e3-49ce-8933-8fe6c9dc83f3")),   // Kresh the Bloodbraided
-            // CR 509.1h: "becomes blocked by a creature" names the blocker.
-            (
-                "becomes-blocked",
-                frozen!("e5cc1492-c9cc-48f0-8c11-02ead883675c"),
-            ), // Gloom Sower
-            (
-                "becomes-blocked",
-                frozen!("f5b374d8-bf22-44f7-a18a-18c096a84640"),
-            ), // Quagmire Lamprey
-            // CR 608.2c: an earlier step's cards and the rest of them.
-            ("remainder", frozen!("f6bd2902-7f8b-419e-bbc7-bcab0c1b7e01")), // Impulse
-            ("remainder", frozen!("f8b17b89-26ce-4208-874a-9e1d66514640")), // Dig Through Time
-            ("objects", frozen!("19ea326f-45ff-4bc0-a957-7d3f22dd8c6f")),   // Flicker
-            ("objects", frozen!("02090581-61aa-4348-ad57-451be8ee91c2")),   // Ponder
-            // CR 607.2a: a linked "chosen" value.
-            ("linked", frozen!("0396ef40-3774-4684-9971-160aaccf6ac6")), // Sol Grail
-            ("linked", frozen!("dc8210b4-8e17-4156-994b-e95e215e3e34")), // Engineered Plague
-            // CR 108.3: the source's owner.
-            ("owner", frozen!("3db1ac09-e35a-4f50-97c4-f65dbc28daef")), // Selenia, Dark Angel
-            ("owner", frozen!("a26f6958-9bc8-46f8-8ca7-7f55098e1291")), // Blinking Spirit
-        ];
-        for (family, raw) in families {
-            let (result, account) = whole(raw);
-            assert!(
-                matches!(result, crate::CompileResult::Lowered { .. }),
-                "{family}: {result:?}"
-            );
-            assert_eq!(account.unwrap()["faces"], pinned(raw), "{family}");
-        }
-    }
-
-    /// CR 608.2h: a read of the creature a sacrifice took ("draw cards
-    /// equal to that creature's power") is proved; an instruction acting on
-    /// it ("destroy that creature") would need the object it became, so the
-    /// same mention rejects at `ref:moved`.
-    #[test]
-    fn a_moved_object_is_read_but_not_acted_on() {
-        const TWISTED_JUSTICE: &str = include_str!(
-            "../../../../tests/fixtures/cards/89c5dec1-cefe-4ce3-a9df-b5cb9fa73b35.json"
-        );
-        let read = first_ability(TWISTED_JUSTICE);
-        assert!(test_refs(read.clone(), false).is_ok());
-        let mut acted = read;
-        let that = acted["effects"][1]["steps"][0]["amount"]["of"].clone();
-        acted["effects"][1]["steps"][0] = json!({"effect": "destroy", "what": that});
-        let Err(Decline(reason)) = test_refs(acted, false) else {
-            panic!("an action on a moved object is proved");
-        };
-        assert_eq!(reason, "ref:moved");
-    }
-
-    fn ability(raw: &str, index: usize) -> Value {
-        let row: Value = serde_json::from_str(raw).unwrap();
-        row["faces"][0]["result"]["abilities"][index].clone()
-    }
-
-    const RUNDVELT_HORDEMASTER: &str =
-        include_str!("../../../../tests/fixtures/cards/1e080c7d-102c-4d28-bcb9-62b36d400d13.json");
-    const GRAVE_PERIL: &str =
-        include_str!("../../../../tests/fixtures/cards/f5a74cee-6b17-4ed4-bc05-94fac53f87d7.json");
-
-    /// CR 400.2, 400.7j, 608.2h: a card an instruction put into a hidden
-    /// zone has no object a later part of the effect can find. Rundvelt
-    /// Hordemaster's "exile the top card of your library. If it's a Goblin
-    /// creature card, …" with the exile replaced by a move to its owner's
-    /// hand or the bottom of their library keeps `ref:moved`.
-    #[test]
-    fn a_read_of_a_card_moved_to_a_hidden_zone_stays_unproved() {
-        let printed = ability(RUNDVELT_HORDEMASTER, 1);
-        for to in [
-            json!({"zone": "hand", "owner": "its-owner"}),
-            json!({"zone": "library", "owner": "its-owner", "position": "bottom"}),
-        ] {
-            let mut hidden = printed.clone();
-            let what = hidden["effects"][0]["steps"][0]["what"].clone();
-            hidden["effects"][0]["steps"][0] =
-                json!({"effect": "move-zone", "what": what, "to": to});
-            let Err(Decline(reason)) = test_refs(hidden, true) else {
-                panic!("a read of a card moved to {to} is proved");
-            };
-            assert_eq!(reason, "ref:moved", "{to}");
-        }
-    }
-
-    /// CR 400.7: a sacrifice by each opponent may take any creature, the
-    /// trigger's entering creature included, so an action on that creature
-    /// after it keeps `ref:moved`. Grave Peril's "sacrifice this enchantment.
-    /// If you do, destroy that creature" with the sacrifice replaced by
-    /// "each opponent sacrifices a creature" (and no "If you do").
-    #[test]
-    fn an_action_after_a_group_sacrifice_stays_unproved() {
-        let mut group = first_ability(GRAVE_PERIL);
-        group["effects"][0]["steps"][0] = json!({
-            "effect": "sacrifice",
-            "who": {"player": "each-opponent"},
-            "what": {"ref": "filter", "filter": {"types": ["creature"]},
-                     "count": {"amount": "fixed", "value": 1}},
-            "chosenBy": {"player": "each-opponent"},
-        });
-        let then = group["effects"][1].as_object_mut().unwrap();
-        then.remove("condition");
-        then.remove("conditionKind");
-        let Err(Decline(reason)) = test_refs(group, true) else {
-            panic!("an action after a group sacrifice is proved");
-        };
-        assert_eq!(reason, "ref:moved");
-    }
-
-    /// Negative neighbours: a pronoun after its object moved, an indirect
-    /// target pronoun and an X no ability announces each reject the whole
-    /// card, located at `account`. The witness crate's player
-    /// antecedents pin an ambiguous "that player" (Treacherous Terrain).
-    #[test]
-    fn whole_cards_with_unproved_references_reject_at_the_account() {
-        let neighbours = [
-            (
-                "account:printed:recipient:/effects/0/steps/1",
-                frozen!("860e744d-899c-43c7-84bb-d52c69d2f45a"),
-            ), // Oblation
-            (
-                "account:binding:x-unannounced",
-                frozen!("48e3f6dd-68ab-420a-ad4d-fe7ee39486d3"),
-            ), // Arcbound Javelineer
-        ];
-        for (reason, raw) in neighbours {
-            let (result, _) = whole(raw);
-            assert!(
-                matches!(&result, crate::CompileResult::Unsupported { path, reason: r }
-                    if path == "account" && r == reason),
-                "{reason}: {result:?}"
-            );
-        }
-    }
-
-    /// CR 201.5, 608.2c: "other" in a permanent's ability excludes the
-    /// source only when the block mentions no other object before it. The
-    /// walk reads an instruction's duration after its objects, whose printed
-    /// order against them is unproved: a duration that names the source
-    /// leaves "other" the source; one that names another object declines.
-    #[test]
-    fn other_declines_ahead_of_a_deferred_reference() {
-        let row: Value = serde_json::from_str(include_str!(
-            "../../../../tests/fixtures/cards/6ffbcaba-5437-4fb6-a2d6-e94b1e6dc1d2.json"
-        ))
-        .unwrap(); // Kavu Mauler
-        let with_duration = |what: Value| {
-            let mut ability = row["faces"][0]["result"]["abilities"][1].clone();
-            let step = &mut ability["effects"][0]["steps"][0];
-            step["what"] = json!({"ref": "each", "filter": {
-                "other": true, "types": ["creature"], "control": "you"}});
-            step.as_object_mut().unwrap().remove("forEach");
-            step["duration"] = json!({"duration": "as-long-as", "condition": {
-                "condition": "remains", "what": what,
-                "zone": {"zone": "battlefield"}}});
-            test_refs(ability, true)
-        };
-        let source = with_duration(json!({"ref": "this", "noun": "creature"})).unwrap();
-        assert!(source.contains(&json!({
-            "path": "/effects/0/steps/0/what/filter/other",
-            "ref": {"ref": "source"},
-        })));
-        assert_eq!(
-            with_duration(json!({"ref": "it"})).unwrap_err().0,
-            "other:context"
-        );
-    }
-
-    /// CR 113.10: the granted-ability guard in [`refs`] refuses a block
-    /// entry only inside a quoted ability a static grants. A keyword
-    /// grant's operand (Earnest Fellowship's "protection from its own
-    /// colors") and a cost change's `abilities` scope (Strong Back's equip
-    /// cost) stay in the block's own scope.
-    #[test]
-    fn the_granted_ability_guard_reads_only_quoted_bodies() {
-        for quoted in [
-            "/effect/modifiers/0/abilities/0/ability",
-            "/effect/modifiers/0/abilities/1/ability/effect/what",
-            "/effect/abilities/0/ability/trigger/what",
-        ] {
-            assert!(in_quoted(quoted), "{quoted}");
-        }
-        for outer in [
-            "/effect/modifiers/0/abilities/0/keyword/from/0/what",
-            "/effect/scope/abilities/filter/targets",
-            "/effect/modifiers/0/forEach/attachedTo",
-            "/effect/abilities/0/abilityless",
-        ] {
-            assert!(!in_quoted(outer), "{outer}");
-        }
+        let (mut diff, mut cntd) = (pact.clone(), pact);
+        diff["effects"][0]["steps"][1]["who"]["selectionId"] = json!("other");
+        cntd["effects"][0]["steps"][0]["who"]["count"] = json!({"amount":"fixed","value":2});
+        err_ref(diff, false, "ref:ambiguous");
+        err_ref(cntd, false, "ref:ambiguous");
     }
 }

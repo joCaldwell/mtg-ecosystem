@@ -1,47 +1,23 @@
-//! Search reconstruction witnesses using pinned cards outside the live search profile.
+//! Search world reconstruction witnesses: public milled graveyard join and restricted mana pools.
 use mtg_core::testkit::*;
+use mtg_witness::{exec, record, setup};
 
-macro_rules! record {
-    ($id:literal) => {
-        include_str!(concat!("../../../../tests/fixtures/cards/", $id, ".json"))
-    };
-}
+const DREAM_TWIST: &str = record!("d569d969-ce39-4314-b5f0-76b45f5c4c7f");
+const OMEN_HAWKER: &str = record!("215fd0b4-5817-4335-a0ed-1694e44bde41");
+const ANCIENT_ZIGGURAT: &str = record!("0baabe39-72ae-47bd-a095-cbf7eb8a6361");
+const LIB: usize = 92;
 
-const LIBRARY_SIZE: usize = 92;
-
-fn board(raw: &str, name: &str, in_hand: bool) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen search witness rejected: {result:?}");
-    };
-    assert_eq!(definition.name, name);
-    catalog.definitions.push(*definition);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Game::new(
-        Board::new(catalog, "search-projection-witness")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand(name, 0, 0, in_hand)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .libraries("Forest", LIBRARY_SIZE)
-            .prepare(),
-    )
-}
-
-fn proposal(capture: &SearchCapture, forest: &str) -> WorldProposal {
+fn proposal(cap: &SearchCapture, forest: &str) -> WorldProposal {
     WorldProposal {
         proposal_version: formats::PROPOSAL_VERSION,
-        context_id: capture.context_id().into(),
+        context_id: cap.context_id().into(),
         sampler_version: SEARCH_SAMPLER.into(),
         world_index: 0,
-        seats: std::array::from_fn(|seat| SeatHypothesis {
+        seats: std::array::from_fn(|s| SeatHypothesis {
             hidden_hand: vec![],
-            ordered_library: (0..LIBRARY_SIZE)
-                .map(|index| HypotheticalCard {
-                    symbol: format!("forest-{seat}-{index}"),
+            ordered_library: (0..LIB)
+                .map(|i| HypotheticalCard {
+                    symbol: format!("forest-{s}-{i}"),
                     oracle_id: forest.into(),
                 })
                 .collect(),
@@ -50,198 +26,87 @@ fn proposal(capture: &SearchCapture, forest: &str) -> WorldProposal {
     }
 }
 
-fn observation(sample: &SampledGame) -> Observation {
-    let QueryResult::Complete(QueryValue::Observation(value)) =
+fn obs(sample: &SampledGame) -> Observation {
+    let QueryResult::Complete(QueryValue::Observation(v)) =
         sample.observe(PlayerId(0), Budget::unlimited())
     else {
-        panic!("sample observation")
+        panic!()
     };
-    value
+    v
 }
 
+/// Sampled mill roots preserve public graveyard join & decision/answer mapping; sampled restricted
+/// mana (Omen Hawker & Ancient Ziggurat) preserves exact `ManaUnitRule` across quanta 1 and MAX.
 #[test]
-fn sampled_mill_roots_preserve_the_public_graveyard_join() {
-    let record = record!("d569d969-ce39-4314-b5f0-76b45f5c4c7f");
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let mtg_compiler::CompileResult::Lowered { definition } = mtg_witness::compile_pinned(record)
-    else {
-        panic!("Dream Twist must lower");
-    };
-    catalog.definitions.push(*definition);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut game = Game::new(
-        Board::new(catalog, "sampled-mill")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Dream Twist", 0, 0, true)
-            .permanent_or_hand("Island", 0, 0, false)
-            .library_card("Grizzly Bears", 1)
-            .library_card("Sol Ring", 1)
-            .library_card("Lightning Bolt", 1)
-            .library_card("Island", 2)
-            .libraries("Forest", LIBRARY_SIZE)
-            .prepare(),
+fn search_projection_mill_join_and_restricted_mana_permissions() {
+    let mut g = setup(
+        &[DREAM_TWIST],
+        "any; 0H Dream Twist; 0B Island; 1L Grizzly Bears; 1L Sol Ring; 1L Lightning Bolt; 2L Island; libs Forest*92",
     );
-    Driver::cast(&mut game, CardId(0));
-    let targets = Driver::request(&mut game, 1);
-    let choice = targets
-        .pick_one(&Candidate::Player {
-            player: PlayerId(1),
-        })
-        .unwrap();
-    game.respond(targets.player, targets.id, choice).unwrap();
-    Driver::pay(&mut game, &[1]);
-    for _ in 0..game.live_players().len() {
-        Driver::pass(&mut game);
-    }
-    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
-    assert!(game.state.rules.stack.is_empty());
-    assert_recoverable((&game).into());
-    let witness = SearchWorldWitness::new(&game);
-    let budget = Budget::unlimited();
-    let capture = witness.capture(PlayerId(0), budget).unwrap();
-    let mut first = proposal(&capture, oracle_id(&game.prepared.catalog, "Forest"));
-    first.seats[2].ordered_library.push(HypotheticalCard {
+    exec(&mut g, "play 0 t=p1 pay=1 check");
+    let (w, b) = (SearchWorldWitness::new(&g), Budget::unlimited());
+    let cap = w.capture(PlayerId(0), b).unwrap();
+    let mut p1 = proposal(&cap, oracle_id(&g.prepared.catalog, "Forest"));
+    p1.seats[2].ordered_library.push(HypotheticalCard {
         symbol: "island-2".into(),
-        oracle_id: oracle_id(&game.prepared.catalog, "Island").into(),
+        oracle_id: oracle_id(&g.prepared.catalog, "Island").into(),
     });
-    let mut second = first.clone();
-    second.seats[2].ordered_library.reverse();
+    let mut p2 = p1.clone();
+    p2.seats[2].ordered_library.reverse();
     assert_ne!(
-        first.assignment_digest().unwrap(),
-        second.assignment_digest().unwrap()
+        p1.assignment_digest().unwrap(),
+        p2.assignment_digest().unwrap()
     );
-    for proposed in [first, second] {
-        let (game, root_map) = match witness.build(&capture, proposed, budget) {
-            SampleBuildOutcome::Complete { game, root_map } => (game, root_map),
-            SampleBuildOutcome::Rejected(reason) => panic!("sample rejected: {reason:?}"),
-            SampleBuildOutcome::Incomplete { .. } => panic!("unlimited sample did not finish"),
+    for prop in [p1, p2] {
+        let SampleBuildOutcome::Complete { game, root_map } = w.build(&cap, prop, b) else {
+            panic!()
         };
-        let sample = observation(&game);
+        let sample = obs(&game);
         let mapped = root_map.mapped_observation(&sample).unwrap();
-        assert_eq!(mapped, capture.data().context.observation);
+        assert_eq!(mapped, cap.data().context.observation);
         let pass = Candidate::Action {
             action: Action::Pass,
         };
-        let captured = root_map.captured_decision().unwrap();
-        let answer = captured.pick_one(&pass).unwrap();
-        let local = sample.decision.as_ref().unwrap();
-        assert_eq!(root_map.token(&captured.id).unwrap(), local.id);
-        assert_eq!(
-            root_map.answer(&answer).unwrap(),
-            local.pick_one(&pass).unwrap()
+        let (cap_d, loc_d) = (
+            root_map.captured_decision().unwrap(),
+            sample.decision.as_ref().unwrap(),
         );
-        let pile = mapped
+        let ans = cap_d.pick_one(&pass).unwrap();
+        assert!(
+            root_map.token(&cap_d.id).unwrap() == loc_d.id
+                && root_map.answer(&ans).unwrap() == loc_d.pick_one(&pass).unwrap()
+        );
+        let pile: Vec<_> = mapped
             .view
             .objects
             .iter()
-            .filter(|row| row.zone == Zone::Graveyard { owner: PlayerId(1) })
-            .collect::<Vec<_>>();
-        assert_eq!(pile.len(), 3);
-        assert!(pile.iter().all(|row| root_map.object(&row.handle).is_ok()));
+            .filter(|r| r.zone == Zone::Graveyard { owner: PlayerId(1) })
+            .collect();
+        assert!(pile.len() == 3 && pile.iter().all(|r| root_map.object(&r.handle).is_ok()));
     }
-}
 
-fn witness_root(game: &mut Game, verify: impl Fn(&Observation)) {
-    assert_eq!(Driver::request(game, u64::MAX).reason, Reason::Priority);
-    game.validate_state().unwrap();
-    assert_recoverable((&*game).into());
-    assert!(matches!(
-        game.capture_search(PlayerId(0), Budget::unlimited()),
-        CaptureOutcome::Rejected(SearchRejection::UnsupportedRoot(_))
-    ));
-    let witness = SearchWorldWitness::new(game);
-    let forest = oracle_id(&game.prepared.catalog, "Forest");
-    let mut expected = None;
-    for quantum in [1, u64::MAX] {
-        let budget = Budget::new(quantum);
-        let capture = witness.capture(PlayerId(0), budget).unwrap();
-        let mut built = witness.build(&capture, proposal(&capture, forest), budget);
-        let (mut sample, root_map) = loop {
-            match built {
-                SampleBuildOutcome::Complete { game, root_map } => break (game, root_map),
-                SampleBuildOutcome::Incomplete { work, .. } => built = work.resume(budget),
-                SampleBuildOutcome::Rejected(reason) => panic!("sample build: {reason:?}"),
-            }
-        };
-        let root = observation(&sample);
-        assert_eq!(
-            root_map.mapped_observation(&root).unwrap(),
-            capture.data().context.observation
-        );
-        verify(&root);
-        let decision = root.decision.unwrap();
-        let answer = decision
-            .pick_one(&Candidate::Action {
-                action: Action::Pass,
-            })
-            .unwrap();
-        let mut response = sample.check_player_response(PlayerId(0), decision.id, answer, budget);
-        loop {
-            match response {
-                QueryResult::Complete(QueryValue::Validated(receipt)) => {
-                    sample.submit_validated(receipt).unwrap();
-                    break;
-                }
-                QueryResult::Incomplete { work, .. } => response = sample.resume_work(work, budget),
-                _ => panic!("sample pass response"),
-            }
-        }
-        loop {
-            match sample.advance(budget) {
-                Advance::Suspended { .. } => {}
-                Advance::AwaitingDecision(next) => {
-                    assert_eq!(next.player, PlayerId(1));
-                    break;
-                }
-                other => panic!("sample advance: {other:?}"),
-            }
-        }
-        let snapshot = sample.snapshot().unwrap();
-        let mut outcome = witness.restore(&capture, &snapshot, budget);
-        loop {
-            match outcome {
-                SampleRestoreOutcome::Complete(restored) => {
-                    assert_eq!(restored.snapshot().unwrap(), snapshot);
-                    break;
-                }
-                SampleRestoreOutcome::Incomplete { work, .. } => outcome = work.resume(budget),
-                SampleRestoreOutcome::Rejected(reason) => panic!("sample restore: {reason:?}"),
-            }
-        }
-        match &expected {
-            Some((digest, wire)) => {
-                assert_eq!(capture.context_id(), digest);
-                assert_eq!(&snapshot, wire);
-            }
-            None => expected = Some((capture.context_id().to_owned(), snapshot)),
-        }
-    }
-}
-
-#[test]
-fn sampled_mana_preserves_exact_payment_permissions() {
-    for (raw, name, chosen, restriction) in [
+    for (raw, name, script, count, rule) in [
         (
-            record!("215fd0b4-5817-4335-a0ed-1694e44bde41"),
+            OMEN_HAWKER,
             "Omen Hawker",
-            None,
+            "mana 0",
+            2,
             ManaUnitRule::new(
                 vec![ManaSpendPermit::Activation {
-                    source: mtg_contracts::kir::Pred::default(),
+                    source: kir::Pred::default(),
                     battlefield: false,
                 }],
                 None,
             ),
         ),
         (
-            record!("0baabe39-72ae-47bd-a095-cbf7eb8a6361"),
+            ANCIENT_ZIGGURAT,
             "Ancient Ziggurat",
-            Some(Color::G),
+            "mana 0; col G",
+            1,
             ManaUnitRule::new(
                 vec![ManaSpendPermit::Spell {
-                    filter: mtg_contracts::kir::Pred(vec![mtg_contracts::kir::Atom::Type {
+                    filter: kir::Pred(vec![kir::Atom::Type {
                         kind: CardKind::Creature,
                     }]),
                 }],
@@ -249,23 +114,89 @@ fn sampled_mana_preserves_exact_payment_permissions() {
             ),
         ),
     ] {
-        let mut game = board(raw, name, false);
-        let object = Driver::object(&game, 0);
-        Driver::action(&mut game, Action::ActivateMana { object });
-        if let Some(color) = chosen {
-            let decision = Driver::request(&mut game, u64::MAX);
-            assert!(matches!(decision.reason, Reason::ManaColor { .. }));
-            let answer = decision.pick_one(&Candidate::Color { color }).unwrap();
-            game.respond(decision.player, decision.id, answer).unwrap();
-        }
-        witness_root(&mut game, |root| {
-            let pool = &root.view.players[0].restricted_mana;
-            assert_eq!(pool.len(), if chosen.is_some() { 1 } else { 2 });
-            assert!(root.view.players[0].mana.is_empty());
-            assert!(
-                pool.iter()
-                    .all(|unit| unit.restriction == restriction && unit.amount == 1.into())
+        let mut g = setup(
+            &[raw],
+            &format!("any; 0B {name}; 0B Grizzly Bears; 0B Forest; libs Forest*92"),
+        );
+        exec(&mut g, script);
+        assert_eq!(g.req().reason, Reason::Priority);
+        g.checked_recoverable();
+        assert!(matches!(
+            g.capture_search(PlayerId(0), Budget::unlimited()),
+            CaptureOutcome::Rejected(SearchRejection::UnsupportedRoot(_))
+        ));
+        let (w, forest) = (
+            SearchWorldWitness::new(&g),
+            oracle_id(&g.prepared.catalog, "Forest"),
+        );
+        let mut expected: Option<(String, String)> = None;
+        for q in [1, u64::MAX] {
+            let b = Budget::new(q);
+            let cap = w.capture(PlayerId(0), b).unwrap();
+            let mut built = w.build(&cap, proposal(&cap, forest), b);
+            let (mut sample, root_map) = loop {
+                match built {
+                    SampleBuildOutcome::Complete { game, root_map } => break (game, root_map),
+                    SampleBuildOutcome::Incomplete { work, .. } => built = work.resume(b),
+                    SampleBuildOutcome::Rejected(r) => panic!("{r:?}"),
+                }
+            };
+            let root = obs(&sample);
+            assert_eq!(
+                root_map.mapped_observation(&root).unwrap(),
+                cap.data().context.observation
             );
-        });
+            let pool = &root.view.players[0].restricted_mana;
+            assert!(
+                pool.len() == count
+                    && root.view.players[0].mana.is_empty()
+                    && pool
+                        .iter()
+                        .all(|u| u.restriction == rule && u.amount == 1.into())
+            );
+            let d = root.decision.unwrap();
+            let ans = d
+                .pick_one(&Candidate::Action {
+                    action: Action::Pass,
+                })
+                .unwrap();
+            let mut resp = sample.check_player_response(PlayerId(0), d.id, ans, b);
+            loop {
+                match resp {
+                    QueryResult::Complete(QueryValue::Validated(rcpt)) => {
+                        sample.submit_validated(rcpt).unwrap();
+                        break;
+                    }
+                    QueryResult::Incomplete { work, .. } => resp = sample.resume_work(work, b),
+                    _ => panic!("sample response"),
+                }
+            }
+            loop {
+                match sample.advance(b) {
+                    Advance::Suspended { .. } => {}
+                    Advance::AwaitingDecision(next) => {
+                        assert_eq!(next.player, PlayerId(1));
+                        break;
+                    }
+                    other => panic!("{other:?}"),
+                }
+            }
+            let snap = sample.snapshot().unwrap();
+            let mut out = w.restore(&cap, &snap, b);
+            loop {
+                match out {
+                    SampleRestoreOutcome::Complete(r) => {
+                        assert_eq!(r.snapshot().unwrap(), snap);
+                        break;
+                    }
+                    SampleRestoreOutcome::Incomplete { work, .. } => out = work.resume(b),
+                    SampleRestoreOutcome::Rejected(r) => panic!("{r:?}"),
+                }
+            }
+            match &expected {
+                Some((cid, wire)) => assert_eq!((cap.context_id(), &snap), (cid.as_str(), wire)),
+                None => expected = Some((cap.context_id().to_owned(), snap)),
+            }
+        }
     }
 }

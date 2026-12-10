@@ -1,23 +1,22 @@
 // The deck's identity and its vital signs (contract §5.1): the commander's art
-// as a plate, the name, who may edit it, one quiet line of facts, and a count
-// box whose numbers open the tab explaining them. Slot counts are not here;
-// they live on the group headings, where they can be acted on.
+// art, the name, who may edit it, one line of facts and the counts that open
+// their corresponding panels.
 
-import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { api, type DeckCategory } from "../../api/client.ts";
 import { href, navigate } from "../../app/routes.ts";
 import { canLeadDeck } from "../../domain/commander.ts";
 import { DECK_CATEGORY_LABELS, DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
 import { bracketLabel } from "../../domain/power.ts";
 import { costCaption, wholePrice } from "../../domain/price.ts";
-import { ColorIdentity, CardRef, DeckPlate } from "../../mtg/index.ts";
-import { Button, ButtonLink, ConfirmDialog, Explainer, Icon, IconButton, Menu, Text, TextField, type MenuItem } from "../../ui/index.ts";
+import { ColorIdentity, CardRef, DeckArt } from "../../mtg/index.ts";
+import { Button, ButtonLink, ConfirmDialog, Explainer, Icon, IconButton, Menu, Text, TextField, Toolbar, ToolbarSeparator, type MenuItem } from "../../ui/index.ts";
 import { useDeck, useDeckState } from "./DeckStore.tsx";
 import { useDeckUi } from "./DeckUi.tsx";
 import styles from "./DeckHeader.module.css";
 import { VISIBILITY_LABEL } from "../../domain/visibility.ts";
 
-export function DeckHeader({ compact = false }: { compact?: boolean }) {
+export function DeckHeader({ compact = false, review }: { compact?: boolean; review: ReactNode }) {
   const state = useDeckState();
   const { run } = useDeck();
   const ui = useDeckUi();
@@ -100,8 +99,7 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
 
   const content = (
     <header className={`${styles.header} ${compact ? styles.compact : ""}`}>
-      {!compact && <DeckPlate className={styles.plate} cards={commanders} identity={deck.color_identity} priority="high" />}
-      <div className={styles.main}>
+      <div className={styles.main} data-deck-fold>
         {readOnly && !compact && <p className={styles.archiveNotice}>Archived decks are read-only. To make changes, switch this deck to Paper or Theorycrafted, or fork it.</p>}
         <div className={styles.top}>
           {draft == null ? (
@@ -135,6 +133,7 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
               <p>Only you can change lifecycle. Agent edits to the brief and power target always need approval.</p>
             </Explainer>
           </div>
+          {compact && review}
         </div>
 
         {!compact && <>
@@ -161,31 +160,33 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
           </p>}
           {/* The figures open the tabs that explain them. */}
           <div className={styles.count} role="group" aria-label="Deck counts">
-            <button type="button" aria-description="Open stats" onClick={() => ui.setTab("stats")}>
+            <button type="button" className={styles.stat} aria-description="Open stats" onClick={() => ui.setTab("stats")}>
               <b className={count === 100 ? undefined : styles.warn}>{count}</b> / 100 cards
             </button>
-            {filled && <button type="button" aria-description="Open the checks" onClick={() => ui.setTab("checks")}>
+            {filled && <button type="button" className={styles.stat} aria-description="Open the checks" onClick={() => ui.setTab("checks")}>
               {checks.length === 0 ? <><Icon name="check" size={14} className={styles.clear} /> Checks clear</> : <>
                 {errors > 0 && <><b className={styles.error}>{errors}</b> {errors === 1 ? "problem" : "problems"}</>}
                 {errors > 0 && warnings > 0 && ", "}
                 {warnings > 0 && <><b className={styles.warn}>{warnings}</b> {warnings === 1 ? "warning" : "warnings"}</>}
               </>}
             </button>}
+            {review}
           </div>
         </>}
       </div>
       {/* Links, so Play and Playtest open in a new tab too. */}
-      <div className={styles.actions} role="group" aria-label="Deck actions">
+      <div className={styles.actions} data-deck-actions><Toolbar label="Deck actions">
         <ButtonLink variant="primary" size="sm" icon={<Icon name="play" />} href={href({ page: "play", deckId: deck.id })}>Play</ButtonLink>
         <ButtonLink variant="ghost" size="sm" href={href({ page: "playtest", deckId: deck.id })}>Playtest</ButtonLink>
         {readOnly && <Button variant="ghost" size="sm" onClick={() => ui.openDialog("fork")} aria-haspopup="dialog">Fork</Button>}
+        <ToolbarSeparator />
         {/* The icon shows the sharing state and the name says it. */}
         <IconButton onClick={() => ui.openDialog("share")} aria-haspopup="dialog"
           label={deck.visibility === "private" ? "Share" : `Share, ${VISIBILITY_LABEL[deck.visibility].toLowerCase()}`}>
           <Icon name={deck.visibility === "private" ? "share" : deck.visibility === "public" ? "globe" : "link"} />
         </IconButton>
         <Menu icon="more" label="More" align="end" items={moreItems} />
-      </div>
+      </Toolbar></div>
       {confirmArchive && (
         <ConfirmDialog
           title="Archive this deck?"
@@ -201,5 +202,5 @@ export function DeckHeader({ compact = false }: { compact?: boolean }) {
       )}
     </header>
   );
-  return content;
+  return compact ? content : <DeckArt cards={commanders} identity={deck.color_identity} variant="editor" priority="high">{content}</DeckArt>;
 }

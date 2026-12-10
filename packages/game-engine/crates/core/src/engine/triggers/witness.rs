@@ -420,13 +420,20 @@ fn collect_trigger_witness_staged(
                             .map_err(|_| "counter trigger count outside stack capacity")?;
                     }
                     // CR 603.2d: each unit triggers once more per matching
-                    // additional-triggers static.
-                    let times = 1 + additional_triggers(
-                        &after,
-                        &mut additional,
-                        (&seen, &matched_witness),
-                        (object, ability, &event),
-                    )?;
+                    // additional-triggers static. "Triggers only once each
+                    // turn" caps that count at one (CR 101.2: the "can't"
+                    // beats the extra triggers).
+                    let times = match use_key {
+                        Some(_) => 1,
+                        None => {
+                            1 + additional_triggers(
+                                &after,
+                                &mut additional,
+                                (&seen, &matched_witness),
+                                (object, ability, &event),
+                            )?
+                        }
+                    };
                     let copies = units
                         .checked_mul(times)
                         .ok_or("additional trigger count outside stack capacity")?;
