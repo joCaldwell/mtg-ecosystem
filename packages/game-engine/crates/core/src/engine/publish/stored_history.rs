@@ -14,13 +14,15 @@ use std::{
 
 #[derive(Debug)]
 pub struct Row<T> {
-    pub value: T,
+    value: T,
+    charge: OnceLock<usize>,
     bytes: OnceLock<Result<Box<[u8]>, String>>,
 }
 impl<T: Clone> Clone for Row<T> {
     fn clone(&self) -> Self {
         Self {
             value: self.value.clone(),
+            charge: OnceLock::new(),
             bytes: OnceLock::new(),
         }
     }
@@ -38,9 +40,14 @@ impl<T: Serialize> StoredRow<T> {
     pub fn new(value: T) -> Self {
         Self(Arc::new(Row {
             value,
+            charge: OnceLock::new(),
             bytes: OnceLock::new(),
         }))
     }
+    fn charge(&self) -> usize {
+        *self.0.charge.get_or_init(|| payload_charge(&self.0.value))
+    }
+
     pub fn bytes(&self) -> Result<&[u8], String> {
         self.0
             .bytes
@@ -59,6 +66,7 @@ impl<T: Clone> DerefMut for StoredRow<T> {
     fn deref_mut(&mut self) -> &mut T {
         let row = Arc::make_mut(&mut self.0);
         row.bytes.take();
+        row.charge.take();
         &mut row.value
     }
 }
@@ -98,6 +106,7 @@ pub struct StoredStack {
 type StackRow = VisibleStackEntry<super::HandleId<b's'>, super::StoredObjectHandle>;
 struct StackNode {
     value: StackRow,
+    charge: OnceLock<usize>,
     previous: StoredStack,
     bytes: OnceLock<Result<Box<[u8]>, String>>,
 }
@@ -141,6 +150,7 @@ impl StoredStack {
                     len: stack.len + 1,
                     tail: Some(Arc::new(StackNode {
                         value,
+                        charge: OnceLock::new(),
                         previous: stack,
                         bytes: OnceLock::new(),
                     })),
@@ -957,7 +967,7 @@ impl StoredPermittedView {
                     .remove(&row.player)
                     .is_some_and(|r| Arc::ptr_eq(&r.0, &row.0))
                 {
-                    charge = charge.saturating_add(payload_charge(&row.0.value));
+                    charge = charge.saturating_add(row.charge());
                 }
             }
         }
@@ -979,14 +989,15 @@ impl StoredPermittedView {
                     .get(&row.handle)
                     .is_some_and(|r| Arc::ptr_eq(&r.0, &row.0))
                 {
-                    charge = charge.saturating_add(payload_charge(&row.0.value));
+                    charge = charge.saturating_add(row.charge());
                 }
             }
         }
         let old = previous.map(|p| p.stack.rows()).unwrap_or_default();
         for (i, row) in self.stack.rows().into_iter().enumerate() {
             if !old.get(i).is_some_and(|r| std::ptr::eq(*r, row)) {
-                charge = charge.saturating_add(payload_charge(&row.value));
+                charge =
+                    charge.saturating_add(*row.charge.get_or_init(|| payload_charge(&row.value)));
             }
         }
         charge
