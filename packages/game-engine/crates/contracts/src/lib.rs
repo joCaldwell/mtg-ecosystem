@@ -2096,8 +2096,12 @@ pub struct SourceProvenance {
     pub ast_sha256: String,
     pub archive_manifest_sha256: String,
     pub parser_sha256: String,
-    /// Exact compact archive subvalues, not executable text.
+    /// Exact compact archive subvalues, not executable text. Both are empty
+    /// in a bulk catalog: its `provenance.json` sidecar holds them, pinned by
+    /// `source_sha256` and `ast_sha256` (see `bulk_catalog`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub source_json: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub abilities_json: String,
 }
 /// CR702.3: defender is a static prohibition on declaring this creature as
@@ -2918,6 +2922,12 @@ impl Definition {
         self.inspect_source(|_| ())
     }
 
+    /// Validate a bulk catalog definition whose source text is in the
+    /// bulk sidecar: every check except agreement with that text.
+    pub fn validate_detached(&self) -> Result<(), String> {
+        kir::validate_detached(self)
+    }
+
     /// Validate a definition while compiling a verified archive, including
     /// offline promotion before the archive becomes available to IR readers.
     pub fn validate_for_archive(&self, archive: &AcceptedArchive) -> Result<(), String> {
@@ -3448,6 +3458,11 @@ impl Catalog {
 
     pub fn validate(&self) -> Result<(), String> {
         self.validate_definitions(Definition::validate)
+    }
+
+    /// Validate a bulk catalog without its sidecar (`Definition::validate_detached`).
+    pub fn validate_detached(&self) -> Result<(), String> {
+        self.validate_definitions(Definition::validate_detached)
     }
 
     /// Validate a catalog generated from a single verified archive.

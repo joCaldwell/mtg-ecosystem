@@ -235,7 +235,7 @@ def verify_bulk(bulk, report, records, legal):
     manifest_path = bulk / 'manifest.json'
     manifest = read_json(manifest_path)
     require(manifest['archive_sha256'] == report['archive_sha256'], 'bulk archive SHA-256 mismatch')
-    for stem in ('catalog', 'index'):
+    for stem in ('catalog', 'index', 'provenance'):
         payload = bulk / f'{stem}.json'
         require(sha256(payload) == manifest[stem]['sha256'] and payload.stat().st_size == manifest[stem]['bytes'],
                 f'bulk {stem} payload mismatch')

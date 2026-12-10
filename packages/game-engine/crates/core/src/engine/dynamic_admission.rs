@@ -572,7 +572,7 @@ impl<'a> DynamicPodTemplate<'a> {
         };
         Ok(Self {
             decks,
-            projection: ValidatedCatalog::new(projection).map_err(unavailable)?,
+            projection: ValidatedCatalog::detached(projection).map_err(unavailable)?,
             artifact,
             bulk_manifest_sha256: artifact.manifest_sha256().into(),
             policy_digest: policy.digest.clone(),

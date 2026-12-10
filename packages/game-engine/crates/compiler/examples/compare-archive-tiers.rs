@@ -1,14 +1,32 @@
 //! Direct decisions for each lowered definition in an archive comparison.
+//! Reads the bulk `catalog.json` with its sibling `manifest.json` and
+//! `provenance.json`, so every definition is checked against its source.
 use mtg_contracts::{
-    Catalog,
+    Catalog, JsonByteProof,
+    bulk_catalog::{BulkManifest, BulkProvenance},
     kir::{ExecutionTier, definition_tiers},
+    strict_read_seekable_verified,
 };
-use std::{env, fs::File, io, path::Path};
+use serde::de::DeserializeOwned;
+use std::{env, fs::File, path::Path};
+
+fn read<T: DeserializeOwned>(path: &Path) -> Result<(T, JsonByteProof), String> {
+    let mut file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    strict_read_seekable_verified(&mut file, 1 << 30)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let file = env::args_os().nth(1).ok_or("supply bulk catalog.json")?;
-    let catalog: Catalog =
-        serde_json::from_reader(io::BufReader::new(File::open(Path::new(&file))?))?;
+    let file = Path::new(&file);
+    let bulk = file.parent().ok_or("catalog.json has no directory")?;
+    let (manifest, _): (BulkManifest, _) = read(&bulk.join("manifest.json"))?;
+    let (mut catalog, catalog_proof): (Catalog, _) = read(file)?;
+    let (provenance, provenance_proof): (BulkProvenance, _) = read(&bulk.join("provenance.json"))?;
+    if catalog_proof != manifest.catalog || provenance_proof != manifest.provenance {
+        return Err("bulk catalog or provenance differs from its manifest".into());
+    }
+    provenance.attach(&mut catalog)?;
     catalog.validate()?;
     let tiers = catalog
         .definitions
@@ -28,6 +46,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    serde_json::to_writer(io::stdout().lock(), &tiers)?;
+    serde_json::to_writer(std::io::stdout().lock(), &tiers)?;
     Ok(())
 }
