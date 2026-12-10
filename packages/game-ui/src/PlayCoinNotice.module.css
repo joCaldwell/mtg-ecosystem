@@ -17,6 +17,14 @@
 .source { display: flex; align-items: center; gap: .5rem; color: var(--game-muted); font-size: .75rem; }
 .source b { color: var(--game-text); }
 .source img { inline-size: 30px; block-size: 22px; border-radius: 4px; object-fit: cover; object-position: center 31%; }
+.roll { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .6rem; }
+.dice { display: flex; flex-wrap: wrap; gap: .4rem; }
+.die { inline-size: 2.6rem; block-size: 2.6rem; filter: drop-shadow(0 6px 5px rgb(0 0 0 / .65)); }
+.roll strong { font: 700 1.25rem var(--game-sans); font-variant-numeric: tabular-nums; }
+.roll strong[data-landing] { opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .panel { transition: opacity 180ms ease-out; }
+  .die[data-tumble] { animation: tumble 300ms linear infinite; }
+  .roll strong { transition: opacity 180ms ease-out; }
 }
+@keyframes tumble { to { transform: rotate(1turn); } }

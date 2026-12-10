@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { PlayCoins, coinTossDuration } from './PlayCoins.tsx';
+import { DieShape } from './PlayDie.tsx';
 import { decodeHandles } from './play-model.ts';
 import { coinSummary, type CoinResult } from './coin-result.ts';
 import styles from './PlayCoinNotice.module.css';
@@ -10,6 +11,14 @@ export interface PlayCoinOutcome {
   readonly player: string;
   readonly source: { readonly card: string | null; readonly name: string | null; readonly image: string | null };
   readonly coins: readonly CoinResult[];
+  /** A die roll instead: each die's sides and the face it landed on. */
+  readonly dice?: readonly { readonly sides: number; readonly value: number }[] | undefined;
+}
+
+/** "d20: 7", or each die and the total: "d6: 3, d6: 4 (7)". */
+function diceSummary(dice: readonly { readonly sides: number; readonly value: number }[]): string {
+  const each = dice.map((die) => `d${die.sides}: ${die.value}`).join(', ');
+  return dice.length > 1 ? `${each} (${dice.reduce((sum, die) => sum + die.value, 0)})` : each;
 }
 
 const SHOW_MS = 4000;
@@ -33,8 +42,9 @@ export function PlayCoinNotice({ frame, outcome, anchor, dockSeat, early, announ
   const [expired, setExpired] = useState(false);
   const held = pointer || focused;
   const fading = landed && !held && expired;
-  const { id, coins, source, player } = outcome;
-  const message = [source.name, player, coinSummary(coins).text].filter(Boolean).join(', ');
+  const { id, coins, dice, source, player } = outcome;
+  const count = dice?.length ?? coins.length;
+  const message = [source.name, player, dice ? `rolled ${diceSummary(dice)}` : coinSummary(coins).text].filter(Boolean).join(', ');
 
   useLayoutEffect(() => {
     const parent = frame.current, node = panel.current;
@@ -71,9 +81,9 @@ export function PlayCoinNotice({ frame, outcome, anchor, dockSeat, early, announ
   useEffect(() => {
     const reduce = panel.current?.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduce) { setLanded(true); return; }
-    const timer = setTimeout(() => setLanded(true), coinTossDuration(coins.length));
+    const timer = setTimeout(() => setLanded(true), coinTossDuration(count));
     return () => clearTimeout(timer);
-  }, [coins.length]);
+  }, [count]);
 
   useEffect(() => {
     if (early) setExpired(true);
@@ -97,7 +107,7 @@ export function PlayCoinNotice({ frame, outcome, anchor, dockSeat, early, announ
     return () => clearTimeout(timer);
   }, [fading, id]);
 
-  return <section ref={panel} className={styles.panel} tabIndex={0} aria-label="Coin flip"
+  return <section ref={panel} className={styles.panel} tabIndex={0} aria-label={dice ? 'Die roll' : 'Coin flip'}
     data-coin-placement={anchor ? 'card' : 'seat'} data-fading={fading || undefined}
     style={position ?? { visibility: 'hidden' }}
     onPointerEnter={() => setPointer(true)} onPointerLeave={() => setPointer(false)}
@@ -106,6 +116,11 @@ export function PlayCoinNotice({ frame, outcome, anchor, dockSeat, early, announ
       {source.image && <img src={source.image} alt="" />}
       <span>{source.name && <><b>{source.name}</b>, </>}{player}</span>
     </div>
-    <PlayCoins coins={coins} animate={!(expired && landed)} landed={landed} compact />
+    {dice ? <div className={styles.roll}>
+      <div className={styles.dice}>{dice.map((die, index) => <span key={index} className={styles.die} data-tumble={!landed || undefined}>
+        <DieShape sides={die.sides} value={landed ? die.value : null} blurred={!landed} />
+      </span>)}</div>
+      <strong data-landing={!landed || undefined}>{dice.length > 1 ? dice.reduce((sum, die) => sum + die.value, 0) : dice[0]?.value}</strong>
+    </div> : <PlayCoins coins={coins} animate={!(expired && landed)} landed={landed} compact />}
   </section>;
 }

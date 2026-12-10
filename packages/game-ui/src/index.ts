@@ -20,8 +20,10 @@ export type { PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, 
 export { PlayEffectArt, PlayEffectLines, PlayEffectMarks, PlayEffectTip, PlayEffects, effectSubline } from './PlayEffects.tsx';
 export { PLAY_DRAG_TYPE, usePlay } from './play-context.ts';
 export type * from './play-model.ts';
-export { PLAY_MANA, boardSeats, effectBoard, groupEffects, markGroups, guardAdapter, PLAY_EFFECT_ENDS, readOnlyAdapter, viewerModel } from './play-model.ts';
+export { PlayZoneView } from './PlayZoneView.tsx';
+export { EXILED_FACE_DOWN, exiledFaceDown, foretoldMark, PLAY_MANA, boardSeats, effectBoard, groupEffects, markGroups, guardAdapter, PLAY_EFFECT_ENDS, readOnlyAdapter, viewerModel } from './play-model.ts';
 export { PlayCoins, coinTossDuration } from './PlayCoins.tsx';
+export { DieShape, type PlayDieSides } from './PlayDie.tsx';
 export { coinSummary, type CoinFace, type CoinResult } from './coin-result.ts';
 export type { PlayCoinOutcome } from './PlayCoinNotice.tsx';
 export { TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarIcon, TableBarLabel, TableBarPrimary, TableBarPrimaryMore, TableBarRule, TableBarStatus, TableKeys, TableSteps } from './TableBar.tsx';

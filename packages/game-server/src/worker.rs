@@ -1520,19 +1520,81 @@ impl Worker {
                     .ok_or("clock anchor overflow")?,
             );
         }
-        let request = CommandEnvelope {
-            protocol_version: crate::protocol::PROTOCOL_VERSION,
-            command_id: key[..32].into(),
-            expected_revision: Counter::new(self.host.viewer_cursors[usize::from(seat)]),
-            command: CommandBody::Decision {
-                token,
-                answer: answer?,
+        let refused = match answer {
+            Ok(answer) => match self.automated_submit(seat, &token, &key, 0, answer.clone())? {
+                SubmissionResult::Accepted { .. } => return Ok(true),
+                SubmissionResult::Rejected {
+                    reason: RejectionReason::InvalidResponse,
+                    ..
+                } => Some(answer),
+                _ => return Ok(false),
             },
+            Err(_) => None,
+        };
+        // Core refused the policy's answer (or it gave none): the first
+        // structurally valid alternative core accepts on a fork, before the
+        // match pauses. A dry run journals nothing and, like the policy's
+        // time, is charged to no seat's clock.
+        let searching = Instant::now();
+        let shape = &observation
+            .decision
+            .as_ref()
+            .ok_or("automated seat lost its decision")?
+            .shape;
+        let retry = crate::policy::alternatives(shape)
+            .into_iter()
+            .filter(|answer| refused.as_ref() != Some(answer))
+            .find(|answer| {
+                apply_input(
+                    &mut self.game.fork(),
+                    &CoreOperation::Decision {
+                        seat: PlayerId(seat),
+                        token: token.clone(),
+                        answer: answer.clone(),
+                    },
+                )
+                .is_ok()
+            });
+        if let Some(anchor) = self.last_sample {
+            self.last_sample = Some(
+                anchor
+                    .checked_add(searching.elapsed())
+                    .ok_or("clock anchor overflow")?,
+            );
+        }
+        let Some(answer) = retry else {
+            return Ok(false);
         };
         Ok(matches!(
-            self.submit(seat, request, Instant::now())?,
+            self.automated_submit(seat, &token, &key, 1, answer)?,
             SubmissionResult::Accepted { .. }
         ))
+    }
+    /// One automated submission. Attempt 0 keeps the token-derived command
+    /// ID; a retry derives its own, as an ID never carries two bodies.
+    fn automated_submit(
+        &mut self,
+        seat: u8,
+        token: &mtg_core::DecisionToken,
+        key: &str,
+        attempt: u8,
+        answer: Answer,
+    ) -> Result<SubmissionResult, String> {
+        let command_id = if attempt == 0 {
+            key[..32].into()
+        } else {
+            sha256(format!("{key}\0retry {attempt}").as_bytes())[..32].into()
+        };
+        let request = CommandEnvelope {
+            protocol_version: crate::protocol::PROTOCOL_VERSION,
+            command_id,
+            expected_revision: Counter::new(self.host.viewer_cursors[usize::from(seat)]),
+            command: CommandBody::Decision {
+                token: token.clone(),
+                answer,
+            },
+        };
+        self.submit(seat, request, Instant::now())
     }
     pub fn clock(
         &mut self,

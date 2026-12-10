@@ -611,16 +611,31 @@ impl Strategy<'_> {
             }
             // CR 601.2b-c: the announced X stays within the rules bounds
             // that the spell's targets impose.
+            // CR 107.3f, 118.12: a resolution payment's X is the most the
+            // viewer's mana can pay beyond the rest of its price.
             (Reason::AnnounceX, Shape::Number { min, max }) => {
-                let planned = self
-                    .memory
-                    .planned_x
-                    .take()
-                    .or_else(|| {
-                        self.top_program(v)
-                            .and_then(|(d, p)| self.choose_x(v, d, p, None))
-                    })
-                    .unwrap_or_default();
+                let resolution = game
+                    .map(|game| game.quote_resolution_x(v.viewer))
+                    .transpose()?
+                    .flatten();
+                let planned = match resolution {
+                    Some(base) => Quantity::from(
+                        self.mana_upper(v).saturating_sub(
+                            base.generic
+                                .to_usize()
+                                .map_or(usize::MAX, |generic| generic + base.colored.len()),
+                        ) as i64,
+                    ),
+                    None => self
+                        .memory
+                        .planned_x
+                        .take()
+                        .or_else(|| {
+                            self.top_program(v)
+                                .and_then(|(d, p)| self.choose_x(v, d, p, None))
+                        })
+                        .unwrap_or_default(),
+                };
                 let capped = max
                     .as_ref()
                     .map_or(planned.clone(), |max| planned.min(max.clone()));

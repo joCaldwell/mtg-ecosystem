@@ -68,9 +68,11 @@ pub enum Atom {
     SourceChosenColor {},
     SourceChosenCreatureType {},
     /// CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as
-    /// `var` ([`ChosenValue::atom`]).
+    /// `var` ([`ChosenValue::atom`]); `negated`: "isn't of the chosen type".
     ChosenValue {
         var: u32,
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        negated: bool,
     },
     /// CR 109.5: controlled by one of the denoted players.
     ControlledBy {

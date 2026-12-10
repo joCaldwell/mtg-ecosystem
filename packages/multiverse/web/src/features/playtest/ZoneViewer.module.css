@@ -1,96 +1,5 @@
-.viewer {
-  /* PlayTable places it beside the pile and caps its size; it fits its cards. */
-  --viewer-card-w: 11.25rem;
-  --viewer-gap: var(--s-5);
-  --viewer-pad: var(--s-5);
-  inline-size: calc(var(--cols, 4) * var(--viewer-card-w) + (var(--cols, 4) - 1) * var(--viewer-gap) + 2 * var(--viewer-pad) + 1rem);
-  min-inline-size: min(100%, 30rem);
-  max-block-size: inherit;
-  display: flex;
-  flex-direction: column;
-  background: var(--overlay);
-  border: 1px solid transparent;
-  border-radius: var(--r-lg);
-  box-shadow: var(--edge), var(--elevation-1);
-  overflow: hidden;
-}
-.viewer:focus { outline: none; }
-.viewer:focus-visible { outline: 2px solid var(--sel); outline-offset: 2px; }
-.viewer[data-empty] { min-inline-size: min(100%, 18rem); inline-size: auto; }
-
-/* One line: title and count, the search, then the close button in the corner. */
-.header {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--s-4);
-  padding: var(--s-3) var(--s-3) var(--s-3) var(--viewer-pad);
-  min-block-size: calc(var(--h-sm) + 2 * var(--s-3));
-  flex-shrink: 0;
-}
-.title {
-  display: flex;
-  align-items: baseline;
-  gap: var(--s-3);
-  margin: 0;
-  font-size: var(--text-md);
-  font-weight: 600;
-  white-space: nowrap;
-}
-.count {
-  color: var(--muted);
-  font-size: var(--text-sm);
-}
-.search {
-  grid-column: 2;
-  justify-self: end;
-  display: flex;
-  align-items: center;
-  gap: var(--s-3);
-  inline-size: min(100%, 14rem);
-  min-inline-size: 0;
-  block-size: var(--h-sm);
-  padding-inline: var(--s-4);
-  border: 1px solid var(--control-line);
-  border-radius: var(--r-md);
-  background: var(--surface);
-  color: var(--faint);
-  transition: border-color var(--fast), box-shadow var(--fast);
-}
-.search:focus-within { border-color: var(--sel); box-shadow: 0 0 0 3px var(--focus-halo); color: var(--muted); }
-.search svg { flex: none; inline-size: .875rem; block-size: .875rem; }
-.search input {
-  flex: 1;
-  min-inline-size: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font-size: var(--text-sm);
-  outline: none;
-}
-.search input::placeholder { color: var(--faint); }
-.search input::-webkit-search-cancel-button { display: none; }
-.close { grid-column: 3; }
-
-.grid {
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow: auto;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--viewer-card-w), 1fr));
-  align-content: start;
-  gap: var(--viewer-gap);
-  margin: 0;
-  padding: var(--s-2) var(--viewer-pad) var(--viewer-pad);
-  list-style: none;
-  scrollbar-width: thin;
-}
-.cell {
-  display: grid;
-  gap: var(--s-3);
-  min-width: 0;
-}
+/* The library's positions under its cards and the selection's moves; the
+   panel itself is game-ui's PlayZoneView. */
 .caption {
   display: flex;
   align-items: center;
@@ -112,24 +21,6 @@
 }
 .reorder:hover:not(:disabled) { background: var(--hover); border-color: var(--line-hover); }
 .reorder:disabled { color: var(--disabled-ink); border-color: var(--disabled-line); }
-.empty {
-  margin: 0;
-  padding: var(--s-6) var(--viewer-pad) var(--s-7);
-  color: var(--faint);
-  font-size: var(--text-sm);
-  text-align: center;
-}
-
-/* Select all on the left; the destinations on the right, live once cards are selected. */
-.footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-3) var(--s-4);
-  padding: var(--s-3) var(--s-4);
-  border-top: 1px solid var(--line);
-  flex-shrink: 0;
-}
 .selected {
   margin-right: auto;
   color: var(--text-soft);

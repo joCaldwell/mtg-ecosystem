@@ -357,6 +357,110 @@ fn minimum_pick(shape: &Shape) -> Result<Answer, String> {
     Ok(answer)
 }
 
+/// Structurally valid answers to try, in a fixed order, after core refuses
+/// a seat's own answer for a rule the shape cannot state (or the policy
+/// offered none). Picks come stop-first (fewest picks, earliest candidates)
+/// through core's prefix search; the list is bounded.
+pub fn alternatives(shape: &Shape) -> Vec<Answer> {
+    const LIMIT: usize = 16;
+    let answers = match shape {
+        Shape::Pick { slots, rules } => {
+            let mut out = vec![];
+            let mut budget = 4096usize;
+            let mut picks = vec![vec![]; slots.len()];
+            pick_answers(slots, rules, &mut picks, 0, 0, &mut budget, &mut out, LIMIT);
+            out
+        }
+        Shape::Number { min, max } => [Some(min.clone()), max.clone()]
+            .into_iter()
+            .flatten()
+            .map(|value| Answer::Number { value })
+            .collect(),
+        Shape::Order { items, min, .. } => vec![
+            Answer::Order {
+                order: items.iter().take(*min as usize).copied().collect(),
+            },
+            Answer::Order {
+                order: items.iter().rev().take(*min as usize).copied().collect(),
+            },
+        ],
+        Shape::CombatDistribute { groups, .. } => {
+            vec![mtg_core::combat_allocation_to_blockers(groups)]
+        }
+        Shape::Distribute { .. } => vec![],
+        // CR 601.2g-h: finishing with undo rewinds a payment that falls short.
+        Shape::Pay {
+            step: PayStep::Produce { .. },
+            ..
+        } => vec![Answer::Pay {
+            pay: PayAnswer::Finish {
+                undo_on_failure: true,
+            },
+        }],
+        Shape::Pay {
+            step: PayStep::Spend,
+            cost,
+            pool,
+        } => pool
+            .spend(cost)
+            .map(|pay| Answer::Pay { pay })
+            .into_iter()
+            .collect(),
+    };
+    let mut seen = vec![];
+    for answer in answers {
+        if shape.check(&answer).is_ok() && !seen.contains(&answer) {
+            seen.push(answer);
+        }
+    }
+    seen.truncate(LIMIT);
+    seen
+}
+/// Depth-first over slot `i` from allowed position `from`: close the slot
+/// when its picks so far can stand, then add one more candidate.
+#[allow(clippy::too_many_arguments)]
+fn pick_answers(
+    slots: &[Slot],
+    rules: &[JointRule],
+    picks: &mut Vec<Vec<u32>>,
+    i: usize,
+    from: usize,
+    budget: &mut usize,
+    out: &mut Vec<Answer>,
+    limit: usize,
+) {
+    if out.len() >= limit || *budget == 0 {
+        return;
+    }
+    *budget -= 1;
+    let Some(slot) = slots.get(i) else {
+        out.push(Answer::Pick {
+            picks: picks.clone(),
+        });
+        return;
+    };
+    if picks[i].len() >= slot.min as usize && mtg_core::pick_feasible(slots, rules, picks, i + 1) {
+        pick_answers(slots, rules, picks, i + 1, 0, budget, out, limit);
+    }
+    if picks[i].len() >= slot.max as usize {
+        return;
+    }
+    for (at, &id) in slot.allowed.iter().enumerate().skip(from) {
+        if !mtg_core::pick_permits(rules, slot, picks, i, id) {
+            continue;
+        }
+        picks[i].push(id);
+        if mtg_core::pick_feasible(slots, rules, picks, i) {
+            let next = if slot.repeat { at } else { at + 1 };
+            pick_answers(slots, rules, picks, i, next, budget, out, limit);
+        }
+        picks[i].pop();
+        if out.len() >= limit || *budget == 0 {
+            return;
+        }
+    }
+}
+
 /// Slot by slot, the planned candidates in rank order up to the wanted count,
 /// then any others the slot's minimum or the joint rules require. A decided
 /// slot is frozen so later slots complete against it.
@@ -836,5 +940,33 @@ impl Seats {
             }
             _ => fallback(&input),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // Two targets that must differ (CR 115.3): each slot's first candidate
+    // collides, so the alternatives start with a distinct pair.
+    #[test]
+    fn alternatives_satisfy_joint_rules_the_minimum_pick_breaks() {
+        let slot = Slot {
+            role: mtg_core::SlotRole::Choice,
+            subject: None,
+            allowed: vec![0, 1],
+            min: 1,
+            max: 1,
+            repeat: false,
+        };
+        let shape = Shape::Pick {
+            slots: vec![slot.clone(), slot],
+            rules: vec![JointRule::Distinct { slots: vec![0, 1] }],
+        };
+        assert_eq!(
+            alternatives(&shape)[0],
+            Answer::Pick {
+                picks: vec![vec![0], vec![1]]
+            }
+        );
     }
 }

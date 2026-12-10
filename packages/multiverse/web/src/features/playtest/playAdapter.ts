@@ -1,5 +1,5 @@
 import type { PlayAdapter, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
-import type { PlaytestAction, PlaytestView, TableRow, Zone } from "../../api/client.ts";
+import type { PlaytestAction, PlaytestView, TableCard, TableRow, Zone } from "../../api/client.ts";
 import type { LibraryAction } from "./LibraryPanel.tsx";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
 import {
@@ -10,6 +10,9 @@ import {
 
 /** Counter rows every card's panel offers; other known kinds are suggested by name. */
 const COMMON_COUNTERS: readonly string[] = ["p1p1", "m1m1", "loyalty", "generic"];
+/** A printed foretell keyword line (CR 702.143a), on the card or any face. */
+const FORETELL = /^Foretell\b/m;
+const oracleText = (card: TableCard | undefined) => [card?.oracle_text, ...(card?.faces ?? []).map((face) => face.oracle_text)].join("\n");
 
 export type Destination = Zone | "library-bottom";
 type Move = Extract<PlaytestAction, { type: "move" }>;
@@ -173,13 +176,15 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     routed(ids, (id) => zoneOf(id) !== "stack" ? null
       : { zone: kindOf(id) === "spell" ? "graveyard" : "battlefield", intent: "resolve" });
   }
-  /** What a drag means: off the stack to where the spell resolves is a
-   * resolve; onto the stack a cast; a land or permanent from the hand onto
-   * the battlefield is played or cast. Any other drag only moves the card. */
+  /** What a drag means: a permanent spell off the stack onto the
+   * battlefield is a resolve (one dragged to the graveyard may have been
+   * countered, so it only moves; the menu says which); onto the stack a
+   * cast; a land or permanent from the hand onto the battlefield is played
+   * or cast. Any other drag only moves the card. */
   function dragIntent(id: string, to: Zone): MoveIntent | undefined {
     const from = zoneOf(id), kind = kindOf(id);
     if (from === to) return undefined;
-    if (from === "stack") return (to === "battlefield" && kind !== "spell") || (to === "graveyard" && kind === "spell") ? "resolve" : undefined;
+    if (from === "stack") return to === "battlefield" && kind !== "spell" ? "resolve" : undefined;
     // A land is played, never cast (CR 305.9): onto the stack it is only put.
     if (to === "stack") return kind === "land" ? undefined : "cast";
     if (from === "hand" && to === "battlefield") return kind === "land" ? "land" : kind === "permanent" ? "cast" : undefined;
@@ -303,9 +308,13 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (kinds.has("permanent") && !kinds.has("land")) items.push({ id: "cast-stack", label: "Cast onto the stack", onSelect: () => moveTo(ids, "stack", undefined, undefined, "cast") });
       if (zone === "hand" || zone === "command") items.push({ id: "put", label: "Put onto battlefield", hint: "B", onSelect: () => moveTo(ids, "battlefield") });
       if (zone === "hand") items.push({ id: "put-down", label: "Put onto battlefield face down", onSelect: () => moveTo(ids, "battlefield", undefined, undefined, undefined, true) });
+      // Printed foretell (CR 702.143a): into exile face down, to cast on a later turn.
+      if (zone === "hand" && objs.every((o) => FORETELL.test(oracleText(s.cards[o.oracle_id])))) items.push({ id: "foretell", label: "Foretell",
+        onSelect: () => moveTo(ids, "exile", undefined, undefined, "foretell") });
     }
     if (zone === "stack") items.push({ id: "resolve", label: kinds.size === 1 && kinds.has("spell") ? "Resolve to graveyard" : kinds.has("spell") ? "Resolve" : "Resolve to battlefield",
       onSelect: () => resolve(ids) });
+    if (zone === "stack") items.push({ id: "counter", label: "Counter to graveyard", onSelect: () => moveTo(ids, "graveyard") });
     if (onField) {
       // One home for counter editing: the table's stepper panel.
       items.push({ id: "counters", label: "Counters…", opens: "counters" });
