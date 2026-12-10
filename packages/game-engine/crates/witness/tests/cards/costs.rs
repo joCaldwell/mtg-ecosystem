@@ -50,6 +50,7 @@ const DRUM: &str = record!("bdeb440d-a714-40e8-9038-f651e6ae45fb");
 const ORGANIC: &str = record!("d9e24d7c-0907-45c1-b5d3-9fb16a929868");
 const TOXIC_DELUGE: &str = record!("afaef788-34d1-460b-b884-9d7ae6ddeb18");
 const CRUEL_SADIST: &str = record!("9fceca3c-fc10-4e46-a727-122aafcef349");
+const FUMAROLE: &str = record!("a9e33138-e1c0-4b69-b868-1ce8493c073d");
 
 fn pick(g: &mut Game, seat: u8, reason: Reason<Rules>, candidates: &[Candidate<Rules>]) {
     let d = g.expect_decision(seat, reason);
@@ -121,6 +122,13 @@ fn core_cost_mechanics_table() {
             "life 0=20; 0H Toxic Deluge; 0B Swamp*3; 1B Grizzly Bears; 1B Colossal Dreadmaw",
             "play 0 x=2 pay=1..=3 check",
             "life 0=18; zone 4=G1; pt 5=4/4",
+        ),
+        (
+            "fumarole pays its fixed additional life",
+            &[FUMAROLE],
+            "life 0=20; 0H Fumarole; 0B Swamp*3; 0B Mountain*2; 1B Grizzly Bears; 1B Forest",
+            "play 0 t=6,7 pay=1..=5 check",
+            "life 0=17; zone 6=G1; zone 7=G1",
         ),
         (
             "cruel sadist removes X +1/+1 counters and deals X damage",

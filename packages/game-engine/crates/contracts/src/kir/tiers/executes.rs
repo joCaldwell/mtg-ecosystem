@@ -72,8 +72,8 @@ fn domain(domain: &TargetDomain) -> Option<(Route, u8)> {
 }
 
 /// CR 601.2b, 601.2f-h: a spell's own additional costs: one chosen
-/// sacrifice of a reviewed quality or one announced-X life payment (CR
-/// 107.3a, 119.4), and optional fixed mana costs with distinct identities
+/// sacrifice of a reviewed quality or one positive or announced-X life
+/// payment (CR 107.3a, 119.4), and optional fixed mana costs with distinct identities
 /// (CR 702.33a). No ability declares either.
 fn spell_costs(p: &SpellProgram, context: Context) -> bool {
     let mana_ok = |m: &ManaCost| !m.generic.is_negative() && !m.colored.contains(&Color::C);
@@ -81,13 +81,15 @@ fn spell_costs(p: &SpellProgram, context: Context) -> bool {
         || (context == Context::Spell
             && matches!(p.additional_costs.as_slice(), [] | [_])
             && p.additional_costs.iter().all(|term| {
-                term.announces_x()
-                    || term.chosen_object().is_some_and(|cost| {
-                        cost.action == ChosenCostAction::Sacrifice
-                            && cost.count == 1
-                            && !cost.another
-                            && cost.valid()
-                    })
+                term.life().is_some_and(|life| match life {
+                    CostQuantity::Fixed(n) => *n > Quantity::zero(),
+                    CostQuantity::X => true,
+                }) || term.chosen_object().is_some_and(|cost| {
+                    cost.action == ChosenCostAction::Sacrifice
+                        && cost.count == 1
+                        && !cost.another
+                        && cost.valid()
+                })
             })
             && p.optional_additional_costs
                 .iter()
