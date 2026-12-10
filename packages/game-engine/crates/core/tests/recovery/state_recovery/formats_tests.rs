@@ -154,23 +154,29 @@ fn check(name: &str, ver: u32, samples: &[String]) {
         !k.is_empty() && (k.bytes().all(|b| b.is_ascii_digit()) || hex)
     }
     fn walk(v: &Value, path: String, out: &mut BTreeSet<String>) {
-        match v {
-            Value::Null => out.insert(format!("{path}: null")),
-            Value::Bool(_) => out.insert(format!("{path}: bool")),
-            Value::Number(_) => out.insert(format!("{path}: number")),
-            Value::String(_) => out.insert(format!("{path}: string")),
-            Value::Array(a) if a.is_empty() => out.insert(format!("{path}: []")),
-            Value::Array(a) => return a.iter().for_each(|v| walk(v, format!("{path}[]"), out)),
+        let leaf = match v {
+            Value::Null => "null",
+            Value::Bool(_) => "bool",
+            Value::Number(_) => "number",
+            Value::String(_) => "string",
+            Value::Array(a) if a.is_empty() => "[]",
+            Value::Array(a) => {
+                a.iter().for_each(|v| walk(v, format!("{path}[]"), out));
+                return;
+            }
             Value::Object(m) if !m.is_empty() && m.keys().all(|k| is_id(k)) => {
-                return m.values().for_each(|v| walk(v, format!("{path}{{}}"), out));
+                m.values().for_each(|v| walk(v, format!("{path}{{}}"), out));
+                return;
             }
             Value::Object(m) => {
                 m.iter()
                     .for_each(|(k, v)| walk(v, format!("{path}.{k}"), out));
                 let keys: Vec<_> = m.keys().map(String::as_str).collect();
-                out.insert(format!("{path} {{{}}}", keys.join(",")))
+                out.insert(format!("{path} {{{}}}", keys.join(",")));
+                return;
             }
         };
+        out.insert(format!("{path}: {leaf}"));
     }
     let mut lines = BTreeSet::new();
     samples
