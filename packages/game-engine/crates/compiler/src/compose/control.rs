@@ -2474,7 +2474,7 @@ pub(super) struct OwnRead {
 /// after this resolution (CR 603.3).
 fn may_move(node: &Node) -> bool {
     use kir::Verb as V;
-    match node {
+    node.any_along(kir::Edges::RESOLUTION, &mut |node| match node {
         Node::Do(verb) => match verb {
             V::CopyStackObject { .. }
             | V::ReturnFromLinkedExile
@@ -2524,33 +2524,17 @@ fn may_move(node: &Node) -> bool {
             | V::ChangeFace { .. }
             | V::Shuffle { .. } => false,
         },
-        Node::Seq(nodes) => nodes.iter().any(may_move),
-        Node::If {
-            then, otherwise, ..
-        } => may_move(then) || otherwise.as_deref().is_some_and(may_move),
-        Node::Optional { node, .. } => may_move(node),
-        Node::UnlessPays { payment, node, .. } | Node::IfPays { payment, node, .. } => {
-            may_move(node)
-                || match payment {
-                    ResolutionCost::Object { .. } => true,
-                    ResolutionCost::Mana { .. }
-                    | ResolutionCost::TapSource
-                    | ResolutionCost::PayLife { .. }
-                    | ResolutionCost::RemoveSourceCounters { .. }
-                    | ResolutionCost::PlaceCounters { .. }
-                    | ResolutionCost::Loyalty { .. } => false,
-                }
-        }
-        Node::ForEach { body, .. } | Node::Inspect { body, .. } | Node::Repeat { body, .. } => {
-            may_move(body)
-        }
-        Node::Choose { domain, body, .. } => {
-            may_move(body)
-                || matches!(domain, kir::ChoiceDomain::Instructions { options }
-                    if options.iter().any(may_move))
-        }
-        Node::Delayed { .. } | Node::Reflexive { .. } => false,
-    }
+        Node::UnlessPays { payment, .. } | Node::IfPays { payment, .. } => match payment {
+            ResolutionCost::Object { .. } => true,
+            ResolutionCost::Mana { .. }
+            | ResolutionCost::TapSource
+            | ResolutionCost::PayLife { .. }
+            | ResolutionCost::RemoveSourceCounters { .. }
+            | ResolutionCost::PlaceCounters { .. }
+            | ResolutionCost::Loyalty { .. } => false,
+        },
+        _ => false,
+    })
 }
 
 /// Whether `condition` reads announced target `slot` under a negation.
