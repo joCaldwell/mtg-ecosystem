@@ -1275,8 +1275,6 @@ fn begin_spell_announcement(
         x: None,
         counter_removal: None,
         death_controller: None,
-        sacrificed: None,
-        sacrificed_set: vec![],
         chosen_payment: vec![],
         effect_source_handles,
         source_facts: Some(source_facts),

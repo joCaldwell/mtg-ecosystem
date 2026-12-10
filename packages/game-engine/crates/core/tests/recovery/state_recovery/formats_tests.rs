@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
-    "f88f96b993c7fd824f3488df3a6974c368cd059c66dedf97735d5631410ea1d6",
+    "501b9a47d7006fa01bc4afd8d84e3b34a2bc380f3e100eccea55b20e0fef32f0",
 );
 const SNAPSHOT_PIN: (u32, &str) = (
     151,

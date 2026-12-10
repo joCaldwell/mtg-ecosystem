@@ -637,10 +637,9 @@ pub(in crate::engine::kir) fn denoted_players_in_frame(
                 role: StepRole::Player,
             },
         } => {
-            let facts = entry
-                .sacrificed
-                .as_ref()
-                .ok_or("missing sacrifice cost result")?;
+            let facts = txn
+                .paid_cost_object(entry)
+                .ok_or("missing paid cost result")?;
             vec![facts.controller]
         }
         PlayerExpr::Is {
@@ -770,11 +769,11 @@ fn measured_object(
         }
         Ref::CostResult {
             role: StepRole::Objects,
-        } => entry
-            .sacrificed
-            .clone()
+        } => txn
+            .paid_cost_object(entry)
+            .cloned()
             .map(Some)
-            .ok_or_else(|| "missing sacrifice cost result".into()),
+            .ok_or_else(|| "missing paid cost result".into()),
         Ref::EventObject { role } => Ok(entry.kind.event_binding()?.measured_object(txn, *role)),
         // CR 608.2h: "If the effect requires information from a specific
         // object, including the source of the ability itself, the effect
@@ -849,10 +848,8 @@ fn evaluated_object(
         Ref::CostResult {
             role: StepRole::Objects,
         } => {
-            entry
-                .sacrificed
-                .as_ref()
-                .ok_or("missing sacrifice cost result")?
+            txn.paid_cost_object(entry)
+                .ok_or("missing paid cost result")?
                 .object
         }
         Ref::Target { slot } => {
@@ -1391,7 +1388,7 @@ fn evaluated_amount(
             of: Ref::CostResult {
                 role: StepRole::Amount,
             },
-        } => txn.entry(frame.stack_id)?.paid_cost_amount()?,
+        } => txn.paid_cost_amount(txn.entry(frame.stack_id)?)?,
         Amount::Count {
             set:
                 SetExpr::Result {

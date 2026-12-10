@@ -40,8 +40,8 @@ pub struct SpellAnnouncement {
     x: Option<Quantity>,
     costs: Option<Vec<String>>,
     hybrid: Vec<HybridPayment>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    sacrificed: Option<Box<ObjectBefore>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    paid: Vec<chosen_cost::PaidObject>,
     targets: Vec<AnnouncedTarget>,
 }
 
@@ -303,12 +303,8 @@ fn freeze_spell_announcement(
         x: entry.x.clone(),
         costs: entry.selected_additional_costs.clone(),
         hybrid: entry.hybrid_colors.clone(),
-        // CR 707.10: a copy refers to the object the original sacrificed.
-        sacrificed: txn
-            .records_sacrificed_cost_object(entry)?
-            .then_some(entry.sacrificed.as_ref())
-            .flatten()
-            .map(|fact| Box::new(fact.clone())),
+        // CR 707.10: a copy refers to the object the original paid.
+        paid: txn.copied_payment(entry)?,
         targets,
     })
 }
@@ -475,19 +471,9 @@ fn validate_frozen_announcement(
         || announcement.x.is_some() != definition.announces_x()
         || announcement.mode_mask.is_some() != definition.modal_spell.is_some()
         || announcement.costs.as_deref().unwrap_or_default() != receipt.paid_costs
-        || announcement.sacrificed.is_some() != program.printed_sacrifice().is_some()
+        || !txn.valid_copied_payment(program, cast.caster, &announcement.paid)?
     {
         return Ok(false);
-    }
-    if let Some((fact, cost)) = announcement
-        .sacrificed
-        .as_ref()
-        .zip(program.printed_sacrifice())
-    {
-        txn.validate_sacrificed_fact(fact, &cost.filter)?;
-        if fact.controller != cast.caster {
-            return Ok(false);
-        }
     }
     let objects = announcement
         .targets
@@ -1185,7 +1171,7 @@ fn place_spell_copies(
             .selected_additional_costs
             .clone_from(&announcement.costs);
         entry.x.clone_from(&announcement.x);
-        entry.sacrificed = announcement.sacrificed.as_deref().cloned();
+        entry.chosen_payment.clone_from(&announcement.paid);
         let targets = if selected.is_empty() {
             announcement.targets.as_slice()
         } else {
@@ -1227,8 +1213,6 @@ fn copy_entry(kind: StackKind, controller: PlayerId) -> StackInstance {
         x: None,
         counter_removal: None,
         death_controller: None,
-        sacrificed: None,
-        sacrificed_set: vec![],
         chosen_payment: vec![],
         effect_source_handles: vec![],
         source_facts: None,

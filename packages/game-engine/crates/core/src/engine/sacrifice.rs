@@ -244,16 +244,6 @@ impl RulesTxn {
         validate_sacrificed_fact(self, fact, filter)
     }
 
-    /// Only the printed additional sacrifice supplies a spell's CostResult
-    /// (CR 118.8, 601.2h). A graveyard-only term has its own selected set.
-    #[inline]
-    pub(super) fn records_sacrificed_cost_object(
-        &self,
-        entry: &StackInstance,
-    ) -> Result<bool, String> {
-        records_sacrificed_cost_object(self, entry)
-    }
-
     #[inline]
     pub(super) fn validate_sacrifice_state(&self) -> Result<(), String> {
         validate_sacrifice_state(self)
@@ -285,48 +275,8 @@ fn validate_sacrificed_fact(
     }
     Ok(())
 }
-fn records_sacrificed_cost_object(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
-    Ok(match entry.kind {
-        StackKind::Spell => txn.program_for(entry)?.printed_sacrifice().is_some(),
-        StackKind::Activated { .. } => true,
-        _ => false,
-    })
-}
+/// Paid sacrifices are validated with every chosen-object payment.
 fn validate_sacrifice_state(txn: &RulesTxn) -> Result<(), String> {
-    let rules = &txn.state.rules;
-    for e in rules.stack.iter().chain(rules.detached.values()) {
-        let sacrifice = txn.invocation_sacrifice(e);
-        let count = sacrifice.as_ref().map_or(0, |(_, count, _)| *count);
-        let cost_object = count == 1 && txn.records_sacrificed_cost_object(e)?;
-        let complete = txn.stack_entry_complete(e);
-        if let Some(f) = &e.sacrificed {
-            let Some((filter, _, another_than)) = sacrifice else {
-                return Err("snapshot unexpected sacrificed cost facts".into());
-            };
-            // CR 707.10: copies retain the paid object of the original.
-            if !cost_object
-                || (f.controller != e.copy_of.unwrap_or(e.controller) && !txn.is_spell_copy(e))
-                || another_than.is_some_and(|source| source.card == f.object.card)
-            {
-                return Err("snapshot sacrificed cost facts invariant".into());
-            }
-            txn.validate_sacrificed_fact(f, &filter)?;
-        }
-        if complete && cost_object && e.sacrificed.is_none() {
-            return Err("snapshot missing sacrifice cost facts".into());
-        }
-        // CR 707.10: an ability's copy paid nothing.
-        let expected = if !cost_object && complete && e.copy_of.is_none() {
-            count
-        } else {
-            0
-        };
-        if u32::try_from(e.sacrificed_set.len()) != Ok(expected)
-            || !e.sacrificed_set.windows(2).all(|w| w[0] < w[1])
-        {
-            return Err("snapshot fixed sacrifice cost facts".into());
-        }
-    }
     if let Frame::SacrificeCost { cast } = &txn.state.rules.frame
         && (txn.invocation_sacrifice(txn.top()?).is_none()
             || cast.spending.is_none()
