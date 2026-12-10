@@ -119,7 +119,8 @@ fn vocabulary_pin_rollout_determinism_and_mask_contracts() {
     let make = |t| Gym::new(src(), Config::default(), 23, 5, t).unwrap();
     let (mut l, mut r) = (make(1), make(3));
     let ids = r.pool.broadcast(|_| std::thread::current().id());
-    (l.advance(None).unwrap(), r.advance(None).unwrap());
+    l.advance(None).unwrap();
+    r.advance(None).unwrap();
     let full = std::env::var("MTG_RECOVERY").as_deref() == Ok("full");
     for tick in 0..[24, 64][usize::from(full)] {
         assert!(l.storage == r.storage && (0..5).all(|i| l.storage.info[i * 8] == 0));
@@ -130,7 +131,8 @@ fn vocabulary_pin_rollout_determinism_and_mask_contracts() {
             let a: Vec<_> = (0..m.len()).filter(|&k| m[k] == 1).collect();
             a[(tick + 7 * i) % a.len()] as i32
         });
-        (l.advance(Some(&mv)).unwrap(), r.advance(Some(&mv)).unwrap());
+        l.advance(Some(&mv)).unwrap();
+        r.advance(Some(&mv)).unwrap();
     }
     assert!(l.storage == r.storage);
     for i in 0..5 {
@@ -171,7 +173,8 @@ fn vocabulary_pin_rollout_determinism_and_mask_contracts() {
                 [&row.ptr_mask[..], &row.num_mask[..]][usize::from(m.numeric)][a],
                 1
             );
-            (pfx.push(a), n += 1);
+            pfx.push(a);
+            n += 1;
         }
         assert!(
             matches!(Composer::compose(d, &pfx, bnd.as_ref()).unwrap(), Step::Answer(a) if a == tgt)

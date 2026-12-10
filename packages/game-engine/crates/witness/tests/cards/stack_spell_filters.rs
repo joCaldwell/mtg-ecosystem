@@ -74,6 +74,7 @@ fn spell_targets_counters_and_ability_copies_on_the_stack() {
     exec(&mut hidden, "cast_down 1; pay 2,3,4; pass");
     check(&hidden, "can_cast 5=n");
 
+    #[allow(clippy::type_complexity)]
     let cases: [(&str, &Game, &str, &[u8], &[StackId]); 7] = [
         (
             "Gainsay",
