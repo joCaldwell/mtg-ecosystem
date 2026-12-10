@@ -1954,7 +1954,6 @@ fn controller(role: You) -> ResolvedRef {
     ResolvedRef::Controller(Box::new(ResolvedRefController { role }))
 }
 
-/// The block's reference account, sorted by path.
 impl Walker<'_> {
     /// CR 107.3f: `path` lies in the "If you do" sentence after the payment
     /// whose X is the block's only X.
@@ -1967,6 +1966,7 @@ impl Walker<'_> {
     }
 }
 
+/// The block's reference account, sorted by path.
 fn refs(
     paths: &AbilityPaths<'_>,
     tree: &Tree<'_>,

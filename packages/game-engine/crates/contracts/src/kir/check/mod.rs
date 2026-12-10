@@ -2906,10 +2906,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     _ => None,
                 };
-                // CR 107.3f: an X nothing else defines is chosen as the
-                // payer starts an optional mana payment. The price is a
-                // fixed amount plus that X, and only the payment and its
-                // body read it.
+                // CR 107.3f: an X nothing else defines is chosen by the
+                // controller as they start an optional mana payment. The
+                // price is a fixed amount plus that X, and only the payment
+                // and its body read it.
                 if let Node::IfPays { x: Some(var), .. } = node {
                     let reads_x = |amount: &Amount| matches!(amount, Amount::Var { of: Ref::BoundVar { id } } if id == var);
                     let priced = match payment {
@@ -2923,6 +2923,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         _ => false,
                     };
                     if !priced
+                        || !payer.is_you()
                         || reflexive.is_some()
                         || matches!(node, Node::IfPays { required: true, .. })
                     {
