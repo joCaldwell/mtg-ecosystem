@@ -244,7 +244,9 @@ pub(crate) fn read_archive(archive: &Path) -> Result<Intake, IntakeError> {
     })
 }
 
-/// Write the three bulk format-2 files into `stage`.
+/// Write the four bulk format-2 files into `stage`. The catalog and its
+/// `provenance.json` sidecar are written from the catalog `read_archive`
+/// validated against its source text.
 pub(crate) fn write_bulk(
     stage: &Path,
     intake: &Intake,
@@ -258,8 +260,12 @@ pub(crate) fn write_bulk(
         ..
     } = intake;
     let catalog_proof = write_payload(&stage.join("catalog.json"), CATALOG_MAX_BYTES, |w| {
-        Ok(write_catalog_canonical(catalog, w)?)
+        Ok(write_detached_catalog_canonical(catalog, w)?)
     })?;
+    let provenance_proof =
+        write_payload(&stage.join("provenance.json"), PROVENANCE_MAX_BYTES, |w| {
+            Ok(write_provenance_canonical(catalog, w)?)
+        })?;
     let index_proof = write_payload(&stage.join("index.json"), INDEX_MAX_BYTES, |w| {
         Ok(serde_json::to_writer(w, index)?)
     })?;
@@ -276,6 +282,7 @@ pub(crate) fn write_bulk(
         catalog_digest: catalog_proof.sha256.clone(),
         catalog: catalog_proof,
         index: index_proof,
+        provenance: provenance_proof,
         outcome_counts: counts.clone(),
     };
     manifest.validate(producer)?;
@@ -290,11 +297,12 @@ pub(crate) fn write_bulk(
     })
 }
 
-/// Published file names and proofs of the three bulk format-2 files.
+/// Published file names and proofs of the four bulk format-2 files.
 pub(crate) fn bulk_files(stage: &Path, report: &BulkBuildReport) -> Result<StagedFiles, String> {
     Ok(vec![
         ("catalog.json", report.manifest.catalog.clone()),
         ("index.json", report.manifest.index.clone()),
+        ("provenance.json", report.manifest.provenance.clone()),
         (
             "manifest.json",
             JsonByteProof {
@@ -465,9 +473,10 @@ fn sync_dir(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("cannot sync {}: {e}", path.display()))
 }
 
-const BUNDLE_FILES: [&str; 5] = [
+const BUNDLE_FILES: [&str; 6] = [
     "catalog.json",
     "index.json",
+    "provenance.json",
     "manifest.json",
     "outcomes.jsonl",
     "compile-manifest.json",

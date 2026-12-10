@@ -181,6 +181,8 @@ class SweepTests(unittest.TestCase):
     def test_bulk_rejects_mismatched_archive_payload_and_coverage(self):
         catalog = self.out / 'catalog.json'
         catalog.write_text('{}')
+        provenance = self.out / 'provenance.json'
+        provenance.write_text('{"definitions":[]}')
         index = self.out / 'index.json'
         sweep.write_json(index, {'rows': [
             {'oracle_id': 'card', 'status': sweep.SUPPORTED, 'reason_code': None,
@@ -190,7 +192,7 @@ class SweepTests(unittest.TestCase):
         sweep.write_json(manifest, {
             'archive_sha256': 'archive-pin', 'catalog_digest': 'digest', 'producer_build_id': 'producer',
             **{path.stem: {'sha256': sweep.sha256(path), 'bytes': path.stat().st_size}
-               for path in (catalog, index)},
+               for path in (catalog, index, provenance)},
         })
         report = {'archive_sha256': 'archive-pin'}
         records = {'card': (sweep.SUPPORTED, '')}

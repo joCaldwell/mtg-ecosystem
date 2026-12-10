@@ -1,7 +1,7 @@
 //! Pinned offline bulk catalog format. Validation uses typed values and byte proofs.
 use crate::{
     CURRENT_IR_VERSION, Catalog, Color, Definition, JsonByteProof, RULES_EDITION, RULES_SHA256,
-    Sha256Sink, accepted_archives, strict_read,
+    Sha256Sink, SourceProvenance, accepted_archives, strict_read,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,6 +13,7 @@ pub const ARCHIVE_MAX_LINE_BYTES: usize = 1024 * 1024;
 pub const ARCHIVE_MAX_RECORDS: usize = 60_000;
 pub const MANIFEST_MAX_BYTES: u64 = 64 * 1024;
 pub const CATALOG_MAX_BYTES: u64 = 128 * 1024 * 1024;
+pub const PROVENANCE_MAX_BYTES: u64 = 128 * 1024 * 1024;
 pub const INDEX_MAX_BYTES: u64 = 32 * 1024 * 1024;
 pub const REASON_MAX_BYTES: usize = 256;
 
@@ -34,7 +35,128 @@ pub fn is_oracle_id(id: &str) -> bool {
 
 /// Match the ordering and encoding of canonical(&Catalog) with only one
 /// definition's intermediate JSON Value alive at a time.
-pub fn write_catalog_canonical(
+pub fn write_catalog_canonical(catalog: &Catalog, output: impl Write) -> serde_json::Result<()> {
+    write_definitions(catalog, output, |definition| {
+        serde_json::to_value(definition)
+    })
+}
+
+/// [`write_catalog_canonical`] of the catalog with its source text detached:
+/// the bulk catalog's bytes. [`write_provenance_canonical`] writes that text.
+pub fn write_detached_catalog_canonical(
+    catalog: &Catalog,
+    output: impl Write,
+) -> serde_json::Result<()> {
+    write_definitions(catalog, output, |definition| {
+        let mut definition = definition.clone();
+        detach(&mut definition);
+        serde_json::to_value(definition)
+    })
+}
+
+fn write_definitions(
+    catalog: &Catalog,
+    mut output: impl Write,
+    value: impl Fn(&Definition) -> serde_json::Result<Value>,
+) -> serde_json::Result<()> {
+    let write = |output: &mut dyn Write, bytes: &[u8]| {
+        output.write_all(bytes).map_err(serde_json::Error::io)
+    };
+    write(&mut output, br#"{"definitions":["#)?;
+    for (index, definition) in catalog.definitions.iter().enumerate() {
+        if index > 0 {
+            write(&mut output, b",")?;
+        }
+        serde_json::to_writer(&mut output, &value(definition)?)?;
+    }
+    write(&mut output, br#"],"rules_edition":"#)?;
+    serde_json::to_writer(&mut output, &catalog.rules_edition)?;
+    write(&mut output, br#","rules_sha256":"#)?;
+    serde_json::to_writer(&mut output, &catalog.rules_sha256)?;
+    write(&mut output, br#","schema_version":"#)?;
+    serde_json::to_writer(&mut output, &catalog.schema_version)?;
+    write(&mut output, b"}")
+}
+
+/// One bulk definition's source text, in catalog order: the archive source
+/// and each face's AST, front first. The catalog keeps their pins
+/// (`source_sha256`, `ast_sha256`) and the manifest pins the file.
+/// Fields are in canonical (sorted) order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProvenanceText {
+    pub abilities_json: Vec<String>,
+    pub oracle_id: String,
+    pub source_json: String,
+}
+
+/// The bulk `provenance.json` sidecar. The bulk catalog's definitions carry
+/// empty `source_json` and `abilities_json`; this file holds that text, pinned
+/// by each definition's `source_sha256` and `ast_sha256` and by the manifest.
+/// Only tools that read source text load it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BulkProvenance {
+    pub definitions: Vec<ProvenanceText>,
+}
+impl BulkProvenance {
+    /// Move every definition's source text out of `catalog`.
+    pub fn detach(catalog: &mut Catalog) -> Self {
+        Self {
+            definitions: catalog.definitions.iter_mut().map(detach).collect(),
+        }
+    }
+
+    /// Return the text to a detached catalog, definition by definition.
+    /// The caller then runs `Catalog::validate`, which checks it against the pins.
+    pub fn attach(self, catalog: &mut Catalog) -> Result<(), String> {
+        if self.definitions.len() != catalog.definitions.len() {
+            return Err("bulk provenance and catalog definitions differ".into());
+        }
+        for (text, definition) in self.definitions.into_iter().zip(&mut catalog.definitions) {
+            let faces = 1 + usize::from(definition.back_face.is_some());
+            if text.oracle_id != definition.oracle_id || text.abilities_json.len() != faces {
+                return Err(format!(
+                    "bulk provenance does not match {}",
+                    definition.oracle_id
+                ));
+            }
+            let mut abilities = text.abilities_json.into_iter();
+            let mut fill = |p: &mut SourceProvenance| {
+                if !p.source_json.is_empty() || !p.abilities_json.is_empty() {
+                    return Err("bulk catalog definition is not detached".to_owned());
+                }
+                p.source_json.clone_from(&text.source_json);
+                p.abilities_json = abilities.next().unwrap_or_default();
+                Ok(())
+            };
+            fill(&mut definition.provenance)?;
+            if let Some(back) = &mut definition.back_face {
+                fill(&mut back.provenance)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Take a definition's source text, leaving its pins in the catalog.
+fn detach(definition: &mut Definition) -> ProvenanceText {
+    let source_json = std::mem::take(&mut definition.provenance.source_json);
+    let mut abilities_json = vec![std::mem::take(&mut definition.provenance.abilities_json)];
+    if let Some(back) = &mut definition.back_face {
+        back.provenance.source_json.clear();
+        abilities_json.push(std::mem::take(&mut back.provenance.abilities_json));
+    }
+    ProvenanceText {
+        abilities_json,
+        oracle_id: definition.oracle_id.clone(),
+        source_json,
+    }
+}
+
+/// Write the canonical `provenance.json` of an attached catalog, one
+/// definition's text alive at a time.
+pub fn write_provenance_canonical(
     catalog: &Catalog,
     mut output: impl Write,
 ) -> serde_json::Result<()> {
@@ -46,16 +168,9 @@ pub fn write_catalog_canonical(
         if index > 0 {
             write(&mut output, b",")?;
         }
-        let value = serde_json::to_value(definition)?;
-        serde_json::to_writer(&mut output, &value)?;
+        serde_json::to_writer(&mut output, &detach(&mut definition.clone()))?;
     }
-    write(&mut output, br#"],"rules_edition":"#)?;
-    serde_json::to_writer(&mut output, &catalog.rules_edition)?;
-    write(&mut output, br#","rules_sha256":"#)?;
-    serde_json::to_writer(&mut output, &catalog.rules_sha256)?;
-    write(&mut output, br#","schema_version":"#)?;
-    serde_json::to_writer(&mut output, &catalog.schema_version)?;
-    write(&mut output, b"}")
+    write(&mut output, b"]}")
 }
 
 /// Immutable, validated IR and its canonical digest for sharing in-process.
@@ -67,6 +182,12 @@ pub struct ValidatedCatalog {
 impl ValidatedCatalog {
     pub fn new(catalog: Catalog) -> Result<Self, String> {
         catalog.validate()?;
+        Self::from_validated(catalog)
+    }
+
+    /// A bulk catalog or a projection of one (`Catalog::validate_detached`).
+    pub fn detached(catalog: Catalog) -> Result<Self, String> {
+        catalog.validate_detached()?;
         Self::from_validated(catalog)
     }
 
@@ -289,6 +410,8 @@ pub struct BulkManifest {
     pub parser_source_sha256: String,
     pub catalog: JsonByteProof,
     pub index: JsonByteProof,
+    /// The `provenance.json` sidecar: the catalog's source text.
+    pub provenance: JsonByteProof,
     pub catalog_digest: String,
     pub outcome_counts: BTreeMap<BulkStatus, usize>,
 }
@@ -313,8 +436,10 @@ impl BulkManifest {
         }
         if !(1..=CATALOG_MAX_BYTES).contains(&self.catalog.bytes)
             || !(1..=INDEX_MAX_BYTES).contains(&self.index.bytes)
+            || !(1..=PROVENANCE_MAX_BYTES).contains(&self.provenance.bytes)
             || !is_sha256(&self.catalog.sha256)
             || !is_sha256(&self.index.sha256)
+            || !is_sha256(&self.provenance.sha256)
             || self.catalog.sha256 != self.catalog_digest
         {
             return Err("bulk payload proof is invalid".into());
@@ -329,7 +454,10 @@ pub struct BulkArtifact {
     index: BulkIndex,
 }
 impl BulkArtifact {
-    /// Native callers decode from bounded readers and provide both matching raw byte proofs.
+    /// Native callers decode from bounded readers and provide both matching
+    /// raw byte proofs. The catalog's source text stays in the sidecar: its
+    /// producer checked the definitions against it, the manifest pins both
+    /// files, and only sidecar readers (the tier scan) load and check it.
     pub fn verify(
         (manifest, manifest_proof): (BulkManifest, JsonByteProof),
         expected_manifest: &str,
@@ -347,23 +475,11 @@ impl BulkArtifact {
         if manifest.catalog != catalog_proof || manifest.index != index_proof {
             return Err("bulk payload byte proof mismatch".into());
         }
-        // Use the source decoded by the definition check while it is alive.
-        // Keep only the compact comparisons needed by the index pass.
-        let mut sources = Vec::with_capacity(catalog.definitions.len());
-        catalog.validate_definitions(|d| {
-            sources.push(d.inspect_source(|source| IndexSource::new(d, source))?);
-            Ok(())
-        })?;
-        let catalog = ValidatedCatalog::from_validated(catalog)?;
+        let catalog = ValidatedCatalog::detached(catalog)?;
         if catalog.digest() != manifest.catalog_digest {
             return Err("bulk canonical catalog digest mismatch".into());
         }
-        let mut sources = sources.into_iter();
-        validate_index_with(&manifest, catalog.catalog(), &index, |_| {
-            sources
-                .next()
-                .ok_or_else(|| "missing validated bulk source".into())
-        })?;
+        validate_index_with(&manifest, catalog.catalog(), &index, |_| Ok(None))?;
         Ok(Self {
             manifest_sha256: manifest_proof.sha256,
             catalog,
@@ -396,21 +512,26 @@ impl IndexSource {
     }
 }
 
+/// Check an index row against its definition, and against the definition's
+/// printed source when the caller holds it.
 fn validate_definition(
     manifest: &BulkManifest,
     row: &BulkIndexRow,
     d: &Definition,
-    source: IndexSource,
+    source: Option<IndexSource>,
 ) -> Result<(), String> {
     let p = &d.provenance;
+    let source_differs = match source {
+        Some(source) => !source.oracle_id_matches || row.facts != source.facts?,
+        None => false,
+    };
     if row.oracle_id != d.oracle_id
-        || !source.oracle_id_matches
+        || source_differs
         || if let Some(back) = &d.back_face {
             row.facts.name != format!("{} // {}", d.name, back.name)
         } else {
             row.facts.name != d.name
         }
-        || row.facts != source.facts?
         || row.facts.color_identity.len() != d.characteristics.color_identity.len()
         || !row
             .facts
@@ -439,7 +560,7 @@ pub fn validate_index(
     validate_index_with(manifest, catalog, index, |definition| {
         // A standalone index check does not own a validated catalog source.
         let source: Value = strict_read(&definition.provenance.source_json)?;
-        Ok(IndexSource::new(definition, &source))
+        Ok(Some(IndexSource::new(definition, &source)))
     })
 }
 
@@ -447,7 +568,7 @@ fn validate_index_with(
     manifest: &BulkManifest,
     catalog: &Catalog,
     index: &BulkIndex,
-    mut source: impl FnMut(&Definition) -> Result<IndexSource, String>,
+    mut source: impl FnMut(&Definition) -> Result<Option<IndexSource>, String>,
 ) -> Result<(), String> {
     if !(1..=ARCHIVE_MAX_RECORDS).contains(&index.rows.len())
         || !index
@@ -521,5 +642,35 @@ mod tests {
                 &validated.clone().shared_catalog()
             ));
         }
+    }
+
+    #[test]
+    fn provenance_sidecar_detaches_source_text_and_rejects_tampering() {
+        let full = Catalog::read(include_str!(
+            "../../../tests/fixtures/expected-match-ir.json"
+        ))
+        .unwrap();
+        let mut detached = full.clone();
+        let sidecar = BulkProvenance::detach(&mut detached);
+        let (mut catalog_bytes, mut sidecar_bytes) = (Vec::new(), Vec::new());
+        write_detached_catalog_canonical(&full, &mut catalog_bytes).unwrap();
+        write_provenance_canonical(&full, &mut sidecar_bytes).unwrap();
+        assert_eq!(catalog_bytes, canonical(&detached).unwrap().as_bytes());
+        assert_eq!(sidecar_bytes, canonical(&sidecar).unwrap().as_bytes());
+        // Loaders accept only detached catalogs; sidecar readers get the source back.
+        assert!(ValidatedCatalog::detached(detached.clone()).is_ok());
+        assert!(ValidatedCatalog::detached(full.clone()).is_err());
+        assert!(ValidatedCatalog::new(detached.clone()).is_err());
+        let mut attached = detached.clone();
+        sidecar.clone().attach(&mut attached).unwrap();
+        assert_eq!(attached, full);
+        let mut tampered = sidecar;
+        tampered.definitions[0].source_json =
+            tampered.definitions[0]
+                .source_json
+                .replacen("\"name\":\"", "\"name\":\"X", 1);
+        let mut attached = detached;
+        tampered.attach(&mut attached).unwrap();
+        assert!(attached.validate().is_err());
     }
 }

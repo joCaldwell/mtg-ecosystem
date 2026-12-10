@@ -13,7 +13,7 @@ use mtg_contracts::{
     CURRENT_IR_VERSION, JsonByteProof, RULES_EDITION, RULES_SHA256, accepted_archives,
     bulk_catalog::{
         BULK_FORMAT_VERSION, BulkArtifact, BulkCardFacts, BulkIndex, BulkIndexRow, BulkManifest,
-        BulkStatus,
+        BulkProvenance, BulkStatus,
     },
     canonical,
 };
@@ -32,7 +32,7 @@ pub(crate) type DeckRow<'a> = (&'a str, DeckRole, u32);
 /// A verified staged artifact holding `catalog`, and four decks of its cards
 /// by name.
 pub(crate) fn bulk_artifact(
-    catalog: Catalog,
+    mut catalog: Catalog,
     decks: [&[DeckRow<'_>]; 4],
 ) -> (BulkArtifact, [Vec<DynamicDeckEntry>; 4]) {
     let index = BulkIndex {
@@ -69,6 +69,7 @@ pub(crate) fn bulk_artifact(
         bytes: bytes.len() as u64,
         sha256: sha256(bytes.as_bytes()),
     };
+    let provenance = proof(canonical(&BulkProvenance::detach(&mut catalog)).unwrap());
     let catalog_proof = proof(canonical(&catalog).unwrap());
     let index_proof = proof(canonical(&index).unwrap());
     let manifest = BulkManifest {
@@ -83,6 +84,7 @@ pub(crate) fn bulk_artifact(
         parser_source_sha256: archive.parser_source_sha256.clone(),
         catalog: catalog_proof.clone(),
         index: index_proof.clone(),
+        provenance,
         catalog_digest: catalog_proof.sha256.clone(),
         outcome_counts: BTreeMap::from([(BulkStatus::LoweredValidated, index.rows.len())]),
     };

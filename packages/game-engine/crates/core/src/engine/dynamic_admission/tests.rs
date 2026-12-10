@@ -14,7 +14,7 @@ fn foundations_rows() -> [Vec<DynamicDeckEntry>; 4] {
 }
 fn foundations_artifact() -> BulkArtifact {
     use mtg_contracts::{JsonByteProof, accepted_archives, bulk_catalog::*, canonical};
-    let cat = match_profile("commander-foundations-v1")
+    let mut cat = match_profile("commander-foundations-v1")
         .unwrap()
         .catalog()
         .clone();
@@ -38,9 +38,11 @@ fn foundations_artifact() -> BulkArtifact {
         .iter()
         .find(|a| a.manifest_sha256 == *mid)
         .unwrap();
+    let prov = BulkProvenance::detach(&mut cat);
     let (cb, idx) = (canonical(&cat).unwrap(), BulkIndex { rows });
     let (ib, prod) = (canonical(&idx).unwrap(), "b".repeat(64));
     let (cp, ip) = (proof(&cb), proof(&ib));
+    let pps = serde_json::to_string(&proof(&canonical(&prov).unwrap())).unwrap();
     let (cps, ips) = (
         serde_json::to_string(&cp).unwrap(),
         serde_json::to_string(&ip).unwrap(),
@@ -52,7 +54,7 @@ fn foundations_artifact() -> BulkArtifact {
         &arch.parser_source_sha256,
     );
     let mraw = format!(
-        r#"{{"format_version":{BULK_FORMAT_VERSION},"ir_version":{CURRENT_IR_VERSION},"rules_edition":"{RULES_EDITION}","rules_sha256":"{RULES_SHA256}","producer_build_id":"{prod}","archive_sha256":"{af}","archive_manifest_sha256":"{am}","parser_revision":"{pr}","parser_source_sha256":"{ps}","catalog":{cps},"index":{ips},"catalog_digest":"{}","outcome_counts":{{"lowered_validated":{}}}}}"#,
+        r#"{{"format_version":{BULK_FORMAT_VERSION},"ir_version":{CURRENT_IR_VERSION},"rules_edition":"{RULES_EDITION}","rules_sha256":"{RULES_SHA256}","producer_build_id":"{prod}","archive_sha256":"{af}","archive_manifest_sha256":"{am}","parser_revision":"{pr}","parser_source_sha256":"{ps}","catalog":{cps},"index":{ips},"provenance":{pps},"catalog_digest":"{}","outcome_counts":{{"lowered_validated":{}}}}}"#,
         cp.sha256,
         idx.rows.len()
     );
