@@ -195,20 +195,23 @@ fn check(name: &str, ver: u32, samples: &[String]) {
         return std::fs::write(&file, actual).unwrap();
     }
     let tracked = std::fs::read_to_string(&file).unwrap_or_default();
-    let first = (tracked.lines().zip(actual.lines()))
+    let rows = |s: &str| {
+        s.split_inclusive('\n')
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let (old, new) = (rows(&tracked), rows(&actual));
+    let first = old
+        .iter()
+        .zip(&new)
         .find(|(t, a)| t != a)
-        .map_or(
-            format!(
-                "{} vs {} lines",
-                tracked.lines().count(),
-                actual.lines().count()
-            ),
-            |(t, a)| format!("tracked {t:?}, now {a:?}"),
-        );
+        .map_or(format!("{} vs {} lines", old.len(), new.len()), |(t, a)| {
+            format!("tracked {t:?}, now {a:?}")
+        });
     assert!(
         tracked == actual,
-        "{} differs at {first}: bump {name}'s version if the wire changed, then rerun with \
-         UPDATE_FORMATS=1 (npm run engine:regen)",
+        "{} differs at {first}; if the wire change is intended, run npm run engine:regen \
+         (UPDATE_FORMATS=1)",
         file.display()
     );
 }
