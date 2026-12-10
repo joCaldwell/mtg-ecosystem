@@ -910,7 +910,11 @@ pub(crate) fn read_chosen_value(chosen: &ast::ObjectFilterChosenType) -> Result<
 /// otherwise, at a site that reads its source's linked choice, it is that
 /// choice, which a continuous effect reads while it applies.
 fn chosen_type_atom(kind: bool, negated: bool, source_choice: bool) -> Result<Atom, Failure> {
-    let field = if negated { "not_chosen_type" } else { "chosen_type" };
+    let field = if negated {
+        "not_chosen_type"
+    } else {
+        "chosen_type"
+    };
     if kind {
         return Err(operand("filter", format!("{field}:kind")));
     }
@@ -1022,7 +1026,10 @@ impl FilterSite {
 
 /// The one lowering of a filter's terms to predicate atoms; a term with no
 /// atom at `site` rejects the operand.
-pub(crate) fn lower_filter_for(filter: &ast::ObjectFilter, site: &FilterSite) -> Result<Pred, Failure> {
+pub(crate) fn lower_filter_for(
+    filter: &ast::ObjectFilter,
+    site: &FilterSite,
+) -> Result<Pred, Failure> {
     let FilterSite {
         you,
         announced: announced_bound,
@@ -1036,10 +1043,18 @@ pub(crate) fn lower_filter_for(filter: &ast::ObjectFilter, site: &FilterSite) ->
     }
     let mut atoms = vec![];
     if let Some(chosen) = &filter.chosen_type {
-        atoms.push(chosen_type_atom(chosen.kind.is_some(), false, source_choice)?);
+        atoms.push(chosen_type_atom(
+            chosen.kind.is_some(),
+            false,
+            source_choice,
+        )?);
     }
     if let Some(chosen) = &filter.not_chosen_type {
-        atoms.push(chosen_type_atom(chosen.kind.is_some(), true, source_choice)?);
+        atoms.push(chosen_type_atom(
+            chosen.kind.is_some(),
+            true,
+            source_choice,
+        )?);
     }
     // CR 110.1: "permanent" names the zone, which the set already fixes.
     match &filter.cls {

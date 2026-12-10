@@ -1021,11 +1021,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]).",
+            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]); `negated`: \"isn't of the chosen type\".",
             "properties": {
               "atom": {
                 "const": "chosen_value",
                 "type": "string"
+              },
+              "negated": {
+                "type": "boolean"
               },
               "var": {
                 "format": "uint32",
@@ -4851,11 +4854,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]).",
+            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]); `negated`: \"isn't of the chosen type\".",
             "properties": {
               "atom": {
                 "const": "chosen_value",
                 "type": "string"
+              },
+              "negated": {
+                "type": "boolean"
               },
               "var": {
                 "format": "uint32",
@@ -17233,11 +17239,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]).",
+            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]); `negated`: \"isn't of the chosen type\".",
             "properties": {
               "atom": {
                 "const": "chosen_value",
                 "type": "string"
+              },
+              "negated": {
+                "type": "boolean"
               },
               "var": {
                 "format": "uint32",
@@ -21522,11 +21531,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]).",
+            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]); `negated`: \"isn't of the chosen type\".",
             "properties": {
               "atom": {
                 "const": "chosen_value",
                 "type": "string"
+              },
+              "negated": {
+                "type": "boolean"
               },
               "var": {
                 "format": "uint32",
@@ -37409,11 +37421,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]).",
+            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]); `negated`: \"isn't of the chosen type\".",
             "properties": {
               "atom": {
                 "const": "chosen_value",
                 "type": "string"
+              },
+              "negated": {
+                "type": "boolean"
               },
               "var": {
                 "format": "uint32",
