@@ -29,6 +29,9 @@ const QUANTUM: u64 = 64;
 /// Automated decisions per broker step; the broker interleaves queued
 /// commands and clock ticks between steps.
 const AUTOMATED_STEPS: usize = 64;
+/// A broker step ends after this long, so readers see a long bot turn's
+/// progress instead of one late burst.
+const STEP_BUDGET: std::time::Duration = std::time::Duration::from_millis(100);
 const QUERY_LIMIT: u64 = 100_000;
 const INITIAL_CHECKPOINT_BYTES: u64 = 4 * 1024 * 1024;
 /// Each new decision gets this budget; it matches the site's think time.
@@ -637,7 +640,7 @@ impl Worker {
             expected_head: Head {
                 sequence: 0,
                 boundary: 0,
-                state_sha256: bootstrap.initial_state_sha256,
+                state_sha256: Some(bootstrap.initial_state_sha256),
             },
         };
         let mut hashes = AfterHashPool::new()?;
@@ -658,7 +661,9 @@ impl Worker {
                 // eleven Game values, plus three history-free digest skeleton
                 // State clones. Actual total RSS remains capped externally.
                 let (job, key) = cursor.stage_record(&store, &decoder, record)?;
-                hashes.enqueue(job)?;
+                if let Some(job) = job {
+                    hashes.enqueue(job)?;
+                }
                 if let Some(key) = key
                     && !commands.insert(key)
                 {
@@ -802,7 +807,13 @@ impl Worker {
         for (index, row) in hashes.into_iter().enumerate() {
             publication_hashes[index] = row?;
         }
-        let state_sha256 = candidate.state_digest()?;
+        // Inside a step only the step's last record binds a digest
+        // (`end_batch`); the bound below reserves its 64 hex digits.
+        let state_sha256 = if self.store.batching() {
+            None
+        } else {
+            Some(candidate.state_digest()?)
+        };
         let body = WorkerRecord {
             worker_record_version: VERSION,
             elapsed_ns: elapsed,
@@ -821,7 +832,7 @@ impl Worker {
                     .checked_add(1)
                     .ok_or("record sequence exhausted")?,
                 boundary: candidate.rule_boundary(),
-                state_sha256: state_sha256.clone(),
+                state_sha256: Some("0".repeat(64)),
             },
             before_boundary: self.head.boundary,
             before_state_sha256: self.head.state_sha256.clone(),
@@ -1171,17 +1182,36 @@ impl Worker {
         now: Instant,
         operation: impl FnOnce(&mut Self, Instant) -> Result<ExecutionStatus, String>,
     ) -> Result<ExecutionStatus, String> {
-        self.store.begin_batch();
+        if self.halted {
+            return Err("worker is halted".into());
+        }
+        self.store.begin_batch()?;
         let result = operation(self, now).and_then(|_| self.automate());
-        let synced = self.store.end_batch();
-        result?;
-        synced?;
+        // The step's last record binds the digest of the state it left.
+        let digest = match self.head.state_sha256 {
+            None => self.game.state_digest().map(Some),
+            Some(_) => Ok(None),
+        };
+        let synced = digest.and_then(|digest| self.store.end_batch(digest));
+        match synced {
+            Ok(Some(head)) => self.head = head,
+            Ok(None) => {}
+            Err(reason) => {
+                self.halted = true;
+                result?;
+                return Err(format!(
+                    "durable step commit failed; worker halted: {reason}"
+                ));
+            }
+        }
+        let bounded = result?;
         // An automated seat still ready (step bound or pacing) reports Running
         // so the broker steps again instead of waiting for a clock tick.
         let pending = matches!(self.host.phase, WorkerPhase::Waiting)
-            && self.automation.as_ref().is_some_and(|seats| {
-                (0..4u8).any(|s| seats.automated(s) && self.host.ready[usize::from(s)])
-            });
+            && (bounded
+                || self.automation.as_ref().is_some_and(|seats| {
+                    (0..4u8).any(|s| seats.automated(s) && self.host.ready[usize::from(s)])
+                }));
         Ok(if pending {
             ExecutionStatus::Running
         } else {
@@ -1192,7 +1222,8 @@ impl Worker {
     /// another seat must act, the game stops or the step bound is reached.
     /// Each answer is the seat's own submission: same decoder, revision check
     /// and core validation as a human command.
-    fn automate(&mut self) -> Result<(), String> {
+    /// True when the step bound ended it with work possibly left.
+    fn automate(&mut self) -> Result<bool, String> {
         let mut seats = self
             .automation
             .take()
@@ -1201,10 +1232,20 @@ impl Worker {
         self.automation = Some(seats);
         result
     }
-    fn automate_with(&mut self, seats: &mut crate::policy::Seats) -> Result<(), String> {
+    fn automate_with(&mut self, seats: &mut crate::policy::Seats) -> Result<bool, String> {
         let pace = seats.automation.pace;
         let (mut answered, mut advances) = (0, 0);
-        while answered < AUTOMATED_STEPS && advances < 4 * AUTOMATED_STEPS && !self.halted {
+        let started = Instant::now();
+        loop {
+            if self.halted {
+                return Ok(false);
+            }
+            if answered >= AUTOMATED_STEPS
+                || advances >= 4 * AUTOMATED_STEPS
+                || started.elapsed() >= STEP_BUDGET
+            {
+                return Ok(true);
+            }
             match self.host.phase {
                 WorkerPhase::Running => {
                     self.advance(Instant::now())?;
@@ -1253,7 +1294,7 @@ impl Worker {
                 }
             }
         }
-        Ok(())
+        Ok(false)
     }
     /// The first non-automated ready seat whose autopilot answers its decision.
     fn piloted(
@@ -1640,6 +1681,8 @@ fn apply_control(host: &mut HostState, control: ClockControl) -> Result<(), Stri
     }
     Ok(())
 }
+/// A staged record's digest proof job, if it binds one, and its command key.
+type StagedRecord = (Option<AfterHashJob>, Option<(u8, String)>);
 struct ReplayCursor {
     game: Game,
     host: HostState,
@@ -1652,7 +1695,7 @@ impl ReplayCursor {
         store: &MatchStore,
         decoder: &crate::protocol::CommandDecoder,
         durable: DurableRecord,
-    ) -> Result<(AfterHashJob, Option<(u8, String)>), String> {
+    ) -> Result<StagedRecord, String> {
         // Checkpoint0's actual digest is proven before this private cursor is
         // built. Expected heads may be unproved WITHIN a six-record batch;
         // every exact candidate snapshot is hashed and matched at its barrier.
@@ -1866,13 +1909,14 @@ impl ReplayCursor {
         {
             return Err("durable command outcome is missing or inconsistent".into());
         }
-        // Retain an exact AFTER snapshot for EVERY record, including Clock,
+        // Retain an exact AFTER snapshot for every record that binds a digest
+        // (each step's last, every record outside a step), including Clock,
         // Rejected and Cancelled operations whose State is unchanged. Its
         // actual digest is mandatory before this cursor can become a Worker.
-        let job = AfterHashJob {
+        let job = durable.head.state_sha256.is_some().then(|| AfterHashJob {
             expected: durable.head.clone(),
             game: candidate.fork(),
-        };
+        });
         for (seat, entry) in stream_entries(&before, &pubs)? {
             self.recent.push(seat, entry);
         }
@@ -2066,6 +2110,19 @@ mod tests {
         );
         // Automated answers are ordinary durable records.
         let head = worker.head.clone();
+        drop(worker);
+        let recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
+        assert_eq!(recovered.head, head);
+        // A crash inside a step drops the whole step: recovery is back at
+        // the previous step's digested head.
+        let mut worker = recovered;
+        worker.set_automation(Seats::scripted(Automation {
+            seats: [true; 4],
+            pace: Duration::ZERO,
+        }));
+        worker.store.begin_batch().unwrap();
+        worker.automate().unwrap();
+        assert!(worker.head.sequence > head.sequence + 1);
         drop(worker);
         let recovered = Worker::recover(&temp.pod(), catalog(), "a1", Instant::now()).unwrap();
         assert_eq!(recovered.head, head);
@@ -2469,16 +2526,14 @@ mod tests {
             for (index, record) in records.iter().enumerate() {
                 if serial_oracle {
                     // The old implementation hashed both sides of EVERY record.
-                    assert_eq!(
-                        cursor.game.state_digest().unwrap(),
-                        record.before_state_sha256
-                    );
+                    assert_eq!(cursor.game.state_digest().ok(), record.before_state_sha256);
                 }
                 let (job, _) = cursor
                     .stage_record(&worker.store, &worker.decoder, record.clone())
                     .unwrap();
+                let job = job.unwrap();
                 if serial_oracle {
-                    assert_eq!(job.game.state_digest().unwrap(), job.expected.state_sha256);
+                    assert_eq!(job.game.state_digest().ok(), job.expected.state_sha256);
                     assert_eq!(job.game.rule_boundary(), job.expected.boundary);
                 } else {
                     pool.enqueue(job).unwrap();
@@ -2548,7 +2603,7 @@ mod tests {
         assert!(worker.submit(seat, input.clone(), now(&worker)).is_err());
         assert!(worker.halted);
         assert_eq!(worker.head, head);
-        assert_eq!(worker.state_sha256().unwrap(), head.state_sha256);
+        assert_eq!(worker.state_sha256().ok(), head.state_sha256);
         assert!(worker.game.journal().is_empty());
         assert_eq!(worker.host.viewer_cursors, cursors);
         db.execute_batch("DROP TRIGGER fail_record;").unwrap();
