@@ -118,8 +118,20 @@ impl Walk<'_, '_> {
                 },
                 to,
             ) => self.audit_target_move(*slot, to),
+            // CR 608.2f, 603.2c: the group's legal members move as one
+            // event, from the battlefield or from graveyards.
             (SetExpr::Targets { slots }, Destination::Exile | Destination::OwnerHand) => {
-                self.battlefield_target_set(slots)?;
+                let graveyard = |slot: &u32| {
+                    matches!(
+                        self.domain(*slot),
+                        Ok(TargetDomain::OwnGraveyardCard
+                            | TargetDomain::OwnGraveyardCreatureCard
+                            | TargetDomain::GraveyardCard { .. })
+                    )
+                };
+                if !slots.iter().all(graveyard) {
+                    self.battlefield_target_set(slots)?;
+                }
                 Ok(Tiers::EXECUTES)
             }
             // CR 400.3, 603.7c: move the captured permanents still on the battlefield.

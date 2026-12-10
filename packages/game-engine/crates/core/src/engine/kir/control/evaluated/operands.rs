@@ -1137,33 +1137,38 @@ fn nested_continuous(
 /// admits it only where each enclosing node performs it at most once.
 fn nested_effect(txn: &mut RulesTxn, task: Task, verb: &Verb, block: u32) -> Result<(), String> {
     let frame = txn.kernel_root()?.clone();
-    let (kind, until) = match verb {
+    let (kinds, until) = match verb {
+        // CR 608.2b, 611.2c: one restriction per legal member of a target
+        // set, as at top level.
         Verb::RestrictCombat {
             affects,
             restriction,
             until,
-        } => {
-            // CR 611.2c: a nested restriction names one object or a class;
-            // a variable member set is a top-level instruction only.
-            let mut kinds = txn.combat_prohibition_kinds(&frame, affects, *restriction)?;
-            if kinds.len() > 1 {
-                return Err("nested combat restriction over a target set".into());
-            }
-            (kinds.pop(), until)
-        }
-        Verb::InstallReplacement { rule, until } => {
-            (txn.instruction_replacement(&frame, rule)?, until)
-        }
-        Verb::InstallRule { rule, until } => {
-            (txn.installed_rule_kind(&frame, Some(&task), rule)?, until)
-        }
+        } => (
+            txn.combat_prohibition_kinds(&frame, affects, *restriction)?,
+            until,
+        ),
+        Verb::InstallReplacement { rule, until } => (
+            Vec::from_iter(txn.instruction_replacement(&frame, rule)?),
+            until,
+        ),
+        Verb::InstallRule { rule, until } => (
+            Vec::from_iter(txn.installed_rule_kind(&frame, Some(&task), rule)?),
+            until,
+        ),
         _ => return Err("unexpected nested effect".into()),
     };
-    let actual = match kind {
-        Some(kind) => Some(txn.create_resolved_effect((&frame, &task.path), kind, until, block)?),
-        None => None,
-    };
-    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual }])
+    if kinds.is_empty() {
+        return txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }]);
+    }
+    let mut outcomes = Vec::with_capacity(kinds.len());
+    for kind in kinds {
+        let actual = txn.create_resolved_effect((&frame, &task.path), kind, until, block)?;
+        outcomes.push(InstructionOutcome::Effect {
+            actual: Some(actual),
+        });
+    }
+    txn.complete_evaluated(&task, None, outcomes)
 }
 
 /// CR 500.8: "if you do, ... after this phase, there is an additional
