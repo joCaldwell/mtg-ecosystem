@@ -12,18 +12,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "usage: cargo run -p mtg-compiler --example composition_gaps -- ARCHIVE".into(),
         );
     }
-    println!("oracle_id\tname\tcommander_legal\tkind\tblock\tcode");
+    println!("oracle_id\tname\tcommander_legal\tkind\tface\tblock\tcode\tdepth\tprimary");
     for gap in mtg_compiler::coverage::composition_gaps(Path::new(&args[0]))? {
         let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
         for blocker in &gap.blockers {
+            let dash = |n: Option<usize>| n.map_or("-".into(), |n| n.to_string());
             println!(
-                "{}\t{}\t{}\t{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 clean(&gap.oracle_id),
                 clean(&gap.name),
                 gap.commander_legal,
                 blocker.kind.as_str(),
-                blocker.block.map_or("-".into(), |b| b.to_string()),
+                dash(blocker.face),
+                dash(blocker.block),
                 clean(&blocker.code),
+                blocker.depth,
+                blocker.primary,
             );
         }
     }

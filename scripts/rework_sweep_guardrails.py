@@ -1131,6 +1131,8 @@ COMPILER_JSON_BOUNDARY_FUNCTIONS = {
                                 'CompileManifest'},
     # schema: coverage records and their raw-row diagnostics
     'compiler/src/coverage.rs': {'fmt', 'reason_code', 'coverage_selected'},
+    # input edit: the coverage blocker probe removes effects/modes elements from a read card
+    'compiler/src/blocker_probe.rs': {'removable', 'walk', 'remove_pointer', 'rebuild'},
     # schema: the JSON string spelling of normalized names
     'compiler/src/normalization.rs': {'replace', 'literal_spelling'},
     # integrity: the archive null scan

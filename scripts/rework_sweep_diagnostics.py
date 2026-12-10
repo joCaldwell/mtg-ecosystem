@@ -262,12 +262,13 @@ def other_class(codes):
 def sole_other(row, observations, primary, residuals):
     if residuals:
         return None
-    abilities = [ability for face in row.get('faces', [])
-                 for ability in face.get('result', {}).get('abilities', [])]
+    faces = [face.get('result', {}).get('abilities', []) for face in row.get('faces', [])]
+    abilities = [ability for face in faces for ability in face]
     if all(code != primary for code, _, _ in observations):
         observations = [*observations, (primary, 'primary', None)]
     codes = set()
-    for code, kind, block in observations:
+    for code, kind, at in observations:
+        block = at and sum(map(len, faces[:at[0]])) + at[1]
         if archive_diagnostic(code, residuals):
             return None
         if families(code, kind, block, row['source'], abilities) - {UNASSIGNED}:
