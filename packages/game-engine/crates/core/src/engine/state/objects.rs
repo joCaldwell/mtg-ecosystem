@@ -401,27 +401,22 @@ mod tests {
             t.insert(CardId(32), obj(32, 77)),
             m.insert(CardId(32), obj(32, 77))
         );
-        (
-            t.get_mut(&CardId(399)).unwrap().tapped = true,
-            m.get_mut(&CardId(399)).unwrap().tapped = true,
-        );
+        t.get_mut(&CardId(399)).unwrap().tapped = true;
+        m.get_mut(&CardId(399)).unwrap().tapped = true;
         assert!(t.get_mut(&CardId(2)).is_none());
-        (
-            t.values_mut().for_each(|r| r.attack_ready = true),
-            m.values_mut().for_each(|r| r.attack_ready = true),
-        );
+        t.values_mut().for_each(|r| r.attack_ready = true);
+        m.values_mut().for_each(|r| r.attack_ready = true);
         check(&t, &m);
         for c in [0, 33, 1 << 31, u32::MAX, 5] {
             assert_eq!(t.remove(&CardId(c)), m.remove(&CardId(c)));
         }
         let moved = t.remove(&CardId(1)).unwrap();
         m.remove(&CardId(1));
-        (
-            t.insert(CardId(99), moved.clone()),
-            m.insert(CardId(99), moved),
-        );
+        t.insert(CardId(99), moved.clone());
+        m.insert(CardId(99), moved);
         check(&t, &m);
-        (t.clear(), m.clear());
+        t.clear();
+        m.clear();
         check(&t, &m);
     }
 }

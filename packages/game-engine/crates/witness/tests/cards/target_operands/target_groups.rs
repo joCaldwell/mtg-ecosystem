@@ -1,10 +1,12 @@
 //! Counted target occurrences: exact-N distinct pick, partial vs full departure fizzle, and
-//! up-to-N zero-target announcement. CR 115.1d, 115.3, 601.2c, 608.2b.
+//! up-to-N zero-target announcement, one simultaneous damage event. CR 115.1d, 115.3, 120.3,
+//! 601.2c, 608.2b, 608.2f.
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, run, setup};
 
 const WICKED_PACT: &str = record!("39e21a5a-b278-478a-854c-17695c0f6246");
 const INTO_THE_VOID: &str = record!("4d5a970b-dd36-4871-a2aa-36ba21917cdf");
+const DUAL_SHOT: &str = record!("e56056dc-637e-4229-ae2c-dfd06d24086b");
 
 fn group_slot(d: &Decision<Rules>) -> (u32, u32) {
     assert!(matches!(&d.reason, Reason::Targets { specs } if specs.len() == 1));
@@ -85,4 +87,21 @@ fn counted_target_groups_distinctness_departure_and_zero_targets() {
     assert_eq!(group_slot(&g.req()), (0, 2));
     exec(&mut g, "t -; pay 1,2,3,4; settle");
     check(&g, "zone 0=G0; zone 5=B; zone 6=B");
+
+    // Dual Shot: one damage event deals 1 to each of both targets (CR 120.3, 608.2f).
+    let g = run(
+        &[DUAL_SHOT],
+        "empty; 0H Dual Shot; 0B Mountain; 1B Grizzly Bears*2",
+        "cast 0; t 2,3; pay 1; settle",
+        "zone 0=G0; dmg 2=1; dmg 3=1",
+    );
+    let damage = |r: &&OccurrenceResult| matches!(r.proposed, ProposedEvent::Damage { .. });
+    assert_eq!(
+        g.trace()
+            .batches()
+            .flat_map(|b| &b.occurrences)
+            .filter(damage)
+            .count(),
+        1
+    );
 }
