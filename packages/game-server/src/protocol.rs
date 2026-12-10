@@ -501,14 +501,22 @@ pub enum Publication {
 /// `set`; the same for its `view` with `view_remove` and `view_set`; then
 /// `view.objects` by handle: drop `removed_objects`, replace or append each
 /// row of `objects`, and reorder to `object_order` when it is given.
+/// `T`'s fields, each optional: the fields a change sets.
+fn partial<T: JsonSchema>(generator: &mut schemars::SchemaGenerator) -> Schema {
+    let mut schema = T::json_schema(generator);
+    schema.remove("required");
+    schema
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ViewChanges {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(schema_with = "partial::<Observation>")]
     pub set: BTreeMap<String, Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remove: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(schema_with = "partial::<mtg_core::PermittedView>")]
     pub view_set: BTreeMap<String, Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub view_remove: Vec<String>,

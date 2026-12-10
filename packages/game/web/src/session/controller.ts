@@ -1,4 +1,5 @@
 import type { PassStops, PaymentAdviceResponse, PublicManifest, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
+import { resolvePage, ViewMismatch } from '@multiverse/game-server-sdk/browser';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import type { ExternalStore } from './contracts.ts';
 import { CommandLifecycle, disabledCommand, journalBinding, type CommandContext, type CommandEffects, type CommandSnapshot, type DecisionIntent } from './command.ts';
@@ -178,10 +179,16 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
             finally { if (run.pollCancel === pollCancel) run.pollCancel = null; }
             if (!this.#current(run)) return;
             empty = page.entries.length === 0;
-            const read = streamRead(binding, current, page);
+            // Changes apply to the current view; when they do not lead to the
+            // host's digest, a full view (resume) replaces it.
+            const base = current.state.status === 'available' ? current.state.observation : null;
+            const full = await resolvePage(base, page).catch((error: unknown) => { if (error instanceof ViewMismatch) return null; throw error; });
+            const resumed = full ? null : await transport.resume(signal);
+            if (!this.#current(run)) return;
+            const read = full ? streamRead(binding, current, full) : resumeRead(binding, current, resumed!);
             // One publish (one render) carries the view and the move it settled.
             const command = run.commands?.settle(position(read));
-            this.#update({ read, trail: extendTrail(this.#snapshot.trail, read, page), ...(command ? { command } : {}) });
+            this.#update({ read, trail: extendTrail(this.#snapshot.trail, read, full ?? undefined), ...(command ? { command } : {}) });
           }
           // A successful recovery resume alone cannot renew the retry budget:
           // the next poll may still fail. Only a successful stream read does.
