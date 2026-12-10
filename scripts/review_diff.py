@@ -17,18 +17,26 @@ builds first and runs it alone, for the PR body before review.
   the built `mtg-server`, base from a cache keyed by the Rust source trees. A run on
   a clean tree writes its own export; `rework-baseline.py ensure` writes the base's.
 
-Usage: sh scripts/engine-env.sh python3 -B scripts/review_diff.py --build|--built
+- `--identical` (refactor PRs): also builds release binaries and fails on any KIR
+  variant, SDK name or tracked wire pin change, on any whole-archive compiler output
+  byte (coverage, bulk IR, tier scan; only `producer_build_id` may differ) against
+  `rework-baseline.py ensure`'s base, on any change to the schema export, and on any
+  `PODS` row or proof digest (final state, accepted-input journal) change.
+
+Usage: sh scripts/engine-env.sh python3 -B scripts/review_diff.py --build|--built|--identical
 """
 import argparse
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.dont_write_bytecode = True
 from inputs import current_archive
@@ -304,6 +312,133 @@ def build_server():
         raise Failure('test build failed')
 
 
+# ---- zero diff (--identical) ------------------------------------------------
+
+# Seeded pods from the tracked commander-foundations profile: each run of two
+# unrotated games proves both, so every pod's final state and journal digests
+# (the full accepted-input sequence) are compared, with its row.
+PODS = [['commander-foundations-v1', '--games', '2', '--threads', '2', '--seed-start', seed] for seed in ('0', '17')]
+# Tracked wire pins: SDK schemas and digests, presentation schema, save fixtures.
+WIRE_PINS = ('packages/game-server/sdk/schema', 'packages/game/sdk-qualification.json', PRESENTATION,
+             'packages/game-engine/tests/fixtures/saves', 'packages/game-engine/tests/fixtures/proved-account-digests.json')
+
+
+def rework_baseline():
+    from importlib import util
+    spec = util.spec_from_file_location('rework_baseline', Path(__file__).with_name('rework-baseline.py'))
+    module = util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def run_to(command, stdout):
+    with open(stdout, 'wb') as handle:
+        result = subprocess.run([str(part) for part in command], stdout=handle, stderr=subprocess.PIPE)
+    if result.returncode:
+        raise Failure(f'{" ".join(map(str, command[:3]))} failed: {result.stderr.decode()[-400:]}')
+
+
+def compile_outputs(sim, tier_scan, archive, out):
+    """HEAD's whole-archive coverage, bulk IR and tier scan, as `rework-baseline.py ensure` writes the base's."""
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(run_to, [sim, 'catalog', 'coverage', archive, '--out', out / 'coverage'], out / 'coverage.json'),
+                pool.submit(run_to, [sim, 'catalog', 'build-ir', archive, '--out', out / 'bulk'], out / 'bulk-build.json')]
+        for job in jobs:
+            job.result()
+    run_to([tier_scan, out / 'bulk/catalog.json'], out / 'tiers.json')
+
+
+def pod_digests(sim, out):
+    """Per pod: the row (outcome, turns, decisions, rule steps...) and the proof's state and journal digests."""
+    games = []
+    for index, pod in enumerate(PODS):
+        run_to([sim, 'bench-pods', *pod], out / f'pods-{index}.json')
+        report = json.loads((out / f'pods-{index}.json').read_text())
+        games += [{'pod': ' '.join(pod), **row} for row in report['rows']]
+        games += [{'pod': ' '.join(pod), 'proof': proof} for proof in report['proofs']]
+    return games
+
+
+def strip_build_id(node):
+    """Drop `producer_build_id` and `manifest_sha256` (bulk-build.json's digest of the manifest, which holds it)."""
+    if isinstance(node, dict):
+        return {key: strip_build_id(value) for key, value in node.items()
+                if key not in ('producer_build_id', 'manifest_sha256')}
+    return [strip_build_id(item) for item in node] if isinstance(node, list) else node
+
+
+def describe(old, new, path=''):
+    """The first differing path; records in lists are named by oracle_id when they have one."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        for key in sorted(old.keys() | new.keys()):
+            if old.get(key, '<missing>') != new.get(key, '<missing>'):
+                return describe(old.get(key, '<missing>'), new.get(key, '<missing>'), f'{path}.{key}')
+    elif isinstance(old, list) and isinstance(new, list):
+        if len(old) != len(new):
+            return f'{path or "/"}: {len(old)} -> {len(new)} entries'
+        for index, (a, b) in enumerate(zip(old, new)):
+            if a != b:
+                named = (a.get('oracle_id') or a.get('pod')) if isinstance(a, dict) else (a[0] if isinstance(a, list) and a else None)
+                label = f'{index}' + (f' {named}' if isinstance(named, str) else '')
+                differing = sum(x != y for x, y in zip(old, new))
+                return describe(a, b, f'{path}[{label}]') + (f' (+{differing - 1} more entries)' if differing > 1 else '')
+    return f'{path or "/"}: {json.dumps(old)[:160]} -> {json.dumps(new)[:160]}'
+
+
+def compare_file(base, head, relative):
+    old, new = base / relative, head / relative
+    if not new.is_file():
+        return f'{relative}: missing at head'
+    if old.read_bytes() == new.read_bytes():
+        return None
+    if relative.endswith('.tsv'):
+        lines = set(old.read_text().splitlines()) ^ set(new.read_text().splitlines())
+        return f'{relative}: {len(lines)} differing lines, e.g. ' + '; '.join(sorted(lines)[:4])
+    a, b = (json.loads(path.read_text()) for path in (old, new))
+    if 'producer_build_id' in old.read_text()[:4096]:
+        a, b = strip_build_id(a), strip_build_id(b)
+        if a == b:
+            return None
+    return f'{relative}: {describe(a, b)}'
+
+
+def identical(base, built, server):
+    """Gates 1-3 of the zero-diff check; returns (lines, failures)."""
+    ensured = subprocess.run([sys.executable, '-B', str(Path(__file__).with_name('rework-baseline.py')),
+                              'ensure', '--ref', base], capture_output=True, text=True)
+    if ensured.returncode:
+        raise Failure(f'rework-baseline.py ensure --ref {base} failed: {ensured.stderr.strip()[-400:]}')
+    baseline = json.loads(ensured.stdout)
+    base_dir, sim, tier_scan = Path(baseline['directory']), built / 'mtg-sim', built / 'tier-scan'
+    failures, archive = [], current_archive()
+    with tempfile.TemporaryDirectory(prefix='review-identical-') as scratch, ThreadPoolExecutor(max_workers=3) as pool:
+        head_out, base_pods = Path(scratch) / 'head', Path(scratch) / 'base'
+        head_out.mkdir()
+        base_pods.mkdir()
+        compiled = pool.submit(compile_outputs, sim, tier_scan, archive, head_out)
+        pods = [pool.submit(pod_digests, binary, out) for binary, out in ((base_dir / 'mtg-sim', base_pods), (sim, head_out))]
+        compiled.result()
+        files = sorted(str(path.relative_to(base_dir)) for path in base_dir.rglob('*') if path.is_file()
+                       and path.relative_to(base_dir).parts[0] in ('bulk', 'coverage', 'coverage.json', 'bulk-build.json', 'tiers.json'))
+        failures += [f'compiler {diff}' for diff in (compare_file(base_dir, head_out, name) for name in files) if diff]
+        old, new = (job.result() for job in pods)
+        if old != new:
+            failures.append(f'pods {describe(old, new)}')
+    lines = [f'Compiler output ({len(files)} files vs {base_dir.name}): ' + ('identical' if not any(
+        f.startswith('compiler') for f in failures) else 'DIFFERS'),
+             f'Pods ({len(old)} rows and proofs, {len(PODS)} runs): ' + ('identical' if old == new else 'DIFFER')]
+    export = export_schema(server)
+    cached = cached_export(sdk_key(base), None, export, sdk_cache())
+    if cached != export:
+        failures.append('wire schema export ' + (describe(cached, export) if cached else 'has no cached base export'))
+    pins = git('diff', '--stat', base, '--', *WIRE_PINS)
+    if pins:
+        failures.append(f'wire pins changed:\n{pins}')
+    lines.append('Wire: schema export ' + ('identical' if cached == export else 'DIFFERS')
+                 + ', pins ' + ('unchanged' if not pins else 'CHANGED'))
+    return lines, failures
+
+
 def listing(title, names):
     return [f'{title}: {len(names)}', *(f'  {name}' for name in names)] if names else [f'{title}: none']
 
@@ -314,7 +449,10 @@ def main():
     fresh = parser.add_mutually_exclusive_group(required=True)
     fresh.add_argument('--build', action='store_true', help='run the gate\'s test build first (standalone use)')
     fresh.add_argument('--built', action='store_true', help='the gate\'s test build has just run')
+    fresh.add_argument('--identical', action='store_true',
+                       help='release build, then fail on any compiler output, pod or wire difference from base')
     args = parser.parse_args()
+    started = time.monotonic()
     try:
         base = merge_base()
         accepted = load_accepted()
@@ -331,9 +469,13 @@ def main():
         lines += listing('Single-producer KIR variants new at head', fresh)
         added, removed = kir_variant_changes(base_counts, head_counts)
         lines += listing('KIR variants added', added) + listing('KIR variants removed', removed)
-        if args.build:
+        if args.identical:
+            built = Path(tempfile.mkdtemp(prefix='review-identical-build-'))
+            server = rework_baseline().build(ROOT, built, 'release', server=True)[1]
+        elif args.build:
             build_server()
-        server = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target')) / 'debug/mtg-server'
+        if not args.identical:
+            server = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target')) / 'debug/mtg-server'
         if not server.is_file():
             raise Failure(f'{server} is missing; rerun with --build')
         sdk = sdk_changes(base, server)
@@ -341,6 +483,15 @@ def main():
             lines.append(f'SDK names: {sdk}')
         else:
             lines += listing('SDK names added', sdk[0]) + listing('SDK names removed', sdk[1])
+        if args.identical:
+            # A refactor changes no KIR variant, SDK name, compiler output, pod or wire pin.
+            failures += [f'KIR variant {name} added or removed' for name in added + removed]
+            failures += ([sdk] if isinstance(sdk, str) else [f'SDK name {name} changed' for name in sdk[0] + sdk[1]])
+            identical_lines, identical_failures = identical(base, built, server)
+            shutil.rmtree(built)
+            lines += identical_lines + [f'  FAIL {failure}' for failure in identical_failures]
+            failures += identical_failures
+            lines.append(f'Zero diff: {"FAILED" if failures else "identical"} ({time.monotonic() - started:.0f} s)')
     except Failure as error:
         print(f'review-diff: FAILED: {error}', file=sys.stderr)
         return 1

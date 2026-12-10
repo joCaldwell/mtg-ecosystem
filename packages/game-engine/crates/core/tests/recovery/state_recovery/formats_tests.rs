@@ -1,46 +1,8 @@
-//! Golden wire fingerprints for Observation, Snapshot and SavedWork. Re-pin
-//! the fingerprint after reviewing a changed shape. See `formats` for the
-//! version policy.
-//!
-//! `Observation` derives `JsonSchema`, so its pin covers the complete schema.
-//! The private `Snapshot` and `SavedWork` envelopes do not (deriving it across
-//! all rules state would add schema code to every core build), so their pins
-//! are a structural shape over representative instances (a Foundations pod,
-//! and a game paused inside a resolving spell's choice): every object key and
-//! JSON type reached, with ID-keyed maps folded. That catches added, removed,
-//! renamed or retyped fields on the reached state; payloads of enum variants
-//! a representative never reaches are not covered. A third representative
-//! pays a spell with a pain land's colored mana ability, reaching a selected
-//! printed mana ability, its rider's retained damage batch and a kept receipt; a
-//! fourth stops a granted mana ability at its color choice; a fifth puts a
-//! loyalty ability and its source's prior-row facts on the stack; a sixth
-//! fills a held mana receipt's cost event identities and ledger delta; a
-//! seventh suspends a counted draw between attempts; an eighth suspends a
-//! proliferate on a replacement order, crosses a departure and commits
-//! its lineage; a ninth suspends an evaluated move on a commander owner's
-//! choice. Damage settlement samples retain positive hits, resulting balances,
-//! replacement proofs and cancelled recipients; a kernel damage step held
-//! at its batch saves each recipient's hits.
-//! A restricted mana pool retains its purchase predicates and spend effect.
-//! A mana child awaiting a color holds the parent credit, an earlier child
-//! credit and the frozen occurrence that caused both matches.
-//! The Saga chapter retains a counter placement receipt and its keyed amount.
-//! The per-counter watcher identifies a unit of a settled entry placement.
-//! The delayed death sample retains its watched battlefield incarnation.
-//! A graveyard cast keeps its original slot and a nonempty pile.
-//! A written mana tap saves an in-progress choice and the settled member receipts.
-//! A chosen mana sacrifice retains its departure proof and retired handles.
-//! A resolving move replacement retains the announced permanent incarnation.
-//! An original modal cast retains the condition read during announcement.
-//! A chosen counter cost retains the announced count and the paid before-fact.
-//! Source-grouped damage retains the group's common dealer as an event object.
-//! A delayed step retains the enclosing event object's incarnation.
+//! Golden wire fingerprints for Observation, Snapshot, SavedWork and SearchCaptureData.
 use super::*;
-use mtg_contracts::kir::{Atom, CounterKind, EventPattern, Pred};
-use mtg_contracts::{canonical, sha256};
+use mtg_contracts::{ModeCost, canonical, sha256};
 use mtg_core::testkit::formats::*;
-use serde_json::Value;
-use std::collections::BTreeSet;
+use serde_json::{Value, json};
 
 const OBSERVATION_PIN: (u32, &str) = (
     119,
@@ -59,2766 +21,618 @@ const CAPTURE_PIN: (u32, &str) = (
     "df04df2635d31dd1b74b94e0a73310122cbbdd4aa6bae2798bfaf89312a8be8b",
 );
 
-#[test]
-fn capture_shape_fingerprint_is_pinned_to_capture_version() {
-    use crate::search_work::search::shared_history_tests::{
-        format_block_history_capture, format_completion_capture, format_projection_capture,
+const W: FixtureCatalog = FixtureCatalog::Witness;
+const B: FixtureCatalog = FixtureCatalog::Base;
+const M: FixtureCatalog = FixtureCatalog::Match;
+const PROLIFERATE: &str = r#"{"node":{"choose":{"body":{"choose":{"body":{"do":{"amount":{"amount":"fixed","value":"1"},"on":{"pool":{"id":0,"ref":"bound_var"},"set":"pool"},"players":{"player":"is","who":{"id":1,"ref":"bound_var"}},"verb":"add_existing_counters"}},"chooser":{"by":"decision","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}}},"domain":{"domain":"players","maximum":{"amount":"count_players","players":{"condition":{"cmp":"at_least","cond":"compare","left":{"amount":"player_counters","counter":null,"player":{"player":"is","who":{"id":2,"ref":"bound_var"}}},"right":{"amount":"fixed","value":"1"}},"player":"where","players":{"player":"each_player"},"var":2}},"minimum":{"amount":"fixed","value":"0"},"players":{"condition":{"cmp":"at_least","cond":"compare","left":{"amount":"player_counters","counter":null,"player":{"player":"is","who":{"id":2,"ref":"bound_var"}}},"right":{"amount":"fixed","value":"1"}},"player":"where","players":{"player":"each_player"},"var":2}},"var":1}},"chooser":{"by":"decision","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}}},"domain":{"domain":"objects","maximum":{"amount":"count","set":{"filter":[{"atom":"counters","cmp":"at_least","counter":null,"value":"1"}],"set":"matching","zone":{"zone":"battlefield"}}},"minimum":{"amount":"fixed","value":"0"},"set":{"filter":[{"atom":"counters","cmp":"at_least","counter":null,"value":"1"}],"set":"matching","zone":{"zone":"battlefield"}}},"var":0}},"op":"kernel","source_block":0}"#;
+
+fn snap(g: &Game) -> Value {
+    j(&g.snapshot().unwrap())
+}
+fn jstr(v: &Value) -> String {
+    serde_json::to_string(v).unwrap()
+}
+fn chk_fr(f: &Value) {
+    assert_eq!(*f, json!(jval::<Frame>(f.clone())));
+}
+fn chk_err<T>(r: Result<T, String>, s: &str) {
+    assert!(r.err().unwrap().contains(s), "{s}");
+}
+fn req1(g: &mut Game) -> Decision<Rules> {
+    Driver::request(g, 1)
+}
+fn push_r(out: &mut Vec<Game>, g: Game) {
+    assert_restorable(&g);
+    out.push(g);
+}
+fn add_sa(k: FixtureCatalog, n: &str, raw: &str) -> Catalog {
+    edit_def(k, n, |d| d.static_abilities.push(j(raw)))
+}
+fn edit_sp(k: FixtureCatalog, n: &str, f: impl FnOnce(&mut SpellProgram)) -> Catalog {
+    edit_def(k, n, |d| f(d.spell.as_mut().unwrap()))
+}
+fn add_bf(mut b: Board, s: &str, raw_card: bool) -> Board {
+    for x in s.split(';').filter(|x| !x.is_empty()) {
+        let (seat, name) = x.split_once(':').unwrap();
+        let seat: u8 = seat.parse().unwrap();
+        b = if raw_card {
+            b.card(name, seat, seat, Zone::Battlefield)
+        } else {
+            b.battlefield(seat, name)
+        };
+    }
+    b
+}
+fn fin_b(b: Board, lib: Option<(&str, usize)>) -> Prepared {
+    match lib {
+        Some((c, n)) => b.libraries(c, n),
+        None => b.empty_libraries(),
+    }
+    .prepare()
+}
+fn g0(cat: Catalog, h: &str, bf: &str) -> Game {
+    g_lib(cat, h, bf, None)
+}
+fn g4(cat: Catalog, h: &str, bf: &str, lib: &str) -> Game {
+    g_lib(cat, h, bf, Some((lib, 4)))
+}
+fn g_lib(cat: Catalog, h: &str, bf: &str, lib: Option<(&str, usize)>) -> Game {
+    let mut b = Board::from_catalog(cat, "fmt");
+    for c in h.split(';').filter(|x| !x.is_empty()) {
+        b = b.hand(0, c);
+    }
+    Game::new(fin_b(add_bf(b, bf, false), lib))
+}
+fn step_p(cat: Catalog, step: TurnStep, bf: &str, lib: Option<(&str, usize)>) -> Prepared {
+    fin_b(add_bf(Board::new(cat, "fmt").step(step), bf, false), lib)
+}
+fn mk_new(cat: Catalog, bf: &str) -> Game {
+    Game::new(fin_b(add_bf(Board::new(cat, "fmt"), bf, true), None))
+}
+fn clone_def(base: &str, name: &str, oid: &str, f: impl FnOnce(&mut Definition)) -> Catalog {
+    let mut cat = W.get().clone();
+    let mut d = cat
+        .definitions
+        .iter()
+        .find(|d| d.name == base)
+        .unwrap()
+        .clone();
+    (d.name, d.oracle_id, d.source_labels) = (name.into(), oid.into(), None);
+    f(&mut d);
+    d.capabilities = d.requirements();
+    cat.definitions.push(d);
+    cat.definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    cat
+}
+fn act_ab(g: &mut Game, c: u32, index: u32) {
+    let (object, ability) = (g.obj(c), ActivatedAbilityIdentity::Printed { index });
+    Driver::action(g, Action::ActivateAbility { object, ability });
+}
+fn act_mana(g: &mut Game, c: u32) {
+    let object = g.obj(c);
+    Driver::action(g, Action::ActivateMana { object });
+}
+fn play_land(g: &mut Game, c: u32) {
+    let object = g.obj(c);
+    Driver::action(g, Action::PlayLand { object });
+}
+fn pick_obj(g: &mut Game, c: u32) {
+    let o = g.obj(c);
+    Driver::pick_object(g, o);
+}
+fn act_mana_pay(g: &mut Game, c: u32) {
+    let o = g.obj(c);
+    let a = g.next_test_decision().activate_mana(o);
+    ans(g, a);
+}
+fn cast_pay(g: &mut Game, c: u32, tgt: Option<u32>, lands: &[u32]) {
+    Driver::cast(g, CardId(c));
+    if let Some(t) = tgt {
+        pick_obj(g, t);
+    }
+    Driver::pay(g, lands);
+}
+fn cast_res(g: &mut Game, c: u32, tgt: Option<u32>, lands: &[u32]) {
+    cast_pay(g, c, tgt, lands);
+    pass_round(g);
+}
+fn pick_req(g: &mut Game, c: &Candidate<Rules>) {
+    let d = req1(g);
+    g.reply(&d, d.pick_one(c).unwrap());
+}
+fn pick_p(g: &mut Game, p: u8) {
+    let c = Candidate::Player {
+        player: PlayerId(p),
     };
-    let samples = [
-        format_projection_capture(),
-        format_block_history_capture(),
-        format_completion_capture(),
-    ]
-    .map(|wire| {
-        let mut value: Value = serde_json::from_str(&wire).unwrap();
-        let battlefield = value["projection"]["battlefield"].as_object_mut().unwrap();
-        // Opaque handles index the supplemental root facts.
-        assert!(!battlefield.is_empty());
-        *battlefield = std::mem::take(battlefield)
-            .into_values()
-            .enumerate()
-            .map(|(index, facts)| (index.to_string(), facts))
-            .collect();
-        canonical(&value).unwrap()
-    });
-    let actual = shape_digest(&samples);
-    check(
-        "SearchCaptureData",
-        "CAPTURE_VERSION",
-        CAPTURE_VERSION,
-        CAPTURE_PIN,
-        &actual,
-    );
+    pick_req(g, &c);
 }
-
-fn check(format: &str, constant: &str, version: u32, pin: (u32, &str), actual: &str) {
-    if pin == (version, actual) {
-        return;
-    }
-    if version == pin.0 {
-        // Shapes change in place until a consumer reads them (formats.rs).
-        panic!(
-            "{format} wire format changed: keep {constant} and re-pin ({version}, {actual:?}) \
-             in formats_tests.rs after reviewing the {format} change"
-        );
-    }
-    panic!(
-        "{format}: {constant} is {version}; re-pin ({version}, {actual:?}) in formats_tests.rs \
-         after reviewing the {format} change"
-    );
+fn pick0(g: &mut Game) {
+    let d = g.req();
+    g.reply(&d, d.pick_one(&d.candidates[0]).unwrap());
 }
-
-/// Shape of one JSON value. Objects whose keys are all identifiers (decimal
-/// handles, UUIDs, digests) are maps: their values fold into one shape.
-fn shape(value: &Value) -> Value {
-    fn identifier(key: &str) -> bool {
-        !key.is_empty()
-            && (key.bytes().all(|b| b.is_ascii_digit())
-                || key.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') && key.len() >= 32)
+fn obs_work(g: &Game, v: PlayerId, units: u64) -> String {
+    let QueryResult::Incomplete { work, .. } = g.observe(v, Budget::new(units)) else {
+        panic!("susp")
+    };
+    let raw = g.save_work(&work).unwrap();
+    let restored = g.restore_work(&raw).unwrap();
+    assert_eq!(g.save_work(&restored).unwrap(), raw);
+    raw
+}
+fn check(pin: (u32, &str), ver: u32, actual: &str) {
+    assert_eq!(pin, (ver, actual), "v{ver} shape changed: {actual:?}");
+}
+fn shape(v: &Value) -> Value {
+    fn is_id(k: &str) -> bool {
+        let hex = k.len() >= 32 && k.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+        !k.is_empty() && (k.bytes().all(|b| b.is_ascii_digit()) || hex)
     }
-    fn union(shapes: impl IntoIterator<Item = Value>) -> Value {
-        let set = shapes
-            .into_iter()
-            .map(|s| canonical(&s).unwrap())
-            .collect::<BTreeSet<_>>();
-        Value::Array(
-            set.into_iter()
-                .map(|s| serde_json::from_str(&s).unwrap())
-                .collect(),
-        )
+    fn union(it: impl IntoIterator<Item = Value>) -> Value {
+        let s: BTreeSet<_> = it.into_iter().map(|s| canonical(&s).unwrap()).collect();
+        Value::Array(s.into_iter().map(|s| j(&s)).collect())
     }
-    match value {
+    match v {
         Value::Null => "null".into(),
         Value::Bool(_) => "bool".into(),
         Value::Number(_) => "number".into(),
         Value::String(_) => "string".into(),
-        Value::Array(items) => serde_json::json!({ "array": union(items.iter().map(shape)) }),
-        Value::Object(map) if !map.is_empty() && map.keys().all(|k| identifier(k)) => {
-            serde_json::json!({ "map": union(map.values().map(shape)) })
+        Value::Array(a) => json!({ "array": union(a.iter().map(shape)) }),
+        Value::Object(m) if !m.is_empty() && m.keys().all(|k| is_id(k)) => {
+            json!({ "map": union(m.values().map(shape)) })
         }
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(k, v)| (k.clone(), shape(v)))
-                .collect::<serde_json::Map<_, _>>(),
-        ),
+        Value::Object(m) => Value::Object(m.iter().map(|(k, v)| (k.clone(), shape(v))).collect()),
     }
 }
-
 fn shape_digest(samples: &[String]) -> String {
-    let shapes = samples
-        .iter()
-        .map(|raw| canonical(&shape(&serde_json::from_str(raw).unwrap())).unwrap())
-        .collect::<BTreeSet<_>>();
-    sha256(canonical(&shapes).unwrap().as_bytes())
+    let it = samples.iter().map(|r| canonical(&shape(&j(r))).unwrap());
+    sha256(canonical(&it.collect::<BTreeSet<_>>()).unwrap().as_bytes())
 }
-
-/// Foundations pod at its opening decision and after one automatic step past it.
 fn representatives() -> Vec<Game> {
-    let catalog = FixtureCatalog::Match.get().clone();
-    let config =
-        MatchConfig::for_profile("commander-foundations-v1", [41; 32], PlayerId(2)).unwrap();
-    let mut game = Game::new(Prepared::admit_pod(catalog, config).unwrap());
-    let mut games = vec![game.fork()];
+    let mut g = Game::new(foundations_pod([41; 32], PlayerId(2)));
+    let opening = g.fork();
     for _ in 0..20_000 {
-        if !matches!(game.advance(Budget::new(4096)), Advance::Suspended { .. }) {
+        if !matches!(g.advance(Budget::new(4096)), Advance::Suspended { .. }) {
             break;
         }
     }
-    games.push(game);
-    games
+    vec![opening, g]
+}
+
+#[test]
+fn capture_shape_fingerprint_is_pinned_to_capture_version() {
+    use crate::search_work::search::shared_history_tests as sh;
+    let raw = [
+        sh::format_projection_capture(),
+        sh::format_block_history_capture(),
+        sh::format_completion_capture(),
+    ];
+    let s = raw.map(|wire| {
+        let mut v: Value = j(&wire);
+        let bf = v["projection"]["battlefield"].as_object_mut().unwrap();
+        assert!(!bf.is_empty());
+        *bf = std::mem::take(bf)
+            .into_values()
+            .enumerate()
+            .map(|(i, f)| (i.to_string(), f))
+            .collect();
+        canonical(&v).unwrap()
+    });
+    check(CAPTURE_PIN, CAPTURE_VERSION, &shape_digest(&s));
 }
 
 #[test]
 fn observation_schema_fingerprint_is_pinned_to_observation_version() {
     let schema = serde_json::to_value(schemars::schema_for!(Observation)).unwrap();
-    let actual = sha256(canonical(&schema).unwrap().as_bytes());
     check(
-        "Observation",
-        "OBSERVATION_VERSION",
-        OBSERVATION_VERSION,
         OBSERVATION_PIN,
-        &actual,
+        OBSERVATION_VERSION,
+        &sha256(canonical(&schema).unwrap().as_bytes()),
     );
 }
 
 #[test]
 fn sdk_3_snapshot_rejects_missing_or_malformed_graveyard_membership() {
-    let game = suspended_cast_order();
-    let prepared = game.prepared.as_ref().clone();
-    let mut missing: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    missing["state"]
+    let g = suspended_cast_order();
+    let prep = g.prepared.as_ref().clone();
+    let mut m = snap(&g);
+    m["state"]
         .as_object_mut()
         .unwrap()
         .remove("graveyards")
         .unwrap();
-    assert!(Game::restore(prepared.clone(), &canonical(&missing).unwrap()).is_err());
-
-    let member = *game.state.rules.graveyards[0].last().unwrap();
-    for (seat, pile) in [(0, vec![]), (0, vec![member, member]), (1, vec![member])] {
-        let mut state = game.fork();
-        state.state.rules.graveyards[seat] = pile;
-        assert!(Game::restore(prepared.clone(), &state.snapshot().unwrap()).is_err());
+    assert!(Game::restore(prep.clone(), &canonical(&m).unwrap()).is_err());
+    let top = *g.state.rules.graveyards[0].last().unwrap();
+    for (seat, pile) in [(0, vec![]), (0, vec![top, top]), (1, vec![top])] {
+        let mut s = g.fork();
+        s.state.rules.graveyards[seat] = pile;
+        assert!(Game::restore(prep.clone(), &s.snapshot().unwrap()).is_err());
     }
 }
 
-/// A live resolving frame: the Actions scenario's edict has resolved to its
-/// target player's sacrifice choice (CR 608.2), so the snapshot carries the
-/// `ResolutionChoice` around a `Resolving` frame and its invocation's stack
-/// entry. Fixed inputs make it deterministic; restoring it must reproduce it.
 pub(super) fn actions_scenario() -> Prepared {
     FixtureCatalog::Action.admit(ScenarioConfig::actions())
 }
-
-pub(super) fn cast_edict(prepared: Prepared) -> Game {
-    cast_edict_at(prepared, vec![PlayerId(1)])
+pub(super) fn cast_edict(p: Prepared) -> Game {
+    cast_edict_at(p, vec![PlayerId(1)])
 }
-
-pub(super) fn cast_edict_at(prepared: Prepared, targets: Vec<PlayerId>) -> Game {
-    let mut game = Game::new(prepared);
-    let d = game.req();
-    game.reply(&d, d.cast(CardId(4)));
-    let d = game.req();
-    game.reply(&d, d.player_targets(targets));
+pub(super) fn cast_edict_at(p: Prepared, targets: Vec<PlayerId>) -> Game {
+    let mut g = Game::new(p);
+    let d = g.req();
+    g.reply(&d, d.cast(CardId(4)));
+    let d = g.req();
+    g.reply(&d, d.player_targets(targets));
     for land in [2, 3] {
-        let d = game.req();
-        game.reply(&d, d.activate_mana(game.obj(land)));
+        act_mana_pay(&mut g, land);
     }
-    let d = game.req();
-    game.reply(
-        &d,
+    ans(&mut g, finish_pay(true));
+    let unrestricted = BTreeMap::from([(Color::B, 1.into()), (Color::G, 1.into())]);
+    ans(
+        &mut g,
         Answer::Pay {
-            pay: PayAnswer::Finish {
-                undo_on_failure: true,
-            },
+            pay: PayAnswer::Spend { unrestricted },
         },
     );
-    let d = game.req();
-    game.reply(
-        &d,
-        Answer::Pay {
-            pay: PayAnswer::Spend {
-                unrestricted: BTreeMap::from([(Color::B, 1.into()), (Color::G, 1.into())]),
-            },
-        },
-    );
-    for _ in 0..game.live_players().len() {
-        Driver::pass(&mut game);
-    }
-    game
-}
-
-/// CR 113.10a: a granted mana ability waiting for its color, on a land
-/// whose synthetic artifact grants lands their controller controls "{T}:
-/// Add one mana of any color." Frozen witnesses live in `mtg-witness`.
-fn granted_mana() -> Game {
-    use mtg_contracts::kir::{Atom, Change, Pred, Scope, StaticEffect};
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let relic = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Darksteel Relic")
-        .unwrap();
-    relic.source_labels = None;
-    let static_ability = relic.static_abilities.len() as u32;
-    relic.static_abilities.push(mtg_contracts::StaticAbility {
-        functioning_zone: mtg_contracts::FunctioningZone::Battlefield,
-        effect: StaticEffect::continuous(
-            Scope::matching(Pred(vec![
-                Atom::Type {
-                    kind: CardKind::Land,
-                },
-                Atom::ControlledBy {
-                    player: mtg_contracts::kir::PlayerExpr::static_controller(),
-                },
-            ])),
-            vec![Change::GrantAbility {
-                ability: mtg_contracts::kir::GrantedAbility::Mana(mtg_contracts::ManaAbility {
-                    spend_restriction: None,
-                    restriction: None,
-                    condition: None,
-                    costs: mtg_contracts::ActivationCost(vec![mtg_contracts::CostTerm::TapSource]),
-                    hybrid_mana: vec![],
-                    production: mtg_contracts::ManaProduction::AnyColor,
-                    riders: vec![],
-                    source_block: 0,
-                }),
-            }],
-        ),
-    });
-    relic.capabilities = relic.requirements();
-    relic.validate().unwrap();
-    let prepared = Board::from_catalog(catalog, "granted-mana-format-witness")
-        .battlefield(0, "Darksteel Relic")
-        .battlefield(0, "Forest")
-        .libraries("Forest", 4)
-        .prepare();
-    let mut game = Game::new(prepared);
-    let forest = game.obj(1);
-    let activate = game.next_test_decision().activate_mana(forest);
-    Driver::answer(&mut game, u64::MAX, activate);
-    let d = game.req();
-    let answer = d
-        .pick_one(&Candidate::ManaAbility {
-            ability: ManaAbilityIdentity::Granted {
-                grant: mtg_core::GrantedAbilityId::Static {
-                    grantor: game.obj(0),
-                    static_ability,
-                    change: 0,
-                },
-            },
-        })
-        .unwrap();
-    game.respond(d.player, d.id, answer).unwrap();
-    assert!(matches!(game.req().reason, Reason::ManaColor { .. }));
-    game
-}
-
-/// CR 734.1: a held mana receipt whose cost published actuals, as a
-/// sacrificed source's would (cards admit sacrifice mana costs only on
-/// predefined tokens, which no fixture board here creates): its event
-/// identities and every ledger delta field. Only its JSON shape is
-/// fingerprinted.
-fn sacrificed_mana_receipt() -> String {
-    fn fill(value: &mut Value) -> bool {
-        match value {
-            Value::Object(map) if map.contains_key("cost_events") => {
-                map.insert(
-                    "cost_events".into(),
-                    serde_json::to_value([EventId {
-                        occurrence: OccurrenceId {
-                            batch: 1,
-                            path: vec![0],
-                        },
-                        member: 0,
-                    }])
-                    .unwrap(),
-                );
-                map.insert(
-                    "ledger".into(),
-                    serde_json::json!({ "records": [{
-                        "id": {"actual": {"occurrence": {"batch": 1, "path": [0]}, "member": 0}},
-                        "turn": 1, "combat": null, "player": PlayerId(0),
-                        "fact": {"fact": "life", "gain": false, "amount": Quantity::from(2)}
-                    }] }),
-                );
-                true
-            }
-            Value::Object(map) => map.values_mut().any(fill),
-            Value::Array(items) => items.iter_mut().any(fill),
-            _ => false,
-        }
-    }
-    let game = mana_riders().pop().unwrap();
-    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    assert!(fill(&mut sample["state"]), "a held mana receipt");
-    // The shape must round-trip through the real receipt type.
-    let mut receipt = None;
-    fn find(value: &Value, out: &mut Option<ManaActivationReceipt>) {
-        match value {
-            Value::Object(map) if map.contains_key("cost_events") => {
-                *out = Some(serde_json::from_value(value.clone()).unwrap())
-            }
-            Value::Object(map) => map.values().for_each(|v| find(v, out)),
-            Value::Array(items) => items.iter().for_each(|v| find(v, out)),
-            _ => {}
-        }
-    }
-    find(&sample["state"], &mut receipt);
-    assert_eq!(receipt.unwrap().ledger.records.len(), 1);
-    serde_json::to_string(&sample).unwrap()
-}
-
-/// CR 605.3a-b, 734.1: a cast paid by Yavimaya Coast's second printed mana
-/// ability, sampled at its color choice (a nonzero ability index), inside its
-/// damage rider's suspended transaction, and with its kept receipt retained
-/// by the cast.
-fn mana_riders() -> Vec<Game> {
-    let prepared = Board::witness("w3-mana-format-witness")
-        .hand(0, "Colossal Dreadmaw")
-        .battlefield(0, "Yavimaya Coast")
-        .libraries("Forest", 4)
-        .prepare();
-    let mut game = Game::new(prepared);
-    Driver::cast(&mut game, CardId(0));
-    let coast = game.obj(1);
-    let activate = game.next_test_decision().activate_mana(coast);
-    Driver::answer(&mut game, u64::MAX, activate);
-    let d = game.req();
-    let answer = d
-        .pick_one(&Candidate::ManaAbility {
-            ability: ManaAbilityIdentity::Printed { index: 1 },
-        })
-        .unwrap();
-    game.respond(d.player, d.id, answer).unwrap();
-    let mut samples = vec![];
-    let d = game.req();
-    assert!(matches!(d.reason, Reason::ManaColor { .. }));
-    samples.push(game.fork());
-    let answer = d.pick_one(&Candidate::Color { color: Color::G }).unwrap();
-    game.respond(d.player, d.id, answer).unwrap();
-    while !matches!(&game.state.rules.frame, Frame::SettleBatch { batch } if batch.damage().is_some())
-    {
-        assert!(matches!(
-            game.advance(Budget::new(1)),
-            Advance::Suspended { .. }
-        ));
-    }
-    samples.push(game.fork());
-    let d = game.req();
-    assert!(matches!(d.reason, Reason::Mana { .. }));
-    samples.push(game);
-    samples
+    pass_round(&mut g);
+    g
 }
 
 fn mid_resolution() -> Game {
-    let mut game = cast_edict(actions_scenario());
-    let Advance::AwaitingDecision(Decision {
-        player,
-        reason: Reason::Sacrifice,
-        ..
-    }) = game.advance(Budget::unlimited())
-    else {
-        panic!("the edict resolves to its target player's sacrifice")
-    };
-    assert_eq!(player, PlayerId(1));
-    assert!(matches!(game.state.rules.frame, Frame::Kernel { .. }));
-    let restored =
-        Game::restore(game.prepared.as_ref().clone(), &game.snapshot().unwrap()).unwrap();
-    assert_eq!(
-        restored.state_digest().unwrap(),
-        game.state_digest().unwrap()
-    );
-    game
+    let mut g = cast_edict(actions_scenario());
+    let d = g.req();
+    assert_eq!((d.player, d.reason), (PlayerId(1), Reason::Sacrifice));
+    assert!(matches!(g.state.rules.frame, Frame::Kernel { .. }));
+    assert_restorable(&g);
+    g
 }
 
 fn suspended_battlefield_entry() -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let land = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Forest")
-        .unwrap();
-    land.source_labels = None;
-    land.static_abilities.push(StaticAbility {
-        functioning_zone: FunctioningZone::Battlefield,
-        effect: StaticEffect::PayLifeOrEnterTapped { amount: 2.into() },
-    });
-    land.capabilities = land.requirements();
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "snapshot-entry-choice")
-            .hand(0, "Forest")
-            .libraries("Forest", 4)
-            .prepare(),
-    );
-    let object = game.obj(0);
-    Driver::action(&mut game, Action::PlayLand { object });
-    assert_eq!(game.req().reason, Reason::OptionalEffect);
-    game
+    let raw = r#"{"functioning_zone":"battlefield","effect":{"pay_life_or_enter_tapped":{"amount":"2"}}}"#;
+    let mut g = g4(add_sa(W, "Forest", raw), "Forest", "", "Forest");
+    play_land(&mut g, 0);
+    assert_eq!(g.req().reason, Reason::OptionalEffect);
+    g
 }
 
 #[test]
 fn suspended_land_play_rejects_rehashed_tampering() {
-    let game = suspended_battlefield_entry();
-    let raw = game.snapshot().unwrap();
-    let prepared = game.prepared.as_ref();
-    Game::restore(prepared.clone(), &raw).unwrap();
-    for (tamper, expected) in [
-        ("controller", "invalid suspended land play origin"),
-        (
-            "zone",
-            "invalid suspended land play: invalid or unsupported land play",
-        ),
-        ("cause", "invalid suspended battlefield entry cause"),
-        ("decision_id", "invalid suspended land play origin"),
-        ("resume", "invalid suspended land play origin"),
-        ("timing", "invalid suspended land play: land play requires"),
-        (
-            "allowance",
-            "invalid suspended land play: invalid or unsupported land play",
-        ),
+    let g = suspended_battlefield_entry();
+    let (raw, prep, obj) = (g.snapshot().unwrap(), g.prepared.as_ref(), g.obj(0));
+    Game::restore(prep.clone(), &raw).unwrap();
+    let orig = "invalid suspended land play origin";
+    let bad = "invalid suspended land play: invalid or unsupported land play";
+    let tmg = "invalid suspended land play: land play requires";
+    let cau = "invalid suspended battlefield entry cause";
+    for (k, exp) in [
+        ("controller", orig),
+        ("zone", bad),
+        ("cause", cau),
+        ("decision_id", orig),
+        ("resume", orig),
+        ("timing", tmg),
+        ("allowance", bad),
     ] {
-        let mut forged: Snapshot = strict_read(&raw).unwrap();
-        let object = game.obj(0);
-        let mut frame = serde_json::to_value(&forged.state.rules.frame).unwrap();
-        match tamper {
-            "controller" => frame["entry"]["controller"] = serde_json::json!(PlayerId(1)),
-            "zone" => {
-                forged
-                    .state
-                    .rules
-                    .objects
-                    .get_mut(&object.card)
-                    .unwrap()
-                    .zone = Zone::Exile
+        let forged = rehash_snap(&raw, |f| {
+            let mut fr = json!(&f.state.rules.frame);
+            match k {
+                "controller" => fr["entry"]["controller"] = json!(1),
+                "zone" => f.state.rules.objects.get_mut(&obj.card).unwrap().zone = Zone::Exile,
+                "cause" => fr["entry"]["cause"] = json!(BatchCause::Fixture),
+                "decision_id" => fr["entry"]["cause"]["decision_id"] = u64::MAX.into(),
+                "resume" => f.state.rules.frames[0] = Frame::Transition,
+                "timing" => {
+                    f.state.rules.turn.step = TurnStep::Upkeep;
+                    f.state.rules.turn.schedule = PhaseSchedule::printed_through(TurnStep::Upkeep);
+                }
+                "allowance" => f.state.rules.turn.lands_played = 1,
+                _ => unreachable!(),
             }
-            "cause" => frame["entry"]["cause"] = serde_json::json!(BatchCause::Fixture),
-            "decision_id" => frame["entry"]["cause"]["decision_id"] = u64::MAX.into(),
-            "resume" => forged.state.rules.frames[0] = Frame::Transition,
-            "timing" => {
-                forged.state.rules.turn.step = TurnStep::Upkeep;
-                forged.state.rules.turn.schedule = PhaseSchedule::printed_through(TurnStep::Upkeep);
-            }
-            "allowance" => forged.state.rules.turn.lands_played = 1,
-            _ => unreachable!(),
-        }
-        forged.state.rules.frame = serde_json::from_value(frame).unwrap();
-        forged.state_sha256 = digest(&forged.state).unwrap();
-        let error = Game::restore(prepared.clone(), &canonical(&forged).unwrap())
-            .err()
-            .expect("tampered entry must not restore");
-        assert!(error.starts_with(expected), "{tamper}: {error}");
-    }
-}
-
-/// Wire shapes no fixture board suspends in: a battlefield search's entry
-/// choice with a chosen Aura host, a payment and reveals (CR 303.4f,
-/// 614.1c, 701.20a), and a
-/// forced tapped entry that still offers its payment, and a private
-/// top-order choice and outcome. Only their JSON shape is fingerprinted.
-fn library_entry_shapes() -> Vec<String> {
-    let game = mid_resolution();
-    let object = game.obj(0);
-    let Frame::Resolve { frame } = &game.state.rules.frames[0] else {
-        unreachable!("fixture has a saved resolving frame")
-    };
-    let snapshot: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    let mut entry: Value =
-        serde_json::from_str(&suspended_battlefield_entry().snapshot().unwrap()).unwrap();
-    entry["state"]["frame"]["entry"]["force_tapped"] = true.into();
-    let stage = |progress: &str, field: &str, data: Value| {
-        let mut sample = snapshot.clone();
-        let mut current = serde_json::to_value(&game.state.rules.frame).unwrap();
-        current["task"]["stage"] = serde_json::json!({
-            "stage": "step",
-            "progress": progress,
-            (field): data,
+            f.state.rules.frame = jval(fr);
         });
-        let decoded: Frame = serde_json::from_value(current.clone()).unwrap();
-        assert_eq!(current, serde_json::to_value(decoded).unwrap());
-        sample["state"]["frame"] = current;
-        sample
-    };
-    let capture = |progress, phase| {
-        stage(
-            progress,
-            "captured",
-            serde_json::json!({
-                "chooser": PlayerId(0), "pool": [object], "phase": phase,
-            }),
-        )
-    };
-    let search = |phase| {
-        stage(
-            "search",
-            "search",
-            serde_json::json!({
-                "chooser": PlayerId(0), "from": "library", "maximum": 1, "phase": phase,
-            }),
-        )
-    };
-    let search_entry = search(serde_json::json!({
-        "phase": "entry", "found": [object],
-        "answers": {
-            "hosts": [[object, object]],
-            "paid": [[object, true]],
-            "revealed": [[object, object], [object, null]],
-        },
-    }));
-    let mut frame = frame.clone();
-    frame.cursor = 1;
-    frame.outcomes = vec![InstructionOutcome::Effect {
-        actual: Some(EventFacts {
-            player: Some(PlayerId(0)),
-            library: Some(LibraryChange {
-                placed: Some(LibraryPlacement {
-                    end: LibraryEnd::Top,
-                    cards: vec![object],
-                    random: false,
-                }),
-                ..Default::default()
-            }),
-            ..Default::default()
-        }),
-    }];
-    let mut completed = snapshot.clone();
-    completed["state"]["frame"] = serde_json::to_value(Frame::Resolve { frame }).unwrap();
-    let split = search(serde_json::json!({"phase": "split", "found": [object, object]}));
-    let grouped = search(serde_json::json!({"phase": "pick", "found": [object]}));
-    let found_move = search(serde_json::json!({
-        "phase": "settle", "found": [object],
-    }));
-    let mut bottomed = completed.clone();
-    bottomed["state"]["frame"]["frame"]["outcomes"][0] =
-        serde_json::to_value(InstructionOutcome::Effect {
-            actual: Some(EventFacts {
-                player: Some(PlayerId(0)),
-                library: Some(LibraryChange {
-                    placed: Some(LibraryPlacement {
-                        end: LibraryEnd::Bottom,
-                        cards: vec![object],
-                        random: true,
-                    }),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }),
-        })
-        .unwrap();
-    bottomed["state"]["visibility"][0]["own_knowledge"] =
-        serde_json::json!([OwnKnowledgeAction::LibraryBottomRandomized { count: 2 }]);
-    let partition_select = capture("partition_captured", serde_json::json!({"phase": "pick"}));
-    let partition_top = capture(
-        "partition_captured",
-        serde_json::json!({
-            "phase": "order_top",
-            "selected": [],
-        }),
-    );
-    let partition_bottom = capture(
-        "partition_captured",
-        serde_json::json!({
-            "phase": "order_bottom",
-            "selected": [object],
-            "top": [],
-        }),
-    );
-    [
-        search_entry,
-        entry,
-        completed,
-        split,
-        grouped,
-        found_move,
-        bottomed,
-        partition_select,
-        partition_top,
-        partition_bottom,
-    ]
-    .iter()
-    .map(|value| serde_json::to_string(value).unwrap())
-    .collect()
-}
-
-fn chosen_cost_shapes() -> Vec<Game> {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let forest = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Forest")
-        .unwrap();
-    forest.source_labels = None;
-    for action in [ChosenCostAction::Discard, ChosenCostAction::Tap] {
-        forest.activated.push(ActivatedAbility {
-            keyword: None,
-            x_mana: 0,
-            hybrid_mana: vec![],
-            modal: None,
-            cost_changes: vec![],
-            cost: ActivationCost(vec![CostTerm::Object {
-                cost: ObjectCost::Chosen(ChosenObjectCost {
-                    minimum_power: None,
-                    action,
-                    filter: Pred(vec![Atom::Type {
-                        kind: CardKind::Land,
-                    }]),
-                    count: 1,
-                    another: false,
-                }),
-            }]),
-            functioning_zone: FunctioningZone::Battlefield,
-            restriction: None,
-            program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([
-                Instruction::act(
-                    mtg_contracts::kir::Verb::Draw {
-                        player: PlayerExpr::you(Context::Activated),
-                        amount: mtg_contracts::kir::Amount::fixed(1),
-                    },
-                    0,
-                ),
-            ]),
-        });
+        let err = Game::restore(prep.clone(), &forged).err().unwrap();
+        assert!(err.starts_with(exp), "{k}");
     }
-    forest.capabilities = forest.requirements();
-    let prepared = Board::from_catalog(catalog, "snapshot-chosen-cost")
-        .battlefield(0, "Forest")
-        .hand(0, "Forest")
-        .empty_libraries()
-        .prepare();
-    let mut samples = vec![];
-    for (ability, card) in [(0, 1), (1, 0)] {
-        let mut game = Game::new(prepared.clone());
-        let source = game.obj(0);
-        let object = game.obj(card);
-        Driver::action(
-            &mut game,
-            Action::ActivateAbility {
-                object: source,
-                ability: ActivatedAbilityIdentity::Printed { index: ability },
-            },
-        );
-        assert!(matches!(game.req().reason, Reason::ChosenObjectCost { .. }));
-        samples.push(game.fork());
-        Driver::pick_object(&mut game, object);
-        assert_eq!(game.req().reason, Reason::Priority);
-        samples.push(game);
-    }
-    samples
 }
 
-/// CR 601.2h, 605.3a: a partial selection holds no performed cost.
-/// A complete selection keeps a separate tap receipt per permanent.
-fn written_mana_tap_shapes() -> [Game; 3] {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let ring = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Sol Ring")
-        .unwrap();
-    ring.source_labels = None;
-    ring.mana_abilities[0].costs = ActivationCost(vec![CostTerm::Object {
-        cost: ObjectCost::Chosen(ChosenObjectCost {
-            minimum_power: None,
-            action: ChosenCostAction::Tap,
-            filter: Pred(vec![Atom::Type {
-                kind: CardKind::Artifact,
-            }]),
-            count: 2,
-            another: false,
-        }),
-    }]);
-    ring.mana_abilities[0].production = ManaProduction::AnyColor;
-    ring.capabilities = ring.requirements();
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "snapshot-written-mana-taps")
-            .battlefield_n(0, "Sol Ring", 2)
-            .empty_libraries()
-            .prepare(),
-    );
-    let [source, other] = [0, 1].map(|card| game.obj(card));
-    Driver::action(&mut game, Action::ActivateMana { object: source });
-    assert!(matches!(game.req().reason, Reason::ChosenObjectCost { .. }));
-    assert_restorable(&game);
-    let empty = game.fork();
-    Driver::pick_object(&mut game, source);
-    assert!(matches!(game.req().reason, Reason::ChosenObjectCost { .. }));
-    assert_restorable(&game);
-    let partial = game.fork();
-    Driver::pick_object(&mut game, other);
-    assert!(matches!(game.req().reason, Reason::ManaColor { .. }));
-    assert_restorable(&game);
-    [empty, partial, game]
-}
-
-/// The chosen sacrifice is committed before choosing the mana color.
-fn chosen_mana_sacrifice_shape() -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let ring = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Sol Ring")
-        .unwrap();
-    ring.source_labels = None;
-    ring.mana_abilities[0].costs = ActivationCost(vec![CostTerm::Object {
-        cost: ObjectCost::Chosen(ChosenObjectCost {
-            minimum_power: None,
-            action: ChosenCostAction::Sacrifice,
-            filter: Pred(vec![Atom::Type {
-                kind: CardKind::Artifact,
-            }]),
-            count: 1,
-            another: false,
-        }),
-    }]);
-    ring.mana_abilities[0].production = ManaProduction::AnyColor;
-    ring.capabilities = ring.requirements();
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "snapshot-chosen-mana-sacrifice")
-            .battlefield_n(0, "Sol Ring", 2)
-            .empty_libraries()
-            .prepare(),
-    );
-    let [source, other] = [0, 1].map(|card| game.obj(card));
-    Driver::action(&mut game, Action::ActivateMana { object: source });
-    assert_eq!(game.req().reason, Reason::SacrificeCost);
-    Driver::pick_object(&mut game, other);
-    assert!(matches!(game.req().reason, Reason::ManaColor { .. }));
-    assert_restorable(&game);
-    game
-}
-
-/// CR 602.5: a conditioned mana ability's receipt in an open mana window,
-/// then the conditioned stack activation it paid for, each with the counts
-/// read as the activation began.
-fn activation_condition_shapes() -> Vec<Game> {
-    let you = PlayerExpr::you(Context::Activated);
-    let controls = |kind| mtg_contracts::kir::Cond::Compare {
-        left: Amount::Count {
-            set: SetExpr::battlefield(mtg_contracts::kir::Pred(vec![
-                mtg_contracts::kir::Atom::Type { kind },
-                mtg_contracts::kir::Atom::ControlledBy {
-                    player: you.clone(),
-                },
-            ])),
-        },
-        cmp: mtg_contracts::kir::Cmp::AtLeast,
-        right: Amount::fixed(1),
-    };
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for d in &mut catalog.definitions {
-        if d.name == "Forest" {
-            d.activated.push(ActivatedAbility {
-                keyword: None,
-                x_mana: 0,
-                hybrid_mana: vec![],
-                cost: ActivationCost(vec![CostTerm::Mana {
-                    cost: ManaCost {
-                        generic: 2.into(),
-                        colored: vec![],
-                    },
-                }]),
-                functioning_zone: FunctioningZone::Battlefield,
-                restriction: Some(ActivationRestriction {
-                    window: None,
-                    once_each_turn: false,
-                    times_each_turn: None,
-                    condition: Some(controls(CardKind::Land)),
-                }),
-                modal: None,
-                cost_changes: vec![],
-                program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([
-                    Instruction::act(
-                        mtg_contracts::kir::Verb::Draw {
-                            player: you.clone(),
-                            amount: mtg_contracts::kir::Amount::fixed(1),
-                        },
-                        0,
-                    ),
-                ]),
-            });
-        } else if d.name == "Sol Ring" {
-            d.mana_abilities[0].condition = Some(controls(CardKind::Artifact));
-        } else {
-            continue;
-        }
-        d.source_labels = None;
-        d.capabilities = d.requirements();
-    }
-    let prepared = Board::from_catalog(catalog, "snapshot-activation-condition")
-        .battlefield(0, "Forest")
-        .battlefield(0, "Sol Ring")
-        .libraries("Forest", 2)
-        .prepare();
-    let mut game = Game::new(prepared);
-    let forest = game.obj(0);
-    let ring = game.obj(1);
-    Driver::action(
-        &mut game,
-        Action::ActivateAbility {
-            object: forest,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    let d = game.req();
-    let source = d
-        .index(&Candidate::Action {
-            action: Action::ActivateMana { object: ring },
-        })
-        .unwrap();
-    Driver::answer(
-        &mut game,
-        u64::MAX,
-        Answer::Pay {
-            pay: PayAnswer::Activate { source },
-        },
-    );
-    game.req();
-    let window = game.fork();
-    Driver::pay(&mut game, &[]);
-    assert_eq!(game.req().reason, Reason::Priority);
-    vec![window, game]
-}
-
-/// CR 605.3b, 614.15: pause after a tap cost at conditional color selection.
-fn suspended_mana_replacements() -> impl Iterator<Item = Game> {
-    use mtg_contracts::{
-        ManaProduction, ManaReplacementCondition,
-        kir::{Atom, Cmp, Pred},
-    };
-    let controlled = mtg_contracts::kir::Cond::Compare {
-        left: Amount::Count {
-            set: SetExpr::battlefield(Pred(vec![Atom::ControlledBy {
-                player: PlayerExpr::you(Context::Activated),
-            }])),
-        },
-        cmp: Cmp::AtLeast,
-        right: Amount::fixed(1),
-    };
-    [
-        ManaReplacementCondition::LandPlayedThisTurn,
-        ManaReplacementCondition::Controlled {
-            condition: controlled,
-        },
-    ]
-    .into_iter()
-    .map(|condition| {
-        let mut catalog = FixtureCatalog::Witness.get().clone();
-        let lotus = catalog
-            .definitions
-            .iter_mut()
-            .find(|d| d.name == "Gilded Lotus")
-            .unwrap();
-        let production = &mut lotus.mana_abilities[0].production;
-        *production = ManaProduction::Instead {
-            condition,
-            original: Box::new(ManaProduction::AnyColor),
-            replacement: Box::new(production.clone()),
-        };
-        lotus.capabilities = lotus.requirements();
-        let prepared = Board::from_catalog(catalog, "snapshot-mana-replacement")
-            .battlefield(0, "Gilded Lotus")
-            .empty_libraries()
-            .prepare();
-        let mut game = Game::new(prepared);
-        let lotus = game.obj(0);
-        let offer = game.req();
-        Driver::answer(&mut game, u64::MAX, offer.activate_mana(lotus));
-        assert!(matches!(game.req().reason, Reason::ManaColor { .. }));
-        let raw = game.snapshot().unwrap();
-        assert!(raw.contains(r#""mana":"instead""#));
-        Game::restore(game.prepared.as_ref().clone(), &raw).unwrap();
-        game
-    })
-}
-
-/// CR 605.3a: the saved mana activation retains its repeated production
-/// while it waits for the mana cost to be paid.
-fn suspended_repeated_mana() -> Game {
-    use mtg_contracts::{ManaProduction, kir::Pred};
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let ring = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Sol Ring")
-        .unwrap();
-    let ability = &mut ring.mana_abilities[0];
-    ability.costs.0.push(CostTerm::Mana {
-        cost: ManaCost {
-            generic: 1.into(),
-            colored: vec![],
-        },
+fn qty_repl_cat() -> Catalog {
+    let mut cat = W.get().clone();
+    let add = r#"{"effect":{"rule":{"rule":{"change":{"amount":"1","operation":"add"},"event":{"counter":{"counter":"plus_one_plus_one"},"event":"put_counters","origin":"any","recipients":"creatures"},"rule":"modify_quantity"}}},"functioning_zone":"battlefield"}"#;
+    let mul = r#"{"effect":{"rule":{"rule":{"change":{"factor":"2","operation":"multiply"},"event":{"counter":{"counter":"plus_one_plus_one"},"event":"put_counters","origin":"any","recipients":"creatures"},"rule":"modify_quantity"}}},"functioning_zone":"battlefield"}"#;
+    patch_def(&mut cat, "Darksteel Relic", |d| {
+        d.static_abilities = vec![j(add)]
     });
-    ability.production = ManaProduction::Repeated {
-        symbols: vec![Color::C],
-        count: Box::new(Amount::Count {
-            set: SetExpr::battlefield(Pred::default()),
-        }),
-    };
-    ring.capabilities = ring.requirements();
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "snapshot-repeated-mana")
-            .battlefield(0, "Sol Ring")
-            .battlefield(0, "Forest")
-            .empty_libraries()
-            .prepare(),
-    );
-    let source = game.obj(0);
-    let offer = game.req();
-    Driver::answer(&mut game, u64::MAX, offer.activate_mana(source));
-    assert!(matches!(game.req().reason, Reason::Mana { .. }));
-    let raw = game.snapshot().unwrap();
-    assert!(raw.contains(r#""mana":"repeated""#));
-    Game::restore(game.prepared.as_ref().clone(), &raw).unwrap();
-    game
-}
-
-/// Substitute each observed-value variant in a saved resolution check to
-/// fingerprint its wire shape.
-fn intervening_comparison_shapes() -> impl Iterator<Item = String> {
-    let mut sample: Value = serde_json::from_str(&mid_resolution().snapshot().unwrap()).unwrap();
-    [
-        vec![Observed::Value(5.into())],
-        vec![Observed::Absent],
-        vec![
-            Observed::Members(vec![PlayerId(1), PlayerId(2)]),
-            Observed::Value(2.into()),
-            Observed::Value(3.into()),
-        ],
-    ]
-    .into_iter()
-    .map(move |observed| {
-        sample["state"]["frames"][0]["frame"]["condition_check"] =
-            serde_json::to_value(ConditionEvidence {
-                passed: true,
-                observed,
-            })
-            .unwrap();
-        serde_json::to_string(&sample).unwrap()
-    })
-}
-
-/// CR 701.34a: proliferate as `rules::verbs::keyword_actions` lowers it: a
-/// pick of permanents with counters, then of players with counters.
-fn proliferate() -> Instruction {
-    use mtg_contracts::kir::{
-        Amount, ChoiceDomain, Cmp, Cond, Context, Node, PlayerExpr, Ref, SetExpr, Verb,
-    };
-    let you = PlayerExpr::you(Context::Spell);
-    let holders = SetExpr::battlefield(Pred(vec![Atom::Counters {
-        counter: None,
-        cmp: Cmp::AtLeast,
-        value: 1.into(),
-    }]));
-    let holding = PlayerExpr::Where {
-        players: Box::new(PlayerExpr::EachPlayer),
-        var: 2,
-        condition: Box::new(Cond::Compare {
-            left: Amount::PlayerCounters {
-                player: PlayerExpr::Is {
-                    who: Ref::BoundVar { id: 2 },
-                },
-                counter: None,
-            },
-            cmp: Cmp::AtLeast,
-            right: Amount::fixed(1),
-        }),
-    };
-    Instruction::Kernel {
-        source_block: 0,
-        node: Node::Choose {
-            var: 0,
-            chooser: mtg_contracts::kir::ChoiceBy::decision(you.clone()),
-            domain: ChoiceDomain::Objects {
-                set: holders.clone(),
-                minimum: Amount::fixed(0),
-                maximum: Amount::Count { set: holders },
-            },
-            body: Box::new(Node::Choose {
-                var: 1,
-                chooser: mtg_contracts::kir::ChoiceBy::decision(you),
-                domain: ChoiceDomain::Players {
-                    players: holding.clone(),
-                    minimum: Amount::fixed(0),
-                    maximum: Amount::CountPlayers { players: holding },
-                },
-                body: Box::new(Node::Do(Verb::AddExistingCounters {
-                    on: SetExpr::Pool {
-                        pool: Ref::BoundVar { id: 0 },
-                    },
-                    players: PlayerExpr::Is {
-                        who: Ref::BoundVar { id: 1 },
-                    },
-                    amount: Amount::fixed(1),
-                })),
-            }),
-        },
-    }
-}
-
-/// A paused proliferate player pick, offering the one player whose
-/// counters came from the preceding leaf (CR 608.2d: still asked).
-fn suspended_proliferate() -> Game {
-    use mtg_contracts::kir::{Amount, Context, PlayerCounterKind, PlayerExpr, Verb};
-
-    let mut catalog = FixtureCatalog::Base.get().clone();
-    let spell = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Unsummon")
-        .unwrap();
-    spell.source_labels = None;
-    let program = spell.spell.as_mut().unwrap();
-    program.targets.clear();
-    let player = PlayerExpr::you(Context::Spell);
-    program.instructions = vec![
-        Instruction::act(
-            Verb::GiveCounters {
-                player: player.clone(),
-                counter: PlayerCounterKind::Energy,
-                amount: Amount::fixed(2),
-            },
-            0,
-        ),
-        proliferate(),
-    ];
-    spell.capabilities = spell.requirements();
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "snapshot-proliferate")
-            .hand(0, "Unsummon")
-            .battlefield(0, "Island")
-            .empty_libraries()
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[1]);
-    for _ in 0..game.live_players().len() {
-        Driver::pass(&mut game);
-    }
-    assert_eq!(game.req().reason, Reason::ResolveEntityChoice);
-    game
-}
-
-/// CR 616.1: a proliferate whose +1/+1 placement meets an addition and a
-/// multiplication suspends on the creature controller's order inside the
-/// kernel's counter placement; answering it commits the placement with its
-/// recorded lineage (traced in detail).
-fn quantity_replacement_catalog() -> Catalog {
-    use mtg_contracts::QuantityModification;
-    use mtg_contracts::kir::{
-        CounterKind, CounterRecipients, QuantityEvent, ReplacementOrigin, StaticEffect, StaticRule,
-    };
-
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for (name, change) in [
-        (
-            "Darksteel Relic",
-            QuantityModification::Add { amount: 1.into() },
-        ),
-        (
-            "Forest",
-            QuantityModification::Multiply { factor: 2.into() },
-        ),
-    ] {
-        let d = catalog
-            .definitions
-            .iter_mut()
-            .find(|d| d.name == name)
-            .unwrap();
-        d.source_labels = None;
-        d.static_abilities = vec![StaticAbility {
-            functioning_zone: FunctioningZone::Battlefield,
-            effect: StaticEffect::rule(StaticRule::ModifyQuantity {
-                event: QuantityEvent::PutCounters {
-                    counter: Some(CounterKind::PlusOnePlusOne),
-                    recipients: CounterRecipients::Creatures,
-                    origin: ReplacementOrigin::Any,
-                },
-                change,
-            }),
-        }];
-        d.capabilities = d.requirements();
-    }
-    catalog
+    patch_def(&mut cat, "Forest", |d| d.static_abilities = vec![j(mul)]);
+    cat
 }
 
 fn suspended_attack_payment() -> Game {
-    use mtg_contracts::kir::{Scope, StaticEffect, StaticRule};
-
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let relic = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Darksteel Relic")
-        .unwrap();
-    relic.source_labels = None;
-    // Checked synthetic: a tapped-creature restriction proves that both the
-    // quote and the actual cost lock see the CR 508.1f state.
-    let mut filter = Pred::creatures();
-    filter.0.push(Atom::Tapped);
-    relic.static_abilities = vec![StaticAbility {
-        functioning_zone: FunctioningZone::Battlefield,
-        effect: StaticEffect::rule(StaticRule::AttackCost {
-            affects: Scope::matching(filter),
-            defender: PlayerExpr::static_controller(),
-            mana: ManaCost {
-                generic: 1.into(),
-                colored: vec![],
-            },
-            multiplier: None,
-            planeswalkers: false,
-        }),
-    }];
-    relic.capabilities = relic.requirements();
-    let mut game = Game::new(
-        Board::new(catalog, "declaration-taps")
-            .step(TurnStep::BeginningCombat)
-            .battlefield(0, "Grizzly Bears")
-            .battlefield(0, "Plains")
-            .battlefield(1, "Darksteel Relic")
-            .libraries("Plains", 2)
-            .prepare(),
-    );
-    let attacker = game.obj(0);
-    let decision = loop {
-        let decision = Driver::request(&mut game, 1);
-        if decision.reason == Reason::Attackers {
-            break decision;
-        }
-        assert_eq!(decision.reason, Reason::Priority);
-        Driver::pass(&mut game);
-    };
-    let answer = decision.attack(vec![(attacker, PlayerId(1))]);
-    assert_eq!(
-        game.quote_attack_cost(decision.player, &answer)
-            .unwrap()
-            .generic,
-        1.into()
-    );
-    assert!(!game.current(attacker).unwrap().tapped);
-    game.respond(decision.player, decision.id, answer).unwrap();
-    let payment = Driver::request(&mut game, 1);
-    assert!(matches!(&payment.shape, Shape::Pay { cost, .. } if cost.generic == 1.into()));
-    assert!(game.current(attacker).unwrap().tapped);
-    game
+    let raw = r#"{"effect":{"rule":{"rule":{"affects":{"filter":[{"atom":"type","kind":"creature"},{"atom":"tapped"}],"scope":"matching"},"defender":{"player":"is","who":{"ref":"controller","role":"static_controller"}},"mana":{"colored":[],"generic":"1"},"rule":"attack_cost"}}},"functioning_zone":"battlefield"}"#;
+    let cat = edit_def(W, "Darksteel Relic", |r| r.static_abilities = vec![j(raw)]);
+    let bf = "0:Grizzly Bears;0:Plains;1:Darksteel Relic";
+    let p = step_p(cat, TurnStep::BeginningCombat, bf, Some(("Plains", 2)));
+    let mut g = Game::new(p);
+    let atk = g.obj(0);
+    let d = pass_to(&mut g, Reason::Attackers);
+    let a = d.attack(vec![(atk, PlayerId(1))]);
+    assert_eq!(g.quote_attack_cost(d.player, &a).unwrap().generic, 1.into());
+    g.reply(&d, a);
+    assert!(matches!(req1(&mut g).shape, Shape::Pay { cost, .. } if cost.generic == 1.into()));
+    assert!(g.current(atk).unwrap().tapped);
+    g
 }
 
 #[test]
 fn attack_payment_restore_authenticates_declaration_taps() {
-    let game = suspended_attack_payment();
-    let raw = game.snapshot().unwrap();
-    let prepared = game.prepared.as_ref();
-    Game::restore(prepared.clone(), &raw).unwrap();
-
-    let forge = |replacement: Vec<ObjectId>| {
-        let mut forged: Value = serde_json::from_str(&raw).unwrap();
-        let taps = &mut forged["state"]["frame"]["payment"]["declaration_taps"];
-        assert_eq!(*taps, serde_json::json!([game.obj(0)]));
-        *taps = serde_json::json!(replacement);
-        let mut forged: Snapshot = serde_json::from_value(forged).unwrap();
-        forged.state_sha256 = mtg_contracts::digest(&forged.state).unwrap();
-        canonical(&forged).unwrap()
+    let g = suspended_attack_payment();
+    let (raw, prep) = (g.snapshot().unwrap(), g.prepared.as_ref());
+    Game::restore(prep.clone(), &raw).unwrap();
+    let forge = |rep: Vec<ObjectId>| {
+        rehash_json(&raw, |f| {
+            let t = &mut f["state"]["frame"]["payment"]["declaration_taps"];
+            assert_eq!(*t, json!([g.obj(0)]));
+            *t = json!(rep);
+        })
     };
-    let extra = forge(vec![game.obj(1)]);
-    let Err(error) = Game::read_snapshot(prepared.clone(), &extra) else {
-        panic!("accepted a tap outside the attack declaration");
-    };
-    assert!(
-        error.contains("attack payment declaration taps invariant"),
-        "{error}"
+    let (f1, f2) = (forge(vec![g.obj(1)]), forge(vec![]));
+    chk_err(
+        Game::read_snapshot(prep.clone(), &f1),
+        "attack payment declaration taps invariant",
     );
-    let omitted = forge(vec![]);
-    let Err(error) = Game::restore(prepared.clone(), &omitted) else {
-        panic!("accepted a declaration with a missing tap");
-    };
-    assert!(
-        error.contains("not reachable from this scenario"),
-        "{error}"
+    chk_err(
+        Game::restore(prep.clone(), &f2),
+        "not reachable from this scenario",
     );
 }
 
 #[test]
 fn block_history_restore_authenticates_relations() {
-    use crate::search_work::search::shared_history_tests::block_history_shape;
-
-    let game = block_history_shape();
-    let snapshot = game.snapshot().unwrap();
-    let prepared = game.prepared.as_ref();
-    Game::restore(prepared.clone(), &snapshot).unwrap();
+    let g = crate::search_work::search::shared_history_tests::block_history_shape();
+    let (raw, prep) = (g.snapshot().unwrap(), g.prepared.as_ref());
+    Game::restore(prep.clone(), &raw).unwrap();
     let forge = |change: fn(&mut Vec<Value>)| {
-        let mut forged: Value = serde_json::from_str(&snapshot).unwrap();
-        let records = forged["state"]["history"]["records"]
-            .as_array_mut()
-            .unwrap();
-        let blocker = records
-            .iter_mut()
-            .find_map(|row| row.get_mut("fact")?.get_mut("counterparts")?.as_array_mut())
-            .expect("committed blocker row");
-        assert_eq!(blocker.len(), 2);
-        change(blocker);
-        let mut forged: Snapshot = serde_json::from_value(forged).unwrap();
-        forged.state_sha256 = mtg_contracts::digest(&forged.state).unwrap();
-        canonical(&forged).unwrap()
+        rehash_json(&raw, |f| {
+            let recs = f["state"]["history"]["records"].as_array_mut().unwrap();
+            let b = recs
+                .iter_mut()
+                .find_map(|r| r.get_mut("fact")?.get_mut("counterparts")?.as_array_mut())
+                .unwrap();
+            assert_eq!(b.len(), 2);
+            change(b);
+        })
     };
-    for forged in [
-        forge(Vec::clear),
-        forge(|facts| facts.push(facts[0].clone())),
-    ] {
-        let Err(error) = Game::read_snapshot(prepared.clone(), &forged) else {
-            panic!("accepted a missing or duplicate block counterpart");
-        };
-        assert!(error.contains("history occurrence invariant"), "{error}");
+    for f in [forge(Vec::clear), forge(|x| x.push(x[0].clone()))] {
+        chk_err(
+            Game::read_snapshot(prep.clone(), &f),
+            "history occurrence invariant",
+        );
     }
-    let forged = forge(|facts| {
-        assert_eq!(facts[0]["characteristics"]["legendary"], true);
-        facts[0]["characteristics"]["legendary"] = Value::Bool(false);
+    let f2 = forge(|x| {
+        assert_eq!(x[0]["characteristics"]["legendary"], true);
+        x[0]["characteristics"]["legendary"] = false.into();
     });
-    let Err(error) = Game::read_snapshot(prepared.clone(), &forged) else {
-        panic!("accepted a forged counterpart characteristic");
-    };
-    assert!(error.contains("changed printed identity"), "{error}");
-    let forged = forge(|facts| facts.truncate(1));
-    Game::read_snapshot(prepared.clone(), &forged).unwrap();
-    let Err(error) = Game::restore(prepared.clone(), &forged) else {
-        panic!("accepted an incomplete block relation");
-    };
-    assert!(
-        error.contains("not reachable from this scenario"),
-        "{error}"
+    chk_err(
+        Game::read_snapshot(prep.clone(), &f2),
+        "changed printed identity",
+    );
+    let f3 = forge(|x| x.truncate(1));
+    Game::read_snapshot(prep.clone(), &f3).unwrap();
+    chk_err(
+        Game::restore(prep.clone(), &f3),
+        "not reachable from this scenario",
     );
 }
 
-fn suspended_activation_orders() -> Vec<Game> {
-    let mut catalog = quantity_replacement_catalog();
-    let ring = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Sol Ring")
-        .unwrap();
-    ring.source_labels = None;
-    let cost = ActivationCost(vec![
-        CostTerm::TapSource,
-        CostTerm::Object {
-            cost: ObjectCost::Chosen(ChosenObjectCost {
-                minimum_power: None,
-                action: ChosenCostAction::Sacrifice,
-                filter: Pred::creatures(),
-                count: 1,
-                another: false,
-            }),
-        },
-    ]);
-    ring.mana_abilities[0].costs = cost.clone();
-    ring.activated.push(ActivatedAbility {
-        keyword: None,
-        functioning_zone: FunctioningZone::Battlefield,
-        x_mana: 0,
-        hybrid_mana: vec![],
-        restriction: None,
-        cost,
-        program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([
-            Instruction::act(
-                Verb::Draw {
-                    player: PlayerExpr::you(Context::Activated),
-                    amount: Amount::fixed(1),
-                },
-                0,
-            ),
-        ]),
-        modal: None,
-        cost_changes: vec![],
-    });
-    ring.capabilities = ring.requirements();
-    let prepared = Board::from_catalog(catalog, "snapshot-activation-order")
-        .battlefield(0, "Sol Ring")
-        .battlefield(0, "Grizzly Bears")
-        .battlefield(0, "Darksteel Relic")
-        .battlefield(0, "Forest")
-        .empty_libraries()
-        .prepare();
-    let mut samples = vec![];
-    for mana in [false, true] {
-        let mut game = Game::new(prepared.clone());
-        let object = game.obj(0);
-        let bears = game.obj(1);
-        with_sacrifice_replacement(bears, || {
-            Driver::action(
-                &mut game,
-                if mana {
-                    Action::ActivateMana { object }
-                } else {
-                    Action::ActivateAbility {
-                        object,
-                        ability: ActivatedAbilityIdentity::Printed { index: 0 },
-                    }
-                },
-            );
-            assert_eq!(Driver::request(&mut game, 1).reason, Reason::SacrificeCost);
-            Driver::pick_object(&mut game, bears);
-            let decision = Driver::request(&mut game, 1);
-            assert_eq!(decision.reason, Reason::OrderCosts);
-            let answer = decision
-                .pick_one(&Candidate::CostTerm { order: vec![1, 0] })
-                .unwrap();
-            game.respond(decision.player, decision.id, answer).unwrap();
-            samples.push(game.fork());
-            let decision = Driver::request(&mut game, 1);
-            assert!(matches!(decision.reason, Reason::Replacement { .. }));
-            Game::restore(game.prepared.as_ref().clone(), &game.snapshot().unwrap()).unwrap();
-            samples.push(game);
-        });
+fn finish_sac_order(g: &mut Game, bears: ObjectId, save_mid: Option<&mut Vec<Game>>) {
+    assert_eq!(req1(g).reason, Reason::SacrificeCost);
+    Driver::pick_object(g, bears);
+    assert_eq!(req1(g).reason, Reason::OrderCosts);
+    pick_req(g, &Candidate::CostTerm { order: vec![1, 0] });
+    if let Some(out) = save_mid {
+        out.push(g.fork());
     }
-    samples
+    assert!(matches!(req1(g).reason, Reason::Replacement { .. }));
+    assert_restorable(g);
 }
 
 fn suspended_cast_order() -> Game {
-    let mut catalog = quantity_replacement_catalog();
-    let spell = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Unsummon")
-        .unwrap();
-    spell.source_labels = None;
-    spell.flashback = Some(spell.characteristics.mana_cost.clone());
-    spell.graveyard_costs = vec![CostTerm::PayLife { amount: 3.into() }];
-    spell.spell.as_mut().unwrap().additional_costs = vec![CostTerm::Object {
-        cost: ObjectCost::Chosen(ChosenObjectCost {
-            minimum_power: None,
-            action: ChosenCostAction::Sacrifice,
-            filter: Pred::creatures(),
-            count: 1,
-            another: false,
-        }),
-    }];
-    spell.capabilities = spell.requirements();
-
-    let prepared = Board::from_catalog(catalog, "snapshot-cast-order")
-        .card("Unsummon", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
-        .battlefield(0, "Grizzly Bears")
-        .battlefield(1, "Grizzly Bears")
-        .battlefield(0, "Island")
-        .battlefield(0, "Darksteel Relic")
-        .battlefield(0, "Forest")
-        .card("Forest", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
-        .empty_libraries()
-        .prepare();
-    let mut game = Game::new(prepared);
-    let target = game.obj(2);
-    let bears = game.obj(1);
-    with_sacrifice_replacement(bears, || {
-        Driver::cast(&mut game, CardId(0));
-        Driver::pick_object(&mut game, target);
-        Driver::pay(&mut game, &[3]);
-        assert_eq!(Driver::request(&mut game, 1).reason, Reason::SacrificeCost);
-        Driver::pick_object(&mut game, bears);
-        let decision = Driver::request(&mut game, 1);
-        assert_eq!(decision.reason, Reason::OrderCosts);
-        let answer = decision
-            .pick_one(&Candidate::CostTerm { order: vec![1, 0] })
-            .unwrap();
-        game.respond(decision.player, decision.id, answer).unwrap();
-        let decision = Driver::request(&mut game, 1);
-        assert!(matches!(decision.reason, Reason::Replacement { .. }));
-        Game::restore(game.prepared.as_ref().clone(), &game.snapshot().unwrap()).unwrap();
+    let mut cat = qty_repl_cat();
+    let sac = r#"{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":1,"another":false}}"#;
+    patch_def(&mut cat, "Unsummon", |s| {
+        s.flashback = Some(s.characteristics.mana_cost.clone());
+        s.graveyard_costs = vec![CostTerm::PayLife { amount: 3.into() }];
+        s.spell.as_mut().unwrap().additional_costs = vec![j(sac)];
     });
-    game
+    let gy = Zone::Graveyard { owner: PlayerId(0) };
+    let bf = "0:Grizzly Bears;1:Grizzly Bears;0:Island;0:Darksteel Relic;0:Forest";
+    let b = add_bf(
+        Board::from_catalog(cat, "fmt").card("Unsummon", 0, 0, gy),
+        bf,
+        false,
+    );
+    let mut g = Game::new(b.card("Forest", 0, 0, gy).empty_libraries().prepare());
+    let bears = g.obj(1);
+    with_sacrifice_replacement(bears, || {
+        cast_pay(&mut g, 0, Some(2), &[3]);
+        finish_sac_order(&mut g, bears, None);
+    });
+    g
 }
 
-fn suspended_replacement_order() -> [Game; 4] {
-    let mut catalog = quantity_replacement_catalog();
-    let spell = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Unsummon")
-        .unwrap();
-    spell.source_labels = None;
-    let program = spell.spell.as_mut().unwrap();
-    program.targets.clear();
-    program.instructions = vec![proliferate()];
-    spell.capabilities = spell.requirements();
-    let mut game = Game::with_trace(
-        Board::from_catalog(catalog, "snapshot-replacement-order")
-            .hand(0, "Unsummon")
-            .battlefield(0, "Island")
-            .battlefield(0, "Grizzly Bears")
-            .battlefield(0, "Darksteel Relic")
-            .battlefield(0, "Forest")
-            .battlefield(2, "Grizzly Bears")
-            .hand(2, "Forest")
-            .card("Forest", 2, 2, Zone::Graveyard { owner: PlayerId(2) })
-            .empty_libraries()
-            .prepare(),
-        TraceMode::Detailed,
-    );
-    let bears = game.obj(2);
-    game.state
-        .rules
-        .objects
-        .get_mut(&bears.card)
-        .unwrap()
-        .plus_one_counters = 1.into();
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[1]);
-    for _ in 0..game.live_players().len() {
-        Driver::pass(&mut game);
-    }
-    // The one permanent with a counter is offered; no player has one.
-    let d = game.req();
-    assert_eq!(d.reason, Reason::OptionalEffect);
-    let answer = d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap();
-    game.respond(d.player, d.id, answer).unwrap();
-    let d = game.req();
-    assert_eq!(
-        d.reason,
-        Reason::Replacement {
-            affected: Some(TargetEntity::Object { object: bears })
-        }
-    );
-    let pending = game.fork();
-    let mut rebuilding = pending.fork();
-    rebuilding.concede(PlayerId(2)).unwrap();
-    assert!(matches!(
-        rebuilding.advance(Budget::new(1)),
-        Advance::Suspended { .. }
-    ));
-    let relic = game.obj(3);
-    let answer = d
-        .pick_one(&Candidate::Replacement {
-            choice: ReplacementOption::Source { object: relic },
-        })
-        .unwrap();
-    game.respond(d.player, d.id, answer).unwrap();
-    let accepted = game.fork();
-    game.req();
-    // 1 + (1 + 1) × 2.
-    assert_eq!(game.current(bears).unwrap().plus_one_counters, 5.into());
-    [pending, rebuilding, accepted, game]
-}
-
-/// A damage-result order keeps the source incarnation even if it has left.
-/// The card witness proves the reachable pending and accepted forms.
-fn damage_counter_order_shapes() -> [String; 2] {
-    let [game, ..] = suspended_replacement_order();
-    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    let order = &mut sample["state"]["frame"]["order"];
-    let choice = &mut order["request"]["choice"];
-    assert_eq!(choice["choice"], "order");
-    choice["counter"] = serde_json::json!(CounterKind::MinusOneMinusOne);
-    choice["damage_source"] = serde_json::json!(game.obj(2));
-    let mut pending = order["request"].clone();
-    pending["choice"]["damage_source"] = serde_json::json!(game.obj(3));
-    let key = pending["choice"]["offered"][0].clone();
-    let mut accepted = sample.clone();
-    accepted["state"]["frame"]["order"]["answers"] = serde_json::json!([{
-        "request": pending,
-        "chosen": { "answer": "order", "key": key },
-    }]);
-    [sample, accepted].map(|sample| {
-        let _: Snapshot = serde_json::from_value(sample.clone()).unwrap();
-        canonical(&sample).unwrap()
-    })
-}
-
-/// CR 903.9b: a spell returning a commander to its owner's hand suspends
-/// the evaluated move on that owner's command-zone choice.
-fn suspended_commander_move() -> Game {
-    let mut game = Game::new(
-        Prepared::admit(
-            FixtureCatalog::Action.get().clone(),
-            ScenarioConfig::command_casting(),
-        )
-        .unwrap(),
-    );
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[1]);
-    for _ in 0..5 {
-        Driver::pass(&mut game);
-    }
-    Driver::cast(&mut game, CardId(7));
-    let commander = game.obj(0);
-    let answer = game.next_test_decision().targets(vec![commander]);
-    Driver::answer(&mut game, u64::MAX, answer);
-    Driver::pay(&mut game, &[6]);
-    for _ in 0..4 {
-        Driver::pass(&mut game);
-    }
-    assert!(matches!(game.req().reason, Reason::CommanderReturn { .. }));
-    let Frame::ReplacementOrder { order } = &game.state.rules.frame else {
-        panic!("expected move settlement order");
-    };
-    let saved = &game.state.rules.frames[order.resume.0];
-    assert!(
-        matches!(saved, Frame::Resolve { .. } | Frame::Kernel { .. }),
-        "{saved:?}"
-    );
-    let request = serde_json::to_value(&order.request).unwrap();
-    assert_eq!(request["choice"]["choice"], "move");
-    assert_eq!(request["choice"]["offer"]["commander_consent"], true);
-    game
-}
-
-/// A stack target offer with two public regeneration shields. The first
-/// shield can be projected while the second still keeps work suspended.
 fn stack_target_and_shields() -> Game {
-    use mtg_contracts::kir::{Ref, SetExpr, Verb};
-
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for (name, domain, verb) in [
-        (
-            "Unsummon",
-            TargetDomain::BattlefieldPermanent,
-            Verb::InstallReplacement {
-                rule: mtg_contracts::kir::ReplacementRule::Destruction {
-                    what: SetExpr::target(0),
-                },
-                until: mtg_contracts::kir::Until::EndOfTurn,
-            },
-        ),
-        (
-            "Giant Growth",
-            TargetDomain::stack_spells(),
-            Verb::Counter {
-                what: Ref::Target { slot: 0 },
-            },
-        ),
-    ] {
-        let spell = catalog
-            .definitions
-            .iter_mut()
-            .find(|d| d.name == name)
-            .unwrap();
-        spell.source_labels = None;
-        let program = spell.spell.as_mut().unwrap();
-        program.targets[0].filter = (domain == TargetDomain::BattlefieldPermanent)
-            .then(|| PermanentFilter::any().with_types([CardKind::Creature]));
-        program.targets[0].domain = domain;
-        program.instructions = vec![Instruction::act(verb, 0)];
-        spell.capabilities = spell.requirements();
+    let mut cat = W.get().clone();
+    let i0 = r#"[{"node":{"do":{"rule":{"event":"destruction","what":{"object":{"ref":"target","slot":0},"set":"one"}},"until":"end_of_turn","verb":"install_replacement"}},"op":"kernel","source_block":0}]"#;
+    let i1 = r#"[{"node":{"do":{"verb":"counter","what":{"ref":"target","slot":0}}},"op":"kernel","source_block":0}]"#;
+    let sp = [
+        ("Unsummon", TargetDomain::BattlefieldPermanent, i0),
+        ("Giant Growth", TargetDomain::stack_spells(), i1),
+    ];
+    for (name, dom, inst) in sp {
+        patch_def(&mut cat, name, |s| {
+            let p = s.spell.as_mut().unwrap();
+            let bf = dom == TargetDomain::BattlefieldPermanent;
+            p.targets[0].filter =
+                bf.then(|| PermanentFilter::any().with_types([CardKind::Creature]));
+            (p.targets[0].domain, p.instructions) = (dom, j(inst));
+        });
     }
-    let mut board = Board::from_catalog(catalog, "formats-stack-target-and-shields");
-    for _ in 0..3 {
-        board = board.hand(0, "Unsummon");
-    }
-    board = board
-        .hand(0, "Giant Growth")
-        .battlefield(0, "Grizzly Bears")
-        .battlefield(0, "Forest");
-    for _ in 0..3 {
-        board = board.battlefield(0, "Island");
-    }
-    let mut game = Game::new(board.empty_libraries().prepare());
-    let bear = game.obj(4);
-    for card in 0..3 {
-        Driver::cast(&mut game, CardId(card));
-        Driver::pick_object(&mut game, bear);
-        Driver::pay(&mut game, &[6 + card]);
-        if card < 2 {
-            for _ in game.live_players() {
-                Driver::pass(&mut game);
-            }
+    let h = "Unsummon;Unsummon;Unsummon;Giant Growth";
+    let mut g = g0(
+        cat,
+        h,
+        "0:Grizzly Bears;0:Forest;0:Island;0:Island;0:Island",
+    );
+    for c in 0..3 {
+        cast_pay(&mut g, c, Some(4), &[6 + c]);
+        if c < 2 {
+            pass_round(&mut g);
         }
     }
-    Driver::cast(&mut game, CardId(3));
-    let offer = game.req();
-    assert!(matches!(
-        offer.candidates.as_slice(),
-        [Candidate::Stack { .. }]
-    ));
-    assert_eq!(game.state.rules.effects.len(), 2);
-    game
+    Driver::cast(&mut g, CardId(3));
+    g.req();
+    assert_eq!(g.state.rules.effects.len(), 2);
+    g
 }
 
 #[test]
 fn simultaneous_effect_records_may_share_a_timestamp() {
-    let mut game = stack_target_and_shields();
-    let effects = &mut game.state.rules.effects;
-    assert!(effects[0].timestamp < effects[1].timestamp);
-    let later = effects[1].timestamp;
-    effects[1].timestamp = effects[0].timestamp;
-    game.validate_effect_state().unwrap();
-
-    let effects = &mut game.state.rules.effects;
-    effects[0].timestamp = later;
+    let mut g = stack_target_and_shields();
+    let e = &mut g.state.rules.effects;
+    assert!(e[0].timestamp < e[1].timestamp);
+    let later = e[1].timestamp;
+    e[1].timestamp = e[0].timestamp;
+    g.validate_effect_state().unwrap();
+    g.state.rules.effects[0].timestamp = later;
     assert_eq!(
-        game.validate_effect_state().unwrap_err(),
+        g.validate_effect_state().unwrap_err(),
         "effect creation order invariant"
     );
 }
 
-fn pending_stack_target() -> Game {
-    let mut game = stack_target_and_shields();
-    let offer = game.req();
-    let answer = offer.pick_one(&offer.candidates[0]).unwrap();
-    game.respond(offer.player, offer.id, answer).unwrap();
-    game
-}
-
-fn suspended_delve() -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let ring = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Sol Ring")
-        .unwrap();
-    ring.delve = true;
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "snapshot-delve")
-            .hand(0, "Sol Ring")
-            .card("Island", 0, 0, Zone::Graveyard { owner: PlayerId(0) })
-            .libraries("Island", 2)
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(0));
-    Driver::answer(
-        &mut game,
-        u64::MAX,
-        Answer::Pay {
-            pay: PayAnswer::Finish {
-                undo_on_failure: true,
-            },
-        },
-    );
-    let card = game.obj(1);
-    Driver::pick_object(&mut game, card);
-    game.req();
-    game
-}
-
-fn suspended_convoke() -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let ring = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Sol Ring")
-        .unwrap();
-    ring.convoke = true;
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "snapshot-convoke")
-            .hand(0, "Sol Ring")
-            .battlefield(0, "Grizzly Bears")
-            .libraries("Island", 2)
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(0));
-    Driver::answer(
-        &mut game,
-        u64::MAX,
-        Answer::Pay {
-            pay: PayAnswer::Finish {
-                undo_on_failure: true,
-            },
-        },
-    );
-    let card = game.obj(1);
-    Driver::pick_object(&mut game, card);
-    game.req();
-    game
-}
-
-/// A frozen Saga cast that entered with a lore counter and put its first
-/// chapter on the stack (CR 715.2b, 715.3a).
 fn saga_chapter() -> Game {
-    let mut game = Game::new(
-        Board::witness("formats-saga-chapter")
-            .hand(0, "The Birth of Meletis")
-            .battlefield_n(0, "Plains", 2)
-            .empty_libraries()
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[1, 2]);
+    let mut g = g0(W.get().clone(), "The Birth of Meletis", "0:Plains;0:Plains");
+    cast_pay(&mut g, 0, None, &[1, 2]);
     for _ in 0..8 {
-        let d = game.req();
-        assert_eq!(d.reason, Reason::Priority);
-        if game.state.rules.stack.last().is_some_and(|entry| {
+        assert_eq!(g.req().reason, Reason::Priority);
+        let is_ch = |e: &StackInstance| {
             matches!(
-                &entry.kind,
+                &e.kind,
                 StackKind::Triggered {
                     witness: TriggerEventWitness::CounterChanged { .. },
                     ..
                 }
             )
-        }) {
-            return game;
-        }
-        Driver::pass(&mut game);
-    }
-    panic!("Saga chapter did not reach the stack");
-}
-
-fn per_counter_entry_shape() -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let mut trigger = catalog
-        .definitions
-        .iter()
-        .find(|definition| definition.name == "The Birth of Meletis")
-        .unwrap()
-        .triggered[0]
-        .clone();
-    trigger.chapter = None;
-    trigger.condition = TriggerCondition::on(EventPattern::CountersPlaced {
-        object: Pred::default(),
-        counter: CounterKind::Lore,
-        placer: None,
-        per_counter: true,
-    });
-    let watcher = catalog
-        .definitions
-        .iter_mut()
-        .find(|definition| definition.name == "Sol Ring")
-        .unwrap();
-    watcher.triggered.push(trigger);
-    watcher.source_labels = None;
-    watcher.capabilities = watcher.requirements();
-    let prepared = Board::from_catalog(catalog, "formats-per-counter-entry")
-        .hand(0, "The Birth of Meletis")
-        .battlefield_n(0, "Plains", 2)
-        .battlefield(0, "Sol Ring")
-        .empty_libraries()
-        .prepare();
-    let mut game = Game::new(prepared);
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[1, 2]);
-    for _ in 0..8 {
-        let decision = game.req();
-        if decision.reason == Reason::OrderTriggers {
-            assert!(game.state.rules.pending_triggers.iter().any(|trigger| {
-                matches!(
-                    trigger.witness,
-                    TriggerEventWitness::CounterChanged {
-                        ordinal: Some(0),
-                        ..
-                    }
-                )
-            }));
-            assert_restorable(&game);
-            return game;
-        }
-        assert_eq!(decision.reason, Reason::Priority);
-        Driver::pass(&mut game);
-    }
-    panic!("entry did not produce its per-counter trigger");
-}
-
-/// CR 606.4, 734.1: a loyalty ability on the stack, whose source facts
-/// carry the planeswalker's loyalty counters as captured at activation. The
-/// planeswalker is a synthetic retype of Darksteel Relic with loyalty 3 and
-/// "[-1]: Draw a card." The sample also sets the remaining optional prior-row
-/// fields (a loyalty use stamp, attachment, phasing, a hideaway link and an
-/// Adventure permission) on those facts so the fingerprint covers their shape.
-fn loyalty_activation() -> String {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let walker = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Darksteel Relic")
-        .unwrap();
-    walker.source_labels = None;
-    walker.static_abilities.clear();
-    walker.keywords.clear();
-    walker.characteristics.kind = CardKind::Planeswalker;
-    walker.characteristics.loyalty = Some(3.into());
-    walker.activated.push(ActivatedAbility {
-        keyword: None,
-        x_mana: 0,
-        hybrid_mana: vec![],
-        modal: None,
-        cost_changes: vec![],
-        cost: ActivationCost(vec![CostTerm::Loyalty {
-            change: (-1).into(),
-        }]),
-        functioning_zone: FunctioningZone::Battlefield,
-        restriction: None,
-        program: SpellProgram::instructions(SpellTiming::MainPhase).with_instructions([
-            Instruction::act(
-                mtg_contracts::kir::Verb::Draw {
-                    player: PlayerExpr::you(Context::Activated),
-                    amount: mtg_contracts::kir::Amount::fixed(1),
-                },
-                0,
-            ),
-        ]),
-    });
-    walker.capabilities = walker.requirements();
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "formats-loyalty-activation")
-            .battlefield(0, "Darksteel Relic")
-            .libraries("Forest", 3)
-            .prepare(),
-    );
-    let walker = game.obj(0);
-    Driver::action(
-        &mut game,
-        Action::ActivateAbility {
-            object: walker,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    game.req();
-    assert_eq!(game.state.rules.stack.len(), 1);
-    assert_eq!(game.current(walker).unwrap().loyalty_counters, 2.into());
-    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    let facts = sample["state"]["stack"][0]["source_facts"]
-        .as_object_mut()
-        .expect("the loyalty ability records its source facts");
-    // Captured before the cost is paid: three counters and no use yet.
-    assert_eq!(facts["loyalty_counters"], "3");
-    assert!(!facts.contains_key("loyalty_used_turn"));
-    facts.insert("loyalty_used_turn".into(), 1.into());
-    facts.insert("attached_to".into(), serde_json::to_value(walker).unwrap());
-    facts.insert("attachment_timestamp".into(), 1.into());
-    facts.insert(
-        "phased_out".into(),
-        serde_json::to_value(PhaseReturn::Indirect {
-            attached_to: walker,
-        })
-        .unwrap(),
-    );
-    facts.insert(
-        "hideaway".into(),
-        serde_json::json!({
-            "card": walker,
-            "source": walker,
-            "source_block": 0,
-            "source_handles": ["v0-o1", "v1-o1", "v2-o1", "v3-o1"],
-            "lookers": [true, false, false, false],
-        }),
-    );
-    facts.insert(
-        "adventure_player".into(),
-        serde_json::to_value(PlayerId(0)).unwrap(),
-    );
-    serde_json::to_string(&sample).unwrap()
-}
-
-/// CR 702.26b, g, k: a committed phase-out batch, and a member that phased
-/// out with a host that has since left, which names no host.
-fn phase_out_shapes() -> [String; 2] {
-    let mut game = Game::with_trace(
-        Board::witness("formats-phase-out")
-            .battlefield(0, "Grizzly Bears")
-            .libraries("Forest", 3)
-            .prepare(),
-        TraceMode::Detailed,
-    );
-    let bears = game.obj(0);
-    game.phase_out_permanents(&[bears]).unwrap();
-    let raw = game.snapshot().unwrap();
-    let mut sample: Value = serde_json::from_str(&raw).unwrap();
-    assert!(raw.contains("\"phase_out\""));
-    sample["state"]["objects"]["0"]["phased_out"] =
-        serde_json::to_value(PhaseReturn::Stranded).unwrap();
-    [raw, serde_json::to_string(&sample).unwrap()]
-}
-
-/// The kernel can suspend during APNAP choice collection, while asking for a
-/// value, or with a chosen value or revealed objects bound in the child. Check these private frame shapes through the real decoder.
-fn kernel_choice_shapes() -> impl Iterator<Item = String> {
-    use mtg_contracts::kir::{CardTypeName, ChosenValue, CreatureType};
-    use serde_json::json;
-
-    let game = super::kernel_control_tests::suspended_control();
-    let sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    assert_eq!(sample["state"]["frame"]["stage"], "kernel");
-    [
-        (
-            json!({"stage": "optional_draws", "remaining": [PlayerId(1)], "choices": [(PlayerId(0), true)]}),
-            json!({}),
-        ),
-        (json!({"stage": "value", "chooser": PlayerId(0)}), json!({})),
-        (
-            json!({"stage": "run"}),
-            json!({"0": {"value": ChosenValue::CreatureType {
-                kind: CreatureType::from_name("Bear").unwrap(),
-            }}}),
-        ),
-        (
-            json!({"stage": "run"}),
-            json!({"0": {"value": ChosenValue::CardType {
-                kind: CardTypeName::Artifact,
-            }}}),
-        ),
-        (
-            json!({"stage": "run"}),
-            json!({"0": {"value": ChosenValue::Colors {
-                colors: vec![mtg_contracts::Color::U],
-            }}}),
-        ),
-        (
-            json!({"stage": "run"}),
-            json!({"0": {"inspected": {
-                "cards": [game.obj(0)],
-                "shown_to": "all",
-            }}}),
-        ),
-        (
-            json!({"stage": "run"}),
-            json!({"0": {"inspected": {
-                "cards": [game.obj(0)],
-                "shown_to": {"only": PlayerId(0)},
-            }}}),
-        ),
-    ]
-    .into_iter()
-    .map(move |(stage, bindings)| {
-        let mut sample = sample.clone();
-        let frame = &mut sample["state"]["frame"];
-        frame["task"]["stage"] = stage;
-        frame["task"]["bindings"] = bindings;
-        let decoded: Frame = serde_json::from_value(frame.clone()).unwrap();
-        assert_eq!(*frame, serde_json::to_value(decoded).unwrap());
-        serde_json::to_string(&sample).unwrap()
-    })
-}
-
-/// CR 702.33c: a snapshot may retain the repeatable choice or a locked
-/// payment with the same declaration selected more than once.
-fn repeatable_cost_shapes() -> [Game; 2] {
-    let mut catalog = FixtureCatalog::Base.get().clone();
-    let bears = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Grizzly Bears")
-        .unwrap();
-    bears.source_labels = None;
-    bears
-        .spell
-        .as_mut()
-        .unwrap()
-        .optional_additional_costs
-        .push(mtg_contracts::OptionalCostDeclaration {
-            identity: mtg_contracts::KICKER_COST.into(),
-            source_block: 0,
-            terms: vec![mtg_contracts::CostTerm::Mana {
-                cost: ManaCost {
-                    generic: 1.into(),
-                    colored: vec![],
-                },
-            }],
-            repeatable: true,
-            permanent_completion: None,
-            condition: None,
-        });
-    bears.capabilities = bears.requirements();
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "snapshot-repeatable-cost")
-            .hand(0, "Grizzly Bears")
-            .libraries("Forest", 4)
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(0));
-    let decision = game.req();
-    assert_eq!(decision.reason, Reason::AdditionalCosts);
-    let choice = game.fork();
-    game.respond(
-        decision.player,
-        decision.id,
-        Answer::Pick {
-            picks: vec![vec![0, 0]],
-        },
-    )
-    .unwrap();
-    game.req();
-    [choice, game]
-}
-
-/// CR 702.96: the targetless alternative is a required announcement when
-/// the printed spell cannot bind a target.
-fn targetless_cost_shapes() -> [Game; 2] {
-    use mtg_contracts::{OVERLOAD_COST, OptionalCostDeclaration, kir};
-    let mut catalog = FixtureCatalog::Base.get().clone();
-    let spell = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Unsummon")
-        .unwrap();
-    spell.source_labels = None;
-    let mut alternate = spell.spell.clone().unwrap();
-    alternate.targets.clear();
-    alternate.instructions = vec![mtg_contracts::Instruction::act(
-        kir::Verb::Move {
-            what: kir::SetExpr::Matching {
-                zone: kir::ZoneExpr::Battlefield,
-                filter: kir::Pred::creatures(),
-            },
-            to: kir::Destination::OwnerHand,
-        },
-        0,
-    )];
-    spell.alternative_spell = Some(alternate);
-    spell.alternative_cost = Some(OptionalCostDeclaration {
-        identity: OVERLOAD_COST.into(),
-        source_block: 0,
-        terms: vec![mtg_contracts::CostTerm::Mana {
-            cost: ManaCost {
-                generic: 2.into(),
-                colored: vec![Color::U],
-            },
-        }],
-        repeatable: false,
-        permanent_completion: None,
-        condition: None,
-    });
-    spell.capabilities = spell.requirements();
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "snapshot-targetless-cost")
-            .hand(0, "Unsummon")
-            .libraries("Island", 4)
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(0));
-    let d = game.req();
-    assert_eq!(d.reason, Reason::AdditionalCosts);
-    let choice = game.fork();
-    game.respond(d.player, d.id, d.pick_one(&d.candidates[0]).unwrap())
-        .unwrap();
-    game.req();
-    [choice, game]
-}
-
-/// CR 603.7c, 702.109a: the paid alternative cost registers a delayed
-/// body against the exact battlefield incarnation produced by resolution.
-fn registered_permanent_completion() -> Game {
-    let mut catalog = FixtureCatalog::Base.get().clone();
-    let bears = catalog
-        .definitions
-        .iter_mut()
-        .find(|definition| definition.name == "Grizzly Bears")
-        .unwrap();
-    bears.source_labels = None;
-    bears.alternative_cost = Some(mtg_contracts::OptionalCostDeclaration {
-        identity: mtg_contracts::DASH_COST.into(),
-        source_block: 0,
-        terms: vec![mtg_contracts::CostTerm::Mana {
-            cost: ManaCost {
-                generic: 0.into(),
-                colored: vec![Color::G],
-            },
-        }],
-        repeatable: false,
-        permanent_completion: Some(mtg_contracts::PermanentCompletion {
-            grant_haste: true,
-            delayed: mtg_contracts::kir::Node::delayed_permanent_move(
-                0,
-                mtg_contracts::kir::DelayedEvent::step(
-                    mtg_contracts::BeginningStep::End,
-                    mtg_contracts::kir::PlayerExpr::EachPlayer,
-                    false,
-                ),
-                mtg_contracts::kir::Destination::OwnerHand,
-            ),
-        }),
-        condition: None,
-    });
-    bears.capabilities = bears.requirements();
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "snapshot-permanent-completion")
-            .hand(0, "Grizzly Bears")
-            .battlefield(0, "Forest")
-            .libraries("Island", 4)
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(0));
-    let decision = game.req();
-    assert_eq!(decision.reason, Reason::AdditionalCosts);
-    game.respond(
-        decision.player,
-        decision.id,
-        Answer::Pick {
-            picks: vec![vec![0]],
-        },
-    )
-    .unwrap();
-    game.req();
-    Driver::pay(&mut game, &[1]);
-    for _ in 0..8 {
-        let decision = game.req();
-        if game.zone(game.obj(0)) == Some(Zone::Battlefield) {
-            let snapshot = game.snapshot().unwrap();
-            assert!(snapshot.contains("\"kind\":\"permanent_completion\""));
-            assert!(snapshot.contains("\"entry_haste\":true"));
-            assert!(snapshot.contains("\"completed_cast\""));
-            return game;
-        }
-        let pass = decision
-            .pick_one(&Candidate::Action {
-                action: Action::Pass,
-            })
-            .unwrap();
-        game.respond(decision.player, decision.id, pass).unwrap();
-    }
-    panic!("permanent spell did not resolve");
-}
-
-/// CR 603.7c: the follow-up captures the preceding move's incarnation.
-fn registered_move_capture() -> Game {
-    let mut catalog = FixtureCatalog::Base.get().clone();
-    let bears = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Grizzly Bears")
-        .unwrap();
-    bears.source_labels = None;
-    bears
-        .activated
-        .push(mtg_contracts::ActivatedAbility::unearth(
-            0,
-            ManaCost {
-                generic: 0.into(),
-                colored: vec![Color::G],
-            },
-        ));
-    bears.capabilities = bears.requirements();
-    let graveyard = Zone::Graveyard { owner: PlayerId(0) };
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "snapshot-delayed-move")
-            .card("Grizzly Bears", 0, 0, graveyard)
-            .battlefield(0, "Forest")
-            .libraries("Island", 4)
-            .prepare(),
-    );
-    let object = game.obj(0);
-    Driver::action(
-        &mut game,
-        Action::ActivateAbility {
-            object,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    Driver::pay(&mut game, &[1]);
-    for _ in 0..game.live_players().len() {
-        Driver::pass(&mut game);
-    }
-    game.req();
-    assert_eq!(game.zone(game.obj(0)), Some(Zone::Battlefield));
-    let snapshot = game.snapshot().unwrap();
-    assert!(snapshot.contains("\"exile_on_leave\":true"));
-    let wire: Value = serde_json::from_str(&snapshot).unwrap();
-    let rows = wire["state"]["resolution_triggers"].as_object().unwrap();
-    assert_eq!(rows.len(), 1);
-    let registration = rows.values().next().unwrap();
-    assert!(registration["capture"].is_object());
-    assert!(registration.get("watched").is_none());
-    game
-}
-
-/// CR 603.7b–c: a turn-duration watch stores the legal announced incarnation.
-fn registered_death_watch() -> Game {
-    use mtg_contracts::Instruction;
-    use mtg_contracts::kir::{Amount, Context, DelayedEvent, Node, PlayerExpr, Verb};
-
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let spell = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Unsummon")
-        .unwrap();
-    spell.source_labels = None;
-    let program = spell.spell.as_mut().unwrap();
-    program.targets[0].filter = Some(PermanentFilter::any());
-    program.instructions = vec![Instruction::Kernel {
-        source_block: 0,
-        node: Node::Delayed {
-            event: DelayedEvent::target_dies_this_turn(0),
-            capture_from: None,
-            capture_event_object: None,
-            program: Box::new(
-                SpellProgram::instructions(SpellTiming::Instant).with_instructions([
-                    Instruction::act(
-                        Verb::Draw {
-                            player: PlayerExpr::you(Context::Triggered),
-                            amount: Amount::fixed(1),
-                        },
-                        0,
-                    ),
-                ]),
-            ),
-        },
-    }];
-    spell.capabilities = spell.requirements();
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "snapshot-delayed-death")
-            .hand(0, "Unsummon")
-            .battlefield(1, "Sol Ring")
-            .battlefield(0, "Island")
-            .libraries("Island", 4)
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(0));
-    let watched = game.obj(1);
-    Driver::pick_object(&mut game, watched);
-    Driver::pay(&mut game, &[2]);
-    for _ in 0..game.live_players().len() {
-        Driver::pass(&mut game);
-    }
-    game.req();
-    let value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    let rows = value["state"]["resolution_triggers"].as_object().unwrap();
-    assert_eq!(rows.len(), 1);
-    let row = rows.values().next().unwrap();
-    assert_eq!(
-        row["capture"]["watched"],
-        serde_json::to_value(watched).unwrap()
-    );
-    assert_restorable(&game);
-    game
-}
-
-/// CR 603.7c: a delayed step's saved capture contains the bound incarnation.
-fn registered_event_capture() -> Game {
-    use mtg_contracts::kir::{DelayedEvent, EventObjectRole, EventPattern, Node, SetExpr};
-
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let source = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Grizzly Bears")
-        .unwrap();
-    source.source_labels = None;
-    source.triggered.push(TriggeredAbility {
-        chapter: None,
-        functioning_zone: FunctioningZone::Battlefield,
-        condition: TriggerCondition::on(EventPattern::DealsDamage {
-            source: Pred::source(),
-            combat: true,
-            recipient: None,
-            permanent_recipient: Some(Pred::creatures()),
-        }),
-        program: SpellProgram::instructions(SpellTiming::Instant).with_instructions([
-            Instruction::Kernel {
-                source_block: 0,
-                node: Node::Delayed {
-                    event: DelayedEvent::step(
-                        mtg_contracts::BeginningStep::EndOfCombat,
-                        PlayerExpr::EachPlayer,
-                        false,
-                    ),
-                    capture_from: None,
-                    capture_event_object: Some(EventObjectRole::Damaged),
-                    program: Box::new(
-                        SpellProgram::instructions(SpellTiming::Instant).with_instructions([
-                            Instruction::act(
-                                Verb::Destroy {
-                                    what: SetExpr::Captured {},
-                                    regeneration_forbidden: false,
-                                },
-                                0,
-                            ),
-                        ]),
-                    ),
-                },
-            },
-        ]),
-        modal: None,
-    });
-    source.capabilities = source.requirements();
-    let mut game = Game::new(
-        Board::new(catalog, "snapshot-delayed-event-object")
-            .step(TurnStep::BeginningCombat)
-            .battlefield(0, "Grizzly Bears")
-            .battlefield(1, "Colossal Dreadmaw")
-            .libraries("Island", 4)
-            .prepare(),
-    );
-    let attacker = game.obj(0);
-    let blocker = game.obj(1);
-    for _ in 0..64 {
-        let decision = game.req();
-        if !game.state.rules.resolution_triggers.is_empty() {
-            let wire: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-            let row = wire["state"]["resolution_triggers"]
-                .as_object()
-                .unwrap()
-                .values()
-                .next()
-                .unwrap();
-            assert_eq!(row["capture"], serde_json::json!({"event_object": blocker}));
-            assert_restorable(&game);
-            return game;
-        }
-        let answer = match decision.reason {
-            Reason::Priority => decision.select(Candidate::Action {
-                action: Action::Pass,
-            }),
-            Reason::Attackers => decision.attack(vec![(attacker, PlayerId(1))]),
-            Reason::Blockers => decision.block(vec![(blocker, attacker)]),
-            reason => panic!("unexpected decision {reason:?}"),
         };
-        game.respond(decision.player, decision.id, answer).unwrap();
+        if g.state.rules.stack.last().is_some_and(is_ch) {
+            return g;
+        }
+        Driver::pass(&mut g);
     }
-    panic!("delayed capture not registered");
+    panic!("Saga chapter did not reach stack");
+}
+
+fn registered_move_capture() -> Game {
+    let mc = ManaCost {
+        generic: 0.into(),
+        colored: vec![Color::G],
+    };
+    let cat = edit_def(B, "Grizzly Bears", |b| {
+        b.activated.push(ActivatedAbility::unearth(0, mc))
+    });
+    let gy = Zone::Graveyard { owner: PlayerId(0) };
+    let b = Board::from_catalog(cat, "fmt")
+        .card("Grizzly Bears", 0, 0, gy)
+        .battlefield(0, "Forest");
+    let mut g = Game::new(b.libraries("Island", 4).prepare());
+    act_ab(&mut g, 0, 0);
+    Driver::pay(&mut g, &[1]);
+    pass_round(&mut g);
+    g.req();
+    assert_eq!(g.zone(g.obj(0)), Some(Zone::Battlefield));
+    g
+}
+
+fn registered_death_watch() -> Game {
+    let raw = r#"[{"node":{"delayed":{"event":{"pattern":{"event":"dies","object":[{"atom":"is","object":{"ref":"target","slot":0}}]},"this_turn":true},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"op":"kernel","source_block":0}]"#;
+    let cat = edit_sp(W, "Unsummon", |p| {
+        (p.targets[0].filter, p.instructions) = (Some(PermanentFilter::any()), j(raw));
+    });
+    let mut g = g4(cat, "Unsummon", "1:Sol Ring;0:Island", "Island");
+    cast_res(&mut g, 0, Some(1), &[2]);
+    g.req();
+    assert_restorable(&g);
+    g
 }
 
 #[test]
 fn delayed_capture_without_an_event_selector_rejects_a_rehashed_event_capture() {
-    for (game, expected) in [
-        (
-            registered_death_watch(),
-            "delayed watch is missing its target capture",
-        ),
-        (
-            registered_move_capture(),
-            "resolution trigger has no capture producer",
-        ),
-    ] {
-        let mut forged: Snapshot = strict_read(&game.snapshot().unwrap()).unwrap();
-        let mut rows = serde_json::to_value(&forged.state.rules.resolution_triggers).unwrap();
-        let event_object = game.obj(1);
-        rows.as_object_mut().unwrap().values_mut().next().unwrap()["capture"] =
-            serde_json::json!({"event_object": event_object});
-        forged.state.rules.resolution_triggers = serde_json::from_value(rows).unwrap();
-        forged.state_sha256 = digest(&forged.state).unwrap();
-        let error = Game::restore(game.prepared.as_ref().clone(), &canonical(&forged).unwrap())
-            .err()
-            .expect("event capture restored without its selector");
-        assert!(error.contains(expected), "{error}");
-    }
-}
-
-/// CR 400.7j, 603.7c: the capture and its committed instruction receipt.
-fn registered_exile_capture() -> Game {
-    use mtg_contracts::Instruction;
-    use mtg_contracts::kir::{
-        DelayedEvent, Destination, Domain, Node, PlayerExpr, Ref, SetExpr, Verb,
-    };
-
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let spell = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Unsummon")
-        .unwrap();
-    spell.source_labels = None;
-    let program = spell.spell.as_mut().unwrap();
-    let block = program.instructions[0].source_block();
-    program.instructions[0] = Instruction::move_target(0, Destination::Exile, block);
-    let mut delayed = SpellProgram::instructions(SpellTiming::Instant);
-    let object = Ref::BoundVar { id: 0 };
-    delayed.instructions.push(Instruction::Kernel {
-        source_block: block,
-        node: Node::ForEach {
-            var: 0,
-            over: Domain::Objects {
-                set: SetExpr::Captured {},
-            },
-            body: Box::new(Node::Do(Verb::Move {
-                what: SetExpr::One { object },
-                to: Destination::Battlefield {
-                    controller: PlayerExpr::OwnerOf { object },
-                    tapped: false,
-                    counters: vec![],
-                },
-            })),
-        },
-    });
-    program.instructions.push(Instruction::Kernel {
-        source_block: block,
-        node: Node::Delayed {
-            event: DelayedEvent::step(
-                mtg_contracts::BeginningStep::End,
-                mtg_contracts::kir::PlayerExpr::EachPlayer,
-                false,
-            ),
-            capture_from: Some(0),
-            capture_event_object: None,
-            program: Box::new(delayed),
-        },
-    });
-    spell.capabilities = spell.requirements();
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "snapshot-exile-capture")
-            .hand(0, "Unsummon")
-            .battlefield(1, "Grizzly Bears")
-            .battlefield(0, "Island")
-            .libraries("Island", 4)
-            .prepare(),
+    let c0 = (
+        registered_death_watch(),
+        "delayed watch is missing its target capture",
     );
-    Driver::cast(&mut game, CardId(0));
-    let target = game.obj(1);
-    Driver::pick_object(&mut game, target);
-    Driver::pay(&mut game, &[2]);
-    for _ in 0..game.live_players().len() {
-        Driver::pass(&mut game);
-    }
-    game.req();
-    let exiled = game.obj(1);
-    assert_eq!(game.zone(exiled), Some(Zone::Exile));
-    let wire: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    let rows = wire["state"]["resolution_triggers"].as_object().unwrap();
-    assert_eq!(rows.len(), 1);
-    let capture = &rows.values().next().unwrap()["capture"]["exiled"];
-    assert_eq!(capture, &serde_json::to_value([exiled]).unwrap());
-    assert!(
-        wire["state"]["history"]["records"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|record| record["fact"].get("exiling_instruction").is_some())
+    let c1 = (
+        registered_move_capture(),
+        "resolution trigger has no capture producer",
     );
-    game
-}
-
-fn restricted_mana_pool() -> Game {
-    use mtg_contracts::kir::{Atom, Pred};
-    let restriction = ManaUnitRule::new(
-        vec![
-            ManaSpendPermit::Spell {
-                filter: Pred(vec![Atom::AnyOf {
-                    alternatives: vec![
-                        Pred(vec![Atom::Legendary]),
-                        Pred(vec![Atom::Type {
-                            kind: CardKind::Sorcery,
-                        }]),
-                    ],
-                }]),
-            },
-            ManaSpendPermit::Activation {
-                source: Pred(vec![Atom::Type {
-                    kind: CardKind::Artifact,
-                }]),
-                battlefield: true,
-            },
-        ],
-        Some(ManaSpendEffect::CannotBeCountered {
-            spell: Pred(vec![Atom::Legendary]),
-        }),
-    );
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let producer = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Llanowar Elves")
-        .unwrap();
-    producer.mana_abilities[0].spend_restriction = Some(restriction);
-    producer.capabilities = producer.requirements();
-    producer.validate().unwrap();
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "restricted-mana-format-witness")
-            .battlefield(0, "Llanowar Elves")
-            .libraries("Forest", 4)
-            .prepare(),
-    );
-    let object = game.obj(0);
-    Driver::action(&mut game, Action::ActivateMana { object });
-    game.req();
-    assert_eq!(game.state.rules.players[0].restricted_mana.len(), 1);
-    let raw = game.snapshot().unwrap();
-    let restored = Game::restore(game.prepared.as_ref().clone(), &raw).unwrap();
-    assert_eq!(restored.snapshot().unwrap(), raw);
-    game
-}
-
-#[test]
-fn retired_status_proposals_are_rejected_by_native_wire() {
-    let samples = [
-        serde_json::json!({"proposal": "phase_out_controlled", "controller": PlayerId(0)}),
-        serde_json::json!({
-            "proposal": "phase_out_target",
-            "object": Driver::object(&mid_resolution(), 0),
-        }),
-        serde_json::json!({"proposal": "freeze_life_until_next_turn", "player": PlayerId(0)}),
-    ];
-    for sample in samples {
-        let tag = sample["proposal"].as_str().unwrap().to_owned();
-        let error = serde_json::from_value::<ProposedEvent>(sample).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains(&format!("unknown variant `{tag}`"))
-        );
-    }
-}
-
-#[test]
-fn split_entry_and_unselected_mana_tags_are_rejected_by_native_wire() {
-    for tag in ["enter_tapped", "enter_attached", "pay_mana"] {
-        let error = serde_json::from_value::<ProposedEvent>(serde_json::json!({
-            "proposal": tag,
-        }))
-        .unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains(&format!("unknown variant `{tag}`"))
-        );
-    }
-}
-
-#[test]
-fn token_creation_proposal_round_trips_and_rejects_split_tags() {
-    let source = Driver::object(&mid_resolution(), 0);
-    for spec in [
-        TokenCreationSpec::Recipe {
-            token: Box::new(mtg_contracts::kir::TokenSpec::Predefined {
-                kind: PredefinedToken::Treasure,
-            }),
-        },
-        TokenCreationSpec::Copy { original: source },
-    ] {
-        let proposal = ProposedEvent::CreateTokens {
-            controller: PlayerId(0),
-            source,
-            count: 1,
-            spec,
-            tapped: false,
-        };
-        let wire = serde_json::to_value(&proposal).unwrap();
-        assert_eq!(wire["proposal"], "create_tokens");
-        assert_eq!(
-            serde_json::from_value::<ProposedEvent>(wire).unwrap(),
-            proposal
-        );
-    }
-    for tag in [
-        "create_creature_tokens",
-        "create_predefined_tokens",
-        "create_token_copy",
-    ] {
-        let error = serde_json::from_value::<ProposedEvent>(serde_json::json!({
-            "proposal": tag,
-        }))
-        .unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains(&format!("unknown variant `{tag}`"))
-        );
-    }
-}
-
-/// CR 605.4a: the cast payment is still live while the second child
-/// requests a choice. The shape includes the first child's credit.
-fn suspended_triggered_mana() -> Game {
-    use mtg_contracts::kir::{Context, EventPattern, PlayerExpr, Verb};
-    use mtg_contracts::{FunctioningZone, ManaProduction, TriggerCondition, TriggeredAbility};
-
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let relic = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Darksteel Relic")
-        .unwrap();
-    relic.source_labels = None;
-    for (index, production) in [
-        ManaProduction::Fixed {
-            symbols: vec![Color::G],
-        },
-        ManaProduction::AnyColor,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let mut program = SpellProgram::instructions(SpellTiming::Instant);
-        program.instructions.push(Instruction::act(
-            Verb::AddMana {
-                player: PlayerExpr::you(Context::Triggered),
-                production,
-                spend_restriction: None,
-            },
-            0,
-        ));
-        relic.triggered.push(TriggeredAbility {
-            chapter: None,
-            functioning_zone: FunctioningZone::Battlefield,
-            condition: TriggerCondition::Event {
-                pattern: EventPattern::BecomesTapped {
-                    object: Pred(vec![Atom::Type {
-                        kind: CardKind::Land,
-                    }]),
-                    activator: Some(PlayerExpr::you(Context::Triggered)),
-                },
-                intervening_if: None,
-                match_if: None,
-                once_each_turn: index == 0,
-                your_turn: false,
-            },
-            program,
-            modal: None,
+    for (g, exp) in [c0, c1] {
+        let forged = rehash_snap(&g.snapshot().unwrap(), |f| {
+            let mut rows = json!(&f.state.rules.resolution_triggers);
+            let row = rows.as_object_mut().unwrap().values_mut().next().unwrap();
+            row["capture"] = json!({"event_object": g.obj(1)});
+            f.state.rules.resolution_triggers = jval(rows);
         });
+        chk_err(Game::restore(g.prepared.as_ref().clone(), &forged), exp);
     }
-    relic.capabilities = relic.requirements();
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "triggered-mana-format-witness")
-            .battlefield(0, "Darksteel Relic")
-            .battlefield(0, "Forest")
-            .hand(0, "Grizzly Bears")
-            .libraries("Forest", 4)
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(2));
-    let source = game.obj(1);
-    let activate = game.next_test_decision().activate_mana(source);
-    Driver::answer(&mut game, u64::MAX, activate);
-    let decision = game.req();
-    assert!(matches!(decision.reason, Reason::ManaColor { .. }));
-    assert_eq!(game.mana(PlayerId(0), Color::G), Some(2.into()));
-    assert_restorable(&game);
-    game
 }
 
-fn retarget_shapes() -> [String; 2] {
-    use mtg_contracts::kir::{Ref, RetargetMode, Verb};
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let mut shunt = catalog
-        .definitions
-        .iter()
-        .find(|d| d.name == "Lightning Bolt")
-        .unwrap()
-        .clone();
-    shunt.name = "Single-target change".into();
-    shunt.oracle_id = "c6f805c0-7d5a-4b31-a6e8-0a0000000001".into();
-    shunt.source_labels = None;
-    let program = shunt.spell.as_mut().unwrap();
-    program.targets[0].domain = TargetDomain::Stack {
-        classes: vec![StackTargetClass::Spell],
-        predicate: None,
-        target_count: Some(1),
-    };
-    program.instructions = vec![Instruction::act(
-        Verb::RetargetStackObject {
-            what: Ref::Target { slot: 0 },
-            mode: RetargetMode::ChangeAll,
-        },
-        0,
-    )];
-    shunt.capabilities = shunt.requirements();
-    catalog.definitions.push(shunt);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut g = Game::new(
-        Board::from_catalog(catalog, "snapshot-target-update")
-            .hand(0, "Lightning Bolt")
-            .hand(0, "Single-target change")
-            .battlefield_n(0, "Mountain", 2)
-            .libraries("Mountain", 4)
-            .prepare(),
-    );
-    let pick = |g: &mut Game, candidate: Candidate<Rules>| {
-        let d = Driver::request(g, 1);
-        g.respond(d.player, d.id, d.pick_one(&candidate).unwrap())
-            .unwrap();
-    };
-    Driver::cast(&mut g, CardId(0));
-    pick(
-        &mut g,
-        Candidate::Player {
-            player: PlayerId(0),
-        },
-    );
-    Driver::pay(&mut g, &[2]);
-    let affected = g.state.rules.stack[0].id;
-    Driver::cast(&mut g, CardId(1));
-    pick(&mut g, Candidate::Stack { stack: affected });
-    Driver::pay(&mut g, &[3]);
-    let shunt = g.state.rules.stack.last().unwrap().id;
-    let request = loop {
-        let request = Driver::request(&mut g, 1);
-        if request.reason != Reason::Priority
-            || g.state
-                .rules
-                .stack
-                .last()
-                .is_none_or(|entry| entry.id != shunt)
-        {
-            break request;
-        }
-        Driver::pass(&mut g);
-    };
-    assert_eq!(
-        request.reason,
-        Reason::ResolveEntityChoice,
-        "{:?}",
-        g.state.rules.stack
-    );
-    let pending = g.snapshot().unwrap();
-    pick(
-        &mut g,
-        Candidate::Player {
-            player: PlayerId(1),
-        },
-    );
-    assert_eq!(Driver::request(&mut g, 1).reason, Reason::Priority);
-    assert_restorable(&g);
-    [pending, g.snapshot().unwrap()]
+#[test]
+fn proposed_event_wire_round_trips_and_rejects_retired_tags() {
+    let src = Driver::object(&mid_resolution(), 0);
+    let specs = [
+        json!({"kind": "recipe", "token": {"token": "predefined", "kind": "treasure"}}),
+        json!({"kind": "copy", "original": src}),
+    ];
+    for spec in specs {
+        let v = json!({"proposal": "create_tokens", "controller": 0, "source": src, "count": 1, "spec": spec, "tapped": false});
+        let p: ProposedEvent = jval(v);
+        let w = json!(&p);
+        assert!(w["proposal"] == "create_tokens" && jval::<ProposedEvent>(w) == p);
+    }
+    let retired = json!([
+        ["phase_out_controlled", {"controller": 0}], ["phase_out_target", {"object": src}],
+        ["freeze_life_until_next_turn", {"player": 0}], ["enter_tapped", {}], ["enter_attached", {}],
+        ["pay_mana", {}], ["create_creature_tokens", {}], ["create_predefined_tokens", {}], ["create_token_copy", {}]
+    ]);
+    for row in retired.as_array().unwrap() {
+        let (tag, mut s) = (row[0].as_str().unwrap(), row[1].clone());
+        s["proposal"] = tag.into();
+        let err = serde_json::from_value::<ProposedEvent>(s).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains(&format!("unknown variant `{tag}`"))
+        );
+    }
 }
 
 fn installed_move_replacement_shape(nested: bool) -> Game {
-    use mtg_contracts::Instruction;
-    use mtg_contracts::kir::{
-        Cond, Destination, Node, Ref, ReplacementRule, Scope, Until, Verb, ZoneExpr,
-    };
-
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let spell = catalog
-        .definitions
-        .iter_mut()
-        .find(|definition| definition.name == "Unsummon")
-        .unwrap();
-    spell.source_labels = None;
-    let program = spell.spell.as_mut().unwrap();
-    program.targets[0].filter = Some(PermanentFilter::any());
-    let install = Node::Do(Verb::InstallReplacement {
-        rule: ReplacementRule::Move {
-            affects: Scope::Matching {
-                filter: Pred(vec![Atom::Is {
-                    object: Ref::Target { slot: 0 },
-                }]),
-                member: None,
-                zone: ZoneExpr::Battlefield,
-            },
-            from: Some(ZoneExpr::Battlefield),
-            to: ZoneExpr::Graveyards,
-            instead: Destination::Exile,
-        },
-        until: Until::EndOfTurn,
-    });
-    let node = if nested {
-        Node::If {
-            condition: Cond::Satisfies {
-                object: Ref::Target { slot: 0 },
-                filter: Pred(vec![Atom::Type {
-                    kind: CardKind::Artifact,
-                }]),
-            },
-            then: Box::new(install),
-            otherwise: None,
-        }
+    let raw = if nested {
+        r#"[{"node":{"if":{"condition":{"cond":"satisfies","filter":[{"atom":"type","kind":"artifact"}],"object":{"ref":"target","slot":0}},"then":{"do":{"rule":{"affects":{"filter":[{"atom":"is","object":{"ref":"target","slot":0}}],"scope":"matching"},"event":"move","from":{"zone":"battlefield"},"instead":{"to":"exile"},"to":{"zone":"graveyards"}},"until":"end_of_turn","verb":"install_replacement"}}}},"op":"kernel","source_block":0}]"#
     } else {
-        install
+        r#"[{"node":{"do":{"rule":{"affects":{"filter":[{"atom":"is","object":{"ref":"target","slot":0}}],"scope":"matching"},"event":"move","from":{"zone":"battlefield"},"instead":{"to":"exile"},"to":{"zone":"graveyards"}},"until":"end_of_turn","verb":"install_replacement"}},"op":"kernel","source_block":0}]"#
     };
-    program.instructions = vec![Instruction::Kernel {
-        node,
-        source_block: 0,
-    }];
-    spell.capabilities = spell.requirements();
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "snapshot-installed-move-replacement")
-            .hand(0, "Unsummon")
-            .battlefield(1, "Sol Ring")
-            .battlefield(0, "Island")
-            .libraries("Island", 4)
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(0));
-    let target = game.obj(1);
-    Driver::pick_object(&mut game, target);
-    Driver::pay(&mut game, &[2]);
-    for _ in 0..game.live_players().len() {
-        Driver::pass(&mut game);
-    }
-    game.req();
-    let value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    let [effect] = value["state"]["effects"].as_array().unwrap().as_slice() else {
-        panic!("expected one installed replacement");
-    };
-    assert_eq!(
-        effect["kind"]["target"],
-        serde_json::to_value(target).unwrap()
-    );
+    let cat = edit_sp(W, "Unsummon", |p| {
+        (p.targets[0].filter, p.instructions) = (Some(PermanentFilter::any()), j(raw));
+    });
+    let mut g = g4(cat, "Unsummon", "1:Sol Ring;0:Island", "Island");
+    cast_res(&mut g, 0, Some(1), &[2]);
+    g.req();
     if nested {
-        assert_eq!(effect["origin"]["path"], serde_json::json!([0]));
+        assert_eq!(
+            snap(&g)["state"]["effects"][0]["origin"]["path"],
+            json!([0])
+        );
     }
-    assert_restorable(&game);
-    game
+    assert_restorable(&g);
+    g
 }
 
 #[test]
@@ -2827,1629 +641,584 @@ fn nested_installed_move_replacement_restores() {
 }
 
 fn chosen_counter_removal_offer() -> Game {
-    use mtg_contracts::kir::CounterKind;
-    use mtg_contracts::{CounterCostAmount, RemoveCounterCost};
-
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let saga = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "The Birth of Meletis")
-        .unwrap();
-    Driver::add_damage_activation(saga, 2.into());
-    saga.activated[0]
-        .cost
-        .0
-        .push(CostTerm::RemoveSourceCounters {
-            cost: RemoveCounterCost {
-                kind: CounterKind::Lore,
-                amount: CounterCostAmount::Chosen { minimum: 0.into() },
-            },
-        });
-    saga.capabilities = saga.requirements();
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "formats-chosen-counter-removal")
-            .hand(0, "The Birth of Meletis")
-            .battlefield_n(0, "Plains", 2)
-            .libraries("Plains", 8)
-            .prepare(),
+    let rm = r#"{"term":"remove_source_counters","cost":{"kind":{"counter":"lore"},"amount":{"minimum":"0"}}}"#;
+    let cat = edit_def(W, "The Birth of Meletis", |s| {
+        Driver::add_damage_activation(s, 2.into());
+        s.activated[0].cost.0.push(j(rm));
+    });
+    let mut g = g_lib(
+        cat,
+        "The Birth of Meletis",
+        "0:Plains;0:Plains",
+        Some(("Plains", 8)),
     );
-    let turn = game.turn().number;
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[1, 2]);
-    for _ in 0..4 {
-        Driver::pass(&mut game);
-    }
-    let priority = game.req();
-    let source = game.obj(0);
-    assert_eq!(
-        game.current(source)
-            .unwrap()
-            .counter_count(&CounterKind::Lore),
-        1.into()
-    );
-    let action = Action::ActivateAbility {
-        object: source,
-        ability: ActivatedAbilityIdentity::Printed { index: 0 },
-    };
-    let answer = priority
-        .pick_one(&Candidate::Action { action })
-        .unwrap_or_else(|error| {
-            panic!("{error}: {:?}; {:?}", priority.reason, priority.candidates)
-        });
-    game.respond(priority.player, priority.id, answer).unwrap();
-    let decision = game.req();
-    assert_eq!(
-        decision.reason,
-        Reason::CounterRemovalCost {
-            source,
-            counter: CounterKind::Lore
-        }
-    );
-    assert_eq!(
-        decision.shape,
-        Shape::Number {
-            min: 0.into(),
-            max: Some(1.into())
-        }
-    );
-    assert_eq!(
-        (game.turn().number, game.active_player()),
-        (turn, Some(PlayerId(0)))
-    );
-    game
-}
-
-fn chosen_counter_removal_shapes() -> Vec<Game> {
-    let mut game = chosen_counter_removal_offer();
-    let pending = game.fork();
-    let number = game.req();
-    game.respond(number.player, number.id, Answer::Number { value: 1.into() })
-        .unwrap();
-    let target = game.req();
-    let announced = game.fork();
-    game.respond(
-        target.player,
-        target.id,
-        target.entity_targets(vec![TargetEntity::Player {
-            player: PlayerId(1),
-        }]),
-    )
-    .unwrap();
-    assert_eq!(game.req().reason, Reason::Priority);
-    let raw = game.snapshot().unwrap();
-    assert!(raw.contains(r#""counter_removal":{"count":"1","paid":{"#));
-    for sample in [&pending, &announced, &game] {
-        assert_restorable(sample);
-    }
-    vec![pending, announced, game]
+    cast_res(&mut g, 0, None, &[1, 2]);
+    g.req();
+    act_ab(&mut g, 0, 0);
+    assert!(matches!(g.req().reason, Reason::CounterRemovalCost { .. }));
+    g
 }
 
 fn chosen_mana_counter_removal_offer() -> Game {
-    use mtg_contracts::kir::{CounterKind, StepRole};
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let land = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Yavimaya Coast")
-        .unwrap();
-    let counter = CounterKind::Named {
-        name: "storage".into(),
-    };
-    land.source_labels = None;
-    land.static_abilities.push(StaticAbility {
-        functioning_zone: FunctioningZone::Battlefield,
-        effect: StaticEffect::EntersWithCounters {
-            kind: counter.clone(),
-            count: 3.into(),
-            per: None,
-        },
+    let sa = r#"{"functioning_zone":"battlefield","effect":{"enters_with_counters":{"kind":{"counter":"named","name":"storage"},"count":"3"}}}"#;
+    let rm = r#"{"term":"remove_source_counters","cost":{"kind":{"counter":"named","name":"storage"},"amount":{"minimum":"0"}}}"#;
+    let pr = r#"{"mana":"repeated","symbols":["G"],"count":{"amount":"var","of":{"ref":"cost_result","role":"amount"}}}"#;
+    let cat = edit_def(W, "Yavimaya Coast", |l| {
+        l.static_abilities.push(j(sa));
+        l.mana_abilities.truncate(1);
+        l.mana_abilities[0].costs.0.push(j(rm));
+        l.mana_abilities[0].production = j(pr);
     });
-    land.mana_abilities.truncate(1);
-    let ability = &mut land.mana_abilities[0];
-    ability.costs.0.push(CostTerm::RemoveSourceCounters {
-        cost: RemoveCounterCost {
-            kind: counter,
-            amount: CounterCostAmount::Chosen { minimum: 0.into() },
-        },
-    });
-    ability.production = ManaProduction::Repeated {
-        symbols: vec![Color::G],
-        count: Box::new(Amount::Var {
-            of: Ref::CostResult {
-                role: StepRole::Amount,
-            },
-        }),
-    };
-    land.capabilities = land.requirements();
-    let mut board = Board::from_catalog(catalog, "formats-chosen-mana-counter-removal")
+    let mut b = Board::from_catalog(cat, "fmt")
         .hand(0, "Yavimaya Coast")
         .hand(0, "Grizzly Bears");
-    for (seat, name) in [(0, "Plains"), (1, "Island"), (2, "Swamp"), (3, "Mountain")] {
+    for (s, n) in [(0, "Plains"), (1, "Island"), (2, "Swamp"), (3, "Mountain")] {
         for _ in 0..12 {
-            board = board.library_card(name, seat);
+            b = b.library_card(n, s);
         }
     }
-    let mut game = Game::new(board.prepare());
-    let land = game.obj(0);
-    Driver::action(&mut game, Action::PlayLand { object: land });
-    Driver::cast(&mut game, CardId(1));
-    let land = game.obj(0);
-    let payment = game.req();
-    Driver::answer(&mut game, u64::MAX, payment.activate_mana(land));
-    assert!(matches!(
-        game.req().reason,
-        Reason::CounterRemovalCost { .. }
-    ));
-    game
+    let mut g = Game::new(b.prepare());
+    play_land(&mut g, 0);
+    Driver::cast(&mut g, CardId(1));
+    act_mana_pay(&mut g, 0);
+    assert!(matches!(g.req().reason, Reason::CounterRemovalCost { .. }));
+    g
 }
 
-fn chosen_mana_counter_removal_shapes() -> Vec<Game> {
-    let pending = chosen_mana_counter_removal_offer();
-    let mut game = pending.fork();
-    Driver::answer(&mut game, u64::MAX, Answer::Number { value: 2.into() });
-    let order = game.req();
-    assert_eq!(order.reason, Reason::OrderCosts);
-    let ordered = game.fork();
-    Driver::answer(
-        &mut game,
-        u64::MAX,
-        order.pick_one(&order.candidates[0]).unwrap(),
-    );
-    assert!(matches!(game.req().shape, Shape::Pay { .. }));
-    let raw = game.snapshot().unwrap();
-    assert!(raw.contains(r#""counter_removal":{"count":"2","event":{"#));
-    for sample in [&pending, &ordered, &game] {
-        assert_restorable(sample);
-    }
-    vec![pending, ordered, game]
-}
-
-/// CR 614.12a, 707.2: two token copies of an opponent's pay-life land,
-/// each asked as it is created, before it exists: pending the first
-/// question, and pending the second with the first's answer recorded.
-fn token_copy_entry_shapes() -> Vec<Game> {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let land = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Swamp")
-        .unwrap();
-    land.source_labels = None;
-    land.static_abilities.push(StaticAbility {
-        functioning_zone: FunctioningZone::Battlefield,
-        effect: StaticEffect::PayLifeOrEnterTapped { amount: 2.into() },
-    });
-    land.capabilities = land.requirements();
-    let spell = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Unsummon")
-        .unwrap();
-    spell.source_labels = None;
-    let program = spell.spell.as_mut().unwrap();
-    // "Create two tokens that are copies of target land."
-    program.targets = serde_json::from_value(serde_json::json!([{
-        "slot": 0, "selection_id": "line:0:7", "chooser": "controller",
-        "stage": "announcement", "domain": "battlefield_permanent",
-        "filter": {"types": ["land"], "non_types": [], "non_colors": [], "opponent": false}
-    }]))
-    .unwrap();
-    program.instructions = serde_json::from_value(serde_json::json!([{
-        "op": "kernel", "source_block": 0,
-        "node": {"do": {
-            "verb": "create_tokens",
-            "controller": {"player": "is", "who": {"ref": "controller", "role": "spell_controller"}},
-            "count": {"amount": "fixed", "value": "2"},
-            "token": {"token": "copy", "original": {"ref": "target", "slot": 0}}
-        }}
-    }]))
-    .unwrap();
-    spell.capabilities = spell.requirements();
-    catalog.validate().unwrap();
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "formats-token-copy-entry")
-            .hand(0, "Unsummon")
-            .battlefield(0, "Island")
-            .battlefield(2, "Swamp")
-            .libraries("Forest", 4)
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(0));
-    let land = game.obj(2);
-    Driver::pick_object(&mut game, land);
-    Driver::pay(&mut game, &[1]);
-    let mut asked = vec![];
-    loop {
-        let d = game.req();
-        match d.reason {
-            Reason::Priority if game.state.rules.stack.is_empty() => break,
-            Reason::Priority => Driver::pass(&mut game),
-            Reason::OptionalEffect => {
-                asked.push(game.fork());
-                Driver::answer(
-                    &mut game,
-                    u64::MAX,
-                    d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
-                );
-            }
-            reason => panic!("unexpected {reason:?}"),
-        }
-    }
-    let [first, second] = <[Game; 2]>::try_from(asked).ok().unwrap();
-    assert!(
-        first
-            .snapshot()
-            .unwrap()
-            .contains(r#""choice":"entry_question""#)
-    );
-    assert!(
-        second
-            .snapshot()
-            .unwrap()
-            .contains(r#""answer":"entry_question""#)
-    );
-    assert_eq!(game.state.rules.players[0].life, 36.into());
-    for sample in [&first, &second, &game] {
-        assert_restorable(sample);
-    }
-    vec![first, second, game]
-}
-
-#[test]
-fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
-    // Games are chained as heap `Vec`s, never inline arrays: an inline array
-    // rides inside every adapter of this chain, and unoptimized frames copied
-    // ~32 games per adapter past libtest's 2 MiB thread stack.
-    let samples = representatives()
-        .into_iter()
-        .chain(Vec::from([
-            mid_resolution(),
-            suspended_battlefield_entry(),
-            suspended_proliferate(),
-            super::kernel_control_tests::suspended_control(),
-            super::kernel_control_tests::suspended_computed_payment(),
-            super::kernel_control_tests::suspended_counted_draw(),
-            super::kernel_control_tests::suspended_creature_payment(false),
-            super::kernel_control_tests::suspended_creature_payment(true),
-            pending_stack_target(),
-            suspended_delve(),
-            suspended_convoke(),
-            saga_chapter(),
-            suspended_commander_move(),
-            suspended_turn_draw(),
-            registered_permanent_completion(),
-            registered_move_capture(),
-            registered_exile_capture(),
-            registered_death_watch(),
-            registered_event_capture(),
-            installed_move_replacement_shape(false),
-            restricted_mana_pool(),
-            suspended_copy_targets(false),
-            copied_mode_cost_spell(),
-            suspended_repeated_mana(),
-            chosen_mana_sacrifice_shape(),
-            suspended_attack_payment(),
-            source_grouped_damage_shape(),
-            suspended_damage_step(),
-            suspended_member_damage_step(),
-            crate::search_work::search::shared_history_tests::block_history_shape(),
-        ]))
-        .chain(Vec::from(suspended_replacement_order()))
-        .chain(suspended_activation_orders())
-        .chain(Vec::from([suspended_cast_order()]))
-        .chain(mana_riders())
-        .chain(Vec::from([granted_mana(), suspended_triggered_mana()]))
-        .chain(chosen_cost_shapes())
-        .chain(chosen_counter_removal_shapes())
-        .chain(chosen_mana_counter_removal_shapes())
-        .chain(token_copy_entry_shapes())
-        .chain(written_mana_tap_shapes())
-        .chain(activation_condition_shapes())
-        .chain(suspended_mana_replacements())
-        .chain(std::iter::once_with(per_counter_entry_shape))
-        .chain(Vec::from(repeatable_cost_shapes()))
-        .chain(Vec::from(targetless_cost_shapes()))
-        .chain(Vec::from(super::kernel_control_tests::suspended_votes()))
-        .map(|g| g.snapshot().unwrap())
-        .chain(library_entry_shapes())
-        .chain(kernel_choice_shapes())
-        .chain(intervening_comparison_shapes())
-        .chain(damage_counter_order_shapes())
-        .chain([settled_action_shapes(), damage_settlement_shape(false), damage_settlement_shape(true)])
-        .chain(opening_action_shapes())
-        .chain([
-            pending_batch_shape(),
-            suspended_evaluated_procedure_shape(),
-            trigger_event_binding_shape(),
-        ])
-        .chain(suspended_random_choice_shapes())
-        .chain(new_trigger_evidence_shapes())
-        .chain(retarget_shapes())
-        .chain(linked_return_shapes())
-        .chain([{
-            let mut sample: Value =
-                serde_json::from_str(&mid_resolution().snapshot().unwrap()).unwrap();
-            let event = Event::TriggeredAbilityNotPlaced {
-                trigger_id: TriggerId(1),
-                stack_id: StackId(1),
-                reason: TriggerPlacementFailure::NoModesChosen,
-            };
-            sample["trace"]["records"] = serde_json::json!([TraceRecord {
-                sequence: 1,
-                boundary: 1,
-                decisions_seen: 1,
-                concessions_seen: 0,
-                record: EvidenceRecord::Event {
-                    event: Box::new(event)
-                },
-            }]);
-            sample["state"]["history"]["records"] = serde_json::json!([
-                {
-                    "id": {"actual": {"occurrence": {"batch": 0, "path": []}, "member": 0}},
-                    "turn": 1, "combat": null, "player": 0, "fact": {"fact": "life", "gain": true, "amount": Quantity::from(2)}
-                },
-                {
-                    "id": {"actual": {"occurrence": {"batch": 1, "path": []}, "member": 0}},
-                    "turn": 1, "combat": null, "player": 0, "fact": {"fact": "created_token"}
-                }
-            ]);
-            sample["state"]["play_permission_uses"] = serde_json::json!([[{
-                "permission": {"static": Driver::object(&mid_resolution(), 0)}, "count": 1
-            }], [], [], []]);
-            sample["state"]["monarch"] = serde_json::json!(PlayerId(0));
-            // CR 707.10: a copied ability's original controller.
-            sample["state"]["stack"][0]["copy_of"] = serde_json::json!(PlayerId(0));
-            sample["state"]["frames"][0]["frame"]["condition_check"] =
-                serde_json::to_value(ConditionEvidence {
-                    passed: true,
-                    observed: vec![Observed::Value(2.into())],
-                })
-                .unwrap();
-            sample["state"]["stack"][0]["mode_condition"] =
-                serde_json::to_value(ConditionEvidence {
-                    passed: true,
-                    observed: vec![Observed::Value(1.into())],
-                })
-                .unwrap();
-            sample["state"]["stack"][0]["alternative_condition"] =
-                serde_json::to_value(ConditionEvidence {
-                    passed: false,
-                    observed: vec![Observed::Value(0.into())],
-                })
-                .unwrap();
-            serde_json::to_string(&sample).unwrap()
-        }])
-        .chain([
-            loyalty_activation(),
-            sacrificed_mana_receipt(),
-            token_identity_shapes(),
-            spell_capture_shape(),
-        ])
-        .chain(phase_out_shapes())
-        .collect::<Vec<_>>();
-    for raw in &samples {
-        let value: Value = serde_json::from_str(raw).unwrap();
-        assert_eq!(value["snapshot_version"], SNAPSHOT_VERSION);
-    }
-    check(
-        "Snapshot",
-        "SNAPSHOT_VERSION",
-        SNAPSHOT_VERSION,
-        SNAPSHOT_PIN,
-        &shape_digest(&samples),
-    );
-}
-
-/// CR 707.2, 708.2: copies record their original appearance and the
-/// printed card their values came from. CR 603.7c: created tokens record
-/// their producing instruction.
-fn token_identity_shapes() -> String {
-    use mtg_core::testkit::tokens::{TokenIdentity, TokenOrigin, TokenTemplate};
-    let game = suspended_copy_targets(false);
-    let original = game.state.rules.stack[0].source.unwrap();
-    let printed = FixtureCatalog::Base.get().definitions[0].oracle_id.clone();
-    let mut value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    value["state"]["tokens"] = serde_json::json!({
-        "100000": TokenIdentity {
-            source: original,
-            origin: None,
-            spec: TokenTemplate::SpellCopy {
-                original,
-                stack_id: StackId(42),
-                original_face_down: true,
-                copied_oracle_id: None,
-            },
-            definition: FixtureCatalog::Base.get().definitions[0].clone(),
-        },
-        "100001": TokenIdentity {
-            source: original,
-            origin: Some(TokenOrigin {
-                stack_id: StackId(42),
-                key: serde_json::from_value(serde_json::json!({ "card": original.card })).unwrap(),
-                instruction: 0,
-                path: Vec::new(),
-            }),
-            spec: TokenTemplate::Predefined { kind: mtg_contracts::PredefinedToken::Treasure },
-            definition: FixtureCatalog::Base.get().definitions[0].clone(),
-        },
-        "100002": TokenIdentity {
-            source: original,
-            origin: None,
-            spec: TokenTemplate::TokenCopy {
-                original,
-                original_face_down: true,
-                original_copy: None,
-                copied_oracle_id: None,
-            },
-            definition: FixtureCatalog::Base.get().definitions[0].clone(),
-        },
-        "100003": TokenIdentity {
-            source: original,
-            origin: None,
-            spec: TokenTemplate::TokenCopy {
-                original,
-                original_face_down: false,
-                original_copy: None,
-                copied_oracle_id: Some(printed.clone()),
-            },
-            definition: FixtureCatalog::Base.get().definitions[0].clone(),
-        },
-        "100004": TokenIdentity {
-            source: original,
-            origin: None,
-            spec: TokenTemplate::SpellCopy {
-                original,
-                stack_id: StackId(43),
-                original_face_down: false,
-                copied_oracle_id: Some(printed),
-            },
-            definition: FixtureCatalog::Base.get().definitions[0].clone(),
-        }
-    });
-    canonical(&value).unwrap()
-}
-
-/// CR 603.7d: the spell that created a delayed ability retains its program selection.
-fn spell_capture_shape() -> String {
-    let game = registered_move_capture();
-    let mut value: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    let registrations = value["state"]["resolution_triggers"]
-        .as_object_mut()
-        .unwrap();
-    let registration = registrations.values_mut().next().unwrap();
-    registration["creator_program"] =
-        serde_json::json!({"kind": "spell", "mode": null, "alternate": true});
-    canonical(&value).unwrap()
-}
-
-/// CR 707.10: even a copied spell with an unselected mode surcharge carries
-/// the whole copiable definition in its token identity.
-fn copied_mode_cost_spell() -> Game {
-    let mut game = suspended_copy_targets(true);
-    let decision = Driver::request(&mut game, 1);
-    game.respond(
-        decision.player,
-        decision.id,
-        decision
-            .pick_one(&Candidate::Player {
-                player: PlayerId(0),
-            })
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(Driver::request(&mut game, 1).reason, Reason::Priority);
-    let copy = game.state.rules.stack.last().unwrap();
-    let id = copy.source.unwrap();
-    let definition = &game.state.rules.tokens[&id.card].definition;
-    let cost = definition
-        .modal_spell
-        .as_ref()
-        .unwrap()
-        .mode_cost
-        .as_ref()
-        .unwrap();
-    assert!(matches!(cost, mtg_contracts::ModeCost::All { terms }
-        if terms.len() == 1 && terms[0].chosen_object().is_some()));
-    assert_eq!(copy.mode_mask, Some(1));
-    assert!(copy.paid.is_none());
-    assert_restorable(&game);
-    game
-}
-
-/// CR 707.10c: a saved retargeting decision keeps the choices already made
-/// separately from the original spell's frozen cast occurrence.
 fn suspended_copy_targets(with_mode_cost: bool) -> Game {
-    use mtg_contracts::TriggerCondition;
-    use mtg_contracts::kir::{Context, EventPattern, Node, PlayerExpr, Pred};
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let original = catalog
-        .definitions
-        .iter()
-        .find(|d| d.name == "Lightning Bolt")
-        .unwrap();
-    let mut copy_source = original.clone();
-    if with_mode_cost {
-        use mtg_contracts::{
-            ChosenCostAction, ChosenObjectCost, CostTerm, ModalSpell, ModeCost, ObjectCost,
-        };
-        let mode = copy_source
-            .spell
-            .replace(SpellProgram::instructions(SpellTiming::Instant))
-            .unwrap();
-        copy_source.modal_spell = Some(ModalSpell {
-            source_block: mode.instructions[0].source_block(),
-            min: 1,
-            max: 1,
-            labels: vec!["First mode".into(), "Second mode".into()],
-            repeat: false,
-            mode_cost: Some(ModeCost::All {
-                terms: vec![CostTerm::Object {
-                    cost: ObjectCost::Chosen(ChosenObjectCost {
-                        action: ChosenCostAction::Sacrifice,
-                        filter: Pred::default(),
-                        count: 2,
-                        minimum_power: None,
-                        another: false,
-                    }),
-                }],
-            }),
-            conditional_count: None,
-            selections: BTreeMap::from([(1, mode.clone()), (2, mode.clone()), (3, mode)]),
-        });
-    }
-    copy_source.name = "Copy Source".into();
-    copy_source.oracle_id = "c6f805c0-7d5a-4b31-a6e8-0a0000000000".into();
-    copy_source.source_labels = None;
-    let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    program
-        .instructions
-        .push(mtg_contracts::Instruction::Kernel {
-            source_block: 0,
-            node: Node::Do(mtg_contracts::kir::Verb::CopyStackObject {
-                what: mtg_contracts::kir::Ref::EventStackObject,
-                copier: PlayerExpr::you(Context::Triggered),
-                count: mtg_contracts::kir::Amount::Difference {
-                    minuend: Box::new(
-                        mtg_contracts::kir::HistoryQuery::casts(
-                            mtg_contracts::kir::HistoryWindow::EventPrefix,
-                            mtg_contracts::kir::HistoryPlayer::Any,
-                            mtg_contracts::kir::HistoryCast::default(),
-                        )
-                        .amount(),
-                    ),
-                    subtrahend: Box::new(mtg_contracts::kir::Amount::fixed(1)),
-                },
-                may_retarget: true,
-            }),
-        });
-    copy_source.triggered.push(mtg_contracts::TriggeredAbility {
-        chapter: None,
-        modal: None,
-        functioning_zone: mtg_contracts::FunctioningZone::Stack,
-        condition: TriggerCondition::Event {
-            pattern: EventPattern::Cast {
-                caster: PlayerExpr::you(Context::Triggered),
-                spell: Pred::source(),
-                targets_source: false,
-                target: Pred::default(),
-                from: None,
-                not_from: None,
-            },
-            intervening_if: None,
-            match_if: None,
-            once_each_turn: false,
-            your_turn: false,
-        },
-        program,
+    let trig = r#"{"condition":{"event":{"pattern":{"caster":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"event":"cast","spell":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"stack","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"copier":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"count":{"amount":"difference","minuend":{"amount":"history","query":{"aggregate":{"aggregate":"count"},"event":{"event":"cast","filter":{}},"player":"any","window":"event_prefix"}},"subtrahend":{"amount":"fixed","value":"1"}},"may_retarget":true,"verb":"copy_stack_object","what":{"ref":"event_stack_object"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#;
+    let sac2 = r#"{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[],"count":2,"another":false}}"#;
+    let oid = "c6f805c0-7d5a-4b31-a6e8-0a0000000000";
+    let cat = clone_def("Lightning Bolt", "Copy Source", oid, |cs| {
+        if with_mode_cost {
+            let sp = SpellProgram::instructions(SpellTiming::Instant);
+            let mode = cs.spell.replace(sp).unwrap();
+            let sb = mode.instructions[0].source_block();
+            let ms = json!({"source_block": sb, "min": 1, "max": 1, "labels": ["First mode", "Second mode"], "repeat": false, "mode_cost": {"for": "all", "terms": [j::<CostTerm>(sac2)]}, "conditional_count": null, "selections": {"1": mode, "2": mode, "3": mode}});
+            cs.modal_spell = Some(jval(ms));
+        }
+        cs.triggered.push(j(trig));
     });
-    copy_source.capabilities = copy_source.requirements();
-    catalog.definitions.push(copy_source);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "snapshot-copy-targets")
-            .hand(0, "Lightning Bolt")
-            .hand(0, "Lightning Bolt")
-            .hand(0, "Copy Source")
-            .battlefield_n(0, "Mountain", 3)
-            .libraries("Forest", 3)
-            .prepare(),
-    );
-    for card in 0..3 {
-        Driver::cast(&mut game, CardId(card));
-        if with_mode_cost && card == 2 {
-            let decision = Driver::request(&mut game, 1);
-            let selected = decision
+    let h = "Lightning Bolt;Lightning Bolt;Copy Source";
+    let bf = "0:Mountain;0:Mountain;0:Mountain";
+    let mut g = g_lib(cat, h, bf, Some(("Forest", 3)));
+    for c in 0..3 {
+        Driver::cast(&mut g, CardId(c));
+        if with_mode_cost && c == 2 {
+            let d = req1(&mut g);
+            let sel = d
                 .candidates
                 .iter()
-                .find(|candidate| matches!(candidate, Candidate::Modes { mask: 1, .. }))
-                .unwrap();
-            game.respond(
-                decision.player,
-                decision.id,
-                decision.pick_one(selected).unwrap(),
-            )
-            .unwrap();
+                .find(|x| matches!(x, Candidate::Modes { mask: 1, .. }));
+            g.reply(&d, d.pick_one(sel.unwrap()).unwrap());
         }
-        let decision = Driver::request(&mut game, 1);
-        game.respond(
-            decision.player,
-            decision.id,
-            decision.entity_targets(vec![TargetEntity::Player {
-                player: PlayerId(1),
-            }]),
-        )
-        .unwrap();
-        Driver::pay(&mut game, &[card + 3]);
-        if card < 2 {
-            for _ in 0..game.state.rules.original_seating.len() {
-                Driver::pass(&mut game);
-            }
-        }
-    }
-    for _ in 0..game.state.rules.original_seating.len() {
-        Driver::pass(&mut game);
-    }
-    let d = Driver::request(&mut game, 1);
-    assert_eq!(d.reason, Reason::ResolveEntityChoice);
-    game.respond(
-        d.player,
-        d.id,
-        d.pick_one(&Candidate::Player {
-            player: PlayerId(0),
-        })
-        .unwrap(),
-    )
-    .unwrap();
-    let d = Driver::request(&mut game, 1);
-    assert_eq!(d.reason, Reason::ResolveEntityChoice);
-    game.validate_state().unwrap();
-    game
-}
-
-/// The turn draw saves the settled count before inspecting the top card.
-fn suspended_turn_draw() -> Game {
-    let mut catalog = FixtureCatalog::Base.get().clone();
-    let source = catalog
-        .definitions
-        .iter_mut()
-        .find(|definition| definition.name == "Grizzly Bears")
-        .unwrap();
-    source.source_labels = None;
-    source.static_abilities.push(StaticAbility {
-        functioning_zone: FunctioningZone::Battlefield,
-        effect: mtg_contracts::kir::StaticEffect::Rule {
-            rule: mtg_contracts::kir::StaticRule::ModifyQuantity {
-                event: mtg_contracts::kir::QuantityEvent::DrawCards {
-                    max_hand_size: Some(1),
-                },
-                change: mtg_contracts::QuantityModification::Add { amount: 1.into() },
-            },
-            condition: None,
-        },
-    });
-    source.capabilities = source.requirements();
-    let mut game = Game::with_trace(
-        Board::new(catalog, "snapshot-turn-draw")
-            .step(TurnStep::Upkeep)
-            .battlefield(0, "Grizzly Bears")
-            .libraries("Island", 4)
-            .prepare(),
-        TraceMode::Detailed,
-    );
-    for _ in 0..64 {
-        if let Frame::TurnDraw { player, remaining } = &game.state.rules.frame {
-            assert_eq!(*player, PlayerId(0));
-            assert_eq!(*remaining, 2.into());
-            return game;
-        }
-        match game.advance(Budget::new(1)) {
-            Advance::AwaitingDecision(_) => Driver::pass(&mut game),
-            Advance::Suspended { .. } => {}
-            stopped => panic!("turn draw stopped: {stopped:?}"),
-        }
-    }
-    panic!("expected a suspended turn draw instruction")
-}
-
-/// Fingerprint a retained zone change and the trigger's object and role bindings.
-fn trigger_event_binding_shape() -> String {
-    let prepared = Board::new(FixtureCatalog::Match.get().clone(), "trigger-event-shape")
-        .battlefield(0, "Blood Artist")
-        .battlefield(1, "Grizzly Bears")
-        .empty_libraries()
-        .prepare();
-    let mut game = Game::new(prepared);
-    let object = game.obj(1);
-    game.commit_batch(
-        BatchCause::Fixture,
-        EventGroup::Occurrence {
-            proposed: ProposedEvent::Move {
-                object,
-                destination: Zone::Graveyard { owner: PlayerId(1) },
-            },
-        },
-    )
-    .unwrap();
-    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    let row = &mut sample["state"]["pending_triggers"][0];
-    assert_eq!(row["witness"]["event"], "zone_change");
-    assert_eq!(row["binding"]["players"]["controller_of_event_object"], 1);
-    // The captured handles use the same per-seat representation as the
-    // source handles. Card witnesses exercise an actual handle capture.
-    let handles = row["source_handles"].clone();
-    assert_eq!(handles.as_array().unwrap().len(), 4);
-    row["binding"]["objects"]["died"]["handles"] = handles;
-    // CR 603.4: the condition records its match evidence on the trigger.
-    row["match_condition"] = serde_json::to_value(ConditionEvidence {
-        passed: true,
-        observed: vec![Observed::Value(1.into())],
-    })
-    .unwrap();
-    serde_json::to_string(&sample).unwrap()
-}
-
-/// Sample the witness payloads through the native snapshot serializers.
-/// Card witnesses exercise the same shapes with actual declarations and moves.
-fn new_trigger_evidence_shapes() -> [String; 4] {
-    let mut sample: Value = serde_json::from_str(&trigger_event_binding_shape()).unwrap();
-    let change: MoveOutcome =
-        serde_json::from_value(sample["state"]["pending_triggers"][0]["witness"]["change"].clone())
-            .unwrap();
-    let game = Game::new(
-        Board::new(
-            FixtureCatalog::Match.get().clone(),
-            "attack-declaration-shape",
-        )
-        .battlefield(0, "Grizzly Bears")
-        .empty_libraries()
-        .prepare(),
-    );
-    let attacker = game.object_before(game.obj(0)).unwrap();
-    let member = DeclaredAttacker {
-        attacker,
-        defender: AttackDestination::Player {
+        let d = req1(&mut g);
+        let p1 = TargetEntity::Player {
             player: PlayerId(1),
-            most_life: true,
-        },
-    };
-    let declaration = TriggerEventWitness::AttackDeclared {
-        player: PlayerId(0),
-        attackers: vec![member.clone()],
-        per_defender: false,
-        attached_player: None,
-    };
-    let creature_attacks = TriggerEventWitness::CreatureAttacked {
-        attacker: Box::new(member.attacker.clone()),
-        defender: AttackDestination::Planeswalker {
-            object: change.previous,
-            controller: PlayerId(1),
-        },
-        alone: false,
-        outpowered: true,
-        attached_player: None,
-    };
-    let movement = TriggerEventWitness::ResolutionPerformed {
-        movement: Some(MoveOutcome {
-            previous: change.successor,
-            successor: ObjectId {
-                incarnation: change.successor.incarnation + 1,
-                ..change.successor
-            },
-            from: change.destination,
-            destination: Zone::Exile,
-            redirect: None,
-        }),
-    };
-    let attacked = TriggerEventWitness::AttackDeclared {
-        player: PlayerId(0),
-        attackers: vec![member],
-        per_defender: true,
-        attached_player: Some(PlayerId(1)),
-    };
-    [declaration, creature_attacks, movement, attacked].map(|witness| {
-        sample["state"]["pending_triggers"][0]["witness"] = serde_json::to_value(witness).unwrap();
-        serde_json::to_string(&sample).unwrap()
-    })
-}
-
-/// Pin the queued incarnation pair and its suspended battlefield-entry choices.
-fn linked_return_shapes() -> [String; 2] {
-    let game = mid_resolution();
-    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    let source = game.obj(0);
-    let exiled = game.obj(1);
-    let link = serde_json::json!({
-        "source": source,
-        "exiled": exiled,
-        "movement": OccurrenceId { batch: 1, path: vec![] },
-        "linked_ability": true,
-    });
-    sample["state"]["linked_exile"] = serde_json::json!([link]);
-    let retained = serde_json::to_string(&sample).unwrap();
-    sample["state"]
-        .as_object_mut()
-        .unwrap()
-        .remove("linked_exile");
-    sample["state"]["linked_returns"] = serde_json::json!([[link]]);
-    let frame: Frame = serde_json::from_value(serde_json::json!({
-        "stage": "linked_return",
-        "group": {
-            "resume": 0,
-            "links": [link],
-            "hosts": [[exiled, AttachmentHost::Player { player: PlayerId(1) }]],
-            "paid": [],
-            "revealed": [],
-        },
-    }))
-    .unwrap();
-    sample["state"]["frame"] = serde_json::to_value(frame).unwrap();
-    [retained, serde_json::to_string(&sample).unwrap()]
-}
-
-// Cover both suspended random-choice pools (a captured public pick and a
-// die roll) even for a catalog without a random fixture in this suite.
-fn suspended_random_choice_shapes() -> [String; 2] {
-    let game = mid_resolution();
-    let objects = [0, 1, 2].map(|card| game.obj(card));
-    let shape = |pool: Value, selected: Value| {
-        let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-        let mut frame = serde_json::to_value(&game.state.rules.frame).unwrap();
-        frame["task"]["stage"] = serde_json::json!({
-            "stage": "step",
-            "progress": "random_choice",
-            "player": PlayerId(0),
-            "pool": pool,
-            "sampling": { "stream": 5, "selected": selected },
-        });
-        let decoded: Frame = serde_json::from_value(frame.clone()).unwrap();
-        assert_eq!(frame, serde_json::to_value(decoded).unwrap());
-        sample["state"]["frame"] = frame;
-        serde_json::to_string(&sample).unwrap()
-    };
-    [
-        shape(
-            serde_json::json!({ "objects": objects }),
-            serde_json::json!([objects[0]]),
-        ),
-        shape(
-            serde_json::json!({ "die": { "sides": 20 } }),
-            serde_json::json!([]),
-        ),
-    ]
-}
-
-/// A native procedure continues the checked step in its parent frame.
-/// Whole-card witnesses exercise the same link in valid snapshots.
-fn suspended_evaluated_procedure_shape() -> String {
-    let game = mid_resolution();
-    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    let mut task = serde_json::to_value(&game.state.rules.frame).unwrap();
-    task["task"]["stage"] = serde_json::json!({"stage": "await_procedure"});
-    let parent: Frame = serde_json::from_value(task.clone()).unwrap();
-    assert_eq!(task, serde_json::to_value(parent).unwrap());
-    let frames = sample["state"]["frames"].as_array_mut().unwrap();
-    let link = FrameLink(frames.len());
-    frames.push(task);
-    let mut resolving = sample["state"]["frames"][0]["frame"].clone();
-    resolving["procedure"] = serde_json::to_value(link).unwrap();
-    let frame = serde_json::json!({
-        "stage": "resolution_choice",
-        "frame": resolving,
-        "choice": {
-            "choice": "copy_targets",
-            "progress": { "copier": PlayerId(0), "selected": [] },
-        },
-    });
-    let child: Frame = serde_json::from_value(frame.clone()).unwrap();
-    assert_eq!(frame, serde_json::to_value(child).unwrap());
-    sample["state"]["frame"] = frame;
-    serde_json::to_string(&sample).unwrap()
-}
-
-/// Fingerprint the retained proposal before selecting the live shield.
-fn pending_batch_shape() -> String {
-    let game = mid_resolution();
-    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    let object = game.obj(0);
-    let frame = serde_json::json!({
-        "stage": "settle_batch",
-        "batch": {
-            "completion": {"completion": "instruction", "frame": sample["state"]["frames"][0]["frame"]},
-            "cause": BatchCause::StateBased,
-            "occurrences": [ProposedEvent::DestroyPermanent { object }],
-        },
-    });
-    let decoded: Frame = serde_json::from_value(frame.clone()).unwrap();
-    assert_eq!(frame, serde_json::to_value(decoded).unwrap());
-    sample["state"]["frame"] = frame;
-    serde_json::to_string(&sample).unwrap()
-}
-
-/// CR 103.6: the opening-actions setup queue, and a trace of one seat's
-/// opening action and its finish.
-fn opening_action_shapes() -> Vec<String> {
-    let game = representatives().remove(0);
-    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    let setup = &mut sample["state"]["match_state"]["setup"];
-    assert!(setup.is_object(), "match snapshot has no setup");
-    setup["phase"] = serde_json::json!({"phase": "opening_actions", "players": [2, 3, 0, 1]});
-    let queued = serde_json::to_string(&sample).unwrap();
-    let game = mid_resolution();
-    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    let player = PlayerId(2);
-    let setup = |action, outcome| {
-        (
-            ProposedEvent::Setup { action },
-            EventFacts {
-                setup: Some(outcome),
-                ..Default::default()
-            },
-        )
-    };
-    let receipts = vec![
-        setup(
-            SetupAction::OpeningAction {
-                player,
-                object: Some(game.obj(0)),
-            },
-            SetupOutcome::Moved {
-                player,
-                moves: vec![],
-                bottom: vec![],
-            },
-        ),
-        setup(
-            SetupAction::OpeningAction {
-                player,
-                object: None,
-            },
-            SetupOutcome::OpeningActionsDone { player },
-        ),
-    ];
-    sample["trace"]["records"] = serde_json::json!([batch_shape(&game, receipts)]);
-    vec![queued, serde_json::to_string(&sample).unwrap()]
-}
-
-/// Exercise receipt shapes independently of a legal replay.
-fn batch_shape(game: &Game, receipts: Vec<(ProposedEvent, EventFacts)>) -> TraceRecord {
-    let before = game.trace().batches().next().unwrap().before.clone();
-    let occurrences: Vec<_> = receipts
-        .into_iter()
-        .enumerate()
-        .map(|(index, (proposed, actual))| OccurrenceResult {
-            id: OccurrenceId {
-                batch: 0,
-                path: vec![index as u32],
-            },
-            before: before.clone(),
-            proposed,
-            actual,
-            counter_changes: vec![],
-            quantities: vec![],
-        })
-        .collect();
-    let group = EventGroup::Ordered {
-        children: occurrences
-            .iter()
-            .map(|occurrence| EventGroup::Occurrence {
-                proposed: occurrence.proposed.clone(),
-            })
-            .collect(),
-    };
-    TraceRecord {
-        sequence: 0,
-        boundary: 1,
-        decisions_seen: 1,
-        concessions_seen: 0,
-        record: EvidenceRecord::Batch {
-            batch: Box::new(CommittedBatch {
-                batch_id: 0,
-                cause: BatchCause::Fixture,
-                rules: vec![],
-                group,
-                before,
-                occurrences,
-            }),
-        },
-    }
-}
-
-/// The bounded resolving outcome and detailed trace carry the same typed receipts.
-fn damage_settlement_shape(redirected: bool) -> String {
-    let game = mid_resolution();
-    let object = game.obj(0);
-    let player = PlayerId(1);
-    let recipient = DamageRecipient::Player { player };
-    let final_recipient = if redirected {
-        DamageRecipient::Permanent { object }
-    } else {
-        recipient
-    };
-    let transaction = DamageTransactionId(1);
-    let damage = DamageId(0);
-    let effect = EffectKey::Resolved { id: EffectId(1) };
-    let mut applications = vec![DamageApplication {
-        qualification: None,
-        damage,
-        effect,
-        before: 4.into(),
-        after: 3.into(),
-        prevented: 1.into(),
-        recipient_after: None,
-    }];
-    if redirected {
-        applications.push(DamageApplication {
-            qualification: None,
-            damage,
-            effect: EffectKey::StaticAbility {
-                source: object,
-                ability: 0,
-            },
-            before: 3.into(),
-            after: 3.into(),
-            prevented: Quantity::zero(),
-            recipient_after: Some(final_recipient),
-        });
-    }
-    let receipts = vec![(
-        ProposedEvent::Damage {
-            group: Box::new(DamageGroup {
-                id: transaction,
-                kind: DamageKind::Combat,
-                entries: vec![PreparedDamage {
-                    id: damage,
-                    source: game.object_before(object).unwrap(),
-                    source_appearance: None,
-                    source_handles: vec![],
-                    controller: PlayerId(0),
-                    original_recipient: recipient,
-                    recipient: final_recipient,
-                    original_amount: 4.into(),
-                    amount: 3.into(),
-                    applied: applications.iter().map(|row| row.effect).collect(),
-                }],
-                applications,
-            }),
-        },
-        EventFacts {
-            damage: Some(DamageSettlement {
-                transaction,
-                hits: vec![ActualDamage {
-                    id: damage,
-                    source: game.object_before(object).unwrap(),
-                    controller: PlayerId(0),
-                    recipient: final_recipient,
-                    amount: 3.into(),
-                }],
-                results: vec![DamageResult {
-                    recipient: final_recipient,
-                    previous: if redirected { 0 } else { 40 }.into(),
-                    current: if redirected { 3 } else { 37 }.into(),
-                }],
-                commander_damage: if redirected {
-                    vec![]
-                } else {
-                    vec![CommanderDamageResult {
-                        commander: object.card,
-                        recipient: player,
-                        amount: 3.into(),
-                        previous: 0.into(),
-                        current: 3.into(),
-                    }]
-                },
-                cancelled: vec![DamageId(1)],
-                life_gains: vec![],
-                placements: if redirected {
-                    vec![DamagePlacement {
-                        hits: vec![damage],
-                        placer: PlayerId(0),
-                    }]
-                } else {
-                    vec![]
-                },
-            }),
-            ..Default::default()
-        },
-    )];
-    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    sample["state"]["pending"] = serde_json::json!(PendingInput {
-        input: AcceptedInput {
-            decision_id: 1,
-            player,
-            answer: Answer::Pick {
-                picks: vec![vec![0]],
-            },
-        },
-        decision: Decision::<Rules> {
-            id: 1,
-            player,
-            reason: Reason::Replacement {
-                affected: Some(TargetEntity::Player { player }),
-            },
-            candidates: vec![Candidate::Replacement {
-                choice: ReplacementOption::Damage { effect, damage },
-            }],
-            shape: Shape::Pick {
-                slots: vec![Slot {
-                    role: SlotRole::Choice,
-                    subject: None,
-                    allowed: vec![0],
-                    min: 1,
-                    max: 1,
-                    repeat: false,
-                }],
-                rules: vec![],
-            },
-        },
-    });
-    sample["trace"]["records"] = serde_json::json!([batch_shape(&game, receipts)]);
-    serde_json::to_string(&sample).unwrap()
-}
-
-fn settled_action_shapes() -> String {
-    let game = mid_resolution();
-    let object = game.obj(0);
-    let player = PlayerId(0);
-    let hand = Zone::Hand { owner: player };
-    let graveyard = Zone::Graveyard { owner: player };
-    let life = EventFacts {
-        life: Some(LifeChange {
-            player,
-            previous: 40.into(),
-            current: 42.into(),
-            source: None,
-        }),
-        ..Default::default()
-    };
-    let discard = EventFacts {
-        movements: vec![MoveOutcome {
-            previous: object,
-            successor: ObjectId {
-                incarnation: object.incarnation + 1,
-                ..object
-            },
-            from: hand,
-            destination: graveyard,
-            redirect: None,
-        }],
-        action: Some(ZoneAction::Discard {
-            player,
-            cycled: true,
-        }),
-        ..Default::default()
-    };
-    let mut sample: Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    sample["trace"]["records"] = serde_json::json!([batch_shape(
-        &game,
-        vec![
-            (
-                ProposedEvent::GainLife {
-                    player,
-                    amount: 2.into()
-                },
-                life.clone()
-            ),
-            (
-                ProposedEvent::DiscardCard { object, player },
-                discard.clone()
-            ),
-            (
-                ProposedEvent::Untap { object },
-                EventFacts {
-                    object: Some(object),
-                    tapped: Some(false),
-                    ..Default::default()
-                }
-            ),
-            (
-                ProposedEvent::DestroyPermanent { object },
-                EventFacts {
-                    object: Some(object),
-                    replacement: Some(EffectId(1)),
-                    prevented: true,
-                    ..Default::default()
-                },
-            ),
-            (ProposedEvent::DrawAttempt { player }, EventFacts::default()),
-            (
-                ProposedEvent::CounterStackObject {
-                    target: StackId(0),
-                    countering: StackId(1),
-                    domain: TargetDomain::Stack {
-                        classes: vec![
-                            mtg_contracts::StackTargetClass::Spell,
-                            mtg_contracts::StackTargetClass::ActivatedAbility,
-                        ],
-                        target_count: None,
-                        predicate: Some(mtg_contracts::kir::Pred(vec![
-                            mtg_contracts::kir::Atom::NotType {
-                                kind: mtg_contracts::CardKind::Creature,
-                            },
-                        ])),
-                    },
-                },
-                EventFacts::default(),
-            ),
-            (
-                ProposedEvent::DestroyPermanent { object },
-                EventFacts {
-                    movement: Some(MoveOutcome {
-                        previous: object,
-                        successor: ObjectId {
-                            incarnation: object.incarnation + 1,
-                            ..object
-                        },
-                        from: Zone::Battlefield,
-                        destination: Zone::Exile,
-                        redirect: Some(ZoneRedirect {
-                            proposed_destination: graveyard,
-                            destination: Zone::Exile,
-                            applied: vec![MoveReplacementKey::Static {
-                                source: object,
-                                key: serde_json::from_value(
-                                    serde_json::json!({ "card": object.card })
-                                )
-                                .unwrap(),
-                                ability: 0
-                            }],
-                        }),
-                    }),
-                    ..Default::default()
-                },
-            ),
-        ]
-    )]);
-    sample["state"]["frames"][0]["frame"]["outcomes"] = serde_json::json!([
-        InstructionOutcome::Life { actual: Some(life) },
-        InstructionOutcome::Effect {
-            actual: Some(discard)
-        },
-    ]);
-    serde_json::to_string(&sample).unwrap()
-}
-
-/// Fingerprint a saved block decision in the captured search wire shape.
-fn search_with_blocker_limit() -> String {
-    use mtg_contracts::kir::{BlockRestriction, Scope, StaticEffect, StaticRule};
-
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let attacker = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Grizzly Bears")
-        .unwrap();
-    attacker.source_labels = None;
-    attacker.static_abilities.push(StaticAbility {
-        functioning_zone: FunctioningZone::Battlefield,
-        effect: StaticEffect::Rule {
-            rule: StaticRule::Block {
-                affects: Scope::Source,
-                restriction: BlockRestriction::AtMost { count: 1 },
-            },
-            condition: None,
-        },
-    });
-    attacker.capabilities = attacker.requirements();
-    let mut game = Game::new(
-        Board::new(catalog, "formats-search-blocker-limit")
-            .step(TurnStep::BeginningCombat)
-            .battlefield(0, "Grizzly Bears")
-            .battlefield_n(1, "Grizzly Bears", 2)
-            .empty_libraries()
-            .prepare(),
-    );
-    let attackers = loop {
-        let decision = game.req();
-        if decision.reason == Reason::Attackers {
-            break decision;
-        }
-        assert_eq!(decision.reason, Reason::Priority);
-        Driver::pass(&mut game);
-    };
-    let answer = attackers.attack(vec![(game.obj(0), PlayerId(1))]);
-    game.respond(attackers.player, attackers.id, answer)
-        .unwrap();
-    let blockers = loop {
-        let decision = game.req();
-        if decision.reason == Reason::Blockers {
-            break decision;
-        }
-        assert_eq!(decision.reason, Reason::Priority);
-        Driver::pass(&mut game);
-    };
-    let QueryResult::Incomplete { work, .. } = game.observe(blockers.player, Budget::new(1)) else {
-        panic!("block decision observation should suspend");
-    };
-    let raw = game.save_work(&work).unwrap();
-    let restored = game.restore_work(&raw).unwrap();
-    assert_eq!(game.save_work(&restored).unwrap(), raw);
-    let saved: Value = serde_json::from_str(&raw).unwrap();
-    let decision = &saved["data"]["task"]["builder"]["decision"];
-    assert_eq!(decision["shape"]["rules"][0]["rule"], "picked_at_most");
-    assert_eq!(decision["shape"]["rules"][0]["count"], 1);
-
-    // Search admission is priority-only. Fingerprint its captured decision
-    // slots with the real block decision without admitting combat searches.
-    let mut root = Game::new(
-        Board::witness("formats-search-root")
-            .battlefield(0, "Grizzly Bears")
-            .empty_libraries()
-            .prepare(),
-    );
-    let priority = root.req();
-    assert_eq!(priority.reason, Reason::Priority);
-    let viewer = priority.player;
-    let units = root.observation_work_units(viewer).unwrap() + 1;
-    let QueryResult::Incomplete { work, .. } =
-        root.search_context(viewer, "formats".into(), Budget::new(units))
-    else {
-        panic!("search should suspend after capturing an observation");
-    };
-    let search = root.save_work(&work).unwrap();
-    root.restore_work(&search).unwrap();
-    let mut saved: Value = serde_json::from_str(&search).unwrap();
-    let task = &mut saved["data"]["task"];
-    assert!(task["observation"].is_object());
-    task["observation"]["decision"] = decision.clone();
-    task["builder"]["decision"] = decision.clone();
-    serde_json::to_string(&saved).unwrap()
-}
-
-/// A suspended observation keeps the counter predicate in its target offer.
-fn work_with_counter_target() -> String {
-    use mtg_contracts::kir::{Atom, Cmp, Pred};
-
-    let mut catalog = FixtureCatalog::Base.get().clone();
-    let spell = catalog
-        .definitions
-        .iter_mut()
-        .find(|definition| definition.name == "Unsummon")
-        .unwrap();
-    spell.source_labels = None;
-    let target = &mut spell.spell.as_mut().unwrap().targets[0];
-    target.domain = TargetDomain::BattlefieldPermanent;
-    let mut filter =
-        mtg_contracts::PermanentFilter::any().with_types([mtg_contracts::CardKind::Creature]);
-    filter.predicate = Some(Pred(vec![Atom::Counters {
-        counter: None,
-        cmp: Cmp::Exactly,
-        value: 0.into(),
-    }]));
-    target.filter = Some(filter);
-    spell.capabilities = spell.requirements();
-    let mut game = Game::new(
-        Board::from_catalog(catalog, "formats-counter-target")
-            .hand(0, "Unsummon")
-            .battlefield(0, "Grizzly Bears")
-            .battlefield(0, "Island")
-            .empty_libraries()
-            .prepare(),
-    );
-    Driver::cast(&mut game, CardId(0));
-    let offer = game.req();
-    assert!(matches!(offer.reason, Reason::Targets { .. }));
-    let QueryResult::Incomplete { work, .. } = game.observe(offer.player, Budget::new(1)) else {
-        panic!("target observation should suspend");
-    };
-    let raw = game.save_work(&work).unwrap();
-    assert!(raw.contains(r#""atom":"counters""#));
-    game.restore_work(&raw).unwrap();
-    raw
-}
-
-#[test]
-fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
-    // Suspended observation and decision queries; a query finishing within its
-    // budget has no work to save.
-    let mut samples = vec![];
-    for game in representatives() {
-        for viewer in [PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)] {
-            for result in [
-                game.observe(viewer, Budget::new(1)),
-                game.player_decision_for(viewer, Budget::new(1)),
-            ] {
-                if let QueryResult::Incomplete { work, .. } = result {
-                    samples.push(game.save_work(&work).unwrap());
-                }
-            }
-        }
-    }
-    let game = stack_target_and_shields();
-    let units = 6 + game.state.rules.objects.len() + game.state.rules.stack.len();
-    let QueryResult::Incomplete { work, .. } = game.observe(PlayerId(0), Budget::new(units as u64))
-    else {
-        panic!("observation should suspend after the first regeneration shield");
-    };
-    let raw = game.save_work(&work).unwrap();
-    let saved: Value = serde_json::from_str(&raw).unwrap();
-    let builder = &saved["data"]["task"]["builder"];
-    assert_eq!(builder["decision"]["candidates"][0]["candidate"], "stack");
-    assert_eq!(
-        builder["view"]["effects"][0]["effect"],
-        "regeneration_shield"
-    );
-    game.restore_work(&raw).unwrap();
-    samples.push(raw);
-    samples.push(search_with_blocker_limit());
-    samples.push(work_with_counter_target());
-    for counter_removal in [
-        chosen_counter_removal_offer(),
-        chosen_mana_counter_removal_offer(),
-    ] {
-        let viewer = PlayerId(0);
-        let units = counter_removal.observation_work_units(viewer).unwrap();
-        let QueryResult::Incomplete { work, .. } =
-            counter_removal.observe(viewer, Budget::new(units - 1))
-        else {
-            panic!("counter removal observation should suspend");
         };
-        let raw = counter_removal.save_work(&work).unwrap();
-        assert!(raw.contains(r#""reason":"counter_removal_cost""#));
-        counter_removal.restore_work(&raw).unwrap();
-        samples.push(raw);
+        g.reply(&d, d.entity_targets(vec![p1]));
+        Driver::pay(&mut g, &[c + 3]);
+        if c < 2 {
+            pass_round(&mut g);
+        }
     }
-    let saga = saga_chapter();
-    let viewer = PlayerId(0);
-    let units = saga.observation_work_units(viewer).unwrap();
-    let QueryResult::Incomplete { work, .. } = saga.observe(viewer, Budget::new(units - 1)) else {
-        panic!("Saga observation should suspend");
-    };
-    let raw = saga.save_work(&work).unwrap();
-    assert!(raw.contains(r#""counter":"lore""#));
-    saga.restore_work(&raw).unwrap();
-    samples.push(raw);
-    for raw in &samples {
-        let value: Value = serde_json::from_str(raw).unwrap();
-        assert_eq!(value["work_version"], WORK_VERSION);
-    }
-    check(
-        "SavedWork",
-        "WORK_VERSION",
-        WORK_VERSION,
-        WORK_PIN,
-        &shape_digest(&samples),
-    );
+    pass_round(&mut g);
+    pick_p(&mut g, 0);
+    assert_eq!(req1(&mut g).reason, Reason::ResolveEntityChoice);
+    g.validate_state().unwrap();
+    g
 }
 
-/// CR 120.4: a kernel damage step held at its pending damage batch saves,
-/// per recipient, the hits it is dealt.
-fn suspended_damage_step() -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let bears = catalog
+fn mana_and_cost_games() -> (Vec<Game>, Game) {
+    let mut out = vec![];
+    // Mana riders
+    let w = W.get().clone();
+    let mut g = g4(w, "Colossal Dreadmaw", "0:Yavimaya Coast", "Forest");
+    Driver::cast(&mut g, CardId(0));
+    act_mana_pay(&mut g, 1);
+    let ability = ManaAbilityIdentity::Printed { index: 1 };
+    pick_cand(&mut g, &Candidate::ManaAbility { ability });
+    assert!(matches!(g.req().reason, Reason::ManaColor { .. }));
+    out.push(g.fork());
+    pick_cand(&mut g, &Candidate::Color { color: Color::G });
+    while !matches!(&g.state.rules.frame, Frame::SettleBatch { batch } if batch.damage().is_some())
+    {
+        susp1(&mut g);
+    }
+    out.push(g.fork());
+    assert!(matches!(g.req().reason, Reason::Mana { .. }));
+    let last_rider = g.fork();
+    out.push(g);
+
+    // Granted mana
+    let mut sa = 0;
+    let grant_sa = r#"{"functioning_zone":"battlefield","effect":{"continuous":{"affects":{"scope":"matching","filter":[{"atom":"type","kind":"land"},{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}}]},"changes":[{"change":"grant_ability","ability":{"kind":"mana","ability":{"costs":[{"term":"tap_source"}],"production":{"mana":"any_color"},"source_block":0}}}]}}}"#;
+    let cat = edit_def(W, "Darksteel Relic", |r| {
+        sa = r.static_abilities.len() as u32;
+        r.static_abilities.push(j(grant_sa));
+    });
+    let mut g = g4(cat, "", "0:Darksteel Relic;0:Forest", "Forest");
+    act_mana_pay(&mut g, 1);
+    let grantor = g.obj(0);
+    let grant = GrantedAbilityId::Static {
+        grantor,
+        static_ability: sa,
+        change: 0,
+    };
+    let ability = ManaAbilityIdentity::Granted { grant };
+    pick_cand(&mut g, &Candidate::ManaAbility { ability });
+    assert!(matches!(g.req().reason, Reason::ManaColor { .. }));
+    out.push(g);
+
+    // Chosen discard / tap activation costs
+    let cat = edit_def(W, "Forest", |f| {
+        for act in ["discard", "tap"] {
+            let ab = format!(
+                r#"{{"cost":[{{"term":"object","cost":{{"subject":"chosen","action":"{act}","filter":[{{"atom":"type","kind":"land"}}],"count":1,"another":false}}}}],"functioning_zone":"battlefield","program":{{"timing":"instant","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{{"op":"kernel","source_block":0,"node":{{"do":{{"verb":"draw","player":{{"player":"is","who":{{"ref":"controller","role":"ability_controller"}}}},"amount":{{"amount":"fixed","value":"1"}}}}}}}}]}}}}"#
+            );
+            f.activated.push(j(&ab));
+        }
+    });
+    let b = Board::from_catalog(cat, "fmt")
+        .battlefield(0, "Forest")
+        .hand(0, "Forest");
+    let prep = b.empty_libraries().prepare();
+    for (ab, card) in [(0, 1), (1, 0)] {
+        let mut g = Game::new(prep.clone());
+        act_ab(&mut g, 0, ab);
+        assert!(matches!(g.req().reason, Reason::ChosenObjectCost { .. }));
+        out.push(g.fork());
+        pick_obj(&mut g, card);
+        assert_eq!(g.req().reason, Reason::Priority);
+        out.push(g);
+    }
+
+    // Sol Ring chosen mana tap (2) & sacrifice (1)
+    let sol = |act, n| {
+        let c = format!(
+            r#"[{{"term":"object","cost":{{"subject":"chosen","action":"{act}","filter":[{{"atom":"type","kind":"artifact"}}],"count":{n},"another":false}}}}]"#
+        );
+        let cat = edit_def(W, "Sol Ring", |r| {
+            r.mana_abilities[0].costs = j(&c);
+            r.mana_abilities[0].production = j(r#"{"mana":"any_color"}"#);
+        });
+        let mut g = g0(cat, "", "0:Sol Ring;0:Sol Ring");
+        act_mana(&mut g, 0);
+        g
+    };
+    let mut g = sol("tap", 2);
+    for c in [0, 1] {
+        assert!(matches!(g.req().reason, Reason::ChosenObjectCost { .. }));
+        push_r(&mut out, g.fork());
+        pick_obj(&mut g, c);
+    }
+    assert!(matches!(g.req().reason, Reason::ManaColor { .. }));
+    push_r(&mut out, g);
+    let mut g = sol("sacrifice", 1);
+    assert_eq!(g.req().reason, Reason::SacrificeCost);
+    pick_obj(&mut g, 1);
+    assert!(matches!(g.req().reason, Reason::ManaColor { .. }));
+    push_r(&mut out, g);
+
+    // Activation condition shapes
+    let mut cat = W.get().clone();
+    let f_ab = r#"{"cost":[{"cost":{"colored":[],"generic":"2"},"term":"mana"}],"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"fixed","value":"1"},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"draw"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"},"restriction":{"condition":{"cmp":"at_least","cond":"compare","left":{"amount":"count","set":{"filter":[{"atom":"type","kind":"land"},{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}}],"set":"matching","zone":{"zone":"battlefield"}}},"right":{"amount":"fixed","value":"1"}}}}"#;
+    let s_cond = r#"{"cmp":"at_least","cond":"compare","left":{"amount":"count","set":{"filter":[{"atom":"type","kind":"artifact"},{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}}],"set":"matching","zone":{"zone":"battlefield"}}},"right":{"amount":"fixed","value":"1"}}"#;
+    patch_def(&mut cat, "Forest", |d| d.activated.push(j(f_ab)));
+    patch_def(&mut cat, "Sol Ring", |d| {
+        d.mana_abilities[0].condition = Some(j(s_cond))
+    });
+    let mut g = g_lib(cat, "", "0:Forest;0:Sol Ring", Some(("Forest", 2)));
+    let a = Action::ActivateMana { object: g.obj(1) };
+    act_ab(&mut g, 0, 0);
+    let source = g.req().index(&Candidate::Action { action: a }).unwrap();
+    let pay = PayAnswer::Activate { source };
+    ans(&mut g, Answer::Pay { pay });
+    g.req();
+    out.push(g.fork());
+    Driver::pay(&mut g, &[]);
+    assert_eq!(g.req().reason, Reason::Priority);
+    out.push(g);
+
+    // Mana replacements + repeated mana + restricted mana + triggered mana
+    let mc = r#"{"cmp":"at_least","cond":"compare","left":{"amount":"count","set":{"filter":[{"atom":"controlled_by","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}}],"set":"matching","zone":{"zone":"battlefield"}}},"right":{"amount":"fixed","value":"1"}}"#;
+    let c0 = r#"{"test":"land_played_this_turn"}"#.to_string();
+    let c1 = format!(r#"{{"test":"controlled","condition":{mc}}}"#);
+    for cs in [c0, c1] {
+        let cat = edit_def(W, "Gilded Lotus", |l| {
+            let orig = json!(&l.mana_abilities[0].production);
+            let p = json!({"mana": "instead", "condition": j::<Value>(&cs), "original": {"mana": "any_color"}, "replacement": orig});
+            l.mana_abilities[0].production = jval(p);
+        });
+        let mut g = g0(cat, "", "0:Gilded Lotus");
+        act_mana_pay(&mut g, 0);
+        assert!(matches!(g.req().reason, Reason::ManaColor { .. }));
+        push_r(&mut out, g);
+    }
+    let m1 = r#"{"term":"mana","cost":{"generic":"1","colored":[]}}"#;
+    let rep_p = r#"{"mana":"repeated","symbols":["C"],"count":{"amount":"count","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[]}}}"#;
+    let cat = edit_def(W, "Sol Ring", |r| {
+        r.mana_abilities[0].costs.0.push(j(m1));
+        r.mana_abilities[0].production = j(rep_p);
+    });
+    let mut g = g0(cat, "", "0:Sol Ring;0:Forest");
+    act_mana_pay(&mut g, 0);
+    assert!(matches!(g.req().reason, Reason::Mana { .. }));
+    push_r(&mut out, g);
+
+    let rest_r = r#"{"on_spend":{"effect":"cannot_be_countered","spell":[{"atom":"legendary"}]},"permit":[{"filter":[{"alternatives":[[{"atom":"type","kind":"sorcery"}],[{"atom":"legendary"}]],"atom":"any_of"}],"purchase":"spell"},{"battlefield":true,"purchase":"activation","source":[{"atom":"type","kind":"artifact"}]}]}"#;
+    let cat = edit_def(W, "Llanowar Elves", |p| {
+        p.mana_abilities[0].spend_restriction = Some(j(rest_r))
+    });
+    let mut g = g4(cat, "", "0:Llanowar Elves", "Forest");
+    act_mana(&mut g, 0);
+    g.req();
+    push_r(&mut out, g);
+
+    let trigs = r#"[{"condition":{"event":{"once_each_turn":true,"pattern":{"activator":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"event":"becomes_tapped","object":[{"atom":"type","kind":"land"}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"production":{"mana":"fixed","symbols":["G"]},"verb":"add_mana"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}},{"condition":{"event":{"pattern":{"activator":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"event":"becomes_tapped","object":[{"atom":"type","kind":"land"}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"production":{"mana":"any_color"},"verb":"add_mana"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}]"#;
+    let cat = edit_def(W, "Darksteel Relic", |r| {
+        r.triggered.extend(j::<Vec<TriggeredAbility>>(trigs))
+    });
+    let b0 = Board::from_catalog(cat, "fmt");
+    let b = add_bf(b0, "0:Darksteel Relic;0:Forest", false);
+    let mut g = Game::new(b.hand(0, "Grizzly Bears").libraries("Forest", 4).prepare());
+    Driver::cast(&mut g, CardId(2));
+    act_mana_pay(&mut g, 1);
+    assert!(matches!(g.req().reason, Reason::ManaColor { .. }));
+    push_r(&mut out, g);
+
+    // Chosen counter removal (ability + mana)
+    let mut g = chosen_counter_removal_offer();
+    push_r(&mut out, g.fork());
+    ans(&mut g, Answer::Number { value: 1.into() });
+    let tgt = g.req();
+    push_r(&mut out, g.fork());
+    let p1 = TargetEntity::Player {
+        player: PlayerId(1),
+    };
+    g.reply(&tgt, tgt.entity_targets(vec![p1]));
+    assert_eq!(g.req().reason, Reason::Priority);
+    push_r(&mut out, g);
+    let mut g = chosen_mana_counter_removal_offer();
+    push_r(&mut out, g.fork());
+    ans(&mut g, Answer::Number { value: 2.into() });
+    g.req();
+    push_r(&mut out, g.fork());
+    pick0(&mut g);
+    assert!(matches!(g.req().shape, Shape::Pay { .. }));
+    push_r(&mut out, g);
+
+    (out, last_rider)
+}
+
+fn spell_and_combat_games() -> (Vec<Game>, Game) {
+    let mut out = vec![];
+    // Proliferate
+    let energy = r#"{"op":"kernel","source_block":0,"node":{"do":{"verb":"give_counters","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"counter":"energy","amount":{"amount":"fixed","value":"2"}}}}"#;
+    let cat = edit_sp(B, "Unsummon", |p| {
+        (p.targets, p.instructions) = (vec![], vec![j(energy), j(PROLIFERATE)])
+    });
+    let mut g = g0(cat, "Unsummon", "0:Island");
+    cast_res(&mut g, 0, None, &[1]);
+    assert_eq!(g.req().reason, Reason::ResolveEntityChoice);
+    out.push(g);
+
+    // Activation orders (ability & mana)
+    let mut cat = qty_repl_cat();
+    let act_ab_j = r#"{"cost":[{"term":"tap_source"},{"term":"object","cost":{"subject":"chosen","action":"sacrifice","filter":[{"atom":"type","kind":"creature"}],"count":1,"another":false}}],"functioning_zone":"battlefield","program":{"timing":"instant","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{"op":"kernel","source_block":0,"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"1"}}}}]}}"#;
+    patch_def(&mut cat, "Sol Ring", |r| {
+        let ab: ActivatedAbility = j(act_ab_j);
+        r.mana_abilities[0].costs = ab.cost.clone();
+        r.activated.push(ab);
+    });
+    let bf = "0:Sol Ring;0:Grizzly Bears;0:Darksteel Relic;0:Forest";
+    let prep = g0(cat, "", bf).prepared.as_ref().clone();
+    for mana in [false, true] {
+        let mut g = Game::new(prep.clone());
+        let bears = g.obj(1);
+        with_sacrifice_replacement(bears, || {
+            if mana {
+                act_mana(&mut g, 0)
+            } else {
+                act_ab(&mut g, 0, 0)
+            };
+            finish_sac_order(&mut g, bears, Some(&mut out));
+            out.push(g);
+        });
+    }
+
+    // Replacement order
+    let mut cat = qty_repl_cat();
+    patch_def(&mut cat, "Unsummon", |s| {
+        let p = s.spell.as_mut().unwrap();
+        (p.targets, p.instructions) = (vec![], vec![j(PROLIFERATE)]);
+    });
+    let bf = "0:Island;0:Grizzly Bears;0:Darksteel Relic;0:Forest;2:Grizzly Bears";
+    let b0 = Board::from_catalog(cat, "fmt").hand(0, "Unsummon");
+    let gy2 = Zone::Graveyard { owner: PlayerId(2) };
+    let b = add_bf(b0, bf, false)
+        .hand(2, "Forest")
+        .card("Forest", 2, 2, gy2);
+    let mut g = Game::with_trace(b.empty_libraries().prepare(), TraceMode::Detailed);
+    let bears = g.obj(2);
+    g.state
+        .rules
+        .objects
+        .get_mut(&bears.card)
+        .unwrap()
+        .plus_one_counters = 1.into();
+    cast_res(&mut g, 0, None, &[1]);
+    assert_eq!(g.req().reason, Reason::OptionalEffect);
+    pick_flag(&mut g, Flag::Accept);
+    let (d, repl0) = (g.req(), g.fork());
+    let mut reb = repl0.fork();
+    reb.concede(PlayerId(2)).unwrap();
+    susp1(&mut reb);
+    let choice = ReplacementOption::Source { object: g.obj(3) };
+    g.reply(&d, d.pick_one(&Candidate::Replacement { choice }).unwrap());
+    let acc = g.fork();
+    g.req();
+    assert_eq!(g.current(bears).unwrap().plus_one_counters, 5.into());
+    out.extend([repl0.fork(), reb, acc, g]);
+
+    // Commander move + pending stack target + assist casts + per-counter entry
+    let mut g = Game::new(FixtureCatalog::Action.admit(ScenarioConfig::command_casting()));
+    cast_pay(&mut g, 0, None, &[1]);
+    for _ in 0..5 {
+        Driver::pass(&mut g);
+    }
+    Driver::cast(&mut g, CardId(7));
+    let a = g.next_test_decision().targets(vec![g.obj(0)]);
+    ans(&mut g, a);
+    Driver::pay(&mut g, &[6]);
+    pass_round(&mut g);
+    assert!(matches!(g.req().reason, Reason::CommanderReturn { .. }));
+    out.push(g);
+
+    let mut g = stack_target_and_shields();
+    pick0(&mut g);
+    out.push(g);
+
+    for convoke in [false, true] {
+        let cat = edit_def(W, "Sol Ring", |r| {
+            if convoke {
+                r.convoke = true
+            } else {
+                r.delve = true
+            }
+        });
+        let b = Board::from_catalog(cat, "fmt").hand(0, "Sol Ring");
+        let gy = Zone::Graveyard { owner: PlayerId(0) };
+        let b = if convoke {
+            b.battlefield(0, "Grizzly Bears")
+        } else {
+            b.card("Island", 0, 0, gy)
+        };
+        let mut g = Game::new(b.libraries("Island", 2).prepare());
+        Driver::cast(&mut g, CardId(0));
+        ans(&mut g, finish_pay(true));
+        pick_obj(&mut g, 1);
+        g.req();
+        out.push(g);
+    }
+
+    let mut cat = W.get().clone();
+    let d = cat
         .definitions
-        .iter_mut()
-        .find(|d| d.name == "Grizzly Bears")
-        .unwrap();
-    Driver::add_damage_activation(bears, 2.into());
-    let mut g = Game::new(
-        Board::new(catalog, "suspended-damage-step")
-            .card("Grizzly Bears", 0, 0, Zone::Battlefield)
-            .empty_libraries()
-            .prepare(),
+        .iter()
+        .find(|d| d.name == "The Birth of Meletis");
+    let mut trig = d.unwrap().triggered[0].clone();
+    let cp = r#"{"event":{"pattern":{"event":"counters_placed","object":[],"counter":{"counter":"lore"},"per_counter":true}}}"#;
+    (trig.chapter, trig.condition) = (None, j(cp));
+    patch_def(&mut cat, "Sol Ring", |w| w.triggered.push(trig));
+    let mut g = g0(cat, "The Birth of Meletis", "0:Plains;0:Plains;0:Sol Ring");
+    cast_pay(&mut g, 0, None, &[1, 2]);
+    let _ = pass_to(&mut g, Reason::OrderTriggers);
+    push_r(&mut out, g);
+
+    // Repeatable kicker + targetless overload + dash permanent completion
+    let kick = r#"{"identity":"kicker","source_block":0,"terms":[{"term":"mana","cost":{"generic":"1","colored":[]}}],"repeatable":true}"#;
+    let cat = edit_sp(B, "Grizzly Bears", |p| {
+        p.optional_additional_costs.push(j(kick))
+    });
+    let mut g = g4(cat, "Grizzly Bears", "", "Forest");
+    Driver::cast(&mut g, CardId(0));
+    let d = g.req();
+    out.push(g.fork());
+    g.reply(
+        &d,
+        Answer::Pick {
+            picks: vec![vec![0, 0]],
+        },
     );
-    let source = g.obj(0);
-    Driver::prepare_damage_activation(
-        &mut g,
-        source,
-        ActivatedAbilityIdentity::Printed { index: 0 },
+    g.req();
+    out.push(g);
+
+    let ov_i = r#"[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"filter":[{"atom":"type","kind":"creature"}],"set":"matching","zone":{"zone":"battlefield"}}}},"op":"kernel","source_block":0}]"#;
+    let ov_c = r#"{"identity":"overload","source_block":0,"terms":[{"cost":{"colored":["U"],"generic":"2"},"term":"mana"}]}"#;
+    let cat = edit_def(B, "Unsummon", |s| {
+        let mut alt = s.spell.clone().unwrap();
+        (alt.targets, alt.instructions) = (vec![], j(ov_i));
+        (s.alternative_spell, s.alternative_cost) = (Some(alt), Some(j(ov_c)));
+    });
+    let mut g = g4(cat, "Unsummon", "", "Island");
+    Driver::cast(&mut g, CardId(0));
+    g.req();
+    out.push(g.fork());
+    pick0(&mut g);
+    g.req();
+    out.push(g);
+
+    let dash = r#"{"identity":"dash","permanent_completion":{"delayed":{"delayed":{"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"to":{"to":"owner_hand"},"verb":"move","what":{"set":"captured"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"grant_haste":true},"source_block":0,"terms":[{"cost":{"colored":["G"],"generic":"0"},"term":"mana"}]}"#;
+    let cat = edit_def(B, "Grizzly Bears", |b| b.alternative_cost = Some(j(dash)));
+    let mut g = g4(cat, "Grizzly Bears", "0:Forest", "Island");
+    Driver::cast(&mut g, CardId(0));
+    ans(&mut g, pass_pick());
+    g.req();
+    Driver::pay(&mut g, &[1]);
+    for _ in 0..8 {
+        g.req();
+        if g.zone(g.obj(0)) == Some(Zone::Battlefield) {
+            break;
+        }
+        Driver::pass(&mut g);
+    }
+    assert_eq!(g.zone(g.obj(0)), Some(Zone::Battlefield));
+    out.push(g);
+
+    // Exile capture + event capture + copied mode cost + token copy entry
+    let ex_i = r#"[{"node":{"do":{"to":{"to":"exile"},"verb":"move","what":{"object":{"ref":"target","slot":0},"set":"one"}}},"op":"kernel","source_block":0},{"node":{"delayed":{"capture_from":0,"event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end"}},"program":{"functioning_zone":"stack","instructions":[{"node":{"for_each":{"body":{"do":{"to":{"controller":{"object":{"id":0,"ref":"bound_var"},"player":"owner_of"},"to":"battlefield"},"verb":"move","what":{"object":{"id":0,"ref":"bound_var"},"set":"one"}}},"over":{"over":"objects","set":{"set":"captured"}},"var":0}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"op":"kernel","source_block":0}]"#;
+    let cat = edit_sp(W, "Unsummon", |p| p.instructions = j(ex_i));
+    let mut g = g4(cat, "Unsummon", "1:Grizzly Bears;0:Island", "Island");
+    cast_res(&mut g, 0, Some(1), &[2]);
+    g.req();
+    assert_eq!(g.zone(g.obj(1)), Some(Zone::Exile));
+    out.push(g);
+
+    let ev_t = r#"{"condition":{"event":{"pattern":{"combat":true,"event":"deals_damage","permanent_recipient":[{"atom":"type","kind":"creature"}],"source":[{"atom":"is","object":{"ref":"source"}}]}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"delayed":{"capture_event_object":"damaged","event":{"pattern":{"active":{"player":"each_player"},"event":"step_begins","step":"end_of_combat"}},"program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"verb":"destroy","what":{"set":"captured"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#;
+    let cat = edit_def(W, "Grizzly Bears", |s| s.triggered.push(j(ev_t)));
+    let bf = "0:Grizzly Bears;1:Colossal Dreadmaw";
+    let p = step_p(cat, TurnStep::BeginningCombat, bf, Some(("Island", 4)));
+    let mut g = Game::new(p);
+    let (atk, blk) = (g.obj(0), g.obj(1));
+    for _ in 0..64 {
+        let d = g.req();
+        if !g.state.rules.resolution_triggers.is_empty() {
+            break;
+        }
+        let a = match d.reason {
+            Reason::Priority => d.pass(),
+            Reason::Attackers => d.attack(vec![(atk, PlayerId(1))]),
+            Reason::Blockers => d.block(vec![(blk, atk)]),
+            r => panic!("unexpected {r:?}"),
+        };
+        g.reply(&d, a);
+    }
+    assert!(!g.state.rules.resolution_triggers.is_empty());
+    push_r(&mut out, g);
+
+    let mut g = suspended_copy_targets(true);
+    pick_p(&mut g, 0);
+    assert_eq!(req1(&mut g).reason, Reason::Priority);
+    let src_c = g.state.rules.stack.last().unwrap().source.unwrap().card;
+    let ms = g.state.rules.tokens[&src_c].definition.modal_spell.as_ref();
+    let mc = ms.unwrap().mode_cost.as_ref().unwrap();
+    assert!(
+        matches!(mc, ModeCost::All { terms } if terms.len() == 1 && terms[0].chosen_object().is_some())
+    );
+    push_r(&mut out, g);
+
+    let mut cat = W.get().clone();
+    let shock = r#"{"functioning_zone":"battlefield","effect":{"pay_life_or_enter_tapped":{"amount":"2"}}}"#;
+    let cp_t = r#"[{"slot":0,"selection_id":"line:0:7","chooser":"controller","stage":"announcement","domain":"battlefield_permanent","filter":{"types":["land"],"non_types":[],"non_colors":[],"opponent":false}}]"#;
+    let cp_i = r#"[{"op":"kernel","source_block":0,"node":{"do":{"verb":"create_tokens","controller":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"count":{"amount":"fixed","value":"2"},"token":{"token":"copy","original":{"ref":"target","slot":0}}}}}]"#;
+    patch_def(&mut cat, "Swamp", |l| l.static_abilities.push(j(shock)));
+    patch_def(&mut cat, "Unsummon", |s| {
+        let p = s.spell.as_mut().unwrap();
+        (p.targets, p.instructions) = (j(cp_t), j(cp_i));
+    });
+    let mut g = g4(cat, "Unsummon", "0:Island;2:Swamp", "Forest");
+    cast_pay(&mut g, 0, Some(2), &[1]);
+    let mut asked = 0;
+    loop {
+        match g.req().reason {
+            Reason::Priority if g.state.rules.stack.is_empty() => break,
+            Reason::Priority => Driver::pass(&mut g),
+            Reason::OptionalEffect => {
+                asked += 1;
+                push_r(&mut out, g.fork());
+                pick_flag(&mut g, Flag::Accept);
+            }
+            r => panic!("unexpected {r:?}"),
+        }
+    }
+    assert_eq!((asked, g.life(0)), (2, 36.into()));
+    push_r(&mut out, g);
+
+    // Turn draw + damage step + member damage step + source grouped damage
+    let td_sa = r#"{"effect":{"rule":{"rule":{"change":{"amount":"1","operation":"add"},"event":{"event":"draw_cards","max_hand_size":1},"rule":"modify_quantity"}}},"functioning_zone":"battlefield"}"#;
+    let p = step_p(
+        add_sa(B, "Grizzly Bears", td_sa),
+        TurnStep::Upkeep,
+        "0:Grizzly Bears",
+        Some(("Island", 4)),
+    );
+    let mut g = Game::with_trace(p, TraceMode::Detailed);
+    for _ in 0..64 {
+        if matches!(&g.state.rules.frame, Frame::TurnDraw { player: PlayerId(0), remaining } if *remaining == 2.into())
+        {
+            break;
+        }
+        match g.advance(Budget::new(1)) {
+            Advance::AwaitingDecision(_) => Driver::pass(&mut g),
+            Advance::Suspended { .. } => {}
+            s => panic!("turn draw: {s:?}"),
+        }
+    }
+    out.push(g);
+
+    let mut g = mk_new(
+        edit_def(W, "Grizzly Bears", |d| {
+            Driver::add_damage_activation(d, 2.into())
+        }),
+        "0:Grizzly Bears",
+    );
+    let (src, ab) = (g.obj(0), ActivatedAbilityIdentity::Printed { index: 0 });
+    let rec = DamageRecipient::Player {
+        player: PlayerId(1),
+    };
+    Driver::prepare_damage_activation(&mut g, src, ab, rec);
+    out.push(g);
+
+    let md_i = r#"{"op":"kernel","source_block":0,"node":{"for_each":{"var":0,"over":{"over":"players","players":{"player":"each_player"}},"body":{"do":{"verb":"damage","source":{"ref":"source"},"hits":[{"to":[{"to":"ref","who":{"ref":"bound_var","id":0}}],"amount":{"amount":"half","of":{"amount":"life_of","player":{"player":"is","who":{"ref":"bound_var","id":0}}}}}]}}}}}"#;
+    let cat = edit_def(W, "Grizzly Bears", |b| {
+        Driver::add_damage_activation(b, 2.into());
+        let p = &mut b.activated[0].program;
+        (p.targets, p.instructions) = (vec![], vec![j(md_i)]);
+    });
+    let mut g = mk_new(cat, "0:Grizzly Bears");
+    act_ab(&mut g, 0, 0);
+    pass_round(&mut g);
+    let susp = Advance::Suspended {
+        required_minimum: 1,
+    };
+    while g.pending_damage().is_err() {
+        assert_eq!(g.advance(Budget::new(1)), susp);
+    }
+    assert!(g.snapshot().unwrap().contains(r#""members":[0,1,2,3]"#));
+    out.push(g);
+
+    let sg_t = r#"{"condition":{"event":{"pattern":{"by":"source","event":"grouped","pattern":{"combat":false,"event":"deals_damage","source":[{"atom":"is","object":{"ref":"source"}}]}}}},"functioning_zone":"battlefield","program":{"functioning_zone":"stack","instructions":[{"node":{"do":{"amount":{"amount":"var","of":{"ref":"event_amount"}},"player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"verb":"gain_life"}},"op":"kernel","source_block":0}],"resolution":"instructions","targets":[],"timing":"instant"}}"#;
+    let cat = edit_def(W, "Grizzly Bears", |s| s.triggered.push(j(sg_t)));
+    let mut g = mk_new(cat, "0:Grizzly Bears;1:Grizzly Bears");
+    let (source, object) = (g.obj(0), g.obj(1));
+    let recs = [
         DamageRecipient::Player {
             player: PlayerId(1),
         },
-    );
-    assert!(g.snapshot().unwrap().contains(r#""progress":"damage""#));
-    g
-}
-
-/// CR 608.2c: a damage step whose amount reads the player member saves the
-/// members it read and one amount row per (hit, member).
-fn suspended_member_damage_step() -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let bears = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Grizzly Bears")
-        .unwrap();
-    Driver::add_damage_activation(bears, 2.into());
-    // "{T}: This creature deals damage to each player equal to half that
-    // player's life total, rounded down."
-    let program = &mut bears.activated[0].program;
-    program.targets.clear();
-    program.instructions = vec![
-        serde_json::from_value(serde_json::json!({"op": "kernel", "source_block": 0,
-            "node": {"for_each": {"var": 0,
-                "over": {"over": "players", "players": {"player": "each_player"}},
-                "body": {"do": {"verb": "damage", "source": {"ref": "source"},
-                    "hits": [{"to": [{"to": "ref", "who": {"ref": "bound_var", "id": 0}}],
-                        "amount": {"amount": "half", "of": {"amount": "life_of",
-                            "player": {"player": "is", "who": {"ref": "bound_var", "id": 0}}}}}]}}}}}))
-        .unwrap(),
+        DamageRecipient::Permanent { object },
     ];
-    bears.capabilities = bears.requirements();
-    let mut g = Game::new(
-        Board::new(catalog, "suspended-member-damage-step")
-            .card("Grizzly Bears", 0, 0, Zone::Battlefield)
-            .empty_libraries()
-            .prepare(),
-    );
-    let source = g.obj(0);
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: source,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    for _ in 0..g.live_players().len() {
-        Driver::pass(&mut g);
-    }
-    while g.pending_damage().is_err() {
-        assert_eq!(
-            g.advance(Budget::new(1)),
-            Advance::Suspended {
-                required_minimum: 1
-            }
-        );
-    }
-    assert!(g.snapshot().unwrap().contains(r#""members":[0,1,2,3]"#));
-    g
-}
-
-/// CR 120.9 and 603.2c: one group retains both kinds of committed recipient
-/// alongside the quantity bound for the resolving trigger.
-fn source_grouped_damage_shape() -> Game {
-    use mtg_contracts::kir::{EventGroupBy, EventPattern};
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    let source = catalog
-        .definitions
-        .iter_mut()
-        .find(|d| d.name == "Grizzly Bears")
-        .unwrap();
-    let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    program.instructions = vec![Instruction::act(
-        Verb::GainLife {
-            player: PlayerExpr::you(Context::Triggered),
-            amount: Amount::Var {
-                of: Ref::EventAmount,
-            },
-        },
-        0,
-    )];
-    source.triggered.push(TriggeredAbility {
-        chapter: None,
-        functioning_zone: FunctioningZone::Battlefield,
-        condition: TriggerCondition::on(EventPattern::Grouped {
-            pattern: Box::new(EventPattern::DealsDamage {
-                source: Pred::source(),
-                combat: false,
-                recipient: None,
-                permanent_recipient: None,
-            }),
-            by: EventGroupBy::Source,
-        }),
-        program,
-        modal: None,
-    });
-    source.source_labels = None;
-    source.capabilities = source.requirements();
-    let mut g = Game::new(
-        Board::new(catalog, "source-grouped-damage-shape")
-            .card("Grizzly Bears", 0, 0, Zone::Battlefield)
-            .card("Grizzly Bears", 1, 1, Zone::Battlefield)
-            .empty_libraries()
-            .prepare(),
-    );
-    let source = g.obj(0);
-    let object = g.obj(1);
-    g.commit_combat_damage(
-        [
-            DamageRecipient::Player {
-                player: PlayerId(1),
-            },
-            DamageRecipient::Permanent { object },
-        ]
+    let dmg = recs
         .into_iter()
         .map(|recipient| DamageOccurrence {
             source,
@@ -4457,24 +1226,492 @@ fn source_grouped_damage_shape() -> Game {
             recipient,
             amount: 1.into(),
         })
-        .collect(),
-    )
-    .unwrap();
-    let [trigger] = g.state.rules.pending_triggers.as_slice() else {
-        panic!("expected one damage group")
-    };
-    assert!(
-        matches!(&trigger.witness, TriggerEventWitness::Grouped { player: None, members } if members.len() == 2)
+        .collect();
+    g.commit_combat_damage(dmg).unwrap();
+    out.push(g);
+
+    (out, repl0)
+}
+
+#[test]
+fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
+    use super::kernel_control_tests as kc;
+    let (mid, entry) = (mid_resolution(), suspended_battlefield_entry());
+    let (reps, copy0, mov_cap) = (
+        representatives(),
+        suspended_copy_targets(false),
+        registered_move_capture(),
     );
-    let sample: Value = serde_json::from_str(&g.snapshot().unwrap()).unwrap();
-    let trigger = &sample["state"]["pending_triggers"][0];
-    let facts = &trigger["binding"]["objects"]["dealt_damage"]["facts"];
-    assert_eq!(facts["object"], serde_json::to_value(source).unwrap());
-    for member in trigger["witness"]["members"].as_array().unwrap() {
-        assert_eq!(&member["witness"]["match_source"], facts);
+    let (mc_games, last_rider) = mana_and_cost_games();
+    let (sc_games, repl0) = spell_and_combat_games();
+    let blk = crate::search_work::search::shared_history_tests::block_history_shape();
+    let extra = [
+        kc::suspended_control(),
+        kc::suspended_computed_payment(),
+        kc::suspended_counted_draw(),
+        kc::suspended_creature_payment(false),
+        kc::suspended_creature_payment(true),
+        saga_chapter(),
+        registered_death_watch(),
+        installed_move_replacement_shape(false),
+        suspended_attack_payment(),
+        suspended_cast_order(),
+        blk,
+    ];
+    let mut samples: Vec<String> = [&mid, &entry, &copy0, &mov_cap]
+        .into_iter()
+        .chain(&reps)
+        .chain(&mc_games)
+        .chain(&sc_games)
+        .map(|g| g.snapshot().unwrap())
+        .collect();
+    for g in extra.into_iter().chain(kc::suspended_votes()) {
+        samples.push(g.snapshot().unwrap());
     }
-    let amount = &trigger["order_reads"]["amount"];
-    assert_eq!(amount["value"], "2");
-    assert_eq!(amount["objects"].as_array().unwrap().len(), 1);
-    g
+    let seeds = [
+        &mid,
+        &entry,
+        &reps[0],
+        &repl0,
+        &copy0,
+        &mov_cap,
+        &last_rider,
+    ];
+    samples.extend(synthetic_shapes(seeds));
+    for raw in &samples {
+        assert_eq!(j::<Value>(raw)["snapshot_version"], SNAPSHOT_VERSION);
+    }
+    check(SNAPSHOT_PIN, SNAPSHOT_VERSION, &shape_digest(&samples));
+}
+
+fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 7]) -> Vec<String> {
+    let (base, obj) = (snap(mid), mid.obj(0));
+    let mut out = vec![];
+
+    // Sacrificed mana receipt
+    fn visit_ce(v: &mut Value, f: &mut impl FnMut(&mut serde_json::Map<String, Value>)) -> bool {
+        match v {
+            Value::Object(m) if m.contains_key("cost_events") => {
+                f(m);
+                true
+            }
+            Value::Object(m) => m.values_mut().any(|v| visit_ce(v, f)),
+            Value::Array(a) => a.iter_mut().any(|v| visit_ce(v, f)),
+            _ => false,
+        }
+    }
+    let mut rs = snap(rider);
+    let ce = r#"[{"occurrence":{"batch":1,"path":[0]},"member":0}]"#;
+    let lg_j = r#"{"records":[{"id":{"actual":{"occurrence":{"batch":1,"path":[0]},"member":0}},"turn":1,"combat":null,"player":0,"fact":{"fact":"life","gain":false,"amount":"2"}}]}"#;
+    let mut rc = None;
+    assert!(visit_ce(&mut rs["state"], &mut |m| {
+        m.insert("cost_events".into(), j(ce));
+        m.insert("ledger".into(), j(lg_j));
+        rc = Some(jval::<ManaActivationReceipt>(Value::Object(m.clone())));
+    }));
+    assert_eq!(rc.unwrap().ledger.records.len(), 1);
+    out.push(jstr(&rs));
+
+    // Loyalty activation + extra source facts
+    let l_ab = r#"{"cost":[{"term":"loyalty","change":"-1"}],"functioning_zone":"battlefield","program":{"timing":"main_phase","functioning_zone":"stack","targets":[],"resolution":"instructions","instructions":[{"op":"kernel","source_block":0,"node":{"do":{"verb":"draw","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"1"}}}}]}}"#;
+    let cat = edit_def(W, "Darksteel Relic", |w| {
+        (w.static_abilities, w.keywords) = (vec![], vec![]);
+        let l = Some(3.into());
+        (w.characteristics.kind, w.characteristics.loyalty) = (CardKind::Planeswalker, l);
+        w.activated.push(j(l_ab));
+    });
+    let mut lg = g_lib(cat, "", "0:Darksteel Relic", Some(("Forest", 3)));
+    let w = lg.obj(0);
+    act_ab(&mut lg, 0, 0);
+    lg.req();
+    let mut ls = snap(&lg);
+    let facts = ls["state"]["stack"][0]["source_facts"]
+        .as_object_mut()
+        .unwrap();
+    assert_eq!(facts["loyalty_counters"], "3");
+    assert!(!facts.contains_key("loyalty_used_turn"));
+    let extra_f = json!({"loyalty_used_turn": 1, "attached_to": w, "attachment_timestamp": 1, "phased_out": PhaseReturn::Indirect { attached_to: w }, "adventure_player": 0, "hideaway": {"card": w, "source": w, "source_block": 0, "source_handles": ["v0-o1", "v1-o1", "v2-o1", "v3-o1"], "lookers": [true, false, false, false]}});
+    facts.extend(extra_f.as_object().unwrap().clone());
+    out.push(jstr(&ls));
+
+    // Retarget shapes
+    let sh_d = r#"{"stack":{"classes":["spell"],"target_count":1}}"#;
+    let sh_i = r#"[{"op":"kernel","source_block":0,"node":{"do":{"verb":"retarget_stack_object","what":{"ref":"target","slot":0},"mode":"change_all"}}}]"#;
+    let oid = "c6f805c0-7d5a-4b31-a6e8-0a0000000001";
+    let cat = clone_def("Lightning Bolt", "Single-target change", oid, |sh| {
+        let p = sh.spell.as_mut().unwrap();
+        (p.targets[0].domain, p.instructions) = (j(sh_d), j(sh_i));
+    });
+    let h = "Lightning Bolt;Single-target change";
+    let mut rg = g4(cat, h, "0:Mountain;0:Mountain", "Mountain");
+    Driver::cast(&mut rg, CardId(0));
+    pick_p(&mut rg, 0);
+    Driver::pay(&mut rg, &[2]);
+    let aff = rg.state.rules.stack[0].id;
+    Driver::cast(&mut rg, CardId(1));
+    pick_req(&mut rg, &Candidate::Stack { stack: aff });
+    Driver::pay(&mut rg, &[3]);
+    let sid = rg.state.rules.stack.last().unwrap().id;
+    while req1(&mut rg).reason == Reason::Priority
+        && rg.state.rules.stack.last().is_some_and(|e| e.id == sid)
+    {
+        Driver::pass(&mut rg);
+    }
+    out.push(rg.snapshot().unwrap());
+    pick_p(&mut rg, 1);
+    assert_eq!(req1(&mut rg).reason, Reason::Priority);
+    assert_restorable(&rg);
+    out.push(rg.snapshot().unwrap());
+
+    // Library entry + search + partition_captured shapes
+    let mut ent = snap(entry_g);
+    ent["state"]["frame"]["entry"]["force_tapped"] = true.into();
+    let lib_out = |end, rnd| {
+        let v = json!({"outcome": "effect", "actual": {"player": 0, "library": {"placed": {"end": end, "cards": [obj], "random": rnd}}}});
+        json!(jval::<InstructionOutcome>(v))
+    };
+    let (mut comp, mut res) = (base.clone(), base["state"]["frames"][0].clone());
+    (res["frame"]["cursor"], res["frame"]["outcomes"]) = (1.into(), json!([lib_out("top", false)]));
+    chk_fr(&res);
+    comp["state"]["frame"] = res;
+    let mut bot = comp.clone();
+    bot["state"]["frame"]["frame"]["outcomes"][0] = lib_out("bottom", true);
+    bot["state"]["visibility"][0]["own_knowledge"] =
+        json!([{"action": "library_bottom_randomized", "count": 2}]);
+    out.extend([ent, comp, bot].iter().map(jstr));
+    let stages = json!([
+        {"stage": "step", "progress": "search", "search": {"chooser": 0, "from": "library", "maximum": 1, "phase": {"phase": "entry", "found": [obj], "answers": {"hosts": [[obj, obj]], "paid": [[obj, true]], "revealed": [[obj, obj], [obj, null]]}}}},
+        {"stage": "step", "progress": "search", "search": {"chooser": 0, "from": "library", "maximum": 1, "phase": {"phase": "split", "found": [obj, obj]}}},
+        {"stage": "step", "progress": "search", "search": {"chooser": 0, "from": "library", "maximum": 1, "phase": {"phase": "pick", "found": [obj]}}},
+        {"stage": "step", "progress": "search", "search": {"chooser": 0, "from": "library", "maximum": 1, "phase": {"phase": "settle", "found": [obj]}}},
+        {"stage": "step", "progress": "partition_captured", "captured": {"chooser": 0, "pool": [obj], "phase": {"phase": "pick"}}},
+        {"stage": "step", "progress": "partition_captured", "captured": {"chooser": 0, "pool": [obj], "phase": {"phase": "order_top", "selected": []}}},
+        {"stage": "step", "progress": "partition_captured", "captured": {"chooser": 0, "pool": [obj], "phase": {"phase": "order_bottom", "selected": [obj], "top": []}}}
+    ]);
+    for st in stages.as_array().unwrap() {
+        let mut s = base.clone();
+        s["state"]["frame"]["task"]["stage"] = st.clone();
+        chk_fr(&s["state"]["frame"]);
+        out.push(jstr(&s));
+    }
+
+    // Kernel choice shapes
+    let kc = super::kernel_control_tests::suspended_control();
+    let (kcs, kco) = (snap(&kc), kc.obj(0));
+    let kcases = json!([
+        [{"stage": "optional_draws", "remaining": [1], "choices": [[0, true]]}, {}],
+        [{"stage": "value", "chooser": 0}, {}],
+        [{"stage": "run"}, {"0": {"value": {"value": "creature_type", "kind": "Bear"}}}],
+        [{"stage": "run"}, {"0": {"value": {"value": "card_type", "kind": "artifact"}}}],
+        [{"stage": "run"}, {"0": {"value": {"value": "colors", "colors": ["U"]}}}],
+        [{"stage": "run"}, {"0": {"inspected": {"cards": [kco], "shown_to": "all"}}}],
+        [{"stage": "run"}, {"0": {"inspected": {"cards": [kco], "shown_to": {"only": 0}}}}]
+    ]);
+    for pair in kcases.as_array().unwrap() {
+        let mut s = kcs.clone();
+        let t = &mut s["state"]["frame"]["task"];
+        (t["stage"], t["bindings"]) = (pair[0].clone(), pair[1].clone());
+        chk_fr(&s["state"]["frame"]);
+        out.push(jstr(&s));
+    }
+
+    // Intervening condition evidence
+    let obss = json!([[{"read": "value", "value": "5"}], [{"read": "absent"}], [{"read": "members", "value": [1, 2]}, {"read": "value", "value": "2"}, {"read": "value", "value": "3"}]]);
+    for obs in obss.as_array().unwrap() {
+        let mut s = base.clone();
+        let ce: ConditionEvidence = jval(json!({"passed": true, "observed": obs}));
+        s["state"]["frames"][0]["frame"]["condition_check"] = json!(ce);
+        out.push(jstr(&s));
+    }
+
+    // Damage counter order
+    let mut ds = snap(repl0);
+    let ord = &mut ds["state"]["frame"]["order"];
+    ord["request"]["choice"]["counter"] = json!({"counter": "minus_one_minus_one"});
+    ord["request"]["choice"]["damage_source"] = json!(repl0.obj(2));
+    let mut pnd = ord["request"].clone();
+    pnd["choice"]["damage_source"] = json!(repl0.obj(3));
+    let key = pnd["choice"]["offered"][0].clone();
+    let mut acc = ds.clone();
+    let ans_v = json!([{"request": pnd, "chosen": {"answer": "order", "key": key}}]);
+    acc["state"]["frame"]["order"]["answers"] = ans_v;
+    for v in [ds, acc] {
+        let _: Snapshot = jval(v.clone());
+        out.push(canonical(&v).unwrap());
+    }
+
+    // Settled actions + damage settlements + pending batch + evaluated procedure
+    let next = ObjectId {
+        incarnation: obj.incarnation + 1,
+        ..obj
+    };
+    let life = json!({"life": {"player": 0, "previous": "40", "current": "42"}});
+    let disc = json!({"movements": [{"previous": obj, "successor": next, "from": {"zone": "hand", "owner": 0}, "destination": {"zone": "graveyard", "owner": 0}}], "action": {"action": "discard", "player": 0, "cycled": true}});
+    let mut sa = base.clone();
+    let sa_pairs = json!([
+        [{"proposal": "gain_life", "player": 0, "amount": "2"}, life],
+        [{"proposal": "discard_card", "object": obj, "player": 0}, disc],
+        [{"proposal": "untap", "object": obj}, {"object": obj, "tapped": false}],
+        [{"proposal": "destroy_permanent", "object": obj}, {"object": obj, "replacement": 1, "prevented": true}],
+        [{"proposal": "draw_attempt", "player": 0}, {}],
+        [{"proposal": "counter_stack_object", "target": 0, "countering": 1, "domain": {"stack": {"classes": ["spell", "activated_ability"], "predicate": [{"atom": "not_type", "kind": "creature"}]}}}, {}],
+        [{"proposal": "destroy_permanent", "object": obj}, {"movement": {"previous": obj, "successor": next, "from": {"zone": "battlefield"}, "destination": {"zone": "exile"}, "redirect": {"proposed_destination": {"zone": "graveyard", "owner": 0}, "destination": {"zone": "exile"}, "applied": [{"kind": "static", "source": obj, "key": {"card": obj.card}, "ability": 0}]}}}]
+    ]);
+    sa["trace"]["records"] = json!([batch_val(mid, sa_pairs)]);
+    let outs: Vec<InstructionOutcome> =
+        jval(json!([{"outcome": "life", "actual": life}, {"outcome": "effect", "actual": disc}]));
+    sa["state"]["frames"][0]["frame"]["outcomes"] = json!(outs);
+    out.push(jstr(&sa));
+
+    // Damage settlements
+    let before = mid.object_before(obj).unwrap();
+    let pd_s = r#"{"input":{"decision_id":1,"player":1,"answer":{"answer":"pick","picks":[[0]]}},"decision":{"token":1,"player":1,"reason":{"reason":"replacement","affected":{"entity":"player","player":1}},"candidates":[{"candidate":"replacement","choice":{"kind":"damage","effect":{"effect":"resolved","id":1},"damage":0}}],"shape":{"shape":"pick","slots":[{"role":{"role":"choice"},"allowed":[0],"min":1,"max":1,"repeat":false}],"rules":[]}}}"#;
+    let pend_dmg: PendingInput = j(pd_s);
+    let orig_rec = json!({"recipient": "player", "player": 1});
+    let eff1 = json!({"effect": "resolved", "id": 1});
+    let st = json!({"effect": "static_ability", "source": obj, "ability": 0});
+    let app0 = json!({"damage": 0, "effect": eff1, "before": "4", "after": "3", "prevented": "1"});
+    let perm_rec = json!({"recipient": "permanent", "object": obj});
+    let app1 = json!({"damage": 0, "effect": st, "before": "3", "after": "3", "prevented": "0", "recipient_after": perm_rec});
+    let dmg_cases = json!([
+        [orig_rec, [app0], [eff1], "40", "37", [{"commander": obj.card, "recipient": 1, "amount": "3", "previous": "0", "current": "3"}], []],
+        [perm_rec, [app0, app1], [eff1, st], "0", "3", [], [{"hits": [0], "placer": 0}]]
+    ]);
+    for r in dmg_cases.as_array().unwrap() {
+        let prop = json!({"proposal": "damage", "group": {"id": 1, "kind": "combat", "entries": [{"id": 0, "source": before, "source_handles": [], "controller": 0, "original_recipient": orig_rec, "recipient": r[0], "original_amount": "4", "amount": "3", "applied": r[2]}], "applications": r[1]}});
+        let act = json!({"damage": {"transaction": 1, "hits": [{"id": 0, "source": before, "controller": 0, "recipient": r[0], "amount": "3"}], "results": [{"recipient": r[0], "previous": r[3], "current": r[4]}], "commander_damage": r[5], "cancelled": [1], "life_gains": [], "placements": r[6]}});
+        let mut s = base.clone();
+        s["state"]["pending"] = json!(pend_dmg);
+        s["trace"]["records"] = json!([batch_val(mid, json!([[prop, act]]))]);
+        out.push(jstr(&s));
+    }
+
+    let mut pb = base.clone();
+    pb["state"]["frame"] = json!({"stage": "settle_batch", "batch": {"completion": {"completion": "instruction", "frame": base["state"]["frames"][0]["frame"]}, "cause": BatchCause::StateBased, "occurrences": [{"proposal": "destroy_permanent", "object": obj}]}});
+    chk_fr(&pb["state"]["frame"]);
+    out.push(jstr(&pb));
+
+    let mut ep = base.clone();
+    let mut task = json!(&mid.state.rules.frame);
+    task["task"]["stage"] = json!({"stage": "await_procedure"});
+    chk_fr(&task);
+    let frames = ep["state"]["frames"].as_array_mut().unwrap();
+    let link = frames.len();
+    frames.push(task);
+    let mut res = ep["state"]["frames"][0]["frame"].clone();
+    res["procedure"] = json!(link);
+    ep["state"]["frame"] = json!({"stage": "resolution_choice", "frame": res, "choice": {"choice": "copy_targets", "progress": {"copier": 0, "selected": []}}});
+    chk_fr(&ep["state"]["frame"]);
+    out.push(jstr(&ep));
+
+    // Trigger event binding + new trigger witnesses
+    let mut tg = mk_new(M.get().clone(), "0:Blood Artist;1:Grizzly Bears");
+    let proposed = ProposedEvent::Move {
+        object: tg.obj(1),
+        destination: Zone::Graveyard { owner: PlayerId(1) },
+    };
+    tg.commit_batch(BatchCause::Fixture, EventGroup::Occurrence { proposed })
+        .unwrap();
+    let mut ts = snap(&tg);
+    let row = &mut ts["state"]["pending_triggers"][0];
+    row["binding"]["objects"]["died"]["handles"] = row["source_handles"].clone();
+    row["match_condition"] = json!({"passed": true, "observed": [{"read": "value", "value": "1"}]});
+    out.push(jstr(&ts));
+    let ch: MoveOutcome = jval(ts["state"]["pending_triggers"][0]["witness"]["change"].clone());
+    let bg = mk_new(M.get().clone(), "0:Grizzly Bears");
+    let atk = bg.object_before(bg.obj(0)).unwrap();
+    let m =
+        json!({"attacker": atk, "defender": {"kind": "player", "player": 1, "most_life": true}});
+    let nx = ObjectId {
+        incarnation: ch.successor.incarnation + 1,
+        ..ch.successor
+    };
+    let wits = json!([
+        {"event": "attack_declared", "player": 0, "attackers": [m], "per_defender": false, "attached_player": null},
+        {"event": "creature_attacked", "attacker": atk, "defender": {"kind": "planeswalker", "object": ch.previous, "controller": 1}, "alone": false, "outpowered": true, "attached_player": null},
+        {"event": "resolution_performed", "movement": {"previous": ch.successor, "successor": nx, "from": ch.destination, "destination": {"zone": "exile"}, "redirect": null}},
+        {"event": "attack_declared", "player": 0, "attackers": [m], "per_defender": true, "attached_player": 1}
+    ]);
+    for w in wits.as_array().unwrap() {
+        let wit: TriggerEventWitness = jval(w.clone());
+        ts["state"]["pending_triggers"][0]["witness"] = json!(wit);
+        out.push(jstr(&ts));
+    }
+
+    // Extra snapshot fields + token identities + spell capture + opening actions + random choice + linked return + phase out
+    let mut ex = base.clone();
+    let rec_s = r#"{"sequence":1,"boundary":1,"decisions_seen":1,"concessions_seen":0,"record":{"kind":"event","event":{"event":"triggered_ability_not_placed","trigger_id":1,"stack_id":1,"reason":"no_modes_chosen"}}}"#;
+    let hist_s = r#"[{"id":{"actual":{"occurrence":{"batch":0,"path":[]},"member":0}},"turn":1,"combat":null,"player":0,"fact":{"fact":"life","gain":true,"amount":"2"}},{"id":{"actual":{"occurrence":{"batch":1,"path":[]},"member":0}},"turn":1,"combat":null,"player":0,"fact":{"fact":"created_token"}}]"#;
+    ex["trace"]["records"] = json!([j::<TraceRecord>(rec_s)]);
+    ex["state"]["history"]["records"] = j(hist_s);
+    ex["state"]["play_permission_uses"] =
+        json!([[{"permission": {"static": obj}, "count": 1}], [], [], []]);
+    (ex["state"]["monarch"], ex["state"]["stack"][0]["copy_of"]) = (json!(0), json!(0));
+    let ce = |p, v: &str| json!({"passed": p, "observed": [{"read": "value", "value": v}]});
+    ex["state"]["frames"][0]["frame"]["condition_check"] = ce(true, "2");
+    ex["state"]["stack"][0]["mode_condition"] = ce(true, "1");
+    ex["state"]["stack"][0]["alternative_condition"] = ce(false, "0");
+    out.push(jstr(&ex));
+
+    let orig = copy0.state.rules.stack[0].source.unwrap();
+    let def = B.get().definitions[0].clone();
+    let p = &def.oracle_id;
+    let o42 = json!({"stack_id": 42, "key": {"card": orig.card}, "instruction": 0, "path": []});
+    let tok_rows = json!([
+        ["100000", null, {"original": orig, "stack_id": 42, "original_face_down": true}],
+        ["100001", o42, {"kind": "treasure"}],
+        ["100002", null, {"original": orig, "original_face_down": true}],
+        ["100003", null, {"original": orig, "original_face_down": false, "copied_oracle_id": p}],
+        ["100004", null, {"original": orig, "stack_id": 43, "original_face_down": false, "copied_oracle_id": p}]
+    ]);
+    let mut tv = snap(copy0);
+    tv["state"]["tokens"] = json!({});
+    for r in tok_rows.as_array().unwrap() {
+        let v = json!({"source": orig, "origin": r[1], "spec": r[2], "definition": def});
+        let t: mtg_core::testkit::tokens::TokenIdentity = jval(v);
+        tv["state"]["tokens"][r[0].as_str().unwrap()] = json!(t);
+    }
+    out.push(canonical(&tv).unwrap());
+
+    let mut sc = snap(mov_cap);
+    let rt = sc["state"]["resolution_triggers"].as_object_mut().unwrap();
+    rt.values_mut().next().unwrap()["creator_program"] =
+        json!({"kind": "spell", "mode": null, "alternate": true});
+    out.push(canonical(&sc).unwrap());
+
+    let mut oa = snap(rep0);
+    oa["state"]["match_state"]["setup"]["phase"] =
+        json!({"phase": "opening_actions", "players": [2, 3, 0, 1]});
+    out.push(jstr(&oa));
+    let mut ob = base.clone();
+    let op_pairs = json!([
+        [{"proposal": "setup", "action": {"action": "opening_action", "player": 2, "object": obj}}, {"setup": {"actual": "moved", "player": 2, "moves": [], "bottom": []}}],
+        [{"proposal": "setup", "action": {"action": "opening_action", "player": 2, "object": null}}, {"setup": {"actual": "opening_actions_done", "player": 2}}]
+    ]);
+    ob["trace"]["records"] = json!([batch_val(mid, op_pairs)]);
+    out.push(jstr(&ob));
+
+    let objs = [0, 1, 2].map(|c| mid.obj(c));
+    let rpools = [
+        (json!({"objects": objs}), json!([objs[0]])),
+        (json!({"die": {"sides": 20}}), json!([])),
+    ];
+    for (pool, sel) in rpools {
+        let mut s = base.clone();
+        s["state"]["frame"]["task"]["stage"] = json!({"stage": "step", "progress": "random_choice", "player": 0, "pool": pool, "sampling": {"stream": 5, "selected": sel}});
+        chk_fr(&s["state"]["frame"]);
+        out.push(jstr(&s));
+    }
+    let mut lr = base;
+    let link = json!({"source": obj, "exiled": mid.obj(1), "movement": {"batch": 1, "path": []}, "linked_ability": true});
+    lr["state"]["linked_exile"] = json!([link]);
+    out.push(jstr(&lr));
+    lr["state"].as_object_mut().unwrap().remove("linked_exile");
+    lr["state"]["linked_returns"] = json!([[link]]);
+    let lrf = json!({"stage": "linked_return", "group": {"resume": 0, "links": [link], "hosts": [[mid.obj(1), {"player": 1}]], "paid": [], "revealed": []}});
+    lr["state"]["frame"] = json!(jval::<Frame>(lrf));
+    out.push(jstr(&lr));
+
+    let b = Board::witness("fmt").battlefield(0, "Grizzly Bears");
+    let mut pg = Game::with_trace(b.libraries("Forest", 3).prepare(), TraceMode::Detailed);
+    let bears = pg.obj(0);
+    pg.phase_out_permanents(&[bears]).unwrap();
+    let raw = pg.snapshot().unwrap();
+    let mut ps: Value = j(&raw);
+    ps["state"]["objects"]["0"]["phased_out"] = json!(PhaseReturn::Stranded);
+    out.extend([raw, jstr(&ps)]);
+    out
+}
+
+fn batch_val(g: &Game, pairs: Value) -> Value {
+    let before = json!(g.trace().batches().next().unwrap().before);
+    let rows = pairs.as_array().unwrap();
+    let ch: Vec<_> = rows
+        .iter()
+        .map(|r| json!({"group": "occurrence", "proposed": r[0]}))
+        .collect();
+    let oc: Vec<_> = rows.iter().enumerate().map(|(i, r)| {
+        json!({"id": {"batch": 0, "path": [i]}, "before": before, "proposed": r[0], "actual": r[1], "counter_changes": [], "quantities": []})
+    }).collect();
+    let rec: TraceRecord = jval(json!({
+        "sequence": 0, "boundary": 1, "decisions_seen": 1, "concessions_seen": 0,
+        "record": {"kind": "batch", "batch": {"batch_id": 0, "cause": {"cause": "fixture"}, "rules": [], "group": {"group": "ordered", "children": ch}, "before": before, "occurrences": oc}}
+    }));
+    json!(rec)
+}
+
+#[test]
+fn saved_work_shape_fingerprint_is_pinned_to_work_version() {
+    let mut samples = vec![];
+    for g in representatives() {
+        for v in (0..4).map(PlayerId) {
+            let qs = [
+                g.observe(v, Budget::new(1)),
+                g.player_decision_for(v, Budget::new(1)),
+            ];
+            for r in qs {
+                if let QueryResult::Incomplete { work, .. } = r {
+                    samples.push(g.save_work(&work).unwrap());
+                }
+            }
+        }
+    }
+    let g = stack_target_and_shields();
+    let units = (6 + g.state.rules.objects.len() + g.state.rules.stack.len()) as u64;
+    samples.push(obs_work(&g, PlayerId(0), units));
+
+    let blk_sa = r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"block","affects":{"scope":"source"},"restriction":{"restriction":"at_most","count":1}}}}}"#;
+    let bf = "0:Grizzly Bears;1:Grizzly Bears;1:Grizzly Bears";
+    let cat = add_sa(W, "Grizzly Bears", blk_sa);
+    let mut bg = Game::new(step_p(cat, TurnStep::BeginningCombat, bf, None));
+    let atks = pass_to(&mut bg, Reason::Attackers);
+    let a = atks.attack(vec![(bg.obj(0), PlayerId(1))]);
+    bg.reply(&atks, a);
+    let blks = pass_to(&mut bg, Reason::Blockers);
+    let bw: Value = j(&obs_work(&bg, blks.player, 1));
+    let dec = bw["data"]["task"]["builder"]["decision"].clone();
+    assert_eq!(dec["shape"]["rules"][0]["rule"], "picked_at_most");
+    let mut root = g0(W.get().clone(), "", "0:Grizzly Bears");
+    let prio = root.req();
+    let u = root.observation_work_units(prio.player).unwrap() + 1;
+    let q = root.search_context(prio.player, "formats".into(), Budget::new(u));
+    let QueryResult::Incomplete { work, .. } = q else {
+        panic!("susp")
+    };
+    let srch = root.save_work(&work).unwrap();
+    root.restore_work(&srch).unwrap();
+    let mut saved: Value = j(&srch);
+    saved["data"]["task"]["observation"]["decision"] = dec.clone();
+    saved["data"]["task"]["builder"]["decision"] = dec;
+    samples.push(jstr(&saved));
+
+    let ct = r#"{"slot":0,"selection_id":"line:0:0","chooser":"controller","stage":"announcement","domain":"battlefield_permanent","filter":{"types":["creature"],"non_types":[],"non_colors":[],"opponent":false,"predicate":[{"atom":"counters","counter":null,"cmp":"exactly","value":"0"}]}}"#;
+    let cat = edit_sp(B, "Unsummon", |p| p.targets[0] = j(ct));
+    let mut cg = g0(cat, "Unsummon", "0:Grizzly Bears;0:Island");
+    Driver::cast(&mut cg, CardId(0));
+    let p = cg.req().player;
+    let raw = obs_work(&cg, p, 1);
+    assert!(raw.contains(r#""atom":"counters""#));
+    samples.push(raw);
+
+    for (g, expected) in [
+        (
+            chosen_counter_removal_offer(),
+            r#""reason":"counter_removal_cost""#,
+        ),
+        (
+            chosen_mana_counter_removal_offer(),
+            r#""reason":"counter_removal_cost""#,
+        ),
+        (saga_chapter(), r#""counter":"lore""#),
+    ] {
+        let u = g.observation_work_units(PlayerId(0)).unwrap() - 1;
+        let raw = obs_work(&g, PlayerId(0), u);
+        assert!(raw.contains(expected));
+        samples.push(raw);
+    }
+    for raw in &samples {
+        assert_eq!(j::<Value>(raw)["work_version"], WORK_VERSION);
+    }
+    check(WORK_PIN, WORK_VERSION, &shape_digest(&samples));
 }

@@ -71,124 +71,80 @@ impl PlayerSession<'_> {
 mod tests {
     use super::*;
 
-    fn game() -> Game {
-        Game::new(
-            Prepared::admit(
-                Catalog::read(include_str!("../../../../tests/fixtures/expected-ir.json")).unwrap(),
-                ScenarioConfig::land_return(),
-            )
-            .unwrap(),
-        )
-    }
-
-    fn finish(session: &PlayerSession<'_>, mut result: QueryResult) -> QueryValue {
-        for _ in 0..100 {
-            result = match result {
-                QueryResult::Complete(value) => return value,
-                QueryResult::Incomplete { work, .. } => session.resume(work, Budget::new(1)),
-                QueryResult::Rejected(reason) => panic!("unexpected query rejection: {reason:?}"),
+    fn finish(s: &PlayerSession<'_>, mut r: QueryResult) -> QueryValue {
+        loop {
+            r = match r {
+                QueryResult::Complete(v) => return v,
+                QueryResult::Incomplete { work, .. } => s.resume(work, Budget::new(1)),
+                QueryResult::Rejected(e) => panic!("{e:?}"),
             };
         }
-        panic!("query made no progress")
-    }
-
-    fn decision(session: &PlayerSession<'_>) -> Decision<Viewer> {
-        let QueryValue::Decision(Some(request)) = finish(session, session.decision(Budget::new(0)))
-        else {
-            panic!("expected the bound player's decision")
-        };
-        request
-    }
-
-    fn pass_receipt(session: &PlayerSession<'_>) -> ValidatedResponse {
-        let request = decision(session);
-        let QueryValue::Validated(receipt) = finish(
-            session,
-            session.check_response(
-                request.id.clone(),
-                Answer::Pick {
-                    picks: vec![vec![0]],
-                },
-                Budget::new(0),
-            ),
-        ) else {
-            panic!("expected host validation receipt")
-        };
-        receipt
     }
 
     #[test]
-    fn sessions_keep_views_private_and_queries_pure() {
-        let game = game();
-        let before = game.snapshot().unwrap();
-        for viewer in [PlayerId(0), PlayerId(1)] {
-            let session = game.player_session(viewer);
-            let QueryValue::Observation(observation) =
-                finish(&session, session.observe(Budget::new(0)))
-            else {
-                panic!("expected observation")
+    fn sessions_enforce_privacy_purity_and_token_boundaries() {
+        let raw = include_str!("../../../../tests/fixtures/expected-ir.json");
+        let g = Game::new(
+            Prepared::admit(Catalog::read(raw).unwrap(), ScenarioConfig::land_return()).unwrap(),
+        );
+        let (before, pass) = (
+            g.snapshot().unwrap(),
+            Answer::Pick {
+                picks: vec![vec![0]],
+            },
+        );
+        for v in [PlayerId(0), PlayerId(1)] {
+            let s = g.player_session(v);
+            let QueryValue::Observation(obs) = finish(&s, s.observe(Budget::new(0))) else {
+                panic!()
             };
-            assert_eq!(observation.view.viewer, viewer);
-            assert_eq!(
-                observation
-                    .view
-                    .objects
-                    .iter()
-                    .any(|o| o.oracle_id == SPELL),
-                viewer == PlayerId(0)
+            assert!(
+                obs.view.viewer == v
+                    && obs.view.objects.iter().any(|o| o.oracle_id == SPELL) == (v == PlayerId(0))
             );
-            let QueryValue::Decision(request) = finish(&session, session.decision(Budget::new(0)))
+            let QueryValue::Decision(dec) = finish(&s, s.decision(Budget::new(0))) else {
+                panic!()
+            };
+            assert_eq!(dec, obs.decision);
+            let QueryValue::SearchContext(ctx) =
+                finish(&s, s.search_context("s".into(), Budget::new(0)))
             else {
-                panic!("expected decision result")
+                panic!()
             };
-            assert_eq!(request, observation.decision);
-            let QueryValue::SearchContext(context) = finish(
-                &session,
-                session.search_context("session-seed".into(), Budget::new(0)),
-            ) else {
-                panic!("expected permitted search context")
-            };
-            let QueryResult::Complete(QueryValue::SearchContext(expected)) =
-                game.search_context(viewer, "session-seed".into(), Budget::unlimited())
+            let QueryResult::Complete(QueryValue::SearchContext(exp)) =
+                g.search_context(v, "s".into(), Budget::unlimited())
             else {
-                panic!("expected direct permitted context")
+                panic!()
             };
-            assert_eq!(context, expected);
+            assert_eq!(ctx, exp);
         }
-        let _ = pass_receipt(&game.player_session(PlayerId(0)));
-        assert_eq!(game.snapshot().unwrap(), before);
-    }
-
-    #[test]
-    fn sessions_reject_invalid_viewers_and_another_players_response_token() {
-        let game = game();
-        let invalid = game.player_session(PlayerId(4));
-        for result in [
-            invalid.observe(Budget::new(0)),
-            invalid.decision(Budget::new(0)),
-            invalid.check_response(
-                DecisionToken("invalid".into()),
-                Answer::Pick {
-                    picks: vec![vec![0]],
-                },
-                Budget::new(0),
+        let s0 = g.player_session(PlayerId(0));
+        let QueryValue::Decision(Some(req)) = finish(&s0, s0.decision(Budget::new(0))) else {
+            panic!()
+        };
+        assert!(matches!(
+            finish(
+                &s0,
+                s0.check_response(req.id.clone(), pass.clone(), Budget::new(0))
             ),
-            invalid.search_context("seed".into(), Budget::new(0)),
+            QueryValue::Validated(_)
+        ));
+        assert_eq!(g.snapshot().unwrap(), before);
+        let inv = g.player_session(PlayerId(4));
+        for res in [
+            inv.observe(Budget::new(0)),
+            inv.decision(Budget::new(0)),
+            inv.check_response(DecisionToken("x".into()), pass.clone(), Budget::new(0)),
+            inv.search_context("s".into(), Budget::new(0)),
         ] {
             assert!(matches!(
-                result,
+                res,
                 QueryResult::Rejected(QueryRejection::InvalidViewer)
             ));
         }
-        let token = decision(&game.player_session(PlayerId(0))).id.clone();
         assert!(matches!(
-            game.player_session(PlayerId(1)).check_response(
-                token,
-                Answer::Pick {
-                    picks: vec![vec![0]]
-                },
-                Budget::unlimited()
-            ),
+            g.player_session(PlayerId(1))
+                .check_response(req.id, pass, Budget::unlimited()),
             QueryResult::Rejected(QueryRejection::InvalidResponse)
         ));
     }

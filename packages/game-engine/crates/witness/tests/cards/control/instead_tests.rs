@@ -1,246 +1,85 @@
-//! CAP-10 1d: a printed "instead" alternative (CR 614.15), witnessed from
-//! frozen source. The condition selects one instruction before either
-//! happens: the original or its alternative, never both. The alternative
-//! announces and binds only what the original does (CR 601.2b-d, 608.2c):
-//! its anaphor names the original's target, and one sentence's steps are
-//! replaced as one branch. A new announcement keeps its located rejection.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::*;
-use mtg_contracts::kir::{Tiers, definition_tiers};
+//! CR 608.2c–d, 614.15: printed "instead" alternatives (Careful Consideration, Dark Temper, Ether Well).
+use mtg_core::testkit::*;
+use mtg_witness::{check, exec, record, setup};
 
-use mtg_witness::record as fixture;
+const CAREFUL_CONSIDERATION: &str = record!("2b34b361-7b0e-4464-874c-ceb501bc5ecc");
+const DARK_TEMPER: &str = record!("3a0ea41e-b4f5-4aa1-9f7a-158485313c64");
+const ETHER_WELL: &str = record!("a2b6faca-3321-45d2-a027-ff3a8ae61f10");
 
-/// "Target player draws four cards, then discards three cards. If you cast
-/// this spell during your main phase, instead that player draws four
-/// cards, then discards two cards."
-const CAREFUL_CONSIDERATION: &str = fixture!("2b34b361-7b0e-4464-874c-ceb501bc5ecc");
-/// "Dark Temper deals 2 damage to target creature. If you control a black
-/// permanent, destroy the creature instead."
-const DARK_TEMPER: &str = fixture!("3a0ea41e-b4f5-4aa1-9f7a-158485313c64");
-/// "Put target creature on top of its owner's library. If that creature is
-/// red, you may put it on the bottom of its owner's library instead."
-const ETHER_WELL: &str = fixture!("a2b6faca-3321-45d2-a027-ff3a8ae61f10");
-/// A red creature: "Goblin Piker can't block."
-const GOBLIN_PIKER: &str = fixture!("50608184-90d3-43d2-a221-deb186c78323");
-
-/// Cards are numbered in order: `(name, controller, in hand)`.
-fn prepared(step: TurnStep, cards: &[(&str, u8, bool)]) -> Prepared {
-    let mut board = mtg_witness::board_executes(&[CAREFUL_CONSIDERATION, DARK_TEMPER]).step(step);
-    for (name, seat, hand) in cards {
-        board = board.permanent_or_hand(name, *seat, *seat, *hand);
-    }
-    board.libraries("Island", 6).prepare()
-}
-
-fn checked(g: &Game) {
-    assert_restorable(g);
-}
-
-fn count(g: &Game, zone: Zone) -> usize {
-    g.state
-        .rules
-        .objects
-        .values()
-        .filter(|o| o.zone == zone)
-        .count()
-}
-
-/// Pass priority until the next decision that is not priority; `None` once
-/// the stack is empty.
-fn next_choice(g: &mut Game) -> Option<Decision<Rules>> {
-    for _ in 0..16 {
-        let d = Driver::request(g, u64::MAX);
-        if d.reason != Reason::Priority {
-            return Some(d);
-        }
-        if g.state.rules.stack.is_empty() {
-            checked(g);
-            return None;
-        }
-        let pass = d
-            .pick_one(&Candidate::Action {
-                action: Action::Pass,
-            })
-            .unwrap();
-        g.respond(d.player, d.id, pass).unwrap();
-    }
-    panic!("no boundary within 16 priority passes")
-}
-
-/// CR 614.15: seat 0 casts Careful Consideration at seat 1 in its main
-/// phase or at its end step. Seat 1 draws four either way and discards
-/// two or three: one branch, never both.
 #[test]
-fn careful_consideration_replaces_its_whole_sentence_in_the_main_phase() {
-    for (step, discards) in [(TurnStep::PrecombatMain, 2usize), (TurnStep::End, 3)] {
-        let mut g = Game::new(prepared(
-            step,
-            &[
-                ("Careful Consideration", 0, true),
-                ("Island", 0, false),
-                ("Island", 0, false),
-                ("Island", 0, false),
-                ("Island", 0, false),
-            ],
-        ));
-        Driver::cast(&mut g, CardId(0));
-        g.finish_pay()
-            .targets(vec![TargetEntity::Player {
-                player: PlayerId(1),
-            }])
-            .to_priority();
-        let d = next_choice(&mut g).expect("the discard");
-        assert_eq!(
-            (d.player, &d.reason),
-            (PlayerId(1), &Reason::ResolveDiscard),
-            "{d:?}"
+fn printed_instead_alternatives_pick_exact_branch() {
+    // Careful Consideration: main phase replaces whole sentence (draw 4 discard 2); end step does draw 4 discard 3.
+    for (step, discards) in [("PrecombatMain", 2u32), ("End", 3)] {
+        let mut g = setup(
+            &[CAREFUL_CONSIDERATION],
+            &format!("step={step}; 0H Careful Consideration; 0B Island*4; libs Island*6"),
         );
-        let hand = Zone::Hand { owner: PlayerId(1) };
-        assert_eq!(count(&g, hand), 4);
-        checked(&g);
-        assert_recoverable((&g).into());
-        g.respond(
-            d.player,
-            d.id,
+        exec(
+            &mut g,
+            "play 0 t=p1 pay=1..=4 prio; to_choice; chk reason=1:ResolveDiscard; chk hand 1=4; restore; recover",
+        );
+        let d = g.next_test_decision();
+        g.reply(
+            &d,
             Answer::Pick {
-                picks: vec![(0..u32::try_from(discards).unwrap()).collect()],
+                picks: vec![(0..discards).collect()],
             },
-        )
-        .unwrap();
-        assert!(next_choice(&mut g).is_none(), "{step:?}");
-        assert_eq!(count(&g, hand), 4 - discards, "{step:?}");
-        assert_eq!(count(&g, Zone::Graveyard { owner: PlayerId(1) }), discards);
-        assert_recoverable((&g).into());
+        );
+        exec(
+            &mut g,
+            &format!(
+                "settle; restore; recover; chk hand 1={}; chk gy 1={discards}",
+                4 - discards
+            ),
+        );
     }
-}
 
-/// CR 614.15, 608.2c: "the creature" is Dark Temper's target. Without a
-/// black permanent the 2/3 Vampire Nighthawk is dealt 2 damage and lives;
-/// with seat 0's Typhoid Rats it is destroyed and dealt no damage.
-#[test]
-fn dark_temper_destroys_its_target_instead_with_a_black_permanent() {
+    // Dark Temper: without black permanent deals 2 damage; with Typhoid Rats destroys Nighthawk instead.
     for black in [false, true] {
-        let mut cards = vec![
-            ("Dark Temper", 0, true),
-            ("Mountain", 0, false),
-            ("Mountain", 0, false),
-            ("Mountain", 0, false),
-            ("Vampire Nighthawk", 1, false),
-        ];
+        let extra = if black { "; 0B Typhoid Rats" } else { "" };
+        let mut g = setup(
+            &[DARK_TEMPER],
+            &format!("0H Dark Temper; 0B Mountain*3; 1B Vampire Nighthawk{extra}; libs Island*6"),
+        );
+        let nighthawk = g.obj(4);
+        exec(
+            &mut g,
+            "play 0 t=4 pay=1..=3 prio; restore; recover; settle; restore; recover",
+        );
         if black {
-            cards.push(("Typhoid Rats", 0, false));
-        }
-        let mut g = Game::new(prepared(TurnStep::PrecombatMain, &cards));
-        let nighthawk = Driver::object(&g, 4);
-        Driver::cast(&mut g, CardId(0));
-        g.finish_pay()
-            .targets(vec![TargetEntity::Object { object: nighthawk }])
-            .to_priority();
-        checked(&g);
-        assert_recoverable((&g).into());
-        assert!(next_choice(&mut g).is_none());
-        if black {
-            // CR 400.7: the destroyed Nighthawk is a new object.
-            assert_eq!(g.zone(nighthawk), None);
-            assert_eq!(
-                g.zone(Driver::object(&g, 4)),
-                Some(Zone::Graveyard { owner: PlayerId(1) })
-            );
+            assert!(g.zone(nighthawk).is_none());
+            check(&g, "zone 4=G1");
         } else {
-            assert_eq!(g.zone(nighthawk), Some(Zone::Battlefield));
-            assert_eq!(
-                g.current(nighthawk).unwrap().marked_damage,
-                Quantity::from(2)
-            );
+            check(&g, "zone 4=B; dmg 4=2");
         }
-        assert_recoverable((&g).into());
     }
-}
 
-fn lowered(raw: &str) -> Definition {
-    let result = mtg_witness::compile_pinned(raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("witness card failed to lower: {result:?}");
-    };
-    *definition
-}
-
-fn ether_well() -> Definition {
-    let well = lowered(ETHER_WELL);
-    assert_eq!(definition_tiers(&well).unwrap(), Tiers::EXECUTES);
-    well
-}
-
-/// Seat 0 casts `well` (card 0, with Islands 1-4) at seat 1's `creature`
-/// (card 5), whose library holds six Islands.
-fn cast_well(well: Definition, creature: &str) -> Game {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for definition in [well, lowered(GOBLIN_PIKER)] {
-        catalog
-            .definitions
-            .retain(|d| d.oracle_id != definition.oracle_id);
-        catalog.definitions.push(definition);
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let mut board = Board::new(catalog, "ether-well-witness")
-        .step(TurnStep::PrecombatMain)
-        .permanent_or_hand("Ether Well", 0, 0, true);
-    for _ in 0..4 {
-        board = board.permanent_or_hand("Island", 0, 0, false);
-    }
-    let board = board.permanent_or_hand(creature, 1, 1, false);
-    let mut g = Game::new(board.libraries("Island", 6).prepare());
-    let target = Driver::object(&g, 5);
-    Driver::cast(&mut g, CardId(0));
-    g.finish_pay()
-        .targets(vec![TargetEntity::Object { object: target }])
-        .to_priority();
-    checked(&g);
-    assert_recoverable((&g).into());
-    g
-}
-
-/// Card 5's position in seat 1's library, from the top.
-fn position(g: &Game) -> Option<usize> {
-    g.state.rules.libraries[&PlayerId(1)]
-        .iter()
-        .position(|card| *card == CardId(5))
-}
-
-/// CR 608.2c-d: Ether Well reads its own target's colour as it resolves,
-/// before either branch. Seat 0 may put a red Goblin Piker on the bottom
-/// instead (accept: bottom; decline: top); a green Grizzly Bears goes on
-/// top with no choice. The pending choice restores.
-#[test]
-fn ether_well_offers_the_bottom_only_for_a_red_target() {
-    for (creature, accept, at) in [
-        ("Goblin Piker", Some(true), 6),
-        ("Goblin Piker", Some(false), 0),
+    // Ether Well: red target (Kamahl) offers optional bottom (6) vs top (0); green Bears goes straight to top (0).
+    for (creature, accept, pos) in [
+        ("Kamahl, Pit Fighter", Some(true), 6),
+        ("Kamahl, Pit Fighter", Some(false), 0),
         ("Grizzly Bears", None, 0),
     ] {
-        let mut g = cast_well(ether_well(), creature);
-        if let Some(accept) = accept {
-            let d = next_choice(&mut g).expect("the bottom choice");
-            assert_eq!(
-                (d.player, &d.reason),
-                (PlayerId(0), &Reason::OptionalEffect),
-                "{d:?}"
+        let mut g = setup(
+            &[ETHER_WELL],
+            &format!("0H Ether Well; 0B Island*4; 1B {creature}; libs Island*6"),
+        );
+        exec(&mut g, "play 0 t=5 pay=1..=4 prio; restore; recover");
+        if let Some(yes) = accept {
+            exec(
+                &mut g,
+                &format!(
+                    "to_choice; chk reason=0:OptionalEffect; restore; recover; {}",
+                    if yes { "flag y" } else { "flag n" }
+                ),
             );
-            checked(&g);
-            assert_recoverable((&g).into());
-            let flag = if accept { Flag::Accept } else { Flag::Decline };
-            g.respond(
-                d.player,
-                d.id,
-                d.pick_one(&Candidate::Flag { flag }).unwrap(),
-            )
-            .unwrap();
         }
-        assert!(next_choice(&mut g).is_none(), "{creature} {accept:?}");
-        assert_eq!(position(&g), Some(at), "{creature} {accept:?}");
-        assert_eq!(g.state.rules.libraries[&PlayerId(1)].len(), 7);
-        assert_recoverable((&g).into());
+        exec(&mut g, "settle; restore; recover; chk lib 1=7");
+        assert_eq!(
+            g.state.rules.libraries[&PlayerId(1)]
+                .iter()
+                .position(|c| *c == CardId(5)),
+            Some(pos)
+        );
     }
 }

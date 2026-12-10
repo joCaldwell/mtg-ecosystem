@@ -3,12 +3,14 @@
 //! through mtg-core's `testkit` surface.
 // Doctests belong to mtg-core alone; rustdoc's collection pass skips this crate.
 #![cfg(not(doctest))]
+pub mod scenario;
 use mtg_compiler::CompileResult;
 use mtg_contracts::{
     Catalog, Definition,
     kir::{Tiers, definition_tiers},
 };
 use mtg_core::testkit::{Board, FixtureCatalog};
+pub use scenario::{check, exec, reject_forged, run, run_cases, setup};
 use std::{
     collections::HashMap,
     sync::{Mutex, OnceLock},
@@ -30,43 +32,16 @@ macro_rules! record {
     };
 }
 
-/// Compile a frozen witness row under `manifest`, memoized per test process.
-pub fn compile(manifest: &str, raw: &str) -> CompileResult {
-    type Cache = Mutex<HashMap<(String, String), CompileResult>>;
+/// Compile a frozen witness row under the current header, memoized per process.
+fn compile_pinned(raw: &str) -> CompileResult {
+    type Cache = Mutex<HashMap<String, CompileResult>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    let key = (manifest.to_owned(), raw.to_owned());
-    if let Some(hit) = cache.lock().unwrap().get(&key) {
-        return hit.clone();
-    }
-    // Compile outside the lock; a concurrent duplicate is identical.
-    let result = mtg_compiler::compile_frozen_witness(manifest, raw);
-    cache.lock().unwrap().insert(key, result.clone());
-    result
-}
-
-/// Compile a fixture row under the newest registered header that pins its exact bytes.
-pub fn compile_pinned(raw: &str) -> CompileResult {
-    type Cache = Mutex<HashMap<String, CompileResult>>;
-    static PINNED_CACHE: OnceLock<Cache> = OnceLock::new();
-    let cache = PINNED_CACHE.get_or_init(Default::default);
     if let Some(hit) = cache.lock().unwrap().get(raw) {
         return hit.clone();
     }
-    let digest = mtg_contracts::sha256(raw.trim_end().as_bytes());
-    let archive = mtg_contracts::accepted_archives()
-        .unwrap()
-        .iter()
-        .rev()
-        .find(|archive| archive.record_sha256.contains(&digest))
-        .unwrap_or_else(|| panic!("fixture row {digest} is pinned by no registered header"));
-    let path = format!(
-        "{}/../../tests/fixtures/{}",
-        env!("CARGO_MANIFEST_DIR"),
-        archive.manifest_file
-    );
-    let header = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let result = compile(&header, raw);
+    // Compile outside the lock; a concurrent duplicate is identical.
+    let result = mtg_compiler::compile_frozen_witness(CURRENT_MANIFEST, raw);
     cache.lock().unwrap().insert(raw.to_owned(), result.clone());
     result
 }
@@ -128,16 +103,4 @@ pub fn catalog_executes(raws: &[&str]) -> Catalog {
 #[track_caller]
 pub fn board_defs(definitions: impl IntoIterator<Item = Definition>) -> Board {
     Board::from_catalog(catalog_defs(definitions), "witness")
-}
-
-/// Start a precombat-main witness `Board` adding lowered frozen `raws`.
-#[track_caller]
-pub fn board(raws: &[&str]) -> Board {
-    Board::from_catalog(catalog(raws), "witness")
-}
-
-/// Start a precombat-main witness `Board` adding `Tiers::EXECUTES` frozen `raws`.
-#[track_caller]
-pub fn board_executes(raws: &[&str]) -> Board {
-    Board::from_catalog(catalog_executes(raws), "witness")
 }

@@ -1,9 +1,8 @@
-//! CR 116.2a, 305.4 and 603.2: playing a land is its own event; a land an
-//! effect puts onto the battlefield isn't played. Glossary "Play" 2: playing
-//! a card is playing it as a land or casting it, and a cast copy of a card
-//! is not a card (CR 108.2, 707.12).
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! Land plays vs lands put onto the battlefield (Horn of Greed, Dirtcowl Wurm, Burgeoning, City of
+//! Traitors) and playing cards vs casting copies from exile (Prosper, Pia Nalaar, Isochron Scepter).
+//! CR 108.2, 116.2a, 305.4, 603.2, 707.12.
 use super::*;
+use mtg_witness::{check, exec, record, setup};
 
 const HORN_OF_GREED: &str = record!("b8181d53-1954-4f46-8670-8696440208e8");
 const DIRTCOWL_WURM: &str = record!("608293f1-34aa-4e55-8389-73f975858de6");
@@ -14,10 +13,6 @@ const PIA_NALAAR: &str = record!("65d4ebdb-8757-4e5e-9411-d78597e20d57");
 const RECKLESS_IMPULSE: &str = record!("584cf0fd-112a-4ca6-9c0e-1f3228a7d325");
 const ISOCHRON_SCEPTER: &str = record!("ddd649f4-dbaf-48ec-8ff7-95581257772d");
 
-/// Answer until the stack and pending triggers are empty: pass, accept,
-/// cast an offered copy, order triggers as offered, target seat 1, finish
-/// and spend nothing on a free payment, and pick `pick` for any other
-/// choice.
 fn resolve(g: &mut Game, pick: ObjectId) {
     for _ in 0..64 {
         let d = g.req();
@@ -27,22 +22,27 @@ fn resolve(g: &mut Game, pick: ObjectId) {
         {
             return;
         }
-        let cast = d.candidates.iter().find_map(|c| match c {
-            Candidate::Action {
-                action: action @ Action::Cast { .. },
-            } => Some(action.clone()),
-            _ => None,
-        });
-        let answer = match &d.reason {
+        let ans = match &d.reason {
             Reason::Priority => default_answer(&d),
-            Reason::OptionalEffect => match cast {
-                Some(action) => d.pick_one(&Candidate::Action { action }).unwrap(),
-                None => d.pick_one(&Candidate::Flag { flag: Flag::Accept }).unwrap(),
-            },
+            Reason::OptionalEffect => {
+                let c = d
+                    .candidates
+                    .iter()
+                    .find(|c| {
+                        matches!(
+                            c,
+                            Candidate::Action {
+                                action: Action::Cast { .. }
+                            }
+                        )
+                    })
+                    .unwrap_or(&Candidate::Flag { flag: Flag::Accept });
+                d.pick_one(c).unwrap()
+            }
             Reason::OrderTriggers => {
                 assert_restorable(g);
                 Answer::Order {
-                    order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
+                    order: (0..d.candidates.len() as u32).collect(),
                 }
             }
             Reason::Targets { .. } => d.entity_targets(vec![TargetEntity::Player {
@@ -60,117 +60,51 @@ fn resolve(g: &mut Game, pick: ObjectId) {
             },
             _ => d.pick_one(&Candidate::Object { object: pick }).unwrap(),
         };
-        g.reply(&d, answer);
+        g.reply(&d, ans);
     }
-    panic!("the stack never emptied");
+    panic!("stack never emptied");
 }
 
-/// Seat 0 plays City of Traitors. Seat 1's Horn of Greed has seat 0 draw,
-/// seat 1's Dirtcowl Wurm grows, seat 0's own Wurm doesn't, seat 0's other
-/// City is sacrificed while the played City ignores its own play, and seat
-/// 1's Burgeoning puts seat 1's Forest onto the battlefield, which neither
-/// Horn nor seat 0's Wurm sees as played.
 #[test]
-fn a_land_play_triggers_but_a_land_put_onto_the_battlefield_does_not() {
-    let mut g = Game::new(
-        mtg_witness::board_executes(&[HORN_OF_GREED, DIRTCOWL_WURM, BURGEONING, CITY_OF_TRAITORS])
-            .step(TurnStep::PrecombatMain)
-            .battlefield(1, "Horn of Greed")
-            .battlefield(1, "Dirtcowl Wurm")
-            .battlefield(0, "Dirtcowl Wurm")
-            .battlefield(1, "Burgeoning")
-            .hand(0, "City of Traitors")
-            .hand(1, "Forest")
-            .battlefield(0, "City of Traitors")
-            .libraries("Island", 6)
-            .prepare(),
+fn land_plays_vs_put_and_exile_cards_vs_cast_copies() {
+    // Playing City of Traitors triggers opp Horn, opp Wurm, own old City, and opp Burgeoning
+    // (putting Forest onto B, which does NOT trigger Horn or own Wurm).
+    let mut g = setup(
+        &[HORN_OF_GREED, DIRTCOWL_WURM, BURGEONING, CITY_OF_TRAITORS],
+        "1B Horn of Greed; 1B Dirtcowl Wurm; 0B Dirtcowl Wurm; 1B Burgeoning; \
+         0H City of Traitors; 1H Forest; 0B City of Traitors; libs Island*6",
     );
-    let (theirs, ours) = (g.obj(1), g.obj(2));
-    let (played, put, city) = (g.obj(4), g.obj(5), g.obj(6));
-    Driver::action(&mut g, Action::PlayLand { object: played });
+    let put = g.obj(5);
+    exec(&mut g, "land 4");
     resolve(&mut g, put);
     assert_restorable(&g);
-    let on_battlefield = |g: &Game, card| {
-        g.state
-            .rules
-            .objects
-            .values()
-            .any(|o| o.id.card == card && o.zone == Zone::Battlefield)
-    };
-    assert!(on_battlefield(&g, played.card) && on_battlefield(&g, put.card));
-    assert!(!on_battlefield(&g, city.card));
-    assert_eq!((g.hand_cards(0).len(), g.hand_cards(1).len()), (1, 0));
-    assert_eq!(g.current(theirs).unwrap().plus_one_counters, 1.into());
-    assert_eq!(g.current(ours).unwrap().plus_one_counters, 0.into());
-}
-
-/// Seat 0's Prosper, Tome-Bound ("Whenever you play a card from exile") and
-/// Pia Nalaar ("Whenever you play a land from exile or cast a spell from
-/// exile"). Reckless Impulse and Isochron Scepter cast from hand trigger
-/// neither. Its exiled Forest played and Lightning Bolt cast trigger both.
-/// The Scepter's copy of a Bolt, cast from exile, is a spell and not a card:
-/// Pia makes a Thopter and Prosper no Treasure.
-#[test]
-fn a_card_played_from_exile_triggers_but_a_cast_copy_is_not_a_card() {
-    // 0 Prosper, 1 Pia, 2 Reckless Impulse, 3 Isochron Scepter, 4 Lightning
-    // Bolt, 5-11 Mountain, 12 Forest (top), 13 Lightning Bolt.
-    let mut b =
-        mtg_witness::board_executes(&[PROSPER, PIA_NALAAR, RECKLESS_IMPULSE, ISOCHRON_SCEPTER])
-            .battlefield(0, "Prosper, Tome-Bound")
-            .battlefield(0, "Pia Nalaar, Consul of Revival")
-            .hand(0, "Reckless Impulse")
-            .hand(0, "Isochron Scepter")
-            .hand(0, "Lightning Bolt");
-    b = b.battlefield_n(0, "Mountain", 7);
-    let b = b
-        .library_card("Forest", 0)
-        .library_card("Lightning Bolt", 0);
-    let mut g = Game::new(b.libraries("Island", 6).prepare());
-    let made = |g: &Game| {
-        let count = |name: &str| {
-            g.state
-                .rules
-                .objects
-                .values()
-                .filter(|o| {
-                    o.zone == Zone::Battlefield
-                        && g.state.rules.tokens.contains_key(&o.id.card)
-                        && g.copiable_definition(o.id).is_ok_and(|d| d.name == name)
-                })
-                .count()
-        };
-        (count("Treasure Token"), count("Thopter Token"))
-    };
-    let imprint = g.obj(4);
-    g.play_spell(2).pay(&[5, 6]).to_priority();
-    resolve(&mut g, imprint);
-    assert_eq!(made(&g), (0, 0));
-
-    let forest = g.obj(12);
-    Driver::action(&mut g, Action::PlayLand { object: forest });
-    resolve(&mut g, imprint);
-    Driver::cast(&mut g, CardId(13));
-    let d = g.req();
-    let answer = d.entity_targets(vec![TargetEntity::Player {
-        player: PlayerId(1),
-    }]);
-    g.reply(&d, answer);
-    Driver::pay(&mut g, &[7]);
-    resolve(&mut g, imprint);
-    assert_eq!(made(&g), (2, 2));
-
-    g.play_spell(3).pay(&[8, 9]).to_priority();
-    resolve(&mut g, imprint);
-    let scepter = g.obj(3);
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: scepter,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
+    check(
+        &g,
+        "zone 4=B; zone 5=B; zone 6=G0; hand 0=1; hand 1=0; ctr 1:+1=1; ctr 2:+1=0",
     );
-    Driver::pay(&mut g, &[10, 11]);
+
+    // Prosper ("play a card from exile") vs Pia ("play a land or cast a spell from exile"):
+    // exiled Forest + exiled Bolt trigger both (2,2); Isochron Scepter copy triggers only Pia (2,3).
+    let mut g = setup(
+        &[PROSPER, PIA_NALAAR, RECKLESS_IMPULSE, ISOCHRON_SCEPTER],
+        "0B Prosper, Tome-Bound; 0B Pia Nalaar, Consul of Revival; 0H Reckless Impulse; \
+         0H Isochron Scepter; 0H Lightning Bolt; 0B Mountain*7; 0L Forest; 0L Lightning Bolt",
+    );
+    let imprint = g.obj(4);
+    exec(&mut g, "play 2 pay=5,6 prio");
+    resolve(&mut g, imprint);
+    check(&g, "tok 0:Treasure Token=0; tok 0:Thopter Token=0");
+
+    exec(&mut g, "land 12");
+    resolve(&mut g, imprint);
+    exec(&mut g, "cast 13; t p1; pay 7");
+    resolve(&mut g, imprint);
+    check(&g, "tok 0:Treasure Token=2; tok 0:Thopter Token=2");
+
+    exec(&mut g, "play 3 pay=8,9 prio");
+    resolve(&mut g, imprint);
+    exec(&mut g, "act 3; pay 10,11");
     resolve(&mut g, imprint);
     assert_restorable(&g);
-    assert_eq!(made(&g), (2, 3));
+    check(&g, "tok 0:Treasure Token=2; tok 0:Thopter Token=3");
 }

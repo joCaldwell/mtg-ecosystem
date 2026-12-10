@@ -117,6 +117,13 @@ test("native typed completion persists and stops consumers; human clock expiry i
     f.adapter.proxy = async () => ({ status: 200, body: "final-view" });
     const read = { method: "GET" as const, path: `/v1/matches/${game.id}/events`, body: "", authorization: "" };
     assert.equal((await f.coordinator.nativeProxy(OWNER, game.id, read)).body, "final-view");
+    // A browser that leaves cancels its held relayed poll at once.
+    const left = new AbortController();
+    const held = new Promise<AbortSignal>((resolve) => { f.adapter.proxy = (_game, _request, signal) => { resolve(signal); return new Promise((_, reject) => signal.addEventListener("abort", reject)); }; });
+    const leaving = assert.rejects(f.coordinator.nativeProxy(OWNER, game.id, read, left.signal), { status: 503 });
+    const signal = await held; left.abort();
+    assert.ok(signal.aborted); await leaving;
+    f.adapter.proxy = async () => ({ status: 200, body: "final-view" });
     await f.coordinator.tick();
     assert.ok(!f.stops.includes("completed"));
     f.advance(30_000); await f.coordinator.tick();

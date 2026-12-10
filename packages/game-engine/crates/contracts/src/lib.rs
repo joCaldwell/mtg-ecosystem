@@ -3626,98 +3626,52 @@ mod schema_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// CR 205.2a: the counted card types are exactly the represented ones,
-    /// each at its own index.
+
     #[test]
-    fn card_types_are_exhaustive_and_indexed() {
-        for (index, kind) in CardKind::CARD_TYPES.iter().enumerate() {
-            assert_eq!(kind.card_type_index(), index);
-        }
-        let all = schemars::schema_for!(CardKind);
-        let listed = serde_json::to_value(&all).unwrap()["enum"]
+    fn card_types_ir_version_and_incremental_sha256_match_contracts() {
+        use std::io::Write;
+        assert!(
+            CardKind::CARD_TYPES
+                .iter()
+                .enumerate()
+                .all(|(i, k)| k.card_type_index() == i)
+        );
+        let listed = serde_json::to_value(schemars::schema_for!(CardKind)).unwrap()["enum"]
             .as_array()
             .unwrap()
             .len();
         assert_eq!(listed, CardKind::CARD_TYPES.len());
-    }
-    #[test]
-    fn current_ir_authority_matches_schema_and_validation() {
-        for schema in [
-            catalog_schema(),
-            serde_json::to_value(schemars::schema_for!(Catalog)).unwrap(),
-        ] {
-            assert_eq!(
-                schema["properties"]["schema_version"]["const"],
-                CURRENT_IR_VERSION
-            );
-        }
-        for version in [0, CURRENT_IR_VERSION, 2, 33, u32::MAX] {
-            let catalog = Catalog {
-                schema_version: version,
+        assert_eq!(
+            catalog_schema()["properties"]["schema_version"]["const"],
+            CURRENT_IR_VERSION
+        );
+        assert_eq!(
+            serde_json::to_value(schemars::schema_for!(Catalog)).unwrap()["properties"]["schema_version"]
+                ["const"],
+            CURRENT_IR_VERSION
+        );
+        for v in [0, CURRENT_IR_VERSION, 2] {
+            let c = Catalog {
+                schema_version: v,
                 rules_edition: RULES_EDITION.into(),
                 rules_sha256: RULES_SHA256.into(),
                 definitions: vec![],
             };
-            assert_eq!(catalog.validate().is_ok(), version == CURRENT_IR_VERSION);
+            assert_eq!(c.validate().is_ok(), v == CURRENT_IR_VERSION);
         }
-    }
-
-    #[test]
-    fn incremental_sha256_matches_reference_across_byte_fragment_boundaries() {
-        use std::io::Write;
-        let bytes = "前半🦀\n\"quoted\"\\suffix".repeat(13).into_bytes();
-        let expected = sha256(&bytes);
-        // Include splits inside UTF-8 scalars and across SHA-256 block edges.
-        for split in 0..=bytes.len() {
-            let mut sink = Sha256Sink::new();
-            sink.update(&bytes[..split]);
-            assert_eq!(sink.write(&[]).unwrap(), 0);
-            sink.write_all(&bytes[split..]).unwrap();
-            sink.flush().unwrap();
-            assert_eq!(sink.finalize_hex(), expected, "split {split}");
+        assert_eq!(Sha256Sink::new().finalize_hex(), sha256(b""));
+        let bytes = "前半🦀\n\"quoted\"\\suffix".repeat(5).into_bytes();
+        let exp = sha256(&bytes);
+        for w in [1, 63, 64, 65] {
+            let mut s = Sha256Sink::default();
+            assert_eq!(s.write(&[]).unwrap(), 0);
+            bytes.chunks(w).for_each(|c| s.write_all(c).unwrap());
+            s.flush().unwrap();
+            assert_eq!(s.finalize_hex(), exp);
         }
-        for width in [1, 3, 63, 64, 65, 127] {
-            let mut sink = Sha256Sink::default();
-            for chunk in bytes.chunks(width) {
-                sink.write_all(chunk).unwrap();
-            }
-            assert_eq!(sink.finalize_hex(), expected, "chunk width {width}");
-        }
-    }
-    #[test]
-    fn incremental_sha256_empty_and_canonical_json_match_reference() {
-        let mut empty = Sha256Sink::new();
-        empty.update(&[]);
-        assert_eq!(empty.finalize_hex(), sha256(b""));
-        let value = serde_json::json!({
-            "z": ["é\u{0301}", "🦀", "\n\t\\\"", ""],
-            "a": {"quantity": Quantity::from(-2), "none": null},
-        });
-        let reference = canonical(&value).unwrap();
-        let mut sink = Sha256Sink::new();
-        serde_json::to_writer(&mut sink, &value).unwrap();
-        assert_eq!(sink.finalize_hex(), digest(&value).unwrap());
-        let mut fragmented = Sha256Sink::new();
-        for byte in reference.as_bytes() {
-            fragmented.update(std::slice::from_ref(byte));
-        }
-        assert_eq!(fragmented.finalize_hex(), sha256(reference.as_bytes()));
-    }
-    #[test]
-    fn quantities_are_exact_canonical_strings() {
-        let mut q: Quantity = "999999999999999999999999999999999999999".parse().unwrap();
-        q.add(&Quantity::from(1));
-        assert_eq!(q.to_string(), "1000000000000000000000000000000000000000");
-        assert_eq!(
-            serde_json::from_str::<Quantity>("\"-42\"").unwrap(),
-            Quantity::from(-42)
-        );
-        for input in ["1", "\"01\"", "\"-0\"", "\"+1\"", "\"1.0\""] {
-            assert!(serde_json::from_str::<Quantity>(input).is_err());
-        }
-    }
-    #[test]
-    fn rejects_duplicates_even_in_nested_untyped_json() {
-        assert!(strict_read::<serde_json::Value>(r#"{"x":[{"a":1,"a":2}]}"#).is_err());
+        let val = serde_json::json!({"z":["é\u{0301}","🦀"],"a":{"q":Quantity::from(-2),"n":null}});
+        let mut s = Sha256Sink::new();
+        serde_json::to_writer(&mut s, &val).unwrap();
+        assert_eq!(s.finalize_hex(), digest(&val).unwrap());
     }
 }

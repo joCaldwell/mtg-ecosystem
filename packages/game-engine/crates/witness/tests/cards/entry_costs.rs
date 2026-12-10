@@ -1,12 +1,8 @@
-//! CR 400.7d, 603.4, 607.2i, 702.33d–e, 702.74a, 707.2, 707.10:
-//! an own-entry intervening condition reads the spell that made that entry.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! CR 400.7d, 603.4, 607.2i, 702.33d–e, 702.74a, 707.2, 707.10: own-entry intervening condition reads completing spell.
 use crate::entry_x::permanent_spell_copier;
 use history_query::{CompletedSpell, HistoryFact};
-use mtg_contracts::kir::{ExecutionTier, definition_tiers};
 use mtg_core::testkit::*;
-
-use mtg_witness::record;
+use mtg_witness::{check, exec, record, reject_forged, setup};
 
 const RELIC: &str = record!("eb44b65d-6b56-4f20-a4fb-c5dd147a54c4");
 const JIN: &str = record!("f5daadc1-98ff-480a-82bb-fe7bfaa7b60e");
@@ -14,178 +10,80 @@ const WOODREADERS: &str = record!("a4555bd2-be42-442a-8ead-3398318e91c5");
 const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
 const MULLDRIFTER: &str = record!("24d0f5e7-0d9e-4b76-900e-a7274e80312d");
 
-fn catalog(rows: &[&str]) -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in rows {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("expected a whole entry-cost card: {result:?}");
-        };
-        assert!(
-            definition_tiers(&definition)
-                .unwrap()
-                .admits(ExecutionTier::Executes)
-        );
-        if catalog
-            .definition_by_oracle_id(&definition.oracle_id)
-            .is_none()
-        {
-            catalog.definitions.push(*definition);
-        }
-    }
-    catalog
-}
-
-fn game(catalog: Catalog, cards: impl FnOnce(Board) -> Board, library: usize) -> Game {
-    let mut catalog = catalog;
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    let board = Board::new(catalog, "entry-cost-witness").step(TurnStep::PrecombatMain);
-    Game::with_trace(
-        cards(board).libraries("Island", library).prepare(),
-        TraceMode::Detailed,
-    )
-}
-
-fn lands(mut board: Board, name: &str, count: usize) -> Board {
-    for _ in 0..count {
-        board = board.permanent_or_hand(name, 0, 0, false);
-    }
-    board
-}
-
-fn cast_with_cost(game: &mut Game, card: u32, identity: Option<&str>, lands: &[u32]) -> StackId {
-    Driver::cast(game, CardId(card));
-    let d = Driver::request(game, 1);
-    assert_eq!(d.reason, Reason::AdditionalCosts);
-    let picks = identity.map_or_else(Vec::new, |identity| {
-        let index = d.candidates.iter().position(|candidate| {
-            matches!(candidate, Candidate::AdditionalCost { id, .. } if id == identity)
-        }).unwrap();
-        vec![u32::try_from(index).unwrap()]
-    });
-    game.respond(d.player, d.id, Answer::Pick { picks: vec![picks] })
-        .unwrap();
-    Driver::request(game, 1);
-    let id = game.state.rules.stack.last().unwrap().id;
-    Driver::pay(game, lands);
-    id
-}
-
-fn cast_targeting_spell(game: &mut Game, card: u32, stack: StackId, lands: &[u32]) {
-    Driver::cast(game, CardId(card));
-    let d = Driver::request(game, 1);
-    game.respond(
-        d.player,
-        d.id,
-        d.pick_one(&Candidate::Stack { stack }).unwrap(),
-    )
-    .unwrap();
-    Driver::pay(game, lands);
-}
-
-fn pass_until(game: &mut Game, done: impl Fn(&Game) -> bool) {
+fn pass_until(g: &mut Game, done: impl Fn(&Game) -> bool) {
     for _ in 0..80 {
-        let d = Driver::request(game, 1);
+        let d = Driver::request(g, 1);
         match d.reason {
-            Reason::Priority if done(game) => return,
-            Reason::Priority => Driver::pass(game),
-            Reason::OrderTriggers => {
-                let order = (0..u32::try_from(d.candidates.len()).unwrap()).collect();
-                game.respond(d.player, d.id, Answer::Order { order })
-                    .unwrap();
-            }
-            _ => panic!("unexpected decision: {d:?}"),
+            Reason::Priority if done(g) => return,
+            Reason::Priority => Driver::pass(g),
+            Reason::OrderTriggers => g.reply(
+                &d,
+                Answer::Order {
+                    order: (0..d.candidates.len() as u32).collect(),
+                },
+            ),
+            _ => panic!("unexpected {d:?}"),
         }
     }
-    panic!("priority window never reached")
+    panic!("priority never reached");
 }
 
-fn stack_empty(game: &Game) -> bool {
-    game.state.rules.stack.is_empty()
-}
-
-fn top_is_trigger(game: &Game) -> bool {
-    game.state
-        .rules
-        .stack
-        .last()
-        .is_some_and(|entry| matches!(entry.kind, StackKind::Triggered { .. }))
-}
-
-fn completions(game: &Game) -> impl Iterator<Item = (&CompletedSpell, Option<StackId>)> {
-    game.state
+fn completions(g: &Game) -> Vec<(&CompletedSpell, Option<StackId>)> {
+    g.state
         .rules
         .history
         .records
         .iter()
-        .filter_map(|row| match &row.fact {
+        .filter_map(|r| match &r.fact {
             HistoryFact::Moved {
-                completing_spell: Some(spell),
+                completing_spell: Some(s),
                 completed_cast,
                 ..
-            } => Some((spell, *completed_cast)),
+            } => Some((s, *completed_cast)),
             _ => None,
         })
+        .collect()
 }
 
-fn draws(game: &Game, seat: usize) -> usize {
-    turn_history(game, seat)
-        .filter(|fact| matches!(fact, HistoryFact::Drew {}))
+fn draws(g: &Game, seat: usize) -> usize {
+    turn_history(g, seat)
+        .filter(|f| matches!(f, HistoryFact::Drew {}))
         .count()
 }
 
-fn assert_forged_rejected(game: &Game, forge: impl FnOnce(&mut [serde_json::Value]), error: &str) {
-    let mut wire: serde_json::Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    forge(wire["state"]["history"]["records"].as_array_mut().unwrap());
-    let mut snapshot: Snapshot = serde_json::from_value(wire).unwrap();
-    snapshot.state_sha256 = digest(&snapshot.state).unwrap();
-    let wire = canonical(&snapshot).unwrap();
-    match Game::read_snapshot(game.prepared.as_ref().clone(), &wire) {
-        Err(actual) => assert!(actual.contains(error), "{actual}"),
-        Ok(_) => panic!("forged entry history was accepted"),
-    }
-}
-
-/// CR 707.10f: Jin's spell copy enters first and keeps kicker. CR 707.2:
-/// the two tapped battlefield copies its trigger makes have no completing
-/// spell. The original then triggers once, producing two more copies.
 #[test]
-fn jin_copies_skyclave_relic_with_its_announced_kicker() {
+fn jin_copies_skyclave_relic_and_forged_completing_spell_rejected() {
     for kicked in [false, true] {
-        let mut game = game(
-            catalog(&[RELIC, JIN, WOODREADERS]),
-            |board| {
-                lands(
-                    board
-                        .permanent_or_hand("Skyclave Relic", 0, 0, true)
-                        .permanent_or_hand("Jin-Gitaxias, Progress Tyrant", 0, 0, false),
-                    "Island",
-                    6,
-                )
-            },
-            20,
+        let mut g = setup(
+            &[RELIC, JIN, WOODREADERS],
+            "any; 0H Skyclave Relic; 0B Jin-Gitaxias, Progress Tyrant; 0B Island*6; libs Island*20",
         );
-        let payment = if kicked {
-            &[2, 3, 4, 5, 6, 7][..]
-        } else {
-            &[2, 3, 4][..]
-        };
-        let original = cast_with_cost(&mut game, 0, kicked.then_some(KICKER_COST), payment);
+        exec(
+            &mut g,
+            if kicked {
+                "cast 0; add_cost kicker; req"
+            } else {
+                "cast 0; add_cost -; req"
+            },
+        );
+        let original = g.top().unwrap().id;
+        exec(&mut g, if kicked { "pay 2..=7" } else { "pay 2..=4" });
         if kicked {
-            pass_until(&mut game, |game| {
-                top_is_trigger(game) && completions(game).next().is_some()
+            pass_until(&mut g, |g| {
+                matches!(g.top().map(|e| &e.kind), Ok(StackKind::Triggered { .. }))
+                    && !completions(g).is_empty()
             });
-            let [(copy, joined)] = completions(&game).collect::<Vec<_>>()[..] else {
-                panic!("only the spell copy has entered")
+            let [(copy, joined)] = completions(&g)[..] else {
+                panic!("only spell copy entered")
             };
-            assert_ne!(copy.stack_id, original);
-            assert_eq!(joined, None);
-            assert_eq!(copy.costs.selected, [KICKER_COST]);
-            assert_recoverable((&game).into());
-            let woodreaders = oracle_id(&game.prepared.catalog, "Citanul Woodreaders").to_owned();
-            for (field, value, expected) in [
+            assert!(
+                copy.stack_id != original
+                    && joined.is_none()
+                    && copy.costs.selected == [KICKER_COST]
+            );
+            exec(&mut g, "recover");
+            let wood = oracle_id(&g.prepared.catalog, "Citanul Woodreaders").to_owned();
+            for (field, val, err) in [
                 (
                     "selected",
                     serde_json::json!(["foreign"]),
@@ -203,28 +101,32 @@ fn jin_copies_skyclave_relic_with_its_announced_kicker() {
                 ),
                 (
                     "oracle_id",
-                    serde_json::json!(woodreaders),
+                    serde_json::json!(wood),
                     "completing spell movement invariant",
                 ),
             ] {
-                assert_forged_rejected(
-                    &game,
-                    |rows| {
-                        let row = rows
+                reject_forged(
+                    &g,
+                    |s| {
+                        let row = s["history"]["records"]
+                            .as_array_mut()
+                            .unwrap()
                             .iter_mut()
-                            .find(|row| row["fact"]["completing_spell"].is_object())
+                            .find(|r| r["fact"]["completing_spell"].is_object())
                             .unwrap();
-                        row["fact"]["completing_spell"]["costs"][field] = value;
+                        row["fact"]["completing_spell"]["costs"][field] = val;
                     },
-                    expected,
+                    err,
                 );
             }
-            assert_forged_rejected(
-                &game,
-                |rows| {
-                    let row = rows
+            reject_forged(
+                &g,
+                |s| {
+                    let row = s["history"]["records"]
+                        .as_array_mut()
+                        .unwrap()
                         .iter_mut()
-                        .find(|row| row["fact"]["completing_spell"].is_object())
+                        .find(|r| r["fact"]["completing_spell"].is_object())
                         .unwrap();
                     row["fact"]
                         .as_object_mut()
@@ -234,122 +136,96 @@ fn jin_copies_skyclave_relic_with_its_announced_kicker() {
                 "completing spell movement invariant",
             );
         }
-        pass_until(&mut game, stack_empty);
-        let tokens = game
+        pass_until(&mut g, |g| g.state.rules.stack.is_empty());
+        let toks: Vec<_> = g
             .state
             .rules
             .objects
             .values()
-            .filter(|object| {
-                object.zone == Zone::Battlefield
-                    && game.state.rules.tokens.contains_key(&object.id.card)
+            .filter(|o| {
+                o.zone == Zone::Battlefield && g.state.rules.tokens.contains_key(&o.id.card)
             })
-            .collect::<Vec<_>>();
-        assert_eq!(tokens.len(), if kicked { 5 } else { 1 });
+            .collect();
         assert_eq!(
-            tokens.iter().filter(|object| object.tapped).count(),
-            if kicked { 4 } else { 0 }
+            (toks.len(), toks.iter().filter(|o| o.tapped).count()),
+            if kicked { (5, 4) } else { (1, 0) }
         );
-        let receipts = completions(&game).collect::<Vec<_>>();
-        assert_eq!(receipts.len(), 2);
-        assert_eq!(receipts[1].1, Some(original));
+        let receipts = completions(&g);
         assert!(
-            receipts
-                .iter()
-                .all(|(spell, _)| spell.costs.selected.len() == usize::from(kicked))
+            receipts.len() == 2
+                && receipts[1].1 == Some(original)
+                && receipts
+                    .iter()
+                    .all(|(s, _)| s.costs.selected.len() == usize::from(kicked))
         );
         if kicked {
-            assert_forged_rejected(
-                &game,
-                |rows| {
-                    let mut rows = rows
+            reject_forged(
+                &g,
+                |s| {
+                    let mut rows = s["history"]["records"]
+                        .as_array_mut()
+                        .unwrap()
                         .iter_mut()
-                        .filter(|row| row["fact"]["completing_spell"].is_object());
-                    let copy = rows.next().unwrap();
-                    let original = rows.next().unwrap();
+                        .filter(|r| r["fact"]["completing_spell"].is_object());
                     std::mem::swap(
-                        &mut copy["fact"]["completing_spell"],
-                        &mut original["fact"]["completing_spell"],
+                        &mut rows.next().unwrap()["fact"]["completing_spell"],
+                        &mut rows.next().unwrap()["fact"]["completing_spell"],
                     );
                 },
                 "completing spell movement invariant",
             );
         }
-        assert_recoverable((&game).into());
+        exec(&mut g, "recover");
     }
 }
 
 #[test]
-fn reanimated_woodreaders_has_no_paid_cost() {
-    let mut game = game(
-        catalog(&[WOODREADERS, REANIMATE]),
-        |board| {
-            board
-                .card(
-                    "Citanul Woodreaders",
-                    0,
-                    0,
-                    Zone::Graveyard { owner: PlayerId(0) },
-                )
-                .permanent_or_hand("Reanimate", 0, 0, true)
-                .permanent_or_hand("Swamp", 0, 0, false)
-        },
-        20,
+fn reanimated_woodreaders_and_copied_evoked_mulldrifter() {
+    let mut g = setup(
+        &[WOODREADERS, REANIMATE],
+        "any; 0G Citanul Woodreaders; 0H Reanimate; 0B Swamp; libs Island*20",
     );
-    Driver::cast(&mut game, CardId(1));
-    let woodreaders = Driver::object(&game, 0);
-    Driver::pick_object(&mut game, woodreaders);
-    Driver::pay(&mut game, &[2]);
-    pass_until(&mut game, stack_empty);
-    assert_eq!(game.zone(Driver::object(&game, 0)), Some(Zone::Battlefield));
-    assert_eq!(draws(&game, 0), 0);
-    assert!(completions(&game).next().is_none());
-    assert_recoverable((&game).into());
-}
+    exec(
+        &mut g,
+        "play 1 t=0 pay=2 prio; settle_order; recover; chk zone 0=B",
+    );
+    assert!(draws(&g, 0) == 0 && completions(&g).is_empty());
 
-/// The fixture copier widens Twincast's target. Mulldrifter is frozen. Both
-/// spell resolutions draw and sacrifice through the same linked condition.
-#[test]
-fn a_spell_copy_of_evoked_mulldrifter_is_sacrificed() {
-    let mut catalog = catalog(&[MULLDRIFTER]);
-    catalog.definitions.push(permanent_spell_copier());
-    let mut game = game(
-        catalog,
-        |board| {
-            lands(
-                board
-                    .permanent_or_hand("Mulldrifter", 0, 0, true)
-                    .permanent_or_hand("Synthetic Permanent Spell Copier", 0, 0, true),
-                "Island",
-                5,
-            )
-        },
-        20,
+    let mut cat = mtg_witness::catalog(&[MULLDRIFTER]);
+    cat.definitions.push(permanent_spell_copier());
+    cat.definitions
+        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    let mut g = Board::from_catalog(cat, "entry-cost-witness")
+        .hand(0, "Mulldrifter")
+        .hand(0, "Synthetic Permanent Spell Copier")
+        .battlefield_n(0, "Island", 5)
+        .libraries("Island", 20)
+        .game(TraceMode::Detailed);
+    exec(
+        &mut g,
+        "cast 0; add_cost evoke; pay 2..=4; cast 1; t s0; pay 5..=6",
     );
-    let original = cast_with_cost(&mut game, 0, Some(EVOKE_COST), &[2, 3, 4]);
-    cast_targeting_spell(&mut game, 1, original, &[5, 6]);
-    pass_until(&mut game, |game| {
-        top_is_trigger(game) && completions(game).next().is_some()
+    pass_until(&mut g, |g| {
+        matches!(g.top().map(|e| &e.kind), Ok(StackKind::Triggered { .. }))
+            && !completions(g).is_empty()
     });
-    assert_recoverable((&game).into());
-    pass_until(&mut game, stack_empty);
-    assert_eq!(draws(&game, 0), 4);
-    assert_eq!(
-        game.zone(Driver::object(&game, 0)),
-        Some(Zone::Graveyard { owner: PlayerId(0) })
-    );
+    exec(&mut g, "recover");
+    pass_until(&mut g, |g| g.state.rules.stack.is_empty());
+    check(&g, "zone 0=G0");
     assert!(
-        game.state.rules.objects.values().all(|object| !game
-            .state
-            .rules
-            .tokens
-            .contains_key(&object.id.card))
+        draws(&g, 0) == 4
+            && g.state.rules.objects.values().all(|o| !g
+                .state
+                .rules
+                .tokens
+                .contains_key(&o.id.card))
     );
     assert_eq!(
-        completions(&game)
-            .filter(|(spell, _)| spell.costs.selected == [EVOKE_COST])
+        completions(&g)
+            .iter()
+            .filter(|(s, _)| s.costs.selected == [EVOKE_COST])
             .count(),
         2
     );
-    assert_recoverable((&game).into());
+    exec(&mut g, "recover");
 }

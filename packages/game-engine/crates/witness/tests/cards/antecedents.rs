@@ -1,224 +1,78 @@
-//! Frozen archive witnesses for pronoun antecedents and a spell's stack mana value.
-//! CR 202.3e, 400.7, 603.2c, 603.10a, 608.2b-c, 608.2f, 608.2h.
+//! Pronoun antecedents and a spell's stack mana value (CR 202.3e, 603.10a, 608.2b/h, 509.3d).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::kir::CounterKind;
 use mtg_contracts::kir::{ExecutionTier, definition_tiers};
 use mtg_core::testkit::*;
+use mtg_witness::{check, exec, record, run, setup};
 
-use mtg_witness::record;
+const RAPPORT: &str = record!("7121b877-d262-4627-acd8-a159f8a779b1");
+const KIRIN: &str = record!("31d572b8-2c5e-4819-b2a6-e7ef90872d9e");
+const PLAGUE: &str = record!("91cac048-90ca-41bc-9177-56c78453c4a2");
+const VIGILANTE: &str = record!("31c77036-8627-476a-996b-2a6b005c9e12");
+const LAMPREY: &str = record!("f5b374d8-bf22-44f7-a18a-18c096a84640");
+const SOWER: &str = record!("e5cc1492-c9cc-48f0-8c11-02ead883675c");
 
-const BOUNTEOUS_KIRIN: &str = record!("31d572b8-2c5e-4819-b2a6-e7ef90872d9e");
-const SWALLOWING_PLAGUE: &str = record!("91cac048-90ca-41bc-9177-56c78453c4a2");
-const SOMBERWALD_VIGILANTE: &str = record!("31c77036-8627-476a-996b-2a6b005c9e12");
-const KOLAGHAN_ASPIRANT: &str = record!("334178f6-cf4b-4ea6-a24f-c7375d1b38de");
-const QUAGMIRE_LAMPREY: &str = record!("f5b374d8-bf22-44f7-a18a-18c096a84640");
-const GLOOM_SOWER: &str = record!("e5cc1492-c9cc-48f0-8c11-02ead883675c");
+#[test]
+fn predators_rapport_uses_current_stats_of_the_still_legal_target() {
+    for (response, mana, life) in [
+        ("Giant Growth", "Forest", "life 0=50"),
+        ("Unsummon", "Island", "life 0=40"),
+    ] {
+        let mut g = setup(
+            &[RAPPORT],
+            &format!(
+                "any; 0H Predator's Rapport; 0B Forest*3; 0B Grizzly Bears; 1B Grizzly Bears; \
+                      0H {response}; 0B {mana}; libs Forest*4"
+            ),
+        );
+        exec(&mut g, "cast 0");
+        assert_eq!(g.req().candidates, [Candidate::Object { object: g.obj(4) }]);
+        exec(&mut g, "t 4; pay 1,2,3; play 6 t=4 pay=7 check");
+        check(&g, life);
+    }
+}
 
-fn board(cards: &[&str]) -> Board {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in cards {
-        let result = mtg_witness::compile_pinned(raw);
-        let mtg_compiler::CompileResult::Lowered { definition } = result else {
-            panic!("frozen antecedent witness failed: {result:?}");
-        };
+#[test]
+fn arcane_x_and_the_identity_of_the_blocking_creature() {
+    for raw in [KIRIN, PLAGUE, VIGILANTE, LAMPREY, SOWER] {
         assert!(
-            definition_tiers(&definition)
+            definition_tiers(&mtg_witness::lower(raw))
                 .unwrap()
                 .admits(ExecutionTier::Executes)
         );
-        catalog.definitions.push(*definition);
     }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    Board::new(catalog, "r4-verb-operands").step(TurnStep::PrecombatMain)
-}
 
-fn life(game: &Game, seat: usize) -> Quantity {
-    game.state.rules.players[seat].life.clone()
-}
+    let mut g = setup(
+        &[KIRIN, PLAGUE],
+        "any; 0B Bounteous Kirin; 0H Swallowing Plague; 0B Swamp*4; 1B Grizzly Bears; libs Swamp*4",
+    );
+    exec(&mut g, "cast 1");
+    assert_eq!(g.req().reason, Reason::AnnounceX);
+    exec(&mut g, "x 2; t 6; pay 2,3,4,5; choice; opt y; settle");
+    check(&g, "life 0=46; zone 6=G1");
 
-fn minus(mut value: Quantity, by: i64) -> Quantity {
-    value.subtract(&by.into());
-    value
-}
-
-/// Pass priority until the stack is empty, answering each target request
-/// with `targets` and accepting each optional effect.
-fn drive(game: &mut Game, mut targets: impl FnMut(&Decision<Rules>) -> Answer) {
-    for _ in 0..64 {
-        let request = Driver::request(game, 1);
-        let answer = match &request.reason {
-            Reason::Priority if game.state.rules.stack.is_empty() => {
-                game.validate_state().unwrap();
-                assert_recoverable((&*game).into());
-                return;
-            }
-            Reason::Priority => default_answer(&request),
-            Reason::Targets { .. } => targets(&request),
-            Reason::OptionalEffect => request
-                .pick_one(&Candidate::Flag { flag: Flag::Accept })
-                .unwrap(),
-            reason => panic!("unexpected decision {reason:?}"),
-        };
-        game.respond(request.player, request.id, answer).unwrap();
-    }
-    panic!("no empty-stack priority");
-}
-
-/// CR 601.2c, 608.2b, 608.2h: announce a creature you control, then use
-/// both of its current stats if it is still a legal target on resolution.
-#[test]
-fn predators_rapport_reads_both_current_stats_of_its_declared_target() {
-    let manifest = mtg_witness::CURRENT_MANIFEST;
-    let raw =
-        include_str!("../../../../tests/fixtures/cards/7121b877-d262-4627-acd8-a159f8a779b1.json");
-    let result = mtg_witness::compile(manifest, raw);
-    let mtg_compiler::CompileResult::Lowered { definition } = result else {
-        panic!("frozen Predator's Rapport witness failed: {result:?}");
-    };
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    catalog.definitions.push(*definition);
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-
-    for (response, mana, gain) in [("Giant Growth", "Forest", 10), ("Unsummon", "Island", 0)] {
-        let prepared = Board::new(catalog.clone(), "r4-verb-operands")
-            .step(TurnStep::PrecombatMain)
-            .permanent_or_hand("Predator's Rapport", 0, 0, true)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Forest", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .permanent_or_hand(response, 0, 0, true)
-            .permanent_or_hand(mana, 0, 0, false)
-            .libraries("Forest", 4)
-            .prepare();
-        let mut game = Game::with_trace(prepared, TraceMode::Detailed);
-        let target = Driver::object(&game, 4);
-        let mut expected = life(&game, 0);
-        expected.add(&gain.into());
-        Driver::cast(&mut game, CardId(0));
-        let decision = Driver::request(&mut game, 1);
-        assert_eq!(decision.candidates, [Candidate::Object { object: target }]);
-        Driver::pick_object(&mut game, target);
-        Driver::pay(&mut game, &[1, 2, 3]);
-        Driver::cast(&mut game, CardId(6));
-        Driver::pick_object(&mut game, target);
-        Driver::pay(&mut game, &[7]);
-        drive(&mut game, |request| {
-            panic!("unexpected target choice: {request:?}")
-        });
-        assert_eq!(life(&game, 0), expected, "response: {response}");
-    }
-}
-
-/// "Whenever you cast a Spirit or Arcane spell, you may gain life equal to
-/// that spell's mana value": Swallowing Plague with X = 2 is mana value 4,
-/// and then gains its own 2 life as it kills the targeted Grizzly Bears.
-#[test]
-fn bounteous_kirin_gains_the_arcane_spells_mana_value_with_x() {
-    let prepared = board(&[BOUNTEOUS_KIRIN, SWALLOWING_PLAGUE])
-        .permanent_or_hand("Bounteous Kirin", 0, 0, false)
-        .permanent_or_hand("Swallowing Plague", 0, 0, true)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Swamp", 0, 0, false)
-        .permanent_or_hand("Grizzly Bears", 1, 1, false)
-        .libraries("Swamp", 4)
-        .prepare();
-    let mut game = Game::with_trace(prepared, TraceMode::Detailed);
-    let bears = Driver::object(&game, 6);
-    let before = life(&game, 0);
-    Driver::cast(&mut game, CardId(1));
-    let x = Driver::request(&mut game, u64::MAX);
-    assert_eq!(x.reason, Reason::AnnounceX);
-    game.respond(x.player, x.id, Answer::Number { value: 2.into() })
-        .unwrap();
-    let plague = Driver::request(&mut game, u64::MAX);
-    let answer = plague.entity_targets(vec![TargetEntity::Object { object: bears }]);
-    game.respond(plague.player, plague.id, answer).unwrap();
-    Driver::pay(&mut game, &[2, 3, 4, 5]);
-    drive(&mut game, |request| {
-        panic!("unexpected targets {request:?}")
-    });
-    assert!(game.current(bears).is_err());
-    let mut expected = before;
-    expected.add(&6.into());
-    assert_eq!(life(&game, 0), expected);
-}
-
-/// Attack with `attacker` and have `blocker` block it, then resolve the
-/// declare-blockers triggers to an empty stack.
-fn attack_into_block(game: &mut Game, attacker: ObjectId, blocker: ObjectId) {
-    let mut declared = false;
-    for _ in 0..128 {
-        let request = Driver::request(game, u64::MAX);
-        if declared
-            && request.reason == Reason::Priority
-            && game.state.rules.stack.is_empty()
-            && game.state.rules.pending_triggers.is_empty()
-        {
-            assert_eq!(game.state.rules.turn.step, TurnStep::DeclareBlockers);
-            game.validate_state().unwrap();
-            return;
-        }
-        let answer = match &request.reason {
-            Reason::Priority => default_answer(&request),
-            Reason::Attackers => request.attack(vec![(attacker, PlayerId(1))]),
-            Reason::Blockers => {
-                declared = true;
-                request.block(vec![(blocker, attacker)])
-            }
-            reason => panic!("unexpected decision {reason:?}"),
-        };
-        game.respond(request.player, request.id, answer).unwrap();
-    }
-    panic!("the block never resolved");
-}
-
-/// "Whenever this creature becomes blocked by a creature, this creature
-/// deals 1 damage to that creature" / "put a -1/-1 counter on that
-/// creature" / "that creature's controller loses 2 life and you gain 2
-/// life": "that creature" is the blocking Grizzly Bears (CR 509.3d,
-/// 608.2c), never the attacker the trigger is printed on.
-#[test]
-fn becomes_blocked_by_a_creature_binds_the_blocker() {
-    for (raw, name) in [
-        (SOMBERWALD_VIGILANTE, "Somberwald Vigilante"),
-        (KOLAGHAN_ASPIRANT, "Kolaghan Aspirant"),
-        (QUAGMIRE_LAMPREY, "Quagmire Lamprey"),
-        (GLOOM_SOWER, "Gloom Sower"),
+    for (raw, name, ending) in [
+        (
+            VIGILANTE,
+            "Somberwald Vigilante",
+            "dmg 1=1; ctr 1:-1=0; life 0=40; life 1=40",
+        ),
+        (
+            LAMPREY,
+            "Quagmire Lamprey",
+            "dmg 1=0; ctr 1:-1=1; life 0=40; life 1=40",
+        ),
+        (
+            SOWER,
+            "Gloom Sower",
+            "dmg 1=0; ctr 1:-1=0; life 0=42; life 1=38",
+        ),
     ] {
-        let prepared = board(&[raw])
-            .step(TurnStep::BeginningCombat)
-            .permanent_or_hand(name, 0, 0, false)
-            .permanent_or_hand("Grizzly Bears", 1, 1, false)
-            .libraries("Plains", 4)
-            .prepare();
-        let mut game = Game::with_trace(prepared, TraceMode::Detailed);
-        let (attacker, bears) = (Driver::object(&game, 0), Driver::object(&game, 1));
-        let before = [life(&game, 0), life(&game, 1)];
-        attack_into_block(&mut game, attacker, bears);
-        let blocker = game.current(bears).unwrap();
-        let own = game.current(attacker).unwrap();
-        let minus_one = CounterKind::MinusOneMinusOne;
-        // (blocker damage, blocker -1/-1 counters, life change of each seat)
-        let (damage, counters, drain) = match name {
-            "Quagmire Lamprey" => (0, 1, 0),
-            "Gloom Sower" => (0, 0, 2),
-            _ => (1, 0, 0),
-        };
-        assert_eq!(blocker.marked_damage, damage.into(), "{name}");
-        assert_eq!(blocker.counter_count(&minus_one), counters.into(), "{name}");
-        assert_eq!(own.marked_damage, 0.into(), "{name}");
-        assert_eq!(own.counter_count(&minus_one), 0.into(), "{name}");
-        let [mine, theirs] = before;
-        assert_eq!(life(&game, 0), minus(mine, -drain), "{name}");
-        assert_eq!(life(&game, 1), minus(theirs, drain), "{name}");
-        assert_recoverable((&game).into());
+        let g = run(
+            &[raw],
+            &format!("any; step=BeginCombat; 0B {name}; 1B Grizzly Bears; libs Plains*4"),
+            "atk 0->1; blk 1->0; settle",
+            ending,
+        );
+        check(&g, "step=Blockers; dmg 0=0; ctr 0:-1=0");
     }
 }

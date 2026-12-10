@@ -1,62 +1,36 @@
-//! Each sample ends at a named rules boundary, including mid-step continuations.
+//! Recovery corpus witnesses at named rules boundaries, including mid-step continuations.
 use mtg_core::testkit::*;
 
-fn game(catalog: FixtureCatalog, config: ScenarioConfig) -> Game {
-    Game::new(Prepared::admit(catalog.get().clone(), config).unwrap())
+fn game(cat: FixtureCatalog, cfg: ScenarioConfig) -> Game {
+    Game::new(cat.admit(cfg))
 }
 
 #[test]
 fn mana_payment_and_priority_over_stack() {
-    let mut game = game(FixtureCatalog::Base, ScenarioConfig::land_return());
-    let raw: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../tests/fixtures/payment-inputs.json"
-    ))
-    .unwrap();
-    let inputs: Vec<AcceptedInput> =
-        serde_json::from_value(raw["accepted_inputs"].clone()).unwrap();
-    for input in inputs.into_iter().take(5) {
-        let request = Driver::request(&mut game, u64::MAX);
-        if input.decision_id == 4 {
-            assert!(matches!(
-                request,
-                Decision {
-                    reason: Reason::SpendMana { .. },
-                    ..
-                }
-            ));
-            assert_recoverable((&game).into());
+    let mut g = game(FixtureCatalog::Base, ScenarioConfig::land_return());
+    for inp in crate::state_recovery::payment_inputs().into_iter().take(5) {
+        let req = g.req();
+        if inp.decision_id == 4 {
+            assert!(matches!(req.reason, Reason::SpendMana { .. }));
+            assert_recoverable((&g).into());
         }
-        game.respond(input.player, input.decision_id, input.answer)
-            .unwrap();
+        g.respond(inp.player, inp.decision_id, inp.answer).unwrap();
     }
-    assert!(matches!(
-        Driver::request(&mut game, u64::MAX),
-        Decision {
-            reason: Reason::Priority,
-            ..
-        }
-    ));
-    assert_eq!(game.state.rules.stack.len(), 1);
-    assert_recoverable((&game).into());
+    assert_eq!(
+        (g.req().reason, g.state.rules.stack.len()),
+        (Reason::Priority, 1)
+    );
+    assert_recoverable((&g).into());
 }
 
 #[test]
 fn combat_declaration() {
-    let mut game = game(FixtureCatalog::Base, ScenarioConfig::combat_interactions());
+    let mut g = game(FixtureCatalog::Base, ScenarioConfig::combat_interactions());
     for _ in 0..32 {
-        match Driver::request(&mut game, u64::MAX) {
-            Decision {
-                reason: Reason::Attackers,
-                ..
-            } => {
-                assert_recoverable((&game).into());
-                return;
-            }
-            Decision {
-                reason: Reason::Priority,
-                ..
-            } => Driver::pass(&mut game),
-            other => panic!("unexpected {other:?}"),
+        match g.req().reason {
+            Reason::Attackers => return assert_recoverable((&g).into()),
+            Reason::Priority => Driver::pass(&mut g),
+            o => panic!("unexpected {o:?}"),
         }
     }
     panic!("journal never reached combat");
@@ -64,37 +38,31 @@ fn combat_declaration() {
 
 #[test]
 fn simultaneous_trigger_ordering() {
-    let mut game = Game::new(witness_scenario(
+    let mut g = Game::new(witness_scenario(
         FixtureCatalog::Match.get().clone(),
         ScenarioConfig::triggers(),
     ));
-    Driver::cast(&mut game, CardId(4));
-    Driver::pay(&mut game, &[8, 9]);
+    Driver::cast(&mut g, CardId(4));
+    Driver::pay(&mut g, &[8, 9]);
     for _ in 0..4 {
-        Driver::pass(&mut game);
+        Driver::pass(&mut g);
     }
-    assert!(matches!(
-        Driver::request(&mut game, u64::MAX),
-        Decision {
-            reason: Reason::OrderTriggers,
-            ..
-        }
-    ));
-    assert_recoverable((&game).into());
+    assert_eq!(g.req().reason, Reason::OrderTriggers);
+    assert_recoverable((&g).into());
 }
 
 #[test]
 fn terminal() {
-    let mut game = game(FixtureCatalog::Base, ScenarioConfig::commander_foundation());
-    Driver::pass(&mut game);
-    for seat in [1, 2, 3] {
-        game.concede(PlayerId(seat)).unwrap();
+    let mut g = game(FixtureCatalog::Base, ScenarioConfig::commander_foundation());
+    Driver::pass(&mut g);
+    for s in [1, 2, 3] {
+        g.concede(PlayerId(s)).unwrap();
     }
-    assert!(matches!(
-        Driver::settle(&mut game, u64::MAX),
+    assert_eq!(
+        Driver::settle(&mut g, u64::MAX),
         Advance::Finished {
             winner: PlayerId(0)
         }
-    ));
-    assert_recoverable((&game).into());
+    );
+    assert_recoverable((&g).into());
 }

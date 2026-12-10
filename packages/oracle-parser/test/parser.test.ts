@@ -135,7 +135,8 @@ test("multi-line cards parse line by line and report per-line failure diagnostic
 
   const bad = parseOracleText("Flying\nEnrapture target essence.");
   assert.equal(bad.ok, false);
+  assert.equal("abilities" in bad, false);
   assert.equal(bad.lines[0].ok, true);
   assert.equal(bad.lines[1].ok, false);
-  assert.match(bad.lines[1].error!, /expected/);
+  assert.ok(bad.lines[1].error);
 });

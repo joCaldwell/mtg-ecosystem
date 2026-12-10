@@ -1,82 +1,25 @@
-//! CR 500.4, 611.2a: a play permission "until your next end step" or "until
-//! the beginning of your next upkeep" ends as that step next begins in a
-//! turn of its controller. Another player's same step does not end it; a
-//! permission made during that step lasts to the same step of the
-//! controller's next turn. CR 800.4j: if the controller leaves during their
-//! turn, the turn continues and the step still begins; CR 800.4m: if they
-//! leave before it, the permission ends where that turn would have begun.
-//! Every game here seats four live players, the testkit's real seat count.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use mtg_contracts::BeginningStep;
-use mtg_contracts::kir::Until;
+//! Next-step play permissions ("until your next end step / upkeep") and departed controllers.
+//! CR 500.4, 611.2a, 800.4j, 800.4m.
+use mtg_contracts::{BeginningStep, kir::Until};
 use mtg_core::testkit::*;
-
-use mtg_witness::record;
+use mtg_witness::{check, exec, record, setup};
 
 const ELKIN_BOTTLE: &str = record!("1e381361-7404-4654-bfb4-5ea65f6e4dce");
 const QUESTING_DRUID: &str = record!("555df32f-f8e9-49af-bc4a-1194ea325a97");
 const WICCAN: &str = record!("a317d5f4-a998-4f72-b080-5345bc7cc668");
 
-const P0: PlayerId = PlayerId(0);
-const P1: PlayerId = PlayerId(1);
-const P2: PlayerId = PlayerId(2);
-const P3: PlayerId = PlayerId(3);
-
-/// Seat 0's precombat main phase of turn 1 in a four-seat game. Each entry
-/// is (name, controller, in hand); object ids follow the order, then seat
-/// 0's `top` library cards (top first). Every seat's library then gets ten
-/// Islands, so no seat draws from an empty library in these games.
-fn game(cards: &[(&str, u8, bool)], top: &[&str]) -> Game {
-    let catalog = mtg_witness::catalog_executes(&[ELKIN_BOTTLE, QUESTING_DRUID, WICCAN]);
-    let mut board = Board::from_catalog(catalog, "cap35-next-step-permissions").seed([7; 32]);
-    for &(name, seat, hand) in cards {
-        board = board.permanent_or_hand(name, seat, seat, hand);
-    }
-    for name in top {
-        board = board.library_card(name, 0);
-    }
-    let g = Game::new(board.libraries("Island", 10).prepare());
-    assert_eq!(g.state.rules.players.len(), 4);
-    g
-}
-
-/// Pass priority until `holder` holds priority on an empty stack in
-/// `owner`'s `step`. The turn's owner may have left the game (CR 800.4j).
-fn at(g: &mut Game, holder: PlayerId, owner: PlayerId, step: TurnStep) {
-    for _ in 0..1024 {
-        let d = g.req();
-        if d.reason == Reason::Priority
-            && d.player == holder
-            && g.state.rules.turn_owner == owner
-            && g.state.rules.turn.step == step
-            && g.state.rules.stack.is_empty()
-        {
-            g.checked_recoverable();
-            return;
-        }
-        let answer = match d.reason {
-            Reason::Priority => default_answer(&d),
-            Reason::Attackers => d.attack(vec![]),
-            ref reason => panic!("unexpected decision {reason:?}"),
-        };
-        g.reply(&d, answer);
-    }
-    panic!("never reached {owner:?} {step:?}");
-}
-
-/// `player` concedes and the game settles.
-fn leave(g: &mut Game, player: PlayerId) {
-    g.concede(player).unwrap();
-    let _ = Driver::settle(g, u64::MAX);
-    assert_ne!(
-        g.state.rules.players[player.0 as usize].status,
-        PlayerStatus::Live
-    );
+fn at(g: &mut Game, holder: u8, owner: u8, step: TurnStep) {
+    g.pass_until(|game, d| {
+        d.reason == Reason::Priority
+            && d.player == PlayerId(holder)
+            && game.state.rules.turn_owner == PlayerId(owner)
+            && game.state.rules.turn.step == step
+            && game.state.rules.stack.is_empty()
+    });
     g.checked_recoverable();
 }
 
-/// The play permissions in force and their bounds.
-fn permissions(g: &Game) -> Vec<(EffectId, Until)> {
+fn perms(g: &Game) -> Vec<(EffectId, Until)> {
     g.state
         .rules
         .effects
@@ -86,218 +29,151 @@ fn permissions(g: &Game) -> Vec<(EffectId, Until)> {
         .collect()
 }
 
-fn until(step: BeginningStep) -> Until {
-    Until::ControllerNextStep { step }
-}
-
-/// Every effect duration `seat` sees, in effect order.
-fn seen(g: &Game, seat: PlayerId) -> Vec<VisibleDuration> {
-    let QueryResult::Complete(QueryValue::Observation(o)) = g.observe(seat, Budget::unlimited())
-    else {
-        panic!("observation unavailable");
-    };
-    o.view
+fn seen_durations(g: &Game, seat: u8) -> Vec<VisibleDuration> {
+    g.observe_seat(seat)
+        .view
         .effects
         .iter()
-        .map(|effect| {
-            let row = serde_json::to_value(effect).unwrap();
-            serde_json::from_value(row["duration"].clone()).unwrap()
+        .map(|e| {
+            serde_json::from_value(serde_json::to_value(e).unwrap()["duration"].clone()).unwrap()
         })
         .collect()
 }
 
-/// The turn transitions journaled after `from` records that ended effects:
-/// (owner, step begun, ended ids).
 fn expirations(g: &Game, from: usize) -> Vec<(PlayerId, TurnStep, Vec<EffectId>)> {
     g.trace()
         .records
         .iter()
         .skip(from)
-        .filter_map(|record| {
-            let EvidenceRecord::Batch { batch } = &record.record else {
-                return None;
-            };
-            Some(batch.occurrences.iter().filter_map(|occurrence| {
-                let turn = occurrence.actual.turn.as_ref()?;
-                let ended = &occurrence.actual.expired_effects;
-                (!ended.is_empty()).then(|| (turn.owner, turn.current.step, ended.clone()))
-            }))
+        .filter_map(|r| match &r.record {
+            EvidenceRecord::Batch { batch } => Some(batch.occurrences.iter().filter_map(|occ| {
+                let t = occ.actual.turn.as_ref()?;
+                let ended = &occ.actual.expired_effects;
+                (!ended.is_empty()).then(|| (t.owner, t.current.step, ended.clone()))
+            })),
+            _ => None,
         })
         .flatten()
         .collect()
 }
 
-fn can(d: &Decision<Rules>, action: Action<Rules>) -> bool {
-    d.index(&Candidate::Action { action }).is_some()
-}
-
-/// Seat 0 casts Seek the Beast with two Mountains in its precombat main
-/// phase. Cards: 0 Questing Druid, 1-2 Mountain, 3 Forest (top), 4 Grizzly
-/// Bears.
-fn seek_the_beast() -> Game {
-    let mut g = game(
-        &[
-            ("Questing Druid", 0, true),
-            ("Mountain", 0, false),
-            ("Mountain", 0, false),
-        ],
-        &["Forest", "Grizzly Bears"],
-    );
-    let card = g.obj(0);
-    Driver::action(&mut g, Action::CastBackFace { card });
-    Driver::pay(&mut g, &[1, 2]);
-    g.settle_and_recover();
-    assert_eq!(
-        (g.card_zone(3).unwrap(), g.card_zone(4).unwrap()),
-        (Zone::Exile, Zone::Exile)
-    );
-    assert_eq!(permissions(&g).len(), 1);
-    assert_eq!(permissions(&g)[0].1, until(BeginningStep::End));
-    g
-}
-
-/// CR 500.4: Seek the Beast cast in its controller's precombat main phase.
-/// The exiled Forest is playable through that turn; the permission ends as
-/// that turn's end step begins, recorded on that transition, and the
-/// unplayed Bears stay exiled. Every seat sees the same bound.
+/// CR 500.4, 611.2a: Seek the Beast ends at controller's own end step; Elkin Bottle activated in
+/// upkeep or draw lasts past other seats' upkeeps and ends at controller's next upkeep (even after restore).
 #[test]
-fn seek_the_beast_ends_as_this_turns_end_step_begins() {
-    let mut g = seek_the_beast();
+fn next_step_permissions_end_on_controllers_matching_step() {
+    let mut g = setup(
+        &[QUESTING_DRUID],
+        "0H Questing Druid; 0B Mountain*2; 0L Forest; 0L Grizzly Bears; libs Island*10",
+    );
+    exec(&mut g, "cast_back 0; pay 1,2; settle");
+    check(&g, "zone 3=E; zone 4=E");
+    let [(id, until)] = perms(&g).try_into().unwrap();
+    assert_eq!(
+        until,
+        Until::ControllerNextStep {
+            step: BeginningStep::End
+        }
+    );
     let bound = VisibleDuration::UntilStepOf {
-        player: P0,
+        player: PlayerId(0),
         step: BeginningStep::End,
     };
-    for seat in [P0, P1, P2, P3] {
-        assert_eq!(seen(&g, seat), vec![bound.clone()]);
+    for seat in 0..4 {
+        assert_eq!(seen_durations(&g, seat), vec![bound.clone()]);
     }
-    let id = permissions(&g)[0].0;
-    let d = g.req();
-    assert!(can(&d, Action::PlayLand { object: g.obj(3) }));
+    let can_play = |g: &mut Game| {
+        g.req()
+            .index(&Candidate::Action {
+                action: Action::PlayLand { object: g.obj(3) },
+            })
+            .is_some()
+    };
+    assert!(can_play(&mut g));
     let from = g.trace().records.len();
-    at(&mut g, P0, P0, TurnStep::PostcombatMain);
-    assert_eq!(permissions(&g).len(), 1);
-    at(&mut g, P0, P0, TurnStep::End);
-    assert!(permissions(&g).is_empty());
-    assert!(seen(&g, P1).is_empty());
-    assert_eq!(expirations(&g, from), vec![(P0, TurnStep::End, vec![id])]);
+    at(&mut g, 0, 0, TurnStep::PostcombatMain);
+    assert_eq!(perms(&g).len(), 1);
+    at(&mut g, 0, 0, TurnStep::End);
+    assert!(perms(&g).is_empty() && seen_durations(&g, 1).is_empty());
     assert_eq!(
-        (g.card_zone(3).unwrap(), g.card_zone(4).unwrap()),
-        (Zone::Exile, Zone::Exile)
+        expirations(&g, from),
+        vec![(PlayerId(0), TurnStep::End, vec![id])]
     );
-    let d = g.req();
-    assert!(!can(&d, Action::PlayLand { object: g.obj(3) }));
-}
+    check(&g, "zone 3=E; zone 4=E");
+    assert!(!can_play(&mut g));
 
-/// Seat 0's Wiccan with a Giant Growth in hand and a Forest; seat 0's
-/// library starts with a Forest. Seat 0 casts Giant Growth on Wiccan in
-/// `owner`'s `step`, and the trigger exiles the Forest. Cards: 0 Wiccan, 1 Giant Growth, 2 Forest, 3 Forest (top).
-fn wiccan_in(owner: PlayerId, step: TurnStep) -> Game {
-    let mut g = game(
-        &[
-            ("Wiccan, Young Avenger", 0, false),
-            ("Giant Growth", 0, true),
-            ("Forest", 0, false),
-        ],
-        &["Forest"],
-    );
-    at(&mut g, P0, owner, step);
-    Driver::cast(&mut g, CardId(1));
-    let wiccan = g.obj(0);
-    Driver::pick_object(&mut g, wiccan);
-    Driver::pay(&mut g, &[2]);
-    g.settle_and_recover();
-    assert_eq!(g.card_zone(3).unwrap(), Zone::Exile);
-    assert_eq!(permissions(&g).len(), 1);
-    assert_eq!(permissions(&g)[0].1, until(BeginningStep::End));
-    g
-}
-
-/// Seat 0 activates Elkin Bottle in its own `step` of its second turn.
-/// Cards: 0 Elkin Bottle, 1-3 Plains, 4 Forest (top).
-fn bottle_in(step: TurnStep) -> Game {
-    let mut g = game(
-        &[
-            ("Elkin Bottle", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-        ],
-        &["Forest"],
-    );
-    at(&mut g, P1, P1, TurnStep::Upkeep);
-    at(&mut g, P0, P0, step);
-    let bottle = g.obj(0);
-    Driver::action(
-        &mut g,
-        Action::ActivateAbility {
-            object: bottle,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    Driver::pay(&mut g, &[1, 2, 3]);
-    g.settle_and_recover();
-    assert_eq!(permissions(&g).len(), 1);
-    assert_eq!(permissions(&g)[0].1, until(BeginningStep::Upkeep));
-    g
-}
-
-/// CR 500.4: Elkin Bottle activated during its controller's upkeep lasts
-/// to that player's next upkeep, past every other seat's upkeep; activated
-/// in the draw step, the same. A restore before that upkeep keeps the row,
-/// and it ends at the same step.
-#[test]
-fn elkin_bottle_lasts_to_the_controllers_next_upkeep() {
     for step in [TurnStep::Upkeep, TurnStep::Draw] {
-        let mut g = bottle_in(step);
+        let mut g = setup(
+            &[ELKIN_BOTTLE],
+            "0B Elkin Bottle; 0B Plains*3; 0L Forest; libs Island*10",
+        );
+        at(&mut g, 1, 1, TurnStep::Upkeep);
+        at(&mut g, 0, 0, step);
+        exec(&mut g, "use 0 pay=1,2,3 check");
         let made_in = g.state.rules.turn.number;
-        let id = permissions(&g)[0].0;
+        let [(id, until)] = perms(&g).try_into().unwrap();
         assert_eq!(
-            seen(&g, P2),
+            until,
+            Until::ControllerNextStep {
+                step: BeginningStep::Upkeep
+            }
+        );
+        assert_eq!(
+            seen_durations(&g, 2),
             vec![VisibleDuration::UntilStepOf {
-                player: P0,
+                player: PlayerId(0),
                 step: BeginningStep::Upkeep,
             }]
         );
-        at(&mut g, P0, P0, TurnStep::End);
-        for owner in [P1, P2, P3] {
-            at(&mut g, P0, owner, TurnStep::Upkeep);
-            assert_eq!(permissions(&g).len(), 1);
+        at(&mut g, 0, 0, TurnStep::End);
+        for owner in [1, 2, 3] {
+            at(&mut g, 0, owner, TurnStep::Upkeep);
+            assert_eq!(perms(&g).len(), 1);
         }
         let restored = restore_snapshot(&g, &g.snapshot().unwrap());
         for mut g in [g, restored] {
             let from = g.trace().records.len();
-            at(&mut g, P0, P0, TurnStep::Upkeep);
-            assert!(g.state.rules.turn.number > made_in);
-            assert!(permissions(&g).is_empty());
+            at(&mut g, 0, 0, TurnStep::Upkeep);
+            assert!(g.state.rules.turn.number > made_in && perms(&g).is_empty());
             assert_eq!(
                 expirations(&g, from),
-                vec![(P0, TurnStep::Upkeep, vec![id])]
+                vec![(PlayerId(0), TurnStep::Upkeep, vec![id])]
             );
         }
     }
 }
 
-/// CR 800.4m: seat 0 makes the permission in seat 1's turn and leaves in
-/// that turn. It holds at seat 1's end step and at the upkeep and end step
-/// of seats 2 and 3, and a restore keeps it; it ends at the turn change
-/// that passes over seat 0's seat, where its turn would have begun, so seat
-/// 1's next upkeep has none.
+/// CR 800.4m: a departed controller's next-step permission lasts through remaining seats' turns
+/// and ends where the departed player's turn would have begun.
 #[test]
-fn a_departed_controllers_permission_ends_where_its_turn_would_have_begun() {
-    let mut g = wiccan_in(P1, TurnStep::PrecombatMain);
-    leave(&mut g, P0);
+fn departed_controllers_permission_ends_where_turn_would_have_begun() {
+    let mut g = setup(
+        &[WICCAN],
+        "0B Wiccan, Young Avenger; 0H Giant Growth; 0B Forest; 0L Forest; libs Island*10",
+    );
+    at(&mut g, 0, 1, TurnStep::PrecombatMain);
+    exec(&mut g, "play 1 t=0 pay=2 check");
+    check(&g, "zone 3=E");
+    assert_eq!(
+        perms(&g)[0].1,
+        Until::ControllerNextStep {
+            step: BeginningStep::End
+        }
+    );
+    exec(&mut g, "concede 0");
+    let _ = Driver::settle(&mut g, u64::MAX);
+    check(&g, "live 0=n");
+    exec(&mut g, "recover");
     let restored = restore_snapshot(&g, &g.snapshot().unwrap());
     for mut g in [g, restored] {
-        at(&mut g, P1, P1, TurnStep::End);
-        assert_eq!(permissions(&g).len(), 1);
-        for owner in [P2, P3] {
-            at(&mut g, P1, owner, TurnStep::Upkeep);
-            assert_eq!(permissions(&g).len(), 1, "{owner:?}");
-            at(&mut g, P1, owner, TurnStep::End);
-            assert_eq!(permissions(&g).len(), 1, "{owner:?}");
+        at(&mut g, 1, 1, TurnStep::End);
+        assert_eq!(perms(&g).len(), 1);
+        for owner in [2, 3] {
+            at(&mut g, 1, owner, TurnStep::Upkeep);
+            assert_eq!(perms(&g).len(), 1, "upkeep {owner}");
+            at(&mut g, 1, owner, TurnStep::End);
+            assert_eq!(perms(&g).len(), 1, "end {owner}");
         }
-        at(&mut g, P1, P1, TurnStep::Upkeep);
-        assert!(permissions(&g).is_empty());
-        assert!(seen(&g, P1).is_empty());
+        at(&mut g, 1, 1, TurnStep::Upkeep);
+        assert!(perms(&g).is_empty() && seen_durations(&g, 1).is_empty());
     }
 }

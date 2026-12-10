@@ -1,155 +1,60 @@
-//! Each recipient of a static continuous effect (CAP-7 PR 7). "Its mana
-//! value" in a static's change names each object the effect applies to, read
-//! as the change applies to it (CR 611.3a, 613.1). Mana value is a copiable
-//! value (CR 202.3, 707.2). A layer-4 effect's set is fixed for its later
-//! layers (CR 613.6).
+//! Per-recipient mana value, additive animation and timestamps (CR 202.3, 611.3a, 613.6–8).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_witness::{check, exec, record, run_cases, setup};
 
-use mtg_witness::record as fixture;
+const OPALESCENCE: &str = record!("59489b46-9d02-4f3c-bcd0-884e7605e9a5");
+const STARFIELD: &str = record!("922d603e-6623-4455-b91f-fad76f94045a");
+const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
+const SCALES: &str = record!("a1f3da21-af6d-450e-bf0b-985d158418e6");
+const SPHERE: &str = record!("92f6c063-a740-4c3c-a60a-569fd298854d");
+const SUN_CLASP: &str = record!("cb8f5ee4-285a-4c37-adcb-514b3e4bdad3");
 
-/// "Each other non-Aura enchantment is a creature in addition to its other
-/// types and has base power and base toughness each equal to its mana value."
-const OPALESCENCE: &str = fixture!("59489b46-9d02-4f3c-bcd0-884e7605e9a5");
-/// "As long as you control five or more enchantments, each other non-Aura
-/// enchantment you control is a creature in addition to its other types and
-/// has base power and base toughness each equal to its mana value."
-const STARFIELD_OF_NYX: &str = fixture!("922d603e-6623-4455-b91f-fad76f94045a");
-/// "All creatures lose all abilities and have base power and toughness 1/1."
-const HUMILITY: &str = fixture!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
-/// Mana value 1 enchantment.
-const HARDENED_SCALES: &str = fixture!("a1f3da21-af6d-450e-bf0b-985d158418e6");
-/// Mana value 5 enchantment.
-const SPHERE_OF_SAFETY: &str = fixture!("92f6c063-a740-4c3c-a60a-569fd298854d");
-/// An Aura, mana value 2.
-const SUN_CLASP: &str = fixture!("cb8f5ee4-285a-4c37-adcb-514b3e4bdad3");
-
-fn pt(g: &Game, object: ObjectId) -> (Quantity, Quantity) {
-    let c = g.characteristics(object).unwrap();
-    (c.power.unwrap(), c.toughness.unwrap())
-}
-
-fn creature(g: &Game, object: ObjectId) -> bool {
-    g.characteristics(object)
-        .unwrap()
-        .has_type(CardKind::Creature)
-}
-
-fn sized(n: i64) -> (Quantity, Quantity) {
-    (n.into(), n.into())
-}
-
-/// Opalescence animates each other non-Aura enchantment with base P/T equal
-/// to that enchantment's own mana value. The Aura and Opalescence itself are
-/// outside the set and stay noncreatures.
 #[test]
-fn opalescence_sizes_each_enchantment_by_its_mana_value() {
-    let mut g = with(
-        board(&[OPALESCENCE, HARDENED_SCALES, SPHERE_OF_SAFETY, SUN_CLASP]),
-        &[
-            ("Opalescence", 0, false),
-            ("Hardened Scales", 0, false),
-            ("Rhystic Study", 0, false),
-            ("Sphere of Safety", 0, false),
-            ("Sun Clasp", 0, true),
-            ("Grizzly Bears", 0, false),
-            ("Plains", 0, false),
-            ("Plains", 0, false),
-        ],
-    );
-    let bears = object(&g, 5);
-    cast_on(&mut g, 4, &[target(bears)], &[6, 7]);
-    for (index, size) in [(1, 1), (2, 3), (3, 5)] {
-        let enchantment = object(&g, index);
-        assert!(creature(&g, enchantment), "{index}");
-        assert_eq!(pt(&g, enchantment), sized(size), "{index}");
-    }
-    for index in [0, 4] {
-        let card = object(&g, index);
-        assert!(!creature(&g, card), "{index}");
-        assert!(matches!(g.current(card).unwrap().zone, Zone::Battlefield));
-    }
-    // Sun Clasp: "Enchanted creature gets +1/+3."
-    assert_eq!(pt(&g, bears), (3.into(), 5.into()));
-    checked(&g);
+fn opalescence_sizes_each_other_non_aura_and_obeys_timestamps() {
+    run_cases(&[
+        (
+            "recipient mana value, source and Aura exclusions",
+            &[OPALESCENCE, SCALES, SPHERE, SUN_CLASP],
+            "0B Opalescence; 0B Hardened Scales; 0B Rhystic Study; 0B Sphere of Safety; \
+             0H Sun Clasp; 0B Grizzly Bears; 0B Plains*2; libs Forest*6",
+            "play 4 t=5 pay=6,7 check",
+            "has_type 1=Creature; has_type 2=Creature; has_type 3=Creature; pt 1=1/1; pt 2=3/3; pt 3=5/5; \
+             kind 0=Enchantment; kind 4=Enchantment; zone 0=B; zone 4=B; pt 5=3/5",
+        ),
+        (
+            "Humility later",
+            &[OPALESCENCE, HUMILITY],
+            "0B Opalescence; 0H Humility; 0B Rhystic Study; 0B Grizzly Bears; 0B Plains*4; libs Forest*6",
+            "play 1 pay=4,5,6,7 check",
+            "kind 0=Enchantment; has_type 1=Creature; has_type 1=Enchantment; has_type 2=Creature; \
+             has_type 3=Creature; pt 1=1/1; pt 2=1/1; pt 3=1/1",
+        ),
+        (
+            "Opalescence later",
+            &[OPALESCENCE, HUMILITY],
+            "0B Humility; 0H Opalescence; 0B Rhystic Study; 0B Grizzly Bears; 0B Plains*4; libs Forest*6",
+            "play 1 pay=4,5,6,7 check",
+            "pt 0=4/4; pt 2=3/3; pt 3=1/1; kind 1=Enchantment",
+        ),
+    ]);
 }
 
-/// Humility and Opalescence in both timestamp orders (CR 613.7a). Their
-/// layer-7b setters apply in timestamp order; Opalescence is not a creature
-/// and keeps its ability in both.
 #[test]
-fn humility_and_opalescence_apply_in_timestamp_order() {
-    // The second enchantment is cast, so it has the later timestamp.
-    let order = |first: &str, second: &str| {
-        let mut g = with(
-            board(&[OPALESCENCE, HUMILITY]),
-            &[
-                (first, 0, false),
-                (second, 0, true),
-                ("Rhystic Study", 0, false),
-                ("Grizzly Bears", 0, false),
-                ("Plains", 0, false),
-                ("Plains", 0, false),
-                ("Plains", 0, false),
-                ("Plains", 0, false),
-            ],
-        );
-        cast_on(&mut g, 1, &[], &[4, 5, 6, 7]);
-        g
-    };
-    // Humility later: every creature, Humility included, is 1/1.
-    let g = order("Opalescence", "Humility");
-    let humility = object(&g, 1);
-    for index in [1, 2, 3] {
-        assert!(creature(&g, object(&g, index)), "{index}");
-        assert_eq!(pt(&g, object(&g, index)), sized(1), "{index}");
-    }
-    assert!(!creature(&g, object(&g, 0)));
-    assert!(
-        g.characteristics(humility)
-            .unwrap()
-            .has_type(CardKind::Enchantment)
+fn starfield_counts_itself_towards_five_enchantments() {
+    let mut g = setup(
+        &[STARFIELD, SCALES, SPHERE, DARKEST_HOUR],
+        "0B Starfield of Nyx; 0B Rhystic Study; 0B Sphere of Safety; 0B Darkest Hour; 0H Hardened Scales; \
+         0B Forest; libs Forest*6",
     );
-    checked(&g);
-    // Opalescence later: each enchantment creature is sized by its mana
-    // value over Humility's 1/1; other creatures stay 1/1.
-    let g = order("Humility", "Opalescence");
-    assert_eq!(pt(&g, object(&g, 0)), sized(4));
-    assert_eq!(pt(&g, object(&g, 2)), sized(3));
-    assert_eq!(pt(&g, object(&g, 3)), sized(1));
-    assert!(!creature(&g, object(&g, 1)));
-    checked(&g);
-}
-
-/// Starfield of Nyx's gate counts enchantments, Starfield included (CR
-/// 613.1d, 613.8a): with four nothing animates; a fifth makes each other
-/// non-Aura enchantment a creature sized by its own mana value.
-#[test]
-fn starfield_animates_at_five_enchantments() {
-    let mut g = with(
-        board(&[
-            STARFIELD_OF_NYX,
-            HARDENED_SCALES,
-            SPHERE_OF_SAFETY,
-            DARKEST_HOUR,
-        ]),
-        &[
-            ("Starfield of Nyx", 0, false),
-            ("Rhystic Study", 0, false),
-            ("Sphere of Safety", 0, false),
-            ("Darkest Hour", 0, false),
-            ("Hardened Scales", 0, true),
-            ("Forest", 0, false),
-        ],
+    check(
+        &g,
+        "kind 0=Enchantment; kind 1=Enchantment; kind 2=Enchantment; kind 3=Enchantment",
     );
-    for index in 0..4 {
-        assert!(!creature(&g, object(&g, index)), "{index}");
-    }
-    cast_on(&mut g, 4, &[], &[5]);
-    for (index, size) in [(1, 3), (2, 5), (3, 1), (4, 1)] {
-        assert!(creature(&g, object(&g, index)), "{index}");
-        assert_eq!(pt(&g, object(&g, index)), sized(size), "{index}");
-    }
-    assert!(!creature(&g, object(&g, 0)));
-    checked(&g);
+    exec(&mut g, "play 4 pay=5 check");
+    check(
+        &g,
+        "kind 0=Enchantment; has_type 1=Creature; has_type 2=Creature; has_type 3=Creature; \
+               has_type 4=Creature; pt 1=3/3; pt 2=5/5; pt 3=1/1; pt 4=1/1",
+    );
 }

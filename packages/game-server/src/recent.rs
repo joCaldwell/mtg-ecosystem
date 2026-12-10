@@ -7,6 +7,9 @@ use std::collections::VecDeque;
 
 /// The web table log compares up to 64 consecutive views (`TRAIL_STEPS`).
 pub(crate) const RECENT: usize = 64;
+/// Entries per page: a whole ring, so one page carries a whole bot turn;
+/// `PAGE_BYTES` is the binding cap.
+pub(crate) const PAGE_ENTRIES: u32 = RECENT as u32;
 /// Serialized entry bytes per page, so a page of full views stays inside one
 /// IPC frame (`ipc::MAX_FRAME_BYTES`). A page always carries one entry.
 const PAGE_BYTES: usize = 2 * 1024 * 1024;
@@ -48,7 +51,7 @@ impl Recent {
         head: u64,
         limit: u32,
     ) -> Result<StreamPage, String> {
-        if seat >= 4 || !(1..=32).contains(&limit) {
+        if seat >= 4 || !(1..=PAGE_ENTRIES).contains(&limit) {
             return Err("invalid private page bound".into());
         }
         if after > head {

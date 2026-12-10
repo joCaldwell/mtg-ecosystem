@@ -191,7 +191,7 @@
   transition: background var(--fast), color var(--fast);
 }
 
-.decide button:hover:not(:disabled) {
+.decide button[aria-pressed="false"]:hover:not(:disabled) {
   color: var(--text);
 }
 
@@ -199,6 +199,10 @@
   background: var(--sel);
   color: var(--action-ink);
   font-weight: 600;
+}
+
+.decide .keep[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--action-hover);
 }
 
 .decide .skip[aria-pressed="true"] {

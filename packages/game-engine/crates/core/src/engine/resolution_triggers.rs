@@ -936,18 +936,18 @@ fn exiled_member(
 #[cfg(test)]
 #[test]
 fn exiling_instruction_captures_only_the_actual_exile() {
-    let previous = ObjectId {
+    let prev = ObjectId {
         card: CardId(1),
         incarnation: 2,
         face: CardFace::Front,
     };
-    let successor = ObjectId {
+    let succ = ObjectId {
         incarnation: 3,
-        ..previous
+        ..prev
     };
-    let movement = MoveOutcome {
-        previous,
-        successor,
+    let mv = MoveOutcome {
+        previous: prev,
+        successor: succ,
         from: Zone::Battlefield,
         destination: Zone::Exile,
         redirect: None,
@@ -955,29 +955,30 @@ fn exiling_instruction_captures_only_the_actual_exile() {
     assert_eq!(
         exiled_member(
             &InstructionOutcome::Moved {
-                movement: movement.clone()
+                movement: mv.clone()
             },
-            previous
+            prev
         ),
-        Ok(Some(successor))
+        Ok(Some(succ))
     );
-    let destination = Zone::Graveyard { owner: PlayerId(0) };
-    let replaced = InstructionOutcome::Moved {
+    let gy = Zone::Graveyard { owner: PlayerId(0) };
+    let redir = ZoneRedirect {
+        proposed_destination: Zone::Exile,
+        destination: gy,
+        applied: vec![MoveReplacementKey::Commander],
+    };
+    let rep = InstructionOutcome::Moved {
         movement: MoveOutcome {
-            destination,
-            redirect: Some(ZoneRedirect {
-                proposed_destination: Zone::Exile,
-                destination,
-                applied: vec![MoveReplacementKey::Commander],
-            }),
-            ..movement
+            destination: gy,
+            redirect: Some(redir),
+            ..mv
         },
     };
-    assert_eq!(exiled_member(&replaced, previous), Ok(None));
+    assert_eq!(exiled_member(&rep, prev), Ok(None));
     assert_eq!(
         exiled_member(
-            &InstructionOutcome::ObjectNoLongerPresent { target: previous },
-            previous
+            &InstructionOutcome::ObjectNoLongerPresent { target: prev },
+            prev
         ),
         Ok(None)
     );

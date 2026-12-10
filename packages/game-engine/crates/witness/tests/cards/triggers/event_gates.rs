@@ -1,344 +1,133 @@
-//! A printed "while" on a trigger event (CR 603.2): the ability triggers
-//! only if the condition holds as the event occurs, and the condition is
-//! never checked again. An intervening "if" is checked at both times
-//! (CR 603.4). The gate reads the state just after its event (CR 603.10),
-//! the state an intervening "if" on that event reads first.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! Trigger event gates ("while"): single check at match (not rechecked on resolution), intervening
+//! "if" recheck contrast, forged match_condition proof rejection, and grouped-damage per-group reads.
+//! CR 301.7b, 509.3a, 510.3a, 603.2, 603.4, 603.10.
 use super::*;
+use mtg_witness::{check, exec, record, setup};
 
 const RAVENING_WARG: &str = record!("8060d231-7477-441d-b249-8e75aa1d7791");
 const HEIR_OF_THE_WILDS: &str = record!("35cb88aa-6ed9-4a2d-9bbc-5937e1df4f4a");
 const BURNING_SUN_CAVALRY: &str = record!("9da7e8b5-887d-4174-b7aa-982fd052fcd1");
-const PUGNACIOUS_HAMMERSKULL: &str = record!("da989677-3647-46b8-aa56-b2cfb60f7a2a");
-
 const SKYBOX_FERRY: &str = record!("09726c3d-f700-4bf4-a9e7-326fe41b0a4a");
-
-/// Drive to the declare-attackers step's first priority with `attackers`
-/// declared.
-fn declared(g: &mut Game, attackers: &[ObjectId]) {
-    drive(g, attackers, |g| {
-        g.state.rules.turn.step == TurnStep::DeclareAttackers
-            && matches!(g.state.rules.frame, Frame::Priority)
-    });
-}
-
-fn power(g: &Game, object: ObjectId) -> Option<Quantity> {
-    g.characteristics(object).unwrap().power
-}
-
-/// Ravening Warg: "Whenever this creature attacks while you control a
-/// creature with power 4 or greater, you gain 2 life." The gate is read as
-/// the attack is declared and never again: one match check, none at
-/// resolution. An uncrewed Vehicle is not a creature (CR 301.7b).
-#[test]
-fn ravening_warg_reads_its_gate_as_it_attacks() {
-    for (support, fires) in [
-        (Some("Colossal Dreadmaw"), true),
-        (None, false),
-        (Some("Skybox Ferry"), false),
-    ] {
-        let mut definitions = compiled(&[RAVENING_WARG], true);
-        definitions.extend(compiled(&[SKYBOX_FERRY], false));
-        let mut setup = mtg_witness::board_defs(definitions)
-            .step(TurnStep::BeginningCombat)
-            .battlefield(0, "Ravening Warg");
-        if let Some(name) = support {
-            setup = setup.battlefield(0, name);
-        }
-        let mut g = setup.libraries("Island", 6).game(TraceMode::Detailed);
-        let warg = g.obj(0);
-        let before = g.life(0);
-        declared(&mut g, &[warg]);
-        assert_eq!(triggered(&g), fires, "{support:?}");
-        assert_eq!(intervening(&g, warg), [(true, fires)], "{support:?}");
-        settle(&mut g);
-        assert_eq!(g.life(0), plus(&before, if fires { 2 } else { 0 }));
-        assert_eq!(intervening(&g, warg), [(true, fires)], "no second read");
-        assert_recoverable((&g).into());
-    }
-}
-
-/// Ravening Warg and Heir of the Wilds ("Whenever this creature attacks, if
-/// you control a creature with power 4 or greater, this creature gets
-/// +1/+1 until end of turn.") attack beside Colossal Dreadmaw, which is
-/// murdered in response. The Warg's gate was part of its event (CR 603.2),
-/// so it still resolves; the Heir's intervening "if" is checked again and
-/// fails (CR 603.4). Both restore from their recorded evidence with the
-/// condition now false, and forged evidence is refused.
-#[test]
-fn a_gate_is_not_checked_again_but_an_intervening_if_is() {
-    let setup = mtg_witness::board_executes(&[RAVENING_WARG, HEIR_OF_THE_WILDS])
-        .step(TurnStep::BeginningCombat)
-        .battlefield(0, "Ravening Warg")
-        .battlefield(0, "Heir of the Wilds")
-        .battlefield(0, "Colossal Dreadmaw")
-        .hand(0, "Murder")
-        .battlefield_n(0, "Swamp", 2)
-        .battlefield(0, "Swamp");
-    let mut g = setup.libraries("Island", 6).game(TraceMode::Detailed);
-    let [warg, heir, dreadmaw] = [0, 1, 2].map(|i| g.obj(i));
-    let before = g.life(0);
-    // `drive` checks the pending triggers at their ordering decision.
-    declared(&mut g, &[warg, heir]);
-    assert_eq!(g.state.rules.stack.len(), 2);
-    g.play_spell(3)
-        .target_obj(dreadmaw)
-        .pay(&[4, 5, 6])
-        .to_priority();
-    drive(&mut g, &[], |g| {
-        g.state.rules.stack.len() == 2 && matches!(g.state.rules.frame, Frame::Priority)
-    });
-    assert_ne!(
-        g.current(dreadmaw).ok().map(|o| o.zone),
-        Some(Zone::Battlefield)
-    );
-    assert_recoverable((&g).into());
-    for (passed, cleared) in [(false, false), (true, true)] {
-        let mut forged = g.fork();
-        let check = forged
-            .state
-            .rules
-            .stack
-            .iter_mut()
-            .find_map(|entry| match &mut entry.kind {
-                StackKind::Triggered {
-                    match_condition: Some(check),
-                    ..
-                } if entry.source == Some(warg) => Some(check),
-                _ => None,
-            })
-            .expect("the Warg's match evidence");
-        check.passed = passed;
-        if cleared {
-            check.observed.clear();
-        }
-        let error = forged.validate_state().unwrap_err();
-        assert!(
-            error.contains("invalid trigger match condition proof"),
-            "{error}"
-        );
-    }
-    settle(&mut g);
-    assert_eq!(g.life(0), plus(&before, 2));
-    assert_eq!(power(&g, heir), Some(2.into()));
-    assert_eq!(intervening(&g, warg), [(true, true)]);
-    assert_eq!(intervening(&g, heir), [(true, true), (false, false)]);
-    assert_recoverable((&g).into());
-}
-
-/// Burning Sun Cavalry: "Whenever this creature attacks or blocks while you
-/// control a Dinosaur, this creature gets +1/+1 until end of turn." One gate
-/// over both branches (CR 603.2c), read here as it blocks (CR 509.3a).
-#[test]
-fn burning_sun_cavalry_reads_its_gate_as_it_blocks() {
-    for (dinosaur, fires) in [(true, true), (false, false)] {
-        let mut setup = mtg_witness::board_executes(&[BURNING_SUN_CAVALRY, PUGNACIOUS_HAMMERSKULL])
-            .step(TurnStep::BeginningCombat)
-            .battlefield(0, "Grizzly Bears")
-            .battlefield(1, "Burning Sun Cavalry");
-        if dinosaur {
-            setup = setup.battlefield(1, "Pugnacious Hammerskull");
-        }
-        let mut g = setup.libraries("Island", 6).game(TraceMode::Detailed);
-        let (bears, cavalry) = (g.obj(0), g.obj(1));
-        let mut placed = false;
-        for _ in 0..64 {
-            if g.state.rules.turn.step == TurnStep::DeclareBlockers
-                && matches!(g.state.rules.frame, Frame::Priority)
-            {
-                placed = true;
-                break;
-            }
-            let d = g.req();
-            let answer = match &d.reason {
-                Reason::Attackers => d.attack(vec![(bears, PlayerId(1))]),
-                Reason::Blockers => d.block(vec![(cavalry, bears)]),
-                Reason::Priority => default_answer(&d),
-                other => panic!("unexpected decision {other:?}"),
-            };
-            g.reply(&d, answer);
-        }
-        assert!(placed);
-        assert_eq!(triggered(&g), fires);
-        assert_eq!(intervening(&g, cavalry), [(true, fires)]);
-        assert_restorable(&g);
-        drive(&mut g, &[], |g| {
-            g.state.rules.stack.is_empty() && matches!(g.state.rules.frame, Frame::Priority)
-        });
-        let expected = if fires { 3 } else { 2 };
-        assert_eq!(power(&g, cavalry), Some(expected.into()));
-        assert_recoverable((&g).into());
-    }
-}
-
 const EMBERWILDE_CAPTAIN: &str = record!("4f4ec0fa-fcaf-4dc2-9c67-ee7881f5f77d");
 const THRONE_OF_THE_HIGH_CITY: &str = record!("9684447a-5955-4bc7-8ad0-8bb8b316873b");
 const THORN: &str = record!("a7894a81-8c0a-4015-8bc1-2698cf5306d1");
 const HEROES: &str = record!("9f2f12cc-0adb-482d-bbce-05e4ce8850c4");
 const AUTOMATON: &str = record!("d50b1d2e-1825-432a-ab73-068fdc356f50");
 
-/// Like `drive`, but each seat declares its own listed attackers on its own
-/// turn, at the listed defender.
-fn drive_attacks(g: &mut Game, attacks: &[(ObjectId, u8)], stop: impl Fn(&Game) -> bool) {
-    for _ in 0..1024 {
-        let d = g.req();
-        if stop(g) {
-            return;
-        }
-        let answer = match &d.reason {
-            Reason::Priority => default_answer(&d),
-            Reason::Attackers => d.attack(
-                attacks
-                    .iter()
-                    .filter(|(attacker, _)| {
-                        g.current(*attacker)
-                            .is_ok_and(|o| o.controller == d.player && o.zone == Zone::Battlefield)
-                    })
-                    .map(|(attacker, seat)| (*attacker, PlayerId(*seat)))
-                    .collect(),
-            ),
-            Reason::Blockers => d.block(vec![]),
-            Reason::OrderTriggers => {
-                assert_restorable(g);
-                Answer::Order {
-                    order: (0..u32::try_from(d.candidates.len()).unwrap()).collect(),
-                }
-            }
-            other => panic!("unexpected decision {other:?}"),
-        };
-        g.reply(&d, answer);
-    }
-    panic!("the board never reached its stop");
-}
-
-/// `seat` has priority in its own `step`.
-fn at(seat: u8, step: TurnStep) -> impl Fn(&Game) -> bool {
-    move |g| {
-        g.state.rules.active == Some(PlayerId(seat))
-            && g.state.rules.turn.step == step
-            && matches!(g.state.rules.frame, Frame::Priority)
-    }
-}
-
-/// The active player has priority with an ability on the stack in its
-/// declare-attackers step.
-fn attack_triggered(g: &Game) -> bool {
-    g.state.rules.turn.step == TurnStep::DeclareAttackers
-        && matches!(g.state.rules.frame, Frame::Priority)
-        && triggered(g)
-}
-
-/// `seat` takes priority, then activates `object`'s one printed nonmana
-/// ability with `target` and pays with `lands`.
-fn activate(g: &mut Game, seat: u8, object: ObjectId, target: Option<u8>, lands: &[u32]) {
-    for _ in 0..8 {
-        let d = g.req();
-        assert_eq!(d.reason, Reason::Priority);
-        if d.player == PlayerId(seat) {
-            break;
-        }
-        Driver::pass(g);
-    }
-    Driver::action(
-        g,
-        Action::ActivateAbility {
-            object,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
-    );
-    if let Some(player) = target {
-        let d = g.req();
-        assert!(matches!(d.reason, Reason::Targets { .. }), "{d:?}");
-        let answer = d.entity_targets(vec![TargetEntity::Player {
-            player: PlayerId(player),
-        }]);
-        g.reply(&d, answer);
-    }
-    if lands.is_empty() && !matches!(g.req().reason, Reason::Mana { .. }) {
-        return;
-    }
-    Driver::pay(g, lands);
-}
-
-/// Refuse the `source`'s match evidence on the stack once it is forged.
-fn forged_match_refused(g: &Game, source: ObjectId) {
-    for (passed, cleared) in [(false, false), (true, true)] {
+fn assert_forged_match_refused(g: &Game, source: ObjectId) {
+    for (passed, clear) in [(false, false), (true, true)] {
         let mut forged = g.fork();
-        let check = forged
+        let ck = forged
             .state
             .rules
             .stack
             .iter_mut()
-            .find_map(|entry| match &mut entry.kind {
+            .find_map(|e| match &mut e.kind {
                 StackKind::Triggered {
-                    match_condition: Some(check),
+                    match_condition: Some(c),
                     ..
-                } if entry.source == Some(source) => Some(check),
+                } if e.source == Some(source) => Some(c),
                 _ => None,
             })
-            .expect("the gate's match evidence");
-        check.passed = passed;
-        if cleared {
-            check.observed.clear();
+            .expect("match evidence");
+        ck.passed = passed;
+        if clear {
+            ck.observed.clear();
         }
-        let error = forged.validate_state().unwrap_err();
         assert!(
-            error.contains("invalid trigger match condition proof"),
-            "{error}"
+            forged
+                .validate_state()
+                .unwrap_err()
+                .contains("invalid trigger match condition proof")
         );
     }
 }
 
-/// CR 603.2: Throne of the High City ("{4}, {T}, Sacrifice this land: You
-/// become the monarch.") makes seat 1 the monarch in response to the
-/// Captain's trigger. The trigger still resolves, since the gate is never
-/// read again, and it restores with the gate now false.
 #[test]
-fn emberwilde_captain_resolves_after_the_monarch_changes_in_response() {
-    let mut definitions = compiled(&[EMBERWILDE_CAPTAIN], true);
-    definitions.extend(compiled(&[THRONE_OF_THE_HIGH_CITY, THORN], false));
-    let mut setup = mtg_witness::board_defs(definitions)
-        .step(TurnStep::PrecombatMain)
-        .battlefield(0, "Emberwilde Captain")
-        .hand(0, "Thorn of the Black Rose")
-        .battlefield_n(0, "Swamp", 4);
-    setup = setup
-        .battlefield(1, "Grizzly Bears")
-        .battlefield(1, "Throne of the High City");
-    setup = setup.battlefield_n(1, "Mountain", 4);
-    let mut g = setup.libraries("Island", 6).game(TraceMode::Detailed);
-    let [captain, bears, throne] = [0, 6, 7].map(|id| g.obj(id));
-    g.play_spell(1).pay(&[2, 3, 4, 5]).to_priority();
-    settle(&mut g);
-    assert_eq!(g.state.rules.monarch, Some(PlayerId(0)));
-    drive_attacks(&mut g, &[(bears, 0)], attack_triggered);
+fn event_gates_match_once_contrast_intervening_if_and_monarch_changes() {
+    // Ravening Warg: Dreadmaw passes gate; none or uncrewed Skybox Ferry fails; never re-checked.
+    for (support, fires) in [
+        ("; 0B Colossal Dreadmaw", true),
+        ("", false),
+        ("; 0B Skybox Ferry", false),
+    ] {
+        let mut g = setup(
+            &[RAVENING_WARG, SKYBOX_FERRY],
+            &format!("any; step=BeginCombat; 0B Ravening Warg{support}; libs Island*6"),
+        );
+        let warg = g.obj(0);
+        exec(&mut g, "atk 0->1; req");
+        assert_eq!(
+            (triggered(&g), intervening(&g, warg)),
+            (fires, vec![(true, fires)])
+        );
+        exec(&mut g, "settle");
+        check(&g, &format!("life 0={}", if fires { 42 } else { 40 }));
+        assert_eq!(intervening(&g, warg), [(true, fires)]);
+    }
+
+    // Ravening Warg ("while") vs Heir of the Wilds ("if") when Dreadmaw is murdered in response.
+    let mut g = setup(
+        &[RAVENING_WARG, HEIR_OF_THE_WILDS],
+        "step=BeginCombat; 0B Ravening Warg; 0B Heir of the Wilds; 0B Colossal Dreadmaw; \
+         0H Murder; 0B Swamp*3; libs Island*6",
+    );
+    let (warg, heir) = (g.obj(0), g.obj(1));
+    exec(&mut g, "atk 0->1,1->1; order 0,1; req");
+    check(&g, "stack=2");
+    exec(&mut g, "play 3 t=2 pay=4,5,6 prio");
+    drive(&mut g, &[], |g| {
+        g.state.rules.stack.len() == 2 && matches!(g.state.rules.frame, Frame::Priority)
+    });
+    check(&g, "zone 2=G0");
+    assert_forged_match_refused(&g, warg);
+    exec(&mut g, "recover; settle");
+    check(&g, "life 0=42; pt 1=2/2");
+    assert_eq!(intervening(&g, warg), [(true, true)]);
+    assert_eq!(intervening(&g, heir), [(true, true), (false, false)]);
+
+    // Burning Sun Cavalry: single gate over attack/block checked as it blocks (with/without Dinosaur).
+    for (dino, fires) in [("; 1B Colossal Dreadmaw", true), ("", false)] {
+        let mut g = setup(
+            &[BURNING_SUN_CAVALRY],
+            &format!(
+                "step=BeginCombat; 0B Grizzly Bears; 1B Burning Sun Cavalry{dino}; libs Island*6"
+            ),
+        );
+        let cav = g.obj(1);
+        exec(&mut g, "atk 0->1; blk 1->0; req");
+        assert_eq!(
+            (triggered(&g), intervening(&g, cav)),
+            (fires, vec![(true, fires)])
+        );
+        exec(&mut g, "restore; settle");
+        check(&g, if fires { "pt 1=3/3" } else { "pt 1=2/2" });
+    }
+
+    // Emberwilde Captain: Throne steals monarch in response -> gate not rechecked, still deals hand damage.
+    let mut g = setup(
+        &[EMBERWILDE_CAPTAIN, THRONE_OF_THE_HIGH_CITY, THORN],
+        "any; 0B Emberwilde Captain; 0H Thorn of the Black Rose; 0B Swamp*4; \
+         1B Grizzly Bears; 1B Throne of the High City; 1B Mountain*4; libs Island*6",
+    );
+    let captain = g.obj(0);
+    exec(&mut g, "play 1 pay=2,3,4,5 check; to_main 1; atk 6->0; req");
     assert_eq!(intervening(&g, captain), [(true, true)]);
-    activate(&mut g, 1, throne, None, &[8, 9, 10, 11]);
-    drive_attacks(&mut g, &[], |g| {
+    exec(&mut g, "use 7 pay=8,9,10,11 prio");
+    drive(&mut g, &[], |g| {
         g.state.rules.monarch == Some(PlayerId(1)) && matches!(g.state.rules.frame, Frame::Priority)
     });
     assert!(triggered(&g));
-    assert_restorable(&g);
     assert_recoverable_pending(&g);
-    forged_match_refused(&g, captain);
-    let hand = g.hand_cards(1).len();
-    settle(&mut g);
-    assert_eq!(g.life(1), plus(&40.into(), -i64::try_from(hand).unwrap()));
-    assert_eq!(intervening(&g, captain), [(true, true)], "no second read");
-    assert_recoverable((&g).into());
-}
+    assert_forged_match_refused(&g, captain);
+    let hand1 = g.hand_cards(1).len() as i64;
+    exec(&mut g, "settle");
+    check(&g, &format!("life 1={}", 40 - hand1));
+    assert_eq!(intervening(&g, captain), [(true, true)]);
 
-/// Reader test, not a card witness: Heroes in a Half Shell's grouped
-/// combat-damage trigger ("Whenever one or more Mutants, Ninjas, and/or
-/// Turtles you control deal combat damage to a player, …") given the gate
-/// "while you're the monarch". Heroes hits seat 1 and a Universal Automaton
-/// (changeling) hits seat 2: one damage batch, a group for each player hit
-/// (CR 603.2c). The gate is read once per group, as each group is matched
-/// (CR 510.3a, 603.10), and never at resolution.
-#[test]
-fn a_grouped_damage_gate_is_read_once_per_group() {
+    // Grouped damage gate (Heroes in a Half Shell + grafted Monarch gate): read once per damaged-player group.
     for monarch in [true, false] {
-        let mut heroes = compiled(&[HEROES], false).remove(0);
+        let mut heroes = mtg_witness::lower(HEROES);
         let mtg_contracts::TriggerCondition::Event { match_if, .. } =
             &mut heroes.triggered[0].condition;
         *match_if = Some(mtg_contracts::kir::Cond::Designated {
@@ -346,34 +135,29 @@ fn a_grouped_damage_gate_is_read_once_per_group() {
             designation: mtg_contracts::kir::PlayerDesignation::Monarch,
         });
         heroes.capabilities = heroes.requirements();
-        let mut definitions = vec![heroes];
-        definitions.extend(compiled(&[AUTOMATON, THORN], false));
-        let setup = mtg_witness::board_defs(definitions)
-            .step(TurnStep::PrecombatMain)
+        let mut defs = vec![heroes];
+        defs.extend(compiled(&[AUTOMATON, THORN], false));
+        let mut g = mtg_witness::board_defs(defs)
             .battlefield(0, "Heroes in a Half Shell")
             .battlefield(0, "Universal Automaton")
             .hand(0, "Thorn of the Black Rose")
-            .battlefield_n(0, "Swamp", 4);
-        let mut g = setup.libraries("Island", 6).game(TraceMode::Detailed);
-        let [heroes, automaton] = [0, 1].map(|id| g.obj(id));
+            .battlefield_n(0, "Swamp", 4)
+            .libraries("Island", 6)
+            .game(TraceMode::Detailed);
+        let heroes_id = g.obj(0);
         if monarch {
-            g.play_spell(2).pay(&[3, 4, 5, 6]).to_priority();
-            settle(&mut g);
-            assert_eq!(g.state.rules.monarch, Some(PlayerId(0)));
+            exec(&mut g, "play 2 pay=3,4,5,6 check");
+            check(&g, "monarch=0");
         }
         let before = g.hand_cards(0).len();
-        let attacks = [(heroes, 1), (automaton, 2)];
-        drive_attacks(&mut g, &attacks, at(0, TurnStep::CombatDamage));
-        let groups = intervening(&g, heroes);
-        assert_eq!(groups, [(true, monarch); 2], "a read per group");
-        assert_eq!(g.state.rules.stack.len(), 2 * usize::from(monarch));
-        assert_restorable(&g);
+        exec(&mut g, "atk 0->1,1->2; blk -; blk -; to CombatDamage; req");
+        assert_eq!(intervening(&g, heroes_id), [(true, monarch); 2]);
+        check(&g, &format!("stack={}", 2 * usize::from(monarch)));
         if monarch {
             assert_recoverable_pending(&g);
         }
-        settle(&mut g);
-        assert_eq!(intervening(&g, heroes), groups, "no read at resolution");
-        assert_eq!(g.hand_cards(0).len(), before + 2 * usize::from(monarch));
-        assert_recoverable((&g).into());
+        exec(&mut g, "restore; settle");
+        assert_eq!(intervening(&g, heroes_id), [(true, monarch); 2]);
+        check(&g, &format!("hand 0={}", before + 2 * usize::from(monarch)));
     }
 }

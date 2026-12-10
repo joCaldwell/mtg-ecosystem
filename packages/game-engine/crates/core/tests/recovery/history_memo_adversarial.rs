@@ -1,5 +1,4 @@
 //! Independent public-API oracle for immutable history-byte memoization.
-//! The oracle serializes the entire State, without using the digest writer.
 use crate::support::{
     Fixture, complete, fixture_catalog, pass_default, request, settle_budget, submit,
 };
@@ -7,76 +6,55 @@ use mtg_contracts::{canonical, sha256};
 use mtg_core::*;
 use serde_json::Value;
 
-fn prepared() -> Prepared {
-    let mut config =
-        MatchConfig::for_profile("commander-foundations-v1", [201; 32], PlayerId(0)).unwrap();
-    config.decks = std::array::from_fn(|_| {
-        match_profile("commander-foundations-v1").unwrap().decks[0].clone()
-    });
-    Prepared::admit_pod(fixture_catalog(Fixture::Match).clone(), config).unwrap()
-}
-
-fn settle(game: &mut Game, budget: u64) {
-    assert!(matches!(
-        settle_budget(game, budget),
-        Advance::AwaitingDecision(_)
-    ));
-}
-
-fn pass_draw(game: &mut Game, budget: u64) {
-    let (_, req) = request(game);
-    submit(game, pass_default(&req));
-    settle(game, budget);
-}
-
-fn prefix(trace: TraceMode, budget: u64) -> (Prepared, Game) {
-    let prepared = prepared();
-    let mut game = Game::with_trace(prepared.clone(), trace);
-    settle(&mut game, budget);
-    for _ in 0..68 {
-        pass_draw(&mut game, budget);
-    }
-    (prepared, game)
-}
-
-fn oracle(game: &Game) -> Value {
-    let raw = game.snapshot().unwrap();
-    let envelope: Value = serde_json::from_str(&raw).unwrap();
-    let expected = sha256(canonical(&envelope["state"]).unwrap().as_bytes());
-    assert_eq!(envelope["state_sha256"], expected);
+fn oracle(g: &Game) -> Value {
+    let raw = g.snapshot().unwrap();
+    let env: Value = serde_json::from_str(&raw).unwrap();
+    let exp = sha256(canonical(&env["state"]).unwrap().as_bytes());
+    assert_eq!(env["state_sha256"], exp);
     for _ in 0..3 {
-        assert_eq!(game.state_digest().unwrap(), expected);
+        assert_eq!(g.state_digest().unwrap(), exp);
     }
-    assert_eq!(
-        game.snapshot().unwrap(),
-        raw,
-        "warming must not alter wire bytes"
-    );
-    envelope
+    assert_eq!(g.snapshot().unwrap(), raw);
+    env
 }
 
 #[test]
 fn warmed_multi_chunk_history_preserves_whole_state_bytes_queries_and_replay() {
-    let (prepared, game) = prefix(TraceMode::Off, 64);
-    let envelope = oracle(&game);
-    for knowledge in envelope["state"]["visibility"].as_array().unwrap() {
-        assert!(knowledge["history_len"].as_u64().unwrap() > 64);
-        assert_eq!(knowledge["history_digest"].as_str().unwrap().len(), 64);
-        assert!(knowledge["last_view"].is_object());
-        assert!(!knowledge.as_object().unwrap().contains_key("history"));
-    }
-    let before = game.snapshot().unwrap();
-    for player in game.live_players() {
+    let name = "commander-foundations-v1";
+    let mut cfg = MatchConfig::for_profile(name, [201; 32], PlayerId(0)).unwrap();
+    let d0 = match_profile(name).unwrap().decks[0].clone();
+    cfg.decks = std::array::from_fn(|_| d0.clone());
+    let prep = Prepared::admit_pod(fixture_catalog(Fixture::Match).clone(), cfg).unwrap();
+    let mut g = Game::with_trace(prep.clone(), TraceMode::Off);
+    assert!(matches!(
+        settle_budget(&mut g, 64),
+        Advance::AwaitingDecision(_)
+    ));
+    for _ in 0..68 {
+        let (_, req) = request(&g);
+        submit(&mut g, pass_default(&req));
         assert!(matches!(
-            complete(&game, game.observe(player, Budget::new(0))),
-            QueryValue::Observation(_)
+            settle_budget(&mut g, 64),
+            Advance::AwaitingDecision(_)
         ));
-        complete(&game, game.player_decision_for(player, Budget::new(0)));
     }
-    assert_eq!(game.snapshot().unwrap(), before);
-    let restored = Game::restore(prepared.clone(), &before).unwrap();
-    let replayed =
-        Game::replay_with_trace(prepared, &game.replay_journal(), TraceMode::Off).unwrap();
-    assert_eq!(oracle(&restored)["state"], envelope["state"]);
-    assert_eq!(oracle(&replayed)["state"], envelope["state"]);
+    let env = oracle(&g);
+    for k in env["state"]["visibility"].as_array().unwrap() {
+        assert!(k["history_len"].as_u64().unwrap() > 64 && k["last_view"].is_object());
+        assert_eq!(k["history_digest"].as_str().unwrap().len(), 64);
+        assert!(!k.as_object().unwrap().contains_key("history"));
+    }
+    let before = g.snapshot().unwrap();
+    for p in g.live_players() {
+        let obs = complete(&g, g.observe(p, Budget::new(0)));
+        assert!(matches!(obs, QueryValue::Observation(_)));
+        complete(&g, g.player_decision_for(p, Budget::new(0)));
+    }
+    assert_eq!(g.snapshot().unwrap(), before);
+    let rest = Game::restore(prep.clone(), &before).unwrap();
+    let rep = Game::replay_with_trace(prep, &g.replay_journal(), TraceMode::Off).unwrap();
+    assert_eq!(
+        (&oracle(&rest)["state"], &oracle(&rep)["state"]),
+        (&env["state"], &env["state"])
+    );
 }

@@ -418,20 +418,17 @@ fn enter_turn_step(txn: &mut RulesTxn) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn game() -> Game {
-        Game::new(
+    #[test]
+    fn land_and_absent_active_transition_capture_consumed_turn_facts() {
+        let raw = include_str!("../../../../tests/fixtures/expected-ir.json");
+        let mut g = Game::new(
             Prepared::admit(
-                Catalog::read(include_str!("../../../../tests/fixtures/expected-ir.json")).unwrap(),
+                Catalog::read(raw).unwrap(),
                 ScenarioConfig::turns_permanents(),
             )
             .unwrap(),
-        )
-    }
-
-    #[test]
-    fn land_and_absent_active_transition_capture_consumed_turn_facts() {
-        let mut game = game();
-        let landed = game
+        );
+        let landed = g
             .commit(
                 ProposedEvent::LandPlayed {
                     player: PlayerId(0),
@@ -450,29 +447,29 @@ mod tests {
                 ..Default::default()
             }
         );
-        let batch = game.trace.records.iter().find_map(|record| {
-            if let EvidenceRecord::Batch { batch } = &record.record {
-                Some(batch)
-            } else {
-                None
-            }
-        });
-        let facts = batch.unwrap().before.turn.as_ref().unwrap();
-        assert_eq!(facts.turn.step, TurnStep::PostcombatMain);
-        assert_eq!(facts.turn.lands_played, 0);
-        assert_eq!(facts.priority, Some(PlayerId(0)));
-        assert_eq!(
-            facts.live_turn_order,
-            vec![PlayerId(0), PlayerId(1), PlayerId(2), PlayerId(3)]
+        let f = g
+            .trace
+            .records
+            .iter()
+            .find_map(|r| match &r.record {
+                EvidenceRecord::Batch { batch } => batch.before.turn.as_ref(),
+                _ => None,
+            })
+            .unwrap();
+        assert!(
+            f.turn.step == TurnStep::PostcombatMain
+                && f.turn.lands_played == 0
+                && f.priority == Some(PlayerId(0))
+                && f.stack_empty
         );
-        assert!(facts.stack_empty);
-        game.concede(PlayerId(0)).unwrap();
-        let _ = game.advance(Budget::new(1));
-        game.state.rules.turn.step = TurnStep::Cleanup;
-        game.state.rules.turn.schedule = PhaseSchedule::printed_through(TurnStep::Cleanup);
-        game.state.rules.frame = Frame::Transition;
-        let (next, owner) = game.next_turn_state().unwrap();
-        let batch = game
+        assert_eq!(f.live_turn_order, [0, 1, 2, 3].map(PlayerId));
+        g.concede(PlayerId(0)).unwrap();
+        let _ = g.advance(Budget::new(1));
+        g.state.rules.turn.step = TurnStep::Cleanup;
+        g.state.rules.turn.schedule = PhaseSchedule::printed_through(TurnStep::Cleanup);
+        g.state.rules.frame = Frame::Transition;
+        let (next, owner) = g.next_turn_state().unwrap();
+        let b = g
             .commit_batch(
                 BatchCause::TurnProgression,
                 EventGroup::Occurrence {
@@ -480,15 +477,13 @@ mod tests {
                 },
             )
             .unwrap();
-        let facts = batch.occurrences[0].before.turn.as_ref().unwrap();
-        assert_eq!(facts.active, None);
-        assert_eq!(facts.priority, None);
-        assert_eq!(facts.owner, PlayerId(0));
-        assert_eq!(
-            facts.live_turn_order,
-            vec![PlayerId(1), PlayerId(2), PlayerId(3)]
+        let tf = b.occurrences[0].before.turn.as_ref().unwrap();
+        assert!(
+            tf.active.is_none()
+                && tf.priority.is_none()
+                && tf.owner == PlayerId(0)
+                && tf.live_turn_order == [1, 2, 3].map(PlayerId)
         );
-        assert_eq!(game.state.rules.active, Some(PlayerId(1)));
-        assert_eq!(game.state.rules.turn.lands_played, 0);
+        assert!(g.state.rules.active == Some(PlayerId(1)) && g.state.rules.turn.lands_played == 0);
     }
 }

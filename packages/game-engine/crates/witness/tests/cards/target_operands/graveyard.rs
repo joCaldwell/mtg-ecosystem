@@ -1,264 +1,128 @@
-//! current-cut announcement, resolution and entry decisions (CR 115.3,
-//! 303.4f, 400.7, 601.2c, 608.2b-c, 608.2h and 614.12).
-use super::*;
+//! Graveyard targets: hidden-world handle order, Sun Titan entry choices, Scavenging Ooze LKI &
+//! Cremate fizzle, Ashen Powder opponent-only theft, and Reanimate MV life loss.
+//! CR 115.3, 303.4f, 400.7, 601.2c, 608.2b-c, 608.2h, 614.12.
+use mtg_core::testkit::*;
+use mtg_witness::{check, exec, record, setup};
 
 const TITAN: &str = record!("b2e950fb-cb7e-40a0-a311-5bbdd0477b29");
 const OOZE: &str = record!("1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
 const TEMPLE_GARDEN: &str = record!("f413a83d-a40d-434c-b20a-4c707c0527fa");
 const CREMATE: &str = record!("c6a2e410-b182-48d1-aeb2-bc8de27e9cd2");
-
-fn grave(owner: u8) -> Zone {
-    Zone::Graveyard {
-        owner: PlayerId(owner),
-    }
-}
+const ASHEN_POWDER: &str = record!("d906965a-0f33-4d75-8abe-66f2cf4817b8");
+const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
 
 #[test]
 fn graveyard_target_order_uses_viewer_handles_in_both_hidden_worlds() {
-    let viewer = PlayerId(1);
     let games = [
-        (["Giant Growth", "Unsummon", "Island"], [0, 1]),
-        (["Unsummon", "Forest", "Giant Growth"], [2, 0]),
+        (
+            "empty; 0H Giant Growth; 0H Unsummon; 0H Island; 0B Grizzly Bears; 0B Forest; 0B Island; 1H Cremate; 1B Swamp",
+            "play 0 t=3 pay=4 check; play 1 t=3 pay=5 check; pass; cast 6",
+        ),
+        (
+            "empty; 0H Unsummon; 0H Forest; 0H Giant Growth; 0B Grizzly Bears; 0B Forest; 0B Island; 1H Cremate; 1B Swamp",
+            "play 2 t=3 pay=4 check; play 0 t=3 pay=5 check; pass; cast 6",
+        ),
     ]
-    .map(|(hand, spells)| {
-        let mut b = board(&[(CREMATE, Tiers::EXECUTES)]);
-        for name in hand {
-            b = b.hand(0, name);
-        }
-        let mut game = Game::new(
-            b.battlefield(0, "Grizzly Bears")
-                .battlefield(0, "Forest")
-                .battlefield(0, "Island")
-                .hand(1, "Cremate")
-                .battlefield(1, "Swamp")
-                .empty_libraries()
-                .prepare(),
-        );
-        let bear = game.obj(3);
-        // Cast the same spells in the same visible sequence from different
-        // physical slots, leaving a different unseen card in seat 0's hand.
-        for (spell, land) in spells.into_iter().zip([4, 5]) {
-            game.play_spell(spell)
-                .target_obj(bear)
-                .pay(&[land])
-                .to_priority();
-            game.settle_and_recover();
-        }
-        Driver::pass(&mut game);
-        Driver::cast(&mut game, CardId(6));
-        let targets = game.req();
-        assert_eq!(targets.player, viewer);
-        assert!(matches!(targets.reason, Reason::Targets { .. }));
-        assert_eq!(targets.candidates.len(), 2);
-        assert_recoverable((&game).into());
-        game
+    .map(|(board, script)| {
+        let mut g = setup(&[CREMATE], board);
+        exec(&mut g, script);
+        let d = g.req();
+        assert_eq!(d.player, PlayerId(1));
+        assert!(matches!(d.reason, Reason::Targets { .. }) && d.candidates.len() == 2);
+        g.checked_recoverable();
+        g
     });
     assert_ne!(
         games[0].state_digest().unwrap(),
         games[1].state_digest().unwrap()
     );
-    let observations = games.each_ref().map(|game| {
-        let QueryResult::Complete(QueryValue::Observation(o)) =
-            game.observe(viewer, Budget::unlimited())
-        else {
-            panic!("missing permitted graveyard decision");
-        };
-        o
-    });
-    assert_eq!(observations[0], observations[1]);
-    let candidates = &observations[0].decision.as_ref().unwrap().candidates;
+    let obs = games.each_ref().map(|g| g.observe_seat(1));
+    assert_eq!(obs[0], obs[1]);
     let [
-        Candidate::Object { object: first },
-        Candidate::Object { object: second },
-    ] = candidates.as_slice()
+        Candidate::Object { object: a },
+        Candidate::Object { object: b },
+    ] = obs[0].decision.as_ref().unwrap().candidates.as_slice()
     else {
         panic!("expected two object candidates");
     };
-    assert!(
-        first.0 < second.0,
-        "same-zone targets follow issued handle order"
-    );
+    assert!(a.0 < b.0, "same-zone targets follow issued handle order");
 }
 
 #[test]
-fn sun_titan_rechecks_own_permanent_and_resumes_its_entry_choice() {
+fn graveyard_reanimation_exile_and_entry_choices() {
+    // Sun Titan: offers only own permanent MV<=3 (Pacifism, Temple Garden), resumes entry choice.
     for aura in [false, true] {
-        let b = board(&[
-            (TITAN, Tiers::EXECUTES),
-            (PACIFISM, Tiers::EXECUTES),
-            (TEMPLE_GARDEN, Tiers::EXECUTES),
-        ])
-        .hand(0, "Sun Titan")
-        .battlefield_n(0, "Plains", 6);
-        let prepared = b
-            .card("Pacifism", 0, 0, grave(0))
-            .card("Temple Garden", 0, 0, grave(0))
-            .card("Colossal Dreadmaw", 0, 0, grave(0))
-            .card("Grizzly Bears", 1, 1, grave(1))
-            .card("Giant Growth", 0, 0, grave(0))
-            .empty_libraries()
-            .prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        g.play_spell(0).pay(&[1, 2, 3, 4, 5, 6]).to_priority();
-        let d = pass_until_choice(&mut g);
-        let (pacifism, land) = (g.obj(7), g.obj(8));
-        assert!(matches!(d.reason, Reason::Targets { .. }));
-        assert_eq!(
-            d.candidates,
-            [
-                Candidate::Object { object: pacifism },
-                Candidate::Object { object: land }
-            ]
+        let mut g = setup(
+            &[TITAN, PACIFISM, TEMPLE_GARDEN],
+            "empty; 0H Sun Titan; 0B Plains*6; 0G Pacifism; 0G Temple Garden; \
+             0G Colossal Dreadmaw; 1G Grizzly Bears; 0G Giant Growth",
         );
-        let entrant = if aura { pacifism } else { land };
-        answer_targets(&mut g, &d, &[entrant]);
-        let may = pass_until_choice(&mut g);
-        assert_eq!(may.reason, Reason::OptionalEffect);
-        g.respond(
-            may.player,
-            may.id,
-            may.pick_one(&Candidate::Flag { flag: Flag::Accept })
-                .unwrap(),
-        )
-        .unwrap();
-        let choice = Driver::request(&mut g, 1);
-        let titan = g.obj(0);
-        assert_recoverable((&g).into());
-        if aura {
-            assert_eq!(choice.reason, Reason::EntryAttachment);
-            Driver::pick_object(&mut g, titan);
+        exec(&mut g, "play 0 pay=1,2,3,4,5,6 prio; choice");
+        let d = g.req();
+        let (pacifism, garden) = (g.obj(7), g.obj(8));
+        assert_eq!(d.objects_offered(), [pacifism, garden]);
+        let (id, prev, choice_reason, step) = if aura {
+            (7, pacifism, Reason::EntryAttachment, "pickc 0")
         } else {
-            assert_eq!(choice.reason, Reason::OptionalEffect);
-            g.respond(
-                choice.player,
-                choice.id,
-                choice
-                    .pick_one(&Candidate::Flag { flag: Flag::Accept })
-                    .unwrap(),
-            )
-            .unwrap();
-        }
-        g.settle_and_recover();
-        let object = g.current(g.obj(entrant.card.0)).unwrap();
-        assert_ne!(object.id, entrant);
-        assert_eq!(object.zone, Zone::Battlefield);
-        assert_eq!(
-            object.attached_to,
-            aura.then_some(AttachmentHost::Object(titan))
-        );
-        assert!(!object.tapped);
-        if !aura {
-            assert_eq!(g.state.rules.players[0].life, Quantity::from(38));
+            (8, garden, Reason::OptionalEffect, "opt y")
+        };
+        exec(&mut g, &format!("t {id}; choice; opt y"));
+        let c = g.req();
+        assert_eq!(c.reason, choice_reason);
+        exec(&mut g, &format!("recover; {step}; settle"));
+        assert_ne!(g.obj(id), prev);
+        check(&g, &format!("zone {id}=B; tap {id}=n"));
+        if aura {
+            check(&g, "attach 7=0");
+        } else {
+            check(&g, "attach 8=-; life 0=38");
         }
     }
-}
 
-#[test]
-fn ooze_reads_the_exiled_incarnation_and_cremate_fizzles() {
-    for (name, creature) in [("Forest", false), ("Grizzly Bears", true)] {
-        let prepared = board(&[(OOZE, Tiers::EXECUTES), (CREMATE, Tiers::EXECUTES)])
-            .battlefield(0, "Scavenging Ooze")
-            .battlefield(0, "Forest")
-            .hand(0, "Cremate")
-            .battlefield(0, "Swamp")
-            .card(name, 1, 1, grave(1))
-            .library_card("Island", 0)
-            .empty_libraries()
-            .prepare();
-        let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-        let card = g.obj(4);
-        g.play_spell(2).target_obj(card).pay(&[3]).to_priority();
-        g.activate(0, 0);
-        Driver::pick_object(&mut g, card);
-        Driver::pay(&mut g, &[1]);
-        g.settle_and_recover();
-        assert_eq!(g.card_zone(4).unwrap(), Zone::Exile);
-        assert_eq!(
-            g.card_zone(5).unwrap(),
-            Zone::Library { owner: PlayerId(0) }
+    // Scavenging Ooze exiles GY target before Cremate resolves (Cremate fizzles, no draw).
+    for (name, bonus) in [("Forest", 0), ("Grizzly Bears", 1)] {
+        let mut g = setup(
+            &[OOZE, CREMATE],
+            &format!(
+                "empty; 0B Scavenging Ooze; 0B Forest; 0H Cremate; 0B Swamp; 1G {name}; 0L Island"
+            ),
         );
-        assert_eq!(
-            g.current(g.obj(0)).unwrap().plus_one_counters,
-            Quantity::from(i64::from(creature))
-        );
-        assert_eq!(
-            g.state.rules.players[0].life,
-            Quantity::from(40 + i64::from(creature))
+        exec(&mut g, "play 2 t=4 pay=3 prio; act 0; t 4; pay 1; settle");
+        check(
+            &g,
+            &format!(
+                "zone 4=E; zone 5=L0; ctr 0:+1={bonus}; life 0={}",
+                40 + bonus
+            ),
         );
     }
-}
 
-const ASHEN_POWDER: &str = record!("d906965a-0f33-4d75-8abe-66f2cf4817b8");
-
-#[test]
-fn ashen_powder_returns_an_opponents_creature_under_the_spell_controllers_control() {
-    let b = board(&[(ASHEN_POWDER, Tiers::EXECUTES)])
-        .hand(0, "Ashen Powder")
-        .battlefield_n(0, "Swamp", 4);
-    let prepared = b
-        .card("Grizzly Bears", 0, 0, grave(0))
-        .card("Grizzly Bears", 1, 1, grave(1))
-        .card("Forest", 1, 1, grave(1))
-        .hand(0, "Lightning Bolt")
-        .battlefield(0, "Mountain")
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(0));
-    let target = g.obj(6);
-    let decision = targets(&mut g);
-    assert_eq!(decision.candidates, [Candidate::Object { object: target }]);
-    Driver::pick_object(&mut g, target);
-    Driver::pay(&mut g, &[1, 2, 3, 4]);
-    assert_recoverable((&g).into());
-    g.settle_and_recover();
-
-    let successor = g.obj(6);
-    assert_ne!(successor, target);
-    let permanent = g.current(successor).unwrap();
-    assert_eq!(permanent.zone, Zone::Battlefield);
-    assert_eq!(permanent.controller, PlayerId(0));
-    assert_eq!(g.state.rules.cards[&successor.card].owner, PlayerId(1));
-    assert_eq!(g.card_zone(5).unwrap(), grave(0));
-    assert_eq!(g.card_zone(7).unwrap(), grave(1));
-    assert_recoverable((&g).into());
-
-    Driver::cast(&mut g, CardId(8));
-    let d = targets(&mut g);
-    answer_targets(&mut g, &d, &[successor]);
-    Driver::pay(&mut g, &[9]);
-    g.settle_and_recover();
-    assert_eq!(g.card_zone(6).unwrap(), grave(1));
-    assert_ne!(g.obj(6), successor);
-}
-
-const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
-
-#[test]
-fn reanimate_uses_the_selected_graveyard_cards_mana_value() {
-    let prepared = board(&[(REANIMATE, Tiers::EXECUTES)])
-        .hand(0, "Reanimate")
-        .battlefield(0, "Swamp")
-        .card("Grizzly Bears", 0, 0, grave(0))
-        .card("Colossal Dreadmaw", 1, 1, grave(1))
-        .empty_libraries()
-        .prepare();
-    let mut g = Game::with_trace(prepared, TraceMode::Detailed);
-    Driver::cast(&mut g, CardId(0));
-    let d = targets(&mut g);
-    let target = g.obj(3);
-    assert_eq!(
-        d.candidates,
-        [
-            Candidate::Object { object: g.obj(2) },
-            Candidate::Object { object: target },
-        ]
+    // Ashen Powder targets only opponent's GY creature, enters under seat 0; Bolt returns to G1.
+    let mut g = setup(
+        &[ASHEN_POWDER],
+        "empty; 0H Ashen Powder; 0B Swamp*4; 0G Grizzly Bears; 1G Grizzly Bears; \
+         1G Forest; 0H Lightning Bolt; 0B Mountain",
     );
-    Driver::pick_object(&mut g, target);
-    Driver::pay(&mut g, &[1]);
-    g.settle_and_recover();
-    assert_eq!(g.card_zone(3).unwrap(), Zone::Battlefield);
-    assert_eq!(g.current(g.obj(3)).unwrap().controller, PlayerId(0));
-    assert_eq!(g.state.rules.players[0].life, Quantity::from(34));
+    let orig = g.obj(6);
+    exec(&mut g, "cast 0");
+    assert_eq!(g.req().objects_offered(), [orig]);
+    exec(&mut g, "t 6; pay 1,2,3,4; recover; settle");
+    let stolen = g.obj(6);
+    assert_ne!(stolen, orig);
+    assert_eq!(g.state.rules.cards[&CardId(6)].owner, PlayerId(1));
+    check(&g, "zone 6=B; ctrl 6=0; zone 5=G0; zone 7=G1");
+    exec(&mut g, "play 8 t=6 pay=9 check");
+    check(&g, "zone 6=G1");
+    assert_ne!(g.obj(6), stolen);
+
+    // Reanimate targets any GY creature and loses life equal to its mana value (6 -> 34).
+    let mut g = setup(
+        &[REANIMATE],
+        "empty; 0H Reanimate; 0B Swamp; 0G Grizzly Bears; 1G Colossal Dreadmaw",
+    );
+    exec(&mut g, "cast 0");
+    assert_eq!(g.req().objects_offered(), [g.obj(2), g.obj(3)]);
+    exec(&mut g, "t 3; pay 1; settle");
+    check(&g, "zone 3=B; ctrl 3=0; life 0=34");
 }

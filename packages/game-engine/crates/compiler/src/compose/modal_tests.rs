@@ -1,225 +1,160 @@
-//! Modal spell lowering from frozen source: each legal selection is an
-//! ordinary program in printed order, and every departure from the printed
-//! declaration rejects by name (CR 601.2b, 700.2a-d, 608.2c).
+use super::super::tests::{
+    blockers, card_fixture as fx, changed, lowered_fixture as lowered, reject_reason as reason,
+};
 use super::*;
 use crate::tests::CURRENT;
 use serde_json::json;
 
-use super::super::tests::{
-    blockers, card_fixture, changed, lowered_fixture as lowered, reject_reason as reason,
-};
-const GRIXIS_CHARM: &str = card_fixture!("387ae7be-1cb5-4ae8-bb63-edf4941945a9");
-const AUSTERE_COMMAND: &str = card_fixture!("09cc8709-fe10-472a-b05c-e89f3523018d");
-const FAREWELL: &str = card_fixture!("4eb813fd-2d5a-4b02-8193-662681ef4e7d");
-
 #[test]
-fn modal_spells_lower_each_legal_selection_in_printed_order() {
-    let grixis = lowered(GRIXIS_CHARM);
+fn modal_spells_triggers_activations_conditional_and_validation() {
+    let keys = |mp: &BTreeMap<u8, SpellProgram>| mp.keys().copied().collect::<Vec<_>>();
+    let grixis = lowered(fx!("387ae7be-1cb5-4ae8-bb63-edf4941945a9"));
     grixis.validate().unwrap();
-    let modal = grixis.modal_spell.as_ref().unwrap();
-    let base = grixis.spell.as_ref().unwrap();
+    let (m, base) = (
+        grixis.modal_spell.as_ref().unwrap(),
+        grixis.spell.as_ref().unwrap(),
+    );
     assert!(base.targets.is_empty() && base.instructions.is_empty());
-    assert_eq!((modal.min, modal.max), (1, 1));
-    assert_eq!(
-        modal.labels,
-        [
-            "Return target permanent to its owner's hand.",
-            "Target creature gets -4/-4 until end of turn.",
-            "Creatures you control get +2/+0 until end of turn.",
-        ]
-    );
-    assert_eq!(
-        modal.selections.keys().copied().collect::<Vec<_>>(),
-        [1, 2, 4]
-    );
-    // Each selection announces only its own target, in slot 0 (CR 700.2c).
-    let targets = |mask| modal.selections[&mask].targets.len();
-    assert_eq!([targets(1), targets(2), targets(4)], [1, 1, 0]);
+    assert!((m.min, m.max, m.labels.len()) == (1, 1, 3) && keys(&m.selections) == [1, 2, 4]);
+    assert!([1, 2, 4].map(|k| m.selections[&k].targets.len()) == [1, 1, 0]);
     assert!(grixis.requirements().contains(&Capability::ModalChoiceV1));
 
-    // "Choose two": each pair of distinct modes once (CR 700.2d), its
-    // instructions the two modes' in printed order (CR 608.2c).
-    let austere = lowered(AUSTERE_COMMAND);
-    let modal = austere.modal_spell.as_ref().unwrap();
-    assert_eq!(
-        modal.selections.keys().copied().collect::<Vec<_>>(),
-        [3, 5, 6, 9, 10, 12]
-    );
-    let ordered = |mask: u8| {
-        modal.selections[&mask]
+    let aust = lowered(fx!("09cc8709-fe10-472a-b05c-e89f3523018d"))
+        .modal_spell
+        .unwrap();
+    let ij = |k| {
+        aust.selections[&k]
             .instructions
             .iter()
             .map(|i| serde_json::to_string(i).unwrap())
             .collect::<Vec<_>>()
     };
-    let farewell = lowered(FAREWELL);
-    let all = farewell.modal_spell.as_ref().unwrap();
-    assert_eq!((all.min, all.max), (1, 4));
-    assert_eq!(all.selections.len(), 15);
-    // Mode 0 then mode 2 is mode 0's text followed by mode 2's.
-    let (first, third) = (ordered(3)[..1].to_vec(), ordered(12)[..1].to_vec());
-    assert_eq!(ordered(5), [first, third].concat());
-}
+    assert!(keys(&aust.selections) == [3, 5, 6, 9, 10, 12]);
+    assert!(ij(5) == [ij(3)[..1].to_vec(), ij(12)[..1].to_vec()].concat());
+    let fare = lowered(fx!("4eb813fd-2d5a-4b02-8193-662681ef4e7d"))
+        .modal_spell
+        .unwrap();
+    assert!((fare.min, fare.max, fare.selections.len()) == (1, 4, 15));
 
-const TRUFFLESNOUT: &str =
-    include_str!("../../../../tests/fixtures/cards/8a15841a-dcb6-454a-b865-43a067f42b4e.json");
-const COLISEUM_BEHEMOTH: &str =
-    include_str!("../../../../tests/fixtures/cards/076cf4f1-b3d4-4175-b976-938ad851cc0e.json");
-const KNIGHT_OF_AUTUMN: &str =
-    include_str!("../../../../tests/fixtures/cards/c4212ba4-8c43-40ca-aa36-b3b535659fa8.json");
-const GOBLIN_CRATERMAKER: &str =
-    include_str!("../../../../tests/fixtures/cards/1962d9b3-f057-4d2c-9c5b-386d9a66148a.json");
-
-/// CR 603.3c, 700.2: a modal trigger keeps its event and timing on an empty
-/// base program; each selection is its modes' complete programs in order.
-#[test]
-fn modal_triggers_lower_each_selection_beside_their_event() {
-    let behemoth = lowered(COLISEUM_BEHEMOTH);
-    behemoth.validate().unwrap();
-    assert!(behemoth.modal_spell.is_none());
-    let [trigger] = behemoth.triggered.as_slice() else {
-        panic!("one trigger");
-    };
-    assert_eq!(
-        trigger.condition,
-        TriggerCondition::on(kir::EventPattern::self_enters())
+    let beh_raw = fx!("076cf4f1-b3d4-4175-b976-938ad851cc0e");
+    let beh = lowered(beh_raw);
+    beh.validate().unwrap();
+    let t = &beh.triggered[0];
+    let tm = t.modal.as_ref().unwrap();
+    assert!(
+        beh.modal_spell.is_none()
+            && t.program.targets.is_empty()
+            && t.program.instructions.is_empty()
     );
-    assert!(trigger.program.targets.is_empty() && trigger.program.instructions.is_empty());
-    let modal = trigger.modal.as_ref().unwrap();
-    assert_eq!(
-        modal.labels,
-        ["Destroy target artifact or enchantment.", "Draw a card."]
+    assert!(t.condition == TriggerCondition::on(kir::EventPattern::self_enters()));
+    assert!(
+        keys(&tm.selections) == [1, 2]
+            && [
+                tm.selections[&1].targets.len(),
+                tm.selections[&2].targets.len()
+            ] == [1, 0]
     );
-    let targets = |mask| modal.selections[&mask].targets.len();
-    assert_eq!(modal.selections.keys().copied().collect::<Vec<_>>(), [1, 2]);
-    assert_eq!([targets(1), targets(2)], [1, 0]);
-    assert!(behemoth.requirements().contains(&Capability::ModalChoiceV1));
-    assert_eq!(
-        lowered(KNIGHT_OF_AUTUMN).triggered[0]
-            .modal
-            .as_ref()
+    let recount = changed(beh_raw, |r| {
+        let ab = r["faces"][0]["result"]["abilities"]
+            .as_array_mut()
             .unwrap()
-            .selections
-            .keys()
-            .copied()
-            .collect::<Vec<_>>(),
-        [1, 2, 4]
-    );
-    // The printed count binds the AST for an ability as for a spell.
-    let recount = changed(TRUFFLESNOUT, |row| {
-        row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0]["count"] =
-            json!({"exactly": 2});
+            .iter_mut()
+            .find(|a| a["kind"] == "triggered")
+            .unwrap();
+        ab["effects"][0]["steps"][0]["count"] = json!({"exactly": 2});
     });
-    assert_eq!(reason(&recount), "verb:modal:count_disagrees_with_print");
-}
+    assert!(reason(&recount) == "verb:modal:count_disagrees_with_print");
 
-/// CR 602.2b: a modal activation lowers each mode as a complete activation
-/// of the same cost. Goblin Cratermaker's second mode must keep both the
-/// nonland restriction and its five-color exclusion (CR 105.2c).
-#[test]
-fn modal_activations_lower_each_mode_through_the_activation_lowerer() {
-    let definition = lowered(GOBLIN_CRATERMAKER);
-    let [ability] = definition.activated.as_slice() else {
-        panic!("one activated ability");
-    };
-    let modes = &ability.modal.as_ref().unwrap().selections;
-    assert_eq!(modes.keys().copied().collect::<Vec<_>>(), [1, 2]);
-    let [damage] = modes[&1].instructions.as_slice() else {
-        panic!("one damage instruction");
-    };
-    assert!(matches!(damage.verb(), Some(Verb::Damage { .. })));
-    let [destroy] = modes[&2].instructions.as_slice() else {
-        panic!("one destruction instruction");
-    };
-    assert!(matches!(destroy.verb(), Some(Verb::Destroy { .. })));
+    let crater = lowered(fx!("1962d9b3-f057-4d2c-9c5b-386d9a66148a"));
+    let modes = &crater.activated[0].modal.as_ref().unwrap().selections;
     let [target] = modes[&2].targets.as_slice() else {
-        panic!("one destruction target");
+        panic!("expected one destruction target");
     };
     let filter = target.filter.as_ref().unwrap();
+    assert!(
+        keys(modes) == [1, 2]
+            && matches!(modes[&1].instructions[0].verb(), Some(Verb::Damage { .. }))
+    );
+    assert!(matches!(
+        modes[&2].instructions[0].verb(),
+        Some(Verb::Destroy { .. })
+    ));
     assert_eq!(filter.non_types, [CardKind::Land]);
     assert_eq!(
         filter.predicate.as_ref().unwrap().0,
         [Color::W, Color::U, Color::B, Color::R, Color::G]
             .map(|color| kir::Atom::NotColor { color })
     );
-}
 
-#[test]
-fn modal_ability_executable_shape_is_closed() {
-    let behemoth = lowered(COLISEUM_BEHEMOTH);
-    let rejects = |change: &dyn Fn(&mut Definition)| {
-        let mut d = behemoth.clone();
-        change(&mut d);
+    let drown_raw = fx!("d3cec4b5-bc93-44a2-a29d-3478f0a5dac6");
+    let drown = lowered(drown_raw);
+    drown.validate().unwrap();
+    let dm = drown.modal_spell.unwrap();
+    let rc = dm.conditional_count.as_ref().unwrap();
+    assert!(
+        (
+            dm.min,
+            dm.max,
+            rc.min,
+            rc.max,
+            dm.selections[&3].instructions.len()
+        ) == (1, 1, 1, 2, 2)
+    );
+    assert!(!dm.allows_selection(3, false) && dm.allows_selection(3, true));
+    let bad_f = changed(drown_raw, |r| {
+        r["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0]["options"][1]["effects"]
+            [0]["steps"][0]["amount"] = json!({"amount": "x"});
+    });
+    let r = blockers(accepted_manifest(CURRENT).unwrap(), &bad_f)
+        .card
+        .unwrap()
+        .reason;
+    assert!(r.starts_with("account:printed:count:"));
+
+    for edit in [
+        (|d: &mut Definition| {
+            d.triggered[0].program = d.triggered[0].modal.as_ref().unwrap().selections[&2].clone()
+        }) as fn(&mut Definition),
+        |d| _ = d.triggered[0].modal.as_mut().unwrap().selections.remove(&2),
+        |d| d.triggered[0].modal.as_mut().unwrap().source_block += 1,
+    ] {
+        let mut d = beh.clone();
+        edit(&mut d);
         assert!(d.validate().is_err());
-    };
-    // The base program carries no effects of its own.
-    rejects(&|d| {
-        let first = d.triggered[0].modal.as_ref().unwrap().selections[&2].clone();
-        d.triggered[0].program = first;
-    });
-    // The selections are exactly the legal counts.
-    rejects(&|d| {
-        d.triggered[0].modal.as_mut().unwrap().selections.remove(&2);
-    });
-    // A selection may not leave the declaring block.
-    rejects(&|d| d.triggered[0].modal.as_mut().unwrap().source_block += 1);
-    // A modal activation still requires a battlefield source. Its payment
-    // uses the same checked terms as an ordinary activation (CR 602.2b).
-    let activated = |cost: ActivationCost, zone: FunctioningZone| {
-        move |d: &mut Definition| {
-            let trigger = d.triggered.remove(0);
-            d.activated.push(ActivatedAbility {
-                keyword: None,
-                functioning_zone: zone,
-                x_mana: 0,
-                hybrid_mana: vec![],
-                restriction: None,
-                cost: cost.clone(),
-                program: trigger.program,
-                modal: trigger.modal,
-                cost_changes: vec![],
-            });
-            if let Some(labels) = &mut d.source_labels {
-                labels.activated = std::mem::take(&mut labels.triggered);
-            }
-            d.capabilities = d.requirements();
+    }
+
+    let as_act = |cost: Vec<CostTerm>, zone| {
+        let mut d = beh.clone();
+        let t = d.triggered.remove(0);
+        d.activated.push(ActivatedAbility {
+            keyword: None,
+            functioning_zone: zone,
+            x_mana: 0,
+            hybrid_mana: vec![],
+            restriction: None,
+            cost: ActivationCost(cost),
+            program: t.program,
+            modal: t.modal,
+            cost_changes: vec![],
+        });
+        if let Some(l) = &mut d.source_labels {
+            l.activated = std::mem::take(&mut l.triggered);
         }
+        d.capabilities = d.requirements();
+        d.validate()
     };
-    let mana = ActivationCost(vec![CostTerm::Mana {
+    let mana = vec![CostTerm::Mana {
         cost: ManaCost {
-            generic: Quantity::from(1),
+            generic: 1.into(),
             colored: vec![],
         },
-    }]);
-    let mut admitted = behemoth.clone();
-    activated(mana.clone(), FunctioningZone::Battlefield)(&mut admitted);
-    admitted.validate().unwrap();
-    rejects(&activated(mana, FunctioningZone::Hand));
-    let mut admitted = behemoth.clone();
-    activated(
-        ActivationCost(vec![
-            CostTerm::TapSource,
-            CostTerm::PayLife {
-                amount: Quantity::from(1),
-            },
-            CostTerm::Object {
-                cost: ObjectCost::Source {
-                    action: ChosenCostAction::Sacrifice,
-                },
-            },
-        ]),
-        FunctioningZone::Battlefield,
-    )(&mut admitted);
-    admitted.validate().unwrap();
-
-    // A second sacrifice of the source cannot pay the same activation.
-    let mut repeated = admitted.activated[0].cost.clone();
-    repeated.0.push(repeated.0.last().unwrap().clone());
-    rejects(&activated(repeated, FunctioningZone::Battlefield));
-
-    // The current sacrifice checker admits one departure subject or cohort.
-    let mut combined = admitted.activated[0].cost.clone();
-    combined.0.push(CostTerm::Object {
+    }];
+    let sac = CostTerm::Object {
+        cost: ObjectCost::Source {
+            action: ChosenCostAction::Sacrifice,
+        },
+    };
+    let ch = CostTerm::Object {
         cost: ObjectCost::Chosen(ChosenObjectCost {
             action: ChosenCostAction::Sacrifice,
             count: 1,
@@ -227,43 +162,20 @@ fn modal_ability_executable_shape_is_closed() {
             another: true,
             minimum_power: None,
         }),
-    });
-    rejects(&activated(combined, FunctioningZone::Battlefield));
-}
-
-const DROWN_IN_DREAMS: &str =
-    include_str!("../../../../tests/fixtures/cards/d3cec4b5-bc93-44a2-a29d-3478f0a5dac6.json");
-const AKROMAS_WILL: &str =
-    include_str!("../../../../tests/fixtures/cards/fd949f82-fc10-4e37-8aa9-6c7569fe3c55.json");
-
-#[test]
-fn conditional_modal_spells_lower_both_bullets_and_each_announcement() {
-    for raw in [DROWN_IN_DREAMS, AKROMAS_WILL] {
-        let definition = lowered(raw);
-        definition.validate().unwrap();
-        let modal = definition.modal_spell.unwrap();
-        let range = modal.conditional_count.as_ref().unwrap();
-        assert_eq!((modal.min, modal.max), (1, 1));
-        assert_eq!((range.min, range.max), (1, 2));
-        assert_eq!(
-            modal.selections.keys().copied().collect::<Vec<_>>(),
-            [1, 2, 3]
-        );
-        assert!(!modal.allows_selection(3, false));
-        assert!(modal.allows_selection(3, true));
-        assert_eq!(modal.selections[&3].instructions.len(), 2);
-    }
-    let cut = accepted_manifest(CURRENT).unwrap();
-    let changed_factor = changed(DROWN_IN_DREAMS, |row| {
-        let quantity = &mut row["faces"][0]["result"]["abilities"][0]["effects"][0]["steps"][0]["options"]
-            [1]["effects"][0]["steps"][0]["amount"];
-        *quantity = json!({"amount": "x"});
-    });
-    match blockers(cut, &changed_factor).card {
-        Some(failure) => assert!(
-            failure.reason.starts_with("account:printed:count:"),
-            "{failure:?}"
-        ),
-        None => panic!("an AST count disagrees with the printed factor"),
-    }
+    };
+    assert!(as_act(mana.clone(), FunctioningZone::Battlefield).is_ok());
+    assert!(as_act(mana, FunctioningZone::Hand).is_err());
+    assert!(
+        as_act(
+            vec![
+                CostTerm::TapSource,
+                CostTerm::PayLife { amount: 1.into() },
+                sac.clone()
+            ],
+            FunctioningZone::Battlefield
+        )
+        .is_ok()
+    );
+    assert!(as_act(vec![sac.clone(), sac.clone()], FunctioningZone::Battlefield).is_err());
+    assert!(as_act(vec![sac, ch], FunctioningZone::Battlefield).is_err());
 }

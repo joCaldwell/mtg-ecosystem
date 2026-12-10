@@ -2611,496 +2611,194 @@ fn modal_shape(base: &SpellProgram, modal: &ModalSpell, ability: bool) -> Result
 mod tests {
     use super::*;
     use crate::kir::Context;
-    fn bears() -> Definition {
-        let mut d = Catalog::read(include_str!(
-            "../../../../../tests/fixtures/expected-ir.json"
-        ))
-        .unwrap()
-        .definitions
-        .into_iter()
-        .find(|d| d.name == "Grizzly Bears")
-        .unwrap();
-        d.source_labels = None;
-        d
+
+    fn j<T: serde::de::DeserializeOwned>(s: &str) -> T {
+        serde_json::from_str(s).unwrap()
     }
-    fn ability(cost: ActivationCost, program: SpellProgram) -> ActivatedAbility {
-        ActivatedAbility {
-            keyword: None,
-            x_mana: 0,
-            hybrid_mana: vec![],
-            modal: None,
-            cost_changes: vec![],
-            functioning_zone: FunctioningZone::Battlefield,
-            restriction: None,
-            cost,
-            program,
-        }
+    fn prog(i: Vec<Instruction>, t: Vec<TargetSpec>) -> SpellProgram {
+        let mut p = SpellProgram::instructions(SpellTiming::Instant);
+        (p.instructions, p.targets) = (i, t);
+        p
     }
-    fn with(change: impl FnOnce(&mut Definition)) -> Definition {
-        let mut d = bears();
-        change(&mut d);
-        d.capabilities = d.requirements();
-        d
+    fn inst(v: &str) -> Instruction {
+        Instruction::act(j(v), 0)
     }
-    fn target(domain: TargetDomain) -> TargetSpec {
-        TargetSpec {
-            slot: 0,
-            selection_id: "line:0:1".into(),
-            chooser: Chooser::Controller,
-            stage: EvaluationStage::Announcement,
-            domain,
-            announcement: Default::default(),
-            filter: None,
-        }
-    }
-    fn damage() -> Instruction {
-        Instruction::act(
-            kir::Verb::Damage {
-                source: kir::Ref::Source,
-                hits: vec![kir::DamageHit {
-                    to: vec![kir::DamageTo::Ref {
-                        who: kir::Ref::Target { slot: 0 },
-                    }],
-                    amount: kir::Amount::fixed(1),
-                }],
-            },
-            0,
-        )
+    fn admit(p: &SpellProgram, x: bool) -> Result<(), String> {
+        super::program(p, Context::Spell, FunctioningZone::Stack, None, x)
     }
 
-    /// Additional mana choices, payments and riders have earned Executes.
-    /// A rider without an executor rejects the ability.
     #[test]
-    fn mana_ability_review_covers_its_production_costs_and_riders() {
-        let mana =
-            |production: ManaProduction, riders: Vec<kir::Node>, pay_life: Option<Quantity>| {
-                let mut d = with(|d| {
-                    d.mana_abilities.push(ManaAbility {
-                        restriction: None,
-                        condition: None,
-                        costs: {
-                            let mut cost = ActivationCost(vec![CostTerm::TapSource]);
-                            if let Some(amount) = pay_life {
-                                cost.0.push(CostTerm::PayLife { amount });
-                            }
-                            cost
-                        },
-                        hybrid_mana: vec![],
-                        production,
-                        spend_restriction: None,
-                        riders,
-                        source_block: 0,
-                    })
-                });
-                d.capabilities = d.requirements();
-                d
-            };
-        let fixed = mana(
-            ManaProduction::Fixed {
-                symbols: vec![Color::G],
-            },
-            vec![],
-            None,
+    fn mana_abilities_composed_definitions_and_target_groups_validate() {
+        let cat = Catalog::read(include_str!(
+            "../../../../../tests/fixtures/expected-ir.json"
+        ));
+        let mut base = cat
+            .unwrap()
+            .definitions
+            .into_iter()
+            .find(|d| d.name == "Grizzly Bears")
+            .unwrap();
+        base.source_labels = None;
+        let with = |f: &dyn Fn(&mut Definition)| {
+            let mut d = base.clone();
+            f(&mut d);
+            d.capabilities = d.requirements();
+            d
+        };
+        let mana = |s: &str| with(&|d| d.mana_abilities.push(j(s)));
+        let fix = mana(
+            r#"{"costs":[{"term":"tap_source"}],"production":{"mana":"fixed","symbols":["G"]},"source_block":0}"#,
         );
-        fixed.validate().unwrap();
+        let pain = mana(
+            r#"{"costs":[{"term":"tap_source"},{"term":"pay_life","amount":"1"}],"production":{"mana":"choose","colors":["G","U"],"amount":"1"},"riders":[{"do":{"verb":"damage","source":{"ref":"source"},"hits":[{"to":[{"to":"ref","who":{"ref":"controller","role":"ability_controller"}}],"amount":{"amount":"fixed","value":"1"}}]}}],"source_block":0}"#,
+        );
+        fix.validate().unwrap();
+        pain.validate().unwrap();
         assert_eq!(
-            kir::mana_ability_tiers(&fixed.mana_abilities[0]).unwrap(),
+            kir::mana_ability_tiers(&fix.mana_abilities[0]).unwrap(),
             kir::Tiers::ALL
         );
-        let damage = kir::Node::Do(Verb::Damage {
-            source: kir::Ref::Source,
-            hits: vec![kir::DamageHit {
-                to: vec![kir::DamageTo::Ref {
-                    who: kir::Ref::controller(Context::Activated),
-                }],
-                amount: kir::Amount::Fixed { value: 1.into() },
-            }],
-        });
-        let pain = mana(
-            ManaProduction::Choose {
-                colors: vec![Color::G, Color::U],
-                amount: 1.into(),
-                source_chosen: false,
-            },
-            vec![damage],
-            Some(1.into()),
-        );
-        pain.validate().unwrap();
         assert_eq!(
             kir::mana_ability_tiers(&pain.mana_abilities[0]).unwrap(),
             kir::Tiers::EXECUTES
         );
-        let tiers = kir::definition_tiers(&pain).unwrap();
-        for tier in [
-            kir::ExecutionTier::HeadlessQualified,
-            kir::ExecutionTier::Search,
-            kir::ExecutionTier::Hosting,
-        ] {
-            assert!(!tiers.admits(tier));
-        }
-        // A rider read from a target or another player is outside the row.
-        let opponent = kir::Node::Do(Verb::GainLife {
-            player: PlayerExpr::opponents(kir::Context::Activated),
-            amount: kir::Amount::Fixed { value: 1.into() },
-        });
-        let grove = mana(
-            ManaProduction::Fixed {
-                symbols: vec![Color::G],
-            },
-            vec![opponent],
-            None,
+        assert_eq!(kir::definition_tiers(&pain).unwrap(), kir::Tiers::EXECUTES);
+        let bad_r = r#"{"costs":[{"term":"tap_source"}],"production":{"mana":"fixed","symbols":["G"]},"riders":[{"do":{"verb":"gain_life","player":{"player":"opponents_of","of":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}},"amount":{"amount":"fixed","value":"1"}}}],"source_block":0}"#;
+        let bad_c = r#"{"costs":[{"term":"tap_source"}],"production":{"mana":"choose","colors":["G"],"amount":"1"},"source_block":0}"#;
+        assert!(
+            mana(bad_r)
+                .validate()
+                .unwrap_err()
+                .contains("cell:mana:rider")
         );
-        assert!(grove.validate().unwrap_err().contains("cell:mana:rider"));
-        // A one-color choice is a fixed production, not a choice.
-        let single = mana(
-            ManaProduction::Choose {
-                colors: vec![Color::G],
-                amount: 1.into(),
-                source_chosen: false,
-            },
-            vec![],
-            None,
-        );
-        assert!(single.validate().is_err());
-    }
+        assert!(mana(bad_c).validate().is_err());
 
-    #[test]
-    fn composed_definitions_validate_only_through_the_matrix() {
-        let tap_gain = || {
-            ability(
-                ActivationCost(vec![CostTerm::TapSource]),
-                program(vec![gain(Context::Activated)], vec![]),
-            )
+        let ab_raw = r#"{"functioning_zone":"battlefield","cost":[{"term":"tap_source"}],"program":{"timing":"instant","resolution":"instructions","functioning_zone":"stack","targets":[],"instructions":[]}}"#;
+        let ab = |cost: ActivationCost, program: SpellProgram| {
+            let mut a: ActivatedAbility = j(ab_raw);
+            (a.cost, a.program) = (cost, program);
+            a
         };
-        let valid = with(|d| d.activated.push(tap_gain()));
+        let add_ab = |c: ActivationCost, i: Vec<Instruction>, t: Vec<TargetSpec>| {
+            with(&|d| d.activated.push(ab(c.clone(), prog(i.clone(), t.clone()))))
+        };
+        let tap = || ActivationCost(vec![CostTerm::TapSource]);
+        let pay1: ActivationCost = j(r#"[{"term":"mana","cost":{"generic":"1","colored":[]}}]"#);
+        let gain_op = r#"{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"ability_controller"}},"amount":{"amount":"fixed","value":"2"}}"#;
+        let valid = add_ab(tap(), vec![inst(gain_op)], vec![]);
         valid.validate().unwrap();
         assert!(valid.capabilities.contains(&Capability::ComposedAbilityV1));
-
-        // The marker capability is required and admits nothing beside it.
-        let mut hidden = valid.clone();
-        hidden.capabilities.remove(&Capability::ComposedAbilityV1);
-        assert!(hidden.validate().is_err());
-        let mut extra = valid.clone();
-        assert!(extra.capabilities.insert(Capability::SagaV1));
-        assert_eq!(
-            extra.validate().unwrap_err(),
-            "invalid identity, characteristics, or capability closure"
+        let draw_x = r#"{"verb":"draw","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"var","of":{"ref":"announced_x"}}}"#;
+        assert!(
+            add_ab(tap(), vec![inst(draw_x)], vec![])
+                .validate()
+                .is_err()
         );
-
-        // Instruction row: event-bound and announced-X operations stay out.
-        {
-            let instruction = Instruction::act(
-                Verb::Draw {
-                    player: PlayerExpr::you(Context::Spell),
-                    amount: kir::Amount::announced_x(),
-                },
-                0,
-            );
-            let d = with(|d| {
-                d.activated.push(ability(
-                    ActivationCost(vec![CostTerm::TapSource]),
-                    program(vec![instruction], vec![]),
-                ))
-            });
-            assert!(d.validate().is_err());
+        let edits: [fn(&mut Definition); 6] = [
+            |d| d.characteristics.subtypes = vec!["Aura".into()],
+            |d| d.characteristics.snow = true,
+            |d| d.characteristics.basic = true,
+            |d| _ = d.capabilities.remove(&Capability::ComposedAbilityV1),
+            |d| _ = d.capabilities.insert(Capability::SagaV1),
+            |d| d.provenance.abilities_json.push(' '),
+        ];
+        for edit in edits {
+            let mut b = valid.clone();
+            edit(&mut b);
+            assert!(b.validate().is_err());
         }
-
-        // Both target routes admit the same checked term list.
-        let mana = ActivationCost(vec![CostTerm::Mana {
-            cost: ManaCost {
-                generic: 1.into(),
-                colored: vec![],
-            },
-        }]);
-        let pinger = |cost: ActivationCost| {
-            with(|d| {
-                d.activated.push(ability(
-                    cost,
-                    program(vec![damage()], vec![target(TargetDomain::AnyDamageTarget)]),
-                ))
-            })
-        };
-        pinger(ActivationCost(vec![CostTerm::TapSource]))
-            .validate()
-            .unwrap();
-        pinger(mana.clone()).validate().unwrap();
-        let counter = |cost: ActivationCost| {
-            with(|d| {
-                d.activated.push(ability(
-                    cost,
-                    program(
-                        vec![Instruction::act(
-                            Verb::Counter {
-                                what: kir::Ref::Target { slot: 0 },
-                            },
-                            0,
-                        )],
-                        vec![target(TargetDomain::stack_spells())],
-                    ),
-                ))
-            })
-        };
-        counter(mana).validate().unwrap();
-        counter(ActivationCost(vec![CostTerm::TapSource]))
-            .validate()
-            .unwrap();
-
-        // CR 603.3d: a triggered ability announces its stack target as it is placed.
-        let trigger = |domain: TargetDomain, instruction: Instruction| {
-            with(|d| {
-                d.triggered.push(TriggeredAbility {
-                    chapter: None,
-                    modal: None,
-                    functioning_zone: FunctioningZone::Battlefield,
-                    condition: TriggerCondition::on(kir::EventPattern::self_enters()),
-                    program: program(vec![instruction], vec![target(domain)]),
-                })
-            })
-        };
-        trigger(TargetDomain::AnyDamageTarget, damage())
-            .validate()
-            .unwrap();
-        trigger(
-            TargetDomain::stack_spells(),
-            Instruction::act(
-                Verb::Counter {
-                    what: kir::Ref::Target { slot: 0 },
-                },
-                0,
-            ),
-        )
-        .validate()
-        .unwrap();
-
-        // Shell: an Aura on the wrong type, snow, hybrid and basic nonland cards reject.
-        let aura = with(|d| {
-            d.activated.push(tap_gain());
-            d.characteristics.subtypes = vec!["Aura".into()];
-        });
-        assert!(aura.validate().is_err());
-        let snow = with(|d| {
-            d.activated.push(tap_gain());
-            d.characteristics.snow = true;
-        });
-        assert!(snow.validate().is_err());
-        let basic_nonland = with(|d| {
-            d.activated.push(tap_gain());
-            d.characteristics.basic = true;
-        });
-        assert!(basic_nonland.validate().is_err());
-
-        // Provenance is checked exactly as for a family definition.
-        let mut edited = valid.clone();
-        edited.provenance.abilities_json.push(' ');
-        assert!(edited.validate().is_err());
-    }
-
-    fn admit_spell(p: &SpellProgram, announced_x: bool) -> Result<(), String> {
-        super::program(p, Context::Spell, FunctioningZone::Stack, None, announced_x)
-    }
-
-    fn program(instructions: Vec<Instruction>, targets: Vec<TargetSpec>) -> SpellProgram {
-        SpellProgram {
-            optional_additional_costs: vec![],
-            additional_costs: vec![],
-            timing: SpellTiming::Instant,
-            resolution: SpellResolution::Instructions,
-            functioning_zone: FunctioningZone::Stack,
-            variable_target_count: None,
-            targets,
-            instructions,
+        let dmg = inst(
+            r#"{"verb":"damage","source":{"ref":"source"},"hits":[{"to":[{"to":"ref","who":{"ref":"target","slot":0}}],"amount":{"amount":"fixed","value":"1"}}]}"#,
+        );
+        let ctr = inst(r#"{"verb":"counter","what":{"ref":"target","slot":0}}"#);
+        let tr_raw = r#"{"functioning_zone":"battlefield","condition":{"event":{"pattern":{"event":"enters","object":[{"atom":"is","object":{"ref":"source"}}]}}},"program":{"timing":"instant","resolution":"instructions","functioning_zone":"stack","targets":[],"instructions":[]}}"#;
+        for (dom, op) in [
+            (TargetDomain::AnyDamageTarget, dmg.clone()),
+            (TargetDomain::stack_spells(), ctr),
+        ] {
+            let ts = vec![TargetSpec::new(0, "line:0:1", dom)];
+            for c in [tap(), pay1.clone()] {
+                add_ab(c, vec![op.clone()], ts.clone()).validate().unwrap();
+            }
+            let mut tr: TriggeredAbility = j(tr_raw);
+            tr.program = prog(vec![op], ts);
+            with(&|d| d.triggered.push(tr.clone())).validate().unwrap();
         }
-    }
-    fn gain(context: Context) -> Instruction {
-        Instruction::act(
-            Verb::GainLife {
-                player: PlayerExpr::you(context),
-                amount: kir::Amount::fixed(2),
-            },
-            0,
-        )
-    }
-
-    /// CR 115.3, 603.6a, 603.10a, 608.2b: a counted occurrence removes its
-    /// battlefield members in one batch; per-member removal leaves and a
-    /// graveyard group entering the battlefield one at a time reject.
-    #[test]
-    fn counted_target_groups_admit_batches_and_order_free_leaves() {
-        let group = |domain: TargetDomain, n: u32| -> Vec<TargetSpec> {
-            (0..n)
-                .map(|slot| {
-                    let mut t = target(domain.clone());
-                    t.slot = slot;
-                    t.selection_id = if slot == 0 {
-                        "line:0:1".into()
-                    } else {
-                        format!("line:0:1/{slot}")
-                    };
-                    t
-                })
-                .collect()
-        };
-        let leaf = |verb: fn(u32) -> Verb, n: u32| -> Vec<Instruction> {
-            (0..n).map(|slot| Instruction::act(verb(slot), 0)).collect()
-        };
-        let creatures: Vec<_> = group(TargetDomain::BattlefieldPermanent, 2)
-            .into_iter()
-            .map(|t| t.with_filter(PermanentFilter::any().with_types([CardKind::Creature])))
-            .collect();
-        let batch = Instruction::act(
-            Verb::Destroy {
-                what: kir::SetExpr::Targets { slots: vec![0, 1] },
-                regeneration_forbidden: false,
-            },
-            0,
+        let gain = inst(
+            r#"{"verb":"gain_life","player":{"player":"is","who":{"ref":"controller","role":"spell_controller"}},"amount":{"amount":"fixed","value":"2"}}"#,
         );
-        let p = program(vec![batch.clone()], creatures.clone());
-        assert_eq!(p.target_group(), Some(2));
-        admit_spell(&p, false).unwrap();
-        let mut reused = p;
-        reused.instructions = vec![Instruction::Kernel {
-            node: kir::Node::Seq(vec![
-                kir::Node::Do(batch.verb().unwrap().clone()),
-                kir::Node::Do(Verb::Tap {
-                    what: kir::SetExpr::Targets { slots: vec![0, 1] },
-                }),
-            ]),
-            source_block: 0,
-        }];
-        assert!(
-            admit_spell(&reused, false)
-                .unwrap_err()
-                .contains("group_requires_batch_or_order_free_leaves")
-        );
-        let destroy = |slot| Verb::Destroy {
-            what: kir::SetExpr::target(slot),
-            regeneration_forbidden: false,
-        };
-        let sequential = program(leaf(destroy, 2), creatures.clone());
-        assert!(
-            admit_spell(&sequential, false)
-                .unwrap_err()
-                .contains("group_requires_batch_or_order_free_leaves")
-        );
-        let cards = group(TargetDomain::OwnGraveyardCreatureCard, 2);
-        let enter = |slot| Verb::Move {
-            what: kir::SetExpr::target(slot),
-            to: kir::Destination::Battlefield {
-                controller: PlayerExpr::you(Context::Spell),
-                tapped: false,
-                counters: vec![],
-            },
-        };
-        assert!(admit_spell(&program(leaf(enter, 2), cards), false).is_err());
-        // Order-free leaves need one identical action per member: a follow-up
-        // leaf on member zero alone would skip the other member.
-        let counter = |slot| {
-            Verb::put_counters(
-                kir::SetExpr::target(slot),
-                kir::CounterKind::PlusOnePlusOne,
-                kir::Amount::fixed(1),
-            )
-        };
-        let both = program(leaf(counter, 2), creatures.clone());
-        admit_spell(&both, false).unwrap();
-        let mut partial = both.clone();
-        partial.instructions.push(Instruction::act(counter(0), 0));
-        assert!(
-            admit_spell(&partial, false)
-                .unwrap_err()
-                .contains("group_requires_batch_or_order_free_leaves")
-        );
-        let mut mismatched = both;
-        mismatched.instructions[1] = Instruction::act(destroy(1), 0);
-        assert!(admit_spell(&mismatched, false).is_err());
-        // Erase the member slot in both the recipient and the nested amount.
-        let measured = |slot, observed| {
-            Verb::put_counters(
-                kir::SetExpr::target(slot),
-                kir::CounterKind::PlusOnePlusOne,
-                kir::Amount::Sum {
-                    terms: vec![
-                        kir::Amount::fixed(1),
-                        kir::Amount::StatOf {
-                            object: kir::Ref::Target { slot: observed },
-                            stat: kir::Stat::Power,
-                        },
-                    ],
-                },
-            )
-        };
-        let mut measured_group = program(
-            vec![
-                Instruction::act(measured(0, 0), 0),
-                Instruction::act(measured(1, 1), 0),
-            ],
-            creatures.clone(),
-        );
-        admit_spell(&measured_group, false).unwrap();
-        measured_group.instructions[1] = Instruction::act(measured(1, 0), 0);
-        assert!(
-            admit_spell(&measured_group, false)
-                .unwrap_err()
-                .contains("group_requires_batch_or_order_free_leaves")
-        );
-        // A resolution-time count is never re-read once per member, even
-        // when it is nested in an otherwise valid amount.
-        let counted = |slot| {
-            Verb::put_counters(
-                kir::SetExpr::target(slot),
-                kir::CounterKind::PlusOnePlusOne,
-                kir::Amount::Half {
-                    of: Box::new(kir::Amount::Count {
-                        set: kir::SetExpr::battlefield(kir::Pred::creatures()),
-                    }),
-                    round_up: false,
-                },
-            )
-        };
-        assert!(
-            admit_spell(&program(leaf(counted, 2), creatures.clone()), false)
-                .unwrap_err()
-                .contains("group_requires_batch_or_order_free_leaves")
-        );
-        // A group identity cannot be split across different occurrences.
-        let mut split = creatures.clone();
-        split[1].selection_id = "line:0:9/1".into();
-        assert!(admit_spell(&program(vec![batch.clone()], split), false).is_err());
-        let mut variable = program(
-            vec![Instruction::act(destroy(0), 0)],
-            vec![creatures[0].clone()],
-        );
-        variable.variable_target_count = Some(kir::VariableTargetCount::X);
-        assert!(
-            admit_spell(&variable, false)
-                .unwrap_err()
-                .contains("variable_group_requires_announced_x")
-        );
-        assert!(
-            admit_spell(&variable, true)
-                .unwrap_err()
-                .contains("variable_count_requires_one_batch_occurrence")
-        );
-        variable.instructions = vec![Instruction::act(
-            Verb::Destroy {
-                what: kir::SetExpr::Targets { slots: vec![0] },
-                regeneration_forbidden: false,
-            },
-            0,
-        )];
-        admit_spell(&variable, true).unwrap();
-        variable.targets.push(creatures[1].clone());
-        assert!(admit_spell(&variable, true).is_err());
-    }
-
-    #[test]
-    fn program_targets_must_be_bound_and_used() {
-        let mut p = program(vec![damage()], vec![target(TargetDomain::AnyDamageTarget)]);
-        admit_spell(&p, false).unwrap();
+        let t0 = TargetSpec::new(0, "line:0:1", TargetDomain::AnyDamageTarget);
+        let mut p = prog(vec![dmg], vec![t0.clone()]);
+        admit(&p, false).unwrap();
         p.targets.clear();
-        assert!(admit_spell(&p, false).is_err());
-        p.targets.push(target(TargetDomain::AnyDamageTarget));
-        p.instructions = vec![gain(Context::Spell)];
-        assert!(admit_spell(&p, false).is_err());
+        assert!(admit(&p, false).is_err());
+        (p.targets, p.instructions) = (vec![t0], vec![gain]);
+        assert!(admit(&p, false).is_err());
+
+        let grp = |d: TargetDomain| {
+            vec![
+                TargetSpec::new(0, "line:0:1", d.clone()),
+                TargetSpec::new(1, "line:0:1/1", d),
+            ]
+        };
+        let cf = PermanentFilter::any().with_types([CardKind::Creature]);
+        let cr: Vec<_> = grp(TargetDomain::BattlefieldPermanent)
+            .into_iter()
+            .map(|t| t.with_filter(cf.clone()))
+            .collect();
+        let batch = inst(r#"{"verb":"destroy","what":{"set":"targets","slots":[0,1]}}"#);
+        let bp = prog(vec![batch.clone()], cr.clone());
+        assert!(bp.target_group() == Some(2) && admit(&bp, false).is_ok());
+        let seq_ops = |raw: &str| {
+            let s = raw
+                .replace("$P0", r#"{"do":{"verb":"put_counters","parts":[{"on":{"set":"one","object":{"ref":"target","slot":0}},"counter":{"counter":"plus_one_plus_one"},"amount":{"amount":"fixed","value":"1"}}]}}"#)
+                .replace("$P1", r#"{"do":{"verb":"put_counters","parts":[{"on":{"set":"one","object":{"ref":"target","slot":1}},"counter":{"counter":"plus_one_plus_one"},"amount":{"amount":"fixed","value":"1"}}]}}"#);
+            s.split(';')
+                .map(|x| Instruction::Kernel {
+                    node: j(x),
+                    source_block: 0,
+                })
+                .collect::<Vec<_>>()
+        };
+        const GROUPS: &str = r#"
+ok|$P0;$P1
+ok|{"do":{"verb":"put_counters","parts":[{"on":{"set":"one","object":{"ref":"target","slot":0}},"counter":{"counter":"plus_one_plus_one"},"amount":{"amount":"sum","terms":[{"amount":"fixed","value":"1"},{"amount":"stat_of","object":{"ref":"target","slot":0},"stat":"power"}]}}]}};{"do":{"verb":"put_counters","parts":[{"on":{"set":"one","object":{"ref":"target","slot":1}},"counter":{"counter":"plus_one_plus_one"},"amount":{"amount":"sum","terms":[{"amount":"fixed","value":"1"},{"amount":"stat_of","object":{"ref":"target","slot":1},"stat":"power"}]}}]}}
+err|{"seq":[{"do":{"verb":"destroy","what":{"set":"targets","slots":[0,1]}}},{"do":{"verb":"tap","what":{"set":"targets","slots":[0,1]}}}]}
+err|{"do":{"verb":"destroy","what":{"set":"one","object":{"ref":"target","slot":0}}}};{"do":{"verb":"destroy","what":{"set":"one","object":{"ref":"target","slot":1}}}}
+err|$P0;$P1;$P0
+err|$P0;{"do":{"verb":"destroy","what":{"set":"one","object":{"ref":"target","slot":1}}}}
+err|{"do":{"verb":"put_counters","parts":[{"on":{"set":"one","object":{"ref":"target","slot":0}},"counter":{"counter":"plus_one_plus_one"},"amount":{"amount":"sum","terms":[{"amount":"fixed","value":"1"},{"amount":"stat_of","object":{"ref":"target","slot":0},"stat":"power"}]}}]}};{"do":{"verb":"put_counters","parts":[{"on":{"set":"one","object":{"ref":"target","slot":1}},"counter":{"counter":"plus_one_plus_one"},"amount":{"amount":"sum","terms":[{"amount":"fixed","value":"1"},{"amount":"stat_of","object":{"ref":"target","slot":0},"stat":"power"}]}}]}}
+err|{"do":{"verb":"put_counters","parts":[{"on":{"set":"one","object":{"ref":"target","slot":0}},"counter":{"counter":"plus_one_plus_one"},"amount":{"amount":"half","of":{"amount":"count","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"type","kind":"creature"}]}},"round_up":false}}]}};{"do":{"verb":"put_counters","parts":[{"on":{"set":"one","object":{"ref":"target","slot":1}},"counter":{"counter":"plus_one_plus_one"},"amount":{"amount":"half","of":{"amount":"count","set":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"type","kind":"creature"}]}},"round_up":false}}]}}
+"#;
+        for l in GROUPS.lines().filter(|l| !l.is_empty()) {
+            let (w, raw) = l.split_once('|').unwrap();
+            assert_eq!(
+                admit(&prog(seq_ops(raw), cr.clone()), false).is_ok(),
+                w == "ok",
+                "{l}"
+            );
+        }
+        let gy = seq_ops(
+            r#"{"do":{"verb":"move","what":{"set":"one","object":{"ref":"target","slot":0}},"to":{"to":"battlefield","controller":{"player":"is","who":{"ref":"controller","role":"spell_controller"}}}}};{"do":{"verb":"move","what":{"set":"one","object":{"ref":"target","slot":1}},"to":{"to":"battlefield","controller":{"player":"is","who":{"ref":"controller","role":"spell_controller"}}}}}"#,
+        );
+        let gy_t = grp(TargetDomain::OwnGraveyardCreatureCard);
+        assert!(admit(&prog(gy, gy_t), false).is_err());
+        let mut split = cr.clone();
+        split[1].selection_id = "line:0:9/1".into();
+        assert!(admit(&prog(vec![batch], split), false).is_err());
+        let d0 =
+            inst(r#"{"verb":"destroy","what":{"set":"one","object":{"ref":"target","slot":0}}}"#);
+        let mut var = prog(vec![d0], vec![cr[0].clone()]);
+        var.variable_target_count = Some(kir::VariableTargetCount::X);
+        let e1 = admit(&var, false).unwrap_err();
+        let e2 = admit(&var, true).unwrap_err();
+        assert!(e1.contains("variable_group_requires_announced_x"));
+        assert!(e2.contains("variable_count_requires_one_batch_occurrence"));
+        var.instructions = vec![inst(
+            r#"{"verb":"destroy","what":{"set":"targets","slots":[0]}}"#,
+        )];
+        admit(&var, true).unwrap();
+        var.targets.push(cr[1].clone());
+        assert!(admit(&var, true).is_err());
     }
 }

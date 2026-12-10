@@ -1,19 +1,11 @@
 //! Drive public-API adversarial witnesses through player projections and validated receipts.
 #![allow(dead_code)]
-use mtg_contracts::{Catalog, Quantity};
+use mtg_contracts::Catalog;
 use mtg_core::{
-    Advance, Answer, Budget, Candidate, Decision, DecisionToken, Flag, Game, ManaPool, Observation,
-    PayAnswer, PlayerId, Prepared, QueryResult, QueryValue, Reason, ScenarioConfig, Shape,
-    TraceMode, ValidatedResponse, Viewer, VisibleObject,
+    Advance, Answer, Budget, Candidate, Decision, Flag, Game, Observation, PlayerId, QueryResult,
+    QueryValue, Reason, ValidatedResponse, Viewer,
 };
-use std::collections::BTreeMap;
 use std::sync::OnceLock;
-
-/// Read the controller field of a public `VisibleObject`.
-pub fn visible_controller(object: &VisibleObject) -> PlayerId {
-    let VisibleObject { controller, .. } = object;
-    *controller
-}
 
 /// Embedded frozen fixture catalogs for public-API tests.
 #[derive(Clone, Copy)]
@@ -38,11 +30,6 @@ pub fn fixture_catalog(kind: Fixture) -> &'static Catalog {
         Fixture::Action => load!("expected-action-ir.json"),
         Fixture::Match => load!("expected-match-ir.json"),
     }
-}
-
-/// Admit `config` against the frozen action fixture catalog.
-pub fn action_scenario(config: ScenarioConfig) -> Prepared {
-    Prepared::admit(fixture_catalog(Fixture::Action).clone(), config).unwrap()
 }
 
 /// Drive an incremental public query to completion.
@@ -92,67 +79,10 @@ fn receipt(game: &Game, response: Answer) -> ValidatedResponse {
     receipt
 }
 
-fn complete_mana(game: &mut Game) {
-    let Advance::AwaitingDecision(r) = game.advance(Budget::unlimited()) else {
-        return;
-    };
-    let QueryResult::Complete(QueryValue::Decision(Some(Decision {
-        id: token,
-        shape:
-            Shape::Pay {
-                cost,
-                pool:
-                    ManaPool {
-                        unrestricted: available,
-                        ..
-                    },
-                ..
-            },
-        reason: Reason::SpendMana { .. },
-        ..
-    }))) = game.player_decision_for(r.player, Budget::unlimited())
-    else {
-        return;
-    };
-    let mut pool = available;
-    let mut spending = BTreeMap::<_, Quantity>::new();
-    for color in cost.colored {
-        pool.get_mut(&color).unwrap().subtract(&1.into());
-        spending.entry(color).or_default().add(&1.into());
-    }
-    let mut generic = cost.generic;
-    for (color, n) in pool {
-        let amount = std::cmp::min(n, generic.clone());
-        if amount > Quantity::zero() {
-            spending.entry(color).or_default().add(&amount);
-            generic.subtract(&amount);
-        }
-    }
-    assert_eq!(generic, Quantity::zero());
-    let QueryResult::Complete(QueryValue::Validated(receipt)) = game.check_player_response(
-        r.player,
-        token,
-        Answer::Pay {
-            pay: PayAnswer::Spend {
-                unrestricted: spending,
-            },
-        },
-        Budget::unlimited(),
-    ) else {
-        panic!("explicit spending rejected")
-    };
-    game.submit(receipt).unwrap();
-}
-
 /// Validate and submit `response` for the current acting seat without advancing.
 pub fn submit(game: &mut Game, response: Answer) {
     let checked = receipt(game, response);
     game.submit(checked).unwrap();
-}
-
-/// Advance `game` to a boundary with unlimited budget.
-pub fn settle(game: &mut Game) -> Advance {
-    game.advance(Budget::unlimited())
 }
 
 /// Advance `game` in `units`-sized budget steps until a non-suspended boundary.
@@ -166,21 +96,6 @@ pub fn settle_budget(game: &mut Game, units: u64) -> Advance {
         }
     }
     panic!("automatic work failed to settle")
-}
-
-/// Submit `response` (auto-completing mana spend on `Finish`) and settle to the next decision.
-pub fn input(game: &mut Game, response: Answer) {
-    let finish = matches!(
-        response,
-        Answer::Pay {
-            pay: PayAnswer::Finish { .. }
-        }
-    );
-    submit(game, response);
-    if finish {
-        complete_mana(game);
-    }
-    assert!(matches!(settle(game), Advance::AwaitingDecision(_)));
 }
 
 /// Default passive answer for routine opening, priority, combat, and discard decisions.
@@ -202,27 +117,4 @@ pub fn pass_default(req: &Decision<Viewer>) -> Answer {
         }
         _ => panic!("unexpected passive viewer request: {:?}", req.reason),
     }
-}
-
-/// Assert replaying `game`'s journal from `prepared` with `mode` matches `game`'s state digest.
-pub fn replay_equal(game: &Game, prepared: &Prepared, mode: TraceMode) {
-    let replay = Game::replay_with_trace(prepared.clone(), &game.replay_journal(), mode).unwrap();
-    assert_eq!(replay.state_digest().unwrap(), game.state_digest().unwrap());
-}
-
-/// Assert `check_player_response` rejects `response` without mutating `game`.
-pub fn reject(game: &Game, actor: PlayerId, token: DecisionToken, response: Answer) {
-    let before = game.snapshot().unwrap();
-    let mut result = game.check_player_response(actor, token, response, Budget::new(0));
-    for _ in 0..2000 {
-        match result {
-            QueryResult::Rejected(_) => {
-                assert_eq!(before, game.snapshot().unwrap());
-                return;
-            }
-            QueryResult::Incomplete { work, .. } => result = game.resume_work(work, Budget::new(1)),
-            QueryResult::Complete(_) => panic!("illegal response accepted"),
-        }
-    }
-    panic!("rejection did not finish")
 }

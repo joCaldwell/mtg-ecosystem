@@ -849,184 +849,119 @@ mod admission_and_host_tests {
     use super::*;
     use crate::BUILD;
 
-    fn initial() -> (Catalog, MatchConfig, Prepared, Game) {
-        let catalog = mtg_compiler::catalog::embedded_catalog("match").unwrap();
-        let config =
+    fn initial() -> (Catalog, MatchConfig, Game) {
+        let cat = mtg_compiler::catalog::embedded_catalog("match").unwrap();
+        let cfg =
             MatchConfig::for_profile("commander-foundations-v1", [31; 32], PlayerId(0)).unwrap();
-        let prepared = Prepared::admit_pod(catalog.clone(), config.clone()).unwrap();
-        let game = Game::with_trace(prepared.clone(), TraceMode::Off);
-        (catalog, config, prepared, game)
+        let game = Game::with_trace(
+            Prepared::admit_pod(cat.clone(), cfg.clone()).unwrap(),
+            TraceMode::Off,
+        );
+        (cat, cfg, game)
     }
-    fn evidence(game: &Game, config: MatchConfig) -> Evidence {
-        Evidence {
-            config,
+
+    #[test]
+    fn replay_end_metrics_and_live_decoder_reject_forgeries() {
+        let (cat, cfg, mut g) = initial();
+        for p in [PlayerId(1), PlayerId(2), PlayerId(3)] {
+            g.concede(p).unwrap();
+        }
+        assert!(matches!(
+            g.advance(Budget::unlimited()),
+            Advance::Finished {
+                winner: PlayerId(0)
+            }
+        ));
+        let mut e = Evidence {
+            config: cfg.clone(),
             policy: Policy::Develop,
             mulligans: [0; 4],
-            journal: game.replay_journal(),
+            journal: g.replay_journal(),
             checkpoints: vec![],
             trace_mode: TraceMode::Off,
             losses: vec![],
             outcome: "finished".into(),
             winner: Some(PlayerId(0)),
-            decisions: game.journal().len(),
+            decisions: g.journal().len(),
             advances: 0,
-            rule_steps: game.rule_boundary(),
+            rule_steps: g.rule_boundary(),
             query_calls: 0,
             work_limit: WORK_LIMIT,
             quantum: 1,
-            turns: game.turn().number,
-            final_state_sha256: game.state_digest().unwrap(),
-            surviving_seats: game.live_players(),
+            turns: g.turn().number,
+            final_state_sha256: g.state_digest().unwrap(),
+            surviving_seats: g.live_players(),
             survivor_counts: vec![4],
             elapsed_millis: 0,
-        }
-    }
-    #[test]
-    fn completed_replay_binds_reported_winner_and_rejects_draw_substitution() {
-        let (_, config, _, mut game) = initial();
-        for player in [PlayerId(1), PlayerId(2), PlayerId(3)] {
-            game.concede(player).unwrap();
-        }
-        let mut finished = false;
-        for _ in 0..1024 {
-            match game.advance(Budget::new(1)) {
-                Advance::Finished {
-                    winner: PlayerId(0),
-                } => {
-                    finished = true;
-                    break;
-                }
-                Advance::Suspended { .. } => {}
-                other => panic!("setup concession proof stopped unexpectedly: {other:?}"),
-            }
-        }
-        assert!(finished);
-        let mut retained = evidence(&game, config);
-        let end = |e: &Evidence| {
-            ClaimedEnd::read(&e.outcome, e.winner)
-                .and_then(|claim| verify_end(&mut game.fork(), claim, None))
         };
-        assert_eq!(end(&retained), Some(OutcomeClass::RulesTerminal));
-        retained.winner = Some(PlayerId(1));
-        assert_eq!(end(&retained), None);
-        retained.outcome = "draw".into();
-        retained.winner = None;
-        assert_eq!(end(&retained), None);
-    }
-    fn live_header(config: &MatchConfig) -> serde_json::Value {
-        serde_json::json!({"kind":"header","build_id":BUILD.id,"config":config,"policy":"develop","mulligans":[0,0,0,0]})
-    }
-    fn live_bytes(records: &[serde_json::Value]) -> Vec<u8> {
-        records
-            .iter()
-            .flat_map(|record| {
-                let mut bytes = serde_json::to_vec(record).unwrap();
-                bytes.push(b'\n');
-                bytes
-            })
-            .collect()
-    }
-    fn accepted_setup_prefix() -> (Catalog, Vec<serde_json::Value>, Game) {
-        let (catalog, config, _, mut game) = initial();
-        let Advance::AwaitingDecision(request) = game.advance(Budget::new(u64::MAX)) else {
-            panic!("setup should request a mulligan")
+        let end = |ev: &Evidence| {
+            ClaimedEnd::read(&ev.outcome, ev.winner)
+                .and_then(|c| verify_end(&mut g.fork(), c, None))
         };
-        assert!(matches!(
-            request.reason,
-            mtg_core::Reason::OpeningHand { .. }
-        ));
-        game.respond(
-            request.player,
-            request.id,
-            request
-                .pick_one(&mtg_core::Candidate::Flag {
-                    flag: mtg_core::Flag::Keep,
-                })
-                .unwrap(),
-        )
-        .unwrap();
-        let records = vec![
-            live_header(&config),
-            serde_json::json!({"kind":"accepted","input":game.journal().last().unwrap()}),
+        assert_eq!(end(&e), Some(OutcomeClass::RulesTerminal));
+        e.winner = Some(PlayerId(1));
+        assert_eq!(end(&e), None);
+        (e.outcome, e.winner) = ("draw".into(), None);
+        assert_eq!(end(&e), None);
+        verify_host_metrics(&e).unwrap();
+        let edits: [fn(&mut Evidence); 5] = [
+            |r| r.trace_mode = TraceMode::Compact,
+            |r| r.decisions = 1,
+            |r| r.turns = TURN_LIMIT + 1,
+            |r| (r.advances, r.query_calls) = (WORK_LIMIT, 1),
+            |r| (r.advances, r.query_calls) = (usize::MAX, 1),
         ];
-        (catalog, records, game)
-    }
-    #[test]
-    fn live_decoder_rejects_complete_malformed_unknown_duplicate_and_misordered_records() {
-        let (catalog, records, _) = accepted_setup_prefix();
-        let header = records[0].clone();
-        let accepted = records[1].clone();
-        let footer = serde_json::json!({"kind":"footer","outcome":"host_limit","winner":null,"state_sha256":"00","rule_boundary":0});
-        for invalid in [
-            vec![accepted.clone()],
-            vec![footer.clone()],
-            vec![header.clone(), header.clone()],
-            vec![header.clone(), footer.clone(), accepted.clone()],
-            vec![header.clone(), footer.clone(), footer.clone()],
-        ] {
-            assert!(
-                decode_live::<MatchConfig>(*BUILD, std::io::Cursor::new(live_bytes(&invalid)))
-                    .is_err()
-            );
+        for f in edits {
+            let mut m: Evidence = strict_read(&mtg_contracts::canonical(&e).unwrap()).unwrap();
+            f(&mut m);
+            assert!(verify_host_metrics(&m).is_err());
         }
-        let mut bad_header = header.clone();
-        bad_header["build_id"] = serde_json::json!("other-build");
-        assert!(
-            decode_live::<MatchConfig>(*BUILD, std::io::Cursor::new(live_bytes(&[bad_header])))
-                .is_err()
-        );
-        let mut unknown = header.clone();
-        unknown["future_field"] = serde_json::json!(true);
-        assert!(
-            decode_live::<MatchConfig>(*BUILD, std::io::Cursor::new(live_bytes(&[unknown])))
-                .is_err()
-        );
+        (e.advances, e.query_calls) = (WORK_LIMIT - 1, 1);
+        verify_host_metrics(&e).unwrap();
+
+        let (_, _, mut g2) = initial();
+        let Advance::AwaitingDecision(req) = g2.advance(Budget::unlimited()) else {
+            panic!()
+        };
+        let keep = req
+            .pick_one(&mtg_core::Candidate::Flag {
+                flag: mtg_core::Flag::Keep,
+            })
+            .unwrap();
+        g2.respond(req.player, req.id, keep).unwrap();
+        let hdr = serde_json::json!({"kind":"header","build_id":BUILD.id,"config":cfg,"policy":"develop","mulligans":[0,0,0,0]});
+        let acc = serde_json::json!({"kind":"accepted","input":g2.journal().last().unwrap()});
+        let ftr = serde_json::json!({"kind":"footer","outcome":"host_limit","winner":null,"state_sha256":"00","rule_boundary":0});
+        let raw = |rs: &[serde_json::Value]| {
+            rs.iter()
+                .flat_map(|r| [serde_json::to_vec(r).unwrap(), vec![b'\n']].concat())
+                .collect::<Vec<_>>()
+        };
+        let dec = |b: Vec<u8>| decode_live::<MatchConfig>(*BUILD, std::io::Cursor::new(b));
+        let (mut bad_b, mut unk) = (hdr.clone(), hdr.clone());
+        (bad_b["build_id"], unk["future_field"]) = ("other-build".into(), true.into());
+        for inv in [
+            vec![acc.clone()],
+            vec![ftr.clone()],
+            vec![hdr.clone(), hdr.clone()],
+            vec![hdr.clone(), ftr.clone(), acc.clone()],
+            vec![hdr.clone(), ftr.clone(), ftr],
+            vec![bad_b],
+            vec![unk],
+        ] {
+            assert!(dec(raw(&inv)).is_err());
+        }
         for tail in [
             b"{not-json}\n".as_slice(),
-            b"{\n".as_slice(),
-            br#"{"kind":"accepted","kind":"accepted","input":{}}"#.as_slice(),
+            b"{\n",
+            br#"{"kind":"accepted","kind":"accepted","input":{}}"#,
         ] {
-            let mut bytes = live_bytes(std::slice::from_ref(&header));
-            bytes.extend_from_slice(tail);
-            assert!(decode_live::<MatchConfig>(*BUILD, std::io::Cursor::new(bytes)).is_err());
+            let mut b = raw(std::slice::from_ref(&hdr));
+            b.extend_from_slice(tail);
+            assert!(dec(b).is_err());
         }
-        assert!(
-            replay_live(
-                *BUILD,
-                "commander-foundations-v1",
-                &catalog,
-                std::io::Cursor::new(live_bytes(&[header, accepted.clone(), accepted]))
-            )
-            .is_err()
-        );
-        assert!(
-            decode_live::<MatchConfig>(
-                *BUILD,
-                std::io::Cursor::new(vec![b' '; MAX_LIVE_RECORD_BYTES + 1])
-            )
-            .is_err()
-        );
-    }
-    #[test]
-    fn match_metadata_rejects_trace_bypass_journal_count_and_host_cap_forgery() {
-        let (_, config, _, game) = initial();
-        let mut retained = evidence(&game, config);
-        verify_host_metrics(&retained).unwrap();
-        retained.trace_mode = TraceMode::Compact;
-        assert!(verify_host_metrics(&retained).is_err());
-        retained.trace_mode = TraceMode::Off;
-        retained.decisions = 1;
-        assert!(verify_host_metrics(&retained).is_err());
-        retained.decisions = 0;
-        retained.turns = TURN_LIMIT + 1;
-        assert!(verify_host_metrics(&retained).is_err());
-        retained.turns = TURN_LIMIT;
-        retained.advances = WORK_LIMIT;
-        retained.query_calls = 1;
-        assert!(verify_host_metrics(&retained).is_err());
-        retained.advances = usize::MAX;
-        assert!(verify_host_metrics(&retained).is_err());
-        retained.advances = WORK_LIMIT - 1;
-        verify_host_metrics(&retained).unwrap();
+        let dup = std::io::Cursor::new(raw(&[hdr, acc.clone(), acc]));
+        assert!(replay_live(*BUILD, "commander-foundations-v1", &cat, dup).is_err());
+        assert!(dec(vec![b' '; MAX_LIVE_RECORD_BYTES + 1]).is_err());
     }
 }

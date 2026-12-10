@@ -171,28 +171,33 @@ mod tests {
     fn numeric_actions_follow_exact_wire_order_and_identity() {
         type Object = HandleId<b'o'>;
         assert!(std::mem::size_of::<Object>() <= 16);
-        let mut ids = Vec::new();
-        for seat in 0..4 {
-            for namespace in [None, Some(HYPOTHESIS), Some("table:v2")] {
-                for serial in [
-                    0,
-                    1,
-                    2,
-                    10,
-                    11,
-                    19,
-                    99,
-                    100,
-                    u64::MAX >> 3,
-                    (u64::MAX >> 3) + 1,
-                    u64::MAX,
-                ] {
-                    let id = Object::new(seat, serial, namespace);
-                    assert_eq!(id, Object::parse(&id.to_string()));
-                    ids.push(id);
-                }
-            }
-        }
+        let mut ids: Vec<_> = (0..4)
+            .flat_map(|seat| {
+                [None, Some(HYPOTHESIS), Some("table:v2")]
+                    .into_iter()
+                    .flat_map(move |ns| {
+                        [
+                            0,
+                            1,
+                            2,
+                            10,
+                            11,
+                            19,
+                            99,
+                            100,
+                            u64::MAX >> 3,
+                            (u64::MAX >> 3) + 1,
+                            u64::MAX,
+                        ]
+                        .into_iter()
+                        .map(move |s| {
+                            let id = Object::new(seat, s, ns);
+                            assert_eq!(id, Object::parse(&id.to_string()));
+                            id
+                        })
+                    })
+            })
+            .collect();
         ids.extend(["v0-o01", "v0-o+1", "v1-s0", "v2-o", "v2-o4:search:1", ""].map(Object::parse));
         for a in &ids {
             for b in &ids {

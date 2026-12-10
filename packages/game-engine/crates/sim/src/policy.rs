@@ -22,75 +22,44 @@ pub(crate) fn in_play(object: &mtg_core::VisibleObject) -> bool {
 
 #[cfg(test)]
 fn insert_mana_fixture(catalog: &mut Catalog, definition: mtg_contracts::Definition) {
-    let oracle_id = definition.oracle_id.clone();
-    catalog.definitions.retain(|d| d.oracle_id != oracle_id);
+    let id = definition.oracle_id.clone();
+    catalog.definitions.retain(|d| d.oracle_id != id);
     catalog.definitions.push(definition);
     catalog
         .definitions
         .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    assert!(catalog.definition_by_oracle_id(&oracle_id).is_some());
+    assert!(catalog.definition_by_oracle_id(&id).is_some());
 }
 
 #[cfg(test)]
 fn empty_policy_view() -> mtg_core::PermittedView {
-    let p = mtg_core::Prepared::admit_pod(
-        mtg_compiler::catalog::embedded_catalog("match").unwrap(),
-        mtg_core::MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(3))
-            .unwrap(),
-    )
-    .unwrap();
-    let mut g = mtg_core::Game::new(p);
+    let cat = mtg_compiler::catalog::embedded_catalog("match").unwrap();
+    let cfg = mtg_core::MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(3))
+        .unwrap();
+    let mut g = mtg_core::Game::new(mtg_core::Prepared::admit_pod(cat, cfg).unwrap());
     g.advance(mtg_core::Budget::unlimited());
-    let mtg_core::QueryResult::Complete(mtg_core::QueryValue::Observation(o)) =
+    let mtg_core::QueryResult::Complete(mtg_core::QueryValue::Observation(mut o)) =
         g.observe(PlayerId(3), mtg_core::Budget::unlimited())
     else {
-        panic!("view")
+        panic!()
     };
-    let mut v = o.view;
-    v.objects.clear();
-    v.stack.clear();
-    v.commanders.clear();
-    v
+    (
+        o.view.objects.clear(),
+        o.view.stack.clear(),
+        o.view.commanders.clear(),
+    );
+    o.view
 }
 
 #[cfg(test)]
 fn visible_card(c: &Catalog, name: &str, owner: u8, zone: Zone) -> mtg_core::VisibleObject {
     let d = c.definitions.iter().find(|d| d.name == name).unwrap();
     assert!(c.definition_by_oracle_id(&d.oracle_id).is_some());
-    mtg_core::VisibleObject {
-        entry_selection: None,
-        faces: None,
-        face_down: false,
-        exiled_by: None,
-        phased_out: false,
-        entered_this_turn: false,
-        mana_ability_used: None,
-        attached_to: None,
-        attached_player: None,
-        attachments: vec![],
-        keywords: d.keywords.clone(),
-        granted_abilities: vec![],
-        gained_abilities: vec![],
-        copy_exceptions: vec![],
-        restrictions: vec![],
-        activation_ban: None,
-        token: None,
-        loyalty_counters: 0.into(),
-        loyalty_used_this_turn: false,
-        plus_one_counters: 0.into(),
-        counters: vec![],
-        characteristics: Some(d.characteristics.clone()),
-        names: Some(vec![d.name.clone()]),
-        marked_damage: 0.into(),
-        attack_ready: true,
-        handle: ObjectHandle(name.into()),
-        oracle_id: d.oracle_id.clone(),
-        copied_oracle_id: None,
-        owner: PlayerId(owner),
-        controller: PlayerId(owner),
-        zone,
-        tapped: false,
-    }
+    serde_json::from_value(serde_json::json!({
+        "handle": name, "oracle_id": d.oracle_id, "owner": owner, "controller": owner, "zone": zone,
+        "tapped": false, "attack_ready": true, "marked_damage": "0", "plus_one_counters": "0",
+        "loyalty_counters": "0", "keywords": d.keywords, "characteristics": d.characteristics, "names": [d.name],
+    })).unwrap()
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]

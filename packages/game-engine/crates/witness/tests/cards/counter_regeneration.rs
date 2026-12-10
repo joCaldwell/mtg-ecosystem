@@ -1,550 +1,241 @@
-//! current-cut witnesses for CR 608.2b, 701.6, 701.19, 702.34a and 704.5f–h.
-//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+//! CR 608.2b, 701.6, 701.19, 702.34a, 704.5f-h: counterspells, uncounterable, regeneration shields, Halfling mana.
 use mtg_core::testkit::*;
+use mtg_witness::{check, exec, record, reject_forged, run_cases, setup};
+use std::collections::BTreeMap;
 
-use mtg_witness::record;
+const COUNTERSPELL: &str = record!("cc187110-1148-4090-bbb8-e205694a39f5");
+const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
+const THRUN_THE_LAST_TROLL: &str = record!("1149e5ac-554a-41b1-84ae-bac42579c1aa");
+const MANA_LEAK: &str = record!("c61fe162-2202-4e56-9ba0-393547f9875f");
+const DRUDGE_SKELETONS: &str = record!("c180ed02-07f4-4538-9bea-8c249234a8e2");
+const STIFLE: &str = record!("b3b00911-ece7-4484-bc36-f211ce72b6cc");
+const MENDING_TOUCH: &str = record!("e3172ac0-213c-4da4-8b7a-8f84bc237cde");
+const TERROR: &str = record!("b81f041d-98db-4408-9472-c483e4a502bc");
+const DELIGHTED_HALFLING: &str = record!("f9d3b046-0b95-4103-a630-4b3fb88bb60b");
 
-fn catalog() -> Catalog {
-    let mut catalog = FixtureCatalog::Witness.get().clone();
-    for raw in [
-        record!("0baabe39-72ae-47bd-a095-cbf7eb8a6361"), // Ancient Ziggurat
-        record!("36937483-30cb-449a-8028-75017a124922"), // Boseiju
-        record!("f9d3b046-0b95-4103-a630-4b3fb88bb60b"), // Delighted Halfling
-        record!("215fd0b4-5817-4335-a0ed-1694e44bde41"), // Omen Hawker
-        record!("cc187110-1148-4090-bbb8-e205694a39f5"), // Counterspell
-        record!("3407fe41-fdd3-4119-8f70-4bc4590a379f"), // Negate
-        record!("46665089-aa3d-44c3-964d-6638dfbb5782"), // Essence Scatter
-        record!("b3b00911-ece7-4484-bc36-f211ce72b6cc"), // Stifle
-        record!("2b9557df-7158-4ada-be77-5c346851a568"), // Bind
-        record!("b8fe20ee-d52d-4494-acf4-202808a2a22d"), // Squelch
-        record!("9242cd3e-1a71-4700-8182-9c1005616033"), // Impact Tremors
-        record!("5b2364d7-a811-4595-a1b4-224c70555ffa"), // Raise the Alarm
-        record!("fcc38b0b-d54a-4ecf-96f7-e09709227735"), // Sister of Silence
-        record!("d91b3c6f-f8a1-4859-90ca-22cd79517552"), // Minor Misstep
-        record!("c61fe162-2202-4e56-9ba0-393547f9875f"), // Mana Leak
-        record!("d64b0848-0193-4025-ba62-63ecd8fb9f50"), // Spell Pierce
-        record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4"), // Think Twice
-        record!("e3172ac0-213c-4da4-8b7a-8f84bc237cde"), // Mending Touch
-        record!("c180ed02-07f4-4538-9bea-8c249234a8e2"), // Drudge Skeletons
-        record!("1149e5ac-554a-41b1-84ae-bac42579c1aa"), // Thrun, the Last Troll
-        record!("e4a6c421-bef1-4360-a2dc-ae9c61d86b2f"), // Welding Jar
-        record!("b81f041d-98db-4408-9472-c483e4a502bc"), // Terror
-    ] {
-        match mtg_witness::compile_pinned(raw) {
-            mtg_compiler::CompileResult::Lowered { definition } => {
-                if catalog
-                    .definition_by_oracle_id(&definition.oracle_id)
-                    .is_none()
-                {
-                    catalog.definitions.push(*definition);
-                }
-            }
-            other => {
-                let record: serde_json::Value = serde_json::from_str(raw).unwrap();
-                panic!(
-                    "frozen counter or regeneration witness {}: {other:?}",
-                    record["source"]["name"]
-                );
-            }
-        }
-    }
-    catalog
-        .definitions
-        .sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
-    catalog
+#[test]
+fn counterspell_mana_leak_stifle_and_shield_bypass_scenarios() {
+    run_cases(&[
+        (
+            "counterspell moves normal spell to graveyard",
+            &[COUNTERSPELL, THINK_TWICE],
+            "any; profile=r4-counter-regeneration; 0H Think Twice; 1H Counterspell; 0B Island*3; 1B Island*2; libs Forest*4",
+            "cast 0; pay 2,3; pass; cast 1; chk offer_count=1; t s0; pay 5,6; pass 4; req",
+            "stack=0; zone 0=G0; zone 1=G1; lib 0=4",
+        ),
+        (
+            "counterspell moves flashback spell to exile",
+            &[COUNTERSPELL, THINK_TWICE],
+            "any; profile=r4-counter-regeneration; 0G Think Twice; 1H Counterspell; 0B Island*3; 1B Island*2; libs Forest*4",
+            "cast 0; pay 2..=4; pass; cast 1; t s0; pay 5,6; pass 4; req",
+            "stack=0; zone 0=E; zone 1=G1; lib 0=4",
+        ),
+        (
+            "mana leak declined counters spell",
+            &[THINK_TWICE, MANA_LEAK],
+            "any; profile=r4-counter-regeneration; 0H Think Twice; 1H Mana Leak; 0B Island*5; 1B Island*2; libs Forest*4",
+            "cast 0; pay 2,3; pass; cast 1; t s0; pay 7,8; pass 4; req; chk reason=0:OptionalEffect; recover; opt n; req",
+            "zone 0=G0; lib 0=4",
+        ),
+        (
+            "mana leak paid lets spell resolve",
+            &[THINK_TWICE, MANA_LEAK],
+            "any; profile=r4-counter-regeneration; 0H Think Twice; 1H Mana Leak; 0B Island*5; 1B Island*2; libs Forest*4",
+            "cast 0; pay 2,3; pass; cast 1; t s0; pay 7,8; pass 4; req; chk reason=0:OptionalEffect; recover; opt y; pay 4..=6; req; chk zone 0=S; pass 4; req",
+            "zone 0=G0; lib 0=3",
+        ),
+        (
+            "stifle counters activated ability",
+            &[DRUDGE_SKELETONS, STIFLE],
+            "any; profile=r4-counter-regeneration; 0B Drudge Skeletons; 1H Stifle; 0B Swamp; 1B Island; libs Forest*4",
+            "act 0; pay 2; pass; cast 1; t s0; pay 3; pass 4; req",
+            "stack=0; zone 0=B; tap 2=y",
+        ),
+        (
+            "terror cant be regenerated bypasses shield",
+            &[MENDING_TOUCH, TERROR],
+            "any; profile=r4-counter-regeneration; 0B Grizzly Bears; 0H Mending Touch; 0H Terror; 0B Forest; 0B Swamp*2; libs Forest*4",
+            "play 1 t=0 pay=3; play 2 t=0 pay=4,5",
+            "zone 0=G0",
+        ),
+        (
+            "zero toughness bypasses regeneration shield",
+            &[MENDING_TOUCH],
+            "any; profile=r4-counter-regeneration; 0B Grizzly Bears; 0H Mending Touch; 0H Disfigure; 0B Forest; 0B Swamp*2; libs Forest*4",
+            "play 1 t=0 pay=3; play 2 t=0 pay=4",
+            "zone 0=G0",
+        ),
+    ]);
 }
 
-fn board() -> Board {
-    Board::new(catalog(), "r4-counter-regeneration").step(TurnStep::PrecombatMain)
-}
-
-const Q: u64 = u64::MAX;
-const P0: PlayerId = PlayerId(0);
-const P1: PlayerId = PlayerId(1);
-
-fn add(board: Board, name: &str, controller: PlayerId, hand: bool) -> Board {
-    board.permanent_or_hand(name, controller.0, controller.0, hand)
-}
-
-fn select(game: &mut Game, candidate: Candidate<Rules>) {
-    let request = Driver::request(game, Q);
-    let answer = request.pick_one(&candidate).unwrap();
-    game.respond(request.player, request.id, answer).unwrap();
-}
-
-fn cast_on(game: &mut Game, card: u32, land: &[u32], target: ObjectId) {
-    Driver::cast(game, CardId(card));
-    select(game, Candidate::Object { object: target });
-    Driver::pay(game, land);
-}
-
-fn counter(game: &mut Game, card: u32, land: &[u32]) -> StackId {
-    let target = game.state.rules.stack[0].id;
-    Driver::pass(game);
-    Driver::cast(game, CardId(card));
-    let request = Driver::request(game, Q);
-    assert_eq!(request.candidates, [Candidate::Stack { stack: target }]);
-    let permitted = game.next_test_viewer_decision();
+#[test]
+fn uncounterable_outcome_regeneration_forgeries_and_halfling_mana() {
+    // Thrun uncounterable: CounterPrevented outcome, viewer Candidate::Stack check, forged "countered" rejected.
+    let mut g = setup(
+        &[THRUN_THE_LAST_TROLL, COUNTERSPELL],
+        "any; profile=r4-counter-regeneration; 0H Thrun, the Last Troll; 1H Counterspell; 0B Forest*4; 1B Island*2; libs Forest*4",
+    );
+    exec(&mut g, "cast 0; pay 2..=5");
+    let target = g.state.rules.stack[0].id;
+    exec(&mut g, "pass; cast 1; req");
     assert!(matches!(
-        permitted.candidates.as_slice(),
+        g.next_test_viewer_decision().candidates.as_slice(),
         [Candidate::Stack { .. }]
     ));
-    select(game, Candidate::Stack { stack: target });
-    Driver::pay(game, land);
-    target
-}
-
-fn pass_round(game: &mut Game) {
-    for _ in game.live_players() {
-        Driver::pass(game);
-    }
-}
-
-fn resolve(game: &mut Game) {
-    pass_round(game);
-    assert_eq!(Driver::request(game, Q).reason, Reason::Priority);
-}
-
-fn zone(game: &Game, card: u32) -> Zone {
-    game.current(Driver::object(game, card)).unwrap().zone
-}
-
-#[test]
-fn counter_regeneration_spell_moves_to_graveyard_and_flashback_to_exile() {
-    for flashback in [false, true] {
-        let board = board().card(
-            "Think Twice",
-            0,
-            0,
-            if flashback {
-                Zone::Graveyard { owner: P0 }
-            } else {
-                Zone::Hand { owner: P0 }
-            },
-        );
-        let mut game = Game::new(
-            add(
-                add(
-                    add(
-                        add(
-                            add(add(board, "Counterspell", P1, true), "Island", P0, false),
-                            "Island",
-                            P0,
-                            false,
-                        ),
-                        "Island",
-                        P0,
-                        false,
-                    ),
-                    "Island",
-                    P1,
-                    false,
-                ),
-                "Island",
-                P1,
-                false,
-            )
-            .libraries("Forest", 4)
-            .prepare(),
-        );
-        Driver::cast(&mut game, CardId(0));
-        Driver::pay(&mut game, if flashback { &[2, 3, 4] } else { &[2, 3] });
-        counter(&mut game, 1, &[5, 6]);
-        resolve(&mut game);
-        assert!(game.state.rules.stack.is_empty());
-        assert_eq!(
-            zone(&game, 0),
-            if flashback {
-                Zone::Exile
-            } else {
-                Zone::Graveyard { owner: P0 }
-            }
-        );
-        assert_eq!(zone(&game, 1), Zone::Graveyard { owner: P1 });
-        assert_eq!(game.state.rules.libraries[&P0].len(), 4);
-    }
-}
-
-fn reject(game: &Game, tamper: impl FnOnce(&mut serde_json::Value), expected: &str) {
-    let mut forged: serde_json::Value = serde_json::from_str(&game.snapshot().unwrap()).unwrap();
-    tamper(&mut forged["state"]);
-    forged["state_sha256"] = mtg_contracts::digest(&forged["state"]).unwrap().into();
-    let error = Game::restore(game.prepared.as_ref().clone(), &forged.to_string())
-        .err()
-        .expect("forged state restored");
-    assert!(error.contains(expected), "{error}");
-}
-
-#[test]
-fn counter_regeneration_uncounterable_spell_is_legal_but_cannot_be_removed() {
-    let mut board = add(
-        add(board(), "Thrun, the Last Troll", P0, true),
-        "Counterspell",
-        P1,
-        true,
-    );
-    for _ in 0..4 {
-        board = add(board, "Forest", P0, false);
-    }
-    for _ in 0..2 {
-        board = add(board, "Island", P1, false);
-    }
-    let mut game = Game::new(board.libraries("Forest", 4).prepare());
-    Driver::cast(&mut game, CardId(0));
-    Driver::pay(&mut game, &[2, 3, 4, 5]);
-    let target = counter(&mut game, 1, &[6, 7]);
-    pass_round(&mut game);
+    exec(&mut g, "t s0; pay 6,7; pass 4");
     for _ in 0..50 {
-        if matches!(&game.state.rules.frame, Frame::Resolve { frame } if frame.cursor == 1) {
+        if matches!(&g.state.rules.frame, Frame::Resolve { frame } if frame.cursor == 1) {
             break;
         }
-        game.advance(Budget::new(1));
+        g.advance(Budget::new(1));
     }
-    let Frame::Resolve { frame } = &game.state.rules.frame else {
-        panic!("counter outcome missing")
+    let Frame::Resolve { frame } = &g.state.rules.frame else {
+        panic!("resolve")
     };
     assert!(
         matches!(frame.outcomes.as_slice(), [InstructionOutcome::CounterPrevented { target: id }] if *id == target)
     );
-    assert_eq!(zone(&game, 0), Zone::Stack);
-    reject(
-        &game,
-        |rules| {
-            let outcome = &mut rules["frame"]["frame"]["outcomes"][0];
-            outcome["outcome"] = "countered".into();
-            outcome["movement"] = serde_json::Value::Null;
+    check(&g, "zone 0=S");
+    reject_forged(
+        &g,
+        |s| {
+            s["frame"]["frame"]["outcomes"][0]["outcome"] = "countered".into();
+            s["frame"]["frame"]["outcomes"][0]["movement"] = serde_json::Value::Null;
         },
         "snapshot counter outcome invariant",
     );
-    Driver::request(&mut game, Q);
-    resolve(&mut game);
-    assert_eq!(zone(&game, 0), Zone::Battlefield);
-}
+    exec(&mut g, "req; pass 4; req; chk zone 0=B");
 
-#[test]
-fn counter_regeneration_mana_leak_offers_the_spell_controller_live_payment() {
-    for pay in [false, true] {
-        let mut board = add(add(board(), "Think Twice", P0, true), "Mana Leak", P1, true);
-        for _ in 0..5 {
-            board = add(board, "Island", P0, false);
-        }
-        for _ in 0..2 {
-            board = add(board, "Island", P1, false);
-        }
-        let mut game = Game::new(board.libraries("Forest", 4).prepare());
-        Driver::cast(&mut game, CardId(0));
-        Driver::pay(&mut game, &[2, 3]);
-        counter(&mut game, 1, &[7, 8]);
-        pass_round(&mut game);
-        let offer = Driver::request(&mut game, Q);
-        assert_eq!((offer.player, offer.reason), (P0, Reason::OptionalEffect));
-        assert_recoverable((&game).into());
-        select(
-            &mut game,
-            Candidate::Flag {
-                flag: if pay { Flag::Accept } else { Flag::Decline },
-            },
-        );
-        if pay {
-            Driver::pay(&mut game, &[4, 5, 6]);
-        }
-        assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
-        if pay {
-            assert_eq!(zone(&game, 0), Zone::Stack);
-            resolve(&mut game);
-        }
-        assert_eq!(zone(&game, 0), Zone::Graveyard { owner: P0 });
-        assert_eq!(
-            game.state.rules.libraries[&P0].len(),
-            if pay { 3 } else { 4 }
-        );
-        assert_recoverable((&game).into());
-    }
-}
-
-#[test]
-fn counter_regeneration_ability_counter_removes_only_the_invocation() {
-    let mut game = Game::new(
-        add(
-            add(
-                add(
-                    add(board(), "Drudge Skeletons", P0, false),
-                    "Stifle",
-                    P1,
-                    true,
-                ),
-                "Swamp",
-                P0,
-                false,
-            ),
-            "Island",
-            P1,
-            false,
-        )
-        .libraries("Forest", 4)
-        .prepare(),
+    // Regeneration shield clears damage, taps recipient, consumes 1 of 2 shields, rejects 4 forged states & handles concede mid-batch.
+    let mut g = setup(
+        &[MENDING_TOUCH],
+        "any; profile=r4-counter-regeneration; 1B Colossal Dreadmaw; 0H Lightning Bolt; 0H Mending Touch; 0H Murder; 0B Mountain; 0B Forest; 0B Swamp*3; 0B Grizzly Bears; 0H Mending Touch; 0B Forest; libs Forest*4",
     );
-    let source = Driver::object(&game, 0);
-    Driver::action(
-        &mut game,
-        Action::ActivateAbility {
-            object: source,
-            ability: ActivatedAbilityIdentity::Printed { index: 0 },
-        },
+    let (target, other) = (g.obj(0), g.obj(9));
+    exec(
+        &mut g,
+        "play 1 t=0 pay=4; chk dmg 0=3; play 2 t=0 pay=5; restore",
     );
-    Driver::pay(&mut game, &[2]);
-    counter(&mut game, 1, &[3]);
-    resolve(&mut game);
-    assert!(game.state.rules.stack.is_empty());
-    assert!(game.state.rules.effects.is_empty());
-    assert!(game.current(Driver::object(&game, 2)).unwrap().tapped);
-    assert_eq!(zone(&game, 0), Zone::Battlefield);
-}
-
-#[test]
-fn counter_regeneration_shield_clears_damage_and_taps_only_its_recipient() {
-    let mut board = add(board(), "Colossal Dreadmaw", P1, false);
-    for (name, hand) in [
-        ("Lightning Bolt", true),
-        ("Mending Touch", true),
-        ("Murder", true),
-        ("Mountain", false),
-        ("Forest", false),
-        ("Swamp", false),
-        ("Swamp", false),
-        ("Swamp", false),
-        ("Grizzly Bears", false),
-        ("Mending Touch", true),
-        ("Forest", false),
-    ] {
-        board = add(board, name, P0, hand);
-    }
-    let mut game = Game::new(board.libraries("Forest", 4).prepare());
-    let target = Driver::object(&game, 0);
-    cast_on(&mut game, 1, &[4], target);
-    resolve(&mut game);
-    assert_eq!(game.current(target).unwrap().marked_damage, 3.into());
-    cast_on(&mut game, 2, &[5], target);
-    resolve(&mut game);
-    let restored = restore_snapshot(&game, &game.snapshot().unwrap());
-    assert_eq!(
-        restored.state_digest().unwrap(),
-        game.state_digest().unwrap()
-    );
-    reject(
-        &game,
-        |rules| rules["effects"][0]["kind"]["target"]["incarnation"] = 999.into(),
+    reject_forged(
+        &g,
+        |s| s["effects"][0]["kind"]["target"]["incarnation"] = 999.into(),
         "effect definition/provenance invariant",
     );
-    reject(
-        &game,
-        |rules| rules["effects"][0]["duration"]["turn"] = 0.into(),
+    reject_forged(
+        &g,
+        |s| s["effects"][0]["duration"]["turn"] = 0.into(),
         "effect state identity invariant",
     );
-    // After the invocation leaves, only replay can prove the original
-    // selection against a forged recipient and its matching public handles.
-    assert!(game.state.rules.stack.is_empty());
-    let other = Driver::object(&game, 9);
     let handles: Vec<_> = (0..4)
-        .map(|viewer| game.handle_for(PlayerId(viewer), other).unwrap())
+        .map(|v| g.handle_for(PlayerId(v), other).unwrap())
         .collect();
-    reject(
-        &game,
-        |rules| {
-            rules["effects"][0]["kind"]["target"] = serde_json::to_value(other).unwrap();
-            rules["effects"][0]["target_handles"] = serde_json::to_value(handles).unwrap();
+    reject_forged(
+        &g,
+        |s| {
+            s["effects"][0]["kind"]["target"] = serde_json::to_value(other).unwrap();
+            s["effects"][0]["target_handles"] = serde_json::to_value(&handles).unwrap();
         },
         "snapshot is not reachable from this scenario's accepted inputs",
     );
-    let shield = game.state.rules.effects[0].id;
-    cast_on(&mut game, 10, &[11], target);
-    resolve(&mut game);
-    assert_eq!(game.state.rules.effects.len(), 2);
-    let next_shield = game.state.rules.effects[1].id;
-    game.actual_journal = Some(Box::default());
-    cast_on(&mut game, 3, &[6, 7, 8], target);
-    pass_round(&mut game);
+    let shield = g.state.rules.effects[0].id;
+    exec(&mut g, "play 10 t=0 pay=11");
+    let next_shield = g.state.rules.effects[1].id;
+    g.actual_journal = Some(Box::default());
+    exec(&mut g, "play 3 t=0 pay=6..=8 prio; pass 4");
     for _ in 0..32 {
-        if matches!(game.state.rules.frame, Frame::SettleBatch { .. }) {
+        if matches!(g.state.rules.frame, Frame::SettleBatch { .. }) {
             break;
         }
-        game.advance(Budget::new(1));
+        g.advance(Budget::new(1));
     }
-    assert!(matches!(game.state.rules.frame, Frame::SettleBatch { .. }));
-    assert_recoverable((&game).into());
-    reject(
-        &game,
-        |state| {
-            state["frame"]["batch"]["occurrences"][0]["object"] =
-                serde_json::to_value(other).unwrap();
-        },
+    assert!(matches!(g.state.rules.frame, Frame::SettleBatch { .. }));
+    assert_recoverable((&g).into());
+    reject_forged(
+        &g,
+        |s| s["frame"]["batch"]["occurrences"][0]["object"] = serde_json::to_value(other).unwrap(),
         "event batch producer mismatch",
     );
-    let mut departed = restore_snapshot(&game, &game.snapshot().unwrap());
-    departed.concede(P1).unwrap();
-    assert_recoverable((&departed).into());
-    assert_eq!(Driver::request(&mut departed, Q).reason, Reason::Priority);
-    assert!(!departed.is_live(P1));
-    assert_eq!(departed.zone(target), None);
-    assert!(departed.state.rules.effects.is_empty());
-    assert_recoverable((&departed).into());
-
-    assert_eq!(Driver::request(&mut game, Q).reason, Reason::Priority);
-    let creature = game.current(target).unwrap();
-    assert_eq!(creature.zone, Zone::Battlefield);
-    assert!(creature.tapped);
-    assert_eq!(creature.marked_damage, Quantity::zero());
-    assert!(matches!(&game.state.rules.effects[..], [effect] if effect.id == next_shield));
-    let journal = game.actual_journal.take().unwrap();
-    let regeneration_tap = journal
-        .actuals
-        .iter()
-        .find(|member| {
-            matches!(member.facet(FacetKind::TapStatus),
-            Some(Facet::TapStatus { object, tapped: true, .. }) if *object == target)
-        })
-        .expect("regeneration tapped the creature");
-    assert_eq!(
-        regeneration_tap.lineage.as_ref().unwrap().resolved_effect,
-        Some(shield)
+    let mut dep = restore_snapshot(&g, &g.snapshot().unwrap());
+    exec(
+        &mut dep,
+        "concede 1; recover; req; chk reason=Priority; chk live 1=n; recover",
     );
-    assert!(regeneration_tap.produced_by_effect());
-    assert_recoverable((&game).into());
-}
+    assert!(dep.zone(target).is_none() && dep.state.rules.effects.is_empty());
+    exec(
+        &mut g,
+        "req; chk reason=Priority; chk zone 0=B; chk tap 0=y; chk dmg 0=0; recover",
+    );
+    assert!(matches!(&g.state.rules.effects[..], [e] if e.id == next_shield));
+    let tap = g.actual_journal.take().unwrap().actuals.into_iter().find(|m| matches!(m.facet(FacetKind::TapStatus), Some(Facet::TapStatus { object, tapped: true, .. }) if *object == target)).unwrap();
+    assert!(
+        tap.lineage.as_ref().unwrap().resolved_effect == Some(shield) && tap.produced_by_effect()
+    );
 
-#[test]
-fn counter_regeneration_forbidden_destruction_and_zero_toughness_bypass_shields() {
-    for (lethal, lands) in [("Terror", &[4, 5][..]), ("Disfigure", &[4][..])] {
-        let mut board = board();
-        for (name, hand) in [
-            ("Grizzly Bears", false),
-            ("Mending Touch", true),
-            (lethal, true),
-            ("Forest", false),
-            ("Swamp", false),
-            ("Swamp", false),
-        ] {
-            board = add(board, name, P0, hand);
-        }
-        let mut game = Game::new(board.libraries("Forest", 4).prepare());
-        let target = Driver::object(&game, 0);
-        cast_on(&mut game, 1, &[3], target);
-        resolve(&mut game);
-        assert_eq!(game.state.rules.effects.len(), 1);
-        cast_on(&mut game, 2, lands, target);
-        resolve(&mut game);
-        assert_eq!(zone(&game, 0), Zone::Graveyard { owner: P0 });
-        assert!(!game.state.rules.effects.iter().any(|effect| {
-            matches!(effect.kind, ResolvedEffectKind::RegenerationShield { .. })
-        }));
-    }
-}
-
-fn finish_mana(game: &mut Game) {
+    // Delighted Halfling: restricted mana protects legendary Isamaru, cannot pay nonlegendary Elves.
+    let mut g = setup(
+        &[DELIGHTED_HALFLING, COUNTERSPELL],
+        "any; profile=r4-counter-regeneration; 0B Delighted Halfling; 0H Isamaru, Hound of Konda; 0H Llanowar Elves; 0B Forest; 1H Counterspell; 1B Island*2; libs Forest*4",
+    );
+    exec(&mut g, "mana 0; pick 1; col W; mana 3; restore");
+    let bucket = g.state.rules.players[0].restricted_mana.clone();
+    assert_eq!(bucket.len(), 1);
+    let mut nonleg = restore_snapshot(&g, &g.snapshot().unwrap());
+    exec(&mut nonleg, "cast 2");
+    let Shape::Pay { pool, .. } = nonleg.req().shape else {
+        panic!("pay")
+    };
+    assert!(pool.restricted.is_empty());
     Driver::answer(
-        game,
-        Q,
+        &mut nonleg,
+        u64::MAX,
         Answer::Pay {
             pay: PayAnswer::Finish {
                 undo_on_failure: true,
             },
         },
     );
-}
-
-fn spend_witness(
-    game: &mut Game,
-    unrestricted: std::collections::BTreeMap<Color, Quantity>,
-    restricted: Vec<mtg_contracts::RestrictedMana>,
-) {
     Driver::answer(
-        game,
-        Q,
-        Answer::Pay {
-            pay: PayAnswer::SpendRestricted {
-                unrestricted,
-                restricted,
-            },
-        },
-    );
-}
-
-fn witness_pool(game: &mut Game) -> ManaPool {
-    let decision = Driver::request(game, Q);
-    let Shape::Pay { pool, .. } = decision.shape else {
-        panic!("expected a payment window")
-    };
-    pool
-}
-
-fn priority_mana(game: &mut Game, card: u32) {
-    Driver::action(
-        game,
-        Action::ActivateMana {
-            object: Driver::object(game, card),
-        },
-    );
-}
-
-fn round_trip(game: &Game) -> Game {
-    game.validate_state().unwrap();
-    let raw = game.snapshot().unwrap();
-    let restored = restore_snapshot(game, &raw);
-    assert_eq!(restored.snapshot().unwrap(), raw);
-    restored
-}
-
-#[test]
-fn halfling_mana_pays_for_and_protects_only_a_legendary_spell() {
-    use std::collections::BTreeMap;
-    let board = board()
-        .permanent_or_hand("Delighted Halfling", 0, 0, false)
-        .permanent_or_hand("Isamaru, Hound of Konda", 0, 0, true)
-        .permanent_or_hand("Llanowar Elves", 0, 0, true)
-        .permanent_or_hand("Forest", 0, 0, false)
-        .permanent_or_hand("Counterspell", 1, 1, true)
-        .permanent_or_hand("Island", 1, 1, false)
-        .permanent_or_hand("Island", 1, 1, false);
-    let mut game = Game::new(board.libraries("Forest", 4).prepare());
-    priority_mana(&mut game, 0);
-    select(
-        &mut game,
-        Candidate::ManaAbility {
-            ability: mtg_core::ManaAbilityIdentity::Printed { index: 1 },
-        },
-    );
-    select(&mut game, Candidate::Color { color: Color::W });
-    priority_mana(&mut game, 3);
-    let mut game = round_trip(&game);
-    let bucket = game.state.rules.players[0].restricted_mana.clone();
-    assert_eq!(bucket.len(), 1);
-
-    let mut nonlegendary = round_trip(&game);
-    Driver::cast(&mut nonlegendary, CardId(2));
-    assert!(witness_pool(&mut nonlegendary).restricted.is_empty());
-    finish_mana(&mut nonlegendary);
-    Driver::answer(
-        &mut nonlegendary,
-        Q,
+        &mut nonleg,
+        u64::MAX,
         Answer::Pay {
             pay: PayAnswer::Spend {
                 unrestricted: BTreeMap::from([(Color::G, 1.into())]),
             },
         },
     );
-    Driver::request(&mut nonlegendary, Q);
-    assert!(!nonlegendary.state.rules.stack[0].mana_uncounterable);
-    assert_eq!(nonlegendary.state.rules.players[0].restricted_mana, bucket);
-    assert_recoverable((&nonlegendary).into());
-
-    Driver::cast(&mut game, CardId(1));
-    assert_eq!(witness_pool(&mut game).restricted, bucket);
-    finish_mana(&mut game);
-    spend_witness(&mut game, BTreeMap::new(), bucket);
-    Driver::request(&mut game, Q);
-    assert!(game.state.rules.stack[0].mana_uncounterable);
-    counter(&mut game, 4, &[5, 6]);
-    resolve(&mut game);
-    assert_eq!(game.state.rules.stack.len(), 1);
-    assert_recoverable((&game).into());
+    exec(&mut nonleg, "req; recover");
+    assert!(
+        !nonleg.state.rules.stack[0].mana_uncounterable
+            && nonleg.state.rules.players[0].restricted_mana == bucket
+    );
+    exec(&mut g, "cast 1");
+    let Shape::Pay { pool, .. } = g.req().shape else {
+        panic!("pay")
+    };
+    assert_eq!(pool.restricted, bucket);
+    Driver::answer(
+        &mut g,
+        u64::MAX,
+        Answer::Pay {
+            pay: PayAnswer::Finish {
+                undo_on_failure: true,
+            },
+        },
+    );
+    Driver::answer(
+        &mut g,
+        u64::MAX,
+        Answer::Pay {
+            pay: PayAnswer::SpendRestricted {
+                unrestricted: BTreeMap::new(),
+                restricted: bucket,
+            },
+        },
+    );
+    exec(&mut g, "req");
+    assert!(g.state.rules.stack[0].mana_uncounterable);
+    exec(
+        &mut g,
+        "pass; cast 4; t s0; pay 5,6; pass 4; req; chk stack=1; recover",
+    );
 }

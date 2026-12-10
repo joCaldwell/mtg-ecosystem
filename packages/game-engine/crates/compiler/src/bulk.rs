@@ -695,141 +695,121 @@ mod tests {
     use super::*;
     use std::io::Cursor;
 
-    #[test]
-    fn stage1d_bulk_intake_rejects_oversize_duplicate_identity_and_hash_drift() {
-        let mut reader = Cursor::new(b"0123456789\n");
-        assert!(
-            read_line(&mut reader, &mut Vec::new(), 5)
-                .unwrap_err()
-                .contains("limit")
-        );
-        // Reject a superseded header before any row is read.
-        assert!(crate::ingest::current_manifest(crate::tests::SUPERSEDED).is_err());
-        let header = crate::fixtures::CURRENT_HEADER.as_bytes().to_vec();
-        let mut accepted = accepted_manifest(line_text(&header).unwrap())
-            .unwrap()
-            .clone();
-        // A current-cut row out of its pinned population fails at its line.
-        let raw =
-            include_str!("../../../tests/fixtures/cards/49be65fd-3755-410d-b0dc-2e5861ea2552.json");
-        let row = [raw.trim_end().as_bytes(), b"\n"].concat();
-        assert!(
-            intake(Cursor::new(row), header.clone(), &accepted)
-                .unwrap_err()
-                .starts_with("archive line 2:")
-        );
-        // The full-file pin is checked before the population and digests.
-        assert!(
-            intake(Cursor::new(b""), header.clone(), &accepted)
-                .unwrap_err()
-                .contains("full-file SHA-256 mismatch")
-        );
-        accepted.file_sha256 = sha256(&header);
-        assert!(
-            intake(Cursor::new(b""), header, &accepted)
-                .unwrap_err()
-                .contains("population, size or ordered digest mismatch")
-        );
-    }
-
-    /// Stage `names`, each holding `body` followed by its own name.
-    fn stage_files(
-        stage: &Path,
-        names: &[&'static str],
-        body: &str,
-    ) -> Result<((), StagedFiles), String> {
-        let mut files = vec![];
-        for name in names {
-            let proof = write_payload(&stage.join(name), 64, |w| {
-                Ok(w.write_all(format!("{body}{name}").as_bytes())?)
-            })
-            .map_err(PayloadError::into_message)?;
-            files.push((*name, proof));
-        }
-        Ok(((), files))
+    fn stage(s: &Path, names: &[&'static str], body: &str) -> Result<((), StagedFiles), String> {
+        Ok((
+            (),
+            names
+                .iter()
+                .map(|&n| {
+                    Ok((
+                        n,
+                        write_payload(&s.join(n), 64, |w| {
+                            Ok(w.write_all(format!("{body}{n}").as_bytes())?)
+                        })
+                        .map_err(PayloadError::into_message)?,
+                    ))
+                })
+                .collect::<Result<_, String>>()?,
+        ))
     }
 
     fn scratch(label: &str) -> std::path::PathBuf {
-        for attempt in 0.. {
-            let parent =
-                std::env::temp_dir().join(format!("mtg-{label}-{}-{attempt}", std::process::id()));
-            match fs::create_dir(&parent) {
-                Ok(()) => return parent,
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => panic!("cannot create {}: {e}", parent.display()),
-            }
-        }
-        unreachable!()
+        let p = std::env::temp_dir().join(format!("mtg-{label}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir(&p).unwrap();
+        p
     }
 
-    const BUNDLE: [&str; 5] = BUNDLE_FILES;
+    fn check_bundle(path: &Path, body: &str) {
+        assert!(
+            fs::read_dir(path).unwrap().count() == BUNDLE_FILES.len()
+                && BUNDLE_FILES
+                    .iter()
+                    .all(|n| fs::read(path.join(n)).unwrap() == format!("{body}{n}").as_bytes())
+        );
+    }
 
     #[test]
-    fn failed_or_tampered_stage_exposes_nothing() {
+    fn intake_failures_and_concurrent_publish() {
+        assert!(
+            read_line(&mut Cursor::new(b"0123456789\n"), &mut Vec::new(), 5)
+                .unwrap_err()
+                .contains("limit")
+        );
+        assert!(crate::ingest::current_manifest(crate::tests::SUPERSEDED).is_err());
+        let hdr = crate::fixtures::CURRENT_HEADER.as_bytes().to_vec();
+        let mut acc = accepted_manifest(line_text(&hdr).unwrap()).unwrap().clone();
+        let row = [
+            include_str!("../../../tests/fixtures/cards/837182db-1bf3-4a2c-bd01-1af9d9873561.json")
+                .trim_end()
+                .as_bytes(),
+            b"\n",
+        ]
+        .concat();
+        assert!(
+            intake(Cursor::new(row), hdr.clone(), &acc)
+                .unwrap_err()
+                .starts_with("archive line 2:")
+        );
+        assert!(
+            intake(Cursor::new(b""), hdr.clone(), &acc)
+                .unwrap_err()
+                .contains("full-file SHA-256 mismatch")
+        );
+        acc.file_sha256 = sha256(&hdr);
+        assert!(
+            intake(Cursor::new(b""), hdr, &acc)
+                .unwrap_err()
+                .contains("population, size or ordered digest mismatch")
+        );
+
         let parent = scratch("bundle-failed");
         let dest = parent.join("bundle");
-        let failed = publish(&dest, true, |stage: &Path| {
-            stage_files(stage, &BUNDLE[..3], "")?;
+        let Err(PublishError::Write(e, st)) = publish(&dest, true, |s| {
+            stage(s, &BUNDLE_FILES[..3], "")?;
             Err::<((), StagedFiles), _>("interrupted".to_owned())
-        });
-        let Err(PublishError::Write(e, stage)) = failed else {
-            panic!("expected a staged write failure");
+        }) else {
+            panic!()
         };
-        assert_eq!(e, "interrupted");
-        assert_eq!(fs::read_dir(stage).unwrap().count(), 3);
-        let tampered = publish(&dest, true, |stage: &Path| {
-            let staged = stage_files(stage, &BUNDLE, "")?;
-            fs::write(stage.join("outcomes.jsonl"), b"tampered").map_err(|e| e.to_string())?;
-            Ok::<_, String>(staged)
+        assert!(e == "interrupted" && fs::read_dir(st).unwrap().count() == 3);
+        let tamp = publish(&dest, true, |s| {
+            let st = stage(s, &BUNDLE_FILES, "")?;
+            fs::write(s.join("outcomes.jsonl"), b"tampered").map_err(|e| e.to_string())?;
+            Ok::<_, String>(st)
         });
-        assert!(matches!(tampered, Err(PublishError::Destination(_))));
-        assert!(!dest.exists());
-        assert_eq!(list_stages(&parent).unwrap().len(), 2);
+        assert!(
+            matches!(tamp, Err(PublishError::Destination(_)))
+                && !dest.exists()
+                && list_stages(&parent).unwrap().len() == 2
+        );
         fs::remove_dir_all(parent).unwrap();
-    }
 
-    #[test]
-    fn concurrent_publishers_keep_the_winner_and_leave_foreign_stages_alone() {
         use std::os::unix::fs::MetadataExt;
         let parent = scratch("bundle-race");
         let dest = parent.join("bundle");
         let foreign = create_stage(&parent, dest.file_name().unwrap()).unwrap();
-        stage_files(&foreign, &BUNDLE, "foreign ").unwrap();
-        let rendezvous = std::sync::Barrier::new(2);
-        std::thread::scope(|scope| {
-            let publish_bundle = || {
-                publish(&dest, true, |stage| {
-                    let files = stage_files(stage, &BUNDLE, "")?;
-                    let inode = fs::metadata(stage).unwrap().ino();
-                    rendezvous.wait();
-                    Ok::<_, String>((inode, files.1))
+        stage(&foreign, &BUNDLE_FILES, "foreign ").unwrap();
+        let bar = std::sync::Barrier::new(2);
+        std::thread::scope(|sc| {
+            let run = || {
+                publish(&dest, true, |s| {
+                    let f = stage(s, &BUNDLE_FILES, "")?;
+                    let ino = fs::metadata(s).unwrap().ino();
+                    bar.wait();
+                    Ok::<_, String>((ino, f.1))
                 })
                 .unwrap()
             };
-            let first = scope.spawn(publish_bundle);
-            let second = scope.spawn(publish_bundle);
-            let inodes = [first.join().unwrap(), second.join().unwrap()];
-            assert_ne!(inodes[0], inodes[1]);
-            assert!(inodes.contains(&fs::metadata(&dest).unwrap().ino()));
+            let (a, b) = (sc.spawn(run), sc.spawn(run));
+            let inos = [a.join().unwrap(), b.join().unwrap()];
+            assert!(inos[0] != inos[1] && inos.contains(&fs::metadata(&dest).unwrap().ino()));
         });
-        assert_bundle(&dest, "");
-        assert_bundle(&foreign, "foreign ");
+        check_bundle(&dest, "");
+        check_bundle(&foreign, "foreign ");
         let stages = list_stages(&parent).unwrap();
-        assert_eq!(stages.len(), 2);
-        assert!(stages.contains(&foreign));
-        let retry = stages.iter().find(|stage| **stage != foreign).unwrap();
-        assert_bundle(retry, "");
+        assert!(stages.len() == 2 && stages.contains(&foreign));
+        check_bundle(stages.iter().find(|s| **s != foreign).unwrap(), "");
         fs::remove_dir_all(parent).unwrap();
-    }
-
-    fn assert_bundle(path: &Path, body: &str) {
-        assert_eq!(fs::read_dir(path).unwrap().count(), BUNDLE.len());
-        for name in BUNDLE {
-            assert_eq!(
-                fs::read(path.join(name)).unwrap(),
-                format!("{body}{name}").as_bytes()
-            );
-        }
     }
 
     const PAUSE_AT: &str = "MTG_TEST_BULK_PAUSE_AT";
@@ -847,18 +827,18 @@ mod tests {
     #[test]
     fn publication_kill_child() {
         if let Some(out) = std::env::var_os(CHILD_DEST) {
-            publish(Path::new(&out), true, |stage| {
+            publish(Path::new(&out), true, |s| {
                 if std::env::var(PAUSE_AT).as_deref() == Ok("mid-write") {
-                    write_payload(&stage.join("catalog.json"), 64, |writer| {
-                        writer.write_all(b"partial")?;
-                        writer.flush()?;
+                    write_payload(&s.join("catalog.json"), 64, |w| {
+                        w.write_all(b"partial")?;
+                        w.flush()?;
                         publication_boundary("mid-write");
                         Ok(())
                     })
                     .map_err(PayloadError::into_message)?;
-                    panic!("mid-write hook returned");
+                    panic!();
                 }
-                stage_files(stage, &BUNDLE, "")
+                stage(s, &BUNDLE_FILES, "")
             })
             .unwrap();
         }
@@ -872,7 +852,6 @@ mod tests {
             sync::mpsc,
             time::Duration,
         };
-
         for site in [
             "after-mkdir",
             "mid-write",
@@ -894,38 +873,39 @@ mod tests {
                 .spawn()
                 .unwrap();
             let stdout = child.stdout.take().unwrap();
-            let (send, receive) = mpsc::channel();
-            let reader = std::thread::spawn(move || {
-                let message = format!("ready for SIGKILL at {site}");
-                let reached = BufReader::new(stdout)
-                    .lines()
-                    .map_while(Result::ok)
-                    .any(|line| line.contains(&message));
-                send.send(reached).ok();
+            let (tx, rx) = mpsc::channel();
+            let rd = std::thread::spawn(move || {
+                let msg = format!("ready for SIGKILL at {site}");
+                tx.send(
+                    BufReader::new(stdout)
+                        .lines()
+                        .map_while(Result::ok)
+                        .any(|l| l.contains(&msg)),
+                )
+                .ok();
             });
-            let reached = receive.recv_timeout(Duration::from_secs(15));
+            let reached = rx.recv_timeout(Duration::from_secs(15));
             child.kill().unwrap();
             let status = child.wait().unwrap();
-            reader.join().unwrap();
-            assert_eq!(reached, Ok(true), "{site}");
-            assert_eq!(status.signal(), Some(9), "{site}");
-            assert_eq!(dest.exists(), site == "after-rename", "{site}");
+            rd.join().unwrap();
+            assert_eq!(
+                (reached, status.signal(), dest.exists()),
+                (Ok(true), Some(9), site == "after-rename"),
+                "{site}"
+            );
             if dest.exists() {
-                assert_bundle(&dest, "");
+                check_bundle(&dest, "");
             }
             let stages = list_stages(&parent).unwrap();
             assert_eq!(stages.len(), usize::from(site != "after-rename"), "{site}");
-            publish(&dest, true, |stage| stage_files(stage, &BUNDLE, "")).unwrap();
-            assert_bundle(&dest, "");
+            publish(&dest, true, |s| stage(s, &BUNDLE_FILES, "")).unwrap();
+            check_bundle(&dest, "");
             let retained = list_stages(&parent).unwrap();
-            assert_eq!(retained.len(), 1, "{site}");
             assert!(
-                stages.iter().all(|stage| retained.contains(stage)),
+                retained.len() == 1 && stages.iter().all(|s| retained.contains(s)),
                 "{site}"
             );
-            for stage in retained {
-                remove_stage(&stage).unwrap();
-            }
+            retained.into_iter().for_each(|s| remove_stage(&s).unwrap());
             fs::remove_dir_all(parent).unwrap();
         }
     }
