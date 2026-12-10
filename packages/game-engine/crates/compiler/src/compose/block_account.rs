@@ -3498,8 +3498,26 @@ impl<'a> Walker<'a> {
                 // CR 707.12: "the copy" / "the copies" are the objects of
                 // the one earlier copy-card step of this mode.
                 Reference::Object(ObjectRef::CopyResult(_)) => {
-                    let copy = self.copy_card_step(path)?;
+                    let copy = self.earlier_step(path, "ref:copy-result", |effect| {
+                        matches!(effect, ast::Effect::CopyCard(_))
+                    })?;
                     self.refer(path.to_owned(), step_result(&copy, StepResultRole::Objects));
+                }
+                // CR 406.2, 608.2c: "the cards exiled this way" and "the
+                // exiled card" are the objects of the one earlier exile of
+                // this mode.
+                Reference::Object(ObjectRef::Related(related))
+                    if resolution::exile_event_result(related) =>
+                {
+                    let exile = self.earlier_step(path, "ref:related", |effect| match effect {
+                        ast::Effect::Exile(_) => true,
+                        ast::Effect::MoveZone(effect) => effect.to.zone == ast::Zone::Exile,
+                        _ => false,
+                    })?;
+                    self.refer(
+                        path.to_owned(),
+                        step_result(&exile, StepResultRole::Objects),
+                    );
                 }
                 _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
             }
@@ -3996,7 +4014,14 @@ impl<'a> Walker<'a> {
     /// exile it instead." right after a sentence that casts a card while
     /// resolving, "that spell" is the spell that cast made.
     /// The one copy-card step of `path`'s mode before `path`.
-    fn copy_card_step(&self, path: &str) -> Proof<String> {
+    /// The one top-level step of `path`'s mode before it whose effect
+    /// `matches`.
+    fn earlier_step(
+        &self,
+        path: &str,
+        reason: &str,
+        matches: impl Fn(&ast::Effect) -> bool,
+    ) -> Proof<String> {
         let (mode, _) = mode_split(path);
         let mut copies = vec![];
         for sentence in (0..)
@@ -4007,7 +4032,7 @@ impl<'a> Walker<'a> {
                 .map(|k| format!("{sentence}/steps/{k}"))
                 .take_while(|step| self.paths.effect(step).is_some())
             {
-                if matches!(self.paths.effect(&step), Some(ast::Effect::CopyCard(_)))
+                if self.paths.effect(&step).is_some_and(&matches)
                     && after(&step, path)
                     && !path.starts_with(&format!("{step}/"))
                 {
@@ -4015,8 +4040,8 @@ impl<'a> Walker<'a> {
                 }
             }
         }
-        let [copy] = <[String; 1]>::try_from(copies).map_err(|_| no("ref:copy-result"))?;
-        Ok(copy)
+        let [step] = <[String; 1]>::try_from(copies).map_err(|_| no(reason))?;
+        Ok(step)
     }
 
     fn cast_spell(&self, path: &str) -> Option<String> {

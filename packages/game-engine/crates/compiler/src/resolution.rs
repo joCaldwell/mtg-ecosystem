@@ -849,6 +849,14 @@ pub(crate) fn contextual_sacrifice(related: &ast::ObjectRefRelated) -> bool {
                 && event.period.is_none() && event.who.is_none())
 }
 
+/// CR 406.2, 608.2c: "the cards exiled this way" or "the exiled card",
+/// with no player or period of its own.
+pub(crate) fn exile_event_result(related: &ast::ObjectRefRelated) -> bool {
+    matches!(related.relation.as_ref(), ast::ObjectRelation::EventResult(event)
+        if event.event == ast::ObjectRelationEventResultEvent::Exile
+            && event.period.is_none() && event.who.is_none())
+}
+
 pub(crate) fn sacrifice_cost_object(related: &ast::ObjectRefRelated) -> bool {
     contextual_sacrifice(related)
         && present_fields(&related.filter) == ["types"]
