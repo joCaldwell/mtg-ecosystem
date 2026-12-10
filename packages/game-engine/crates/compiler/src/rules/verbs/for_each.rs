@@ -116,9 +116,8 @@ fn player_body(
 /// every mention the account resolved to the member ("they", "their",
 /// "that player") reads it, and so does the group's own mention: inside
 /// the body it names the one member. Callers: "for each player, ..."
-/// ([`player_body`]), "each player gains control of all [permanents] they
-/// own" (`continuous::owners_regain`), and an instruction whose player
-/// group another of its operands names ([`named_member`]).
+/// ([`player_body`]) and an instruction whose player group another of its
+/// operands names ([`named_member`]).
 pub(super) fn member_loop(
     cx: &mut StepCx<'_>,
     path: &str,

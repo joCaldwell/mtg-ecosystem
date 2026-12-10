@@ -44,6 +44,8 @@ pub enum ResolvedChange {
     AllCreatureTypes,
     /// Layer 2.
     Controller { player: PlayerId },
+    /// Layer 2 (CR 108.3): each target's owner.
+    Owners,
 }
 /// CR 613.4c: one member's signed power and toughness delta.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

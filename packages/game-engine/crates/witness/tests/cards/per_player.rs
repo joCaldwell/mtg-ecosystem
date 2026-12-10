@@ -9,18 +9,21 @@ const CHAINWHIRLER: &str = record!("0342b085-be20-475a-bc38-59b9cb6012e8");
 const HOMEWARD_PATH: &str = record!("cb8ec2e4-8223-4172-8f2c-37c918a573fa");
 const TROSTANI: &str = record!("9a2fdc0e-e0de-47fc-95e4-04e725ddf060");
 const DEATH_PIT_OFFERING: &str = record!("d445032b-b243-4203-9c88-a0ac357fb9b5");
+const HELIOD: &str = record!("4ea488b2-5ba0-4565-b928-570c8e03b926");
+const AKROMA: &str = record!("107f204c-9fd3-490d-8887-be63d14fc6a4");
 
-/// CR 108.3, 608.2c, 613.1b/4c: Homeward Path and Trostani Discordant return each creature to its
-/// owner (leaving noncreatures and already-owned creatures unchanged, and dropping anthem buffs).
+/// CR 108.3, 608.2c/f, 611.2c, 613.1b/4c/7b: Homeward Path and Trostani Discordant return each
+/// creature to its owner in one effect (leaving noncreatures and already-owned creatures unchanged,
+/// and dropping anthem buffs). Akroma's return makes Heliod a creature only afterwards, so it stays.
 #[test]
 fn each_player_gains_control_of_the_creatures_they_own() {
     let g = run(
-        &[HOMEWARD_PATH],
-        "seed=37; 0B Homeward Path; 1>0B Grizzly Bears; 0>1B Llanowar Elves; 1>0B Island; 0B Typhoid Rats; libs Forest*8",
+        &[HOMEWARD_PATH, HELIOD, AKROMA],
+        "seed=37; any; 0B Homeward Path; 1>0B Grizzly Bears; 1>0B Island; 1>0B Heliod, God of the Sun; 0B Soul's Attendant; 0>1B Akroma, Angel of Wrath; libs Forest*8",
         "use 0 check",
-        "ctrl 1=1; ctrl 2=0; ctrl 3=0; ctrl 4=0",
+        "ctrl 1=1; ctrl 2=0; ctrl 3=0; ctrl 5=0; has_type 3=Creature",
     );
-    assert_eq!(g.state.rules.effects.len(), 2);
+    assert_eq!(g.state.rules.effects.len(), 1);
 
     let mut g = setup(
         &[TROSTANI],

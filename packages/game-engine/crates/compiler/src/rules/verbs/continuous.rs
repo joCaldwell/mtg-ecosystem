@@ -234,11 +234,12 @@ fn gain_controller(
 }
 
 /// CR 608.2c, 108.3: "each player gains control of all [permanents] they
-/// own". "They" is each player in turn, so the permanents partition by
-/// owner, and each player gains control of their own part. Each permanent
-/// has one owner, so the parts are disjoint and performing them player by
-/// player yields the one simultaneous result. Any other each-player
-/// control change (a set the players don't partition) rejects.
+/// own". "They" is each player in turn and each permanent has one owner,
+/// so the instruction is one control change: every matching permanent goes
+/// to its own owner. CR 608.2f, 611.2c, 613.7b: the set is captured once,
+/// before any of it changes control, and the change gets one timestamp.
+/// Any other each-player control change (a set the players don't
+/// partition) rejects.
 fn owners_regain(
     cx: &mut StepCx<'_>,
     who: &ast::PlayerRef,
@@ -256,28 +257,32 @@ fn owners_regain(
     }
     let path = crate::references::player_path(who)
         .ok_or_else(|| operand("gain-control", "member_unplaced"))?;
-    let players = pilot_player(cx, who)?;
-    super::for_each::member_loop(cx, &path, players, |cx, _| {
-        let owner = pilot_player(cx, owned_by)?;
-        if owner != pilot_player(cx, who)? {
+    // "They" must name the member: bind it only to read the owner.
+    {
+        let vars = cx.vars;
+        let member = vars.bind_named(&path);
+        let member = PlayerExpr::Is {
+            who: Ref::BoundVar { id: member.id() },
+        };
+        if pilot_player(cx, owned_by)? != member || pilot_player(cx, who)? != member {
             return Err(step("gain-control", "owner_partition"));
         }
-        let filter = ast::ObjectFilter {
-            owned_by: None,
-            ..(*set.filter).clone()
-        };
-        let mut pred = board_filter(&filter, cx.context, true)?;
-        pred.0.push(Atom::OwnedBy {
-            player: owner.clone(),
-        });
-        Ok(Instruction::Kernel {
-            node: kir::Node::Do(effect(
-                SetExpr::battlefield(pred),
-                vec![Change::Controller { player: owner }],
-                until,
-            )),
-            source_block: cx.source_block,
-        })
+    }
+    let filter = ast::ObjectFilter {
+        owned_by: None,
+        ..(*set.filter).clone()
+    };
+    Ok(Instruction::Kernel {
+        node: kir::Node::Do(effect(
+            SetExpr::battlefield(board_filter(&filter, cx.context, true)?),
+            vec![Change::Controller {
+                player: PlayerExpr::OwnerOf {
+                    object: Ref::Recipient,
+                },
+            }],
+            until,
+        )),
+        source_block: cx.source_block,
     })
 }
 
