@@ -10,7 +10,7 @@ impl RulesTxn {
         arg2: (Option<(PlayerId, CardFace)>, bool),
         movement: MoveContext<'_>,
         modifiers: battlefield_entry::EntryModifiers,
-    ) -> Result<MoveOutcome, String> {
+    ) -> Result<Option<MoveOutcome>, String> {
         apply_move(self, object, destination, arg2, movement, modifiers)
     }
 
@@ -87,7 +87,7 @@ fn apply_move(
     intent: (Option<(PlayerId, CardFace)>, bool),
     movement: MoveContext<'_>,
     modifiers: battlefield_entry::EntryModifiers,
-) -> Result<MoveOutcome, String> {
+) -> Result<Option<MoveOutcome>, String> {
     let object = &object;
     let o = txn.current(*object)?.clone();
     let owner = txn
@@ -104,21 +104,40 @@ fn apply_move(
     let settlement =
         super::replacement::settle_move(prior, *object, destination, movement, draft.as_mut());
     let redirect = txn.defer_replacement(settlement)?;
-    let destination = &redirect
+    let mut destination = redirect
         .as_ref()
         .map_or(destination, |redirect| redirect.destination);
-    let mut entering = if *destination == Zone::Battlefield {
+    let mut entering = if destination == Zone::Battlefield {
         draft.ok_or("battlefield entry has no move proposal")?
     } else {
         move_draft(
             movement.prior.unwrap_or(txn),
             &o,
             owner,
-            *destination,
+            destination,
             intent,
             &modifiers,
         )?
     };
+    let mut copied = None;
+    if destination == Zone::Battlefield {
+        let entered = movement
+            .prior
+            .unwrap_or(txn)
+            .enter_as_copy(*object, &mut entering, None);
+        match txn.defer_replacement(entered)? {
+            battlefield_entry::EntryCopy::Entered(additions) => copied = additions,
+            // CR 303.4g: from the stack it goes to its owner's graveyard;
+            // from any other zone it stays where it is.
+            battlefield_entry::EntryCopy::Hostless if o.zone == Zone::Stack => {
+                destination = Zone::Graveyard { owner };
+                let prior = movement.prior.unwrap_or(txn);
+                entering = move_draft(prior, &o, owner, destination, intent, &modifiers)?;
+            }
+            battlefield_entry::EntryCopy::Hostless => return Ok(None),
+        }
+    }
+    let destination = &destination;
     let successor = entering.id;
     let face_down_entry = entering.face_down;
     if intent.1 && (*destination != Zone::Stack || successor.face != CardFace::Front) {
@@ -204,7 +223,8 @@ fn apply_move(
             return Err("move proposal timestamp differs from settlement".into());
         }
         let prior = movement.prior.unwrap_or(txn);
-        let replacements = prior.apply_entry_replacements(*object, &mut entering, &modifiers, None);
+        let replacements =
+            prior.apply_entry_replacements(*object, &mut entering, &modifiers, None, copied);
         for placed in txn.defer_replacement(replacements)? {
             txn.record_quantity(placed);
         }
@@ -236,13 +256,13 @@ fn apply_move(
             _ => {}
         }
     }
-    Ok(MoveOutcome {
+    Ok(Some(MoveOutcome {
         previous: *object,
         successor,
         from: o.zone,
         destination: *destination,
         redirect,
-    })
+    }))
 }
 
 fn move_draft(
@@ -1004,13 +1024,16 @@ fn apply_occurrence_leaf(
             }
             if let Some(card) = _txn.top_library_card(*player) {
                 let object = _txn.object_id(card).ok_or("missing library object")?;
-                EventFacts::moved(_txn.apply_move(
-                    object,
-                    Zone::Hand { owner: *player },
-                    (None, false),
-                    movement,
-                    Default::default(),
-                )?)
+                EventFacts::moved(
+                    _txn.apply_move(
+                        object,
+                        Zone::Hand { owner: *player },
+                        (None, false),
+                        movement,
+                        Default::default(),
+                    )?
+                    .ok_or("a draw always moves")?,
+                )
             } else {
                 // CR 121.6a: an empty library can still have its draw
                 // replaced. Only an unreplaced attempt sets the SBA flag.
@@ -1531,10 +1554,20 @@ fn apply_occurrence_leaf(
                     effects: authority.entry_effects(*object),
                 },
             )?;
-            let attachment = if let Some(target) = entry.attached_to {
-                if movement.destination != Zone::Battlefield {
-                    return Err("unsupported replaced attached entry".into());
-                }
+            // CR 303.4g: a copied Aura with nothing to enchant stays put.
+            let Some(movement) = movement else {
+                return Ok(EventFacts::default());
+            };
+            // CR 303.4f: the host is chosen by the effect, or as a copied
+            // Aura enters.
+            let entered_attached = match movement.destination {
+                Zone::Battlefield => _txn.current(movement.successor)?.attached_to,
+                _ => None,
+            };
+            if entry.attached_to.is_some() && entered_attached != entry.attached_to {
+                return Err("unsupported replaced attached entry".into());
+            }
+            let attachment = if let Some(target) = entered_attached {
                 // CR 603.6a, 613.7d–e: publish one entry already attached
                 // at the entrant's timestamp, before observing its ETB.
                 let timestamp = _txn

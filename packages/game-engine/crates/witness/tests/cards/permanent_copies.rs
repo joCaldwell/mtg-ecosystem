@@ -18,6 +18,9 @@ const SPARK_DOUBLE: &str = record!("8dcb35e5-ae44-455f-86e3-4a77d496ff34");
 const PHYREXIAN_METAMORPH: &str = record!("340bbe8b-e987-4c3e-ab4e-9dee63e57d4f");
 const VESUVA: &str = record!("4001b868-ada1-43f4-92e2-27ab0e80c913");
 const CURSED_MIRROR: &str = record!("4d67e2a7-4aa7-44cc-853b-500d7aac046d");
+const COPY_ENCHANTMENT: &str = record!("87bc0b1f-49ef-4c06-9049-2c148b467882");
+const EMBLEM_OF_THE_WARMIND: &str = record!("86e88219-0f8e-405d-8439-c3b4acf11330");
+const FLICKERWISP: &str = record!("b23a3d30-6b8e-4aad-890f-db0c3af43ace");
 
 fn the_token(g: &Game) -> ObjectId {
     let mut ids: Vec<_> = g
@@ -360,4 +363,17 @@ fn clone_sculpting_steel_and_entry_copy_exceptions() {
     assert!(path.ends_with("].state"), "COR-28: {path}");
     exec(&mut g, "next_turn");
     check(&g, "has_kw 2=Haste; subtypes 2=Angel; kind 1=Artifact");
+
+    // A copied Aura chooses its host as it enters (CR 303.4f). With none it doesn't enter: from the
+    // stack it goes to the graveyard, from exile it stays there (CR 303.4g).
+    let mut g = setup(
+        &[COPY_ENCHANTMENT, EMBLEM_OF_THE_WARMIND, FLICKERWISP],
+        "0B Isamaru, Hound of Konda; 0B Grizzly Bears; 1>0B Copy Enchantment; 0H Emblem of the Warmind; 0H Copy Enchantment; 0H Flickerwisp; 1H Copy Enchantment; 0B Mountain*2; 0B Island*3; 0B Plains*3; 1B Island*3; libs Forest*20",
+    );
+    exec(
+        &mut g,
+        "play 3 t=0 pay=7,8 prio; settle; play 4 pay=9,10,11 prio; choice; pickc 3; choice; restore; pickc 1; settle; chk attach 4=1; restore; recover; \
+         play 5 pay=12,13,14 prio; choice; pickc 2; settle; to End; choice; pickc 3; settle; chk zone 2=E; restore; recover; \
+         to_main 1; play 6 pay=15,16,17 prio; choice; pickc 3; settle; chk zone 6=G1; restore; recover",
+    );
 }

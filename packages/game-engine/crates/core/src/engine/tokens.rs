@@ -722,8 +722,14 @@ fn enter_token(
         &mut entrant,
         &identity,
     ))?;
+    let copied =
+        match txn.defer_replacement(prior.enter_as_copy(id, &mut entrant, Some(&identity)))? {
+            battlefield_entry::EntryCopy::Entered(copied) => copied,
+            // CR 303.4g: a token that would enter as a hostless Aura is not created.
+            battlefield_entry::EntryCopy::Hostless => return Ok(None),
+        };
     let replacements =
-        prior.apply_entry_replacements(id, &mut entrant, &modifiers, Some(&identity));
+        prior.apply_entry_replacements(id, &mut entrant, &modifiers, Some(&identity), copied);
     for placed in txn.defer_replacement(replacements)? {
         txn.record_quantity(placed);
     }
