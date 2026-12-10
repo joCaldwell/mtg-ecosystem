@@ -236,9 +236,12 @@ fn result_cards(
     filter: &Pred,
     destination: Option<&ZoneExpr>,
 ) -> Result<Resolved<Vec<ObjectId>>, String> {
-    let Some(result) = txn.read_step_result(task, step)? else {
+    let (Some(result), verb) = txn.read_step_result_by(task, step)? else {
         return Ok(Resolved::Absent(AbsentReason::NotPerformed));
     };
+    // CR 608.2h: only a destroy or sacrifice result counts permanents as
+    // they last existed; other movers count the card in its new zone (CR 400.7).
+    let read_last_known = matches!(verb, EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice);
     let destination = match destination {
         None => None,
         Some(ZoneExpr::Graveyard { of }) => match txn.measured_player(task, of)? {
@@ -280,7 +283,7 @@ fn result_cards(
         } else if let Some(facts) = member
             .last_known
             .as_ref()
-            .filter(|facts| facts.zone == Zone::Battlefield)
+            .filter(|facts| read_last_known && facts.zone == Zone::Battlefield)
         {
             // CR 608.2h: a permanent that left the battlefield is read as it
             // last existed there, under its last-known controller, never as

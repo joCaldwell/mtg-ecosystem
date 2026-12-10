@@ -74,6 +74,16 @@ impl RulesTxn {
         task: &Task,
         step: u32,
     ) -> Result<Option<&StepResult>, String> {
+        Ok(read_step_result(self, task, step)?.0)
+    }
+
+    /// The step's recorded result with the verb that produced it.
+    #[inline]
+    pub(super) fn read_step_result_by(
+        &self,
+        task: &Task,
+        step: u32,
+    ) -> Result<(Option<&StepResult>, EvaluatedVerb), String> {
         read_step_result(self, task, step)
     }
 
@@ -465,7 +475,7 @@ fn read_step_result<'txn>(
     txn: &'txn RulesTxn,
     task: &Task,
     step: u32,
-) -> Result<Option<&'txn StepResult>, String> {
+) -> Result<(Option<&'txn StepResult>, EvaluatedVerb), String> {
     let (mut parent, current) = txn
         .enclosing_seq(task)
         .ok_or("step result outside sequence")?;
@@ -476,7 +486,7 @@ fn read_step_result<'txn>(
         return Err("step result does not dominate its reader".into());
     }
     let node = nodes.get(step as usize).ok_or("missing step producer")?;
-    let (_, child) = kir::step_producer(node).ok_or("missing step producer")?;
+    let (signature, child) = kir::step_producer(node).ok_or("missing step producer")?;
     parent.path.push(step);
     parent.path.extend(child);
     let result = txn
@@ -487,7 +497,7 @@ fn read_step_result<'txn>(
     if result.is_none() && node.verb().and_then(kir::group_movement_player).is_some() {
         return Err("missing settled group movement result".into());
     }
-    Ok(result)
+    Ok((result, signature.verb))
 }
 
 fn present_operand<T>(slot: &OperandSlot, value: Resolved<T>) -> Result<Option<T>, String> {
