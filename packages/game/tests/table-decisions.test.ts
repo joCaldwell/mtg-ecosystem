@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, Observation } from '@multiverse/game-server-sdk';
-import { adviceAt, autoPayState, costText, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
+import { adviceAt, autoPayState, costText, loadAdvice, onlySpend, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
 import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPass, autoPassStep, declareNothing, dropRule, expireYields, hostPassStops, migrateStops, parseRules, parseStops, presetName, priorityMoment, putRule, stopPreset, toggleStop, triggerRun, yieldHolds, type PassRule, type PriorityMoment, type PriorityYield, type StackItem, type StackTop } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, optionText, playOffers, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft } from '../web/src/decisions/table-choice.ts';
@@ -506,4 +506,9 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   assert.equal(paymentStack(first, view(true)), null);
   assert.equal(costText(cost), '{3}{G}');
   assert.equal(poolText({ unrestricted: { G: '9007199254740993', U: '0' } }), '9007199254740993 G');
+  // A Spend with one possible answer: the whole pool, or the generic part from the only colour left; a choice of colours has none.
+  const spend = (generic: string, unrestricted: Record<string, string>) => onlySpend({ shape: 'pay', cost: { generic, colored: ['G'] }, pool: { unrestricted }, step: { step: 'spend' } });
+  assert.deepEqual(spend('1', { G: '1', U: '1' }), { answer: 'pay', pay: { step: 'spend', unrestricted: { G: '1', U: '1' } } });
+  assert.deepEqual(spend('1', { G: '3' }), { answer: 'pay', pay: { step: 'spend', unrestricted: { G: '2' } } });
+  assert.equal(spend('1', { G: '1', U: '1', R: '1' }), null);
 });

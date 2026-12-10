@@ -2,7 +2,7 @@ import { coinPromptInterrupts, type QueuedCoin } from '../../presentation/coin-f
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { effectBoard, panelNames, PlayEffects, PlayLog, PlayManaSymbol, PlayTable, PlayZoneView, TableAction, TableActionChip, TableActionFind, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
-import { activateAnswer, adviceAt, answerText, autoPayState, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type PaymentSource, type Pilot } from '../../decisions/payment.ts';
+import { activateAnswer, adviceAt, answerText, autoPayState, costText, finishAnswer, loadAdvice, onlySpend, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type PaymentSource, type Pilot } from '../../decisions/payment.ts';
 import { addYield, autoPass, autoPassStep, declareNothing, DECLARE_LABELS, dropRule, expireYields, hostPassStops, priorityMoment, putRule, sameKey, stepName, toggleStop, triggerRun, yieldHolds, yieldLabel, type PassRule, type PassWhy, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { passLabel } from '../../presentation/your-move.ts';
 import { decisionTitle } from '../../decisions/titles.ts';
@@ -733,16 +733,20 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       ...(preview ? { title: `Auto-pay: ${preview}` } : {}), onSelect: autoPay }] : [];
     const stopped = note && note.stack === payStack ? note.text : null;
     const line = `${costText(shape.cost)}; pool ${poolText(shape.pool)}`;
-    if (!sources) return { title, note: line, about: instruction, alert: stopped, actions: auto,
-      primary: auto.length ? 'auto' : null, busy: false,
+    // A Spend with one possible answer is one press, Space included.
+    const only = auto.length ? null : onlySpend(shape);
+    const spend: RowAction[] = only?.answer === 'pay' && only.pay.step === 'spend'
+      ? [{ id: 'spend', label: `Spend ${poolText({ unrestricted: only.pay.unrestricted })}`, disabled: !current, onSelect: () => respond(only) }] : [];
+    if (!sources) return { title, note: line, about: instruction, alert: stopped, actions: [...auto, ...spend],
+      primary: auto.length ? 'auto' : spend.length ? 'spend' : null, busy: false,
       form: <LiveDecision draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} /> };
     const actions: RowAction[] = [
       ...auto,
       ...sources.filter((source) => source.handle === null || !reachable.has(source.handle)).map((source): RowAction => ({
         id: `source:${source.index}`, label: source.label, disabled: !current, media: thumb(source.object, source.oracle),
         onSelect: () => respond(activateAnswer(source.index)) })),
-      { id: 'finish-undo', label: 'Finish payment and undo mana if it fails', disabled: !current, onSelect: () => respond(finishAnswer(true)) },
-      { id: 'finish', label: 'Finish payment and keep mana if it fails', disabled: !current, onSelect: () => respond(finishAnswer(false)) },
+      { id: 'finish-undo', label: 'Finish', title: 'Finish payment; undo the mana if it fails', disabled: !current, onSelect: () => respond(finishAnswer(true)) },
+      { id: 'finish', label: 'Finish, keep mana', title: 'Finish payment; keep the mana if it fails', disabled: !current, onSelect: () => respond(finishAnswer(false)) },
     ];
     return { title, note: line, about: instruction, alert: stopped, actions, primary: auto.length ? 'auto' : null, busy: !current };
   }
