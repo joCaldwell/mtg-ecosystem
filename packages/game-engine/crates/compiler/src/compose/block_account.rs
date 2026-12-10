@@ -186,6 +186,12 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
     let permanent = permanent(&source.type_line);
     let entry_choices = entry_choices(&typed);
     let cost_sacrifice = cost_sacrifice(&typed);
+    // CR 107.3a: X is announced for the mana cost or a required "pay X life".
+    let x_cost = source.mana_cost.contains("{X}")
+        || typed.iter().any(|ability| {
+            matches!(ability, ast::Ability::AdditionalCost(cost)
+                if cost.optional.is_none() && cost.costs.iter().any(crate::rules::pays_x_life))
+        });
     let linked_exile = linked_exile::pair(&typed);
     let linked_reads: Vec<_> = (0..typed.len())
         .map(|block| linked_exile::read_operands(&typed, block))
@@ -233,7 +239,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             &tree,
             &line.node_starts,
             permanent,
-            source.mana_cost.contains("{X}"),
+            x_cost,
             &linked,
             cost_sacrifice.as_ref(),
         ) {
@@ -1556,6 +1562,9 @@ struct Walker<'a> {
     permanent: bool,
     /// The block's X is announced with it.
     x_announced: bool,
+    /// CR 107.3a, 602.2b: the activation cost "Remove X counters" whose
+    /// removed count is the ability's X.
+    counter_x: Option<String>,
     /// The sentence binding that defines X ("where X is ..."), in scope.
     bound_x: Option<String>,
     /// A keyword cost's or a condition's payer other than a controller.
@@ -1998,8 +2007,16 @@ fn refs(
         }
         _ => false,
     };
+    let counter_x = match typed {
+        ast::Ability::Activated(block) => block
+            .costs
+            .iter()
+            .position(crate::rules::removes_x_counters)
+            .map(|at| format!("/costs/{at}")),
+        _ => None,
+    };
     let x_announced = match kind {
-        "spell" => x_cost,
+        "spell" | "additional-cost" => x_cost,
         "activated" => evidence.x_symbols.iter().any(|carrier| {
             carrier
                 .strip_prefix("/costs/")
@@ -2050,6 +2067,7 @@ fn refs(
         evidence: &evidence,
         permanent,
         x_announced,
+        counter_x,
         bound_x: None,
         payer: None,
         moved: object_evidence::moves_source(paths, true),
@@ -3137,9 +3155,10 @@ impl<'a> Walker<'a> {
                 )
             });
         if amount_x {
-            let entry = match (&self.bound_x, self.x_announced) {
-                (Some(id), false) => bound_var(id),
-                (None, true) => announced_x(),
+            let entry = match (&self.bound_x, self.x_announced, &self.counter_x) {
+                (Some(id), false, None) => bound_var(id),
+                (None, true, None) => announced_x(),
+                (None, false, Some(cost)) => step_result(cost.clone(), StepResultRole::Quantity),
                 _ => return Err(no("binding:x-unannounced")),
             };
             self.refer(path.to_owned(), entry);

@@ -353,7 +353,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             Context::Spell,
             FunctioningZone::Stack,
             None,
-            d.announces_x(),
+            d.cost_announces_x(),
             spell_cost_object(p),
             false,
             false,
@@ -491,7 +491,7 @@ fn reads_unsampled_history(condition: &Cond) -> bool {
 /// payments and mana ability selection have only been qualified to execute.
 fn reviewed_cast_and_activation_paths(d: &Definition) -> bool {
     !d.characteristics.is_attachment()
-        && !d.announces_x()
+        && !d.cost_announces_x()
         && d.characteristics.hybrid_mana.is_empty()
         && !d.improvise
         && !d.convoke

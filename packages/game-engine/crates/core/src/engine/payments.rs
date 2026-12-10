@@ -98,6 +98,14 @@ impl RulesTxn {
         announcement_life_cost(self, stack)
     }
 
+    /// CR 107.3a, 118.3, 119.4: the greatest X a spell's "pay X life" cost
+    /// can pay beside the cast's other life payments; `None` when no
+    /// required cost pays X life.
+    #[inline]
+    pub(super) fn life_x_limit(&self, stack: &StackInstance) -> Result<Option<Quantity>, String> {
+        life_x_limit(self, stack)
+    }
+
     #[cfg(any(test, feature = "testkit"))]
     #[inline]
     pub(crate) fn can_pay(&self, player: PlayerId, cost: &ManaCost) -> Result<bool, String> {
@@ -304,6 +312,20 @@ impl RulesTxn {
 
 fn announcement_life_cost(txn: &RulesTxn, stack: &StackInstance) -> Result<Quantity, String> {
     let mut life = phyrexian_life(&stack.hybrid_colors);
+    // CR 107.3a, 601.2f: a required life payment; its X counts once announced.
+    if stack.kind.is_spell() && !txn.is_spell_copy(stack) {
+        for amount in txn
+            .program_for(stack)?
+            .additional_costs
+            .iter()
+            .filter_map(CostTerm::life)
+        {
+            match amount {
+                CostQuantity::Fixed(amount) => life.add(amount),
+                CostQuantity::X => life.add(stack.x.as_ref().unwrap_or(&Quantity::zero())),
+            }
+        }
+    }
     // CR 119.4, 601.2b: the life an announced declaration pays.
     if stack.kind.is_spell()
         && !txn.is_spell_copy(stack)
@@ -328,6 +350,33 @@ fn announcement_life_cost(txn: &RulesTxn, stack: &StackInstance) -> Result<Quant
         life.add(amount);
     }
     Ok(life)
+}
+fn life_x_limit(txn: &RulesTxn, stack: &StackInstance) -> Result<Option<Quantity>, String> {
+    let program = txn.program_for(stack)?;
+    if txn.is_spell_copy(stack)
+        || !program
+            .additional_costs
+            .iter()
+            .any(SpellCostTerm::announces_x)
+    {
+        return Ok(None);
+    }
+    let life = &txn
+        .state
+        .rules
+        .players
+        .get(usize::from(stack.controller.0))
+        .ok_or("missing life payer")?
+        .life;
+    let mut room = life.clone();
+    room.subtract(&announcement_life_cost(txn, stack)?);
+    Ok(Some(
+        if room > Quantity::zero() && can_pay_life(txn, stack.controller, life)? {
+            room
+        } else {
+            Quantity::zero()
+        },
+    ))
 }
 #[cfg(any(test, feature = "testkit"))]
 fn can_pay(txn: &RulesTxn, player: PlayerId, cost: &ManaCost) -> Result<bool, String> {

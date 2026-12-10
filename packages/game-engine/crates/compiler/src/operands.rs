@@ -560,6 +560,9 @@ pub(crate) struct Scope {
     pub(crate) captured_event_object: Option<kir::EventObjectRole>,
     /// CR 113.6m: the ability functions from its card's graveyard.
     pub(crate) graveyard_source: bool,
+    /// CR 107.3a, 602.2b: the activation's X is the number of counters its
+    /// "Remove X counters" cost removed.
+    pub(crate) counter_x: bool,
 }
 
 /// CR 603.2: the roles a trigger's lowered event pattern supplies to its

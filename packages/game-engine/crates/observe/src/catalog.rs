@@ -9,6 +9,8 @@ use std::collections::BTreeSet;
 pub struct ObservationCatalog {
     definitions: std::sync::Arc<Catalog>,
     spell_cost_reducers: BTreeSet<String>,
+    /// CR 107.3a: spells whose X is announced for a cost other than mana.
+    non_mana_x: BTreeSet<String>,
 }
 
 impl ObservationCatalog {
@@ -33,10 +35,22 @@ impl ObservationCatalog {
             })
             .map(|d| d.oracle_id.clone())
             .collect();
+        let non_mana_x = definitions
+            .definitions
+            .iter()
+            .filter(|d| d.cost_announces_x() && !d.announces_x())
+            .map(|d| d.oracle_id.clone())
+            .collect();
         Self {
             definitions,
             spell_cost_reducers,
+            non_mana_x,
         }
+    }
+
+    /// CR 107.3a: this spell's X pays a cost other than mana.
+    pub(crate) fn announces_non_mana_x(&self, oracle_id: &str) -> bool {
+        self.non_mana_x.contains(oracle_id)
     }
 
     pub(crate) fn reduces_cost(&self, oracle_id: &str) -> bool {

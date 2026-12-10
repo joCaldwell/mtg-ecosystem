@@ -22,6 +22,7 @@ import type { Observation, SeatBootstrap } from "@multiverse/game-server-sdk";
 import { gameApplication } from "../server/index.ts";
 import { freePort, repository, OBSERVATION_VERSION } from "./lib/product-session-fixture.ts";
 import type { GameIdentity, GameRecord } from "../shared/contracts.ts";
+import { schemaSha256, trackedSchema } from "../../game-server/sdk/scripts/protocol-schema.mjs";
 
 const started = Date.now();
 const ORACLE_SOURCE = "6d478a565f622ff23d8373e31914fe5bcc141b521d5a2f4d23fcdfee90aa20f4"; // inputs.lock.json
@@ -54,7 +55,7 @@ const until = async <T>(read: () => Promise<T | undefined | false> | T | undefin
 if (spawnSync(process.execPath, [join(repository, "packages/game-server/sdk/scripts/build.mjs")], { cwd: repository, stdio: ["ignore", "ignore", "inherit"] }).status !== 0) throw new Error("SDK build failed");
 const sdkBuild = join(repository, "packages/game-server/sdk/dist/build.json");
 const PROTOCOL = JSON.parse(readFileSync(sdkBuild, "utf8")).schema_sha256 as string;
-check(readFileSync(join(repository, "packages/game/generated/sdk-identity.ts"), "utf8").includes(`'${PROTOCOL}'`), "web_sdk_protocol");
+check(PROTOCOL === schemaSha256(readFileSync(trackedSchema.protocol)), "web_sdk_protocol");
 const download = JSON.parse(readFileSync(join(packaged, "../build.json"), "utf8")) as { build: string; release: number; identity: GameIdentity; payload_sha256: string };
 
 // The site bundle: the cached build when every input (each module Vite read,
