@@ -49,6 +49,12 @@ export function LocalControls({ control, draft, onChange, onComplete, confirmLab
   useLayoutEffect(() => {
     if (invalidSubmission > 0 && validation.key === key && validation.attempted) errorSummary.current?.focus();
   }, [invalidSubmission]);
+  // A grouped split names each source above its first field.
+  const groupHead = (control: Extract<LocalControl, { kind: 'quantities' }>, index: number) => {
+    const at = control.fields[index]?.group;
+    const group = at === undefined || control.fields[index - 1]?.group === at ? undefined : control.groups?.[at];
+    return group && <h3 className={styles.subject}>{media?.(group)}{group.label}: {group.total} damage</h3>;
+  };
   return <form className={styles.control} noValidate aria-labelledby={`${id}-title`} onSubmit={event => {
     event.preventDefault();
     if (error) {
@@ -80,6 +86,7 @@ export function LocalControls({ control, draft, onChange, onComplete, confirmLab
           </select>
         </div>)}</div>
         : control.kind === 'quantities' ? <div>{control.fields.map((field, index) => <div key={field.id} className={styles.quantity}>
+          {groupHead(control, index)}
           <label htmlFor={`${id}-amount-${index}`}>{media?.(field)}{field.label}{shown(field) && <small>{' '}{shown(field)}</small>}</label>
           <input id={`${id}-amount-${index}`} name={`amount-${index}`} type="text" inputMode="numeric" enterKeyHint="done" autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} required pattern="0|[1-9][0-9]*" maxLength={control.maxDigits}
             value={draftValue(draft, field.id)} aria-invalid={showError || undefined} aria-describedby={`${id}-help${showError ? ` ${id}-error` : ''}`}

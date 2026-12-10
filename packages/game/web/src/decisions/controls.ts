@@ -1,4 +1,5 @@
 import type { DecisionContext, Decision, Answer } from '@multiverse/game-server-sdk';
+import { lethalError, lethalFirst } from './combat-damage.ts';
 import { parseQuantity } from './quantity.ts';
 export type { DecisionContext } from '@multiverse/game-server-sdk';
 
@@ -44,6 +45,12 @@ export interface ChoiceRow extends Option {
 }
 export interface QuantityField extends Option {
   readonly maximum?: string;
+  /** Index into the control's `groups`, when its amounts sum per group. */
+  readonly group?: number;
+}
+/** One source's share of a grouped split: its fields sum to `total`. */
+export interface QuantityGroup extends Option {
+  readonly total: string;
 }
 interface Base {
   readonly shape: Decision['shape'];
@@ -83,6 +90,9 @@ export type LocalControl = Base &
         readonly fields: readonly QuantityField[];
         readonly maxDigits: number;
         readonly total?: string;
+        readonly groups?: readonly QuantityGroup[];
+        /** A legal starting draft, where one is known. */
+        readonly preset?: readonly (readonly [string, string])[];
       }
   );
 export type DecisionSurface =
@@ -252,6 +262,8 @@ export function candidateOption(
     ...(identity ? { object: identity } : {}),
   };
 }
+/** Spend field ids for restricted pool buckets, by index; colour ids are single letters. */
+const RESTRICTED = 'restricted:';
 export function decisionSurface(
   request: Decision,
   labels: readonly Label[],
@@ -328,8 +340,18 @@ export function decisionSurface(
         total: shape.total,
         fields: shape.buckets.map((b, i) => ({ ...option(b.candidate), id: String(i), maximum: b.max })),
       });
-    case 'combat_distribute':
-      return { status: 'unsupported', title: base.title, reason: 'This table cannot assign grouped combat damage.' };
+    case 'combat_distribute': {
+      const preset = lethalFirst(shape);
+      let bucket = 0;
+      return supported({
+        ...base,
+        kind: 'quantities',
+        maxDigits: 65536,
+        groups: shape.groups.map((g, i) => ({ ...option(g.source), id: `group:${i}`, total: g.total })),
+        fields: shape.groups.flatMap((g, group) => g.recipients.map((r) => ({ ...option(r), id: String(bucket++), group }))),
+        preset: preset.map((amount, i) => [String(i), String(amount)]),
+      });
+    }
     case 'pay':
       if (shape.step.step === 'produce')
         return supported({
@@ -345,12 +367,21 @@ export function decisionSurface(
         ...base,
         kind: 'quantities',
         maxDigits: 65536,
-        fields: Object.entries(shape.pool.unrestricted).map(([color, maximum]) => ({
-          id: color,
-          label: color,
-          detail: `Available ${maximum}`,
-          maximum,
-        })),
+        fields: [
+          ...Object.entries(shape.pool.unrestricted).map(([color, maximum]) => ({
+            id: color,
+            label: color,
+            detail: `Available ${maximum}`,
+            maximum,
+          })),
+          // CR 106.6: each restricted bucket core says this payment may use.
+          ...(shape.pool.restricted ?? []).map((unit, i) => ({
+            id: `${RESTRICTED}${i}`,
+            label: `${unit.color} (restricted)`,
+            detail: `Available ${unit.amount}`,
+            maximum: unit.amount,
+          })),
+        ],
         total: String(BigInt(shape.cost.generic) + BigInt(shape.cost.colored.length)),
       });
   }
@@ -433,6 +464,11 @@ function fieldError(control: LocalControl, draft: LocalDraft): string | null {
       }
       if (control.total !== undefined && total !== BigInt(control.total))
         return `Assign exactly the supplied total of ${control.total}.`;
+      for (const [i, group] of (control.groups ?? []).entries()) {
+        const sum = control.fields.filter((field) => field.group === i)
+          .reduce((n, field) => n + BigInt(draftValue(draft, field.id)), 0n);
+        if (sum !== BigInt(group.total)) return `Assign exactly ${group.total} damage from ${group.label}.`;
+      }
     }
     return null;
   }
@@ -463,6 +499,10 @@ export function toggleDraft(control: LocalControl, draft: LocalDraft, id: string
   if (control.kind === 'choice') return { ...draft, selected: [id] };
   if (draft.selected.includes(id)) return { ...draft, selected: draft.selected.filter((value) => value !== id) };
   return draft.selected.length < control.maximum ? { ...draft, selected: [...draft.selected, id] } : draft;
+}
+/** A control's starting draft: its preset, else empty. */
+export function initialDraft(control: LocalControl): LocalDraft {
+  return control.kind === 'quantities' && control.preset ? { ...emptyDraft, values: control.preset } : emptyDraft;
 }
 export function draftValue(draft: LocalDraft, id: string): string {
   return draft.values?.find(([key]) => key === id)?.[1] ?? '';
@@ -510,13 +550,21 @@ function answerFor(control: LocalControl, draft: LocalDraft): Answer | null {
     case 'distribute':
       return { answer: 'distribute', amounts: shape.buckets.map((_, i) => draftValue(draft, String(i))) };
     case 'combat_distribute':
-      return null;
+      return control.kind === 'quantities'
+        ? { answer: 'distribute', amounts: control.fields.map((field) => draftValue(draft, field.id)) }
+        : null;
     case 'pay': {
-      if (shape.step.step === 'spend')
-        return {
-          answer: 'pay',
-          pay: { step: 'spend', unrestricted: Object.fromEntries((draft.values ?? []).filter(([, v]) => v !== '0')) },
-        };
+      if (shape.step.step === 'spend') {
+        const spent = (draft.values ?? []).filter(([, v]) => v !== '0');
+        const unrestricted = Object.fromEntries(spent.filter(([id]) => !id.startsWith(RESTRICTED)));
+        // Buckets stay in core's canonical pool order, zero amounts left out.
+        const restricted = (shape.pool.restricted ?? []).flatMap((unit, i) => {
+          const amount = spent.find(([id]) => id === `${RESTRICTED}${i}`)?.[1];
+          return amount ? [{ ...unit, amount }] : [];
+        });
+        return { answer: 'pay',
+          pay: restricted.length ? { step: 'spend_restricted', unrestricted, restricted } : { step: 'spend', unrestricted } };
+      }
       const id = draft.selected[0]!;
       return {
         answer: 'pay',
@@ -601,10 +649,16 @@ export function draftError(control: LocalControl, draft: LocalDraft): string | n
     )
       return 'Meet the required allocations first.';
   }
-  if (shape.shape === 'pay' && answer.answer === 'pay' && answer.pay.step === 'spend') {
-    const { unrestricted } = answer.pay;
+  if (shape.shape === 'combat_distribute' && answer.answer === 'distribute') {
+    const issue = lethalError(shape, answer.amounts.map(BigInt));
+    if (issue) return issue;
+  }
+  if (shape.shape === 'pay' && answer.answer === 'pay' && (answer.pay.step === 'spend' || answer.pay.step === 'spend_restricted')) {
+    const pay = answer.pay;
+    const spent = (color: string) => BigInt(pay.unrestricted[color as keyof typeof pay.unrestricted] ?? '0')
+      + (pay.step === 'spend_restricted' ? pay.restricted.filter((unit) => unit.color === color).reduce((n, unit) => n + BigInt(unit.amount), 0n) : 0n);
     for (const color of new Set(shape.cost.colored)) {
-      if (BigInt(unrestricted[color] ?? '0') < BigInt(shape.cost.colored.filter((c) => c === color).length))
+      if (spent(color) < BigInt(shape.cost.colored.filter((c) => c === color).length))
         return `Spend the required ${color} mana.`;
     }
   }
