@@ -3,6 +3,7 @@ import test from 'node:test';
 import type { Decision } from '@multiverse/game-server-sdk';
 import { bindingKey, completeDecision, decisionSurface, emptyDraft, type DecisionRequest } from '../web/src/decisions/controls.ts';
 import { parseQuantity } from '../web/src/decisions/quantity.ts';
+import { decisionTitle } from '../web/src/decisions/titles.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../web/src/session/live-decision.ts';
 
 // All requests in this file are synthetic structural samples. They contain no
@@ -153,4 +154,17 @@ test('distribute and payment preserve exact quantities, bounds, gates and finish
   const spend: Decision = { ...pay, shape: { shape: 'pay', cost, pool, step: { step: 'spend' } } };
   assert.deepEqual(completeValues(spend, [['U', '1'], ['C', '9007199254740993']]), { answer: 'pay', pay: { step: 'spend', unrestricted: { U: '1', C: '9007199254740993' } } });
   assert.equal(completeValues(spend, [['U', '0'], ['C', '9007199254740994']]), null);
+});
+
+test('titles word the reason fields and a number range; colours and seats read by name', () => {
+  const titled = (reason: unknown, shape: unknown = { shape: 'pick', slots: [], rules: [] }) =>
+    decisionTitle({ ...base, candidates: [], reason, shape } as unknown as Decision);
+  assert.equal(titled({ reason: 'chosen_object_cost', action: { exile: { from: 'graveyard' } } }), 'Exile from your graveyard to pay a cost');
+  assert.equal(titled({ reason: 'library_partition', destination: 'graveyard' }), 'Put into your graveyard');
+  assert.equal(titled({ reason: 'announce_x' }, { shape: 'number', min: '0', max: '7' }), 'Choose X (0 to 7)');
+  const pick: Decision = { ...base, reason: { reason: 'mana_color', source: null }, candidates: [{ candidate: 'color', color: 'G' }, { candidate: 'player', player: 1 }],
+    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] } };
+  const surface = decisionSurface(pick, [{ handle: 'seat:1', name: 'Ana' }], { candidates: [{ text: 'G' }, { text: 'Player 2' }] });
+  assert.ok(surface.status === 'supported' && surface.control.kind === 'choice');
+  assert.deepEqual(surface.control.options.map(o => [o.label, o.color ?? null]), [['Green', 'G'], ['Ana', null]]);
 });
