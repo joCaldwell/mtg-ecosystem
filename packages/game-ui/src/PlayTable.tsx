@@ -875,7 +875,8 @@ function PileView({ pile, open }: { pile: PlayPile; open: boolean }) {
           <PlayFaceView face={top.face} textOnly={text} />
           <span className={styles.eye} aria-hidden="true"><PlayIcon name="eye" /></span>
         </>
-        : top ? <PlayFaceView face={top.face} textOnly={text} /> : <span className={styles.back} aria-hidden="true" />}
+        // A face-down top card, such as one exiled face down, shows its back.
+        : top && !top.faceDown ? <PlayFaceView face={top.face} textOnly={text} /> : <span className={styles.back} aria-hidden="true" />}
     </button>
   </div>;
 }
