@@ -21,16 +21,20 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 
 const REQUEST_LIMIT: usize = 64;
 const ADVICE_REQUEST_LIMIT: usize = 8;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
+/// A poll woken while automated seats act waits this long for them to finish.
+const POLL_LINGER: Duration = Duration::from_millis(50);
 pub struct HostedMatch {
     pub credentials: CredentialHashes,
     pub manifest: PublicManifest,
     pub broker: Broker,
-    polls: [Arc<Semaphore>; 4],
+    /// Per-seat long-poll owner: a new poll takes the seat and the held one
+    /// returns 429, so a dropped browser poll never locks the seat out.
+    polls: [watch::Sender<u64>; 4],
     resumes: [Arc<Semaphore>; 4],
 }
 impl HostedMatch {
@@ -46,7 +50,7 @@ impl HostedMatch {
             credentials,
             manifest,
             broker,
-            polls: std::array::from_fn(|_| Arc::new(Semaphore::new(1))),
+            polls: std::array::from_fn(|_| watch::Sender::new(0)),
             resumes: std::array::from_fn(|_| Arc::new(Semaphore::new(1))),
         })
     }
@@ -322,16 +326,41 @@ async fn events(
         query.limit.unwrap_or(32),
         query.wait_ms.unwrap_or(0),
     ) {
-        (Ok(after), limit, wait) if (1..=32).contains(&limit) && wait <= 20_000 => {
+        (Ok(after), limit, wait)
+            if (1..=crate::recent::PAGE_ENTRIES).contains(&limit) && wait <= 20_000 =>
+        {
             (after.get(), limit, wait)
         }
         _ => return failure(StatusCode::BAD_REQUEST),
     };
-    let Ok(_poll) = item.polls[usize::from(seat)].clone().try_acquire_owned() else {
-        return failure(StatusCode::TOO_MANY_REQUESTS);
-    };
+    replaceable(
+        &item.polls[usize::from(seat)],
+        poll(&item, seat, after, limit, wait),
+    )
+    .await
+}
+/// Run `work` as the owner's only poll: a later call replaces it (429).
+async fn replaceable(
+    owner: &watch::Sender<u64>,
+    work: impl std::future::Future<Output = Response>,
+) -> Response {
+    let mut turn = 0;
+    owner.send_modify(|current| {
+        *current += 1;
+        turn = *current;
+    });
+    let mut replaced = owner.subscribe();
+    tokio::select! {
+        response = work => response,
+        _ = replaced.wait_for(|current| *current != turn) => failure(StatusCode::TOO_MANY_REQUESTS),
+    }
+}
+async fn poll(item: &HostedMatch, seat: u8, after: u64, limit: u32, wait: u32) -> Response {
     let end = tokio::time::Instant::now() + Duration::from_millis(u64::from(wait));
     loop {
+        item.broker
+            .settle(end.min(tokio::time::Instant::now() + POLL_LINGER))
+            .await;
         let page = match item
             .broker
             .call(WorkerCommand::Page { seat, after, limit })
@@ -632,6 +661,15 @@ async fn browser_boundary(
 mod delivery_tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[tokio::test]
+    async fn a_new_poll_replaces_the_held_one() {
+        let owner = watch::Sender::new(0);
+        let held = replaceable(&owner, std::future::pending());
+        let next = replaceable(&owner, async { response(StatusCode::OK, "{}".into()) });
+        let (held, next) = tokio::join!(held, next);
+        assert_eq!(held.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(next.status(), StatusCode::OK);
+    }
     #[tokio::test]
     async fn delivery_boundary_enforces_security_and_bounded_errors_over_http() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

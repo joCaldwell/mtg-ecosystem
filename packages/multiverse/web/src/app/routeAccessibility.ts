@@ -42,12 +42,18 @@ export function useRouteAccessibility(route: Route): void {
     };
     // Navigation can suspend or wait on a server read; observing actual content
     // avoids guessing with a timer and works when the tab is in the background.
-    const observer = new MutationObserver(update);
+    // Once focus is placed, title checks run at most every 250 ms: each one
+    // forces a layout, and a live table changes the DOM on every update and hover.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const observer = new MutationObserver(() => {
+      if (focusPending) update();
+      else timer ??= setTimeout(() => { timer = undefined; update(); }, 250);
+    });
     observer.observe(document.getElementById("root") ?? document.body, {
       childList: true, subtree: true, characterData: true,
       attributes: true, attributeFilter: ["inert", "hidden", "aria-hidden"],
     });
     update();
-    return () => observer.disconnect();
+    return () => { observer.disconnect(); clearTimeout(timer); };
   }, [identity, publicPage]);
 }
