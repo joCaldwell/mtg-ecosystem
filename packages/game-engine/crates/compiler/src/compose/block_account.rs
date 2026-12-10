@@ -334,7 +334,6 @@ type CostObject = (Choice, ast::ObjectRelationEventResultEvent);
 /// records no single object "the sacrificed creature" or "the revealed
 /// card" can name.
 fn cost_object(abilities: &[ast::Ability]) -> Option<CostObject> {
-    use ast::ObjectRelationEventResultEvent as Event;
     let mut terms = abilities.iter().enumerate().flat_map(|(block, ability)| {
         let (costs, optional) = match ability {
             ast::Ability::AdditionalCost(cost) => (cost.costs.as_slice(), cost.optional.is_some()),
@@ -347,10 +346,9 @@ fn cost_object(abilities: &[ast::Ability]) -> Option<CostObject> {
     });
     let (block, index, cost, optional) = terms.next()?;
     let event = match cost {
-        ast::Cost::Sacrifice(_) if object_evidence::selects_sacrifice(Some(cost), None) => {
-            Event::Sacrifice
+        ast::Cost::Sacrifice(_) | ast::Cost::Reveal(_) => {
+            object_evidence::selected_event(Some(cost), None)?
         }
-        ast::Cost::Reveal(cost) if object_evidence::evaluated(&cost.what) => Event::Reveal,
         _ => return None,
     };
     if terms.next().is_some() || optional {
@@ -1588,8 +1586,9 @@ struct Walker<'a> {
     left: bool,
     named: Vec<(Named, String)>,
     event_objects: Vec<(String, EventObjectRole)>,
-    /// The selections the block's sacrifices choose (CR 701.21a).
-    sacrificed: Vec<String>,
+    /// The selections the block's sacrifices and single-object costs
+    /// choose, with their event (CR 701.21a, 118.8).
+    selections: Vec<(String, ast::ObjectRelationEventResultEvent)>,
     /// The instructions that moved an object they named, in order.
     moves: Vec<String>,
     /// The objects instructions moved into a library, and those
@@ -2076,7 +2075,7 @@ fn refs(
         left: trigger.is_some_and(object_evidence::departure),
         named,
         event_objects,
-        sacrificed: vec![],
+        selections: vec![],
         moves: vec![],
         hidden: vec![],
         introduced: vec![],
@@ -3014,8 +3013,8 @@ impl<'a> Walker<'a> {
         }
         let cost = self.paths.cost(path);
         let effect = self.paths.effect(path);
-        if evidence::selects_sacrifice(cost, effect) {
-            self.sacrificed.push(format!("{path}/what"));
+        if let Some(event) = evidence::selected_event(cost, effect) {
+            self.selections.push((format!("{path}/what"), event));
         }
         if !path.is_empty() {
             // CR 113.10: an ability a static grants in quotes is accounted
@@ -3419,26 +3418,30 @@ impl<'a> Walker<'a> {
                     );
                 }
                 // CR 701.21a: "the sacrificed creature" is the one object
-                // the block's sacrifice selected. CR 601.2b, 601.2h, 701.20a:
-                // in a spell, it or "the revealed card" may instead be the
-                // one object the spell's additional cost recorded, an
+                // the block's sacrifice selected; CR 118.8: "the exiled
+                // card" or "the revealed card" the one its cost selected.
+                // CR 601.2b, 601.2h, 701.20a: in a spell, it may instead be
+                // the one object the spell's additional cost recorded, an
                 // earlier block of the face.
                 Reference::Object(ObjectRef::Related(related))
                     if let Some(event) = resolution::contextual_result(related)
                         && (event == ast::ObjectRelationEventResultEvent::Sacrifice
+                            || self.selections.iter().any(|(step, selected)| {
+                                *selected == event && step.starts_with("/costs/")
+                            })
                             || self.cost_object.is_some_and(|(_, cost)| *cost == event)) =>
                 {
                     let cost = self
                         .cost_object
                         .filter(|(_, cost)| self.kind == "spell" && *cost == event)
                         .map(|(choice, _)| choice);
-                    let sacrificed = match event {
-                        ast::ObjectRelationEventResultEvent::Sacrifice => {
-                            self.sacrificed.as_slice()
-                        }
-                        _ => &[],
-                    };
-                    let reference = match (sacrificed, cost) {
+                    let selected: Vec<_> = self
+                        .selections
+                        .iter()
+                        .filter(|(_, selected)| *selected == event)
+                        .map(|(step, _)| step)
+                        .collect();
+                    let reference = match (selected.as_slice(), cost) {
                         ([step], None) => {
                             if !step.starts_with("/costs/")
                                 && !step_of(step).is_some_and(|s| {
@@ -3447,7 +3450,7 @@ impl<'a> Walker<'a> {
                             {
                                 return Err(no("related:sacrificed"));
                             }
-                            step_result(step, StepResultRole::Selection)
+                            step_result(step.as_str(), StepResultRole::Selection)
                         }
                         ([], Some(cost)) => {
                             ResolvedRef::LinkedResult(Box::new(ResolvedRefLinkedResult {

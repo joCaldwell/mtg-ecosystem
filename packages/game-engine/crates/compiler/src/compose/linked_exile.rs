@@ -40,12 +40,15 @@ pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
             ast::Effect::ExileUntil(_) => until = true,
             _ => {}
         });
+        // CR 118.8: an activated ability's exile cost is its own result.
+        let cost_exiles = matches!(block, ast::Ability::Activated(ability)
+            if ability.costs.iter().any(|cost| matches!(cost, ast::Cost::Exile(_))));
         let mut reads = false;
         block.visit_operands(|_, node| match node {
             // CR 608.2c: an ability's own "the exiled card" is its own
             // exile's result, not a linked read.
             ast::AbilityNode::Object(ast::ObjectRef::Related(related)) => {
-                reads |= !exiles && exiled_card(related);
+                reads |= !exiles && !cost_exiles && exiled_card(related);
             }
             ast::AbilityNode::Filter(filter) => reads |= linked_filter(filter),
             _ => {}

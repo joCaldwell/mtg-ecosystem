@@ -40,11 +40,19 @@ pub(super) fn evaluated(what: &ObjectRef) -> bool {
     )
 }
 
-pub(super) fn selects_sacrifice(cost: Option<&Cost>, effect: Option<&Effect>) -> bool {
+/// The event whose one selected object "the sacrificed creature", "the
+/// exiled card" or "the revealed card" names (CR 701.21a, 118.8, 701.20a).
+pub(super) fn selected_event(
+    cost: Option<&Cost>,
+    effect: Option<&Effect>,
+) -> Option<ast::ObjectRelationEventResultEvent> {
+    use ast::ObjectRelationEventResultEvent as Event;
     match (cost, effect) {
-        (Some(Cost::Sacrifice(cost)), _) => evaluated(&cost.what),
-        (_, Some(Effect::Sacrifice(effect))) => evaluated(&effect.what),
-        _ => false,
+        (Some(Cost::Sacrifice(cost)), _) => evaluated(&cost.what).then_some(Event::Sacrifice),
+        (Some(Cost::Exile(cost)), _) => evaluated(&cost.what).then_some(Event::Exile),
+        (Some(Cost::Reveal(cost)), _) => evaluated(&cost.what).then_some(Event::Reveal),
+        (_, Some(Effect::Sacrifice(effect))) => evaluated(&effect.what).then_some(Event::Sacrifice),
+        _ => None,
     }
 }
 
