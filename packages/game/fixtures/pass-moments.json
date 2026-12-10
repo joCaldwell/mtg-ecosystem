@@ -1,0 +1,37 @@
+{
+  "stops": { "own": ["precombat_main"], "others": ["end"], "stack": "always", "attacked": false, "idle": false },
+  "key": { "origin": "intrinsic", "oracle": "o-tremors", "index": 0 },
+  "cases": [
+    {
+      "name": "an Always pass rule passes the opponent's trigger",
+      "stack": [{ "handle": "s1", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t1", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } }],
+      "rules": [{ "key": { "origin": "intrinsic", "oracle": "o-tremors", "index": 0 }, "whose": "anyone", "stop_if_targeted": true }],
+      "pass": true
+    },
+    {
+      "name": "the safety valve stops that trigger aimed at the viewer",
+      "stack": [{ "handle": "s1", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "player_targets": [0], "triggered": { "handle": "t1", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } }],
+      "rules": [{ "key": { "origin": "intrinsic", "oracle": "o-tremors", "index": 0 }, "whose": "anyone", "stop_if_targeted": true }],
+      "pass": false
+    },
+    {
+      "name": "Pass all of these passes the run of identical triggers",
+      "stack": [
+        { "handle": "s1", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t1", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } },
+        { "handle": "s2", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t2", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } }
+      ],
+      "yields": [{ "until": { "kind": "run", "key": { "origin": "intrinsic", "oracle": "o-tremors", "index": 0 }, "covers": ["s1", "s2"] }, "at": "d1" }],
+      "pass": true
+    },
+    {
+      "name": "the run ends under another trigger put on top",
+      "stack": [
+        { "handle": "s1", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t1", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } },
+        { "handle": "s2", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t2", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 0 } } },
+        { "handle": "s3", "controller": 1, "cast_complete": true, "spell": null, "targets": [], "triggered": { "handle": "t3", "oracle_id": "o-tremors", "ability": { "origin": "intrinsic", "index": 1 } } }
+      ],
+      "yields": [{ "until": { "kind": "run", "key": { "origin": "intrinsic", "oracle": "o-tremors", "index": 0 }, "covers": ["s1", "s2"] }, "at": "d1" }],
+      "pass": false
+    }
+  ]
+}

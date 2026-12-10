@@ -363,7 +363,8 @@ pub struct AutoPay {
     pub expected_revision: Counter,
     pub token: DecisionToken,
 }
-/// priority-stops.ts `PriorityStops`.
+/// priority-stops.ts `PriorityStops`, with the seat's yields and Always
+/// pass rules (names left out).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PassStops {
@@ -372,6 +373,82 @@ pub struct PassStops {
     pub stack: StackRule,
     pub attacked: bool,
     pub idle: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub yields: Vec<PassYield>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<PassRule>,
+}
+/// priority-stops.ts `PriorityYield`: `at` is the decision it was chosen
+/// at, whose forced stop does not end it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PassYield {
+    pub until: YieldUntil,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<DecisionToken>,
+}
+/// `covers` and `id` are stack items as the seat's view names them: an
+/// entry's handle, else its spell's handle (null for neither).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum YieldUntil {
+    Turn {
+        turn: u64,
+    },
+    Next {
+        turn: u64,
+    },
+    Stack {
+        covers: Vec<Option<String>>,
+    },
+    Object {
+        id: String,
+        covers: Vec<Option<String>>,
+    },
+    /// A run of identical triggers: holds while a covered one with `key`
+    /// is on top.
+    Run {
+        key: TriggerKey,
+        covers: Vec<Option<String>>,
+    },
+}
+/// priority-stops.ts `PassRule`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PassRule {
+    pub key: TriggerKey,
+    pub whose: RuleWhose,
+    pub stop_if_targeted: bool,
+}
+/// priority-stops.ts `TriggerKey`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TriggerKey {
+    Intrinsic {
+        oracle: String,
+        index: u32,
+    },
+    Granted {
+        oracle: String,
+        #[serde(rename = "static")]
+        static_ability: u32,
+        change: u32,
+    },
+    Effect {
+        oracle: String,
+        step: u32,
+        change: u32,
+    },
+    Rule {
+        label: String,
+    },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleWhose {
+    Anyone,
+    Opponents,
+    Mine,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
