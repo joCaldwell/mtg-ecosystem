@@ -10,16 +10,14 @@ mod counter;
 mod counters;
 mod damage;
 mod destroy;
-mod draw;
 mod evaluated;
-mod keyword_actions;
 mod library;
-mod life;
 mod mana;
 mod modify;
 mod move_zone;
 mod movement;
-mod sacrifice;
+mod play;
+mod player;
 mod tap;
 mod tokens;
 pub(crate) use mana::{
@@ -593,46 +591,95 @@ impl StepProducer {
     fn of(node: &Node) -> Option<Self> {
         let (verb, _) = signatures::step_producer_verb(node)?;
         let signature = signatures::producer_signature(verb)?;
-        let result_zone = match verb {
-            Verb::Move {
-                to: Destination::Exile,
-                ..
-            }
-            | Verb::ExileLibraryTop { .. } => Some(ResultZone::Exile),
-            // CR 707.12: a card copy is made in its card's zone; the checker
-            // admits only exiled cards.
-            Verb::CopyCard { .. } => Some(ResultZone::Exile),
-            // CR 111.1: a token is created on the battlefield.
-            Verb::Move {
-                to: Destination::Battlefield { .. },
-                ..
-            }
-            | Verb::CreateTokens { .. } => Some(ResultZone::Battlefield),
-            _ => None,
-        };
+        let StepFacts {
+            result_zone,
+            singleton_move,
+            single_departure,
+        } = verb_desc(verb).step(verb);
         Some(Self {
             signature,
             result_zone,
-            singleton_move: matches!(
-                verb,
-                Verb::Move {
-                    what: SetExpr::One { .. },
-                    ..
-                }
-            ),
-            single_departure: match verb {
-                Verb::Sacrifice { player, count, .. } => {
-                    !player.is_group()
-                        && count
-                            .as_ref()
-                            .is_some_and(|count| count.as_fixed() == Some(&Quantity::from(1)))
-                }
-                _ => false,
-            },
+            singleton_move,
+            single_departure,
             settled_group_movement: node.verb().and_then(group_movement_player).is_some(),
             performed: signatures::performed_producer(node)
                 .map(|verb| matches!(verb, Verb::Move { .. })),
         })
+    }
+}
+
+/// What a later step reads of a producing verb's step ([`StepProducer`]).
+#[derive(Default)]
+struct StepFacts {
+    result_zone: Option<ResultZone>,
+    singleton_move: bool,
+    single_departure: bool,
+}
+
+/// One verb family's checker descriptor: everything the walk asks of a verb
+/// of that family. [`Verb::family`] names each verb's family; a family's
+/// module describes all of its verbs, so a new or extended verb is
+/// described in that one module.
+trait VerbDesc: Sync {
+    /// The facts a later step reads of this verb's step.
+    fn step(&self, _verb: &Verb) -> StepFacts {
+        StepFacts::default()
+    }
+
+    /// Binds and scopes each operand (CR 608.2b, 608.2h).
+    fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError>;
+
+    /// The verb's tiers. `evaluated` is its signature and operands, whose
+    /// slots and quantity are already checked, when it has one.
+    fn audit(
+        &self,
+        walk: &Walk<'_, '_>,
+        verb: &Verb,
+        evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
+    ) -> Result<Tiers, KirError>;
+
+    /// Inside a control body, before the audit.
+    fn nested_entry(&self, _walk: &Walk<'_, '_>, _verb: &Verb) -> Result<(), KirError> {
+        Ok(())
+    }
+
+    /// Inside a control body, after the audit.
+    fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
+        nested_default(verb)
+    }
+
+    fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>);
+}
+
+fn verb_desc(verb: &Verb) -> &'static dyn VerbDesc {
+    match verb.family() {
+        VerbFamily::Player => &player::Player,
+        VerbFamily::Play => &play::Play,
+        VerbFamily::Stack => &counter::Stack,
+        VerbFamily::Damage => &damage::Damage,
+        VerbFamily::Destroy => &destroy::Destroy,
+        VerbFamily::MoveZone => &move_zone::MoveZone,
+        VerbFamily::Status => &tap::Status,
+        VerbFamily::Counters => &counters::Counters,
+        VerbFamily::Tokens => &tokens::Tokens,
+        VerbFamily::Library => &library::Library,
+        VerbFamily::Mana => &mana::Mana,
+        VerbFamily::Modify => &modify::Modify,
+    }
+}
+
+/// A verb that [`Verb::family`] gives another family's descriptor.
+fn foreign(verb: &Verb) -> ! {
+    unreachable!("{:?} is described by its own family", verb.family())
+}
+
+/// A nested verb with no limit of its own runs where an evaluated
+/// signature does.
+fn nested_default(verb: &Verb) -> Result<(), KirError> {
+    if verb.is_evaluated() {
+        Ok(())
+    } else {
+        unaudited("nested verb requires an evaluated signature")
     }
 }
 
@@ -777,28 +824,6 @@ impl<'a, 'e> Walk<'a, 'e> {
             Some(target) if target.slot == slot => Ok(&target.domain),
             _ => scope(format!("target slot {slot} is not announced")),
         }
-    }
-
-    fn audit_resolved_move(&self, rule: &ReplacementRule, until: &Until) -> Result<u32, KirError> {
-        if self.env.context != Context::Spell || *until != Until::EndOfTurn {
-            return unaudited("resolving move replacement context or duration");
-        }
-        let Some(slot) = rule.battlefield_exile_target() else {
-            return unaudited("resolving move replacement scope or destination");
-        };
-        let [target] = self.env.targets else {
-            return unaudited("resolving move replacement needs one permanent target");
-        };
-        if target.slot != slot
-            || target.announcement.optional
-            || !matches!(
-                target.domain,
-                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
-            )
-        {
-            return unaudited("resolving move replacement needs one required permanent target");
-        }
-        Ok(slot)
     }
 
     // The permanent filter is checked at both target boundaries (CR 601.2c,
@@ -1065,37 +1090,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                     .alternatives()
                     .all(|branch| matches!(branch, EventPattern::Cast { .. }))
             })
-    }
-
-    /// CR 201.5, 112.1: the source in a spell's stack operand names
-    /// that invocation. Other source references remain ordinary objects.
-    fn stack_operand_domain(&self, what: &Ref) -> Result<Option<TargetDomain>, KirError> {
-        Ok(match what {
-            Ref::Source if self.env.context == Context::Spell => Some(TargetDomain::stack_spells()),
-            Ref::Target { slot } => match self.domain(*slot)? {
-                domain @ TargetDomain::Stack { .. } => Some(domain.clone()),
-                _ => None,
-            },
-            Ref::EventStackObject if self.cast_stack_event() => Some(TargetDomain::stack_spells()),
-            Ref::EventStackObject if self.targeting_event() => Some(TargetDomain::Stack {
-                classes: vec![
-                    crate::StackTargetClass::Spell,
-                    crate::StackTargetClass::ActivatedAbility,
-                    crate::StackTargetClass::TriggeredAbility,
-                ],
-                predicate: None,
-                target_count: None,
-            }),
-            _ => None,
-        })
-    }
-
-    fn stack_operand(&mut self, what: &Ref) -> Result<(), KirError> {
-        if *what == Ref::Source && self.env.context == Context::Spell {
-            return Ok(());
-        }
-        self.expect(what, &[RefKind::StackObject], "stack object")
-            .map(drop)
     }
 
     fn player(&mut self, player: &PlayerExpr) -> Result<(), KirError> {
@@ -1561,50 +1555,6 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
     }
 
-    fn damage_to(&mut self, to: &DamageTo) -> Result<(), KirError> {
-        match to {
-            DamageTo::Ref { who } => self
-                .expect(
-                    who,
-                    &[RefKind::Object, RefKind::Player, RefKind::Entity],
-                    "damage recipient",
-                )
-                .map(drop),
-            // CR 120.1: one player is one recipient, written as a reference
-            // for damage and prevention alike. A one-member player set would
-            // be a second form of it with another capability and tier.
-            DamageTo::Players {
-                players: PlayerExpr::Is { .. },
-            } => kind("one damaged player as a player set"),
-            DamageTo::Players { players } => self.player(players),
-            DamageTo::Objects { set } => self.set(set),
-        }
-    }
-
-    /// CR 115.3, 120.2: each hit names at least one recipient part, and at
-    /// most one part of each kind; same-kind parts fold into one union.
-    fn damage_hits(&mut self, hits: &[DamageHit]) -> Result<(), KirError> {
-        if hits.is_empty() {
-            return kind("empty damage hits");
-        }
-        for hit in hits {
-            if hit.to.is_empty() {
-                return kind("empty damage recipients");
-            }
-            let count =
-                |want: fn(&DamageTo) -> bool| hit.to.iter().filter(|part| want(part)).count();
-            if count(|part| matches!(part, DamageTo::Objects { .. })) > 1
-                || count(|part| matches!(part, DamageTo::Players { .. })) > 1
-                || count(|part| matches!(part, DamageTo::Ref { .. })) > 1
-            {
-                return kind("same-kind damage recipient parts");
-            }
-            hit.to.iter().try_for_each(|part| self.damage_to(part))?;
-            self.amount(&hit.amount)?;
-        }
-        self.part_reads(&hits.iter().map(|hit| &hit.amount).collect::<Vec<_>>())
-    }
-
     /// CR 608.2b, 608.2h: in a step of several parts (damage hits, counter
     /// clauses) the kernel reads an absent amount as the whole step not
     /// performed. That is right only for a read every part's amount shares:
@@ -1640,32 +1590,6 @@ impl<'a, 'e> Walk<'a, 'e> {
             }
         }
         Ok(())
-    }
-
-    fn destination(&mut self, to: &Destination) -> Result<(), KirError> {
-        match to {
-            Destination::Battlefield {
-                controller,
-                counters,
-                ..
-            } => {
-                self.player(controller)?;
-                counters
-                    .iter()
-                    .try_for_each(|entry| self.amount(&entry.amount))
-            }
-            Destination::Exile
-            | Destination::ExileUntilSourceLeaves
-            | Destination::ExileLinkedToSource
-            | Destination::OwnerHand
-            | Destination::OwnerLibraryTop
-            | Destination::OwnerLibraryBottom
-            | Destination::OwnerLibraryBottomRandom
-            | Destination::OwnerLibraryShuffled
-            | Destination::OneTappedRestOwnerHand
-            | Destination::OwnerGraveyard
-            | Destination::BattlefieldWithEffects { .. } => Ok(()),
-        }
     }
 
     /// CR 608.2d, 118.12: the one named player who decides an optional
@@ -2162,478 +2086,6 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     /// Scope and type of every operand of a verb. Total over [`Verb`].
-    fn operands(&mut self, verb: &Verb) -> Result<(), KirError> {
-        match verb {
-            Verb::CopyStackObject {
-                what,
-                copier,
-                count,
-                ..
-            } => {
-                self.stack_operand(what)?;
-                self.control_player(copier, true)?;
-                self.amount(count)
-            }
-            Verb::RetargetStackObject { what, .. } => self.stack_operand(what),
-            Verb::SetDesignation { holder, .. } => self.player(holder),
-            Verb::ReturnFromLinkedExile => Ok(()),
-            Verb::Discard {
-                player,
-                amount,
-                random,
-                what,
-            } => {
-                self.player(player)?;
-                if let Some(amount) = amount {
-                    self.amount(amount)?;
-                }
-                let Some(what) = what else {
-                    return Ok(());
-                };
-                // CR 701.9a-b: named cards are discarded without a count or
-                // a random selection; a choice among them is its own node.
-                if *random {
-                    return kind("discard of named cards is not random");
-                }
-                if amount.is_some() {
-                    return kind("discard of named cards takes no count");
-                }
-                self.set(what)
-            }
-            // CR 701.57a, 702.85a: the found cards are counted.
-            Verb::ExileLibraryTop {
-                player,
-                amount,
-                until: Some(until),
-            } => {
-                self.player(player)?;
-                self.amount(amount)?;
-                if until.is_empty() || amount.as_fixed() != Some(&Quantity::from(1)) {
-                    return unaudited("library exile until");
-                }
-                self.pred(until)
-            }
-            Verb::Draw { player, amount }
-            | Verb::GainLife { player, amount }
-            | Verb::GiveCounters { player, amount, .. }
-            | Verb::LoseLife { player, amount }
-            | Verb::Mill { player, amount }
-            | Verb::ExileLibraryTop {
-                player,
-                amount,
-                until: None,
-            }
-            | Verb::PartitionLibraryTop { player, amount, .. } => {
-                self.player(player)?;
-                self.amount(amount)
-            }
-            // CR 104.2b: a game has one winner, so "wins the game" names one player.
-            Verb::GameResult {
-                player,
-                result: PlayerResult::Wins,
-            } => self.single_player(player),
-            Verb::GameResult { player, .. } => self.player(player),
-            Verb::AddPhases { .. } => Ok(()),
-            Verb::Fight { first, second } => {
-                self.expect(first, &[RefKind::Object], "first fighter")?;
-                self.expect(second, &[RefKind::Object], "second fighter")
-                    .map(|_| ())
-            }
-            Verb::Damage { source, hits } => {
-                // CR 120.1: a spell can deal damage as its own source. This
-                // attribution does not select the spell as a permanent.
-                if *source != Ref::Source {
-                    self.expect(source, &[RefKind::Object], "damage source")?;
-                }
-                self.damage_hits(hits)
-            }
-            Verb::Destroy { what, .. }
-            | Verb::Tap { what }
-            | Verb::Untap { what }
-            | Verb::PhaseOut { what }
-            | Verb::GrantPlay { what, .. }
-            | Verb::Play { what, .. } => self.set(what),
-            Verb::CopyCard { what, count } => {
-                self.set(what)?;
-                self.amount(count)
-            }
-            Verb::InstallReplacement {
-                rule: ReplacementRule::Destruction { what },
-                ..
-            } => self.set(what),
-            Verb::InstallReplacement {
-                rule: rule @ ReplacementRule::Move { .. },
-                until,
-            } => {
-                let slot = self.audit_resolved_move(rule, until)?;
-                self.expect(
-                    &Ref::Target { slot },
-                    &[RefKind::Object],
-                    "move replacement target",
-                )
-                .map(drop)
-            }
-            // CR 608.2n, 701.24c: this is the resolving spell itself, rather
-            // than a reference to one of the ordinary object domains.
-            Verb::Move {
-                what: SetExpr::One {
-                    object: Ref::Source,
-                },
-                to: Destination::OwnerLibraryShuffled | Destination::Exile,
-            } if self.env.context == Context::Spell => Ok(()),
-            Verb::Move {
-                what:
-                    SetExpr::One {
-                        object:
-                            object @ Ref::EventObject {
-                                role: EventObjectRole::ZoneChangeSuccessor,
-                            },
-                    },
-                to,
-            } => {
-                if self.scan {
-                    self.reference(object)?;
-                } else if self.env.context != Context::Triggered
-                    || !self.env.event.is_some_and(|event| {
-                        event
-                            .pattern()
-                            .supplies_object(EventObjectRole::ZoneChangeSuccessor)
-                    })
-                {
-                    return scope("move has no zone-change event successor");
-                }
-                self.destination(to)
-            }
-            Verb::Move {
-                what:
-                    SetExpr::One {
-                        object: object @ Ref::Target { .. },
-                    },
-                to: Destination::OwnerHand,
-            } => self
-                .expect(
-                    object,
-                    &[
-                        RefKind::Object,
-                        RefKind::StackObject,
-                        RefKind::StackOrBattlefield,
-                        RefKind::Entity,
-                    ],
-                    "owner-hand move target",
-                )
-                .map(drop),
-            Verb::Move { what, to } => {
-                self.set(what)?;
-                self.destination(to)
-            }
-            Verb::RemoveCounters { from, amount, .. } => {
-                if *amount <= Quantity::zero() {
-                    return kind("counter removal amount must be positive");
-                }
-                self.expect(from, &[RefKind::Object], "counter removal target")
-                    .map(|_| ())
-            }
-            Verb::AddExistingCounters {
-                on,
-                players,
-                amount,
-            } => {
-                self.set(on)?;
-                self.player(players)?;
-                self.amount(amount)
-            }
-            // CR 122.6, 608.2c: each clause is one part; a repeated
-            // (recipients, kind) pair is one clause written twice.
-            Verb::PutCounters { parts } => {
-                if parts.is_empty() {
-                    return kind("empty counter parts");
-                }
-                for (
-                    index,
-                    CounterPart {
-                        on,
-                        counter,
-                        amount,
-                    },
-                ) in parts.iter().enumerate()
-                {
-                    if matches!(counter, CounterKind::Named { name } if name.is_empty()) {
-                        return kind("empty counter name");
-                    }
-                    if parts[..index]
-                        .iter()
-                        .any(|earlier| earlier.on == *on && earlier.counter == *counter)
-                    {
-                        return kind("repeated counter part");
-                    }
-                    self.set(on)?;
-                    self.amount(amount)?;
-                }
-                self.part_reads(&parts.iter().map(|part| &part.amount).collect::<Vec<_>>())
-            }
-            Verb::CreateTokens {
-                controller,
-                count,
-                token,
-                ..
-            } => {
-                match token {
-                    TokenSpec::Creature { spec } => spec.validate().map_err(KirError::Type)?,
-                    TokenSpec::Copy { original } => {
-                        self.expect(original, &[RefKind::Object, RefKind::Pool], "copy original")?;
-                    }
-                    TokenSpec::Predefined { .. } => {}
-                }
-                self.player(controller)?;
-                self.amount(count)
-            }
-            Verb::Sacrifice {
-                player,
-                count,
-                what,
-                ..
-            } => {
-                self.player(player)?;
-                if let Some(count) = count {
-                    self.amount(count)?;
-                }
-                // CR 701.21a: "sacrifice it" names one permanent, which a
-                // spell's own source never is.
-                if let SetExpr::One { object } = what {
-                    return self
-                        .expect(object, &[RefKind::Object], "sacrificed object")
-                        .map(|_| ());
-                }
-                self.set(what)
-            }
-            Verb::AdditionalLandPlays { player, amount } => {
-                self.player(player)?;
-                self.amount(amount)
-            }
-            Verb::AddMana {
-                player, production, ..
-            } => {
-                self.player(player)?;
-                if let crate::ManaProduction::Repeated { count, .. } = production {
-                    self.amount(count)?;
-                }
-                Ok(())
-            }
-            Verb::Search { player, search } => {
-                self.player(player)?;
-                self.pred(&search.filter)?;
-                self.amount(&search.maximum)?;
-                self.destination(&search.to)
-            }
-            Verb::Counter { what } => self.stack_operand(what),
-            Verb::Attach { what, to } => {
-                self.expect(what, &[RefKind::Object], "attachment")?;
-                self.expect(to, &[RefKind::Object, RefKind::Pool], "attachment host")
-                    .map(drop)
-            }
-            Verb::InstallReplacement {
-                rule: ReplacementRule::Damage { prevention },
-                ..
-            } => {
-                if let Some(to) = &prevention.to {
-                    self.damage_to(to)?;
-                }
-                match &prevention.by {
-                    Some(PreventionSources::One { object }) => self
-                        .expect(object, &[RefKind::Object], "prevented damage source")
-                        .map(drop),
-                    Some(PreventionSources::Matching { .. }) | None => Ok(()),
-                }
-            }
-            Verb::InstallRule { rule, .. } => match rule {
-                InstallableRule::Player(PlayerRestriction { player, action }) => {
-                    if !action.admitted() {
-                        return unaudited(match action {
-                            PlayerAction::Activate { .. } => "player_restriction:activate:sources",
-                            _ => "player_restriction:cast:spell_filter",
-                        });
-                    }
-                    self.player(player)
-                }
-                InstallableRule::DamageCantBePrevented { .. } => Ok(()),
-                InstallableRule::Activation(ActivationProhibition { affects, .. }) => self
-                    .expect(affects, &[RefKind::Object], "activation-banned permanent")
-                    .map(drop),
-                InstallableRule::UntapSkip { affects, .. } => self
-                    .expect(affects, &[RefKind::Object], "untap-skipped permanent")
-                    .map(drop),
-                InstallableRule::SpellRule(rule) => self.player(&rule.caster),
-            },
-            Verb::RestrictCombat { affects, .. } => match affects {
-                CombatProhibitionScope::Target {
-                    target: SetExpr::One { object },
-                } => self
-                    .expect(object, &[RefKind::Object], "restricted creature")
-                    .map(drop),
-                CombatProhibitionScope::Target {
-                    target: set @ SetExpr::Targets { .. },
-                } => self.set(set),
-                CombatProhibitionScope::Target { .. } => unaudited("restricted creature set"),
-                // Its filter binds only "you" (`audit_combat_prohibition`).
-                CombatProhibitionScope::Matching { .. } => Ok(()),
-            },
-            Verb::Continuous { what, changes, .. } => {
-                // CR 109.2b: a change can name a spell or permanent; the
-                // audit admits which changes may reach the stack.
-                if let SetExpr::One {
-                    object: object @ Ref::Target { .. },
-                } = what
-                {
-                    self.expect(
-                        object,
-                        &[
-                            RefKind::Object,
-                            RefKind::StackObject,
-                            RefKind::StackOrBattlefield,
-                        ],
-                        "object",
-                    )?;
-                } else {
-                    self.set(what)?;
-                }
-                if changes.is_empty() {
-                    return kind("empty continuous effect");
-                }
-                // CR 707.2, 613.2a: a copy effect makes one object a copy of
-                // one permanent, and no other change shares its effect.
-                if changes.iter().any(|c| matches!(c, Change::Copy { .. })) {
-                    let (SetExpr::One { object }, [_]) = (what, changes.as_slice()) else {
-                        return kind("copy effect shape");
-                    };
-                    self.expect(object, &[RefKind::Object], "copy recipient")?;
-                }
-                for change in changes {
-                    self.resolving_change(change)?;
-                }
-                Ok(())
-            }
-            Verb::ChangeFace { what, .. } => {
-                self.expect(what, &[RefKind::Object], "object").map(drop)
-            }
-            Verb::Shuffle { player } => self.player(player),
-        }
-    }
-
-    /// The operands of one change of a resolving continuous effect.
-    fn resolving_change(&mut self, change: &Change) -> Result<(), KirError> {
-        match change {
-            Change::PowerToughness { power, toughness } => {
-                for (delta, axis) in [(power, Stat::Power), (toughness, Stat::Toughness)] {
-                    if !delta.is_recipient_signed_stat(axis) {
-                        self.amount(delta)?;
-                    }
-                }
-                Ok(())
-            }
-            Change::SetPowerToughness { power, toughness } => {
-                if power.is_none() && toughness.is_none() {
-                    return kind("empty base power/toughness change");
-                }
-                for amount in [power, toughness].into_iter().flatten() {
-                    self.amount(amount)?;
-                }
-                Ok(())
-            }
-            Change::AddKeywords { keywords } | Change::RemoveKeywords { keywords } => {
-                if keywords.is_empty() {
-                    return kind("empty keyword change");
-                }
-                Ok(())
-            }
-            Change::Colors {
-                colors: ColorsValue::Listed { .. },
-                ..
-            }
-            | Change::AllCreatureTypes => Ok(()),
-            // CR 608.2d: colors an enclosing decided choice named.
-            Change::Colors {
-                colors: ColorsValue::Chosen { var },
-                ..
-            } => {
-                self.bound_reads.insert(*var);
-                if self.bound_kind(*var) != Some(RefKind::ChosenColors) {
-                    return scope("chosen colors outside their choice");
-                }
-                Ok(())
-            }
-            // CR 607.2d: a source's entry choice is read only by its
-            // static (`kir::statics`).
-            Change::Colors {
-                colors: ColorsValue::SourceChosen {},
-                ..
-            } => scope("source-chosen colors outside a static"),
-            Change::AddTypes { kinds } => {
-                if kinds.is_empty() {
-                    return kind("empty type change");
-                }
-                Ok(())
-            }
-            Change::Subtypes {
-                family: SubtypeFamily::Creature,
-                ..
-            } => Ok(()),
-            Change::Controller { player } => self.player(player),
-            Change::Copy { of, exceptions } => {
-                // CR 608.2b, 707.2: both executors read the original as an
-                // announced target or the source, and nothing else.
-                if !matches!(of, Ref::Target { .. } | Ref::Source) {
-                    return unaudited("copied permanent reference");
-                }
-                self.expect(of, &[RefKind::Object], "copied permanent")?;
-                for exception in exceptions {
-                    match exception {
-                        // CR 707.9a, 602.1: "this ability" names a printed
-                        // activated ability resolving from its source's
-                        // values; a granted, triggered, delayed or
-                        // reflexive one is refused.
-                        CopyException::ThisAbility {} => {
-                            if self.env.context != Context::Activated
-                                || self.env.granted
-                                || self.nested_trigger
-                            {
-                                return kind(
-                                    "copy exception: this ability outside a printed activated ability",
-                                );
-                            }
-                        }
-                        // CR 707.9b: no resolving copy lowers a changed
-                        // characteristic yet.
-                        CopyException::Types { .. } | CopyException::Keywords { .. } => {
-                            return unaudited("copy exception: characteristics of a resolved copy");
-                        }
-                    }
-                }
-                Ok(())
-            }
-            Change::RemoveAllAbilities { .. } => Ok(()),
-            // CR 205.1a, 305.7: resolving type replacement is not admitted.
-            Change::SetCardTypes { .. }
-            | Change::RemoveCardTypes { .. }
-            | Change::Subtypes {
-                family: SubtypeFamily::Land,
-                ..
-            } => kind("resolving type replacement"),
-            // CR 613.1f: resolving keyword prohibition is not admitted.
-            Change::ForbidKeywords { .. } => kind("resolving ability loss"),
-            // CR 113.10a, 611.2c: a resolving grant gives the captured
-            // recipients the quoted ability, checked as a static's grant is
-            // (`kir::statics`). Its recipients are fixed, so no filter
-            // re-reads them; it has no saved mana row.
-            Change::GrantAbility {
-                ability: GrantedAbility::Activated(a),
-            } if super::statics::granted_activated_supported(&Scope::Source, a) => Ok(()),
-            Change::GrantAbility {
-                ability: GrantedAbility::Triggered(a),
-            } if super::statics::granted_triggered_supported(None, a) => Ok(()),
-            Change::GrantAbility { .. } => kind("resolving ability grant"),
-        }
-    }
-
     /// The body of a single-child control node (`If`, `Optional`, `IfPays`,
     /// `UnlessPays`): it reads the steps and decisions of its enclosing
     /// sequence before its own position (CR 608.2c). A multi-node body is a
@@ -2831,42 +2283,17 @@ impl<'a, 'e> Walk<'a, 'e> {
     fn node(&mut self, node: &Node, in_control: bool) -> Result<(), KirError> {
         match node {
             Node::Do(verb) => {
-                self.operands(verb)?;
+                let desc = verb_desc(verb);
+                desc.operands(self, verb)?;
                 if !self.scan {
-                    if in_control
-                        && matches!(verb, Verb::Move {
-                            what: SetExpr::One { object: Ref::Target { slot } },
-                            to: Destination::OwnerHand,
-                        } if self.domain(*slot)? == &TargetDomain::StackOrBattlefield)
-                    {
-                        return unaudited("cross-zone target in nested control");
-                    }
-                    // CR 608.2n: the resolving spell leaves the stack only
-                    // as its final top-level instruction.
-                    if in_control
-                        && self.env.context == Context::Spell
-                        && matches!(
-                            verb,
-                            Verb::Move {
-                                what: SetExpr::One {
-                                    object: Ref::Source
-                                },
-                                ..
-                            }
-                        )
-                    {
-                        return unaudited("resolving spell movement needs a top-level instruction");
-                    }
-                    self.out.tiers = self.out.tiers.meet(self.check_verb(verb)?);
                     if in_control {
-                        Self::audit_control_verb(
-                            verb,
-                            self.iterated,
-                            self.random_value,
-                            self.value_choice,
-                        )?;
+                        desc.nested_entry(self, verb)?;
                     }
-                    verb_capabilities(verb, &mut self.out.capabilities);
+                    self.out.tiers = self.out.tiers.meet(self.check_verb(desc, verb)?);
+                    if in_control {
+                        desc.nested(self, verb)?;
+                    }
+                    desc.capabilities(verb, &mut self.out.capabilities);
                 }
                 Ok(())
             }
@@ -3884,101 +3311,6 @@ impl<'a, 'e> Walk<'a, 'e> {
         unaudited("choice can suspend with stale candidates")
     }
 
-    fn audit_control_verb(
-        verb: &Verb,
-        iterated: bool,
-        random_value: bool,
-        value_choice: Option<u32>,
-    ) -> Result<(), KirError> {
-        match verb {
-            Verb::Move {
-                to: Destination::OwnerLibraryShuffled,
-                ..
-            } => unaudited("library shuffle movement needs a top-level instruction"),
-            Verb::Move {
-                to: Destination::BattlefieldWithEffects { .. },
-                ..
-            } => unaudited("entry effects require a direct instruction"),
-            Verb::Continuous {
-                what:
-                    SetExpr::Pool {
-                        pool: Ref::BoundVar { .. },
-                    },
-                ..
-            } => Ok(()),
-            // CR 111.1, 707.2: a copy of a chosen or announced token; its
-            // durable provenance is the `Copy` recipe in the source's program
-            // (core `validate_tokens_state`), wherever the step is nested.
-            Verb::CreateTokens {
-                token: TokenSpec::Copy { .. },
-                ..
-            } => Ok(()),
-            // CR 701.3a: an attachment completes as it is performed.
-            Verb::Attach {
-                what: Ref::Source,
-                to: Ref::BoundVar { .. },
-            } => Ok(()),
-            // CR 111.1, 611.2: a durable result records the node address
-            // that performed it (core `TokenOrigin`, `EffectOrigin`). That
-            // names one performance only outside iteration and choice bodies
-            // (`Node::performed_once_at`); inside one, its member or choice
-            // would be part of the provenance. A flip's or roll's body is
-            // performed once and a token recipe reads no binding, so its
-            // tokens are admitted there; an effect may read the number.
-            Verb::CreateTokens { .. } if iterated => {
-                unaudited("durable result inside an iteration or choice body")
-            }
-            Verb::Continuous { .. }
-            | Verb::RestrictCombat { .. }
-            | Verb::InstallReplacement { .. }
-            | Verb::InstallRule { .. }
-            | Verb::AdditionalLandPlays { .. }
-                if iterated || random_value =>
-            {
-                unaudited("durable result inside an iteration or choice body")
-            }
-            // CR 608.2d, 608.2h: a decided value's body is performed once;
-            // a durable result there is admitted only when it saves the
-            // chosen colors as it begins, so its origin needs no binding.
-            Verb::CreateTokens { .. }
-            | Verb::Continuous { .. }
-            | Verb::RestrictCombat { .. }
-            | Verb::InstallReplacement { .. }
-            | Verb::InstallRule { .. }
-            | Verb::AdditionalLandPlays { .. }
-                if value_choice.is_some_and(|var| !saves_chosen_colors(verb, var)) =>
-            {
-                unaudited("durable result inside a value choice that does not read it")
-            }
-            // CR 115.1d: the direct executor retains announced slot order
-            // in the effect capture. The nested executor normalizes a set.
-            Verb::Continuous {
-                what: SetExpr::Targets { slots },
-                ..
-            } if slots.len() > 1 => {
-                unaudited("multiple continuous target slots need a direct instruction")
-            }
-            // CR 608.2h: core's nested executor reads fixed amounts only
-            // (`nested_continuous_kind`); a count or X is read at top level.
-            Verb::Continuous { changes, .. } if !changes.iter().all(Change::fixed_amounts) => {
-                unaudited("nested continuous effect needs fixed amounts")
-            }
-            Verb::CreateTokens { .. }
-            | Verb::Continuous { .. }
-            | Verb::RestrictCombat { .. }
-            | Verb::InstallReplacement { .. }
-            | Verb::InstallRule { .. }
-            | Verb::AdditionalLandPlays { .. } => Ok(()),
-            Verb::Fight { .. } | Verb::GiveCounters { .. } => {
-                unaudited("keyword action needs a top-level instruction")
-            }
-            Verb::RemoveCounters { .. } => unaudited("counter removal needs a direct instruction"),
-            Verb::CopyStackObject { .. } | Verb::AddPhases { .. } => Ok(()),
-            _ if verb.is_evaluated() => Ok(()),
-            _ => unaudited("nested verb requires an evaluated signature"),
-        }
-    }
-
     /// A fixed amount of at least `minimum`.
     fn fixed_at_least(amount: &Amount, minimum: i64, what: &str) -> Result<(), KirError> {
         match amount.as_fixed() {
@@ -4080,174 +3412,36 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// Check a scoped verb against its evaluator signature or a native
     /// procedure’s operand and context requirements. Qualifying tiers are
     /// attached only after those requirements are proved.
-    fn check_verb(&self, verb: &Verb) -> Result<Tiers, KirError> {
-        if let Some((signature, operands)) = verb.evaluated() {
-            return self.check_signature(signature, operands);
+    /// An evaluated verb's slots and quantity, then its family's audit.
+    fn check_verb(&self, desc: &dyn VerbDesc, verb: &Verb) -> Result<Tiers, KirError> {
+        let evaluated = verb.evaluated();
+        if let Some((signature, operands)) = evaluated {
+            self.check_signature(signature, operands)?;
         }
-        match verb {
-            Verb::CopyStackObject { what, count, .. } => {
-                // CR 707.10: a spell or an ability on the stack.
-                if !matches!(
-                    self.stack_operand_domain(what)?,
-                    Some(TargetDomain::Stack { .. })
-                ) {
-                    return unaudited("stack object copy requires a bound stack object");
-                }
-                self.audit_copy_count(count)
-            }
-            // CR 115.7: a spell's or ability's effect changes the targets of
-            // a spell or ability on the stack; "with a single target" names
-            // ChangeAll.
-            Verb::RetargetStackObject { what, mode } => {
-                if matches!(what, Ref::Target { .. })
-                    && matches!(
-                        self.stack_operand_domain(what)?,
-                        Some(TargetDomain::Stack { target_count, .. })
-                            if target_count == match mode {
-                                    RetargetMode::ChooseNew => None,
-                                    RetargetMode::ChangeAll => Some(1),
-                                }
-                    )
-                {
-                    Ok(())
-                } else {
-                    unaudited("retarget:operand")
-                }
-            }
-            Verb::ReturnFromLinkedExile
-                if self.env.context == Context::Triggered
-                    && self.env.event.is_some_and(|event| {
-                        matches!(event.pattern(),
-                    EventPattern::LeavesBattlefield { object, without_dying: false }
-                        if *object == Pred::source())
-                    }) =>
-            {
-                Ok(())
-            }
-            Verb::ReturnFromLinkedExile => unaudited("linked exile return event"),
-            Verb::SetDesignation { holder, .. } if holder.is_you() => Ok(()),
-            Verb::SetDesignation { .. } => unaudited("designation holder"),
-            // CR 104.2b, 104.3e: any denoted player; the core reads "can't
-            // win" and "can't lose" where the result lands.
-            Verb::GameResult { .. } => Ok(()),
-            // CR 500.8: one or more whole combat or main phases.
-            Verb::AddPhases { phases, .. } if !phases.is_empty() => Ok(()),
-            Verb::AddPhases { .. } => kind("no phase added"),
-            Verb::GainLife { .. }
-            | Verb::LoseLife { .. }
-            | Verb::Draw { .. }
-            | Verb::Damage { .. }
-            | Verb::PutCounters { .. }
-            | Verb::AddExistingCounters { .. }
-            | Verb::Sacrifice { .. }
-            | Verb::Mill { .. }
-            | Verb::ExileLibraryTop { .. }
-            | Verb::GrantPlay { .. }
-            | Verb::Play { .. }
-            | Verb::CopyCard { .. }
-            | Verb::Discard { .. }
-            | Verb::CreateTokens { .. }
-            | Verb::AdditionalLandPlays { .. }
-            | Verb::Destroy { .. }
-            | Verb::Counter { .. }
-            | Verb::Tap { .. }
-            | Verb::Untap { .. }
-            | Verb::PhaseOut { .. }
-            | Verb::Search { .. }
-            | Verb::Shuffle { .. }
-            | Verb::PartitionLibraryTop { .. }
-            | Verb::ChangeFace { .. } => unreachable!("evaluated verbs have signatures"),
-            Verb::GiveCounters { player, amount, .. } => self.audit_player_counters(player, amount),
-            Verb::Fight { first, second } => self.audit_fight(first, second),
-            Verb::Move { what, to } => return self.audit_move(what, to),
-            Verb::RemoveCounters {
-                from,
-                counter,
-                amount,
-            } => match from {
-                // CR 113.6, 113.7: the source of an activated or triggered
-                // ability that functions on the battlefield.
-                Ref::Source
-                    if self.env.context != Context::Spell
-                        && self.env.source_zone == FunctioningZone::Battlefield
-                        && counter.admitted()
-                        && *amount > Quantity::zero() =>
-                {
-                    Ok(())
-                }
-                Ref::Target { slot }
-                    if counter.admitted()
-                        && *amount > Quantity::zero()
-                        && self.domain(*slot)?.is_battlefield_permanent() =>
-                {
-                    Ok(())
-                }
-                _ => unaudited("counter removal recipient or amount"),
-            },
-            Verb::Continuous {
-                what,
-                changes,
-                until,
-            } => return self.audit_continuous(what, changes, until),
-            Verb::RestrictCombat {
-                affects,
-                restriction,
-                until,
-            } => self.audit_combat_prohibition(affects, *restriction, until),
-            Verb::InstallRule { rule, until } => self.audit_installed_rule(rule, until),
-            Verb::InstallReplacement { rule, until } => match rule {
-                ReplacementRule::Damage { prevention } => {
-                    self.audit_resolved_prevention(prevention, until)
-                }
-                ReplacementRule::Destruction { what } if *until == Until::EndOfTurn => {
-                    self.audit_regenerate(what)
-                }
-                ReplacementRule::Destruction { .. } => {
-                    unaudited("destruction replacement duration")
-                }
-                ReplacementRule::Move { .. } => self.audit_resolved_move(rule, until).map(drop),
-            },
-            Verb::Attach {
-                what: Ref::Source,
-                to: Ref::Target { slot: 0 },
-            } if self.env.context == Context::Activated
-                && self.domain(0)? == &TargetDomain::ControlledBattlefieldPermanent
-                && self.creature_target(0)? =>
-            {
-                Ok(())
-            }
-            // CR 701.3a-b: the source attaches to the one object an
-            // enclosing choice named, if it still legally can (core
-            // `resolution_attachment_legal`); a spell is not attached.
-            Verb::Attach {
-                what: Ref::Source,
-                to: Ref::BoundVar { id },
-            } if self.env.context != Context::Spell && self.single_choices.contains(id) => Ok(()),
-            Verb::AddMana {
-                player,
-                production,
-                spend_restriction,
-            } => self.stack_mana_output(player, production, spend_restriction.as_ref()),
-            Verb::Attach { .. } => unaudited("verb"),
-        }?;
-        Ok(Tiers::EXECUTES)
+        desc.audit(self, verb, evaluated)
     }
 
-    /// Copy counts read numeric values without requiring a running
-    /// instruction continuation.
-    fn audit_copy_count(&self, amount: &Amount) -> Result<(), KirError> {
-        match amount {
-            Amount::History { .. } => Ok(()),
-            Amount::Difference {
-                minuend,
-                subtrahend,
-            } => {
-                self.audit_copy_count(minuend)?;
-                self.audit_copy_count(subtrahend)
-            }
-            Amount::Fixed { .. } => Ok(()),
-            _ => unaudited("spell copy count"),
+    /// CR 111.1, 611.2: a durable result records the node address that
+    /// performed it (core `TokenOrigin`, `EffectOrigin`). That names one
+    /// performance only outside iteration and choice bodies
+    /// (`Node::performed_once_at`); inside one, its member or choice would
+    /// be part of the provenance. A flip's or roll's body is performed once
+    /// and a token recipe reads no binding, so its tokens are admitted there
+    /// (`reads_random` false); an effect may read the number.
+    fn nested_durable(&self, verb: &Verb, reads_random: bool) -> Result<(), KirError> {
+        if self.iterated || (reads_random && self.random_value) {
+            return unaudited("durable result inside an iteration or choice body");
         }
+        // CR 608.2d, 608.2h: a decided value's body is performed once;
+        // a durable result there is admitted only when it saves the
+        // chosen colors as it begins, so its origin needs no binding.
+        if self
+            .value_choice
+            .is_some_and(|var| !saves_chosen_colors(verb, var))
+        {
+            return unaudited("durable result inside a value choice that does not read it");
+        }
+        Ok(())
     }
 
     /// The atoms the core can evaluate for a set in this zone (CR 608.2h).
@@ -4572,183 +3766,10 @@ impl ResolutionScope for Walk<'_, '_> {
 /// A verb names the reviewed runtime surface it uses; each verb's module
 /// names its own. The program adds any requirements that also depend on its
 /// targets (`Definition::requirements`).
-fn verb_capabilities(verb: &Verb, out: &mut BTreeSet<Capability>) {
-    match verb {
-        Verb::ReturnFromLinkedExile => {
-            out.insert(Capability::LinkedZoneReturnV1);
-        }
-        Verb::SetDesignation { .. } => {
-            out.insert(Capability::PlayerDesignationV1);
-        }
-        Verb::GainLife { player, .. } | Verb::LoseLife { player, .. } => {
-            life::capabilities(matches!(verb, Verb::GainLife { .. }), player, out)
-        }
-        Verb::Draw { player, amount } => draw::capabilities(player, amount, out),
-        Verb::GiveCounters { .. } => {
-            out.insert(Capability::PlayerCountersV1);
-        }
-        // CR 701.34a.
-        Verb::AddExistingCounters { .. } => {
-            out.insert(Capability::ProliferateV1);
-        }
-        Verb::Fight { .. } => {
-            out.extend([Capability::FightV1, Capability::NoncombatDamageV1]);
-        }
-        Verb::Damage { hits, .. } => damage::capabilities(hits, out),
-        Verb::Destroy { what, .. } => destroy::capabilities(what, out),
-        Verb::Counter { .. } => {
-            out.insert(Capability::CounterStackObjectV1);
-        }
-        Verb::InstallReplacement {
-            rule: ReplacementRule::Destruction { .. },
-            ..
-        } => {
-            out.insert(Capability::RegenerationShieldV1);
-        }
-        Verb::InstallReplacement {
-            rule: ReplacementRule::Move { .. },
-            ..
-        } => {
-            out.insert(Capability::ResolvedMoveReplacementV1);
-        }
-        Verb::Move { what, to } => move_zone::capabilities(what, to, out),
-        Verb::Tap { what } => tap::tap_capabilities(what, out),
-        Verb::ChangeFace { .. } => {
-            out.insert(Capability::TransformSourceV1);
-        }
-        Verb::Untap { what } => tap::untap_capabilities(what, out),
-        // CR 702.26.
-        Verb::PhaseOut { .. } => {
-            out.insert(Capability::PhaseOutV1);
-        }
-        Verb::CreateTokens { token, .. } => tokens::capabilities(token, out),
-        Verb::PutCounters { parts } => {
-            for part in parts {
-                counters::capabilities(&part.counter, &part.amount, out);
-            }
-        }
-        Verb::RemoveCounters {
-            counter: CounterKind::Lore,
-            ..
-        } => {
-            out.insert(Capability::SagaV1);
-        }
-        Verb::RemoveCounters { .. } => {}
-        Verb::Continuous {
-            what,
-            changes,
-            until,
-        } => modify::capabilities(what, changes, until, out),
-        Verb::RestrictCombat { .. } => {
-            out.insert(Capability::TemporaryCombatProhibitionV1);
-        }
-        // Each installed rule shares its static form's readers and
-        // capability.
-        Verb::InstallRule { rule, .. } => {
-            out.insert(match rule {
-                InstallableRule::Player(_) => Capability::PlayerRestrictionV1,
-                InstallableRule::DamageCantBePrevented { .. } => Capability::UnpreventableDamageV1,
-                InstallableRule::Activation(_) => Capability::ActivationProhibitionV1,
-                InstallableRule::SpellRule(_) | InstallableRule::UntapSkip { .. } => {
-                    Capability::RuleStaticsV1
-                }
-            });
-        }
-        Verb::InstallReplacement {
-            rule: ReplacementRule::Damage { prevention },
-            ..
-        } => modify::prevention_capabilities(prevention, out),
-        Verb::ExileLibraryTop { until, .. } => {
-            out.insert(Capability::ExilePlayPermissionV1);
-            if until.is_some() {
-                out.insert(Capability::LibraryExileUntilV1);
-            }
-        }
-        Verb::Play { .. } => {
-            out.insert(Capability::ResolutionCastV1);
-        }
-        Verb::GrantPlay { what, .. } => {
-            out.insert(if matches!(what, SetExpr::LiveResult { .. }) {
-                Capability::ExilePlayPermissionV1
-            } else {
-                Capability::GraveyardPlayPermissionV1
-            });
-        }
-        Verb::Mill { amount, .. } => {
-            out.insert(if amount.is_announced_x() {
-                Capability::AnnouncedXEffectsV1
-            } else {
-                Capability::FixedMillProgramV1
-            });
-        }
-        // CR 701.9b: discarding the cards a choice named asks nothing more.
-        Verb::Discard { what: Some(_), .. } => {
-            out.insert(Capability::KernelControlV1);
-        }
-        Verb::Discard {
-            player,
-            amount,
-            random,
-            what: None,
-        } => {
-            if *random {
-                out.insert(Capability::RandomPlayerDiscardV1);
-            }
-            match player {
-                player if player.is_group() => {}
-                PlayerExpr::Is {
-                    who: Ref::Target { .. },
-                } if !random => {
-                    out.insert(Capability::TargetPlayerDiscardV1);
-                }
-                PlayerExpr::Is {
-                    who: Ref::EventPlayer { .. },
-                } if !random => {
-                    out.insert(Capability::EventPlayerDiscardV1);
-                }
-                // Only the existing controller's fixed choice earned review.
-                _ if !random
-                    && (!player.is_you()
-                        || !amount.as_ref().is_some_and(|a| a.as_fixed().is_some())) =>
-                {
-                    out.insert(Capability::KernelControlV1);
-                }
-                _ => {}
-            }
-        }
-        Verb::Sacrifice { player, what, .. } => sacrifice::capabilities(player, what, out),
-        Verb::Search { search, .. } if search.from != SelectionZone::Library => {
-            out.insert(Capability::ResolutionCardChoiceV1);
-        }
-        Verb::Search { search, .. } if search.to == Destination::OwnerLibraryTop => {
-            out.insert(Capability::SearchLibraryTopV1);
-        }
-        Verb::Search { search, .. } if search.to == Destination::OneTappedRestOwnerHand => {
-            out.insert(Capability::SearchSplitBasicLandsV1);
-        }
-        // CR 701.3a: attaching can use a target or a host chosen during resolution.
-        Verb::Attach { .. } => {
-            out.insert(Capability::AttachmentsV1);
-        }
-        Verb::RetargetStackObject { .. } => {
-            out.insert(Capability::RetargetStackObjectV1);
-        }
-        Verb::PartitionLibraryTop { .. }
-        | Verb::AddMana { .. }
-        | Verb::AdditionalLandPlays { .. }
-        | Verb::Search { .. }
-        | Verb::CopyStackObject { .. }
-        | Verb::CopyCard { .. }
-        | Verb::GameResult { .. }
-        | Verb::AddPhases { .. }
-        | Verb::Shuffle { .. } => {}
-    }
-}
-
 /// The capabilities a node derives, independent of where it resolves.
 pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
     let mut out = BTreeSet::new();
-    visit_verbs(node, &mut |verb| verb_capabilities(verb, &mut out));
+    visit_verbs(node, &mut |verb| verb_desc(verb).capabilities(verb, &mut out));
     if node.resolution_followup().is_some() {
         out.insert(Capability::ResolutionTriggerV1);
     }

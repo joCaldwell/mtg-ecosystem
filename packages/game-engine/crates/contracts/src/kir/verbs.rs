@@ -1281,6 +1281,68 @@ pub enum Verb {
     },
 }
 
+/// The checker module that describes a verb: its operands, audit, nesting
+/// limits, capabilities and step result (`kir::check`'s `VerbDesc`). A new
+/// verb names its family here and is described in that family's module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VerbFamily {
+    Player,
+    Play,
+    Stack,
+    Damage,
+    Destroy,
+    MoveZone,
+    Status,
+    Counters,
+    Tokens,
+    Library,
+    Mana,
+    Modify,
+}
+
+impl Verb {
+    pub(crate) fn family(&self) -> VerbFamily {
+        use VerbFamily as F;
+        match self {
+            Self::Draw { .. }
+            | Self::GainLife { .. }
+            | Self::LoseLife { .. }
+            | Self::GameResult { .. }
+            | Self::SetDesignation { .. }
+            | Self::AddPhases { .. }
+            | Self::Discard { .. } => F::Player,
+            Self::GrantPlay { .. } | Self::Play { .. } | Self::AdditionalLandPlays { .. } => {
+                F::Play
+            }
+            Self::CopyStackObject { .. } | Self::RetargetStackObject { .. } | Self::Counter { .. } => {
+                F::Stack
+            }
+            Self::Damage { .. } | Self::Fight { .. } => F::Damage,
+            Self::Destroy { .. } | Self::Sacrifice { .. } => F::Destroy,
+            Self::Move { .. } | Self::ReturnFromLinkedExile => F::MoveZone,
+            Self::Tap { .. } | Self::Untap { .. } | Self::PhaseOut { .. } | Self::ChangeFace { .. } => {
+                F::Status
+            }
+            Self::GiveCounters { .. }
+            | Self::PutCounters { .. }
+            | Self::AddExistingCounters { .. }
+            | Self::RemoveCounters { .. } => F::Counters,
+            Self::CreateTokens { .. } | Self::CopyCard { .. } => F::Tokens,
+            Self::Mill { .. }
+            | Self::ExileLibraryTop { .. }
+            | Self::Search { .. }
+            | Self::Shuffle { .. }
+            | Self::PartitionLibraryTop { .. } => F::Library,
+            Self::AddMana { .. } => F::Mana,
+            Self::Continuous { .. }
+            | Self::RestrictCombat { .. }
+            | Self::InstallReplacement { .. }
+            | Self::InstallRule { .. }
+            | Self::Attach { .. } => F::Modify,
+        }
+    }
+}
+
 /// CR 726.1: a designation belongs to a player, independently of any card.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
