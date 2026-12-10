@@ -101,8 +101,11 @@ function specWords(spec: Spec): string {
   const { domain, filter } = spec;
   const types = filter?.types.length ? filter.types.join(' or ') : null;
   const tapped = filter?.tapped ? 'tapped ' : '';
+  const nonColors = filter?.non_colors.map((c) => `non${COLOR_NAMES[c].toLowerCase()} `).join('') ?? '';
   const nonTypes = filter?.non_types.map((t) => `non${t} `).join('') ?? '';
-  const noun = (fallback: string) => `${tapped}${nonTypes}${types ?? fallback}`;
+  const power = !filter?.power ? '' : filter.power.comparison === 'less_than_source' ? ' with less power'
+    : ` with power ${filter.power.value} or ${filter.power.comparison === 'at_least' ? 'greater' : 'less'}`;
+  const noun = (fallback: string) => `${tapped}${nonColors}${nonTypes}${types ?? fallback}${power}`;
   const controller = filter?.opponent ? ' an opponent controls' : '';
   if (typeof domain === 'string') {
     switch (domain) {

@@ -322,7 +322,7 @@ export function targetPrompt(request: Decision, pick: TablePick, draft: TableDra
   const open = held.find((h) => h.i === nextSlot);
   const position = open ? held.indexOf(open) + 1 : 0;
   const named = open && targetSpecName(request, open.spec) !== null;
-  const next = open ? `${!many ? 'Choose a target' : named ? `Choose ${name(open.spec).toLowerCase()} (${position} of ${slots.length})` : `Choose ${name(open.spec).toLowerCase()} of ${slots.length}`}: ${count(open.slot.min, open.slot.max)}.` : null;
+  const next = open ? `${!many ? 'Choose a target' : named ? `Target ${position} of ${slots.length}, ${name(open.spec).toLowerCase()}` : `Choose ${name(open.spec).toLowerCase()} of ${slots.length}`}: ${count(open.slot.min, open.slot.max)}.` : null;
   return { next, slots: held.map(({ spec, picks }) => `${name(spec)}: ${picks.length ? picks.join(', ') : 'none yet'}`),
     progress: `${held.filter((h) => h.picks.length).length} of ${slots.length}`, total: slots.length,
     names: Object.fromEntries(held.map(({ i, spec }) => [i, name(spec)])) };
