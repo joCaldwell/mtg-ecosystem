@@ -203,7 +203,7 @@ fn nonempty_commander_maps_roundtrip_publication_store_and_exact_framed_ipc() {
     let transition = Transition {
         expected: store.head().unwrap(),
         next_boundary: 1,
-        state_sha256: "1".repeat(64),
+        state_sha256: Some("1".repeat(64)),
         record: json!({"structural_codec_fixture":1}),
         command: None,
         publications,

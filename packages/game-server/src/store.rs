@@ -28,14 +28,15 @@ const MAX_RECORD_PAGE: u32 = 128;
 pub struct Head {
     pub sequence: u64,
     pub boundary: u64,
-    pub state_sha256: String,
+    /// None inside a broker step: only a step's last record binds its digest.
+    pub state_sha256: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DurableRecord {
     pub head: Head,
     pub before_boundary: u64,
-    pub before_state_sha256: String,
+    pub before_state_sha256: Option<String>,
     pub record: Value,
 }
 pub struct CommandCommit {
@@ -53,7 +54,7 @@ pub struct ExecutionUpdate {
 pub struct Transition {
     pub expected: Head,
     pub next_boundary: u64,
-    pub state_sha256: String,
+    pub state_sha256: Option<String>,
     pub record: Value,
     pub command: Option<CommandCommit>,
     pub publications: [Vec<crate::views::Encoded>; 4],
@@ -184,9 +185,15 @@ pub(crate) fn resume_publications(
 pub struct MatchStore {
     connection: Connection,
     wal: std::path::PathBuf,
-    /// Inside a batch, observable commits skip fsync; `end_batch` syncs once.
+    /// Inside a batch, commits share one SQLite transaction and skip fsync;
+    /// `end_batch` writes the deferred rows, commits and syncs once.
     batch: bool,
     unsynced: bool,
+    /// The batch's newest record, written by the next commit or, carrying the
+    /// step's state digest, by `end_batch`.
+    deferred: Option<DurableRecord>,
+    /// Each seat's newest publication of each kind in this batch, by cursor.
+    latest: std::collections::BTreeMap<(u8, &'static str), (i64, std::sync::Arc<str>)>,
     // Drop the SQLite connection before releasing ownership.
     _owner_lock: FileLock,
     generation: u64,
@@ -212,7 +219,7 @@ fn head(connection: &Connection) -> Result<Head, String> {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(2)?,
                 ))
             },
         )
@@ -244,6 +251,196 @@ fn lookup(
         Some((prior, result)) if prior == request => strict_read(&result).map(Some),
         Some(_) => Err("idempotency key reused with different command".into()),
     }
+}
+struct TransitionRows<'a> {
+    generation: u64,
+    expected: &'a Head,
+    next: &'a Head,
+    publications: [Vec<crate::views::Encoded>; 4],
+    command: Option<(u8, String, String, String)>,
+    execution_updates: Vec<ExecutionUpdate>,
+}
+type LatestRow = (u8, &'static str, i64, std::sync::Arc<str>);
+fn insert_record(connection: &Connection, record: &DurableRecord) -> Result<(), String> {
+    let body = canonical(record)?;
+    if body.len() > MAX_RECORD_BYTES {
+        return Err("durable record exceeds bound".into());
+    }
+    connection
+        .execute(
+            "INSERT INTO records VALUES(?1,?2)",
+            params![integer(record.head.sequence)?, body],
+        )
+        .map_err(error)?;
+    Ok(())
+}
+/// Only the latest publication of each kind stays durable; the worker pages
+/// recent entries from memory.
+fn write_latest(
+    connection: &Connection,
+    rows: impl IntoIterator<Item = LatestRow>,
+) -> Result<(), String> {
+    for (seat, kind, cursor, body) in rows {
+        connection
+            .execute(
+                "INSERT INTO latest VALUES(?1,?2,?3,?4) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
+                params![seat, kind, cursor, &*body],
+            )
+            .map_err(error)?;
+    }
+    Ok(())
+}
+/// A batch's in-memory rows and its last record, bound to the step's digest.
+fn write_batch_tail(
+    connection: &Connection,
+    latest: std::collections::BTreeMap<(u8, &'static str), (i64, std::sync::Arc<str>)>,
+    deferred: Option<DurableRecord>,
+    state_sha256: Option<String>,
+) -> Result<Option<Head>, String> {
+    write_latest(
+        connection,
+        latest
+            .into_iter()
+            .map(|((seat, kind), (cursor, page))| (seat, kind, cursor, page)),
+    )?;
+    let Some(mut record) = deferred else {
+        return Ok(None);
+    };
+    if !state_sha256.as_deref().is_some_and(hash_valid) {
+        return Err("batch end requires its state digest".into());
+    }
+    record.head.state_sha256 = state_sha256;
+    insert_record(connection, &record)?;
+    connection
+        .execute(
+            "UPDATE head SET state_sha=?1 WHERE singleton=1",
+            [&record.head.state_sha256],
+        )
+        .map_err(error)?;
+    Ok(Some(record.head))
+}
+/// Every row of one transition except its record and latest publications,
+/// which the caller writes now or at batch end.
+fn write_transition(
+    connection: &Connection,
+    rows: TransitionRows<'_>,
+) -> Result<Vec<LatestRow>, String> {
+    let TransitionRows {
+        generation,
+        expected,
+        next,
+        publications,
+        command,
+        execution_updates,
+    } = rows;
+    let tx = connection;
+    let mut latest = vec![];
+    let persisted_generation: String = tx
+        .query_row(
+            "SELECT value FROM metadata WHERE key='generation'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(error)?;
+    if persisted_generation != generation.to_string() || head(tx)? != *expected {
+        return Err("stale durable state or worker generation".into());
+    }
+    for (seat, publications) in publications.into_iter().enumerate() {
+        let seat = u8::try_from(seat).map_err(error)?;
+        if publications.len() > MAX_PUBLICATIONS_PER_SEAT {
+            return Err("publication transition bound".into());
+        }
+        let mut cursor: i64 = tx
+            .query_row(
+                "SELECT cursor FROM viewer_heads WHERE seat=?1",
+                [seat],
+                |r| r.get(0),
+            )
+            .map_err(error)?;
+        for publication in publications {
+            if publication.viewer.is_some_and(|viewer| viewer != seat) {
+                return Err("projection viewer does not match private stream seat".into());
+            }
+            if publication.latest.len() > MAX_VIEW_BYTES {
+                return Err("publication entry exceeds bound".into());
+            }
+            cursor = cursor.checked_add(1).ok_or("viewer cursor exhausted")?;
+            latest.push((seat, publication.kind, cursor, publication.latest));
+        }
+        tx.execute(
+            "UPDATE viewer_heads SET cursor=?2 WHERE seat=?1",
+            params![seat, cursor],
+        )
+        .map_err(error)?;
+    }
+    if let Some((seat, id, request, result)) = command {
+        let submission: SubmissionResult = strict_read(&result)?;
+        let initial = match submission {
+            SubmissionResult::Accepted { .. } => CommandExecutionStatus::Pending,
+            SubmissionResult::Rejected {
+                reason: RejectionReason::Cancelled,
+                ..
+            } => CommandExecutionStatus::Cancelled,
+            SubmissionResult::Rejected { reason, .. } => {
+                CommandExecutionStatus::Rejected { reason }
+            }
+        };
+        tx.execute(
+            "INSERT INTO commands VALUES(?1,?2,?3,?4)",
+            params![seat, id, request, result],
+        )
+        .map_err(error)?;
+        tx.execute(
+            "INSERT INTO execution VALUES(?1,?2,?3)",
+            params![seat, id, canonical(&initial)?],
+        )
+        .map_err(error)?;
+    }
+    if execution_updates.len() > 4 {
+        return Err("execution update bound".into());
+    }
+    let mut updated = std::collections::BTreeSet::new();
+    for update in execution_updates {
+        if update.seat >= 4
+            || !updated.insert((update.seat, update.command_id.clone()))
+            || !matches!(
+                update.status,
+                CommandExecutionStatus::ConsumedByRules
+                    | CommandExecutionStatus::DiscardedByDeparture
+            )
+        {
+            return Err("invalid execution status update".into());
+        }
+        let (current, submission): (String, String) = tx
+            .query_row(
+                "SELECT execution.status,commands.result FROM execution JOIN commands USING(seat,command_id) WHERE seat=?1 AND command_id=?2",
+                params![update.seat, update.command_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(error)?;
+        if !matches!(strict_read::<SubmissionResult>(&submission)?, SubmissionResult::Accepted { command_id } if command_id == update.command_id)
+        {
+            return Err("execution update requires matching immutable acceptance".into());
+        }
+        if strict_read::<CommandExecutionStatus>(&current)? != CommandExecutionStatus::Pending {
+            return Err("execution disposition is already final".into());
+        }
+        tx.execute(
+            "UPDATE execution SET status=?3 WHERE seat=?1 AND command_id=?2",
+            params![update.seat, update.command_id, canonical(&update.status)?],
+        )
+        .map_err(error)?;
+    }
+    tx.execute(
+        "UPDATE head SET sequence=?1,boundary=?2,state_sha=?3 WHERE singleton=1",
+        params![
+            integer(next.sequence)?,
+            next.boundary.to_string(),
+            next.state_sha256
+        ],
+    )
+    .map_err(error)?;
+    Ok(latest)
 }
 impl MatchStore {
     pub fn open(directory: &Path, bootstrap: &Value, initial_sha256: &str) -> Result<Self, String> {
@@ -333,7 +530,7 @@ impl MatchStore {
         // https://www.sqlite.org/wal.html; https://www.sqlite.org/pragma.html#pragma_synchronous
         connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA max_page_count=262144; PRAGMA wal_autocheckpoint=1000;
 CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS head(singleton INTEGER PRIMARY KEY CHECK(singleton=1),sequence INTEGER NOT NULL,boundary TEXT NOT NULL,state_sha TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS head(singleton INTEGER PRIMARY KEY CHECK(singleton=1),sequence INTEGER NOT NULL,boundary TEXT NOT NULL,state_sha TEXT);
 CREATE TABLE IF NOT EXISTS records(sequence INTEGER PRIMARY KEY,body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS commands(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND 3),command_id TEXT NOT NULL,request TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(seat,command_id));
 CREATE TABLE IF NOT EXISTS execution(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND 3),command_id TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(seat,command_id),FOREIGN KEY(seat,command_id) REFERENCES commands(seat,command_id));
@@ -426,6 +623,8 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
             wal: directory.join("match.sqlite3-wal"),
             batch: false,
             unsynced: false,
+            deferred: None,
+            latest: Default::default(),
             _owner_lock: owner_lock,
             generation,
         })
@@ -494,22 +693,52 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
             .map_err(error)?;
         u64::try_from(cursor).map_err(error)
     }
-    /// Group commit: until `end_batch`, observable commits are written to the
-    /// WAL without fsync. Readers may see them first; power loss can take
-    /// them back (docs/game-engine-server.md, durable ownership).
-    pub fn begin_batch(&mut self) {
+    /// Group commit: until `end_batch`, commits share one SQLite transaction
+    /// (each in its own savepoint) and the latest rows stay in memory. No
+    /// other connection sees them before `end_batch`; a crash drops the step.
+    /// https://www.sqlite.org/lang_savepoint.html
+    pub fn begin_batch(&mut self) -> Result<(), String> {
+        self.connection
+            .pragma_update(None, "synchronous", "NORMAL")
+            .map_err(error)?;
+        self.connection
+            .execute_batch("BEGIN IMMEDIATE")
+            .map_err(error)?;
         self.batch = true;
+        Ok(())
     }
-    /// Syncs the WAL once for every observable commit since `begin_batch`.
+    pub fn batching(&self) -> bool {
+        self.batch
+    }
+    /// Writes the batch's deferred rows, binding `state_sha256` (the state
+    /// after the batch's last commit) to its last record, commits, and syncs
+    /// the WAL once if any commit was observable. Returns the new head when
+    /// the batch committed anything. On error nothing of the batch persists.
     /// https://www.sqlite.org/wal.html: committed frames live in the WAL file.
-    pub fn end_batch(&mut self) -> Result<(), String> {
-        self.batch = false;
+    pub fn end_batch(&mut self, state_sha256: Option<String>) -> Result<Option<Head>, String> {
+        if !std::mem::take(&mut self.batch) {
+            return Ok(None);
+        }
+        let latest = std::mem::take(&mut self.latest);
+        let deferred = self.deferred.take();
+        let written = write_batch_tail(&self.connection, latest, deferred, state_sha256);
+        let committed = written.and_then(|head| {
+            self.connection
+                .execute_batch("COMMIT")
+                .map_err(error)
+                .map(|()| head)
+        });
+        if committed.is_err() {
+            let _ = self.connection.execute_batch("ROLLBACK");
+            self.unsynced = false;
+            return committed;
+        }
         if std::mem::take(&mut self.unsynced) {
             File::open(&self.wal)
                 .and_then(|file| file.sync_data())
                 .map_err(error)?;
         }
-        Ok(())
+        committed
     }
     pub fn generation(&self) -> u64 {
         self.generation
@@ -540,7 +769,11 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
         if generation != self.generation {
             return Err("stale worker generation".into());
         }
-        if !hash_valid(&transition.state_sha256)
+        // Outside a batch every record binds its after-state digest.
+        if !transition
+            .state_sha256
+            .as_deref()
+            .map_or(self.batch, hash_valid)
             || transition.next_boundary < transition.expected.boundary
         {
             return Err("invalid durable boundary".into());
@@ -560,15 +793,12 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
             boundary: transition.next_boundary,
             state_sha256: transition.state_sha256,
         };
-        let record = canonical(&DurableRecord {
+        let record = DurableRecord {
             head: next.clone(),
             before_boundary: transition.expected.boundary,
             before_state_sha256: transition.expected.state_sha256.clone(),
             record: transition.record,
-        })?;
-        if record.len() > MAX_RECORD_BYTES {
-            return Err("durable record exceeds bound".into());
-        }
+        };
         let command = transition
             .command
             .map(|command| -> Result<_, String> {
@@ -597,132 +827,45 @@ CREATE TABLE IF NOT EXISTS latest(seat INTEGER NOT NULL CHECK(seat BETWEEN 0 AND
         let observable = command.is_some()
             || !transition.execution_updates.is_empty()
             || transition.publications.iter().any(|row| !row.is_empty());
-        let full = observable && !self.batch;
-        self.unsynced |= observable && self.batch;
-        self.connection
-            .pragma_update(None, "synchronous", if full { "FULL" } else { "NORMAL" })
-            .map_err(error)?;
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(error)?;
-        let persisted_generation: String = tx
-            .query_row(
-                "SELECT value FROM metadata WHERE key='generation'",
-                [],
-                |r| r.get(0),
-            )
-            .map_err(error)?;
-        if persisted_generation != generation.to_string() || head(&tx)? != transition.expected {
-            return Err("stale durable state or worker generation".into());
-        }
-        tx.execute(
-            "INSERT INTO records VALUES(?1,?2)",
-            params![integer(sequence)?, record],
-        )
-        .map_err(error)?;
-        for (seat, publications) in transition.publications.into_iter().enumerate() {
-            let seat = u8::try_from(seat).map_err(error)?;
-            if publications.len() > MAX_PUBLICATIONS_PER_SEAT {
-                return Err("publication transition bound".into());
+        let parts = TransitionRows {
+            generation,
+            expected: &transition.expected,
+            next: &next,
+            publications: transition.publications,
+            command,
+            execution_updates: transition.execution_updates,
+        };
+        if self.batch {
+            // The previous deferred record is written now, without a digest;
+            // this one waits for the next commit or `end_batch`.
+            let savepoint = self.connection.savepoint().map_err(error)?;
+            if let Some(previous) = &self.deferred {
+                insert_record(&savepoint, previous)?;
             }
-            let mut cursor: i64 = tx
-                .query_row(
-                    "SELECT cursor FROM viewer_heads WHERE seat=?1",
-                    [seat],
-                    |r| r.get(0),
+            let latest = write_transition(&savepoint, parts)?;
+            savepoint.commit().map_err(error)?;
+            self.unsynced |= observable;
+            self.deferred = Some(record);
+            for (seat, kind, cursor, page) in latest {
+                self.latest.insert((seat, kind), (cursor, page));
+            }
+        } else {
+            self.connection
+                .pragma_update(
+                    None,
+                    "synchronous",
+                    if observable { "FULL" } else { "NORMAL" },
                 )
                 .map_err(error)?;
-            for publication in publications {
-                cursor = cursor.checked_add(1).ok_or("viewer cursor exhausted")?;
-                if publication.viewer.is_some_and(|viewer| viewer != seat) {
-                    return Err("projection viewer does not match private stream seat".into());
-                }
-                if publication.latest.len() > MAX_VIEW_BYTES {
-                    return Err("publication entry exceeds bound".into());
-                }
-                // Only the latest publication of each kind stays durable; the
-                // worker pages recent entries from memory.
-                tx.execute(
-                    "INSERT INTO latest VALUES(?1,?2,?3,?4) ON CONFLICT(seat,kind) DO UPDATE SET cursor=excluded.cursor,body=excluded.body",
-                    params![seat, publication.kind, cursor, &*publication.latest],
-                )
+            let tx = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(error)?;
-            }
-            tx.execute(
-                "UPDATE viewer_heads SET cursor=?2 WHERE seat=?1",
-                params![seat, cursor],
-            )
-            .map_err(error)?;
+            insert_record(&tx, &record)?;
+            let latest = write_transition(&tx, parts)?;
+            write_latest(&tx, latest)?;
+            tx.commit().map_err(error)?;
         }
-        if let Some((seat, id, request, result)) = command {
-            let submission: SubmissionResult = strict_read(&result)?;
-            let initial = match submission {
-                SubmissionResult::Accepted { .. } => CommandExecutionStatus::Pending,
-                SubmissionResult::Rejected {
-                    reason: RejectionReason::Cancelled,
-                    ..
-                } => CommandExecutionStatus::Cancelled,
-                SubmissionResult::Rejected { reason, .. } => {
-                    CommandExecutionStatus::Rejected { reason }
-                }
-            };
-            tx.execute(
-                "INSERT INTO commands VALUES(?1,?2,?3,?4)",
-                params![seat, id, request, result],
-            )
-            .map_err(error)?;
-            tx.execute(
-                "INSERT INTO execution VALUES(?1,?2,?3)",
-                params![seat, id, canonical(&initial)?],
-            )
-            .map_err(error)?;
-        }
-        if transition.execution_updates.len() > 4 {
-            return Err("execution update bound".into());
-        }
-        let mut updated = std::collections::BTreeSet::new();
-        for update in transition.execution_updates {
-            if update.seat >= 4
-                || !updated.insert((update.seat, update.command_id.clone()))
-                || !matches!(
-                    update.status,
-                    CommandExecutionStatus::ConsumedByRules
-                        | CommandExecutionStatus::DiscardedByDeparture
-                )
-            {
-                return Err("invalid execution status update".into());
-            }
-            let (current, submission): (String, String) = tx
-                .query_row(
-                    "SELECT execution.status,commands.result FROM execution JOIN commands USING(seat,command_id) WHERE seat=?1 AND command_id=?2",
-                    params![update.seat, update.command_id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .map_err(error)?;
-            if !matches!(strict_read::<SubmissionResult>(&submission)?, SubmissionResult::Accepted { command_id } if command_id == update.command_id)
-            {
-                return Err("execution update requires matching immutable acceptance".into());
-            }
-            if strict_read::<CommandExecutionStatus>(&current)? != CommandExecutionStatus::Pending {
-                return Err("execution disposition is already final".into());
-            }
-            tx.execute(
-                "UPDATE execution SET status=?3 WHERE seat=?1 AND command_id=?2",
-                params![update.seat, update.command_id, canonical(&update.status)?],
-            )
-            .map_err(error)?;
-        }
-        tx.execute(
-            "UPDATE head SET sequence=?1,boundary=?2,state_sha=?3 WHERE singleton=1",
-            params![
-                integer(sequence)?,
-                next.boundary.to_string(),
-                next.state_sha256
-            ],
-        )
-        .map_err(error)?;
-        tx.commit().map_err(error)?;
         Ok(CommitResult::Committed(next))
     }
     /// This seat's committed cursor and latest publication of each kind.

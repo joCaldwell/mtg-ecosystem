@@ -159,9 +159,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const thumb = (object: string | null | undefined, oracle: string | null | undefined) =>
     picture(decisionImage(object ? cardAt(object) : undefined, oracle ? printed.get(oracle) : undefined));
 
-  function send(picks: TableDraft) {
-    if (!asked || tableDraftError(asked, picks)) return;
-    respond(tableAnswer(asked, picks));
+  function send(picks: TableDraft): boolean {
+    if (!asked || tableDraftError(asked, picks)) return false;
+    return respond(tableAnswer(asked, picks));
   }
   /** Sends an answer to the current decision; false when nothing was sent. */
   function respond(response: DecisionCompletion['response']): boolean {
@@ -396,13 +396,22 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const tapIds = (tapping && request?.token === tapping.token && !refused ? tapping.ids : running?.plan.map((step) => step.source) ?? []).filter(untappedLand);
   const tapKey = tapIds.join(' ');
   const tapFor = (id: string) => { if (asked) setTapping({ token: asked.token, ids: [id] }); };
+  // A land played, a spell cast or a pass shows its result from the click
+  // until core's next decision; a refused answer drops it.
+  const [moved, setMoved] = useState<Move | null>(null);
+  const move = moved && request?.token === moved.token && !refused ? moved : null;
+  const moveFor = (option: TableOption) => {
+    const c = asked?.candidates[option.index];
+    const to = c?.candidate === 'action' ? MOVES[c.action.action] : undefined;
+    if (asked && to && (to === 'pass' || (option.handle && handIds.includes(option.handle)))) setMoved({ token: asked.token, to, id: option.handle ?? '' });
+  };
   const paying = (id: string): PaymentSource[] => sources?.filter((source) => source.handle === id) ?? [];
 
   /** A click offering these options: one completes a single pick; otherwise
    * the draft takes the next pick core allows, or gives one back. */
   function take(options: readonly TableOption[]) {
     if (!asked || !pick) return;
-    if (pick.single || openingAction) { if (options.length === 1) send([[options[0]!.index]]); return; }
+    if (pick.single || openingAction) { if (options.length === 1 && send([[options[0]!.index]])) moveFor(options[0]!); return; }
     const next = chooseTablePick(asked, state.picks, options);
     if (next) setLocal({ ...state, picks: next, focus: null });
   }
@@ -736,8 +745,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     : !draft || !binding ? { kind: 'status', busy: true, text: 'Checking your choice', title: 'Checking the saved choice and table identity before showing controls.' }
     : running ? { kind: 'status', busy: true, text: 'Auto-paying' }
     : skipping ? { kind: 'status', busy: true, text: request.reason.reason === 'attackers' ? 'No attacks' : 'No blocks' }
-    : passing ? { kind: 'status', busy: true, text: 'Passing' }
-    : passIndex !== null ? { kind: 'pass', id: identity, label: passLabel(topCard?.face.name), disabled: !current, onPass: () => send([[passIndex]]), offers }
+    : passing || move?.to === 'pass' ? { kind: 'status', busy: true, text: 'Passing' }
+    : passIndex !== null ? { kind: 'pass', id: identity, label: passLabel(topCard?.face.name), disabled: !current,
+      onPass: () => { if (send([[passIndex]]) && asked) setMoved({ token: asked.token, to: 'pass', id: '' }); }, offers }
     : { kind: 'status', busy: !current, text: reasonTitle(asked), move: identity };
   const rowPrimary = row?.primary ? row.actions.find((action) => action.id === row.primary && !action.disabled) : undefined;
   // A card with several choices open in the row leaves Space to pass, as
@@ -773,7 +783,8 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
 
   // Pairs are drawn only while their decision is current.
   const fronted = useMemo(() => withAttackers(ordered, view, cards), [ordered, view, cards]);
-  const shown = useMemo(() => withTapped(placed(), new Set(tapKey ? tapKey.split(' ') : [])), [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey]);
+  const shown = useMemo(() => withTapped(withMove(placed(), move), new Set(tapKey ? tapKey.split(' ') : [])),
+    [current, fronted, pairing, asked, state.picks, bottoming, pick, tapKey, move]);
   function placed(): PlayTableModel {
     if (current && pairing && asked) return withPairs(fronted, pairing, asked, state.picks);
     // Cards chosen for the bottom sit lower and dimmer, as in the playtester.
@@ -822,7 +833,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       onShow={(effect: PlayEffect) => { const board = effectBoard(shown, effect); if (board !== undefined) setFocus(board); }} /> };
   // The table waits on another seat: its chip says so. While the viewer
   // holds priority, the top of the stack is what Pass answers: it is ringed.
-  const ringed = canYield ? top?.id ?? null : null;
+  const ringed = canYield && !move ? top?.id ?? null : null;
   const table = useMemo(() => {
     const base = focus && model.seatPiles.has(focus) ? { ...shown, piles: model.seatPiles.get(focus)! } : shown;
     const waits = acting === null || !base.opponents ? base
@@ -1044,6 +1055,21 @@ function withAttackers(model: PlayTableModel, view: View, cards: ReadonlyMap<str
   });
   if (!attackers.length) return model;
   return { ...model, battlefield: [[{ id: 'attackers', label: 'Attacking you', cards: attackers }], ...model.battlefield] };
+}
+
+/** A move shown before core confirms it: where the card goes, or a pass. */
+type Move = { readonly token: string; readonly to: 'lands' | 'stack' | 'pass'; readonly id: string };
+const MOVES: Partial<Record<string, Move['to']>> = { play_land: 'lands', cast: 'stack', cast_granted: 'stack', pass: 'pass' };
+
+/** The table as a move from the hand leaves it: a land at the end of the
+ * lands row, a spell on top of the stack. Display only. */
+function withMove(model: PlayTableModel, move: Move | null): PlayTableModel {
+  const card = move && move.to !== 'pass' ? model.hand.cards.find((c) => c.id === move.id) : undefined;
+  if (!move || !card) return model;
+  const hand = { ...model.hand, cards: model.hand.cards.filter((c) => c !== card) };
+  if (move.to === 'stack') return { ...model, hand, stack: { id: 'stack', label: 'Stack', ...model.stack, cards: [...model.stack?.cards ?? [], card] } };
+  const land = { ...card, tapped: false };
+  return { ...model, hand, battlefield: model.battlefield.map((row) => row.map((lane) => lane.id === 'lands' ? { ...lane, cards: [...lane.cards, land] } : lane)) };
 }
 
 /** The table with these permanents shown tapped. Display only. */

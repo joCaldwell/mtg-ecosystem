@@ -73,7 +73,7 @@ fn accepted(id: u64, seat: u8) -> CommandCommit {
 fn transition(expected: Head, id: u64, command: Option<CommandCommit>) -> Transition {
     Transition {
         next_boundary: expected.boundary + 1,
-        state_sha256: hash(id),
+        state_sha256: Some(hash(id)),
         record: json!({"fixture_input":id}),
         expected,
         command,

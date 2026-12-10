@@ -45,7 +45,7 @@ impl WorkerCommand {
             _ => None,
         };
         if seat.is_some_and(|seat| seat >= 4)
-            || matches!(self, Self::Page {limit,..} if !(1..=32).contains(limit))
+            || matches!(self, Self::Page {limit,..} if !(1..=crate::recent::PAGE_ENTRIES).contains(limit))
             || matches!(self, Self::Execution {command_id,..}
                 if command_id.len()!=32 || !command_id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
         {

@@ -83,6 +83,9 @@ pub struct Broker {
     /// Committed per-seat stream heads from the worker's replies; None once the
     /// broker is finished. Long-polls wait here instead of re-querying.
     heads: Arc<watch::Sender<Option<Heads>>>,
+    /// Whether the worker is acting on its own (automated seats); a woken
+    /// long-poll lingers on this so one page carries a whole bot turn.
+    running: Arc<watch::Sender<bool>>,
 }
 impl Broker {
     pub fn start(process: WorkerProcess) -> (Self, tokio::task::JoinHandle<()>) {
@@ -105,6 +108,7 @@ impl Broker {
             reader_admission: Arc::new(Semaphore::new(READER_LIMIT)),
             advice_admission: Arc::new(Semaphore::new(ADVICE_LIMIT)),
             heads: Arc::new(watch::Sender::new(Some(process.ready().heads))),
+            running: Arc::new(watch::Sender::new(false)),
         };
         let actor = broker.clone();
         let task = tokio::spawn(async move { actor.run(process, config).await });
@@ -149,6 +153,21 @@ impl Broker {
             Ok(_) => Err(BrokerError::Unavailable),
             Err(_) => Ok(false),
         }
+    }
+    /// Wait until the worker stops acting on its own, or `deadline`.
+    pub(crate) async fn settle(&self, deadline: tokio::time::Instant) {
+        let mut running = self.running.subscribe();
+        let _ = tokio::time::timeout_at(deadline, running.wait_for(|running| !running)).await;
+    }
+    /// Status is published before heads, so a woken poll sees the worker running.
+    fn observe(&self, status: &mut ExecutionStatus, reply: &WorkerReply) {
+        if let Some(next) = reply.status() {
+            *status = next.clone();
+        }
+        let now = matches!(status, ExecutionStatus::Running);
+        self.running
+            .send_if_modified(|running| std::mem::replace(running, now) != now);
+        self.publish_heads(reply);
     }
     fn publish_heads(&self, reply: &WorkerReply) {
         if let Some(next) = reply.heads() {
@@ -348,10 +367,7 @@ impl Broker {
                     .await
                     .map_err(|_| BrokerError::Unavailable);
                 if let Ok(reply) = &result {
-                    if let Some(next) = reply.status() {
-                        status = next.clone();
-                    }
-                    self.publish_heads(reply);
+                    self.observe(&mut status, reply);
                 }
                 served = served.saturating_add(1);
                 let failed = self.expose_reply(result, item.replies);
@@ -401,10 +417,7 @@ impl Broker {
             .await
             {
                 Ok(reply) if !matches!(reply, WorkerReply::Error { .. }) => {
-                    if let Some(next) = reply.status() {
-                        status = next.clone();
-                    }
-                    self.publish_heads(&reply);
+                    self.observe(&mut status, &reply);
                 }
                 _ => match self.recover(process, &config, &mut recoveries).await {
                     Some(recovered) => {
@@ -450,6 +463,7 @@ mod tests {
             reader_admission: Arc::new(Semaphore::new(READER_LIMIT)),
             advice_admission: Arc::new(Semaphore::new(ADVICE_LIMIT)),
             heads: Arc::new(watch::Sender::new(Some([0; 4]))),
+            running: Arc::new(watch::Sender::new(false)),
         }
     }
     #[tokio::test]
@@ -540,6 +554,21 @@ mod tests {
         assert_eq!(waiter.await.unwrap(), Ok(true));
         assert_eq!(broker.wait_beyond(1, 4, soon()).await, Ok(true));
         assert_eq!(broker.wait_beyond(1, 5, soon()).await, Ok(false));
+        // A woken poll lingers while automated seats act, not past them.
+        let mut status = ExecutionStatus::Waiting;
+        let running = |status| WorkerReply::Advanced {
+            status,
+            heads: [9, 6, 0, 0],
+        };
+        broker.observe(&mut status, &running(ExecutionStatus::Running));
+        let settling = tokio::spawn({
+            let broker = broker.clone();
+            async move { broker.settle(far).await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!settling.is_finished());
+        broker.observe(&mut status, &running(ExecutionStatus::Waiting));
+        settling.await.unwrap();
         broker.finish();
         assert_eq!(
             broker.wait_beyond(1, 5, far).await,

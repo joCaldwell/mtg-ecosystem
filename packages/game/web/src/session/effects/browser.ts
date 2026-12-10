@@ -29,6 +29,19 @@ async function bounded<T>(signal: AbortSignal, operation: (signal: AbortSignal) 
   finally { clearTimeout(timer); signal.removeEventListener('abort', abort); }
 }
 
+/** The manifest and presentation are fixed for one match build, so a
+ * reconnect or a return to the same game reuses them (a relay round trip and
+ * up to 183 KB each). Only the last game's reads are kept. */
+let fixed = { game: '', reads: new Map<string, unknown>() };
+async function fixedRead<T>(game: string, kind: string, read: () => Promise<T>): Promise<T> {
+  if (fixed.game !== game) fixed = { game, reads: new Map() };
+  const { reads } = fixed;
+  if (reads.has(kind)) return reads.get(kind) as T;
+  const value = await read();
+  reads.set(kind, value);
+  return value;
+}
+
 async function proxiedClientConfig(fetcher: typeof fetch, url: string, signal: AbortSignal): Promise<ClientConfig> {
   let response: Response;
   try { response = await fetcher(url, { method: 'GET', headers: { Accept: 'application/json' }, redirect: 'error', cache: 'no-store', signal }); }
@@ -91,6 +104,7 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
       const { capability, bootstrap_version: _version, ...identity } = bootstrap;
       const binding = immutable(identity);
       const sdk = new GameClient({ baseURL, matchId: binding.match_id, capability, fetch: sessionFetch });
+      const fixedKey = [baseURL, binding.match_id, binding.engine_build_id, binding.server_build_id, binding.catalog_sha256].join('|');
       const codec = { prepare: prepareCommand, parse: parsePreparedCommand };
       return { binding, ...(protocolSchemaHash ? { commands: {
         protocol: protocolSchemaHash, protocolVersion: PROTOCOL_VERSION, codec,
@@ -106,7 +120,7 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
         },
       } } : {}), transport: {
         retryAfter: () => Math.max(0, retryNotBefore - performance.now()),
-        manifest: readSignal => bounded(readSignal, deadline => sdk.manifest({ signal: deadline })),
+        manifest: readSignal => fixedRead(fixedKey, 'manifest', () => bounded(readSignal, deadline => sdk.manifest({ signal: deadline }))),
         resume: readSignal => bounded(readSignal, deadline => sdk.resume({ signal: deadline })),
         poll: (after, readSignal) => bounded(readSignal, deadline => sdk.poll({ after, limit: 32, waitMs: 20_000, signal: deadline })),
         paymentAdvice: (revision, token, readSignal) => bounded(readSignal, deadline =>
@@ -116,7 +130,7 @@ function makeBrowserSession(protocolSchemaHash?: string, endpoint?: string, requ
           ...(pay ? { pay: { expected_revision: pay.revision, token: pay.token } } : {}) }, { signal: deadline })).then(result => result.paying),
         async presentation(readSignal) {
           try {
-            const { descriptor, artifact } = await bounded(readSignal, deadline => sdk.presentation({ signal: deadline }));
+            const { descriptor, artifact } = await fixedRead(fixedKey, 'presentation', () => bounded(readSignal, deadline => sdk.presentation({ signal: deadline })));
             if (descriptor.catalog_sha256 !== binding.catalog_sha256 || artifact.catalog_sha256 !== binding.catalog_sha256) throw new SessionFailure('incompatible');
             return artifact;
           } catch (error) {
