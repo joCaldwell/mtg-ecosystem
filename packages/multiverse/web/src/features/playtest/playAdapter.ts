@@ -1,5 +1,5 @@
 import type { PlayAdapter, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
-import type { PlaytestAction, PlaytestView, TableRow, Zone } from "../../api/client.ts";
+import type { PlaytestAction, PlaytestView, TableCard, TableRow, Zone } from "../../api/client.ts";
 import type { LibraryAction } from "./LibraryPanel.tsx";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
 import {
@@ -10,6 +10,9 @@ import {
 
 /** Counter rows every card's panel offers; other known kinds are suggested by name. */
 const COMMON_COUNTERS: readonly string[] = ["p1p1", "m1m1", "loyalty", "generic"];
+/** A printed foretell keyword line (CR 702.143a), on the card or any face. */
+const FORETELL = /^Foretell\b/m;
+const oracleText = (card: TableCard | undefined) => [card?.oracle_text, ...(card?.faces ?? []).map((face) => face.oracle_text)].join("\n");
 
 export type Destination = Zone | "library-bottom";
 type Move = Extract<PlaytestAction, { type: "move" }>;
@@ -303,6 +306,9 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (kinds.has("permanent") && !kinds.has("land")) items.push({ id: "cast-stack", label: "Cast onto the stack", onSelect: () => moveTo(ids, "stack", undefined, undefined, "cast") });
       if (zone === "hand" || zone === "command") items.push({ id: "put", label: "Put onto battlefield", hint: "B", onSelect: () => moveTo(ids, "battlefield") });
       if (zone === "hand") items.push({ id: "put-down", label: "Put onto battlefield face down", onSelect: () => moveTo(ids, "battlefield", undefined, undefined, undefined, true) });
+      // Printed foretell (CR 702.143a): into exile face down, to cast on a later turn.
+      if (zone === "hand" && objs.every((o) => FORETELL.test(oracleText(s.cards[o.oracle_id])))) items.push({ id: "foretell", label: "Foretell",
+        onSelect: () => moveTo(ids, "exile", undefined, undefined, "foretell") });
     }
     if (zone === "stack") items.push({ id: "resolve", label: kinds.size === 1 && kinds.has("spell") ? "Resolve to graveyard" : kinds.has("spell") ? "Resolve" : "Resolve to battlefield",
       onSelect: () => resolve(ids) });

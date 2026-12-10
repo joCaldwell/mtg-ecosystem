@@ -1,10 +1,12 @@
 import { useId } from "react";
-import type { DieSides } from "../../domain/dice.ts";
-import styles from "./Die.module.css";
+import styles from "./PlayDie.module.css";
+
+/** The dice drawn as their own solids; any other die is drawn as a disc. */
+export type PlayDieSides = 2 | 4 | 6 | 8 | 10 | 12 | 20 | 100;
 
 /** Each die's silhouette as seen face-on, in a 100-unit box: the body, the
  * face the number sits on, the edges between facets and the number's centre. */
-const SHAPES: Record<DieSides, { body: string; face: string; edges: string; cx: number; cy: number; back?: string }> = {
+const SHAPES: Record<PlayDieSides, { body: string; face: string; edges: string; cx: number; cy: number; back?: string }> = {
   2: { body: "M50 6a44 44 0 1 1 0 88a44 44 0 1 1 0-88z", face: "M50 16a34 34 0 1 1 0 68a34 34 0 1 1 0-68z", edges: "", cx: 50, cy: 50 },
   4: {
     body: "M50 5L96 88H4z",
@@ -56,13 +58,13 @@ const SHAPES: Record<DieSides, { body: string; face: string; edges: string; cx: 
  * and `blurred` dims it while the die tumbles. Decorative: the surrounding
  * control or result names it. */
 export function DieShape({ sides, value, variant = "solid", blurred = false, className }: {
-  sides: DieSides;
+  sides: number;
   value: number | null;
   variant?: "solid" | "outline";
   blurred?: boolean;
   className?: string;
 }) {
-  const shape = SHAPES[sides];
+  const shape = SHAPES[sides as PlayDieSides] ?? SHAPES[2];
   // Lit from above: each solid die's faces shade toward the felt.
   const light = `die-${useId().replace(/[^\w-]/g, "")}`;
   const solid = variant === "solid";

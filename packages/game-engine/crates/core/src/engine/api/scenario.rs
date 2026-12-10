@@ -202,11 +202,11 @@ testkit_fields! {
 impl Prepared {
     pub fn admit_pod(catalog: Catalog, config: MatchConfig) -> Result<Self, MatchAdmissionError> {
         let pod = validate_pod(&catalog, &config)?;
-        let profile_digest = pod
-            .identity_digest()
-            .map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?;
         let catalog_digest =
             digest(&catalog).map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?;
+        let profile_digest = pod
+            .identity_digest(&catalog_digest)
+            .map_err(|detail| MatchAdmissionError::InvalidCatalog { detail })?;
         Ok(Self {
             catalog: Arc::new(catalog),
             catalog_digest,
