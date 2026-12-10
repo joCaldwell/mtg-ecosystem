@@ -123,6 +123,22 @@ impl Game {
     pub fn restore(prepared: Prepared, json: &str) -> Result<Self, String> {
         Self::prove_decoded_snapshot(Self::read_snapshot(prepared, json)?)
     }
+    /// Restore a snapshot of a state this host already committed: identity,
+    /// recomputed digest (which must equal `state_sha256`, the digest the
+    /// host's own ledger bound) and invariants are checked, but the accepted
+    /// inputs are not replayed from the start, so the cost does not grow with
+    /// the game.
+    pub fn restore_committed(
+        prepared: Prepared,
+        json: &str,
+        state_sha256: &str,
+    ) -> Result<Self, String> {
+        let (game, digest) = Self::read_snapshot(prepared, json)?;
+        if digest != state_sha256 {
+            return Err("snapshot digest differs from the committed state".into());
+        }
+        Ok(game)
+    }
     /// Strict duplicate scan and typed decode bind the same complete raw bytes
     /// from current offset through EOF. Reader position on Err is unspecified.
     /// All ordinary identity/hash/invariant/accepted-input replay proofs remain.

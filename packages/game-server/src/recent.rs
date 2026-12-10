@@ -61,6 +61,16 @@ impl Recent {
             }
         }
     }
+    /// A worker recovered from a snapshot starts from the stored latest
+    /// publications; its ring and change base start empty, so a reader older
+    /// than the ring reads the latest full view and the next view goes whole.
+    pub(crate) fn seed(&mut self, seat: usize, entries: &[StreamEntry]) -> Result<(), String> {
+        for entry in entries {
+            let encoded = Encoded::of(&entry.publication)?;
+            self.latest[seat][kind(encoded.kind)] = Some((entry.cursor.get(), encoded.latest));
+        }
+        Ok(())
+    }
     fn push(&mut self, seat: usize, cursor: u64, publication: &Encoded) {
         let ring = &mut self.entries[seat];
         if ring.len() == RECENT {
