@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ComponentPropsWithoutRef, type ReactNode, type RefObject } from 'react';
+import { PlayIcon } from './PlayIcon.tsx';
 import { TableKeys } from './TableBar.tsx';
 import { takesPrimaryKey, type SpaceOptions } from './prompt-key.ts';
 import styles from './TableActions.module.css';
@@ -16,9 +17,41 @@ export function TableActions({ label, busy, className, children }: {
   className?: string | undefined;
   children: ReactNode;
 }) {
-  return <section className={`${styles.row} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined} data-play-keep="">
+  const row = useRef<HTMLElement>(null);
+  // A row that scrolls sideways scrolls with a mouse's vertical wheel too.
+  useEffect(() => {
+    const element = row.current!;
+    const wheel = (e: WheelEvent) => {
+      const room = element.scrollWidth - element.clientWidth;
+      if (room <= 0 || e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      const left = Math.max(0, Math.min(room, element.scrollLeft + delta));
+      if (left === element.scrollLeft) return;
+      e.preventDefault();
+      element.scrollLeft = left;
+    };
+    element.addEventListener('wheel', wheel, { passive: false });
+    return () => element.removeEventListener('wheel', wheel);
+  }, []);
+  return <section ref={row} className={`${styles.row} ${className ?? ''}`} aria-label={label} aria-busy={busy || undefined} data-play-keep="">
     {children}
   </section>;
+}
+
+/** A find-by-name field in the row, for a long list of choices such as
+ * creature types; `count` is how many the text leaves. */
+export function TableActionFind({ label, value, count, onChange }: {
+  label: string;
+  value: string;
+  count: number;
+  onChange: (value: string) => void;
+}) {
+  return <label className={styles.find}>
+    <PlayIcon name="search" />
+    <input type="search" aria-label={label} placeholder="Find" value={value} onChange={(e) => onChange(e.target.value)}
+      onKeyDown={(e) => { if (e.key === 'Escape' && value) { e.preventDefault(); e.stopPropagation(); onChange(''); } }} />
+    <small aria-live="polite">{count}</small>
+  </label>;
 }
 
 /** One button of the row: `quiet` (Mulligan), `go` (Keep, the felt's own
