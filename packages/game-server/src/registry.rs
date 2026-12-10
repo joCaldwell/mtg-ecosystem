@@ -295,6 +295,11 @@ fn validate_credentials(credentials: &CredentialHashes, id: &str) -> Result<(), 
 /// Hosting admission is selected by profile data; catalog/config integrity is
 /// still enforced by Prepared::admit_pod before any durable state is written.
 fn hosted_profile(config: &MatchConfig) -> Result<(), String> {
+    // The dynamic profile's pool is the bulk catalog, every definition of
+    // which executes; its admission is the projection check in admit_pod.
+    if config.profile == mtg_core::HOSTED_DYNAMIC_PROFILE {
+        return Ok(());
+    }
     let p = mtg_core::match_profile(&config.profile).ok_or("unknown hosting profile")?;
     p.require_feature(p.catalog(), mtg_core::Feature::Hosting)
         .map_err(|e| e.to_string())

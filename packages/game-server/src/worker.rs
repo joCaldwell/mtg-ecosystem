@@ -2242,6 +2242,47 @@ mod tests {
         assert_eq!(recovered.head, head);
     }
     #[test]
+    fn hosted_dynamic_profile_plays_its_deck_projection_and_recovers() {
+        use crate::policy::{Automation, Seats};
+        let temp = Temp::new();
+        let mut config =
+            MatchConfig::for_profile("commander-foundations-v1", [3; 32], PlayerId(0)).unwrap();
+        config.profile = mtg_core::HOSTED_DYNAMIC_PROFILE.into();
+        // The match catalog is exactly the decks' cards.
+        let mut projection = catalog();
+        projection.definitions.retain(|d| {
+            config
+                .decks
+                .iter()
+                .flat_map(|deck| &deck.cards)
+                .any(|row| row.oracle_id == d.oracle_id)
+        });
+        let mut worker = Worker::create(
+            &temp.pod(),
+            projection.clone(),
+            config,
+            "a1",
+            Instant::now(),
+        )
+        .unwrap();
+        worker.set_automation(Seats::scripted(Automation {
+            seats: [true; 4],
+            pace: Duration::ZERO,
+        }));
+        let turn = |worker: &Worker| observe(&worker.game, 0).map_or(0, |o| o.view.turn.number);
+        for _ in 0..10_000 {
+            if turn(&worker) > 4 {
+                break;
+            }
+            worker.step(Instant::now(), Worker::advance).unwrap();
+        }
+        assert!(turn(&worker) > 4);
+        let head = worker.head.clone();
+        drop(worker);
+        let recovered = Worker::recover(&temp.pod(), projection, "a1", Instant::now()).unwrap();
+        assert_eq!(recovered.head, head);
+    }
+    #[test]
     fn autopilot_passes_and_pays_for_the_human_inside_one_step() {
         use crate::policy::{Automation, PolicyInput, Scripted, SeatPolicy, Seats};
         use crate::protocol::{AutoPay, AutopilotRequest, PassStops, StackRule};

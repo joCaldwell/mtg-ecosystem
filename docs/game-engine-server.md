@@ -4,20 +4,23 @@ Kind: Contract.
 
 ## Hosted profiles
 
-- Only `commander-foundations-v1` is hosted.
+- `commander-foundations-v1` hosts its reviewed 25-card pool.
+- `commander-dynamic` hosts any Commander deck whose every card executes in the bulk catalog shipped with the server (`catalog/` under the install root, or `MULTIVERSE_CATALOG_DIR`). Its identity `catalog_sha256` is that catalog's `manifest.json` digest; each match's catalog is the attached projection of its four decks.
 - Hands and libraries are private to their permitted viewers.
 - Operational limits pause the game and never decide a rules outcome.
 
 ## Read-only product admission
 
-`mtg-server admit-client` reads at most 65,536 bytes of strict duplicate-aware JSON on stdin and checks pod/catalog admission without mutating state.
+`mtg-server admit-client` reads at most 65,536 bytes of strict duplicate-aware JSON on stdin and checks pod/catalog admission without mutating state. A `commander-dynamic` deck rejection carries `inspection` (Rust `DeckInspection`): deck issues and every failing card with its gap codes.
+
+`mtg-server playable` prints `{profile, catalog_sha256, oracle_ids}`: the Oracle IDs a `commander-dynamic` deck may hold.
 
 ## Product native lifecycle
 
 - `mtg-server lifecycle ROOT` starts/supervises a hosted match from one bounded strict binding line.
 - `mtg-server lifecycle-stop ROOT` advances the durable generation and stops the owner cleanly.
 - `mtg-server lifecycle-join ROOT` joins the worker owner.
-- `mtg-server lifecycle-profile PROFILE` reports exact executable pins and reviewed pod configuration.
+- `mtg-server lifecycle-profile PROFILE` reports exact executable pins and, for a reviewed profile, its pod configuration.
 - Only a lifecycle-issued operator pause authorizes recovery.
 
 ## Protocol authority and private streams
