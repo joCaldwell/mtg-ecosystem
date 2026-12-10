@@ -87,6 +87,7 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   obj.face_down = true; obj.characteristics = null;
   const hidden = findCard(livePlayModel(fd, metadata, route)!);
   assert.deepEqual(hidden.face, { name: 'Face-down', typeLine: null, stats: null });
+  assert.equal(hidden.hiddenFace?.name, printed.get(obj.oracle_id)?.name, 'its controller sees a face-down card (CR 708.5)');
   assert.equal(decisionImage(hidden, printed.get(obj.oracle_id)), null);
   assert.ok(decisionImage(undefined, printed.get(obj.oracle_id))?.startsWith('/api/card-images/'));
   // CR 707.9: a copy shows the copied card as its exceptions change it.
@@ -105,6 +106,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   cmd.faces = { layout: 'modal_double_faced', front_name: 'Front Name', back_name: 'Back Name', active_face: 'back' };
   cmd.characteristics = { ...cmd.characteristics!, all_creature_types: true, subtypes: ['Shapeshifter'] };
   cmd.attached_player = 0; v.players[0]!.monarch = true;
+  cmd.plus_one_counters = '2'; cmd.loyalty_counters = '3';
+  v.commanders[0]!.history.command_casts = { 0: '2' }; v.commanders[1]!.history.combat_damage = { 0: '16' };
   const spell = structuredClone(cmd); spell.handle = 'spell-1'; spell.zone = { zone: 'stack' };
   v.objects.push(spell);
   v.stack = [
@@ -122,7 +125,12 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.ok(stackSpell.facts!.includes('All creature types'));
   assert.deepEqual(stTable.player.designations.map(d => d.key), ['monarch']);
   assert.equal(stTable.stack!.cards[1]?.face.name, 'The monarch draws a card');
-  assert.ok(stTable.player.zones[0]!.cards.find(c => c.id === cmd.handle)?.facts?.includes('Attached to You'));
+  const cmdCard = stTable.player.zones[0]!.cards.find(c => c.id === cmd.handle)!;
+  assert.ok(cmdCard.facts?.includes('Attached to You'));
+  assert.deepEqual(cmdCard.counters?.map(b => [b.key, b.value]), [['p1p1', '2'], ['loyalty', '3']]);
+  assert.deepEqual(cmdCard.marks?.map(b => [b.key, b.value]), [['tax', '4']]);
+  assert.deepEqual(stTable.player.damage?.map(b => [b.value, b.tone]), [['16', 'bad']]);
+  assert.deepEqual(stTable.opponents!.map(s => s.damage.map(b => b.value)), [['0'], ['0'], ['0']]);
 
   // Turn order + departed pill last
   const turn = structuredClone(resume);
@@ -145,4 +153,12 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.equal(printedSources(metadata).get(imaged.oracle_id)?.image, null);
   const twoFace: (typeof metadata.cards)[number] = { ...imaged, oracle_id: 'synthetic-two-face', faces: [imaged.faces[0]!, { ...imaged.faces[0]!, face_index: 1 }] };
   assert.equal(printedSources({ ...metadata, cards: [...metadata.cards, twoFace] }, route).has('synthetic-two-face'), false);
+  // CR 709.4: a split card off the stack is both halves; the preview turns to the other one.
+  const halves: typeof twoFace = { ...twoFace, faces: [{ ...imaged.faces[0]!, name: 'Left' }, { ...imaged.faces[0]!, face_index: 1, name: 'Right' }] };
+  const sp = structuredClone(resume);
+  if (sp.state.status !== 'available') assert.fail();
+  const inHand = sp.state.observation.view.objects.find(o => o.zone.zone === 'hand')!;
+  Object.assign(inHand, { oracle_id: halves.oracle_id, faces: { layout: 'split', front_name: 'Left', back_name: 'Right', active_face: null } });
+  const splitCard = livePlayModel(sp, { ...metadata, cards: [...metadata.cards, halves] })!.hand.cards.find(c => c.id === inHand.handle)!;
+  assert.deepEqual([splitCard.face.name, splitCard.otherFace?.name], ['Left // Right', 'Right']);
 });
