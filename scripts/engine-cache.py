@@ -1109,52 +1109,105 @@ def open_seed(root_path, target, create, checkout, env):
         raise
 
 
+def unit_links(build, rows):
+    """{unit: (fingerprint, [dependency fingerprints])}. Cargo writes a unit's
+    hash file as its u64 in little-endian hex, and each `deps` row of the
+    .json ends with that dependency's u64."""
+    links = {}
+    fingerprints = os.open('.fingerprint', DIRECTORY, dir_fd=build)
+    try:
+        for row in rows:
+            directory = os.open(row['unit'], DIRECTORY, dir_fd=fingerprints)
+            try:
+                value = int.from_bytes(bytes.fromhex(read_small(directory, row['kind']).decode().strip()), 'little')
+                deps = json.loads(read_small(directory, row['kind'] + '.json')).get('deps') or []
+                links[row['unit']] = (value, [dep[-1] for dep in deps])
+            except (OSError, ValueError, TypeError, IndexError):
+                pass
+            finally:
+                os.close(directory)
+    finally:
+        os.close(fingerprints)
+    return links
+
+
 def publish_seed(build, rows, outputs, packages, seed, key):
     """Add this build directory's external units missing from the seed
     generation; each unit appears atomically (rename of a finished copy).
-    Returns the number added. Never deletes anything in the target."""
+    A unit goes in only when every dependency is in the generation as the
+    very file this build compiled against (same inode) or goes in with it:
+    rustc records each dependency's SVH, and a seeded build-script OUT_DIR
+    path differs per worktree, so a unit rebuilt under the same hash
+    elsewhere no longer matches its seeded dependents (E0460). Returns the
+    number added. Never deletes anything in the target."""
     generation = ensure_directory(seed, key)
     try:
         units_directory = ensure_directory(generation, GATE_PROFILE)
         os.utime(key, dir_fd=seed)
     finally:
         os.close(generation)
-    added = 0
     fingerprints = os.open('.fingerprint', DIRECTORY, dir_fd=build)
     try:
         present = {name for name, _ in entries(units_directory)}
-        for row in rows:
-            if row['unit'].rpartition('-')[0] not in packages or row['unit'] in present:
-                continue
-            temporary = f".tmp-{os.getpid()}-{row['unit']}"
+        external = {row['unit']: row for row in rows if row['unit'].rpartition('-')[0] in packages}
+        links = unit_links(build, external.values())
+        by_value = {value: unit for unit, (value, _) in links.items()}
+        settled = {}
+
+        def shared(row):
+            for folder, name in outputs.get(row['hash'], []):
+                if folder != 'build' and (UNIT_FILE.match(name)['extension'] or '') in SEED_LINKED:
+                    mine = os.stat(f'{folder}/{name}', dir_fd=build, follow_symlinks=False)
+                    theirs = os.stat(f"{row['unit']}/{folder}/{name}", dir_fd=units_directory, follow_symlinks=False)
+                    if (mine.st_dev, mine.st_ino) != (theirs.st_dev, theirs.st_ino):
+                        return False
+            return True
+
+        def publish(unit):
+            if unit in settled:
+                return settled[unit]
+            settled[unit] = False
+            row = external[unit]
             try:
-                unit = ensure_directory(units_directory, temporary)
+                if unit in present:
+                    settled[unit] = shared(row)
+                    return settled[unit]
+                if unit not in links or not all(dep in by_value and publish(by_value[dep]) for dep in links[unit][1]):
+                    return False
+            except OSError:
+                return False
+            temporary = f".tmp-{os.getpid()}-{unit}"
+            try:
+                copy = ensure_directory(units_directory, temporary)
                 try:
-                    copy_tree(fingerprints, row['unit'], unit, 'fingerprint')
+                    copy_tree(fingerprints, unit, copy, 'fingerprint')
                     for folder, name in outputs.get(row['hash'], []):
                         source = os.open(folder, DIRECTORY, dir_fd=build)
-                        copy = ensure_directory(unit, folder)
+                        destination = ensure_directory(copy, folder)
                         try:
                             if folder == 'build':
-                                copy_tree(source, name, copy)
+                                copy_tree(source, name, destination)
                             elif (UNIT_FILE.match(name)['extension'] or '') in SEED_LINKED:
-                                link_file(source, name, copy)
+                                link_file(source, name, destination)
                             else:
-                                copy_file(source, name, copy, name)
+                                copy_file(source, name, destination, name)
                         finally:
                             os.close(source)
-                            os.close(copy)
+                            os.close(destination)
                 finally:
-                    os.close(unit)
-                os.rename(temporary, row['unit'], src_dir_fd=units_directory, dst_dir_fd=units_directory)
-                added += 1
+                    os.close(copy)
+                # Losing a race to another publisher leaves its files, not this build's: dependents stay out.
+                os.rename(temporary, unit, src_dir_fd=units_directory, dst_dir_fd=units_directory)
+                settled[unit] = True
             except OSError:
                 with contextlib.suppress(OSError):
                     remove_at(units_directory, temporary)
+            return settled[unit]
+
+        return sum(publish(unit) for unit in sorted(external) if unit not in present)
     finally:
         os.close(fingerprints)
         os.close(units_directory)
-    return added
 
 
 @contextlib.contextmanager
