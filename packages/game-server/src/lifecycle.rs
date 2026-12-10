@@ -146,6 +146,26 @@ fn save(path: &Path, value: &impl Serialize) -> Result<(), String> {
         .and_then(|f| f.sync_all())
         .map_err(err)
 }
+/// A projection rebuilt on restart (status.json, wait.json): atomic rename, no
+/// fsync, and no write when the bytes did not change since the last one.
+fn project(path: &Path, value: &impl Serialize, last: &mut Option<String>) -> Result<(), String> {
+    let bytes = mtg_contracts::canonical(value)?;
+    if last.as_ref() == Some(&bytes) {
+        return Ok(());
+    }
+    let temporary = path.with_extension("pending");
+    OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temporary)
+        .and_then(|mut file| file.write_all(bytes.as_bytes()))
+        .and_then(|()| fs::rename(&temporary, path))
+        .map_err(err)?;
+    *last = Some(bytes);
+    Ok(())
+}
 fn check(binding: &Binding) -> Result<MatchConfig, String> {
     if binding.version != 1
         || binding.id.len() != 32
@@ -496,11 +516,9 @@ pub async fn run(root: &Path) -> Result<(), String> {
         .ok_or("missing native auth")?;
     let manifest =
         crate::protocol::PublicManifest::new(binding.id.clone(), item.catalog, &item.config)?;
-    let mut waiting: Wait = if root.join("wait.json").exists() {
-        read(&root.join("wait.json"))?
-    } else {
-        Wait::default()
-    };
+    // A torn projection from a power loss restarts the wait.
+    let mut waiting: Wait = read(&root.join("wait.json")).unwrap_or_default();
+    let (mut wait_written, mut status_written) = (None, None);
     let resume_lifetime: bool = if root.join("resume-lifetime.json").exists() {
         read(&root.join("resume-lifetime.json"))?
     } else {
@@ -554,10 +572,10 @@ pub async fn run(root: &Path) -> Result<(), String> {
             seen = Some(resume.next.get());
             allow_recovery_pause = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::Running | crate::protocol::ExecutionStatus::Waiting | crate::protocol::ExecutionStatus::Applied | crate::protocol::ExecutionStatus::Queued));
             let token = match &resume.state { ResumeState::Available { observation } => observation.decision.as_ref().map(|d| d.id.0.clone()), ResumeState::Pending => None };
-            if token != waiting.token { waiting = Wait { since: if token.is_some() { Some(now()?) } else { None }, token }; save(&root.join("wait.json"), &waiting)?; }
+            if token != waiting.token { waiting = Wait { since: if token.is_some() { Some(now()?) } else { None }, token }; project(&root.join("wait.json"), &waiting, &mut wait_written)?; }
             let human_clock_expired = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused)) && broker.clock_expired(0).await.map_err(|_| "native clock unavailable")?;
             let stalled = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused | crate::protocol::ExecutionStatus::Faulted));
-            save(&root.join("status.json"), &Status { version: 1, human_waiting_since: waiting.since, human_decision_token: waiting.token.as_deref(), human_clock_expired, stalled, outcome: &resume.outcome })?;
+            project(&root.join("status.json"), &Status { version: 1, human_waiting_since: waiting.since, human_decision_token: waiting.token.as_deref(), human_clock_expired, stalled, outcome: &resume.outcome }, &mut status_written)?;
             if !ready {
                 println!("{}", serde_json::json!({"version":1,"origin":native_origin,"session":epoch.file_name().and_then(|n| n.to_str()).ok_or("invalid session")?}));
                 std::io::stdout().flush().map_err(err)?;

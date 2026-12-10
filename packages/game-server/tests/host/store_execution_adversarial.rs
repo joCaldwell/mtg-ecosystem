@@ -68,7 +68,7 @@ fn transition(store: &MatchStore) -> Transition {
     let expected = store.head().unwrap();
     Transition {
         next_boundary: expected.boundary + 1,
-        state_sha256: format!("{:064x}", expected.sequence + 1),
+        state_sha256: Some(format!("{:064x}", expected.sequence + 1)),
         record: json!({"trusted_transition":expected.sequence+1}),
         expected,
         command: None,
