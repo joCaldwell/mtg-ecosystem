@@ -5,7 +5,8 @@ Kind: Contract.
 ## Hosted profiles
 
 - `commander-foundations-v1` hosts its reviewed 25-card pool.
-- `commander-dynamic` hosts any Commander deck whose every card executes in the bulk catalog shipped with the server (`catalog/` under the install root, or `MULTIVERSE_CATALOG_DIR`). Its identity `catalog_sha256` is that catalog's `manifest.json` digest; each match's catalog is the attached projection of its four decks.
+- `commander-dynamic` admits any Commander deck whose every card executes in the bulk catalog at `catalog/` under the install root (or `MULTIVERSE_CATALOG_DIR`). Its profile identity `catalog_sha256` is that catalog's `manifest.json` digest.
+- A `commander-dynamic` match's catalog is the attached bulk projection of its four admissible decks, checked whole at registry creation; the match, worker and seat catalog digests are that projection's.
 - Hands and libraries are private to their permitted viewers.
 - Operational limits pause the game and never decide a rules outcome.
 

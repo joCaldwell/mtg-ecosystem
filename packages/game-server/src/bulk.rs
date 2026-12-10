@@ -1,16 +1,13 @@
 //! The bulk catalog shipped beside the server: the pool of the hosted dynamic
 //! profile (`mtg_core::HOSTED_DYNAMIC_PROFILE`). The SHA-256 of its
-//! `manifest.json` is that profile's `catalog_sha256`; the release's payload
-//! digest covers the files.
+//! `manifest.json` is that profile's `catalog_sha256`.
 use mtg_contracts::{
     Catalog,
-    bulk_catalog::{BulkArtifact, MANIFEST_MAX_BYTES},
-    sha256,
+    bulk_catalog::{BulkArtifact, MANIFEST_MAX_BYTES, read_bulk_file},
 };
-use mtg_core::{DeckRole, Decklist, DynamicDeckEntry};
+use mtg_core::{DeckRole, Decklist, DynamicDeckEntry, inspect_dynamic_deck};
 use std::{
     collections::BTreeMap,
-    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -30,20 +27,40 @@ pub fn directory() -> Result<PathBuf, String> {
 
 /// The profile's catalog identity, without loading the catalog.
 pub fn manifest_sha256(directory: &Path) -> Result<String, String> {
-    let mut bytes = Vec::new();
-    std::fs::File::open(directory.join("manifest.json"))
-        .map_err(|e| format!("bulk catalog unavailable: {e}"))?
-        .take(MANIFEST_MAX_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MANIFEST_MAX_BYTES {
-        return Err("bulk manifest exceeds bound".into());
-    }
-    Ok(sha256(&bytes))
+    read_bulk_file::<serde_json::Value>(&directory.join("manifest.json"), MANIFEST_MAX_BYTES)
+        .map(|(_, proof)| proof.sha256)
 }
 
-pub fn load(directory: &Path) -> Result<BulkArtifact, String> {
-    BulkArtifact::load(directory, None, crate::ENGINE_BUILD.id)
+/// Loads the catalog whose manifest digest is `pin`, when given.
+pub fn load(directory: &Path, pin: Option<&str>) -> Result<BulkArtifact, String> {
+    BulkArtifact::load(directory, pin, crate::ENGINE_BUILD.id)
+}
+
+/// Each deck passes the dynamic inspection: every card executes, and the deck
+/// is Commander-legal.
+fn admissible(artifact: &BulkArtifact, decks: &[Decklist; 4]) -> Result<(), String> {
+    for (seat, deck) in decks.iter().enumerate() {
+        let inspection = inspect_dynamic_deck(artifact, &rows(deck))?;
+        if !inspection.admissible() {
+            return Err(format!(
+                "seat {seat} deck is not admissible: {} cards, {} deck issues",
+                inspection.card_gaps.len(),
+                inspection.deck_issues.len()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A dynamic match's catalog is exactly the shipped bulk catalog's projection
+/// of its admissible decks.
+pub fn verify(catalog: &Catalog, decks: &[Decklist; 4]) -> Result<(), String> {
+    let directory = directory()?;
+    let artifact = load(&directory, None)?;
+    if projection(&artifact, &directory, decks)? != *catalog {
+        return Err("catalog is not the bulk projection of its decks".into());
+    }
+    Ok(())
 }
 
 pub fn rows(deck: &Decklist) -> Vec<DynamicDeckEntry> {
@@ -61,13 +78,14 @@ pub fn rows(deck: &Decklist) -> Vec<DynamicDeckEntry> {
         .collect()
 }
 
-/// A new match's catalog: the definitions its four decks hold, with their
-/// pinned source text attached for the presentation.
+/// A new match's catalog: the definitions its four admissible decks hold,
+/// with their pinned source text attached for the presentation.
 pub fn projection(
     artifact: &BulkArtifact,
     directory: &Path,
     decks: &[Decklist; 4],
 ) -> Result<Catalog, String> {
+    admissible(artifact, decks)?;
     let bulk = artifact.catalog().catalog();
     let mut selected = BTreeMap::new();
     for row in decks.iter().flat_map(|deck| &deck.cards) {

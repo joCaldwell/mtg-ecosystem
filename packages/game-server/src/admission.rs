@@ -100,11 +100,12 @@ pub fn admit(request: AdmissionRequest) -> AdmissionResponse {
 /// Any Commander deck whose every card executes, checked against the bulk
 /// catalog shipped with this server; a rejection lists every failing card.
 fn admit_dynamic(request: AdmissionRequest) -> AdmissionResponse {
+    // An operational failure is `unavailable`, never a verdict on the deck.
     let Ok(directory) = crate::bulk::directory() else {
-        return rejected("profile", "bulk catalog unavailable");
+        return rejected("unavailable", "bulk catalog unavailable");
     };
     let Ok(catalog_sha256) = crate::bulk::manifest_sha256(&directory) else {
-        return rejected("profile", "bulk catalog unavailable");
+        return rejected("unavailable", "bulk catalog unavailable");
     };
     if request.engine_build_id != crate::ENGINE_BUILD.id
         || request.server_build_id != *crate::SERVER_BUILD_ID
@@ -115,11 +116,11 @@ fn admit_dynamic(request: AdmissionRequest) -> AdmissionResponse {
     if !unique_rows(&request.deck) {
         return rejected("deck", "deck entries must use unique Oracle IDs");
     }
-    let Ok(artifact) = crate::bulk::load(&directory) else {
-        return rejected("profile", "bulk catalog is invalid");
+    let Ok(artifact) = crate::bulk::load(&directory, Some(&catalog_sha256)) else {
+        return rejected("unavailable", "bulk catalog is invalid or changed");
     };
     let Ok(inspection) = inspect_dynamic_deck(&artifact, &crate::bulk::rows(&request.deck)) else {
-        return rejected("profile", "Commander ban policy is invalid");
+        return rejected("unavailable", "Commander ban policy is invalid");
     };
     if !inspection.admissible() {
         return AdmissionResponse::Rejected {
@@ -143,12 +144,13 @@ fn admit_dynamic(request: AdmissionRequest) -> AdmissionResponse {
 /// The Oracle IDs a deck may hold under the dynamic profile, for the site.
 pub fn playable() -> Result<(), Box<dyn std::error::Error>> {
     let directory = crate::bulk::directory()?;
-    let artifact = crate::bulk::load(&directory)?;
+    let catalog_sha256 = crate::bulk::manifest_sha256(&directory)?;
+    let artifact = crate::bulk::load(&directory, Some(&catalog_sha256))?;
     println!(
         "{}",
         serde_json::json!({
             "profile": HOSTED_DYNAMIC_PROFILE,
-            "catalog_sha256": crate::bulk::manifest_sha256(&directory)?,
+            "catalog_sha256": catalog_sha256,
             "oracle_ids": mtg_core::playable_oracle_ids(&artifact)?,
         })
     );
