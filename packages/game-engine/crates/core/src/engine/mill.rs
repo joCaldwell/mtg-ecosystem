@@ -36,7 +36,7 @@ fn move_library_cards_to_graveyard(
             return Err("library movement source invariant".into());
         }
         let member = u32::try_from(index).map_err(|_| "library move member limit")?;
-        movements.push(txn.apply_move(
+        movements.extend(txn.apply_move(
             *object,
             Zone::Graveyard { owner: player },
             (None, false),
