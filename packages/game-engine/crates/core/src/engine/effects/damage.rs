@@ -651,6 +651,8 @@ fn apply_effect_event(
             if effect.duration.until != instruction_until(instruction) {
                 return Err("invalid continuous effect facts".into());
             }
+            let produced = matches!(instruction,
+                Instruction::Kernel { node: Node::Do(verb), .. } if effect.kind.produced_by(verb));
             let valid = match (instruction, &effect.kind) {
                 (
                     Instruction::Kernel {
@@ -748,11 +750,8 @@ fn apply_effect_event(
                     txn.entry(frame.stack_id)?.effect_source_handles == effect.origin.source_handles
                 }
             };
-            let valid_target_handles = match &effect.kind {
-                ResolvedEffectKind::Continuous { targets, .. }
-                | ResolvedEffectKind::PlayPermission {
-                    objects: targets, ..
-                } => {
+            let valid_target_handles = match effect.kind.bound_objects() {
+                EffectObjects::Each(targets) => {
                     targets.len() <= txn.event_group_limit()
                         && effect.target_handles.len() == targets.len() * 4
                         && targets.iter().enumerate().all(|(i, o)| {
@@ -762,45 +761,16 @@ fn apply_effect_event(
                             })
                         })
                 }
-                ResolvedEffectKind::RegenerationShield { target }
-                | ResolvedEffectKind::MoveReplacement { target, .. }
-                | ResolvedEffectKind::ActivationProhibition { target, .. }
-                | ResolvedEffectKind::UntapSkip { target, .. }
-                | ResolvedEffectKind::Copy { target, .. }
-                | ResolvedEffectKind::CombatProhibition {
-                    affects: CombatProhibitionScope::Target { target },
-                    ..
-                } => {
+                EffectObjects::One(target) => {
                     effect.target_handles.len() == 4
                         && (0..4).all(|v| {
-                            txn.object_handle_id(PlayerId(v), *target)
+                            txn.object_handle_id(PlayerId(v), target)
                                 == Ok(&effect.target_handles[v as usize])
                         })
                 }
-                kind @ ResolvedEffectKind::PreventDamage { .. } => {
-                    match RulesTxn::prevention_object(kind) {
-                        Some(target) => {
-                            effect.target_handles.len() == 4
-                                && (0..4).all(|v| {
-                                    txn.object_handle_id(PlayerId(v), target)
-                                        == Ok(&effect.target_handles[v as usize])
-                                })
-                        }
-                        None => effect.target_handles.is_empty(),
-                    }
-                }
-                ResolvedEffectKind::CombatProhibition {
-                    affects: CombatProhibitionScope::Matching { .. },
-                    ..
-                }
-                | ResolvedEffectKind::AdditionalLandPlays { .. }
-                | ResolvedEffectKind::PlayerRestriction { .. }
-                | ResolvedEffectKind::SpellRule { .. }
-                | ResolvedEffectKind::DamageCantBePrevented { .. } => {
-                    effect.target_handles.is_empty()
-                }
+                EffectObjects::None => effect.target_handles.is_empty(),
             };
-            if !valid || !valid_handles || !valid_target_handles {
+            if !produced || !valid || !valid_handles || !valid_target_handles {
                 return Err("invalid continuous effect facts".into());
             }
             txn.rules_mut().next_effect_id = txn
