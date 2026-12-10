@@ -54,6 +54,10 @@ export interface LiveTableModel extends PlayTableModel {
   readonly pileCards: ReadonlyMap<string, readonly PlayCard[]>;
   /** Each opponent's piles by seat handle, shown while their board is. */
   readonly seatPiles: ReadonlyMap<string, readonly PlayPile[]>;
+  /** Every visible object's card by handle off the stack, wherever it is: a
+   * decision option naming a card in a pile or a library still has its name
+   * and art. A spell's object finds its stack card through `stackAliases`. */
+  readonly objects: ReadonlyMap<string, PlayCard>;
 }
 
 export function livePlayModel(read: SeatResume, metadata: PresentationArtifact | null, images: CardImages = publicZoneImages): LiveTableModel | null {
@@ -103,6 +107,14 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   ]));
   if (unlistedGraveyard.size > 0) throw new Error(graveyardJoinError);
   const attacks = new Map(view.combat.map((attack) => [attack.attacker, attack]));
+  // Each blocker by the attackers it blocks (CR 509.1).
+  const blocking = new Map<string, string[]>();
+  for (const attack of view.combat) for (const blocker of attack.blockers) blocking.set(blocker, [...blocking.get(blocker) ?? [], attack.attacker]);
+  // A planeswalker attacked is named; once it has left, core drops it and
+  // the creature attacks nothing (CR 506.4).
+  const attackLabel = (attack: View['combat'][number]) => attack.defender_removed ? `Attacking ${name(attack.defender)}'s planeswalker, which has left`
+    : attack.planeswalker ? `Attacking ${faceOf(byHandle.get(attack.planeswalker), printed, images).name} (${name(attack.defender)})`
+      : `Attacking ${name(attack.defender)}`;
   const card = (object: VisibleObject): PlayCard => {
     const attack = attacks.get(object.handle);
     const tone = attack ? tones.get(attack.defender) ?? 0 : 0;
@@ -122,6 +134,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       object.attached_player != null ? `Attached to ${name(object.attached_player)}` : null,
       attack?.blocked ? `Blocked${attack.blockers.length ? ` by ${attack.blockers.map((h) => faceOf(byHandle.get(h), printed, images).name).join(', ')}` : ''}` : null,
       object.phased_out ? 'Phased out' : null,
+      ...objectState(object, name),
       object.loyalty_used_this_turn ? 'Loyalty ability used this turn' : null,
       object.entered_this_turn ? ENTERED : null,
     ].filter((fact): fact is string => fact !== null);
@@ -133,7 +146,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     // through game-ui candidateSplit.
     const { handle: _, tapped: _t, mana_ability_used: _m, entered_this_turn: _e, attack_ready: _a, zone: _z, ...rest } = object;
     const stackKey = object.zone.zone === 'battlefield' && !object.attached_to && !attached.length && !object.face_down
-      ? JSON.stringify([rest, !!attack, facts.filter((fact) => fact !== ENTERED)]) : null;
+      ? JSON.stringify([rest, attack ? attackLabel(attack) : null, blocking.get(object.handle) ?? null, facts.filter((fact) => fact !== ENTERED)]) : null;
     return {
       id: object.handle,
       ...(stackKey ? { stackKey } : {}),
@@ -141,17 +154,20 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       ...(object.zone.zone === 'battlefield' ? { tapped: object.tapped } : {}),
       ...(object.token ? { token: true } : {}),
       ...(object.face_down ? { faceDown: true } : {}),
+      ...(object.phased_out ? { phasedOut: true } : {}),
       counters: counters(object),
       marks: [
         ...(tax ? [tax] : []),
         ...(object.marked_damage !== '0' ? [{ key: 'damage', short: 'Dmg', label: 'Damage marked', value: object.marked_damage, tone: 'bad' as const }] : []),
+        ...(blocking.has(object.handle) ? [{ key: 'blocking', short: 'Blk', tone: 'accent' as const,
+          label: `Blocking ${blocking.get(object.handle)!.map((h) => faceOf(byHandle.get(h), printed, images).name).join(', ')}` }] : []),
       ],
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
       ...(facts.length ? { facts } : {}),
       seat: seatHandle(object.controller),
       ...(attached.length ? { attachments: attached.map(card) } : {}),
-      ...(attack ? { attack: { seat: seatHandle(attack.defender), short: attack.defender === view.viewer ? '→ You' : `→ ${attack.defender + 1}`,
-        label: `Attacking ${name(attack.defender)}`, tone } } : {}),
+      ...(attack ? { attack: { seat: seatHandle(attack.defender), short: attack.defender_removed ? '→ none' : attack.defender === view.viewer ? '→ You' : `→ ${attack.defender + 1}`,
+        label: attackLabel(attack), tone } } : {}),
     };
   };
   const field = view.objects.filter((object) => object.zone.zone === 'battlefield' && !object.attached_to);
@@ -185,10 +201,15 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     };
   });
   const named = (handle: string) => faceOf(byHandle.get(handle), printed, images).name;
+  // A stack target as its stack card names it.
   const stackName = (handle: string) => {
     const entry = view.stack.find((e) => e.handle === handle);
-    const spell = entry?.spell ? byHandle.get(entry.spell) : undefined;
-    return spell ? named(spell.handle) : entry?.ability ? `${named(entry.ability.source.current ?? '')}: ability` : 'A stack entry';
+    if (!entry) return 'A stack entry';
+    if (entry.spell) return named(entry.spell);
+    if (entry.triggered?.ability.origin === 'rule') return entry.triggered.ability.label;
+    const source = sourceFace(entry, byHandle, printed, images);
+    const kind = entry.ability ? 'ability' : 'trigger';
+    return source ? `${source.name}: ${kind}` : entry.ability ? 'An ability' : 'A trigger';
   };
   // Each target as core states it now; one that left is said to be gone.
   const targetNames = (entry: View['stack'][number]) => [
@@ -207,10 +228,15 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     pileCards.set(`${prefix}graveyard`, yard.map(card).reverse());
     pileCards.set(`${prefix}exile`, exiled.map(card));
     const own = seat ? { seat } : {};
+    // Another player's command zone is public (CR 408.2): a pile on their
+    // board, as the viewer's own is a zone beside the hand.
+    const command = seat ? inZone('command', player.player) : [];
+    if (seat) pileCards.set(`${prefix}command`, command.map(card));
     return [
       { id: `${prefix}library`, label: 'Library', count: player.library_count, ...own },
       { id: `${prefix}graveyard`, label: 'Graveyard', count: yard.length, top: top ? card(top) : null, ...own },
       { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: exiled.length === 1 ? card(exiled[0]!) : null, ...own },
+      ...(seat ? [{ id: `${prefix}command`, label: 'Command zone', count: command.length, top: command[0] ? card(command[0]) : null, seat }] : []),
     ];
   };
   const seatPiles = new Map(others.map((player) => {
@@ -251,6 +277,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     piles: viewer ? pilesOf(viewer, '') : [],
     pileCards,
     seatPiles,
+    objects: new Map(view.objects.filter((object) => object.zone.zone !== 'stack').map((object) => [object.handle, card(object)])),
     stack,
     // The whole mulligan process (CR 103.5) and opening-hand actions (CR
     // 103.6) keep the opening layout, so answering or waiting on another
@@ -258,6 +285,36 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     ...(view.setup ? { handReveal: 'full' as const } : {}),
     ...(effects.length ? { effects } : {}),
   };
+}
+
+const words = (value: string) => value[0]!.toUpperCase() + value.slice(1).replaceAll('_', ' ');
+/** Keyword abilities as rules text: "Flying, first strike". */
+const keywordText = (keywords: readonly string[]) => keywords.length ? words(keywords.map((k) => k.replaceAll('_', ' ')).join(', ')) : null;
+/** Card types in the order type lines print them: "Artifact Creature". */
+const TYPE_ORDER = ['enchantment', 'artifact', 'land', 'creature', 'planeswalker', 'instant', 'sorcery'];
+const COLOR_WORDS: Record<string, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' };
+const RESTRICTION_WORDS: Record<string, string> = {
+  cant_attack: "Can't attack", cant_block: "Can't block", cant_be_blocked: "Can't be blocked", cant_attack_or_block: "Can't attack or block",
+};
+
+/** What core states about a permanent now and its printed card cannot show:
+ * its current keywords (CR 613.1f), granted abilities (CR 113.10a), combat
+ * restrictions, an activation ban and a choice made as it entered. */
+function objectState(object: VisibleObject, name: (player: number) => string): string[] {
+  const live = object.zone.zone === 'battlefield' || object.zone.zone === 'stack';
+  const keywords = live ? keywordText(object.keywords ?? []) : null;
+  const granted = new Map<string, number>();
+  for (const grant of object.granted_abilities ?? []) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
+  const choice = object.entry_selection;
+  return [
+    keywords ? `Keywords now: ${keywords}` : null,
+    granted.size ? `Granted: ${[...granted].map(([kind, n]) => `${n} ${kind} ${n === 1 ? 'ability' : 'abilities'}`).join(', ')}` : null,
+    ...(object.restrictions ?? []).map((restriction) => RESTRICTION_WORDS[restriction] ?? words(restriction)),
+    object.activation_ban === 'all' ? "Its activated abilities can't be activated"
+      : object.activation_ban === 'non_mana' ? "Its non-mana activated abilities can't be activated" : null,
+    !choice ? null : choice.chosen === 'color' ? `Chosen color: ${COLOR_WORDS[choice.color] ?? choice.color}`
+      : choice.chosen === 'creature_type' ? `Chosen creature type: ${choice.kind}` : `Chosen player: ${name(choice.player)}`,
+  ].filter((fact): fact is string => fact !== null);
 }
 
 /** Counters core reports, by kind, on game-ui's shared badges: +1/+1 and
@@ -299,7 +356,9 @@ export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<
   if (!object) return { face: { name: 'Unavailable object' } };
   const c = object.characteristics;
   // Only what core states: no characteristics leaves the face blank.
-  const typeLine = c ? [c.legendary ? 'Legendary' : null, c.kind[0]!.toUpperCase() + c.kind.slice(1)].filter(Boolean).join(' ') : null;
+  const typeLine = c ? `${[c.legendary ? 'Legendary' : null, c.basic ? 'Basic' : null, c.snow ? 'Snow' : null,
+    ...[c.kind, ...(c.additional_types ?? [])].sort((a, b) => TYPE_ORDER.indexOf(a) - TYPE_ORDER.indexOf(b)).map(words)].filter(Boolean).join(' ')}${
+    c.subtypes?.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
   const stats = c && c.power !== null && c.toughness !== null ? `${c.power}/${c.toughness}` : c?.loyalty ?? null;
   if (object.face_down) {
     // An opponent's row carries no identity; the controller's does. Its
@@ -324,7 +383,9 @@ export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<
     text: f.oracle_text != null ? exceptedText(f.oracle_text, object.copy_exceptions) : null,
     stats: own ? stats : null,
   });
-  if (!face || !card) return { face: { name: object.token?.name ?? active ?? 'Unidentified card', image: null, manaCost: null, typeLine, text: null, stats } };
+  // A token from a recipe has no printed card: its keywords are its text.
+  const tokenText = object.token ? keywordText(object.token.keywords) : null;
+  if (!face || !card) return { face: { name: object.token?.name ?? active ?? 'Unidentified card', image: null, manaCost: null, typeLine, text: tokenText, stats } };
   // Only a card core gives a face pair has another face to turn to; a copy
   // of one half of a split spell has only that half (CR 707.10).
   const at = card.faces.indexOf(face);
@@ -414,19 +475,32 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     const shown = card(object);
     return { ...shown, id, facts: [...facts, ...(shown.facts ?? [])] };
   }
-  const source = entry.ability ?? entry.triggered;
-  const oracle = source?.oracle_id ?? null;
-  const face = oracle ? printed.get(oracle)?.faces : undefined;
+  const source = sourceFace(entry, byHandle, printed, images);
   const rule = entry.triggered?.ability.origin === 'rule' ? entry.triggered.ability.label : null;
-  const sourceFace = face?.length === 1 ? face[0] : undefined;
   return {
     id, seat: seatHandle(entry.controller),
     face: {
-      name: rule ?? (sourceFace ? `${sourceFace.name}: ${entry.ability ? 'ability' : 'trigger'}` : entry.ability ? 'Ability' : 'Trigger'),
-      image: sourceFace?.image_url ? images(sourceFace.image_url, 'stack') : null,
+      name: rule ?? (source ? `${source.name}: ${entry.ability ? 'ability' : 'trigger'}` : entry.ability ? 'Ability' : 'Trigger'),
+      image: source?.image ?? null,
       typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
-      text: sourceFace?.oracle_text ?? null,
+      text: source?.text ?? null,
     },
     ...(facts.length ? { facts } : {}),
   };
+}
+
+/** The face of an ability's source, with art as the stack shows it: the
+ * object's face while the source is still visible, so a double-faced source
+ * names its active face; once it has gone, its printed card by Oracle
+ * identity (all names of a several-faced card, with no text, since which
+ * face it had is unknown). */
+function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, VisibleObject>, printed: ReadonlyMap<string, Printed>, images: CardImages): PlayFace | null {
+  const source = entry.ability ?? entry.triggered;
+  const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;
+  const object = handle ? byHandle.get(handle) : undefined;
+  if (object) return faceOf(object, printed, (url) => images(url, 'stack'));
+  const faces = source?.oracle_id ? printed.get(source.oracle_id)?.faces : undefined;
+  const first = faces?.[0];
+  if (!faces || !first) return null;
+  return { name: faces.map((f) => f.name).join(' // '), image: first.image_url ? images(first.image_url, 'stack') : null, text: faces.length === 1 ? first.oracle_text : null };
 }

@@ -1348,17 +1348,11 @@ impl Strategy<'_> {
         })
     }
 
-    pub(super) fn choose_x(
-        &self,
-        v: &PermittedView,
-        d: &Definition,
-        p: &SpellProgram,
-        quote: Option<(&mtg_core::Game, &ObjectHandle, CardFace)>,
-    ) -> Option<Quantity> {
-        // A public upper estimate from production symbols and floating mana;
-        // no deck-size bound or catalog fingerprint is involved.
-        let mana_upper = v
-            .objects
+    /// A public upper estimate of the mana the viewer can make, from
+    /// production symbols and floating mana; no deck-size bound or
+    /// catalog fingerprint is involved.
+    pub(super) fn mana_upper(&self, v: &PermittedView) -> usize {
+        v.objects
             .iter()
             .filter(|o| super::in_play(o) && o.controller == v.viewer && !o.tapped)
             .map(|o| {
@@ -1425,7 +1419,17 @@ impl Strategy<'_> {
                         .map(|n| n.to_string().parse::<usize>().unwrap_or(0))
                         .sum::<usize>()
                 })
-                .unwrap_or(0);
+                .unwrap_or(0)
+    }
+
+    pub(super) fn choose_x(
+        &self,
+        v: &PermittedView,
+        d: &Definition,
+        p: &SpellProgram,
+        quote: Option<(&mtg_core::Game, &ObjectHandle, CardFace)>,
+    ) -> Option<Quantity> {
+        let mana_upper = self.mana_upper(v);
         // CR 107.3a, 119.4, 704.5a: an X paid in life is bounded by life,
         // and never spends all of it.
         let upper = if d.announces_x() || !d.cost_announces_x() {

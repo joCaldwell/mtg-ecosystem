@@ -546,6 +546,11 @@ pub enum Node {
         /// A player who can pay must start payment.
         #[serde(default, skip_serializing_if = "is_false")]
         required: bool,
+        /// CR 107.3f: the variable binding an X nothing else defines, which
+        /// the payer chooses as they start to pay; `payment` and `node`
+        /// read it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        x: Option<u32>,
         node: Box<Node>,
     },
     /// CR 603.7: perform `node` when the delayed event next occurs.
