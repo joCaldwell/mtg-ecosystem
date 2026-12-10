@@ -13,6 +13,9 @@ const RESTORATION_ANGEL: &str = record!("dfbd3afc-9905-4cff-a4f4-df08a4d0a7fa");
 const HOARD_SMELTER: &str = record!("cf9db2be-3c95-45a2-ab85-694e3bd3bf1d");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
 const SILHANA_LEDGEWALKER: &str = record!("5b15dcac-38dc-4957-bc01-40153ea07559");
+const SYPHON_FLESH: &str = record!("bc7c3151-ad07-429a-8af8-e4f24b7d9f6b");
+const KAYAS_WRATH: &str = record!("bc8de6c7-c69d-4add-8f25-825d945874f9");
+const REST_IN_PEACE: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
 
 #[test]
 fn flicker_reanimate_and_optional_blink_obey_controller_and_attachment_rules() {
@@ -111,6 +114,28 @@ fn exile_destroy_and_library_moves_preserve_last_known_facts_and_privacy() {
     exec(
         &mut g,
         "cast 0; pay 4..=6; to_choice; restore; chk reason=0:Targets; t p1; settle; chk zone 1=E; chk zone 2=E; chk zone 3=E; chk ctr 0:+1=2",
+    );
+
+    // CR 701.8a, 608.2h: Kaya's Wrath gains 1 per creature P0 controlled that it moved off
+    // the battlefield: Rest in Peace exiling it instead still counts (ruling 2019-01-25), as
+    // does the stolen Bears; P1's own Bears does not.
+    let mut g = setup(
+        &[KAYAS_WRATH, REST_IN_PEACE],
+        "any; profile=r5-evaluated-moves; seed=41; 0H Kaya's Wrath; 0B Grizzly Bears; 1>0B Grizzly Bears; 1B Grizzly Bears; 1B Rest in Peace; 0B Plains*2; 0B Swamp*2; empty",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=5..=8 check; chk zone 2=E; chk life 0=42",
+    );
+
+    // CR 701.21a: Syphon Flesh makes one Zombie per creature another player sacrificed.
+    let mut g = setup(
+        &[SYPHON_FLESH],
+        "any; profile=r5-evaluated-moves; seed=41; 0H Syphon Flesh; 1B Grizzly Bears; 0B Grizzly Bears; 0B Swamp*5; empty",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=3..=7 prio; to_choice; pick 0; settle; chk zone 1=G1; chk tok 0=1",
     );
 
     // Run Aground in 4-seat game: reveals nothing about seat 2's hidden hand to seats 0, 1, 3.

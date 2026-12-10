@@ -807,6 +807,7 @@ fn validate_result(
             | EvaluatedVerb::Mill
             | EvaluatedVerb::ExileLibraryTop
             | EvaluatedVerb::Move
+            | EvaluatedVerb::Destroy
     );
     let rules = &txn.state.rules;
     if result

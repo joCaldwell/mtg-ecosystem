@@ -143,12 +143,16 @@ pub(super) fn changed<'a>(raw: impl Into<Fixture<'a>>, f: impl FnOnce(&mut Value
 }
 pub(super) fn blockers<'a>(a: &AcceptedArchive, f: impl Into<Fixture<'a>>) -> Blockers {
     match f.into() {
-        Fixture::Exact(raw) => super::blockers(a, &ingest::verify_current_fixture(a, raw).unwrap()),
-        Fixture::Edited(ed) => {
-            let (mut found, failure) = probe_blockers(a, edited_card(a, ed).unwrap());
-            found.card = failure;
-            found
+        Fixture::Exact(raw) => {
+            match ingest::read_card(&ingest::verify_current_fixture(a, raw).unwrap()) {
+                Ok(card) => probe_blockers(a, card),
+                Err(failure) => Blockers {
+                    card: Some(failure),
+                    ..Blockers::default()
+                },
+            }
         }
+        Fixture::Edited(ed) => probe_blockers(a, edited_card(a, ed).unwrap()),
     }
 }
 

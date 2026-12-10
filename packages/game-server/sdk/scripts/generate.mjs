@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { standalone, validationOptions } from './standalone.mjs';
-import { parseProtocolSchema, trackedSchema } from './protocol-schema.mjs';
+import { parseProtocolSchema, schemaSha256, trackedSchema } from './protocol-schema.mjs';
 
 const sdk = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.resolve(process.env.MTG_SERVER_OUTPUT ?? path.join(sdk, 'generated'));
@@ -82,7 +82,7 @@ files.push({ path: 'routes.ts', sha256: createHash('sha256').update(routeSource)
 const validators = await standalone(allSchemas);
 for (const [filename, content] of [
   ['validators.js', validators.source], ['validators.d.ts', validators.declaration],
-  ['protocol.ts', `/* Generated from Rust; do not edit. */\nexport const PROTOCOL_VERSION = ${schemas.protocol_version} as const;\n`],
+  ['protocol.ts', `/* Generated from Rust; do not edit. */\nexport const PROTOCOL_VERSION = ${schemas.protocol_version} as const;\nexport const PROTOCOL_SCHEMA_SHA256 = '${schemaSha256(bytes)}' as const;\n`],
   ['bootstrap.schema.json', bootstrapBytes],
   ['presentation.schema.json', presentationBytes],
   ['presentation-identity.ts', `/* Producer identity; generated, do not edit. */\nexport const PRESENTATION_SCHEMA_SHA256 = '${createHash('sha256').update(presentationBytes).digest('hex')}';\nexport const PRESENTATION_PRODUCER_SHA256 = '${createHash('sha256').update(fs.readFileSync(path.resolve(sdk, '../tools/client-artifacts.ts'))).digest('hex')}';\n`],
@@ -93,8 +93,8 @@ for (const [filename, content] of [
 fs.writeFileSync(path.join(pending, 'generation.json'), JSON.stringify({
   protocol_version: schemas.protocol_version, routes: schemas.routes, routes_sha256: createHash('sha256').update(JSON.stringify(schemas.routes)).digest('hex'), generator: 'json-schema-to-typescript@16.0.0',
   generator_options: generatorOptions, schema_dialect: 'Draft7',
-  schema_sha256: createHash('sha256').update(bytes).digest('hex'), files,
-  bootstrap_schema_sha256: createHash('sha256').update(bootstrapBytes).digest('hex'),
+  schema_sha256: schemaSha256(bytes), files,
+  bootstrap_schema_sha256: schemaSha256(bootstrapBytes),
   standalone: { generator: 'ajv@8.20.0', bundler: 'esbuild@0.28.2', options: validationOptions,
     sources: ['scripts/generate.mjs', 'scripts/protocol-schema.mjs', 'scripts/standalone.mjs', 'scripts/numeric-formats.mjs', 'package-lock.json', '../tools/presentation.schema.json', '../tools/client-artifacts.ts'].map(file => ({
       path: file, sha256: createHash('sha256').update(fs.readFileSync(path.join(sdk, file))).digest('hex'),

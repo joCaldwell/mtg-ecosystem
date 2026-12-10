@@ -94,16 +94,7 @@ impl BatchCompletion {
                 }
                 game.rules_mut().frame = game.saved_frame(resume)?.clone();
             }
-            Self::Instruction { frame } => {
-                let mut movements = vec![];
-                for occurrence in occurrences {
-                    let Some(movement) = &occurrence.actual.movement else {
-                        continue;
-                    };
-                    movements.push(movement.clone());
-                }
-                return game.finish_instruction(frame, InstructionOutcome::SetMoved { movements });
-            }
+            Self::Instruction { frame } => return game.finish_destruction(frame, batch),
             Self::Combat { .. } => game.grant_turn_priority()?,
             Self::Fight { frame } => {
                 let [receipt] = occurrences else {

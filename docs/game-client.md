@@ -53,4 +53,4 @@ sh scripts/engine-env.sh node packages/game-server/tools/export-client.ts \
 
 ## Qualification
 
-[`sdk-qualification.json`](../packages/game/sdk-qualification.json) pins qualified SDK digests; [packages/game/AGENTS.md](../packages/game/AGENTS.md#setup-and-checks) owns verification commands.
+[`sdk-qualification.json`](../packages/game/sdk-qualification.json) pins the qualified native build and catalog (schema hashes are derived); [packages/game/AGENTS.md](../packages/game/AGENTS.md#setup-and-checks) owns verification commands.

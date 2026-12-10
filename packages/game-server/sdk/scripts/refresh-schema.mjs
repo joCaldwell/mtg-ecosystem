@@ -1,6 +1,6 @@
 // The only writer of the tracked Rust export under schema/. It runs an already
 // built `mtg-server` (never Cargo), checks the envelope the generator accepts and
-// replaces each file atomically. Re-pin afterwards (AGENTS.md).
+// replaces each file atomically. Rebuild the SDK afterwards (AGENTS.md).
 //
 // Usage, from the repository root:
 //   sh scripts/engine-env.sh cargo build -p mtg-server

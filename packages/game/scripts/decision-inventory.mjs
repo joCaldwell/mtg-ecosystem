@@ -4,20 +4,20 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import ts from 'typescript';
+import { schemaSha256 } from '../../game-server/sdk/scripts/protocol-schema.mjs';
 const client = new URL('../', import.meta.url);
 const sdk = new URL('../../game-server/sdk/', import.meta.url);
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const readJSON = async (url) => JSON.parse(await readFile(url, 'utf8'));
-const pins = await readJSON(new URL('sdk-qualification.json', client));
 const schemaBytes = await readFile(new URL('generated/protocol.schema.json', sdk));
-if (hash(schemaBytes) !== pins.protocol_schema_sha256)
-  throw new Error('Inventory requires the currently qualified protocol export');
+if (schemaSha256(schemaBytes) !== schemaSha256(await readFile(new URL('schema/protocol.schema.json', sdk))))
+  throw new Error('Inventory requires the tracked protocol export');
 const generation = await readFile(new URL('generated/generation.json', sdk));
 const build = await readJSON(new URL('dist/build.json', sdk));
 if (
   hash(generation) !== build.generation_sha256 ||
-  build.schema_sha256 !== pins.protocol_schema_sha256 ||
-  JSON.parse(generation).bootstrap_schema_sha256 !== pins.bootstrap_schema_sha256
+  build.schema_sha256 !== schemaSha256(schemaBytes) ||
+  JSON.parse(generation).bootstrap_schema_sha256 !== schemaSha256(await readFile(new URL('schema/bootstrap.schema.json', sdk)))
 )
   throw new Error('Inventory SDK generation/build qualification mismatch');
 for (const file of build.files)

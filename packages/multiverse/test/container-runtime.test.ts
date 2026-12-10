@@ -58,18 +58,6 @@ test("isolated production layout imports verified SDK exports and cold-starts th
   }
   const run = (args: string[], cwd = context) => execFileSync(process.execPath, args, { cwd, env, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
   writeFileSync(join(evidence, "context-sdk.log"), run(["packages/game/scripts/check-sdk-runtime.mjs", "--tracked-schema"]));
-  // The build stage fails closed on a missing or edited pin and on a schema edited without a re-pin.
-  const contextNegative = (label: string, path: string, edit: (bytes: Buffer) => Buffer | null) => {
-    const file = join(context, path), bytes = readFileSync(file), edited = edit(Buffer.from(bytes));
-    if (edited) writeFileSync(file, edited); else unlinkSync(file);
-    const broken = spawnSync(process.execPath, ["packages/game/scripts/check-sdk-runtime.mjs", "--tracked-schema"], { cwd: context, env, encoding: "utf8" });
-    writeFileSync(join(evidence, `build-stage-${label}.log`), broken.stdout + broken.stderr);
-    writeFileSync(file, bytes);
-    assert.notEqual(broken.status, 0, `${label} must fail the build stage`);
-  };
-  contextNegative("missing-qualification", "packages/game/sdk-qualification.json", () => null);
-  contextNegative("edited-qualification", "packages/game/sdk-qualification.json", bytes => Buffer.from(bytes.toString("utf8").replace(/("sdk_build_manifest_sha256": ")(.)/, (_, key, digit) => key + (digit === "0" ? "1" : "0"))));
-  contextNegative("edited-schema", "packages/game-server/sdk/schema/protocol.schema.json", bytes => { bytes[bytes.length - 2] = bytes[bytes.length - 2] === 0x7d ? 0x20 : 0x7d; return bytes; });
   writeFileSync(join(evidence, "context-build.log"), run(["node_modules/vite/bin/vite.js", "build"], join(context, "packages/multiverse")));
   for (const pkg of ["deck-builder", "multiverse", "game"]) run(["packages/deck-builder/scripts/check-runtime.mjs", "--manifest", "--package", `packages/${pkg}`]);
   const runtimeImports = JSON.parse(readFileSync(join(context, "packages/multiverse/runtime-imports.json"), "utf8")) as { file: string; name: string }[];
@@ -104,7 +92,7 @@ test("isolated production layout imports verified SDK exports and cold-starts th
   const qualificationProbe = "import assert from 'node:assert/strict'; import { isQualifiedProductSession } from '@multiverse/game/session-qualification'; assert.equal(isQualifiedProductSession(undefined), false)";
   writeFileSync(join(evidence, "runtime-qualification.log"), run([...sandbox, "--input-type=module", "-e", qualificationProbe], runtime));
   const gameRuntime = files(join(runtime, "packages/game")).map(path => relative(join(runtime, "packages/game"), path)).sort();
-  const expectedGameRuntime = ["package.json", "runtime-imports.json", "scripts/check-sdk-runtime.mjs", "sdk-qualification.json", "generated/sdk-identity.ts", "web/src/session/qualification-public.d.ts", "web/src/session/qualification.ts",
+  const expectedGameRuntime = ["package.json", "runtime-imports.json", "scripts/check-sdk-runtime.mjs", "web/src/session/qualification-public.d.ts", "web/src/session/qualification.ts",
     ...files(join(repo, "packages/game/server")).map(path => relative(join(repo, "packages/game"), path)), "shared/contracts.ts", "shared/open-game.ts"].sort();
   assert.deepEqual(gameRuntime, expectedGameRuntime);
   const qualifier = join(runtime, "packages/game/web/src/session/qualification.ts"), qualifierBytes = readFileSync(qualifier);
@@ -112,7 +100,7 @@ test("isolated production layout imports verified SDK exports and cold-starts th
   const missingQualifier = spawnSync(process.execPath, [...sandbox, "--input-type=module", "-e", qualificationProbe], { cwd: runtime, env, encoding: "utf8" });
   writeFileSync(join(evidence, "missing-qualification.log"), missingQualifier.stdout + missingQualifier.stderr);
   assert.notEqual(missingQualifier.status, 0); writeFileSync(qualifier, qualifierBytes);
-  for (const path of ["game-server/sdk/dist/presentation.schema.json", "game-server/sdk/generated/validators.js", "game/sdk-qualification.json"]) {
+  for (const path of ["game-server/sdk/dist/presentation.schema.json", "game-server/sdk/generated/validators.js"]) {
     const file = join(runtime, "packages", path), bytes = readFileSync(file); unlinkSync(file);
     const broken = spawnSync(process.execPath, [...sandbox, "packages/game/scripts/check-sdk-runtime.mjs"], { cwd: runtime, env, encoding: "utf8" });
     writeFileSync(join(evidence, `missing-${path.replaceAll("/", "-")}.log`), broken.stdout + broken.stderr);
@@ -137,7 +125,7 @@ test("isolated production layout imports verified SDK exports and cold-starts th
     assert.ok(existsSync(join(data, "deck-builder.db")));
     assert.equal(lstatSync(join(data, "deck-builder.db")).mode & 0o777, 0o600);
     child.kill("SIGTERM"); assert.equal(await closed, 0);
-    writeFileSync(join(evidence, "report.json"), JSON.stringify({ result: "passed", native: "disabled", context, runtime, sdk: JSON.parse(checked), actual_entrypoint: "packages/multiverse/src/server.ts", qualification_source: qualificationSource, qualification_sources: qualificationSources, public_qualifier_import: "passed from final runtime layout", filesystem_reads_confined_to_runtime: true, background_children: "denied by Node permission boundary; no refresh/download", http: ["health", "session", "games", "product"], negative_missing_files: ["qualification.ts", "presentation.schema.json", "validators.js", "sdk-qualification.json"], negative_build_stage: ["missing-qualification", "edited-qualification", "edited-schema"] }, null, 2) + "\n");
+    writeFileSync(join(evidence, "report.json"), JSON.stringify({ result: "passed", native: "disabled", context, runtime, sdk: JSON.parse(checked), actual_entrypoint: "packages/multiverse/src/server.ts", qualification_source: qualificationSource, qualification_sources: qualificationSources, public_qualifier_import: "passed from final runtime layout", filesystem_reads_confined_to_runtime: true, background_children: "denied by Node permission boundary; no refresh/download", http: ["health", "session", "games", "product"], negative_missing_files: ["qualification.ts", "presentation.schema.json", "validators.js"] }, null, 2) + "\n");
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); await closed;
     writeFileSync(join(evidence, "server.stdout.log"), stdout); writeFileSync(join(evidence, "server.stderr.log"), stderr);

@@ -1,12 +1,11 @@
 import { Component, useEffect, useRef, useState, useSyncExternalStore, type ErrorInfo, type ReactNode } from 'react';
 import { Link, NavLink, Route, Routes, useLocation } from 'react-router';
-import { browserCommandSession } from '../session/effects/browser.ts';
+import { browserCommandSession, PROTOCOL_SCHEMA_SHA256 } from '../session/effects/browser.ts';
 import { connectionLabel } from '../session/status.ts';
 import { Join } from '../features/join/Join.tsx';
 import { GameTable as Table } from '@multiverse/game-ui';
 import { fixtureTable, missingMetadataTable, decisionGalleryFixture } from '../fixtures/opening.ts';
 import { DecisionGallery } from '../features/decisions/DecisionGallery.tsx';
-import { protocolSchemaHash } from '../../../generated/sdk-identity.ts';
 import { LiveSessionTable } from './LiveSessionTable.tsx';
 import styles from './App.module.css';
 
@@ -45,7 +44,7 @@ export function App() {
     else main?.scrollTo({ top: 0 });
     target.focus({ preventScroll: true });
   }, [pathname, hash]);
-  const [session] = useState(() => browserCommandSession(protocolSchemaHash));
+  const [session] = useState(() => browserCommandSession(PROTOCOL_SCHEMA_SHA256));
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   useEffect(() => () => session.stop(), [session]);
   return <>

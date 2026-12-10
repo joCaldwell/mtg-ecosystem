@@ -23,6 +23,7 @@ import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { schemaSha256 } from '../packages/game-server/sdk/scripts/protocol-schema.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const REPOSITORY = 'joCaldwell/mtg-ecosystem';
@@ -37,7 +38,7 @@ const RAILWAY = ['--project', '2c9c40a2-4b69-4d5e-a2c4-188a6f5894b8', '--environ
 const SITE = 'https://deck-builder-production-00d7.up.railway.app';
 const RAILWAY_KEY = join(homedir(), '.ssh/training_app_railway_setup');
 const QUALIFIED = /^const approvedServerBuilds: readonly ServerBuildIdentity\[\] = \[(?:\]|[\s\S]*?\n\]);$/m;
-const IDENTITY = 'packages/game/generated/sdk-identity.ts';
+const SCHEMA = 'packages/game-server/sdk/schema/protocol.schema.json';
 const RELEASE_JSON = 'packages/game/server/release.json';
 const QUALIFICATION_TS = 'packages/game/web/src/session/qualification.ts';
 const DOCKER_PATHS = [
@@ -93,7 +94,8 @@ const moveDir = (src, dst) => {
   try { renameSync(src, dst); }
   catch { cpSync(src, dst, { recursive: true }); rmSync(src, { recursive: true, force: true }); }
 };
-const parseProtocol = source => /protocolSchemaHash = '([0-9a-f]{64})'/.exec(source)?.[1];
+// The protocol a commit's site speaks: the hash of its tracked schema blob (raw bytes).
+const protocolAt = rev => schemaSha256(execFileSync('git', ['-C', repo, 'show', `${rev}:${SCHEMA}`], { maxBuffer: 64 << 20 }));
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   commit: { type: 'string' }, out: { type: 'string' }, 'unpack-to': { type: 'string' },
@@ -340,6 +342,11 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
     }
   });
   chmodSync(join(root, 'bin/mtg-server'), 0o755);
+  // The site speaks the commit's tracked snapshot; the shipped server must emit it.
+  const served = schemaSha256(execFileSync(join(root, 'bin/mtg-server'), ['schema'], { maxBuffer: 64 << 20 }));
+  if (served !== schemaSha256(readFileSync(join(source, SCHEMA)))) {
+    throw new Error(`mtg-server speaks protocol ${served}, but ${SCHEMA} at ${commit.slice(0, 12)} differs; refresh the snapshot (packages/game-server/sdk/AGENTS.md)`);
+  }
 
   // Run profile query, node_modules sync, and cached Node runtime in parallel.
   const [profileRaw, , nodeRuntime] = await Promise.all([
@@ -517,8 +524,7 @@ async function ship() {
   const sshEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
   const containerAsync = commandStr => textAsync('railway', ['ssh', '-i', RAILWAY_KEY, ...RAILWAY, '--', commandStr], { env: sshEnv });
 
-  const protocol = parseProtocol(text('git', ['-C', repo, 'show', `${commit}:${IDENTITY}`]));
-  if (!protocol) throw new Error(`No protocolSchemaHash in ${IDENTITY}`);
+  const protocol = protocolAt(commit);
 
   const tree = join(state, 'worktree');
   const out = join(state, 'build'), archive = join(out, ASSET), unpacked = join(state, 'unpacked');
@@ -577,7 +583,7 @@ async function ship() {
   // Fail fast before witness / upload / snapshot if origin/main cannot accept this release.
   let alreadyOnRelease = false;
   if (!dryRun) {
-    const mainProtocol = parseProtocol(text('git', ['-C', repo, 'show', `origin/main:${IDENTITY}`]));
+    const mainProtocol = protocolAt('origin/main');
     if (mainProtocol !== protocol) throw new Error(`origin/main protocol ${mainProtocol} differs from ${short}'s ${protocol}; ship a commit matching origin/main`);
     const mainRelease = JSON.parse(text('git', ['-C', repo, 'show', `origin/main:${RELEASE_JSON}`]));
     const alreadyOnMain = mainRelease?.build === commit && mainRelease?.sha256 === release.sha256;
@@ -697,7 +703,7 @@ async function ship() {
       const mainHead = text('git', ['-C', repo, 'rev-parse', 'origin/main']);
       const mainRelease = JSON.parse(text('git', ['-C', repo, 'show', `${mainHead}:${RELEASE_JSON}`]));
       const mainQual = text('git', ['-C', repo, 'show', `${mainHead}:${QUALIFICATION_TS}`]);
-      const mainProto = parseProtocol(text('git', ['-C', repo, 'show', `${mainHead}:${IDENTITY}`]));
+      const mainProto = protocolAt(mainHead);
       if (mainProto !== protocol) throw new Error(`origin/main protocol changed to ${mainProto}; expected ${protocol}`);
 
       let approvalTree, needMain = false;
