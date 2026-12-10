@@ -20,7 +20,7 @@ impl Walk<'_, '_> {
     /// CR 107.1, 107.1b, 608.2h: a quantity the evaluator reads once when the
     /// step is performed. Arithmetic stays signed; the verb applies its
     /// quantity rule at use.
-    fn audit_quantity(&self, amount: &Amount) -> Result<(), KirError> {
+    pub(super) fn audit_quantity(&self, amount: &Amount) -> Result<(), KirError> {
         match amount {
             Amount::Fixed { value } if value.is_negative() => kind("negative quantity"),
             Amount::Fixed { .. } | Amount::Var { .. } => Ok(()),
