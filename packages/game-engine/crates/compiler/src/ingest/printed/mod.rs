@@ -32,6 +32,10 @@ pub(in crate::ingest) struct ArchivedLine {
     pub(in crate::ingest) ability: Option<Value>,
     #[serde(default, deserialize_with = "present_error")]
     error: Option<Option<String>>,
+    /// The parse function at a failed line's farthest point, and the token
+    /// there (oracle-parser `ParsedLine`).
+    pub(in crate::ingest) construct: Option<String>,
+    token: Option<String>,
 }
 
 fn present_error<'de, D: serde::Deserializer<'de>>(
@@ -44,8 +48,15 @@ impl ArchivedResult {
     pub(in crate::ingest) fn complete(&self) -> Result<ParseResult, Failure> {
         // The evidence accepts null as an absent diagnostic. The successful
         // compiler result has no diagnostic field at all.
-        if self.lines.iter().any(|line| line.error.is_some()) {
-            return Err(invalid("faces.result", "error field in a successful line"));
+        if self
+            .lines
+            .iter()
+            .any(|line| line.error.is_some() || line.construct.is_some() || line.token.is_some())
+        {
+            return Err(invalid(
+                "faces.result",
+                "failure field in a successful line",
+            ));
         }
         let abilities = self.abilities.clone().ok_or_else(super::incomplete_parse)?;
         Ok(ParseResult {

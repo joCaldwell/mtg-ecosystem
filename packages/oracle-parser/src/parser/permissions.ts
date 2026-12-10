@@ -699,6 +699,9 @@ function parseStaticPermission(c: Cursor, complete: boolean): StaticEffect | nul
       if (!c.punct(",")) return null;
       condition = { condition: "your-turn" };
     }
+    // "During each of your turns, you may play a land and cast a spell from
+    // …": each counted action is its own allowance for each of your turns.
+    const perTurn = condition?.condition === "your-turn";
     if (c.word("if") !== null) {
       const value = parseCondition(c);
       if (!value || !c.punct(",")) return null;
@@ -716,7 +719,9 @@ function parseStaticPermission(c: Cursor, complete: boolean): StaticEffect | nul
       const ownCard = permission.what.ref === "self" || permission.what.ref === "this";
       const wholeSet = permission.what.ref === "each";
       const linkedSet = permission.what.ref === "related" && permission.what.relation.relation === "linked-exile";
-      if (!ownCard && !wholeSet && !linkedSet && !useLimit) return null;
+      const count = perTurn && !useLimit && permission.what.ref === "filter" ? permission.what.count : undefined;
+      const counted = count?.amount === "fixed" ? count.value : undefined;
+      if (!ownCard && !wholeSet && !linkedSet && !useLimit && counted === undefined) return null;
       if (!permission.from && !permission.fromAmong && !linkedSet && !permission.alternativeCost && !permission.timing) return null;
       // A per-card lifetime over a resolution's pool is not a static condition.
       if (result.durationScope && wholeSet) return null;
@@ -727,6 +732,7 @@ function parseStaticPermission(c: Cursor, complete: boolean): StaticEffect | nul
       }
       if (guard) permission.condition = joinConditions(permission.condition, guard);
       if (useLimit && !alternatives) permission.useLimit = useLimit;
+      if (counted !== undefined) permission.useLimit = { maximum: counted, period: "turn", during: "your" };
       effects.push({ static: "play-permission", permission });
     }
     c.punct(".");

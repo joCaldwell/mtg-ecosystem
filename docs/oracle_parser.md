@@ -5,6 +5,7 @@ Kind: Contract.
 ## Pipeline and public API
 
 - `ok: true` means printed text was consumed into typed AST nodes, not certified for rules execution.
+- A failed line may carry `construct` (the `module.function` parse function that failed farthest, from the call stack; "unknown" if none) and `token` (the token there, or "end"). Renaming or moving a parse function renames its construct in the next cut; coverage `blockers.tsv` reports unparsed lines as `unparsed:<construct>`.
 - Lexing never drops characters.
 
 ## Data contracts

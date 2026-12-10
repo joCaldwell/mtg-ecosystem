@@ -167,6 +167,7 @@ pub(crate) fn each_other_player(player: &ast::PlayerRef) -> bool {
                 friend_or_foe: None,
                 searched: None,
                 voted_for: None,
+                zone_change_history: None,
             }
         )
 }
@@ -199,6 +200,11 @@ fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr,
             if let Some(read) = card_result::player_result_read(filtered) =>
         {
             card_result::reported_players(cx, who, filtered, read)
+        }
+        ast::PlayerRef::Filtered(filtered)
+            if let Some(code) = crate::operands::turn_history_player(&filtered.filter) =>
+        {
+            Err(operand("player", code))
         }
         player if each_other_player(player) => {
             let member = cx.vars.bind();

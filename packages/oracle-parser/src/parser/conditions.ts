@@ -5,7 +5,7 @@
 // (declared combat actions), 608.2i (history), 700.4 (dies), and 119:
 // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 
-import type { Amount, CombatDefender, Comparison, Condition, Cost, CounterSpec, GroupConstraint, ObjectFilter, ObjectRef, PhaseName, PlayerRef, ZoneRef } from "../ast.ts";
+import type { Amount, CombatDefender, Comparison, Condition, Cost, CounterSpec, GroupConstraint, ObjectFilter, ObjectRef, PhaseName, PlayerFilter, PlayerRef, ZoneRef } from "../ast.ts";
 import { Cursor } from "./cursor.ts";
 import type { Token } from "../lexer.ts";
 import { isManaSymbol } from "../symbols.ts";
@@ -717,18 +717,34 @@ function parseCastObjectHistory(c: Cursor, g: ConditionGrammar): Condition | nul
   });
 }
 
-function parseZoneHistory(c: Cursor, g: ConditionGrammar): Condition | null {
+type ZoneHistory = Extract<Condition, { condition: "zone-change-history" }>;
+
+/** "who had two or more lands enter the battlefield under their control this
+ * turn": the candidate player of a player filter is the controller at each
+ * move, so the history keeps no `controllerAtMove`. */
+export function parseCandidateZoneHistory(c: Cursor, g: ConditionGrammar): NonNullable<PlayerFilter["zoneChangeHistory"]> | null {
   return c.attempt(c => {
-    type History = Extract<Condition, { condition: "zone-change-history" }>;
+    if (c.word("who") === null) return null;
+    const history = parseZoneHistory(c, g, true);
+    if (history?.condition !== "zone-change-history") return null;
+    const { condition: _, controllerAtMove: __, ...rest } = history;
+    return rest;
+  });
+}
+
+function parseZoneHistory(c: Cursor, g: ConditionGrammar, candidate = false): Condition | null {
+  return c.attempt(c => {
+    type History = ZoneHistory;
     let subject: History["subject"];
     let controllerAtMove: PlayerRef | undefined;
     let negate = false;
     // "You had a land enter the battlefield under your control" is the same
     // event as "a land entered the battlefield under your control".
-    const possessor = c.attempt(c => {
+    const possessor = candidate ? (c.word("had") !== null ? { player: "that-player" } as PlayerRef : null) : c.attempt(c => {
       const who = g.parsePlayerRef(c);
       return who && c.word("had") !== null ? who : null;
     });
+    if (candidate && !possessor) return null;
     const what = possessor ? null : parseHistoricalObject(c, g);
     if (what) subject = { match: "object", what };
     else {

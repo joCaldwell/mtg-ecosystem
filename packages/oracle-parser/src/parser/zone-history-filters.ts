@@ -14,6 +14,13 @@ type History = NonNullable<ObjectFilter["zoneChangeHistory"]>;
 
 const personal = (zone: ZoneRef): boolean => ["hand", "library", "graveyard"].includes(zone.zone);
 
+/** "from libraries": a bare plural personal zone is each object's own zone of
+ * that kind, whoever owns it (CR 400.1, 400.3), so any one such zone. */
+function parseZone(c: Cursor, g: ReferenceGrammar): ZoneRef | null {
+  const plural = c.word("libraries", "graveyards", "hands");
+  return plural ? { zone: plural === "libraries" ? "library" : plural === "graveyards" ? "graveyard" : "hand", owner: "any" } : g.parseZoneRef(c);
+}
+
 /** "under your control": who controlled the object as it moved. */
 function parseControllerAtMove(c: Cursor, g: ReferenceGrammar): PlayerRef | null | undefined {
   if (c.word("under") === null) return undefined;
@@ -44,13 +51,13 @@ export function parseZoneChangeHistoryQualifier(c: Cursor, head: ObjectFilter, g
         // "There" is the zone this same noun phrase places the card in.
         to = head.zone && !head.zone.position ? head.zone : null;
       } else {
-        to = c.word("into", "onto") !== null ? g.parseZoneRef(c) : null;
+        to = c.word("into", "onto") !== null ? parseZone(c, g) : null;
         if (to && (to.position || (personal(to) && to.owner === undefined))) to = null;
       }
       if (!to || to.zone === "battlefield") return null;
       let from: History["from"];
       if (c.word("from") !== null) {
-        const origin = c.word("anywhere") !== null ? "anywhere" as const : g.parseZoneRef(c);
+        const origin = c.word("anywhere") !== null ? "anywhere" as const : parseZone(c, g);
         if (!origin || (origin !== "anywhere" && (origin.position || (personal(origin) && origin.owner === undefined)))) return null;
         // A second origin ("from your hand or library") is not one zone.
         if (c.isWord("or", "and")) return null;
