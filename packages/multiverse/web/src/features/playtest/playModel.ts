@@ -1,4 +1,6 @@
 import type { PlayBadge, PlayCard, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel } from "@multiverse/game-ui";
+// The pure model entry: Node loads this module in tests, without game-ui's components.
+import { exiledFaceDown, foretoldMark } from "@multiverse/game-ui/model";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
 
@@ -206,6 +208,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const bottom = openingOf(view, obj.owner)?.bottom.indexOf(id) ?? -1;
     if (bottom >= 0) marks.push({ key: "bottom", short: `Bottom ${bottom + 1}`, label: `Bottom, position ${bottom + 1}`, tone: "bad" });
     if (options.drawn.includes(id)) marks.push({ key: "new", short: "New", label: "Just drawn", tone: "good" });
+    // A foretold card may be cast from the next turn on, any seat's (CR 702.143a).
+    if (obj.foretold) marks.push(foretoldMark(obj.foretold.turn, f.turn !== obj.foretold.turn || f.active !== obj.foretold.seat));
     const down = onField && obj.face_down;
     const otherIndex = !down && tc.faces.length > 1 ? (obj.face === 0 ? 1 : 0) : null;
     const host = obj.attached_to && zoneOf.get(obj.attached_to) === "battlefield" ? obj.attached_to : null;
@@ -221,7 +225,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     // A face-down permanent reads as a 2/2 with no name; its real face is the
     // owner's, shown only in the preview.
     const stats = down ? liveStats(FACE_DOWN_STATS, obj) ?? "2/2" : onField ? liveStats(faceOf(tc, obj.face), obj) : null;
-    return {
+    const shown: PlayCard = {
       id,
       face: down ? { ...FACE_DOWN, name: nameOf(id) } : playFace(tc, obj.face),
       hiddenFace: down ? playFace(tc, obj.face) : null,
@@ -253,6 +257,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
         : null,
       attachments: tucked.map(card),
     };
+    // Exiled face down, it has no characteristics; its owner may look at it.
+    return zone === "exile" && obj.face_down ? exiledFaceDown(shown, true) : shown;
   }
   return card;
 }

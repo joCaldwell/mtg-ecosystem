@@ -1,31 +1,19 @@
 //! Offline artifact loading and batch deck inspection.
 use mtg_contracts::{
     JsonByteProof,
-    bulk_catalog::{BulkArtifact, BulkManifest, MANIFEST_MAX_BYTES, is_sha256},
-    canonical, strict_read_seekable_verified,
+    bulk_catalog::{BulkArtifact, is_sha256, read_bulk_file},
+    canonical,
 };
 use mtg_core::BuildIdentity;
 use mtg_core::{DeckInspection, DeckRole, DynamicDeckEntry, inspect_dynamic_deck};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{
-    fs::{self, File},
-    path::Path,
-    sync::Arc,
-};
+use std::{fs, path::Path, sync::Arc};
 
 const SNAPSHOT_MAX: u64 = 1024 * 1024;
 const DECK_MAX: usize = 64 * 1024;
 
 fn read_file<T: DeserializeOwned>(path: &Path, limit: u64) -> Result<(T, JsonByteProof), String> {
-    let metadata = fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if !metadata.is_file() || metadata.len() > limit {
-        return Err(format!(
-            "invalid regular input file or byte limit: {}",
-            path.display()
-        ));
-    }
-    let mut file = File::open(path).map_err(|e| e.to_string())?;
-    strict_read_seekable_verified(&mut file, limit).map_err(|e| format!("{}: {e}", path.display()))
+    read_bulk_file(path, limit)
 }
 
 pub fn load(build: BuildIdentity, directory: &Path, pin: &str) -> Result<BulkArtifact, String> {
@@ -34,15 +22,7 @@ pub fn load(build: BuildIdentity, directory: &Path, pin: &str) -> Result<BulkArt
             "expected a regular artifact directory and a lowercase manifest SHA-256".into(),
         );
     }
-    let manifest: (BulkManifest, _) =
-        read_file(&directory.join("manifest.json"), MANIFEST_MAX_BYTES)?;
-    if manifest.1.sha256 != pin {
-        return Err("bulk manifest pin mismatch".into());
-    }
-    manifest.0.validate(build.id)?;
-    let catalog = read_file(&directory.join("catalog.json"), manifest.0.catalog.bytes)?;
-    let index = read_file(&directory.join("index.json"), manifest.0.index.bytes)?;
-    BulkArtifact::verify(manifest, pin, build.id, catalog, index)
+    BulkArtifact::load(directory, Some(pin), build.id)
 }
 
 #[derive(Deserialize)]

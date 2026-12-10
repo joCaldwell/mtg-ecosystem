@@ -25,10 +25,12 @@ fn read_private<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String
     }
     mtg_contracts::strict_read(std::str::from_utf8(&bytes).map_err(|_| "invalid private input")?)
 }
+// Pretty-printed (sorted keys, one value per line) so two wire changes in
+// different places merge without a conflict in the tracked snapshot.
 fn schema() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "{}",
-        serde_json::to_string(&serde_json::json!({
+        serde_json::to_string_pretty(&serde_json::json!({
             "protocol_version":mtg_server::protocol::PROTOCOL_VERSION,
             "routes":mtg_server::protocol::ROUTES,
             "command":mtg_server::protocol::command_schema(),
@@ -180,9 +182,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("lifecycle-join") if args.len()==2=>mtg_server::lifecycle::join(Path::new(&args[1])).map_err(Into::into),
         Some("lifecycle-stop") if args.len()==2=>mtg_server::lifecycle::stop(Path::new(&args[1])).map_err(Into::into),
         Some("admit-client") if args.len()==1=>mtg_server::admission::run(),
+        Some("playable") if args.len()==1=>mtg_server::admission::playable(),
         Some("client-config-schema") if args.len()==1=>{println!("{}",serde_json::to_string(&mtg_server::protocol::client_config_schema())?);Ok(())},
         Some("native-info") if args.len()==1=>native_info(),
-        Some("bootstrap-schema") if args.len()==1=>{println!("{}",serde_json::to_string(&mtg_server::protocol::bootstrap_schema())?);Ok(())},
+        Some("bootstrap-schema") if args.len()==1=>{println!("{}",serde_json::to_string_pretty(&mtg_server::protocol::bootstrap_schema())?);Ok(())},
         Some("--worker") if (5..=6).contains(&args.len())=>{
             let automation=mtg_server::policy::Automation::parse(args[4].to_str().ok_or("invalid automation")?)?;
             mtg_server::ipc::run_child(Path::new(&args[1]),Path::new(&args[2]),args[3].to_str().ok_or("invalid match ID")?,automation,args.get(5).map(Path::new))?;Ok(())
@@ -216,6 +219,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let address=args[2].to_str().ok_or("invalid bind address")?.parse()?;
             tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?.block_on(serve(Path::new(&args[1]),address,Some((Path::new(&args[3]),args[4].to_str().ok_or("invalid digest")?,Path::new(&args[5]),args[6].to_str().ok_or("invalid digest")?))))
         }
-        _=>Err("usage: mtg-server schema | bootstrap-schema | client-config-schema | native-info | export-seat ROOT ID SEAT ORIGIN ISSUED_FILE OUTPUT | create ROOT ID CATALOG CONFIG ISSUED_FILE | serve ROOT LOOPBACK:PORT | serve-client ROOT LOOPBACK:PORT BUNDLE BUNDLE_SHA256 PRESENTATION ARTIFACT_MANIFEST_SHA256 | rotate ROOT ID SEAT ISSUED_FILE | revoke ROOT ID SEAT".into()),
+        _=>Err("usage: mtg-server schema | playable | bootstrap-schema | client-config-schema | native-info | export-seat ROOT ID SEAT ORIGIN ISSUED_FILE OUTPUT | create ROOT ID CATALOG CONFIG ISSUED_FILE | serve ROOT LOOPBACK:PORT | serve-client ROOT LOOPBACK:PORT BUNDLE BUNDLE_SHA256 PRESENTATION ARTIFACT_MANIFEST_SHA256 | rotate ROOT ID SEAT ISSUED_FILE | revoke ROOT ID SEAT".into()),
     }
 }

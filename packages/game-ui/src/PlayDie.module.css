@@ -1,9 +1,12 @@
-/* Bone dice on the tray's black felt. Colours come from the neutral text and
-   canvas tokens, so dice stay outside the semantic palette (DESIGN.md). */
+/* Bone dice on black felt. Colours come from the neutral text and surface
+   tokens (a host may set --game-die-*), so dice stay outside the semantic
+   palette. */
 .die {
-  --die-face: var(--text);
-  --die-edge: color-mix(in srgb, var(--text) 52%, var(--bg));
-  --die-ink: var(--bg);
+  --game-die-light: var(--game-die-text, var(--game-text));
+  --game-die-dark: var(--game-die-bg, var(--game-surface));
+  --game-die-face: var(--game-die-light);
+  --game-die-edge: color-mix(in srgb, var(--game-die-light) 52%, var(--game-die-dark));
+  --game-die-ink: var(--game-die-dark);
   display: block;
   width: 100%;
   height: 100%;
@@ -11,19 +14,19 @@
 }
 
 /* Gradient stops: the fills themselves are url() paints set in Die.tsx. */
-.bodyLit { stop-color: color-mix(in srgb, var(--text) 86%, var(--bg)); }
-.bodyShade { stop-color: color-mix(in srgb, var(--text) 64%, var(--bg)); }
-.faceLit { stop-color: var(--die-face); }
-.faceShade { stop-color: color-mix(in srgb, var(--text) 86%, var(--bg)); }
+.bodyLit { stop-color: color-mix(in srgb, var(--game-die-light) 86%, var(--game-die-dark)); }
+.bodyShade { stop-color: color-mix(in srgb, var(--game-die-light) 64%, var(--game-die-dark)); }
+.faceLit { stop-color: var(--game-die-face); }
+.faceShade { stop-color: color-mix(in srgb, var(--game-die-light) 86%, var(--game-die-dark)); }
 .solid .face { stroke: rgba(255, 255, 255, 0.7); stroke-width: 1; }
 .solid .back { opacity: 0.72; }
 .solid .edges {
   fill: none;
-  stroke: var(--die-edge);
+  stroke: var(--game-die-edge);
   stroke-width: 1.5;
   stroke-linejoin: round;
 }
-.solid .value { fill: var(--die-ink); }
+.solid .value { fill: var(--game-die-ink); }
 
 /* The rack's unpicked dice: line drawings in the current text colour. */
 .outline .body {
@@ -46,7 +49,7 @@
 /* Dice carry engraved sans numerals, as printed dice do; the totals beside
    them use tabular figures like every other number. */
 .value {
-  font-family: var(--font-sans);
+  font-family: var(--game-die-sans, var(--game-sans));
   font-weight: 800;
   letter-spacing: -0.04em;
 }
