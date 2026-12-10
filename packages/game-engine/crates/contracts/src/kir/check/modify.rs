@@ -320,6 +320,13 @@ impl Walk<'_, '_> {
                 family: SubtypeFamily::Creature,
                 ..
             } => Ok(()),
+            // CR 108.3, 611.2c: each member's owner; audited with the verb.
+            Change::Controller {
+                player:
+                    PlayerExpr::OwnerOf {
+                        object: Ref::Recipient,
+                    },
+            } => Ok(()),
             Change::Controller { player } => self.player(player),
             Change::Copy { of, exceptions } => {
                 // CR 608.2b, 707.2: both executors read the original as an
@@ -551,6 +558,11 @@ impl Walk<'_, '_> {
             // CR 608.2c: the player an enclosing per-player step binds.
             && !matches!(controller, PlayerExpr::Is { who: Ref::BoundVar { id } }
                 if self.bound_player(*id))
+            // CR 108.3: each battlefield member's owner ("each player gains
+            // control of all creatures they own").
+            && !(matches!(controller, PlayerExpr::OwnerOf { object: Ref::Recipient })
+                && matches!(what, SetExpr::Matching { zone: ZoneExpr::Battlefield, .. })
+                && *until == Until::Indefinite)
         {
             return unaudited("gain control recipient");
         }

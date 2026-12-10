@@ -148,8 +148,8 @@ impl ResolvedEffect {
 }
 impl ResolvedEffectKind {
     /// CR 613.1b: the captured objects and the player a resolved control
-    /// change gives them to.
-    pub(super) fn control_change(&self) -> Option<(&[ObjectId], PlayerId)> {
+    /// change gives them to; `None` gives each to its owner (CR 108.3).
+    pub(super) fn control_change(&self) -> Option<(&[ObjectId], Option<PlayerId>)> {
         let Self::Continuous {
             targets, changes, ..
         } = self
@@ -157,7 +157,8 @@ impl ResolvedEffectKind {
             return None;
         };
         changes.iter().find_map(|change| match change {
-            ResolvedChange::Controller { player } => Some((targets.as_slice(), *player)),
+            ResolvedChange::Controller { player } => Some((targets.as_slice(), Some(*player))),
+            ResolvedChange::Owners => Some((targets.as_slice(), None)),
             _ => None,
         })
     }

@@ -1049,6 +1049,13 @@ fn nested_continuous_kind(
     let mut resolved = Vec::with_capacity(changes.len());
     for change in changes {
         resolved.push(match change {
+            // CR 108.3: each member's owner, whom the layer reads.
+            Change::Controller {
+                player:
+                    PlayerExpr::OwnerOf {
+                        object: Ref::Recipient,
+                    },
+            } => ResolvedChange::Owners,
             Change::Controller { player } => {
                 let [recipient] = txn.control_players(task, player)?[..] else {
                     return Ok(None);
