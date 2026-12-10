@@ -366,6 +366,10 @@ fn project_sampled_world(
             || object.exile_on_leave
             || object.entry_haste
             || object.deathtouch_damage
+            // COR-28 cell 1, CR 707.2: the sampled world rebuilds no copy
+            // effect, so a game with one is refused until it does.
+            || object.copy.is_some()
+            || object.copy_ends.is_some()
         {
             return Err(history_rejection(format!(
                 "observation.view.objects[{i}].state"

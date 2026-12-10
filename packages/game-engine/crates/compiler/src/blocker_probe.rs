@@ -1,29 +1,29 @@
-//! Blocker probe: every blocker of every commander-legal card, not only the
-//! first. Run it with `scripts/blocker-probe.py`, which labels the output by
-//! concept and compares two runs. The probe reads cards through the test-only
-//! hooks in `compose/probe.rs`; it never changes what the compiler accepts.
+//! Blocker probe: every blocker of a card that does not lower, not only the
+//! first. `catalog coverage` runs it for each unsupported row and writes one
+//! `blockers.tsv` row per blocker; nothing else reaches it. It reads cards
+//! through the hooks in `compose/probe.rs` and never changes what the
+//! compiler accepts.
 //!
-//! For each card that does not lower:
-//! 1. Read the card without its grammar-failed lines, which are reported
-//!    from the archive as grammar blockers.
-//! 2. Run the account, collecting every decline of the declining block.
+//! For each card:
+//! 1. Run the account, collecting every decline of the declining block.
 //!    Remove that block and rerun until the account proves the rest.
-//! 3. Lower with deferred blockers: each binding failure, the first failure
+//! 2. Lower with deferred blockers: each binding failure, the first failure
 //!    of each block, and any card-wide failure.
-//! 4. For each failed block, remove one sentence or mode (an `effects` or
+//! 3. For each failed block, remove one sentence or mode (an `effects` or
 //!    `modes` element and its printed segment) at a time to expose the next
 //!    failure, up to `DEPTH` times. Codes the removal itself causes are
-//!    skipped; the label script flags reference codes found this way.
+//!    skipped; `scripts/rework-baseline.py` flags reference codes found
+//!    this way as suspected artifacts.
 //!
-//! Output: JSON lines. The first holds the archive digest; then one line per
-//! legal, non-excluded card in archive order.
+//! The only JSON this module holds is the archived input it edits:
+//! `removable`, `remove_pointer` and `rebuild` remove elements from a read
+//! card before composition (scripts/rework_sweep_guardrails.py lists them).
 use super::*;
 use crate::Failure;
 use crate::compose::{probe, probe_blockers};
 use crate::ingest::{CardSource, ParseResult};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeSet;
-use std::io::Write;
 
 const DEPTH: usize = 4;
 
@@ -36,27 +36,21 @@ struct Plan {
     steps: Vec<(usize, usize, String, usize)>,
 }
 
+/// A failure's code, and its code without a block's node tag (the spelling
+/// of the coverage `reason`).
+type Code = (String, String);
+
 #[derive(Default, PartialEq)]
 struct Outcome {
-    /// (face, block) -> [(layer, code)]; the first entry is the block's
-    /// first failure.
-    blocks: BTreeMap<(usize, usize), Vec<(&'static str, String)>>,
-    bindings: Vec<String>,
-    card: Vec<(&'static str, String)>,
+    /// (face, block) -> codes; the first is the block's first failure.
+    blocks: BTreeMap<(usize, usize), Vec<Code>>,
+    bindings: Vec<Code>,
+    card: Vec<Code>,
 }
 
-fn layer(code: &str) -> &'static str {
-    if code.starts_with("account:") {
-        "resolver-account"
-    } else if code.starts_with("ref:") {
-        "resolver-binding"
-    } else if code.starts_with("composition") || code.contains("kernel") || code.contains("kir_") {
-        "checker"
-    } else if code.starts_with("cell:") {
-        "engine"
-    } else {
-        "lowering"
-    }
+fn code(failure: &Failure) -> Code {
+    let code = reason_code(&failure.path, &failure.reason, None);
+    (code.clone(), code)
 }
 
 /// Codes a removal can cause by itself: printed-text accounting that the
@@ -180,19 +174,22 @@ fn read(row: &VerifiedRow, plan: &Plan) -> Result<CardSource, Failure> {
         card.faces.iter_mut().for_each(|(_, face)| rebuild(face));
     }
     // An edited card no longer matches its printed lines.
-    probe::with(|p| p.skip_printed_lines = edited || row.ast_sha256.is_none());
+    probe::with(|p| p.skip_printed_lines = edited);
     Ok(card)
 }
 
 fn run(accepted: &AcceptedArchive, row: &VerifiedRow, lengths: &[usize], start: &Plan) -> Outcome {
     let mut plan = start.clone();
     let mut out = Outcome::default();
+    // The unedited row's blocks name a failed block's node tag: edits remove
+    // only nested `effects`/`modes` elements, never a block's own fields.
+    let blocks: Vec<_> = row.blocks().collect();
+    let tagged = blocks.len() == lengths.iter().sum::<usize>();
     loop {
         let card = match read(row, &plan) {
             Ok(card) => card,
             Err(failure) => {
-                out.card
-                    .push(("ingest", reason_code(&failure.path, &failure.reason, None)));
+                out.card.push(code(&failure));
                 return out;
             }
         };
@@ -204,36 +201,31 @@ fn run(accepted: &AcceptedArchive, row: &VerifiedRow, lengths: &[usize], start: 
                     .collect()
             })
             .collect();
-        let asts: Vec<Vec<Value>> = (card.faces.iter())
-            .map(|(_, face)| face.lines.iter().map(|line| line.ability.clone()).collect())
-            .collect();
         probe::with(|p| {
             p.declines.clear();
             p.stage = probe::Stage::Read;
         });
-        let (found, failure) = probe_blockers(accepted, card);
+        let mut found = probe_blockers(accepted, card);
+        let failure = found.card.take();
         let (stage, declines) = probe::with(|p| (p.stage, std::mem::take(&mut p.declines)));
         if let (Some(failure), probe::Stage::Account { face, block }) = (&failure, stage) {
-            let code = reason_code(&failure.path, &failure.reason, None);
+            let first = code(failure);
             let Some(block) = block.and_then(|block| kept[face].get(block).copied()) else {
-                out.card.push((layer(&code), code));
+                out.card.push(first);
                 return out;
             };
-            let mut codes = vec![(layer(&code), code)];
+            let mut codes = vec![first];
             for decline in declines {
-                let code = reason_code("account", &format!("account:{decline}"), None);
-                if !codes.iter().any(|(_, known)| *known == code) {
-                    codes.push((layer(&code), code));
+                let decline = reason_code("account", &format!("account:{decline}"), None);
+                if !codes.iter().any(|(known, _)| *known == decline) {
+                    codes.push((decline.clone(), decline));
                 }
             }
             out.blocks.insert((face, block), codes);
             plan.removed.insert((face, block));
             continue;
         }
-        for failure in &found.bindings {
-            out.bindings
-                .push(reason_code(&failure.path, &failure.reason, None));
-        }
+        out.bindings.extend(found.bindings.iter().map(code));
         for (index, failure) in &found.blocks {
             let (mut face, mut local) = (0, *index);
             while face < kept.len() && local >= kept[face].len() {
@@ -241,22 +233,23 @@ fn run(accepted: &AcceptedArchive, row: &VerifiedRow, lengths: &[usize], start: 
                 face += 1;
             }
             if face < kept.len() {
-                let code = reason_code(&failure.path, &failure.reason, asts[face].get(local));
+                let block = kept[face][local];
+                let node = (tagged)
+                    .then(|| blocks.get(lengths[..face].iter().sum::<usize>() + block))
+                    .flatten()
+                    .copied();
+                let tagged = reason_code(&failure.path, &failure.reason, node);
+                let (_, plain) = code(failure);
                 out.blocks
-                    .entry((face, kept[face][local]))
+                    .entry((face, block))
                     .or_default()
-                    .push((layer(&code), code));
+                    .push((tagged, plain));
             }
         }
         if let Some(failure) = failure {
-            let code = reason_code(&failure.path, &failure.reason, None);
-            if !code.contains("invalid_source_ast_provenance") {
-                let layer = if stage == probe::Stage::Read {
-                    "ingest"
-                } else {
-                    layer(&code)
-                };
-                out.card.push((layer, code));
+            let code = code(&failure);
+            if !code.0.contains("invalid_source_ast_provenance") {
+                out.card.push(code);
             }
         }
         return out;
@@ -271,8 +264,8 @@ fn deepen(
     lengths: &[usize],
     first: &Outcome,
     at: (usize, usize),
-) -> Vec<(&'static str, String, usize, String)> {
-    let Some((_, mut current)) = first
+) -> Vec<(Code, usize, String)> {
+    let Some((mut current, _)) = first
         .blocks
         .get(&at)
         .and_then(|codes| codes.first())
@@ -296,7 +289,7 @@ fn deepen(
                     continue;
                 }
                 let codes = outcome.blocks.get(&at).cloned().unwrap_or_default();
-                let head = codes.first().map(|(_, code)| code.clone());
+                let head = codes.first().map(|(code, _)| code.clone());
                 if head.as_deref() == Some(current.as_str()) {
                     continue 'candidates;
                 }
@@ -306,8 +299,8 @@ fn deepen(
                 let removed: Vec<&str> = next.steps.iter().map(|step| step.2.as_str()).collect();
                 found.extend(
                     (codes.into_iter())
-                        .filter(|(_, code)| !removal_artifact(code))
-                        .map(|(layer, code)| (layer, code, depth, removed.join(","))),
+                        .filter(|(code, _)| !removal_artifact(code))
+                        .map(|code| (code, depth, removed.join(","))),
                 );
                 plan = next;
                 moved = true;
@@ -325,117 +318,65 @@ fn deepen(
     found
 }
 
-fn record(accepted: &AcceptedArchive, row: &VerifiedRow) -> Value {
-    let lines = row.probe_lines();
-    let grammar: Vec<Value> = (lines.iter().enumerate())
-        .flat_map(|(face, lines)| {
-            (lines.iter().enumerate())
-                .filter(|(_, (parsed, _, _))| !parsed)
-                .map(move |(line, (_, text, error))| json!({"face": face, "line": line, "text": text, "error": error}))
-        })
-        .collect();
-    let base = Plan::default();
-    let Ok(card) = read(row, &base) else {
-        let outcome = run(accepted, row, &[], &base);
-        let card: Vec<Value> = outcome
-            .card
-            .iter()
-            .map(|(l, c)| json!({"layer": l, "code": c}))
-            .collect();
-        return json!({"grammar": grammar, "card": card, "bindings": [], "blocks": []});
-    };
-    let lengths: Vec<usize> = card
-        .faces
-        .iter()
-        .map(|(_, face)| face.lines.len())
-        .collect();
-    let texts: Vec<Vec<String>> = (card.faces.iter())
-        .map(|(_, face)| face.lines.iter().map(|line| line.text.clone()).collect())
-        .collect();
-    // Printed line index of each block of the read card.
-    let printed: Vec<Vec<usize>> = (lines.iter())
-        .map(|face| {
-            face.iter()
-                .enumerate()
-                .filter(|(_, line)| line.0)
-                .map(|(i, _)| i)
-                .collect()
-        })
-        .collect();
-    let outcome = run(accepted, row, &lengths, &base);
-    let blocks: Vec<Value> = (outcome.blocks.iter())
-        .map(|(&(face, block), codes)| {
-            let mut blockers: Vec<Value> = codes
-                .iter()
-                .map(|(l, c)| json!({"layer": l, "code": c, "depth": 0}))
-                .collect();
-            for (l, c, depth, removed) in deepen(accepted, row, &lengths, &outcome, (face, block)) {
-                blockers.push(
-                    json!({"layer": l, "code": c, "depth": depth, "after_removing": removed}),
-                );
-            }
-            json!({
-                "face": face,
-                "line": printed.get(face).and_then(|lines| lines.get(block)),
-                "text": texts.get(face).and_then(|texts| texts.get(block)),
-                "blockers": blockers,
-            })
-        })
-        .collect();
-    json!({
-        "grammar": grammar,
-        "card": outcome.card.iter().map(|(l, c)| json!({"layer": l, "code": c})).collect::<Vec<_>>(),
-        "bindings": outcome.bindings,
-        "blocks": blocks,
-    })
+/// Every blocker of a row that does not lower: bindings, then each failed
+/// block (its own failures, then those found by removal), then card-wide
+/// failures. The first blocker whose plain code is `reason`, the failure
+/// `lower` reports, is marked primary.
+pub(super) fn blockers(
+    accepted: &AcceptedArchive,
+    row: &VerifiedRow,
+    reason: &str,
+) -> Vec<Blocker> {
+    probe::with(|p| {
+        *p = probe::Probe::default();
+        p.collect = true;
+    });
+    let mut found = probe_row(accepted, row);
+    probe::with(|p| *p = probe::Probe::default());
+    let mut out: Vec<Blocker> = vec![];
+    let mut push =
+        |kind, at: Option<(usize, usize)>, (code, plain): Code, depth, after_removing| {
+            let primary = !out.iter().any(|b: &Blocker| b.primary) && plain == reason;
+            out.push(Blocker {
+                kind,
+                face: at.map(|at| at.0),
+                block: at.map(|at| at.1),
+                code,
+                depth,
+                after_removing,
+                primary,
+            });
+        };
+    for code in found.0.bindings {
+        push(BlockerKind::Binding, None, code, 0, String::new());
+    }
+    for (at, codes) in found.0.blocks {
+        for code in codes {
+            push(BlockerKind::Block, Some(at), code, 0, String::new());
+        }
+        for (code, depth, removed) in found.1.remove(&at).unwrap_or_default() {
+            push(BlockerKind::Block, Some(at), code, depth, removed);
+        }
+    }
+    for code in found.0.card {
+        push(BlockerKind::Card, None, code, 0, String::new());
+    }
+    out
 }
 
-/// `BLOCKER_PROBE_ARCHIVE` (archive), `BLOCKER_PROBE_OUT` (JSON lines) and
-/// optionally `BLOCKER_PROBE_ONLY` (a file of oracle ids to probe).
-#[test]
-#[ignore = "whole-archive probe; run through scripts/blocker-probe.py"]
-fn blocker_probe() {
-    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is required"));
-    let only: Option<BTreeSet<String>> = std::env::var("BLOCKER_PROBE_ONLY").ok().map(|path| {
-        std::fs::read_to_string(path)
-            .unwrap()
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect()
-    });
-    let bytes = std::fs::read(var("BLOCKER_PROBE_ARCHIVE")).unwrap();
-    let (text, accepted, digest) = pinned_archive(&bytes).unwrap();
-    let mut out = std::io::BufWriter::new(std::fs::File::create(var("BLOCKER_PROBE_OUT")).unwrap());
-    writeln!(out, "{}", json!({"archive_sha256": digest})).unwrap();
-    let (mut lowered, mut blocked) = (0usize, 0usize);
-    verified_rows(accepted, text, |_, row| {
-        let id = &row.origin.oracle_identity;
-        if only.as_ref().is_some_and(|only| !only.contains(id))
-            || row.source["legalities"]["commander"] != "legal"
-            || exclusion(row).is_some()
-        {
-            return Ok(());
-        }
-        probe::with(|p| *p = probe::Probe::default());
-        let mut line = if crate::compose::lower(accepted, row).is_ok() {
-            lowered += 1;
-            json!({"status": "lowers"})
-        } else {
-            blocked += 1;
-            probe::with(|p| {
-                p.collect = true;
-                p.partial_faces = true;
-            });
-            let mut line = record(accepted, row);
-            line["status"] = json!("blocked");
-            line
-        };
-        line["oracle_id"] = json!(id);
-        line["name"] = row.source["name"].clone();
-        writeln!(out, "{line}").unwrap();
-        Ok(())
-    })
-    .unwrap();
-    probe::with(|p| *p = probe::Probe::default());
-    eprintln!("blocker probe: {lowered} lower, {blocked} blocked");
+type Deeper = BTreeMap<(usize, usize), Vec<(Code, usize, String)>>;
+
+fn probe_row(accepted: &AcceptedArchive, row: &VerifiedRow) -> (Outcome, Deeper) {
+    let base = Plan::default();
+    let Ok(card) = read(row, &base) else {
+        return (run(accepted, row, &[], &base), Deeper::new());
+    };
+    let lengths: Vec<usize> = (card.faces.iter())
+        .map(|(_, face)| face.lines.len())
+        .collect();
+    let outcome = run(accepted, row, &lengths, &base);
+    let deeper = (outcome.blocks.keys())
+        .map(|&at| (at, deepen(accepted, row, &lengths, &outcome, at)))
+        .collect();
+    (outcome, deeper)
 }
