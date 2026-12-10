@@ -206,6 +206,9 @@ export interface PlaySeat {
    * Present, the seat's board can be shown at full size in place of the
    * viewer's; its lane drops carry `seat`. */
   readonly battlefield?: readonly (readonly PlayLane[])[];
+  /** Its command zone and similar small zones, by its own ids: they take the
+   * viewer's place in the rail while this seat's board is shown. */
+  readonly zones?: readonly PlayZone[];
   /** A key hint for showing this seat's board, such as "1". */
   readonly hint?: string;
   /** How many creatures attack this player now. */
