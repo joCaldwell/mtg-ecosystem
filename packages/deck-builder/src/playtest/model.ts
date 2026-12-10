@@ -1151,7 +1151,8 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       const changed = action.ids.filter((id) => !!object(f, id).phased_out !== action.phased_out);
       for (const id of changed) {
         const obj = object(f, id);
-        if (action.phased_out) obj.phased_out = true;
+        // CR 506.4: a permanent that phases out is removed from combat.
+        if (action.phased_out) Object.assign(obj, { phased_out: true, attacking: null });
         else delete obj.phased_out;
       }
       if (changed.length) log.push(...byVisibility(f, changed, unknown, { kind: action.phased_out ? "phase-out" : "phase-in" }));
@@ -1460,6 +1461,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           attacking: null,
           control: [],
         };
+        delete obj.phased_out;
         // A copy of a face-down permanent copies its face-down values: a
         // face-up nameless 2/2 that cannot be turned face up (CR 707.2, 708.2a).
         if (original.face_down) {
