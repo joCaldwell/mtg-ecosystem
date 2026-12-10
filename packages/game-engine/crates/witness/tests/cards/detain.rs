@@ -92,19 +92,13 @@ fn detain_follows_control_changes_survives_departure_and_stops_planeswalkers() {
         "play 1 t=8 pay=4..=6 check; chk ctrl 8=0; chk can_act 8=n",
     );
     assert_detained(&g, &[seeker]);
-    assert!(
-        g.validate_activation(PlayerId(0), seeker, p0_act.clone())
-            .is_err()
-    );
+    assert!(g.validate_activation(PlayerId(0), seeker, p0_act).is_err());
     check_attackers(&mut g, 0, seeker, bears);
     exec(
         &mut g,
         "to_main 1; recover; chk ctrl 8=1; chk can_act 8=n; chk can_mana 9=y",
     );
-    assert!(
-        g.validate_activation(PlayerId(1), seeker, p0_act.clone())
-            .is_err()
-    );
+    assert!(g.validate_activation(PlayerId(1), seeker, p0_act).is_err());
     check_attackers(&mut g, 1, seeker, elves);
     for step in ["to End", "to_turn 2; to End", "to_turn 3; to End"] {
         exec(&mut g, step);
@@ -115,8 +109,7 @@ fn detain_follows_control_changes_survives_departure_and_stops_planeswalkers() {
     assert_detained(&g, &[]);
     assert!(
         published(&g, 1, "Seeker of Skybreak") == (vec![None], 0)
-            && g.validate_activation(PlayerId(1), seeker, p0_act.clone())
-                .is_ok()
+            && g.validate_activation(PlayerId(1), seeker, p0_act).is_ok()
     );
 
     // CR 800.4m: detaining player concedes -> lasts through seats 1-3, ends where seat 0's turn would begin.
@@ -138,10 +131,7 @@ fn detain_follows_control_changes_survives_departure_and_stops_planeswalkers() {
     }
     exec(&mut g, "to_main 1; recover");
     assert_detained(&g, &[]);
-    assert!(
-        g.validate_activation(PlayerId(1), seeker, p0_act.clone())
-            .is_ok()
-    );
+    assert!(g.validate_activation(PlayerId(1), seeker, p0_act).is_ok());
 
     // Lyev Skyknight detaining Jace Beleren: no loyalty ability offered or accepted.
     let mut g = setup(

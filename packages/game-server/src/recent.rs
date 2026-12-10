@@ -39,10 +39,13 @@ impl Page {
     }
 }
 
+/// A sequence number and its serialized payload.
+type Stamped = (u64, Arc<str>);
+
 #[derive(Default)]
 pub(crate) struct Recent {
-    entries: [VecDeque<(u64, Arc<str>)>; 4],
-    latest: [[Option<(u64, Arc<str>)>; 3]; 4],
+    entries: [VecDeque<Stamped>; 4],
+    latest: [[Option<Stamped>; 3]; 4],
     /// Each seat's latest view, the base its next changes are computed from.
     views: [Option<Value>; 4],
 }

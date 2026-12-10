@@ -78,7 +78,7 @@ fn decimate_grouped_destruction_and_distant_melody_type_choice_rl_and_policy() {
     let Step::Choose(choices) = Composer::compose(dec, &actions, None).unwrap() else {
         panic!("final page")
     };
-    let observer = mtg_observe::catalog::ObservationCatalog::new(cat.clone().into());
+    let observer = mtg_observe::catalog::ObservationCatalog::new(cat.clone());
     let row = mtg_observe::encode(&observer, &obs, actions.len(), &choices, true).unwrap();
     let Candidate::CreatureType { kind } = &dec.candidates[last] else {
         panic!("creature type")

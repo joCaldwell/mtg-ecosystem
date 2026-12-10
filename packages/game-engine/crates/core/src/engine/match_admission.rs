@@ -445,6 +445,7 @@ mod tests {
                 .unwrap()
         }
         use MatchAdmissionError as E;
+        #[allow(clippy::type_complexity)]
         let bad: [(fn(&mut MatchConfig), fn(&E) -> bool); 11] = [
             (
                 |x| x.decks[0].cards[0].count = 0,

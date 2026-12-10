@@ -344,6 +344,7 @@ fn combat_rule_reads_and_declaration_limits() {
         BLAZING_ARCHON,
         HECKLING_FIENDS,
     ];
+    #[allow(clippy::type_complexity)]
     let rows: [(&[(&str, u8, Zone)], Vec<T>); 8] = [
         (
             &[
