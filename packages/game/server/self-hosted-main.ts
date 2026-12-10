@@ -18,7 +18,6 @@ import { runBridge } from "./self-hosted-bridge.ts";
 import { loopbackOrigin, parseRelease, type ServerRelease } from "./relay-protocol.ts";
 import { InstallBroken, installableOffer, installRelease, lockInstall, markRunning, serverRunning, verifyInstall } from "./self-hosted-update.ts";
 
-const PROFILE = "commander-foundations-v1";
 // The logical loopback origin seats are bound to. It never changes for a
 // data directory, because recovery binds each match to it.
 const DEFAULT_HUMAN_ORIGIN = "http://127.0.0.1:8791";
@@ -92,7 +91,9 @@ const keyPath = join(data, `host-key-${createHash("sha256").update(site.origin).
 
 const executable = values.native ?? process.env.MULTIVERSE_NATIVE_EXECUTABLE ?? (packagedRoot ? join(packagedRoot, "bin", "mtg-server") : fileURLToPath(new URL("../../../target/engine/release/mtg-server", import.meta.url)));
 if (!isAbsolute(executable) || !existsSync(executable)) fail(`No game engine at ${executable}. Build it with: sh scripts/engine-env.sh cargo build --release -p mtg-server --bin mtg-server`);
-const profile = JSON.parse(execFileSync(executable, ["lifecycle-profile", PROFILE], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 }));
+// A download hosts the profile it was built with; a checkout hosts real
+// decks, from the catalog at MULTIVERSE_CATALOG_DIR.
+const profile = JSON.parse(execFileSync(executable, ["lifecycle-profile", packaged?.identity.profile ?? "commander-dynamic"], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 }));
 const identity: GameIdentity = { catalog_sha256: profile.catalog_sha256, profile: profile.profile, engine_build_id: profile.engine_build_id, server_build_id: profile.server_build_id };
 if (packaged && (Object.keys(identity) as (keyof GameIdentity)[]).some(key => identity[key] !== packaged.identity[key])) fail(`${executable} is not the engine this download was built with. Download it again.`);
 const platform = `Linux ${process.arch}`;

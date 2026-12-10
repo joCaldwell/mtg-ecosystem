@@ -1,16 +1,21 @@
 import { createHash, randomBytes } from "node:crypto";
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
-import type { GameAdmission, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameLaunchResult, GamePause, GameRecord, GameServersView, GameStopTarget, NativeGameAdapter, NativeGameStatus, NativeGameProxyRequest, NativeGameProxyResponse } from "../shared/contracts.ts";
+import type { GameAdmission, GameCards, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, SeatChoice, SeatDeck, GameLaunchResult, GamePause, GameRecord, GameServersView, GameStopTarget, NativeGameAdapter, NativeGameStatus, NativeGameProxyRequest, NativeGameProxyResponse } from "../shared/contracts.ts";
 import { openGame } from "../shared/open-game.ts";
+import { precon, precons } from "./precons.ts";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const sameIdentity = (a: GameIdentity, b: GameIdentity) => a.catalog_sha256 === b.catalog_sha256 && a.profile === b.profile && a.engine_build_id === b.engine_build_id && a.server_build_id === b.server_build_id;
 const publicIdentity = (i: GameIdentity): GameIdentity => ({ catalog_sha256: i.catalog_sha256, profile: i.profile, engine_build_id: i.engine_build_id, server_build_id: i.server_build_id });
 const validIdentity = (i: GameIdentity) => i && /^[a-f0-9]{64}$/.test(i.catalog_sha256) && [i.profile, i.engine_build_id, i.server_build_id].every(v => typeof v === "string" && v.length > 0 && v.length <= 256);
 const unavailable = (reason: Extract<GameAdmission, { state: "unavailable" }>["reason"]): GameAdmission => ({ state: "unavailable", reason });
-/** Allowlisted copy of an adapter's per-card failures, bounded to a deck. */
-const unplayable = (a: Extract<GameAdmission, { state: "unsupported" }>) => ({
-  ...(a.unplayable ? { unplayable: a.unplayable.slice(0, 100).map(c => ({ oracle_id: String(c.oracle_id), reasons: c.reasons.slice(0, 16).map(String) })) } : {}),
+/** Allowlisted copy of an adapter's per-card failures, bounded to a deck;
+ * `name` is the site's own card name. */
+const unplayable = (a: Extract<GameAdmission, { state: "unsupported" }>, name: (oracleId: string) => string | undefined) => ({
+  ...(a.unplayable ? { unplayable: a.unplayable.slice(0, 100).map(c => {
+    const named = name(String(c.oracle_id));
+    return { oracle_id: String(c.oracle_id), ...(named ? { name: named } : {}), reasons: c.reasons.slice(0, 16).map(String) };
+  }) } : {}),
   ...(a.deck_issues ? { deck_issues: a.deck_issues.slice(0, 16).map(String) } : {}),
 });
 
@@ -45,9 +50,22 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   const FINAL_READS_MS = 30_000;
   const finalReads = (game: GameRecord) => game.state === "completed" && !game.consumers_stopped && now() - (game.completed_at ?? 0) < FINAL_READS_MS;
   const sql = <T>(work: () => T) => ports.sql(work);
-  function capture(actor: Actor, deckId: number, revision: number): GameDeck | Extract<GameAdmission, { state: "stale_revision" }> {
+  type Stale = Extract<GameAdmission, { state: "stale_revision" }>;
+  function capture(actor: Actor, deckId: number, revision: number): GameDeck | Stale {
     const body = ports.captureOwnedDeck(actor, deckId, revision);
     return "state" in body ? body : { ...body, sha256: hash(body) };
+  }
+  /** Each seat's deck as it is now: the owner's decks at their revisions,
+   * precons (bots only) as listed. */
+  function seatDecks(actor: Actor, seats: readonly SeatChoice[]): [GameDeck, ...SeatDeck[]] | Stale {
+    const decks: SeatDeck[] = [];
+    for (const seat of seats) {
+      const deck = "precon" in seat ? precon(seat.precon) : capture(actor, seat.deck_id, seat.revision);
+      if (!deck) throw new ServiceError("That precon is not available.", 404);
+      if ("state" in deck) return deck;
+      decks.push(deck);
+    }
+    return decks as [GameDeck, ...SeatDeck[]];
   }
   const read = (actor: Actor, id: string): GameRecord => {
     authorize(actor);
@@ -87,36 +105,40 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       throw error;
     } finally { clearTimeout(handle); }
   }
-  async function check(deck: GameDeck, server?: string): Promise<GameAdmission> {
+  /** `fill`: precons are a launch's raw lists, whose unplayable cards the
+   * host replaces; a game's recorded decks are already filled. */
+  async function check(decks: readonly SeatDeck[], server: string | undefined, fill: boolean): Promise<{ admission: GameAdmission; decks?: GameCards[] }> {
     const native = adapterFor({ server });
-    if (!native) return unavailable(server ? "native_unavailable" : "native_unconfigured");
-    if (!validIdentity(native.identity)) return unavailable("identity_mismatch");
+    if (!native) return { admission: unavailable(server ? "native_unavailable" : "native_unconfigured") };
+    if (!validIdentity(native.identity)) return { admission: unavailable("identity_mismatch") };
     const calls = admissionCalls.get(native) ?? 0;
-    if (calls >= 4) return unavailable("native_unavailable");
+    if (calls >= 4) return { admission: unavailable("native_unavailable") };
     admissionCalls.set(native, calls + 1);
     try {
-      const answer = await call(signal => native.admit(structuredClone(deck), signal));
+      const request = decks.map(deck => ({ cards: deck.cards, fill: fill && "precon" in deck }));
+      const answer = await call(signal => native.admit(structuredClone(request), signal));
       if (answer.state === "supported") {
-        if (!validIdentity(answer.identity) || !sameIdentity(answer.identity, native.identity) || answer.deck_sha256 !== deck.sha256) return unavailable("identity_mismatch");
+        if (!validIdentity(answer.identity) || !sameIdentity(answer.identity, native.identity) || !Array.isArray(answer.decks) || answer.decks.length !== 4) return { admission: unavailable("identity_mismatch") };
         // Construct an allowlist: adapter fields and credentials never enter JSON.
-        return { state: "supported", identity: publicIdentity(native.identity), deck_sha256: deck.sha256, launch_ready: native.lifecycle_qualified === true && browserQualified({ server }, native) };
+        return { admission: { state: "supported", identity: publicIdentity(native.identity), launch_ready: native.lifecycle_qualified === true && browserQualified({ server }, native) },
+          decks: answer.decks.map(cards => cards.map(c => ({ oracle_id: String(c.oracle_id), role: c.role === "commander" ? "commander" : "card", quantity: Number(c.quantity) }))) };
       }
-      if (answer.state === "unsupported" && ["deck", "multiple_commanders", "companion", "catalog"].includes(answer.code)) return { state: "unsupported", code: answer.code, ...unplayable(answer) };
-      if (answer.state === "unavailable" && answer.reason === "identity_mismatch") return unavailable("identity_mismatch");
-      return unavailable("native_unavailable");
-    } catch { return unavailable("native_unavailable"); }
+      if (answer.state === "unsupported" && ["deck", "multiple_commanders", "companion", "catalog"].includes(answer.code) && [0, 1, 2, 3].includes(answer.seat)) return { admission: { state: "unsupported", code: answer.code, seat: answer.seat, ...await sql(() => unplayable(answer, ports.cardName)) } };
+      if (answer.state === "unavailable" && answer.reason === "identity_mismatch") return { admission: unavailable("identity_mismatch") };
+      return { admission: unavailable("native_unavailable") };
+    } catch { return { admission: unavailable("native_unavailable") }; }
     finally {
       const left = (admissionCalls.get(native) ?? 1) - 1;
       if (left > 0) admissionCalls.set(native, left); else admissionCalls.delete(native);
     }
   }
-  async function admission(actor: Actor, deckId: number, revision: number, server?: string): Promise<GameAdmission> {
-    const deck = await sql(() => transaction( () => { owns(actor, server); return capture(actor, deckId, revision); }));
-    if ("state" in deck) return deck;
-    const result = await check(deck, server);
+  async function admission(actor: Actor, seats: readonly SeatChoice[], server?: string): Promise<GameAdmission> {
+    const decks = await sql(() => transaction( () => { owns(actor, server); return seatDecks(actor, seats); }));
+    if ("state" in decks) return decks;
+    const result = await check(decks, server, true);
     return sql(() => {
-      const latest = capture(actor, deckId, revision);
-      return "state" in latest ? latest : result;
+      const latest = seatDecks(actor, seats);
+      return "state" in latest ? latest : result.admission;
     });
   }
   /** Only the owner hosts on a server; anyone else sees 404. */
@@ -147,7 +169,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
   }
   function statusValid(status: NativeGameStatus, remote: boolean): boolean {
     // A server's clock is its own, so only the site's host is held to `now()`.
-    return !!status && validIdentity(status.identity) && Array.isArray(status.consumers) && status.consumers.length === 3 && status.consumers.every(v => ["running", "failed", "stopped"].includes(v)) &&
+    return !!status && validIdentity(status.identity) && /^[a-f0-9]{64}$/.test(status.catalog_sha256) && Array.isArray(status.consumers) && status.consumers.length === 3 && status.consumers.every(v => ["running", "failed", "stopped"].includes(v)) &&
       typeof status.human_clock_expired === "boolean" &&
       (status.human_waiting_since === null || Number.isSafeInteger(status.human_waiting_since) && status.human_waiting_since >= 0 && (remote || status.human_waiting_since <= now())) &&
       (status.outcome === null || status.outcome.kind === "draw" || status.outcome.kind === "win" && [0, 1, 2, 3].includes(status.outcome.winner));
@@ -183,7 +205,9 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       const status = await call(signal => native.status(structuredClone(record), signal), timeout, { game_id: record.id, stage: "status", phase: "operation" });
       supervising = false; failures.delete(record.id);
       const validStatus = statusValid(status, !!record.server);
-      if (!validStatus || !sameIdentity(record.identity, status.identity)) {
+      // The host's first report names the match's own catalog for good.
+      if (validStatus && record.catalog_sha256 === undefined) { record.catalog_sha256 = status.catalog_sha256; await save(record); }
+      if (!validStatus || !sameIdentity(record.identity, status.identity) || record.catalog_sha256 !== status.catalog_sha256) {
         diagnostic({ source: "coordinator", game_id: record.id, stage: "status", phase: "operation", cause: validStatus ? "identity_failure" : "status_invalid" });
         await pause(native, record, "identity_mismatch"); return record;
       }
@@ -260,11 +284,11 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     })().finally(() => { if (inflight.get(record.id) === task) inflight.delete(record.id); });
     inflight.set(record.id, task); return task;
   }
-  async function launch(actor: Actor, deckId: number, revision: number, requestId: string, server?: string): Promise<GameLaunchResult> {
+  async function launch(actor: Actor, seats: readonly SeatChoice[], requestId: string, server?: string): Promise<GameLaunchResult> {
     if (closed) return { admission: unavailable("native_unavailable") };
     if (typeof requestId !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(requestId)) throw new ServiceError("Use a stable launch request ID (16–128 letters, numbers, _ or -)");
     if (server !== undefined && (typeof server !== "string" || !/^[a-f0-9]{32}$/.test(server))) throw new ServiceError("That server is no longer connected to your account.", 404);
-    const inputHash = server ? hash([deckId, revision, server]) : hash([deckId, revision]);
+    const inputHash = server ? hash([seats, server]) : hash([seats]);
     const previous = await sql(() => {
       authorize(actor);
       const row = db.prepare("SELECT record_json,input_hash FROM game_launches WHERE user_id=? AND request_id=?").get(actor.user_id, requestId) as { record_json: string; input_hash: string } | undefined;
@@ -272,15 +296,15 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       return row ? JSON.parse(row.record_json) as GameRecord : null;
     });
     if (previous) return resume(actor, previous.id);
-    const deck = await sql(() => transaction( () => { owns(actor, server); return capture(actor, deckId, revision); }));
-    if ("state" in deck) return { admission: deck };
-    const admitted = await check(deck, server);
+    const decks = await sql(() => transaction( () => { owns(actor, server); return seatDecks(actor, seats); }));
+    if ("state" in decks) return { admission: decks };
+    const { admission: admitted, decks: played } = await check(decks, server, true);
     // Recheck owner/revision even if native reported unavailable/unsupported.
     const captured = await sql(() => transaction( () => {
       owns(actor, server);
-      const latest = capture(actor, deckId, revision);
+      const latest = seatDecks(actor, seats);
       if ("state" in latest) return latest;
-      if (admitted.state !== "supported" || !admitted.launch_ready) return null;
+      if (admitted.state !== "supported" || !admitted.launch_ready || !played) return null;
       const existing = db.prepare("SELECT record_json,input_hash FROM game_launches WHERE user_id=? AND request_id=?").get(actor.user_id, requestId) as { record_json: string; input_hash: string } | undefined;
       if (existing) {
         if (existing.input_hash !== inputHash) throw new ServiceError("This start request was already used for another deck. Reload the page and try again.", 409);
@@ -290,7 +314,9 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       // must be reconciled with its exact key, never replaced by a new match.
       const busy = openGame((db.prepare("SELECT record_json FROM game_launches WHERE user_id=?").all(actor.user_id) as { record_json: string }[]).map(r => JSON.parse(r.record_json) as GameRecord));
       if (busy) throw new ServiceError("You already have a game in progress. Resume or end it first.", 409);
-      const record: GameRecord = { id: randomBytes(16).toString("hex"), deck: latest, identity: admitted.identity, state: "provisioning", pause: null, outcome: null, created_at: now(), updated_at: now(), human_waiting_since: null, consumers_stopped: false, ...(server ? { server } : {}) };
+      // A bot's precon is recorded as the host filled it.
+      const bots = latest.slice(1).map((deck, i) => "precon" in deck ? { precon: deck.precon, cards: played[i + 1]!, sha256: hash(played[i + 1]) } : deck) as GameRecord["bots"];
+      const record: GameRecord = { id: randomBytes(16).toString("hex"), deck: latest[0], bots, identity: admitted.identity, state: "provisioning", pause: null, outcome: null, created_at: now(), updated_at: now(), human_waiting_since: null, consumers_stopped: false, ...(server ? { server } : {}) };
       db.prepare("INSERT INTO game_launches(id,user_id,request_id,input_hash,record_json) VALUES(?,?,?,?,?)").run(record.id, actor.user_id, requestId, inputHash, JSON.stringify(record));
       return record;
     }));
@@ -307,7 +333,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     if (initial.server && !native && !closed) return { admission: unavailable("native_unavailable"), game: await run(initial) };
     if (closed || !native?.lifecycle_qualified || !browserQualified(initial, native)) return { admission: unavailable("session_incomplete"), game: initial };
     // Reconcile the immutable game deck, never the mutable library deck.
-    const admitted = await check(initial.deck, initial.server);
+    const { admission: admitted } = await check([initial.deck, ...initial.bots], initial.server, false);
     const game = await sql(() => read(actor, id));
     if (admitted.state !== "supported" || !sameIdentity(game.identity, admitted.identity)) return { admission: unavailable("identity_mismatch"), game };
     const result = await run(game, actor);
@@ -476,7 +502,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     await drainStopJobs();
   }
   return {
-    admission, launch, resume, servers, pauseServer, restartServer, serverRemoved, endGame, removeGame,
+    admission, launch, resume, precons, servers, pauseServer, restartServer, serverRemoved, endGame, removeGame,
     async nativeProxy(actor: Actor, id: string, request: NativeGameProxyRequest, disconnected?: AbortSignal): Promise<NativeGameProxyResponse> {
       const game = await sql(() => read(actor, id));
       const native = adapterFor(game);

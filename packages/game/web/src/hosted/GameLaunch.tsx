@@ -1,4 +1,4 @@
-import type { GameAdmission, GameRecord } from "../../../shared/contracts.ts";
+import type { GameAdmission, GameRecord, PreconSummary, SeatChoice } from "../../../shared/contracts.ts";
 import type { GameBrowserHost } from "./host.ts";
 import { useEffect, useRef, useState } from "react";
 import styles from "./GameLaunch.module.css";
@@ -13,10 +13,11 @@ import { admissionMessage, refusalMessage } from "./admission.ts";
  * failed attempts), so the page keeps this mounted on the same host meanwhile.
  * The page shows `OpenGame` instead of this while a game is open; a launch that
  * still meets one (opened elsewhere), or that leaves its game paused, calls
- * `onConflict` so the page shows it. */
-export function GameLaunch({ deckId, revision, server, host, onLaunching, onConflict }: { deckId: number; revision: number; server?: string; host: GameBrowserHost; onLaunching?(launching: boolean): void; onConflict?(): void }) {
+ * `onConflict` so the page shows it. Each opponent plays the human's deck
+ * unless given another of `decks` (the owner's) or a precon. */
+export function GameLaunch({ deckId, revision, decks, server, host, onLaunching, onConflict }: { deckId: number; revision: number; decks: ReadonlyArray<{ id: number; name: string; revision: number }>; server?: string; host: GameBrowserHost; onLaunching?(launching: boolean): void; onConflict?(): void }) {
   const { api } = host;
-  const { Button } = host.ui;
+  const { Button, Select } = host.ui;
   const failed = host.ui.useErrorToast();
   const [admission, setAdmission] = useState<GameAdmission>({ state: "not_checked" });
   const [busy, setBusy] = useState(false);
@@ -24,6 +25,17 @@ export function GameLaunch({ deckId, revision, server, host, onLaunching, onConf
   const [launching, setLaunching] = useState(false);
   const mounted = useRef(true), requestId = useRef<string | null>(null), report = useRef(onLaunching);
   report.current = onLaunching;
+  const [precons, setPrecons] = useState<PreconSummary[]>([]);
+  const [opponents, setOpponents] = useState(["self", "self", "self"]);
+  useEffect(() => { api.listPrecons().then(r => { if (mounted.current) setPrecons(r.precons); }, () => {}); }, [api]);
+  const choice = (value: string): SeatChoice => {
+    const [kind, id] = value.split(":");
+    const deck = kind === "deck" ? decks.find(d => d.id === Number(id)) : undefined;
+    return kind === "precon" ? { precon: Number(id) } : deck ? { deck_id: deck.id, revision: deck.revision } : { deck_id: deckId, revision };
+  };
+  const seats = [{ deck_id: deckId, revision }, ...opponents.map(choice)];
+  const options = [{ value: "self", label: "Your deck" }, ...decks.filter(d => d.id !== deckId).map(d => ({ value: `deck:${d.id}`, label: d.name })),
+    ...precons.map(p => ({ value: `precon:${p.id}`, label: `${p.name} · precon` }))];
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; report.current?.(false); }; }, []);
   useEffect(() => { report.current?.(launching); }, [launching]);
   async function perform(launch: boolean) {
@@ -32,7 +44,7 @@ export function GameLaunch({ deckId, revision, server, host, onLaunching, onConf
     if (!launch) setAdmission({ state: "checking" });
     try {
       if (launch) { requestId.current ??= crypto.randomUUID(); setLaunching(true); }
-      const result: { admission: GameAdmission; game?: GameRecord } = launch ? await api.launchGame(deckId, revision, requestId.current!, server) : await api.gameAdmission(deckId, revision, server);
+      const result: { admission: GameAdmission; game?: GameRecord } = launch ? await api.launchGame(seats, requestId.current!, server) : await api.gameAdmission(seats, server);
       if (!mounted.current) return;
       setAdmission(result.admission); setLaunching(false);
       if ("game" in result && result.game) {
@@ -59,7 +71,16 @@ export function GameLaunch({ deckId, revision, server, host, onLaunching, onConf
   }
   const ready = admission.state === "supported" && admission.launch_ready && !game;
   return <section className={styles.launch} aria-label="Game launch" aria-busy={busy}>
+    <div className={styles.seats}>{opponents.map((value, i) => <div key={i} className={styles.seat}>
+      <label id={`opponent-${i + 1}`}>Opponent {i + 1}</label>
+      {/* A new choice is a new launch: it needs its own check and request key. */}
+      <Select aria-labelledby={`opponent-${i + 1}`} value={value} options={options} disabled={busy || !!game}
+        onChange={next => { setOpponents(opponents.map((v, j) => j === i ? next : v)); setAdmission({ state: "not_checked" }); requestId.current = null; }} />
+    </div>)}</div>
     <p id="game-admission" aria-live="polite">{admissionMessage(admission)}</p>
+    {admission.state === "unsupported" && !!admission.unplayable?.length && <ul className={styles.unplayable} aria-label="Cards not playable yet">
+      {admission.unplayable.map(card => <li key={card.oracle_id}>{card.name ?? card.oracle_id} <span>{card.reasons.join(", ")}</span></li>)}
+    </ul>}
     <div className={styles.actions}>
       <Button {...(ready ? {} : { variant: "primary" as const })} disabled={busy} onClick={() => void perform(false)}>Check compatibility</Button>
       <Button variant="primary" disabled={busy || !ready} aria-describedby="game-admission" onClick={() => void perform(true)}>Start game</Button>

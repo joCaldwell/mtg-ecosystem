@@ -3,7 +3,7 @@ import { useCallback, type ReactNode } from "react";
 import { api, ApiError } from "../api/client.ts";
 import { useQuery } from "../api/useQuery.ts";
 import { href, navigate } from "./routes.ts";
-import { Button, ButtonLink, ConfirmDialog, ErrorLine, ErrorPanel, Loading, useToast } from "../ui/index.ts";
+import { Button, ButtonLink, ConfirmDialog, ErrorLine, ErrorPanel, Loading, Select, useToast } from "../ui/index.ts";
 
 function useErrorToast() {
   const { toast } = useToast();
@@ -18,5 +18,5 @@ export const gameBrowserHost: GameBrowserHost = {
   navigateGame: gameId => navigate({ page: "live-game", gameId }),
   navigateBack: () => navigate({ page: "play" }),
   useSavedGames: () => useQuery(() => api.listGames(), []),
-  ui: { Button, ButtonLink, ErrorLine, ErrorPanel, useErrorToast, Loading, ConfirmDialog },
+  ui: { Button, ButtonLink, ErrorLine, ErrorPanel, useErrorToast, Loading, ConfirmDialog, Select },
 };
