@@ -1793,11 +1793,11 @@ fn stabilization_wave_with_legends(
     // A reason exists only for a battlefield creature.
     let sources = txn.static_source_index();
     for o in txn.state.rules.objects.values() {
-        if let Some(sacrifice) = txn.saga_sacrifice(o, Some(&sources))? {
+        if let Some(sacrifice) = txn.saga_sacrifice(o, Some(sources))? {
             occurrences.push(sacrifice);
             continue;
         }
-        let reason = txn.creature_sba_reason_with_sources(o.id, Some(&sources))?;
+        let reason = txn.creature_sba_reason_with_sources(o.id, Some(sources))?;
         if let Some(reason) = reason {
             occurrences.push(ProposedEvent::StateBasedGraveyard {
                 object: o.id,
@@ -1810,7 +1810,7 @@ fn stabilization_wave_with_legends(
         if o.present_on_battlefield()
             && o.loyalty_counters == Quantity::zero()
             && txn
-                .characteristics_with_sources(o.id, Some(&sources))?
+                .characteristics_with_sources(o.id, Some(sources))?
                 .has_type(CardKind::Planeswalker)
         {
             occurrences.push(ProposedEvent::Move {
