@@ -7041,6 +7041,29 @@
         ],
         "type": "string"
       },
+      "CostQuantity": {
+        "description": "CR 107.3a, 601.2f: a spell's required cost amount, printed or the X its\ncaster announced. It locks to a `Quantity` when the total cost locks.",
+        "oneOf": [
+          {
+            "enum": [
+              "x"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "fixed": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "required": [
+              "fixed"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "CostTerm": {
         "oneOf": [
           {
@@ -7175,6 +7198,139 @@
         ]
       },
       "CostTerm2": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/ManaCost"
+              },
+              "term": {
+                "const": "mana",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.5, 302.6: a tap symbol uses its own activation permission.",
+            "properties": {
+              "term": {
+                "const": "tap_source",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/ObjectCost"
+              },
+              "term": {
+                "const": "object",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 119.4: a life payment, settled as loss of life.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/CostQuantity"
+              },
+              "term": {
+                "const": "pay_life",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.1c, 122.1: remove a fixed or announced quantity from the source.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/RemoveCounterCost"
+              },
+              "term": {
+                "const": "remove_source_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.11, 122.6: propose a positive placement, subject to replacement.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "subject": {
+                "$ref": "#/definitions/CounterPlacementSubject"
+              },
+              "term": {
+                "const": "place_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "subject",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 606.4: add or remove the printed loyalty from the source.",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "term": {
+                "const": "loyalty",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "change"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "CostTerm3": {
         "oneOf": [
           {
             "additionalProperties": false,
@@ -11240,7 +11396,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm2"
+                    "$ref": "#/definitions/CostTerm3"
                   }
                 },
                 "required": [
@@ -11270,7 +11426,7 @@
                     "$ref": "#/definitions/PlayerExpr"
                   },
                   "payment": {
-                    "$ref": "#/definitions/CostTerm2"
+                    "$ref": "#/definitions/CostTerm3"
                   },
                   "required": {
                     "description": "A player who can pay must start payment.",
@@ -13254,7 +13410,7 @@
           "additional_costs": {
             "description": "CR 601.2f–h: required printed additional costs on every cast.",
             "items": {
-              "$ref": "#/definitions/CostTerm"
+              "$ref": "#/definitions/CostTerm2"
             },
             "type": "array"
           },
@@ -23728,6 +23884,29 @@
           }
         ]
       },
+      "CostQuantity": {
+        "description": "CR 107.3a, 601.2f: a spell's required cost amount, printed or the X its\ncaster announced. It locks to a `Quantity` when the total cost locks.",
+        "oneOf": [
+          {
+            "enum": [
+              "x"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "fixed": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "required": [
+              "fixed"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "CostTerm": {
         "oneOf": [
           {
@@ -23918,6 +24097,139 @@
             "properties": {
               "amount": {
                 "$ref": "#/definitions/Amount"
+              },
+              "term": {
+                "const": "pay_life",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.1c, 122.1: remove a fixed or announced quantity from the source.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/RemoveCounterCost"
+              },
+              "term": {
+                "const": "remove_source_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.11, 122.6: propose a positive placement, subject to replacement.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "subject": {
+                "$ref": "#/definitions/CounterPlacementSubject"
+              },
+              "term": {
+                "const": "place_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "subject",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 606.4: add or remove the printed loyalty from the source.",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "term": {
+                "const": "loyalty",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "change"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "CostTerm3": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/ManaCost"
+              },
+              "term": {
+                "const": "mana",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.5, 302.6: a tap symbol uses its own activation permission.",
+            "properties": {
+              "term": {
+                "const": "tap_source",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/ObjectCost"
+              },
+              "term": {
+                "const": "object",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 119.4: a life payment, settled as loss of life.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/CostQuantity"
               },
               "term": {
                 "const": "pay_life",
@@ -31600,7 +31912,7 @@
           "additional_costs": {
             "description": "CR 601.2f–h: required printed additional costs on every cast.",
             "items": {
-              "$ref": "#/definitions/CostTerm"
+              "$ref": "#/definitions/CostTerm3"
             },
             "type": "array"
           },
@@ -39459,6 +39771,29 @@
           }
         ]
       },
+      "CostQuantity": {
+        "description": "CR 107.3a, 601.2f: a spell's required cost amount, printed or the X its\ncaster announced. It locks to a `Quantity` when the total cost locks.",
+        "oneOf": [
+          {
+            "enum": [
+              "x"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "fixed": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "required": [
+              "fixed"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "CostTerm": {
         "oneOf": [
           {
@@ -39649,6 +39984,139 @@
             "properties": {
               "amount": {
                 "$ref": "#/definitions/Amount"
+              },
+              "term": {
+                "const": "pay_life",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.1c, 122.1: remove a fixed or announced quantity from the source.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/RemoveCounterCost"
+              },
+              "term": {
+                "const": "remove_source_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 118.11, 122.6: propose a positive placement, subject to replacement.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "subject": {
+                "$ref": "#/definitions/CounterPlacementSubject"
+              },
+              "term": {
+                "const": "place_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "subject",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 606.4: add or remove the printed loyalty from the source.",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "term": {
+                "const": "loyalty",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "change"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "CostTerm3": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2b,f: the printed base, before announcements and cost changes.",
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/ManaCost"
+              },
+              "term": {
+                "const": "mana",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.5, 302.6: a tap symbol uses its own activation permission.",
+            "properties": {
+              "term": {
+                "const": "tap_source",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "cost": {
+                "$ref": "#/definitions/ObjectCost"
+              },
+              "term": {
+                "const": "object",
+                "type": "string"
+              }
+            },
+            "required": [
+              "term",
+              "cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 119.4: a life payment, settled as loss of life.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/CostQuantity"
               },
               "term": {
                 "const": "pay_life",
@@ -47378,7 +47846,7 @@
           "additional_costs": {
             "description": "CR 601.2f–h: required printed additional costs on every cast.",
             "items": {
-              "$ref": "#/definitions/CostTerm"
+              "$ref": "#/definitions/CostTerm3"
             },
             "type": "array"
           },

@@ -8,6 +8,11 @@ const sameIdentity = (a: GameIdentity, b: GameIdentity) => a.catalog_sha256 === 
 const publicIdentity = (i: GameIdentity): GameIdentity => ({ catalog_sha256: i.catalog_sha256, profile: i.profile, engine_build_id: i.engine_build_id, server_build_id: i.server_build_id });
 const validIdentity = (i: GameIdentity) => i && /^[a-f0-9]{64}$/.test(i.catalog_sha256) && [i.profile, i.engine_build_id, i.server_build_id].every(v => typeof v === "string" && v.length > 0 && v.length <= 256);
 const unavailable = (reason: Extract<GameAdmission, { state: "unavailable" }>["reason"]): GameAdmission => ({ state: "unavailable", reason });
+/** Allowlisted copy of an adapter's per-card failures, bounded to a deck. */
+const unplayable = (a: Extract<GameAdmission, { state: "unsupported" }>) => ({
+  ...(a.unplayable ? { unplayable: a.unplayable.slice(0, 100).map(c => ({ oracle_id: String(c.oracle_id), reasons: c.reasons.slice(0, 16).map(String) })) } : {}),
+  ...(a.deck_issues ? { deck_issues: a.deck_issues.slice(0, 16).map(String) } : {}),
+});
 
 /** One coordinator per account DB/process lease. SQL reservations never span
  * native I/O. Account/deck authority is rechecked inside each SQL reservation. */
@@ -96,7 +101,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         // Construct an allowlist: adapter fields and credentials never enter JSON.
         return { state: "supported", identity: publicIdentity(native.identity), deck_sha256: deck.sha256, launch_ready: native.lifecycle_qualified === true && browserQualified({ server }, native) };
       }
-      if (answer.state === "unsupported" && ["deck", "multiple_commanders", "companion", "catalog"].includes(answer.code)) return { state: "unsupported", code: answer.code };
+      if (answer.state === "unsupported" && ["deck", "multiple_commanders", "companion", "catalog"].includes(answer.code)) return { state: "unsupported", code: answer.code, ...unplayable(answer) };
       if (answer.state === "unavailable" && answer.reason === "identity_mismatch") return unavailable("identity_mismatch");
       return unavailable("native_unavailable");
     } catch { return unavailable("native_unavailable"); }

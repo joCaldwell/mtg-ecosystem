@@ -1,6 +1,9 @@
 //! Read-only, exact-build admission bridge for the product coordinator.
 //! This command creates no registry, seed, seat, credential or consumer.
-use mtg_core::{Decklist, Feature, MatchConfig, PlayerId, match_profile, validate_pod};
+use mtg_core::{
+    DeckInspection, Decklist, Feature, HOSTED_DYNAMIC_PROFILE, MatchConfig, PlayerId,
+    inspect_dynamic_deck, match_profile, validate_pod,
+};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 
@@ -31,6 +34,9 @@ pub enum AdmissionResponse {
         version: u32,
         reason: &'static str,
         detail: &'static str,
+        /// A dynamic profile's deck-level and per-card failures.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        inspection: Option<DeckInspection>,
     },
 }
 fn rejected(reason: &'static str, detail: &'static str) -> AdmissionResponse {
@@ -38,11 +44,23 @@ fn rejected(reason: &'static str, detail: &'static str) -> AdmissionResponse {
         version: 1,
         reason,
         detail,
+        inspection: None,
     }
+}
+fn unique_rows(deck: &Decklist) -> bool {
+    let unique = deck
+        .cards
+        .iter()
+        .map(|row| &row.oracle_id)
+        .collect::<std::collections::BTreeSet<_>>();
+    deck.cards.len() <= 100 && unique.len() == deck.cards.len()
 }
 pub fn admit(request: AdmissionRequest) -> AdmissionResponse {
     if request.version != 1 || request.operation != "admit" {
         return rejected("identity", "unsupported admission protocol");
+    }
+    if request.profile == HOSTED_DYNAMIC_PROFILE {
+        return admit_dynamic(request);
     }
     let Some(profile) = match_profile(&request.profile) else {
         return rejected("profile", "unknown profile");
@@ -63,13 +81,7 @@ pub fn admit(request: AdmissionRequest) -> AdmissionResponse {
     // and neither this witness nor any resulting private pod digest is exported.
     let mut config = MatchConfig::for_profile(&request.profile, [0; 32], PlayerId(0))
         .expect("looked-up profile");
-    let unique = request
-        .deck
-        .cards
-        .iter()
-        .map(|row| &row.oracle_id)
-        .collect::<std::collections::BTreeSet<_>>();
-    if request.deck.cards.len() > 100 || unique.len() != request.deck.cards.len() {
+    if !unique_rows(&request.deck) {
         return rejected("deck", "deck entries must use unique Oracle IDs");
     }
     config.decks[0] = request.deck;
@@ -84,6 +96,65 @@ pub fn admit(request: AdmissionRequest) -> AdmissionResponse {
         catalog_sha256: profile.catalog_sha256.clone(),
         deck: pod.normalized_config().decks[0].clone(),
     }
+}
+/// Any Commander deck whose every card executes, checked against the bulk
+/// catalog shipped with this server; a rejection lists every failing card.
+fn admit_dynamic(request: AdmissionRequest) -> AdmissionResponse {
+    // An operational failure is `unavailable`, never a verdict on the deck.
+    let Ok(directory) = crate::bulk::directory() else {
+        return rejected("unavailable", "bulk catalog unavailable");
+    };
+    let Ok(catalog_sha256) = crate::bulk::manifest_sha256(&directory) else {
+        return rejected("unavailable", "bulk catalog unavailable");
+    };
+    if request.engine_build_id != crate::ENGINE_BUILD.id
+        || request.server_build_id != *crate::SERVER_BUILD_ID
+        || request.catalog_sha256 != catalog_sha256
+    {
+        return rejected("identity", "producer or catalog identity differs");
+    }
+    if !unique_rows(&request.deck) {
+        return rejected("deck", "deck entries must use unique Oracle IDs");
+    }
+    let Ok(artifact) = crate::bulk::load(&directory, Some(&catalog_sha256)) else {
+        return rejected("unavailable", "bulk catalog is invalid or changed");
+    };
+    let Ok(inspection) = inspect_dynamic_deck(&artifact, &crate::bulk::rows(&request.deck)) else {
+        return rejected("unavailable", "Commander ban policy is invalid");
+    };
+    if !inspection.admissible() {
+        return AdmissionResponse::Rejected {
+            version: 1,
+            reason: "deck",
+            detail: "deck has cards or rules the engine cannot play yet",
+            inspection: Some(inspection),
+        };
+    }
+    let mut deck = request.deck;
+    deck.cards.sort_by(|a, b| a.oracle_id.cmp(&b.oracle_id));
+    AdmissionResponse::Admitted {
+        version: 1,
+        profile: request.profile,
+        engine_build_id: request.engine_build_id,
+        server_build_id: request.server_build_id,
+        catalog_sha256,
+        deck,
+    }
+}
+/// The Oracle IDs a deck may hold under the dynamic profile, for the site.
+pub fn playable() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = crate::bulk::directory()?;
+    let catalog_sha256 = crate::bulk::manifest_sha256(&directory)?;
+    let artifact = crate::bulk::load(&directory, Some(&catalog_sha256))?;
+    println!(
+        "{}",
+        serde_json::json!({
+            "profile": HOSTED_DYNAMIC_PROFILE,
+            "catalog_sha256": catalog_sha256,
+            "oracle_ids": mtg_core::playable_oracle_ids(&artifact)?,
+        })
+    );
+    Ok(())
 }
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut bytes = Vec::new();

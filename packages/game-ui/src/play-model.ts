@@ -6,7 +6,7 @@ import type { FitLane } from './play-fit.ts';
  * decides nothing about legality. Ids are opaque handles. */
 
 export type PlayIconName = 'poison' | 'energy' | 'experience' | 'rad' | 'monarch' | 'initiative' | 'tax' | 'plus' | 'minus' | 'close' | 'loyalty' | 'shield' | 'link' | 'day' | 'night' | 'eye' | 'attack' | 'target' | 'more' | 'token'
-  | 'up' | 'down' | 'lock' | 'ban' | 'nolife' | 'bolt' | 'play' | 'shift';
+  | 'up' | 'down' | 'lock' | 'ban' | 'nolife' | 'bolt' | 'play' | 'shift' | 'search';
 
 /** A count or total. A string is an exact value the host supplies, such as
  * an engine's arbitrary-precision decimal: shown as given, never stepped. */
@@ -89,6 +89,23 @@ export interface PlayCard {
   /** What the viewer is responding to, such as the top of the stack while
    * they hold priority: an accent ring. */
   readonly current?: boolean;
+}
+
+/** What every player sees of a card in exile face down: a card back with no
+ * characteristics (CR 406.3a). */
+export const EXILED_FACE_DOWN: PlayFace = { name: 'Face-down card' };
+
+/** A card exiled face down (CR 406.3): its face is no one's to see but a
+ * viewer who may look at it, and then only in the hover preview. */
+export function exiledFaceDown(card: PlayCard, look: boolean): PlayCard {
+  return { ...card, face: EXILED_FACE_DOWN, otherFace: null, faceDown: true, hiddenFace: look ? card.face : null,
+    manualStats: null, liveStats: null, stackKey: null };
+}
+
+/** The foretold designation (CR 702.143c): a card foretold on `turn` may be
+ * cast from the next turn on (CR 702.143a), when `ready` lights it. */
+export function foretoldMark(turn: number, ready: boolean): PlayBadge {
+  return { key: 'foretold', short: 'Foretold', label: `Foretold on turn ${turn}`, tone: ready ? 'accent' : 'neutral' };
 }
 
 export interface PlayAttack {

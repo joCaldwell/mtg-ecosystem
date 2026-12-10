@@ -3,8 +3,8 @@
 #![cfg(not(doctest))]
 mod activation_cost;
 pub use activation_cost::{
-    ActivationCost, ChosenCostAction, ChosenObjectCost, CostCardZone, CostTerm,
-    CounterPlacementSubject, ObjectCost,
+    ActivationCost, ChosenCostAction, ChosenObjectCost, CostCardZone, CostQuantity, CostTerm,
+    CounterPlacementSubject, ObjectCost, SpellCostTerm,
 };
 
 mod basic_landwalk;
@@ -1314,7 +1314,7 @@ pub struct SpellProgram {
     pub optional_additional_costs: Vec<OptionalCostDeclaration>,
     /// CR 601.2f–h: required printed additional costs on every cast.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub additional_costs: Vec<CostTerm>,
+    pub additional_costs: Vec<SpellCostTerm>,
     pub timing: SpellTiming,
     pub resolution: SpellResolution,
     pub functioning_zone: FunctioningZone,
@@ -2423,12 +2423,24 @@ impl Definition {
         self.characteristics.mana_cost_x > 0
     }
 
+    /// CR 107.3a, 601.2b: casting this card announces an X for any of its
+    /// costs: its mana cost or a required additional cost.
+    pub fn cost_announces_x(&self) -> bool {
+        self.announces_x()
+            || self.spell.as_ref().is_some_and(|spell| {
+                spell
+                    .additional_costs
+                    .iter()
+                    .any(SpellCostTerm::announces_x)
+            })
+    }
+
     /// CR 107.3m: an ability that triggers when this permanent enters reads
     /// the X of the spell that became it as it resolved. Any other entry,
     /// and every other triggered ability, has no announced X.
     /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     pub fn entry_trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
-        self.announces_x()
+        self.cost_announces_x()
             && ability.functioning_zone == FunctioningZone::Battlefield
             && *ability.condition.pattern() == kir::EventPattern::self_enters()
     }
@@ -2741,12 +2753,15 @@ impl Definition {
             .hybrid_mana
             .iter()
             .any(|symbol| symbol.colors.contains(&HybridPayment::PayTwoLife));
-        let may_order = |printed: &[CostTerm], mode: &[CostTerm]| {
+        let may_order = |printed: &[SpellCostTerm], mode: &[CostTerm]| {
             let count = printed
                 .iter()
-                .chain(mode)
-                .filter(|term| !matches!(term, CostTerm::Mana { .. }))
-                .count();
+                .filter(|term| !matches!(term, SpellCostTerm::Mana { .. }))
+                .count()
+                + mode
+                    .iter()
+                    .filter(|term| !matches!(term, CostTerm::Mana { .. }))
+                    .count();
             count + self.graveyard_costs.len() > 1
                 || phyrexian && (count != 0 || self.retrace || self.has_graveyard_discard())
         };
