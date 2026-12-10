@@ -230,11 +230,7 @@ impl Walk<'_, '_> {
         }
     }
 
-    fn audit_player_counters(
-        &self,
-        player: &PlayerExpr,
-        amount: &Amount,
-    ) -> Result<(), KirError> {
+    fn audit_player_counters(&self, player: &PlayerExpr, amount: &Amount) -> Result<(), KirError> {
         if !player.is_you() && !player.is_opponents_of_you() {
             return unaudited("player counter recipient");
         }

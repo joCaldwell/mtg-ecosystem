@@ -302,9 +302,7 @@ impl Walk<'_, '_> {
             _ => unaudited("damage recipient"),
         }
     }
-
 }
-
 
 /// CR 120.3: a board set whose every member can be dealt damage. A
 /// conjunct proves it for the whole filter; a disjunction needs every

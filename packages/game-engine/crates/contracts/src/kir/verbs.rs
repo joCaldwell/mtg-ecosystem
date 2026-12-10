@@ -1314,15 +1314,16 @@ impl Verb {
             Self::GrantPlay { .. } | Self::Play { .. } | Self::AdditionalLandPlays { .. } => {
                 F::Play
             }
-            Self::CopyStackObject { .. } | Self::RetargetStackObject { .. } | Self::Counter { .. } => {
-                F::Stack
-            }
+            Self::CopyStackObject { .. }
+            | Self::RetargetStackObject { .. }
+            | Self::Counter { .. } => F::Stack,
             Self::Damage { .. } | Self::Fight { .. } => F::Damage,
             Self::Destroy { .. } | Self::Sacrifice { .. } => F::Destroy,
             Self::Move { .. } | Self::ReturnFromLinkedExile => F::MoveZone,
-            Self::Tap { .. } | Self::Untap { .. } | Self::PhaseOut { .. } | Self::ChangeFace { .. } => {
-                F::Status
-            }
+            Self::Tap { .. }
+            | Self::Untap { .. }
+            | Self::PhaseOut { .. }
+            | Self::ChangeFace { .. } => F::Status,
             Self::GiveCounters { .. }
             | Self::PutCounters { .. }
             | Self::AddExistingCounters { .. }

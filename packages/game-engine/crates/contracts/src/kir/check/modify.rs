@@ -38,7 +38,7 @@ impl VerbDesc for Modify {
                     walk.damage_to(to)?;
                 }
                 match &prevention.by {
-                    Some(PreventionSources::One { object }) => self
+                    Some(PreventionSources::One { object }) => walk
                         .expect(object, &[RefKind::Object], "prevented damage source")
                         .map(drop),
                     Some(PreventionSources::Matching { .. }) | None => Ok(()),
@@ -55,10 +55,10 @@ impl VerbDesc for Modify {
                     walk.player(player)
                 }
                 InstallableRule::DamageCantBePrevented { .. } => Ok(()),
-                InstallableRule::Activation(ActivationProhibition { affects, .. }) => self
+                InstallableRule::Activation(ActivationProhibition { affects, .. }) => walk
                     .expect(affects, &[RefKind::Object], "activation-banned permanent")
                     .map(drop),
-                InstallableRule::UntapSkip { affects, .. } => self
+                InstallableRule::UntapSkip { affects, .. } => walk
                     .expect(affects, &[RefKind::Object], "untap-skipped permanent")
                     .map(drop),
                 InstallableRule::SpellRule(rule) => walk.player(&rule.caster),
@@ -66,7 +66,7 @@ impl VerbDesc for Modify {
             Verb::RestrictCombat { affects, .. } => match affects {
                 CombatProhibitionScope::Target {
                     target: SetExpr::One { object },
-                } => self
+                } => walk
                     .expect(object, &[RefKind::Object], "restricted creature")
                     .map(drop),
                 CombatProhibitionScope::Target {
@@ -369,10 +369,10 @@ impl Walk<'_, '_> {
             // re-reads them; it has no saved mana row.
             Change::GrantAbility {
                 ability: GrantedAbility::Activated(a),
-            } if crate::kir::statics::granted_activated_supported(&Scope::Source, a) => Ok(()),
+            } if super::super::statics::granted_activated_supported(&Scope::Source, a) => Ok(()),
             Change::GrantAbility {
                 ability: GrantedAbility::Triggered(a),
-            } if crate::kir::statics::granted_triggered_supported(None, a) => Ok(()),
+            } if super::super::statics::granted_triggered_supported(None, a) => Ok(()),
             Change::GrantAbility { .. } => kind("resolving ability grant"),
         }
     }
@@ -984,11 +984,7 @@ impl Walk<'_, '_> {
     /// and neither a spell filter nor an ordinal: the turn's casts before it
     /// was installed are not its to count. An untap skip names one
     /// battlefield permanent.
-    fn audit_installed_rule(
-        &self,
-        rule: &InstallableRule,
-        until: &Until,
-    ) -> Result<(), KirError> {
+    fn audit_installed_rule(&self, rule: &InstallableRule, until: &Until) -> Result<(), KirError> {
         if !rule.admits_until(until) {
             return unaudited("installed rule duration");
         }
@@ -1246,12 +1242,7 @@ fn creature_subtypes(subtypes: &[String]) -> bool {
 /// its complete ability (`Definition::requirements`). CR 613.1b: a control
 /// change; CR 613.1d-f, 613.4b: a characteristic setter. CR 613.1f: the
 /// source's own keyword grant.
-fn capabilities(
-    what: &SetExpr,
-    changes: &[Change],
-    until: &Until,
-    out: &mut BTreeSet<Capability>,
-) {
+fn capabilities(what: &SetExpr, changes: &[Change], until: &Until, out: &mut BTreeSet<Capability>) {
     for change in changes {
         match change {
             Change::AddKeywords { keywords } => grant_capabilities(keywords, out),
@@ -1319,10 +1310,7 @@ pub(super) fn grant_capabilities(keywords: &[KeywordAbility], out: &mut BTreeSet
 }
 
 /// CR 615.1, 615.7: an all-damage prevention or a damage-budget shield.
-fn prevention_capabilities(
-    prevention: &ResolvedPrevention,
-    out: &mut BTreeSet<Capability>,
-) {
+fn prevention_capabilities(prevention: &ResolvedPrevention, out: &mut BTreeSet<Capability>) {
     out.insert(match prevention.shield {
         PreventionShield::All => Capability::DamagePreventionV1,
         PreventionShield::Next { .. } => Capability::DamageBudgetPreventionV1,

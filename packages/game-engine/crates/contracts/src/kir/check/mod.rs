@@ -3769,7 +3769,9 @@ impl ResolutionScope for Walk<'_, '_> {
 /// The capabilities a node derives, independent of where it resolves.
 pub fn node_capabilities(node: &Node) -> BTreeSet<Capability> {
     let mut out = BTreeSet::new();
-    visit_verbs(node, &mut |verb| verb_desc(verb).capabilities(verb, &mut out));
+    visit_verbs(node, &mut |verb| {
+        verb_desc(verb).capabilities(verb, &mut out)
+    });
     if node.resolution_followup().is_some() {
         out.insert(Capability::ResolutionTriggerV1);
     }

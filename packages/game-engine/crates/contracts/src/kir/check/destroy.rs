@@ -232,7 +232,6 @@ impl Walk<'_, '_> {
     }
 }
 
-
 /// CR 701.8: destroying every creature names the reviewed creature
 /// destruction surface; every other board-wide destruction shares the
 /// reviewed wipe surface. A target destroy's surface depends on its target

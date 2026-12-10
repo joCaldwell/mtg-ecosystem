@@ -169,11 +169,7 @@ impl Walk<'_, '_> {
     /// admitted for one ungrouped search for a stated quality, so finding
     /// fewer stays the searcher's choice. The shuffle that follows is its
     /// own verb.
-    fn audit_search(
-        &self,
-        player: &PlayerExpr,
-        search: &SearchSpec,
-    ) -> Result<(), KirError> {
+    fn audit_search(&self, player: &PlayerExpr, search: &SearchSpec) -> Result<(), KirError> {
         // CR 122.6: no search route gives its entrants counters.
         if matches!(&search.to, Destination::Battlefield { counters, .. } if !counters.is_empty()) {
             return unaudited("entry counters on a search");
