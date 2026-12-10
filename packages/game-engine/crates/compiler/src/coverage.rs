@@ -319,7 +319,7 @@ pub(crate) fn assess_record(accepted: &AcceptedArchive, row: &VerifiedRow) -> Re
 pub enum BlockerKind {
     /// A card-wide reference-graph check `lower` enforces before any block.
     Binding,
-    /// The first failure of one printed block.
+    /// A failure of one printed block.
     Block,
     /// An integrity check before the blocks or a card-wide step after them.
     Card,
@@ -339,39 +339,16 @@ impl BlockerKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Blocker {
     pub kind: BlockerKind,
-    /// The printed block, for a block blocker.
+    /// The face and its block, for a block blocker.
+    pub face: Option<usize>,
     pub block: Option<usize>,
     pub code: String,
-}
-
-/// Every blocker composition names for one record: each card-wide binding
-/// failure, the first failure of each printed block, and any card-wide
-/// failure outside the blocks. Lowering still rejects at the first; this
-/// report defers the binding checks and goes on past a failed block, so no
-/// blocker is hidden behind another.
-fn record_blockers(accepted: &AcceptedArchive, row: &VerifiedRow) -> Vec<Blocker> {
-    let found = crate::compose::blockers(accepted, row);
-    let blocks: Vec<_> = row.blocks().collect();
-    let mut out: Vec<Blocker> = found
-        .bindings
-        .iter()
-        .map(|f| Blocker {
-            kind: BlockerKind::Binding,
-            block: None,
-            code: reason_code(&f.path, &f.reason, None),
-        })
-        .collect();
-    out.extend(found.blocks.iter().map(|(block, f)| Blocker {
-        kind: BlockerKind::Block,
-        block: Some(*block),
-        code: reason_code(&f.path, &f.reason, blocks.get(*block).copied()),
-    }));
-    out.extend(found.card.iter().map(|f| Blocker {
-        kind: BlockerKind::Card,
-        block: None,
-        code: reason_code(&f.path, &f.reason, None),
-    }));
-    out
+    /// How many sentences or modes the probe removed to expose it.
+    pub depth: usize,
+    /// The removed JSON pointers, comma-separated.
+    pub after_removing: String,
+    /// The failure `lower` reports (the coverage `reason`).
+    pub primary: bool,
 }
 
 /// One record the compositional pipeline does not lower.
@@ -385,16 +362,20 @@ pub struct CompositionGap {
 }
 
 /// Diagnostic only: for every record the compositional pipeline does not
-/// lower, every blocker composition names ([`record_blockers`]).
+/// lower, every blocker the probe finds ([`blocker_probe`]).
 pub fn composition_gaps(archive: &Path) -> Result<Vec<CompositionGap>, CoverageError> {
     let bytes = fs::read(archive).map_err(io)?;
     let (text, accepted, _) = pinned_archive(&bytes)?;
     let mut gaps = vec![];
     verified_rows(accepted, text, |_, row| {
-        if exclusion(row).is_some() || compose::lower(accepted, row).is_ok() {
+        if exclusion(row).is_some() {
             return Ok(());
         }
-        let blockers = record_blockers(accepted, row);
+        let Err(failure) = compose::lower(accepted, row) else {
+            return Ok(());
+        };
+        let reason = reason_code(&failure.path, &failure.reason, None);
+        let blockers = blocker_probe::blockers(accepted, row, &reason);
         if blockers.is_empty() {
             return Ok(());
         }
@@ -443,7 +424,9 @@ pub fn coverage_selected(
     let mut matched = BTreeSet::new();
     let mut reasons: BTreeMap<(String, String), (usize, Vec<String>)> = BTreeMap::new();
     let mut tsv = String::from("oracle_id\tname\tstatus\treason\n");
-    let mut blockers = String::from("oracle_id\tcommander_legal\tkind\tblock\tcode\n");
+    let mut blockers = String::from(
+        "oracle_id\tcommander_legal\tkind\tface\tblock\tcode\tdepth\tafter_removing\tprimary\n",
+    );
     verified_rows(accepted, text, |line, row| {
         let id = row.origin.oracle_identity.as_str();
         if only.is_some_and(|only| !only.contains(id)) {
@@ -469,20 +452,24 @@ pub fn coverage_selected(
             })?
             == "legal";
         let result = assess_record(accepted, row);
-        if matches!(
-            result,
-            RecordAssessment::Gap {
-                status: BulkStatus::Unsupported,
-                ..
-            }
-        ) {
-            for blocker in record_blockers(accepted, row) {
+        if let RecordAssessment::Gap {
+            status: BulkStatus::Unsupported,
+            reason,
+            ..
+        } = &result
+        {
+            let dash = |n: Option<usize>| n.map_or("-".into(), |n| n.to_string());
+            for blocker in blocker_probe::blockers(accepted, row, reason) {
                 blockers.push_str(&format!(
-                    "{}\t{legal}\t{}\t{}\t{}\n",
+                    "{}\t{legal}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                     escape_tsv(id),
                     blocker.kind.as_str(),
-                    blocker.block.map_or("-".into(), |b| b.to_string()),
-                    escape_tsv(&blocker.code)
+                    dash(blocker.face),
+                    dash(blocker.block),
+                    escape_tsv(&blocker.code),
+                    blocker.depth,
+                    escape_tsv(&blocker.after_removing),
+                    blocker.primary,
                 ));
             }
         }
@@ -679,6 +666,5 @@ mod tests {
 }
 
 // `src/blocker_probe.rs`: the repository ignores `coverage/` directories.
-#[cfg(test)]
 #[path = "blocker_probe.rs"]
 mod blocker_probe;

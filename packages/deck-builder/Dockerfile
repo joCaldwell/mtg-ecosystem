@@ -34,12 +34,12 @@ COPY packages/multiverse/tsconfig.json packages/multiverse/vite.config.ts packag
 COPY packages/game-ui/src packages/game-ui/src
 COPY packages/game/web/src packages/game/web/src
 COPY packages/game/shared packages/game/shared
-COPY packages/game/generated/sdk-identity.ts packages/game/generated/sdk-identity.ts
-COPY packages/game/sdk-qualification.json packages/game/sdk-qualification.json
-# The SDK built above must be the qualified build (sdk-qualification.json), and
-# the tracked export must be the qualified schema. Source policies retain their
-# standalone validator runtime closure.
+# The SDK built above must be the build of the tracked export; the site's
+# protocol identity is that export's hash (scripts/protocol-schema.mjs, also
+# read by the Vite config). Source policies retain their standalone validator
+# runtime closure.
 COPY packages/game-server/sdk/schema packages/game-server/sdk/schema
+COPY packages/game-server/sdk/scripts/protocol-schema.mjs packages/game-server/sdk/scripts/protocol-schema.mjs
 COPY packages/game-server/sdk/src packages/game-server/sdk/src
 COPY --from=sdk /app/packages/game-server/sdk/dist packages/game-server/sdk/dist
 COPY --from=sdk /app/packages/game-server/sdk/generated packages/game-server/sdk/generated
@@ -84,9 +84,7 @@ COPY --from=build /app/packages/game/shared ./packages/game/shared
 COPY --from=build /app/packages/game/package.json ./packages/game/package.json
 COPY --from=build /app/packages/game/web/src/session/qualification.ts ./packages/game/web/src/session/qualification.ts
 COPY --from=build /app/packages/game/web/src/session/qualification-public.d.ts ./packages/game/web/src/session/qualification-public.d.ts
-COPY --from=build /app/packages/game/generated/sdk-identity.ts ./packages/game/generated/sdk-identity.ts
 COPY packages/game/scripts/check-sdk-runtime.mjs ./packages/game/scripts/check-sdk-runtime.mjs
-COPY packages/game/sdk-qualification.json ./packages/game/sdk-qualification.json
 COPY packages/deck-builder/scripts/container-entrypoint.sh /usr/local/bin/deck-builder-entrypoint
 COPY packages/deck-builder/scripts/check-runtime.mjs ./packages/deck-builder/scripts/check-runtime.mjs
 # The app imports this public SDK closure after the entrypoint switches to the

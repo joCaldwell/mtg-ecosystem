@@ -5,7 +5,8 @@
 new directory OUT. `ensure [--ref REF]` returns the shared baseline for REF
 (default origin/main) and the archive, creating it on first use. The baseline
 is an exported source tree (git archive), the two binaries built from it, and
-the whole-archive coverage receipts, bulk IR artifact and tier scan. Pass its
+the whole-archive coverage receipts (with blocker-labels.tsv, see
+blocker_labels.py), bulk IR artifact and tier scan. Pass its
 paths to rework-sweep.py as --baseline-sim, --baseline-coverage,
 --baseline-bulk and --baseline-source; the printed JSON names each one.
 
@@ -39,6 +40,7 @@ import time
 
 sys.dont_write_bytecode = True
 from inputs import current_archive
+import blocker_labels
 import review_diff
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -130,6 +132,7 @@ def create(head, archive, profile, base, key):
             store_sdk_export(head, server)
         sim = work / 'mtg-sim'
         run([sim, 'catalog', 'coverage', archive, '--out', work / 'coverage'], work / 'coverage.json')
+        blocker_labels.label_coverage(work / 'coverage')
         run([sim, 'catalog', 'build-ir', archive, '--out', work / 'bulk'], work / 'bulk-build.json')
         run([work / 'tier-scan', work / 'bulk/catalog.json'], work / 'tiers.json')
         record = {'head': head, 'archive': str(archive), 'archive_sha256': sha256(archive), 'profile': profile,

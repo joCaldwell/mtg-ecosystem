@@ -384,6 +384,15 @@ class CacheTests(unittest.TestCase):
             replacement.write_bytes(b'rebuilt')
             replacement.rename(copy)
             self.assertEqual(b'x' * 4096, seeded.read_bytes())
+            # A dependent of that rebuilt unit stays out (rustc would see another SVH: E0460);
+            # a dependent of a unit still shared with the seed goes in.
+            value = lambda digest: int.from_bytes(bytes.fromhex(digest), 'little')
+            for digest, dependency, target_id in (('e' * 16, 'a' * 16, 2), ('f' * 16, 'b' * 16, 3)):
+                unit = self.unit(fresh / 'debug', 'serde', digest, 'lib-serde', ['deps/libserde-{h}.rlib'], now, target_id)
+                info = json.loads((unit / 'lib-serde.json').read_text())
+                (unit / 'lib-serde.json').write_text(json.dumps({**info, 'deps': [[0, 'serde', False, value(dependency)]]}))
+            self.assertEqual(1, cache.prune(other, other_env, now_ns=now)['seed']['published_units'])
+            self.assertEqual(sorted(f'serde-{c * 16}' for c in 'abf'), sorted(p.name for p in generation.iterdir()))
             # Other inputs select another generation; only the newest `keep` survive,
             # and none is retired while another worktree reads the seed.
             (repo / 'Cargo.lock').write_text(self.LOCK + '# changed\n')

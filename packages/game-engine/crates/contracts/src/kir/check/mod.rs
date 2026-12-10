@@ -1409,7 +1409,28 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     Some(_) => return unaudited("result destination"),
                 }
-                Self::library_card_filter(filter)
+                // CR 608.2h: a destroyed or sacrificed permanent keeps its
+                // last-known controller, which the filter may test.
+                let battlefield = self
+                    .steps
+                    .get(*step as usize)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|producer| {
+                        matches!(
+                            producer.signature.verb,
+                            EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice
+                        )
+                    });
+                let printed = filter
+                    .0
+                    .iter()
+                    .filter(|atom| {
+                        !matches!(atom, Atom::ControlledBy { player }
+                            if battlefield && Self::evaluated_singleton(player))
+                    })
+                    .cloned()
+                    .collect();
+                Self::library_card_filter(&Pred(printed))
             }
         }
     }

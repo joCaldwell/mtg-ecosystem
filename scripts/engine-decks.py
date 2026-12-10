@@ -137,10 +137,11 @@ def family(code):
 def read_blockers(path):
     """oracle_id -> (commander_legal, set of blocker codes) from coverage blockers.tsv."""
     lines = Path(path).read_text().splitlines()
-    require(lines and lines[0] == 'oracle_id\tcommander_legal\tkind\tblock\tcode', f'{path}: unexpected header')
+    require(lines and lines[0].split('\t')[:6] == ['oracle_id', 'commander_legal', 'kind', 'face', 'block', 'code'],
+            f'{path}: unexpected header')
     cards = {}
     for line in lines[1:]:
-        oracle_id, legal, kind, _block, code = line.split('\t', 4)
+        oracle_id, legal, kind, _face, _block, code = line.split('\t')[:6]
         require(legal in ('true', 'false') and kind in ('binding', 'block', 'card'), f'{path}: invalid row {oracle_id}')
         cards.setdefault(oracle_id, (legal == 'true', set()))[1].add(code)
     return cards

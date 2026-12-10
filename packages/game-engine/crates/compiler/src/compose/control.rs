@@ -1744,7 +1744,8 @@ impl Site<'_> {
             // CR 608.2c: a printed count of an earlier card result reads
             // that step's objects.
             C::Count(count) if path == top && siblings.is_some() => {
-                let Some((family, filter)) = crate::rules::card_result::card_result(&count.of)?
+                let Some((family, filter)) =
+                    crate::rules::card_result::card_result(&count.of, self.context)?
                 else {
                     return reject("count_condition");
                 };

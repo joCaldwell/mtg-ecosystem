@@ -5,7 +5,7 @@ Kind: Agent rules.
 Read [game-client.md](../../docs/game-client.md) before editing.
 
 - Server code consumes deck-builder's public `./application` ports only; never query deck or auth tables directly.
-- Moving the SDK re-qualifies [`sdk-qualification.json`](sdk-qualification.json), schema identity and decision inventory in the same PR.
+- Moving the native build re-qualifies [`sdk-qualification.json`](sdk-qualification.json) and the decision inventory in the same PR; schema hashes are derived, never stored ([SDK manual](../game-server/sdk/AGENTS.md)).
 
 ## Setup and checks
 

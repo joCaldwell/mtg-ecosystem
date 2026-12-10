@@ -317,14 +317,11 @@ pub(crate) fn read_card(row: &VerifiedRow) -> Result<CardSource, Failure> {
             return Err(unsupported("source.keywords", "keyword:read_ahead"));
         }
     }
-    // The blocker probe reads a partly parsed card without its failed lines.
-    let partial = crate::compose::probe::partial_faces();
-    if !parsed && !partial {
+    if !parsed {
         return Err(incomplete_parse());
     }
     let ast_sha256 = expected_ast
         .clone()
-        .or_else(|| partial.then(|| "partial".to_owned()))
         .ok_or_else(|| invalid("astSha256", "missing successful AST hash"))?;
     let mut faces = Vec::with_capacity(printed.len());
     for (index, source) in printed.into_iter().enumerate() {

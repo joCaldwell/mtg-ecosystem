@@ -12,6 +12,7 @@ import {
   type SeatResume, type StreamPage,
 } from '@multiverse/game-server-sdk/browser';
 import { OBSERVATION_VERSION } from '../../web/src/session/read-state.ts';
+import { schemaSha256, trackedSchema } from '../../../game-server/sdk/scripts/protocol-schema.mjs';
 
 const qualification = JSON.parse(readFileSync(new URL('../../sdk-qualification.json', import.meta.url), 'utf8'));
 
@@ -93,7 +94,7 @@ test('native first turn: App keeps, discovers, pays, resolves commander and reim
   const identity = JSON.parse(readFileSync(resolve(native!, 'native-info.json'), 'utf8'));
   expect(identity.engine_build_id === qualification.engine_build_id).toBe(true);
   expect(identity.server_build_id === qualification.server_build_id).toBe(true);
-  expect(hash(resolve(native!, 'protocol.schema.json')) === qualification.protocol_schema_sha256).toBe(true);
+  expect(hash(resolve(native!, 'protocol.schema.json')) === schemaSha256(readFileSync(trackedSchema.protocol))).toBe(true);
   const binaryHashes = JSON.parse(readFileSync(resolve(native!, 'final-binaries.json'), 'utf8')) as Record<string, string>;
   for (const file of ['mtg-server', 'provision_client', 'native-info.json']) expect(hash(resolve(native!, file)) === binaryHashes[file]).toBe(true);
   execFileSync(resolve(native!, 'provision_client'), [resolve(parent, 'registry'), resolve(parent, 'seats'), origin], { stdio: ['ignore', 'pipe', 'pipe'] });
