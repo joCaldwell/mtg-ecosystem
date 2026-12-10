@@ -1,8 +1,8 @@
 //! Single owner of mtg-core wire and persistence format versions. Every
 //! producer stamps, and every admission check compares, these constants; tests
 //! import them instead of repeating literals (historical-forgery literals stay
-//! explicit). The `formats_tests` fingerprints fail when a serialized shape
-//! changes.
+//! explicit). `formats_tests` fails when a serialized shape differs from the
+//! generated `formats/*.shape` files; `npm run engine:regen` rewrites them.
 //!
 //! Shapes change in place until a consumer reads these formats; bump once when one appears.
 
