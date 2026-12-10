@@ -17,13 +17,15 @@ const AKROMA: &str = record!("107f204c-9fd3-490d-8887-be63d14fc6a4");
 /// and dropping anthem buffs). Akroma's return makes Heliod a creature only afterwards, so it stays.
 #[test]
 fn each_player_gains_control_of_the_creatures_they_own() {
-    let g = run(
+    let mut g = run(
         &[HOMEWARD_PATH, HELIOD, AKROMA],
-        "seed=37; any; 0B Homeward Path; 1>0B Grizzly Bears; 1>0B Island; 1>0B Heliod, God of the Sun; 0B Soul's Attendant; 0>1B Akroma, Angel of Wrath; libs Forest*8",
+        "seed=37; any; 0B Homeward Path; 1>0B Grizzly Bears; 1>0B Island; 1>0B Heliod, God of the Sun; 0B Soul's Attendant; 0>1B Akroma, Angel of Wrath; 2B Island; libs Forest*8",
         "use 0 check",
         "ctrl 1=1; ctrl 2=0; ctrl 3=0; ctrl 5=0; has_type 3=Creature",
     );
     assert_eq!(g.state.rules.effects.len(), 1);
+    // CR 800.4a: an owner leaving takes their members; the rest stay returned.
+    exec(&mut g, "concede 1; req; chk ctrl 5=0; recover");
 
     let mut g = setup(
         &[TROSTANI],

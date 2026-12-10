@@ -851,7 +851,9 @@ fn valid_resolved_changes(
                         toughness: t,
                     },
                 ) => base(power, p) && base(toughness, t) && (power != toughness || p == t),
-                // CR 108.3: each member returns to its live owner.
+                // CR 108.3: each member still here returns to its live
+                // owner; a member whose owner left the game left with it
+                // (CR 800.4a).
                 (
                     Change::Controller {
                         player:
@@ -863,9 +865,15 @@ fn valid_resolved_changes(
                 ) => targets.iter().all(|object| {
                     txn.state
                         .rules
-                        .cards
+                        .objects
                         .get(&object.card)
-                        .is_some_and(|card| txn.is_live(card.owner))
+                        .is_none_or(|current| current.id != *object)
+                        || txn
+                            .state
+                            .rules
+                            .cards
+                            .get(&object.card)
+                            .is_some_and(|card| txn.is_live(card.owner))
                 }),
                 (
                     Change::Controller { player },

@@ -2406,13 +2406,6 @@ impl<'a, 'e> Walk<'a, 'e> {
                         self.player_group = previous;
                         result
                     }
-                    // The engine validates each member's control effect
-                    // against this instruction (CR 608.2c, 611.2c).
-                    (Domain::Players { .. }, Node::Do(verb))
-                        if !in_control && partitions_control(*var, verb) =>
-                    {
-                        self.nested(body, false)
-                    }
                     (Domain::Players { .. }, _) => {
                         distributable = false;
                         self.nested(body, true)
@@ -3887,30 +3880,6 @@ fn bound_player(bound: &[(u32, RefKind)], id: u32) -> bool {
         .rev()
         .find(|(var, _)| *var == id)
         .is_some_and(|(_, kind)| *kind == RefKind::Player)
-}
-
-/// CR 108.3, 608.2c: "each player gains control of all [permanents] they
-/// own": a top-level `ForEach` over players whose body gives the bound
-/// player control of the board set that player owns. Each permanent has one
-/// owner, so the members' sets are disjoint and each member's effect is
-/// validated against this instruction.
-fn partitions_control(var: u32, verb: &Verb) -> bool {
-    let bound = PlayerExpr::Is {
-        who: Ref::BoundVar { id: var },
-    };
-    matches!(verb,
-        Verb::Continuous {
-            what:
-                SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield,
-                    filter,
-                },
-            changes,
-            ..
-        } if matches!(changes.as_slice(), [Change::Controller { player }] if *player == bound)
-    && filter.0.contains(&Atom::OwnedBy {
-        player: bound.clone(),
-    }))
 }
 
 /// A predicate without its top-level attachment hosts, which
