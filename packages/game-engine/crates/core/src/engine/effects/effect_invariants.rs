@@ -591,8 +591,8 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                             && restriction == saved_restriction
                             && match (affects, saved_scope) {
                                 // CR 608.2b: one announced member, or one
-                                // legal member of a variable occurrence's
-                                // sole slot (CR 601.2c).
+                                // legal member of an announced group or of a
+                                // variable occurrence's sole slot (CR 601.2c).
                                 (
                                     S::Target {
                                         target:
@@ -611,7 +611,7 @@ fn validate_effect_state(txn: &RulesTxn) -> Result<(), String> {
                                     },
                                     S::Target { target },
                                 ) => {
-                                    variable_occurrence(txn, e, slots)
+                                    (slots.len() >= 2 || variable_occurrence(txn, e, slots))
                                         && e.target_handles.len() == 4
                                         && txn.state.rules.cards.contains_key(&target.card)
                                 }
