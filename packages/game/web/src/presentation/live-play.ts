@@ -228,10 +228,15 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     pileCards.set(`${prefix}graveyard`, yard.map(card).reverse());
     pileCards.set(`${prefix}exile`, exiled.map(card));
     const own = seat ? { seat } : {};
+    // Another player's command zone is public (CR 408.2): a pile on their
+    // board, as the viewer's own is a zone beside the hand.
+    const command = seat ? inZone('command', player.player) : [];
+    if (seat) pileCards.set(`${prefix}command`, command.map(card));
     return [
       { id: `${prefix}library`, label: 'Library', count: player.library_count, ...own },
       { id: `${prefix}graveyard`, label: 'Graveyard', count: yard.length, top: top ? card(top) : null, ...own },
       { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: exiled.length === 1 ? card(exiled[0]!) : null, ...own },
+      ...(seat ? [{ id: `${prefix}command`, label: 'Command zone', count: command.length, top: command[0] ? card(command[0]) : null, seat }] : []),
     ];
   };
   const seatPiles = new Map(others.map((player) => {

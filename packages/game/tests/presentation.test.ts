@@ -132,6 +132,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const cmdCard = stTable.player.zones[0]!.cards.find(c => c.id === cmd.handle)!;
   assert.ok(cmdCard.facts?.includes('Attached to You'));
   assert.ok(cmdCard.facts?.includes("Can't block") && cmdCard.facts.includes('Chosen color: Red'));
+  // Each opponent's commander sits in a Command zone pile on their board (CR 408.2).
+  assert.deepEqual([...stTable.seatPiles.values()].map((piles) => [piles.at(-1)?.label, piles.at(-1)?.count]), [['Command zone', 1], ['Command zone', 1], ['Command zone', 1]]);
   assert.deepEqual(cmdCard.counters?.map(b => [b.key, b.value]), [['p1p1', '2'], ['loyalty', '3']]);
   assert.deepEqual(cmdCard.marks?.map(b => [b.key, b.value]), [['tax', '4']]);
   assert.deepEqual(stTable.player.damage?.map(b => [b.value, b.tone]), [['16', 'bad']]);
