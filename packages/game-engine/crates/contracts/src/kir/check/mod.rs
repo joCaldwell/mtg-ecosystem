@@ -1213,7 +1213,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     return unaudited("linked static choice in resolving set");
                 }
                 // CR 608.2c-d: a value chosen by an enclosing choice.
-                Atom::ChosenValue { var } => {
+                Atom::ChosenValue { var, .. } => {
                     if !self
                         .bound
                         .iter()

@@ -4201,7 +4201,7 @@ mod tests {
             "C|storm|static:grant:storm:permanent_spell",
             "C|convoke|static:grant:keyword:convoke",
             r#"{"cls":"spell","types":["creature"],"cast":{"by":{"player":"you"},"from":{"zone":"library","owner":"your"}}}|cascade|static:spell-grant:from"#,
-            r#"{"cls":"spell","cast":{"by":{"player":"you"}},"commander":true}|cascade|static:scope:operand:filter:"#,
+            r#"{"cls":"spell","cast":{"by":{"player":"you"}},"commander":true}|cascade|static:spell-grant:spell-filter"#,
         ] {
             let p: Vec<_> = row.split('|').collect();
             assert!(
