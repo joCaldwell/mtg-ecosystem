@@ -48,10 +48,12 @@ fn mirror_artifact() -> (BulkArtifact, [Vec<DynamicDeckEntry>; 4]) {
         .iter()
         .find(|a| a.manifest_sha256 == *mid)
         .unwrap();
+    let prov = BulkProvenance::detach(&mut cat);
     let (cp, ip) = (
         proof(&canonical(&cat).unwrap()),
         proof(&canonical(&idx).unwrap()),
     );
+    let pps = serde_json::to_string(&proof(&canonical(&prov).unwrap())).unwrap();
     let (cps, ips) = (
         serde_json::to_string(&cp).unwrap(),
         serde_json::to_string(&ip).unwrap(),
@@ -63,7 +65,7 @@ fn mirror_artifact() -> (BulkArtifact, [Vec<DynamicDeckEntry>; 4]) {
         &a.parser_source_sha256,
     );
     let mraw = format!(
-        r#"{{"format_version":{BULK_FORMAT_VERSION},"ir_version":{},"rules_edition":"{}","rules_sha256":"{}","producer_build_id":"{}","archive_sha256":"{af}","archive_manifest_sha256":"{am}","parser_revision":"{pr}","parser_source_sha256":"{ps}","catalog":{cps},"index":{ips},"catalog_digest":"{}","outcome_counts":{{"lowered_validated":{}}}}}"#,
+        r#"{{"format_version":{BULK_FORMAT_VERSION},"ir_version":{},"rules_edition":"{}","rules_sha256":"{}","producer_build_id":"{}","archive_sha256":"{af}","archive_manifest_sha256":"{am}","parser_revision":"{pr}","parser_source_sha256":"{ps}","catalog":{cps},"index":{ips},"provenance":{pps},"catalog_digest":"{}","outcome_counts":{{"lowered_validated":{}}}}}"#,
         mtg_contracts::CURRENT_IR_VERSION,
         mtg_contracts::RULES_EDITION,
         mtg_contracts::RULES_SHA256,

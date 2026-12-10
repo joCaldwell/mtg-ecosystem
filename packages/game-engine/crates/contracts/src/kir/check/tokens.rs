@@ -1,5 +1,107 @@
-//! Token recipe and count (CR 111).
+//! Token and card-copy verbs: token recipe and count (CR 111), copies of
+//! exiled cards (CR 707.12).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+
+pub(super) struct Tokens;
+
+impl VerbDesc for Tokens {
+    fn step(&self, verb: &Verb) -> StepFacts {
+        StepFacts {
+            result_zone: match verb {
+                // CR 707.12: a card copy is made in its card's zone; the
+                // checker admits only exiled cards.
+                Verb::CopyCard { .. } => Some(ResultZone::Exile),
+                // CR 111.1: a token is created on the battlefield.
+                Verb::CreateTokens { .. } => Some(ResultZone::Battlefield),
+                _ => None,
+            },
+            ..StepFacts::default()
+        }
+    }
+
+    fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
+        match verb {
+            Verb::CopyCard { what, count } => {
+                walk.set(what)?;
+                walk.amount(count)
+            }
+            Verb::CreateTokens {
+                controller,
+                count,
+                token,
+                ..
+            } => {
+                match token {
+                    TokenSpec::Creature { spec } => spec.validate().map_err(KirError::Type)?,
+                    TokenSpec::Copy { original } => {
+                        walk.expect(original, &[RefKind::Object, RefKind::Pool], "copy original")?;
+                    }
+                    TokenSpec::Predefined { .. } => {}
+                }
+                walk.player(controller)?;
+                walk.amount(count)
+            }
+            _ => foreign(verb),
+        }
+    }
+
+    fn audit(
+        &self,
+        walk: &Walk<'_, '_>,
+        verb: &Verb,
+        evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
+    ) -> Result<Tiers, KirError> {
+        let Some((_, operands)) = evaluated else {
+            foreign(verb)
+        };
+        match operands {
+            Evaluated::Tokens {
+                controller,
+                count,
+                token,
+                ..
+            } => walk.audit_evaluated_tokens(controller, count, token),
+            // CR 707.12: the cards an earlier exile of this instruction
+            // moved, or the source's linked exile, a fixed number of times.
+            Evaluated::CopyCard { what, count } => {
+                let exiled = match what {
+                    SetExpr::LiveResult { zone, .. } => *zone == ResultZone::Exile,
+                    SetExpr::LinkedExile {} => true,
+                    _ => false,
+                };
+                if !exiled || count.as_fixed().is_none() {
+                    return unaudited("card copy subject or count");
+                }
+                Ok(Tiers::EXECUTES)
+            }
+            _ => foreign(verb),
+        }
+    }
+
+    fn nested(&self, walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
+        match verb {
+            // CR 111.1, 707.2: a copy of a chosen or announced token; its
+            // durable provenance is the `Copy` recipe in the source's
+            // program (core `validate_tokens_state`), wherever the step is
+            // nested.
+            Verb::CreateTokens {
+                token: TokenSpec::Copy { .. },
+                ..
+            } => Ok(()),
+            Verb::CreateTokens { .. } => walk.nested_durable(verb, false),
+            _ => nested_default(verb),
+        }
+    }
+
+    fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
+        match verb {
+            Verb::CreateTokens { token, .. } => capabilities(token, out),
+            Verb::CopyCard { .. } => {}
+            _ => foreign(verb),
+        }
+    }
+}
 
 impl Walk<'_, '_> {
     /// CR 111.1-111.4, 111.10: the ability's controller, the event's player,
@@ -12,7 +114,7 @@ impl Walk<'_, '_> {
     /// (`audit_evaluated` has checked it); zero creates nothing.
     /// A positive fixed number of plain creature tokens for "you" keeps its
     /// Hosting review.
-    pub(super) fn audit_evaluated_tokens(
+    fn audit_evaluated_tokens(
         &self,
         controller: &PlayerExpr,
         count: &Amount,
@@ -217,7 +319,7 @@ pub(crate) fn copy_capabilities(
 /// CR 111.10: predefined artifact tokens; CR 111.3-111.4: creature tokens,
 /// with the reviewed multi-type, hexproof/shroud and fixed-colour
 /// protection (CR 702.16) surfaces.
-pub(super) fn capabilities(token: &TokenSpec, out: &mut BTreeSet<Capability>) {
+fn capabilities(token: &TokenSpec, out: &mut BTreeSet<Capability>) {
     match token {
         TokenSpec::Predefined { .. } => {
             out.insert(Capability::PredefinedArtifactTokensV1);

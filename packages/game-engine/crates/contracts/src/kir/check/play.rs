@@ -1,0 +1,155 @@
+//! Play verbs: resolution casts, play permissions and additional land
+//! plays (CR 305.2, 608.2g, 611.2a-b).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+use super::*;
+
+pub(super) struct Play;
+
+impl VerbDesc for Play {
+    fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
+        match verb {
+            Verb::GrantPlay { what, .. } | Verb::Play { what, .. } => walk.set(what),
+            Verb::AdditionalLandPlays { player, amount } => {
+                walk.player(player)?;
+                walk.amount(amount)
+            }
+            _ => foreign(verb),
+        }
+    }
+
+    fn audit(
+        &self,
+        walk: &Walk<'_, '_>,
+        verb: &Verb,
+        evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
+    ) -> Result<Tiers, KirError> {
+        let Some((signature, operands)) = evaluated else {
+            foreign(verb)
+        };
+        match operands {
+            Evaluated::PlayerAmount { player, amount }
+                if signature.verb == EvaluatedVerb::AdditionalLandPlays =>
+            {
+                if *player != PlayerExpr::you(walk.env.context)
+                    || !amount.as_fixed().is_some_and(|n| *n > Quantity::zero())
+                {
+                    return unaudited("additional land-play allowance");
+                }
+                Ok(Tiers::EXECUTES)
+            }
+            // CR 611.2a-b, 400.7: the permission names only the exact exiled
+            // successors of an earlier step and lasts through a stated turn,
+            // until a stated step of the controller's, while that card
+            // remains exiled, or for as long as a bound on
+            // the source or its controller holds.
+            Evaluated::GrantPlay {
+                what,
+                action,
+                until,
+            } => {
+                let exile = matches!(
+                    what,
+                    SetExpr::LiveResult {
+                        zone: ResultZone::Exile,
+                        ..
+                    }
+                ) && match until {
+                    Until::EndOfTurn | Until::EndOfControllerNextTurn | Until::Indefinite => true,
+                    // CR 500.4: only the steps a card names. A main phase or
+                    // combat step raises its own questions (CR 500.5a, extra
+                    // combat phases) and waits for a card.
+                    Until::ControllerNextStep { step } => {
+                        if !matches!(step, BeginningStep::Upkeep | BeginningStep::End) {
+                            return unaudited("play permission until a step no card names");
+                        }
+                        true
+                    }
+                    Until::AsLongAs { cond } => {
+                        walk.audit_play_permission_bound(cond)?;
+                        true
+                    }
+                    _ => false,
+                };
+                let graveyard = *until == Until::EndOfTurn
+                    && match what {
+                        SetExpr::One {
+                            object: Ref::Target { slot },
+                        } => matches!(
+                            walk.domain(*slot)?,
+                            TargetDomain::OwnGraveyardCard | TargetDomain::OwnGraveyardCreatureCard
+                        ),
+                        SetExpr::Matching {
+                            zone: ZoneExpr::Graveyard { of },
+                            filter,
+                        } if of.is_you() && action == PlayAction::Cast => {
+                            Walk::audited_filter(&ZoneExpr::Graveyards, filter)?;
+                            true
+                        }
+                        _ => false,
+                    };
+                if !exile && !graveyard {
+                    return unaudited("play permission subject or duration");
+                }
+                Ok(Tiers::EXECUTES)
+            }
+            // CR 608.2g, 400.7: the cards are the live exiled results of an
+            // earlier step, an announced target, the controller's own hand or
+            // graveyard, or a linked pool; each is read as it is offered.
+            // Only a cast without paying the mana cost is executed so far.
+            Evaluated::Play {
+                without_mana_cost: false,
+                ..
+            } => unaudited("resolution cast paying its mana cost"),
+            Evaluated::Play { what, .. } => {
+                let admitted = match what {
+                    SetExpr::LiveResult { zone, .. } => *zone == ResultZone::Exile,
+                    SetExpr::One {
+                        object: Ref::Target { .. },
+                    }
+                    | SetExpr::Targets { .. } => true,
+                    SetExpr::Matching {
+                        zone: ZoneExpr::Hand { of } | ZoneExpr::Graveyard { of },
+                        filter,
+                    } => of.is_you() && Walk::audited_filter(&ZoneExpr::Graveyards, filter).is_ok(),
+                    SetExpr::Pool { .. } | SetExpr::One { .. } => true,
+                    SetExpr::Matching { .. }
+                    | SetExpr::Revealed { .. }
+                    | SetExpr::Captured {}
+                    | SetExpr::LinkedExile {}
+                    | SetExpr::EventMembers { .. }
+                    | SetExpr::Result { .. }
+                    | SetExpr::Union { .. } => false,
+                };
+                if !admitted {
+                    return unaudited("resolution cast subject");
+                }
+                Ok(Tiers::EXECUTES)
+            }
+            _ => foreign(verb),
+        }
+    }
+
+    fn nested(&self, walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
+        match verb {
+            Verb::AdditionalLandPlays { .. } => walk.nested_durable(verb, true),
+            _ => nested_default(verb),
+        }
+    }
+
+    fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
+        match verb {
+            Verb::Play { .. } => {
+                out.insert(Capability::ResolutionCastV1);
+            }
+            Verb::GrantPlay { what, .. } => {
+                out.insert(if matches!(what, SetExpr::LiveResult { .. }) {
+                    Capability::ExilePlayPermissionV1
+                } else {
+                    Capability::GraveyardPlayPermissionV1
+                });
+            }
+            Verb::AdditionalLandPlays { .. } => {}
+            _ => foreign(verb),
+        }
+    }
+}

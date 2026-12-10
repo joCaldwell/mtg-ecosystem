@@ -44,6 +44,7 @@ fn every_object_field_change_invalidates_only_exact_equal_row_bytes() {
     fn ch(o: &mut VisibleObject) -> &mut Characteristics {
         o.characteristics.as_mut().unwrap()
     }
+    #[allow(clippy::type_complexity)]
     let muts: [(&str, fn(&mut VisibleObject)); 19] = [
         ("marked damage", |o| o.marked_damage = (-123456789).into()),
         ("attack ready", |o| o.attack_ready = !o.attack_ready),

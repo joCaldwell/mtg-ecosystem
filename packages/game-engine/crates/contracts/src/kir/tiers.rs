@@ -30,6 +30,11 @@ pub(crate) fn inspect_executable_source<T>(
     executes::validate(d, archive, inspect)
 }
 
+/// [`inspect_executable_source`] for a definition detached from its source text.
+pub(crate) fn validate_detached(d: &Definition) -> Result<(), String> {
+    executes::validate_detached(d)
+}
+
 /// One admission tier (see the module table).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -474,21 +479,11 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
 /// Whether `condition` reads a history event the search projection drops,
 /// at any depth.
 fn reads_unsampled_history(condition: &Cond) -> bool {
-    match condition {
-        Cond::Compare { left, right, .. } => [left, right]
+    condition.any_cond(&mut |condition| {
+        matches!(condition, Cond::Compare { left, right, .. } if [left, right]
             .into_iter()
-            .any(|amount| matches!(amount, Amount::History { query } if !query.event.sampled())),
-        Cond::Not { condition } | Cond::AnyPlayer { condition, .. } => {
-            reads_unsampled_history(condition)
-        }
-        Cond::All { conditions } => conditions.iter().any(reads_unsampled_history),
-        Cond::Among { .. }
-        | Cond::Exists { .. }
-        | Cond::Satisfies { .. }
-        | Cond::Designated { .. }
-        | Cond::Measured { .. }
-        | Cond::Decision { .. } => false,
-    }
+            .any(|amount| matches!(amount, Amount::History { query } if !query.event.sampled())))
+    })
 }
 
 /// Qualification of the casting, payment and activation executors. The

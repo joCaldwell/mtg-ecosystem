@@ -70,7 +70,7 @@ fn main_phase_lore_group(txn: &RulesTxn) -> Result<Option<EventGroup>, String> {
         .values()
         .filter(|o| o.controller == player)
     {
-        if txn.final_chapter(object, Some(&sources))? != 0 {
+        if txn.final_chapter(object, Some(sources))? != 0 {
             occurrences.push(ProposedEvent::PutCounters {
                 object: object.id,
                 counters: vec![CounterAmount {

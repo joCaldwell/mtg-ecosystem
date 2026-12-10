@@ -139,12 +139,6 @@ pub(super) fn fold(instructions: &mut Vec<Instruction>, base: usize) -> Result<(
 pub(super) fn fold_node(node: &mut Node) -> Result<(), Failure> {
     match node {
         Node::Seq(members) => fold_members(members),
-        Node::If {
-            then, otherwise, ..
-        } => {
-            fold_node(then)?;
-            otherwise.as_deref_mut().map_or(Ok(()), fold_node)
-        }
         Node::Inspect {
             var,
             viewer,
@@ -160,14 +154,7 @@ pub(super) fn fold_node(node: &mut Node) -> Result<(), Failure> {
             );
             private_choices(*var, own_prefix, body)
         }
-        Node::Choose { body, .. }
-        | Node::ForEach { body, .. }
-        | Node::Inspect { body, .. }
-        | Node::Optional { node: body, .. }
-        | Node::UnlessPays { node: body, .. }
-        | Node::IfPays { node: body, .. }
-        | Node::Repeat { body, .. } => fold_node(body),
-        Node::Do(_) | Node::Delayed { .. } | Node::Reflexive { .. } => Ok(()),
+        node => node.try_children_mut(kir::Edges::BODIES, &mut fold_node),
     }
 }
 
@@ -225,20 +212,15 @@ fn reads_var(condition: &kir::Cond, var: u32) -> Result<bool, Failure> {
 
 /// Whether performing `node` may ask a player to decide.
 fn decides(node: &Node) -> bool {
-    match node {
-        Node::Optional { .. }
-        | Node::Choose { .. }
-        | Node::IfPays { .. }
-        | Node::UnlessPays { .. } => true,
-        Node::Seq(members) => members.iter().any(decides),
-        Node::If {
-            then, otherwise, ..
-        } => decides(then) || otherwise.as_deref().is_some_and(decides),
-        Node::ForEach { body, .. } | Node::Inspect { body, .. } | Node::Repeat { body, .. } => {
-            decides(body)
-        }
-        Node::Do(_) | Node::Delayed { .. } | Node::Reflexive { .. } => false,
-    }
+    node.any_along(kir::Edges::BODIES, &mut |node| {
+        matches!(
+            node,
+            Node::Optional { .. }
+                | Node::Choose { .. }
+                | Node::IfPays { .. }
+                | Node::UnlessPays { .. }
+        )
+    })
 }
 
 /// CR 402.3, 701.20e: only `viewer` saw the cards of a private look
@@ -276,34 +258,19 @@ fn ask_unconditionally(var: u32, viewer: &kir::PlayerExpr, body: &mut Node) -> R
 }
 
 fn hidden_match_decides(var: u32, node: &Node) -> Result<(), Failure> {
-    match node {
-        Node::If {
+    node.try_walk(kir::Edges::BODIES, &mut |node| {
+        if let Node::If {
             condition,
             then,
             otherwise,
-        } => {
-            if reads_var(condition, var)?
-                && (decides(then) || otherwise.as_deref().is_some_and(decides))
-            {
-                return reject("private_match_decision");
-            }
-            hidden_match_decides(var, then)?;
-            otherwise
-                .as_deref()
-                .map_or(Ok(()), |node| hidden_match_decides(var, node))
+        } = node
+            && reads_var(condition, var)?
+            && (decides(then) || otherwise.as_deref().is_some_and(decides))
+        {
+            return reject("private_match_decision");
         }
-        Node::Seq(members) => members
-            .iter()
-            .try_for_each(|member| hidden_match_decides(var, member)),
-        Node::Choose { body, .. }
-        | Node::ForEach { body, .. }
-        | Node::Inspect { body, .. }
-        | Node::Optional { node: body, .. }
-        | Node::UnlessPays { node: body, .. }
-        | Node::IfPays { node: body, .. }
-        | Node::Repeat { body, .. } => hidden_match_decides(var, body),
-        Node::Do(_) | Node::Delayed { .. } | Node::Reflexive { .. } => Ok(()),
-    }
+        Ok(())
+    })
 }
 
 /// CR 402.3, 701.20e: a choice among the cards only `var`'s viewer saw.
@@ -323,7 +290,7 @@ fn hidden_match_decides(var: u32, node: &Node) -> Result<(), Failure> {
 /// remembered a card's position (CR 401.4), so that rejects as
 /// `compose.inspection:private_library_split`.
 fn private_choices(var: u32, own_prefix: bool, node: &Node) -> Result<(), Failure> {
-    match node {
+    node.try_walk(kir::Edges::BODIES, &mut |node| match node {
         Node::Choose {
             var: chosen,
             domain:
@@ -346,104 +313,54 @@ fn private_choices(var: u32, own_prefix: bool, node: &Node) -> Result<(), Failur
             } else if hides(*chosen, body) {
                 return reject("private_hidden_destination");
             }
-            private_choices(var, own_prefix, body)
+            Ok(())
         }
-        Node::Seq(members) => members
-            .iter()
-            .try_for_each(|member| private_choices(var, own_prefix, member)),
-        Node::If {
-            then, otherwise, ..
-        } => {
-            private_choices(var, own_prefix, then)?;
-            otherwise
-                .as_deref()
-                .map_or(Ok(()), |node| private_choices(var, own_prefix, node))
-        }
-        Node::Choose { body, .. }
-        | Node::ForEach { body, .. }
-        | Node::Inspect { body, .. }
-        | Node::Optional { node: body, .. }
-        | Node::UnlessPays { node: body, .. }
-        | Node::IfPays { node: body, .. }
-        | Node::Repeat { body, .. } => private_choices(var, own_prefix, body),
-        Node::Do(_) | Node::Delayed { .. } | Node::Reflexive { .. } => Ok(()),
-    }
+        _ => Ok(()),
+    })
 }
 
 /// Whether `node` puts both the cards `chosen` binds among `pool`'s and the
 /// rest of `pool`'s cards into their owner's library (CR 401.4).
 fn splits_library(pool: u32, chosen: u32, node: &Node) -> bool {
-    let mut moved = (false, false);
-    library_moves(pool, chosen, node, &mut moved);
-    moved == (true, true)
-}
-
-fn library_moves(pool: u32, chosen: u32, node: &Node, moved: &mut (bool, bool)) {
     use kir::Destination as D;
-    match node {
-        Node::Do(kir::Verb::Move {
+    let mut moved = (false, false);
+    let Ok(()) = node.try_walk(kir::Edges::BODIES, &mut |node| {
+        if let Node::Do(kir::Verb::Move {
             what: kir::SetExpr::Revealed { var, except, .. },
             to:
                 D::OwnerLibraryTop
                 | D::OwnerLibraryBottom
                 | D::OwnerLibraryBottomRandom
                 | D::OwnerLibraryShuffled,
-        }) => {
+        }) = node
+        {
             if *var == chosen {
                 moved.0 = true;
             } else if *var == pool && *except == Some(chosen) {
                 moved.1 = true;
             }
         }
-        Node::Do(_) | Node::Delayed { .. } | Node::Reflexive { .. } => {}
-        Node::Seq(members) => members
-            .iter()
-            .for_each(|member| library_moves(pool, chosen, member, moved)),
-        Node::If {
-            then, otherwise, ..
-        } => {
-            library_moves(pool, chosen, then, moved);
-            if let Some(otherwise) = otherwise {
-                library_moves(pool, chosen, otherwise, moved);
-            }
-        }
-        Node::Choose { body, .. }
-        | Node::ForEach { body, .. }
-        | Node::Inspect { body, .. }
-        | Node::Optional { node: body, .. }
-        | Node::UnlessPays { node: body, .. }
-        | Node::IfPays { node: body, .. }
-        | Node::Repeat { body, .. } => library_moves(pool, chosen, body, moved),
-    }
+        Ok::<(), std::convert::Infallible>(())
+    });
+    moved == (true, true)
 }
 
 /// Whether `node` moves the cards `chosen` binds into a hidden zone
 /// (CR 400.2).
 fn hides(chosen: u32, node: &Node) -> bool {
     use kir::Destination as D;
-    match node {
-        Node::Do(kir::Verb::Move { to, .. }) => {
-            matches!(
-                to,
-                D::OwnerHand
+    node.any_along(kir::Edges::BODIES, &mut |node| {
+        matches!(
+            node,
+            Node::Do(kir::Verb::Move {
+                to: D::OwnerHand
                     | D::OwnerLibraryTop
                     | D::OwnerLibraryBottom
                     | D::OwnerLibraryBottomRandom
                     | D::OwnerLibraryShuffled
-                    | D::OneTappedRestOwnerHand
-            ) && kir::bound_reads(node).is_none_or(|reads| reads.contains(&chosen))
-        }
-        Node::Do(_) | Node::Delayed { .. } | Node::Reflexive { .. } => false,
-        Node::Seq(members) => members.iter().any(|member| hides(chosen, member)),
-        Node::If {
-            then, otherwise, ..
-        } => hides(chosen, then) || otherwise.as_deref().is_some_and(|node| hides(chosen, node)),
-        Node::Choose { body, .. }
-        | Node::ForEach { body, .. }
-        | Node::Inspect { body, .. }
-        | Node::Optional { node: body, .. }
-        | Node::UnlessPays { node: body, .. }
-        | Node::IfPays { node: body, .. }
-        | Node::Repeat { body, .. } => hides(chosen, body),
-    }
+                    | D::OneTappedRestOwnerHand,
+                ..
+            })
+        ) && kir::bound_reads(node).is_none_or(|reads| reads.contains(&chosen))
+    })
 }

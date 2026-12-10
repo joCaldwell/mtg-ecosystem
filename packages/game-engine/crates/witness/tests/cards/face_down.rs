@@ -148,8 +148,8 @@ fn face_down_characteristics_privacy_reveal_and_reversal() {
         exec(&mut g, "settle_stack");
         [stack, [g.observe_seat(1), g.observe_seat(0)]]
     });
-    for s in 0..2 {
-        assert!(views[0][s][0] == views[1][s][0] && views[0][s][1] != views[1][s][1]);
+    for (a, b) in views[0].iter().zip(&views[1]) {
+        assert!(a[0] == b[0] && a[1] != b[1]);
     }
 
     // Leaving battlefield reveals to hand (known_searched_hand) and graveyard; reversed cast stays unrevealed.

@@ -238,6 +238,7 @@ mod tests {
             let p: Vec<_> = l.split('|').collect();
             assert!(q(p[0]).halved(false) == q(p[1]) && q(p[0]).halved(true) == q(p[2]));
         }
+        #[allow(clippy::type_complexity)]
         let ops: [(fn(&mut Quantity, &Quantity), i64, i64, &str); 4] = [
             (Quantity::add, i64::MAX, 1, "9223372036854775808"),
             (Quantity::subtract, i64::MIN, 1, "-9223372036854775809"),

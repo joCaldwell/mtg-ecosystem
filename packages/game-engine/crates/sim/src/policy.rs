@@ -43,11 +43,9 @@ fn empty_policy_view() -> mtg_core::PermittedView {
     else {
         panic!()
     };
-    (
-        o.view.objects.clear(),
-        o.view.stack.clear(),
-        o.view.commanders.clear(),
-    );
+    o.view.objects.clear();
+    o.view.stack.clear();
+    o.view.commanders.clear();
     o.view
 }
 

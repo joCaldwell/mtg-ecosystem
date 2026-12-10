@@ -660,7 +660,8 @@ fn source_change(change: &ResolvedChange) -> bool {
         | ResolvedChange::AddTypes { .. }
         | ResolvedChange::AllCreatureTypes
         | ResolvedChange::Colors { .. }
-        | ResolvedChange::Controller { .. } => true,
+        | ResolvedChange::Controller { .. }
+        | ResolvedChange::Owners => true,
         ResolvedChange::PowerToughness { .. } | ResolvedChange::SetPowerToughness { .. } => true,
         ResolvedChange::AddKeywords { .. } | ResolvedChange::GrantAbility { .. } => true,
     }

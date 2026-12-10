@@ -153,25 +153,15 @@ fn printed_alternative_terms(terms: &[CostTerm], spell: Option<&SpellProgram>) -
 }
 
 fn paid_cost_reads<'a>(c: &'a kir::Cond, out: &mut Vec<&'a str>) {
-    match c {
-        kir::Cond::Compare { .. } => {
-            if let Some(identity) =
+    let Ok(()) = c.try_walk(&mut |c| {
+        if let kir::Cond::Compare { .. } = c
+            && let Some(identity) =
                 kir::HistoryQuery::compared(c).and_then(|(query, _, _)| query.paid_identity())
-            {
-                out.push(identity);
-            }
+        {
+            out.push(identity);
         }
-        kir::Cond::Not { condition } | kir::Cond::AnyPlayer { condition, .. } => {
-            paid_cost_reads(condition, out)
-        }
-        kir::Cond::All { conditions } => conditions.iter().for_each(|c| paid_cost_reads(c, out)),
-        kir::Cond::Exists { .. }
-        | kir::Cond::Among { .. }
-        | kir::Cond::Designated { .. }
-        | kir::Cond::Decision { .. }
-        | kir::Cond::Satisfies { .. }
-        | kir::Cond::Measured { .. } => {}
-    }
+        Ok::<(), std::convert::Infallible>(())
+    });
 }
 
 /// The optional-cost identities a node reads. The engine announces all
@@ -179,9 +169,7 @@ fn paid_cost_reads<'a>(c: &'a kir::Cond, out: &mut Vec<&'a str>) {
 /// (CR 601.2c, 702.33d).
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<(), String> {
-    match node {
-        kir::Node::Do(_) => Ok(()),
-        kir::Node::Seq(nodes) => nodes.iter().try_for_each(|n| cost_conditions(n, out)),
+    node.try_walk(kir::Edges::RESOLUTION, &mut |node| match node {
         kir::Node::If {
             condition,
             then,
@@ -197,36 +185,16 @@ fn cost_conditions<'a>(node: &'a kir::Node, out: &mut Vec<&'a str>) -> Result<()
             {
                 return cell("target", "cost_conditional_announcement");
             }
-            cost_conditions(then, out)?;
-            if let Some(otherwise) = otherwise {
-                cost_conditions(otherwise, out)?;
-            }
             Ok(())
         }
-        kir::Node::Optional { node, .. }
-        | kir::Node::UnlessPays { node, .. }
-        | kir::Node::IfPays { node, .. } => cost_conditions(node, out),
-        kir::Node::Choose {
-            domain: kir::ChoiceDomain::Instructions { options },
-            body,
-            ..
-        } => {
-            for option in options {
-                cost_conditions(option, out)?;
-            }
-            cost_conditions(body, out)
-        }
-        kir::Node::ForEach { body, .. }
-        | kir::Node::Choose { body, .. }
-        | kir::Node::Inspect { body, .. } => cost_conditions(body, out),
         // Later passes run only while `again` holds, so a paid-cost read in it
         // gates the body like an If condition does.
-        kir::Node::Repeat { body, again, .. } => {
+        kir::Node::Repeat { again, .. } => {
             paid_cost_reads(again, out);
-            cost_conditions(body, out)
+            Ok(())
         }
-        kir::Node::Delayed { .. } | kir::Node::Reflexive { .. } => Ok(()),
-    }
+        _ => Ok(()),
+    })
 }
 
 fn is_entry_effect_move(instruction: &Instruction) -> bool {
@@ -737,14 +705,20 @@ fn validate_target_bindings(
                                 if slots.iter().copied().eq(0..count as u32)))
         };
         // CR 400.7, 608.2b-c: whole-group instructions in turn ("tap them and
-        // put a stun counter on each of them"). Every one before the last
-        // keeps each member the same object, so each acts on the legal
-        // members still there.
+        // put a stun counter on each of them", "get +2/+2 and gain flying",
+        // "deal 1 damage to each; they can't block").
+        // Every one before the last keeps each member the same object, so
+        // each acts on the legal members still there.
         let keeps = |node: &kir::Node| {
             matches!(
                 node,
                 kir::Node::Do(
-                    kir::Verb::Tap { .. } | kir::Verb::Untap { .. } | kir::Verb::PutCounters { .. }
+                    kir::Verb::Tap { .. }
+                        | kir::Verb::Untap { .. }
+                        | kir::Verb::PutCounters { .. }
+                        | kir::Verb::Damage { .. }
+                        | kir::Verb::Continuous { .. }
+                        | kir::Verb::RestrictCombat { .. }
                 )
             )
         };
@@ -1489,6 +1463,16 @@ fn keyword(d: &Definition, k: KeywordAbility) -> bool {
     }
 }
 
+/// CR 702.25a: the flanking marker and the flanking trigger come together.
+fn flanking(d: &Definition) -> Result<(), String> {
+    if d.keywords.contains(&KeywordAbility::Flanking)
+        != d.triggered.iter().any(TriggeredAbility::is_flanking)
+    {
+        return cell("keyword", "flanking");
+    }
+    Ok(())
+}
+
 /// Complete admission of a composed definition. Nothing here defers to a
 /// whole-card family, so a rejected row can never be reached another way.
 pub(crate) fn validate<T>(
@@ -1496,12 +1480,7 @@ pub(crate) fn validate<T>(
     archive: Option<&AcceptedArchive>,
     inspect_source: impl FnOnce(&serde_json::Value) -> T,
 ) -> Result<T, String> {
-    // CR 702.25a: the flanking marker and the flanking trigger come together.
-    if d.keywords.contains(&KeywordAbility::Flanking)
-        != d.triggered.iter().any(TriggeredAbility::is_flanking)
-    {
-        return cell("keyword", "flanking");
-    }
+    flanking(d)?;
     let p = &d.provenance;
     let source: serde_json::Value = strict_read(&p.source_json)?;
     let abilities_json = match &d.back_face {
@@ -1521,14 +1500,43 @@ pub(crate) fn validate<T>(
     {
         return Err("invalid source/AST provenance".into());
     }
+    admit(d, Some(&source))?;
+    Ok(inspect_source(&source))
+}
+
+/// The same admission for a bulk catalog definition, whose source text the
+/// producer moved to the pinned `provenance.json` sidecar after checking it.
+/// Every check but agreement with that printed source runs here; a sidecar
+/// reader attaches the text and runs [`validate`].
+pub(crate) fn validate_detached(d: &Definition) -> Result<(), String> {
+    flanking(d)?;
+    let p = &d.provenance;
+    let detached = |p: &SourceProvenance| p.source_json.is_empty() && p.abilities_json.is_empty();
+    if !detached(p)
+        || d.back_face
+            .as_ref()
+            .is_some_and(|back| !detached(&back.provenance))
+        || !accepted_provenance(&p.archive_manifest_sha256, &p.parser_sha256)
+        || !bulk_catalog::is_sha256(&p.source_sha256)
+        || !bulk_catalog::is_sha256(&p.ast_sha256)
+    {
+        return Err("invalid detached source provenance".into());
+    }
+    admit(d, None)
+}
+
+/// Every admission check after the source/AST pins, against the printed
+/// `source` when it is attached.
+fn admit(d: &Definition, source: Option<&serde_json::Value>) -> Result<(), String> {
     // Scryfall's layout names the printed relationship of the two parts
     // (https://scryfall.com/docs/api/layouts); every other layout rejects.
-    let layout = match source["layout"].as_str() {
-        Some("modal_dfc") => FaceLayout::ModalDoubleFaced,
-        Some("transform") => FaceLayout::Transforming,
-        Some("adventure") => FaceLayout::Adventurer,
-        Some("split") => FaceLayout::Split,
-        _ => FaceLayout::Single,
+    let layout = match source.map(|source| source["layout"].as_str()) {
+        None => d.layout,
+        Some(Some("modal_dfc")) => FaceLayout::ModalDoubleFaced,
+        Some(Some("transform")) => FaceLayout::Transforming,
+        Some(Some("adventure")) => FaceLayout::Adventurer,
+        Some(Some("split")) => FaceLayout::Split,
+        Some(_) => FaceLayout::Single,
     };
     if d.layout != layout || d.back_face.is_some() == layout.is_single() {
         return Err("definition layout disagrees with its printed source".into());
@@ -1537,21 +1545,30 @@ pub(crate) fn validate<T>(
         if d.characteristics.front_face_mana_value.is_some() || adventure_subtype(d) {
             return Err("single-face definition has two-part characteristics".into());
         }
-        validate_face(d, &source)?;
-        return Ok(inspect_source(&source));
+        return validate_face(d, source);
     };
-    let printed = source["card_faces"]
-        .as_array()
-        .filter(|faces| faces.len() == 2)
-        .ok_or("two-part definition requires two printed faces")?;
+    let printed = source
+        .map(|source| {
+            source["card_faces"]
+                .as_array()
+                .filter(|faces| faces.len() == 2)
+                .ok_or("two-part definition requires two printed faces")
+        })
+        .transpose()?;
+    let printed_identity = source
+        .map(|source| {
+            serde_json::to_value(&d.characteristics.color_identity)
+                .map(|identity| source["color_identity"] != identity)
+        })
+        .transpose()
+        .map_err(|e| e.to_string())?;
     if !back.layout.is_single()
         || back.back_face.is_some()
         || back.oracle_id != d.oracle_id
         || back.characteristics.color_identity != d.characteristics.color_identity
-        || source["color_identity"]
-            != serde_json::to_value(&d.characteristics.color_identity).map_err(|e| e.to_string())?
-        || [d, back].into_iter().zip(printed).any(|(face, source)| {
-            source["name"] != face.name
+        || printed_identity == Some(true)
+        || [d, back].into_iter().enumerate().any(|(i, face)| {
+            printed.is_some_and(|printed| printed[i]["name"] != face.name)
                 || face.source_labels.is_none()
                 || face.flashback.is_some()
                 || !face.graveyard_costs.is_empty()
@@ -1622,10 +1639,12 @@ pub(crate) fn validate<T>(
         // CR 709.3–4: both parts must be complete spell programs.
         // Permanent splits, fused casts and Aftermath each need distinct rules.
         FaceLayout::Split => {
-            let unsupported_keyword = source["keywords"].as_array().is_some_and(|ks| {
-                ks.iter()
-                    .any(|k| matches!(k.as_str(), Some("Fuse" | "Aftermath")))
-            });
+            let unsupported_keyword = source
+                .and_then(|source| source["keywords"].as_array())
+                .is_some_and(|ks| {
+                    ks.iter()
+                        .any(|k| matches!(k.as_str(), Some("Fuse" | "Aftermath")))
+                });
             !unsupported_keyword
                 && [d, back].iter().all(|half| {
                     !permanent(half)
@@ -1645,13 +1664,14 @@ pub(crate) fn validate<T>(
         return Err("unsupported or inconsistent two-part definition".into());
     }
     let mut back_provenance = back.provenance.clone();
-    back_provenance.abilities_json.clone_from(&p.abilities_json);
-    if &back_provenance != p {
+    back_provenance
+        .abilities_json
+        .clone_from(&d.provenance.abilities_json);
+    if back_provenance != d.provenance {
         return Err("two-part source provenance differs by face".into());
     }
-    validate_face(d, &printed[0])?;
-    validate_face(back, &printed[1])?;
-    Ok(inspect_source(&source))
+    validate_face(d, printed.map(|printed| &printed[0]))?;
+    validate_face(back, printed.map(|printed| &printed[1]))
 }
 
 /// CR 716.2: the Adventure subtype marks an adventurer's inset spell.
@@ -1659,7 +1679,7 @@ fn adventure_subtype(d: &Definition) -> bool {
     d.characteristics.subtypes.iter().any(|s| s == "Adventure")
 }
 
-fn validate_face(d: &Definition, source: &serde_json::Value) -> Result<(), String> {
+fn validate_face(d: &Definition, source: Option<&serde_json::Value>) -> Result<(), String> {
     let c = &d.characteristics;
     if d.oracle_id.is_empty()
         || d.name.is_empty()
@@ -1671,7 +1691,8 @@ fn validate_face(d: &Definition, source: &serde_json::Value) -> Result<(), Strin
         return Err("invalid identity, characteristics, or capability closure".into());
     }
     if let Some(labels) = &d.source_labels
-        && (source["oracle_text"].as_str() != Some(labels.text.as_str())
+        && (source
+            .is_some_and(|source| source["oracle_text"].as_str() != Some(labels.text.as_str()))
             || labels.blocks.iter().any(|s| s.is_empty())
             || labels
                 .activated

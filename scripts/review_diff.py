@@ -385,10 +385,18 @@ def describe(old, new, path=''):
     return f'{path or "/"}: {json.dumps(old)[:160]} -> {json.dumps(new)[:160]}'
 
 
+def compiler_files(directory):
+    """Whole-archive compiler outputs: coverage, the bulk files (catalog, index, provenance, manifest), tiers."""
+    return {str(path.relative_to(directory)) for path in directory.rglob('*') if path.is_file()
+            and path.relative_to(directory).parts[0] in ('bulk', 'coverage', 'coverage.json', 'bulk-build.json', 'tiers.json')}
+
+
 def compare_file(base, head, relative):
     old, new = base / relative, head / relative
     if not new.is_file():
         return f'{relative}: missing at head'
+    if not old.is_file():
+        return f'{relative}: missing at base'
     if old.read_bytes() == new.read_bytes():
         return None
     if relative.endswith('.tsv'):
@@ -418,8 +426,7 @@ def identical(base, built, server):
         compiled = pool.submit(compile_outputs, sim, tier_scan, archive, head_out)
         pods = [pool.submit(pod_digests, binary, out) for binary, out in ((base_dir / 'mtg-sim', base_pods), (sim, head_out))]
         compiled.result()
-        files = sorted(str(path.relative_to(base_dir)) for path in base_dir.rglob('*') if path.is_file()
-                       and path.relative_to(base_dir).parts[0] in ('bulk', 'coverage', 'coverage.json', 'bulk-build.json', 'tiers.json'))
+        files = sorted(compiler_files(base_dir) | compiler_files(head_out))
         failures += [f'compiler {diff}' for diff in (compare_file(base_dir, head_out, name) for name in files) if diff]
         old, new = (job.result() for job in pods)
         if old != new:

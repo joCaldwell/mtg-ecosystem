@@ -135,14 +135,14 @@ fn targets_amounts_players_destinations_groups_and_bound_x() {
 
     let s = serde_json::from_str(r#"{"steps":[{"effect":"pump","what":{"ref":"target","filter":{"types":["creature"],"control":"you"},"count":{"amount":"fixed","value":2},"selectionId":"line:0:1"},"power":{"sign":1,"amount":{"amount":"fixed","value":2}},"toughness":{"sign":1,"amount":{"amount":"fixed","value":2}},"duration":{"duration":"end-of-turn"}},{"effect":"gain-abilities","what":{"ref":"target","filter":{"types":["creature"],"control":"you"},"count":{"amount":"fixed","value":2},"selectionId":"line:0:1"},"abilities":[{"gained":"keyword","keyword":{"keyword":"flying"}}],"duration":{"duration":"end-of-turn"}}]}"#).unwrap();
     let p = run_s(s, Context::Spell).unwrap();
-    let slots: Vec<_> = p
+    // CR 608.2f, 613.7b: each change is one effect over both members.
+    let whole: Vec<_> = p
         .instructions
         .iter()
-        .map(|Instruction::Kernel { node, .. }| node.group_leaf_slot())
+        .map(|Instruction::Kernel { node, .. }| node.batches_targets(2))
         .collect();
     assert!(
-        (p.target_group(), p.has_optional_targets()) == (Some(2), false)
-            && slots == [Some(0), Some(1), Some(0), Some(1)]
+        (p.target_group(), p.has_optional_targets()) == (Some(2), false) && whole == [true, true]
     );
     let dmg = serde_json::from_str(r#"{"steps":[{"effect":"damage","source":{"ref":"this","noun":"creature"},"amount":{"amount":"fixed","value":3},"to":{"to":"object","ref":{"ref":"target","filter":{"types":["creature"]},"count":{"amount":"fixed","value":2},"selectionId":"line:0:8"}}}]}"#).unwrap();
     assert!(

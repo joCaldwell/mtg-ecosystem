@@ -97,6 +97,7 @@ fn rakdos_guildmage_and_doubling_season_created_captures() {
             serde_json::to_value(g.obj(2)).unwrap(),
             serde_json::to_value(g.obj(0)).unwrap(),
         );
+        #[allow(clippy::type_complexity)]
         let edits: [&dyn Fn(&mut Vec<serde_json::Value>); 4] = [
             &|c| drop(c.pop()),
             &Vec::clear,

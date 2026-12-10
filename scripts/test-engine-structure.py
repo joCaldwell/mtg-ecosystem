@@ -122,7 +122,7 @@ class StructureTests(unittest.TestCase):
             write('core', '[features]\ntestkit = []\n')
             write('witness', '[dependencies]\nmtg-core = {path="../core", features=["testkit"]}\n'
                   '[dev-dependencies]\nmtg-sim = {path="../sim", features=["testkit"]}\n')
-            write('sim', '[dependencies]\nmtg-core = {path="../core"}\n[features]\ntestkit = []\n')
+            write('sim', '[dependencies]\nmtg-core = {path="../core"}\n[features]\ntestkit = ["mtg-core/testkit"]\n')
             self.assertEqual([], structure.testkit_errors(root))
             write('core', '[features]\ntestkit = []\n[dev-dependencies]\nmtg-sim = {path="../sim", features=["testkit"]}\n')
             self.assertIn('enables mtg-sim/testkit', structure.testkit_errors(root)[0])
