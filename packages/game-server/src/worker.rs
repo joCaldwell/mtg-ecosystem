@@ -278,6 +278,8 @@ pub struct Worker {
     halted: bool,
     automation: Option<crate::policy::Seats>,
     last_automated: Option<Instant>,
+    /// STEP_BUDGET; a test shortens it to bound every step.
+    step_budget: std::time::Duration,
     /// Answers each seat asked the host to give (autopilot.rs); volatile.
     autopilot: [crate::autopilot::Autopilot; 4],
     catalog: std::sync::Arc<Catalog>,
@@ -547,6 +549,7 @@ impl Worker {
             ),
             automation: None,
             last_automated: None,
+            step_budget: STEP_BUDGET,
             autopilot: Default::default(),
             catalog: kept.clone(),
             halted: false,
@@ -701,6 +704,7 @@ impl Worker {
             halted: false,
             automation: None,
             last_automated: None,
+            step_budget: STEP_BUDGET,
             autopilot: Default::default(),
             catalog: kept.clone(),
         })
@@ -1214,35 +1218,45 @@ impl Worker {
         let pace = seats.automation.pace;
         let (mut answered, mut advances) = (0, 0);
         let started = Instant::now();
+        // The last thing done was an autopilot answer, not yet advanced past.
+        let mut piloted = false;
         loop {
             if self.halted {
                 return Ok(false);
             }
-            if answered >= AUTOMATED_STEPS
-                || advances >= 4 * AUTOMATED_STEPS
-                || started.elapsed() >= STEP_BUDGET
-            {
-                return Ok(true);
-            }
+            // A step does one thing at least before its bounds end it.
+            let spent = answered + advances > 0
+                && (answered >= AUTOMATED_STEPS
+                    || advances >= 4 * AUTOMATED_STEPS
+                    || started.elapsed() >= self.step_budget);
             match self.host.phase {
                 WorkerPhase::Running => {
+                    if spent && !piloted {
+                        return Ok(true);
+                    }
                     self.advance(Instant::now())?;
                     advances += 1;
+                    piloted = false;
                     continue;
                 }
                 WorkerPhase::Waiting => {}
                 _ => break,
             }
-            // A seat's own autopilot answers first and is never paced: the
-            // decisions it answers never reach a step boundary.
+            // A seat's own autopilot answers first, past the soft bound, and
+            // is never paced: the decisions it answers never reach a step
+            // boundary, so the client never sees one open and answers it too.
             if let Some((seat, token, answer)) = self.piloted(seats)? {
                 answered += 1;
-                if !self.piloted_answer(seat, token.clone(), answer)? {
+                piloted = self.piloted_answer(seat, token.clone(), answer)?;
+                if !piloted {
                     let pilot = &mut self.autopilot[usize::from(seat)];
                     pilot.pay = None;
                     pilot.skip = Some(token);
                 }
                 continue;
+            }
+            if spent {
+                return Ok(true);
             }
             let Some(seat) =
                 (0..4u8).find(|&s| seats.automated(s) && self.host.ready[usize::from(s)])
@@ -2148,6 +2162,8 @@ mod tests {
             seats: [false, true, true, true],
             pace: Duration::ZERO,
         }));
+        // Every step ends at its bound, so each can publish.
+        worker.step_budget = Duration::ZERO;
         let pilot = |worker: &mut Worker, pay: Option<AutoPay>| {
             let mut paying = false;
             let request = AutopilotRequest {
@@ -2170,11 +2186,22 @@ mod tests {
             (status, paying)
         };
         let run = |worker: &mut Worker, mut status: ExecutionStatus| {
-            for _ in 0..1000 {
+            for _ in 0..10_000 {
                 if !matches!(status, ExecutionStatus::Running) {
                     return status;
                 }
                 status = worker.step(Instant::now(), Worker::advance).unwrap();
+                // One stop: no committed step, bounded ones included, shows
+                // the human an empty-stack priority but its Main 1.
+                if let crate::protocol::ResumeState::Available { observation: o } =
+                    worker.resume(0).unwrap().state
+                    && o.view.stack.is_empty()
+                    && o.decision
+                        .is_some_and(|d| matches!(d.reason, Reason::Priority))
+                {
+                    let turn = (o.view.turn.step, o.view.turn_owner);
+                    assert_eq!(turn, (TurnStep::PrecombatMain, o.view.viewer));
+                }
             }
             panic!("worker progress limit");
         };
@@ -2185,14 +2212,6 @@ mod tests {
             assert!(matches!(status, ExecutionStatus::Waiting));
             let observation = observe(&worker.game, 0).unwrap();
             let decision = observation.decision.clone().unwrap();
-            let view = &observation.view;
-            // One stop: an empty-stack priority reaches the human only there.
-            if id > 0 && matches!(decision.reason, Reason::Priority) && view.stack.is_empty() {
-                assert_eq!(
-                    (view.turn.step, view.turn_owner),
-                    (TurnStep::PrecombatMain, view.viewer)
-                );
-            }
             if let Some(PaymentAdvice::Answer { stack, .. } | PaymentAdvice::Plan { stack, .. }) =
                 payment_advice(&worker.catalog, &observation)
             {
@@ -2223,7 +2242,10 @@ mod tests {
                 seed: 0,
                 deadline: Instant::now(),
             };
-            let answer = human.decide(&input).unwrap();
+            // The human passes turn 1, so bot turns run before it pays.
+            let pass = crate::autopilot::offered_pass(&decision);
+            let pass = pass.filter(|_| observation.view.turn.number == 1);
+            let answer = pass.unwrap_or_else(|| human.decide(&input).unwrap());
             let request = request(
                 &worker,
                 0,
