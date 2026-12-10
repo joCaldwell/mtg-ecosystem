@@ -1,6 +1,6 @@
 //! The SDK builds from a tracked copy of this binary's schema exports
 //! (`packages/game-server/sdk/schema/`), so a change that moves either export
-//! must refresh that copy and the SDK pins in the same commit.
+//! must refresh that copy in the same commit.
 
 use std::path::Path;
 use std::process::Command;

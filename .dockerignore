@@ -18,8 +18,6 @@
 !packages/game/web/src/**
 !packages/game/server/**
 !packages/game/shared/**
-!packages/game/generated/sdk-identity.ts
-!packages/game/sdk-qualification.json
 !packages/game-server/sdk/package.json
 !packages/game-server/sdk/package-lock.json
 !packages/game-server/sdk/tsconfig.json

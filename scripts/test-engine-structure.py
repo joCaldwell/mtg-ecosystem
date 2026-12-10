@@ -80,20 +80,18 @@ class StructureTests(unittest.TestCase):
         self.assertIsNone(structure.artifact_reason('src/engine.rs', 2**22, b'// source'))
 
     def test_sdk_build_outputs_are_never_tracked(self):
-        self.assertIsNone(structure.artifact_reason('packages/game/generated/sdk-identity.ts', 10, b'export {};'))
         self.assertIsNone(structure.artifact_reason('packages/game-server/sdk/schema/protocol.schema.json', 2**20, b'{}'))
         for path in ('packages/game-server/sdk/dist/browser.js',
                      'packages/game-server/sdk/dist/types/generated/validators.d.ts',
                      'packages/game-server/sdk/generated/validators.js',
                      'packages/game/generated/other.json',
-                     'packages/game/generated/sdk-identity.ts/other.json',
                      'generated/foo.json', 'packages/multiverse/dist/app.js'):
             with self.subTest(path=path):
                 self.assertEqual('generated/cache directory', structure.artifact_reason(path, 2, b'{}'))
         for prefix in (b'\x7fELF', b'\x00asm', b'SQLite format 3\x00'):
             with self.subTest(prefix=prefix):
                 self.assertEqual('native/Wasm executable or SQLite database',
-                                 structure.artifact_reason('packages/game/generated/sdk-identity.ts', len(prefix), prefix))
+                                 structure.artifact_reason('packages/game/web/asset.bin', len(prefix), prefix))
 
     def test_only_env_ffi_can_relax_unsafe(self):
         with tempfile.TemporaryDirectory() as tmp:

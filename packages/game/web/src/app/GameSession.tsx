@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { browserCommandSession } from '../session/effects/browser.ts';
-import { protocolSchemaHash } from '../../../generated/sdk-identity.ts';
+import { browserCommandSession, PROTOCOL_SCHEMA_SHA256 } from '../session/effects/browser.ts';
 import { LiveSessionTable } from './LiveSessionTable.tsx';
 import { ownOriginImages } from '../presentation/live-play.ts';
 import { TableBar } from '@multiverse/game-ui';
@@ -24,7 +23,7 @@ export interface GameSessionProps {
   readonly back?: LiveBack | undefined;
 }
 function OwnedGameSession({ gameId, bootstrapFile, headingLevel = 2, stopped, requestFetch, cardImages, account, back }: GameSessionProps) {
-  const [session] = useState(() => browserCommandSession(protocolSchemaHash, {
+  const [session] = useState(() => browserCommandSession(PROTOCOL_SCHEMA_SHA256, {
     endpoint: `/api/games/${gameId}/native`, ...(requestFetch ? { requestFetch } : {}),
   }));
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);

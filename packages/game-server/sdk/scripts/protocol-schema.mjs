@@ -1,6 +1,7 @@
 // The tracked Rust export (`mtg-server schema` and `bootstrap-schema` stdout,
 // byte for byte) and the envelope both its writer and the generator accept.
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const sdk = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -8,6 +9,10 @@ export const trackedSchema = {
   protocol: path.join(sdk, 'schema/protocol.schema.json'),
   bootstrap: path.join(sdk, 'schema/bootstrap.schema.json'),
 };
+// The one schema identity: SHA-256 of snapshot bytes (a file read or a `git show`
+// blob). The SDK build, the qualification checks, the site build and the release
+// script all call it; no hash of the schema is stored anywhere.
+export const schemaSha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 // Operation identities describe supported SDK semantics. Paths and methods
 // themselves are exported by Rust; no parallel endpoint strings live in client.
 const operations = {
