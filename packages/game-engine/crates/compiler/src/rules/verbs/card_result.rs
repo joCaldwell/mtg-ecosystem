@@ -467,6 +467,10 @@ pub(crate) enum ResultFamily {
     Exile,
     /// CR 400.3: a move to a hand or onto the battlefield.
     Return,
+    /// CR 701.8a: the permanents a destruction moved off the battlefield.
+    Destroy,
+    /// CR 701.21a.
+    Sacrifice,
 }
 
 impl ResultFamily {
@@ -481,7 +485,9 @@ impl ResultFamily {
                     ..
                 },
             ) => verb.is_evaluated(),
-            (Self::Exile, Verb::ExileLibraryTop { .. }) => true,
+            (Self::Exile, Verb::ExileLibraryTop { .. })
+            | (Self::Destroy, Verb::Destroy { .. })
+            | (Self::Sacrifice, Verb::Sacrifice { .. }) => true,
             (
                 Self::Return,
                 Verb::Move {
@@ -499,6 +505,7 @@ impl ResultFamily {
 /// by its own operand lowerer.
 pub(crate) fn card_result(
     filter: &ast::ObjectFilter,
+    context: Context,
 ) -> Result<Option<(ResultFamily, Pred)>, Failure> {
     use ast::ObjectRelationEventResultEvent as Event;
     let Some(ast::ObjectRelation::EventResult(relation)) = filter.relation.as_deref() else {
@@ -516,6 +523,8 @@ pub(crate) fn card_result(
         }
         Event::Exile => ResultFamily::Exile,
         Event::Return => ResultFamily::Return,
+        Event::Destroy => ResultFamily::Destroy,
+        Event::Sacrifice => ResultFamily::Sacrifice,
         _ => return Ok(None),
     };
     if relation.scope != ast::ObjectRelationEventResultScope::ThisWay
@@ -526,7 +535,15 @@ pub(crate) fn card_result(
     }
     let mut filter = filter.clone();
     filter.relation = None;
-    Ok(Some((family, crate::operands::lower_card_filter(&filter)?)))
+    // CR 608.2h: a permanent that left the battlefield is read as it last
+    // existed there, so its filter is a permanent's.
+    let filter = match family {
+        ResultFamily::Destroy | ResultFamily::Sacrifice => {
+            crate::operands::lower_permanent_filter(&filter, &PlayerExpr::you(context))?
+        }
+        _ => crate::operands::lower_card_filter(&filter)?,
+    };
+    Ok(Some((family, filter)))
 }
 
 /// Select one direct producer in the same written sequence. Where any
@@ -630,7 +647,7 @@ pub(super) fn linked_count(
         }));
     }
 
-    let Some((family, filter)) = card_result(filter)? else {
+    let Some((family, filter)) = card_result(filter, cx.context)? else {
         return Ok(None);
     };
     link(cx, family)?;
