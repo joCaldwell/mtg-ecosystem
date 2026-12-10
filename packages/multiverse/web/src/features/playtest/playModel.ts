@@ -1,3 +1,4 @@
+import { commanderDamageBadge, commanderTaxMark, counterBadge as sharedCounterBadge, facePair, printedStats } from "@multiverse/game-ui/badges";
 import type { PlayBadge, PlayCard, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel } from "@multiverse/game-ui";
 // The pure model entry: Node loads this module in tests, without game-ui's components.
 import { exiledFaceDown, foretoldMark } from "@multiverse/game-ui/model";
@@ -75,23 +76,19 @@ export function publicNames(view: PlaytestView): (id: string) => string {
 export function printedCard(view: PlaytestView, oracleId: string): PlayCard | null {
   const card = view.session.cards[oracleId];
   if (!card) return null;
-  return { id: `printed:${oracleId}`, face: playFace(card, 0), otherFace: card.faces.length > 1 ? playFace(card, 1) : null };
+  return { id: `printed:${oracleId}`, ...facePair(playFaces(card), 0) };
 }
 
 function playFace(card: TableCard, face: number): PlayFace {
   const f = faceOf(card, face);
-  const stats = f.power != null && f.toughness != null ? `${f.power}/${f.toughness}` : f.loyalty ?? null;
-  return { name: f.name || NAMELESS, image: faceImage(card, face), manaCost: f.mana_cost ?? null, typeLine: f.type_line ?? null, text: f.oracle_text ?? null, stats };
+  return { name: f.name || NAMELESS, image: faceImage(card, face), manaCost: f.mana_cost ?? null, typeLine: f.type_line ?? null, text: f.oracle_text ?? null, stats: printedStats(f) };
 }
+/** Every printed face of a card; a one-faced card has just the card. */
+const playFaces = (card: TableCard): PlayFace[] => (card.faces.length ? card.faces : [card]).map((_, i) => playFace(card, i));
 
+/** The shared counter badge, named as the playtest model names its kinds. */
 export function counterBadge(key: string, value: number, adjustable: boolean): PlayBadge {
-  const label = counterLabel(key);
-  const base = { key, value, adjustable, label: `${label} counters` };
-  if (key === "p1p1") return { ...base, short: label, tone: "good" };
-  if (key === "m1m1") return { ...base, short: label, tone: "bad" };
-  if (key === "loyalty") return { ...base, short: "", icon: "loyalty", tone: "loyalty" };
-  if (key === "shield") return { ...base, short: label, icon: "shield" };
-  return { ...base, short: label };
+  return sharedCounterBadge(key, counterLabel(key), value, adjustable);
 }
 
 /** A permanent's current power/toughness when a set value or +1/+1 and
@@ -116,11 +113,7 @@ export function liveStats(
 }
 
 export function taxMark(obj: TableObject): PlayBadge | null {
-  // CR 903.8 (2026-11-06): {2} more for each previous cast from the command zone.
-  // Shown from the first cast on; until then there is no tax to pay.
-  return obj.role === "commander" && obj.cast_count > 0
-    ? { key: "tax", short: "Tax", label: "Commander tax", value: obj.cast_count * 2, icon: "tax", tone: "accent" }
-    : null;
+  return obj.role === "commander" ? commanderTaxMark(obj.cast_count) : null;
 }
 
 /** Whether a seat's deck has a companion: its companion zone stays a
@@ -211,7 +204,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     // A foretold card may be cast from the next turn on, any seat's (CR 702.143a).
     if (obj.foretold) marks.push(foretoldMark(obj.foretold.turn, f.turn !== obj.foretold.turn || f.active !== obj.foretold.seat));
     const down = onField && obj.face_down;
-    const otherIndex = !down && tc.faces.length > 1 ? (obj.face === 0 ? 1 : 0) : null;
+    const faces = down ? null : facePair(playFaces(tc), obj.face);
     const host = obj.attached_to && zoneOf.get(obj.attached_to) === "battlefield" ? obj.attached_to : null;
     const tucked = onField ? attachments.get(id) ?? [] : [];
     const facts = [
@@ -227,9 +220,9 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const stats = down ? liveStats(FACE_DOWN_STATS, obj) ?? "2/2" : onField ? liveStats(faceOf(tc, obj.face), obj) : null;
     const shown: PlayCard = {
       id,
-      face: down ? { ...FACE_DOWN, name: nameOf(id) } : playFace(tc, obj.face),
+      face: faces?.face ?? { ...FACE_DOWN, name: nameOf(id) },
       hiddenFace: down ? playFace(tc, obj.face) : null,
-      otherFace: otherIndex === null ? null : playFace(tc, otherIndex),
+      otherFace: faces?.otherFace ?? null,
       tapped: onField && obj.tapped,
       token: obj.token,
       // Who may see and act on it is its own controller's, wherever it sits
@@ -245,6 +238,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       liveStats: stats,
       facts,
       faceDown: down,
+      ...(onField && obj.phased_out ? { phasedOut: true } : {}),
       // Identical permanents group, tapped or not (the tapped ones lie turned
       // over the rest, game-ui tappedParts), attackers apart from the rest whichever
       // seat each attacks (the stack's badge counts each); anything attached, a commander, a card
@@ -252,7 +246,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // cards are the same) stays on its own. The key is a structured tuple,
       // so no free-text name can collide with another field.
       stackKey: onField && !host && !tucked.length && obj.role === "card" && !manual && !down
-        ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, obj.controller, obj.owner, obj.summoning_sick, obj.attacking !== null,
+        ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, obj.summoning_sick, obj.attacking !== null,
           Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       attachments: tucked.map(card),
@@ -311,8 +305,6 @@ export function combatPreview(view: PlaytestView, seat: number):
 }
 /** A seat's name in a pill: "Opponent 3" reads "Opp 3". */
 const pillName = (name: string) => name.replace(/^Opponent\b/, "Opp");
-/** A commander's name for a narrow badge: the part before a comma. */
-const shortName = (name: string) => name.split(",")[0]!.trim();
 export const DAMAGE_KEY = "damage:";
 
 export function buildModel(view: PlaytestView, options: ModelOptions): PlayTableModel {
@@ -346,11 +338,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     return commanders.filter((id) => {
       const o = f.objects[id];
       return (o.owner === side && o.owner !== seat) || (taken[id] ?? 0) > 0 || (o.owner === seat && o.controller !== seat);
-    }).map((id) => {
-      const name = commanderName(id), value = taken[id] ?? 0;
-      return { key: `${DAMAGE_KEY}${id}`, short: shortName(name), label: `Commander damage from ${name}`, value, adjustable: live,
-        tone: value >= 15 ? "bad" as const : "accent" as const };
-    });
+    }).map((id) => commanderDamageBadge(`${DAMAGE_KEY}${id}`, commanderName(id), taken[id] ?? 0, live));
   };
   const counters = (seat: number, live: boolean): PlayBadge[] => {
     const held = playerState(view, seat).counters as Partial<Record<string, number>>;
@@ -371,7 +359,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     return preview && ("refused" in preview ? preview : {
       life: preview.life,
       damage: preview.damage,
-      commander: preview.commander.map(({ id, value }) => ({ key: `${DAMAGE_KEY}${id}`, short: shortName(commanderName(id)), value,
+      commander: preview.commander.map(({ id, value }) => ({ ...commanderDamageBadge(`${DAMAGE_KEY}${id}`, commanderName(id), value),
         label: `${value} commander damage from ${commanderName(id)} on combat damage`, tone: "bad" as const })),
     });
   };

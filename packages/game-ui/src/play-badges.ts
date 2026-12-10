@@ -1,0 +1,44 @@
+import type { PlayAmount, PlayBadge, PlayCard, PlayFace } from './play-model.ts';
+
+/** Badges and faces both tables build the same way; each host supplies its
+ * own numbers and names. */
+
+/** A counter on a card. Keys are canonical counter kinds: `p1p1`, `m1m1`,
+ * `loyalty` and `shield` have their own tone or icon; any other key is a
+ * plain badge named `label`. */
+export function counterBadge(key: string, label: string, value: PlayAmount, adjustable = false): PlayBadge {
+  const base = { key, value, adjustable, label: `${label} counters` };
+  if (key === 'p1p1') return { ...base, short: label, tone: 'good' };
+  if (key === 'm1m1') return { ...base, short: label, tone: 'bad' };
+  if (key === 'loyalty') return { ...base, short: '', icon: 'loyalty', tone: 'loyalty' };
+  if (key === 'shield') return { ...base, short: label, icon: 'shield' };
+  return { ...base, short: label };
+}
+
+const times = (value: PlayAmount, n: number): PlayAmount => typeof value === 'number' ? value * n : String(BigInt(value) * BigInt(n));
+
+/** CR 903.8: a commander costs {2} more for each previous cast from the
+ * command zone. Shown from the first cast on; until then there is no tax. */
+export function commanderTaxMark(casts: PlayAmount): PlayBadge | null {
+  return Number(casts) > 0 ? { key: 'tax', short: 'Tax', label: 'Commander tax', value: times(casts, 2), icon: 'tax', tone: 'accent' } : null;
+}
+
+/** Commander damage one commander dealt a player (CR 903.10a), named by the
+ * part of its name before a comma; it reads bad from 15 on, 21 being lethal. */
+export function commanderDamageBadge(key: string, name: string, value: PlayAmount, adjustable = false): PlayBadge {
+  return { key, short: name.split(',')[0]!.trim(), label: `Commander damage from ${name}`, value, adjustable,
+    tone: Number(value) >= 15 ? 'bad' : 'accent' };
+}
+
+/** Printed power/toughness, or loyalty when the face has none. */
+export function printedStats(face: { readonly power?: string | null; readonly toughness?: string | null; readonly loyalty?: string | null }): string | null {
+  return face.power != null && face.toughness != null ? `${face.power}/${face.toughness}` : face.loyalty ?? null;
+}
+
+/** A several-faced card's shown face and the other one the preview turns to
+ * (Shift): split halves, an adventure and its creature, a double-faced
+ * card's back. A one-faced card has no other face. */
+export function facePair(faces: readonly PlayFace[], shown: number): Pick<PlayCard, 'face' | 'otherFace'> {
+  const face = faces[shown] ?? faces[0]!;
+  return { face, otherFace: faces.length > 1 ? faces[shown === 0 ? 1 : 0] ?? null : null };
+}

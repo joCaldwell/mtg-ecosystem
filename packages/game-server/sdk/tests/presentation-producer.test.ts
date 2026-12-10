@@ -22,3 +22,10 @@ test('public Node producer packages original source authority and exact allowlis
   assert.ok(!build.runtime_inputs.includes('src/presentation-producer.mjs'));
   assert.equal(fs.readFileSync(new URL('../dist/presentation.schema.json', import.meta.url), 'utf8'), fs.readFileSync(new URL('../../tools/presentation.schema.json', import.meta.url), 'utf8'));
 });
+test('faces without their own art use the card-level shared image', () => {
+  const value = structuredClone(catalog), definition = value.definitions[0], source = JSON.parse(definition.provenance.source_json);
+  source.card_faces = [{ name: 'A' }, { name: 'B', image_uris: { normal: 'https://img.invalid/b.jpg' } }];
+  source.image_uris = { normal: 'https://img.invalid/shared.jpg' };
+  definition.provenance.source_json = JSON.stringify(source); definition.provenance.source_sha256 = sha256(definition.provenance.source_json);
+  assert.deepEqual(presentation(value).cards[0].faces.map((face: { image_url: string | null }) => face.image_url), ['https://img.invalid/shared.jpg', 'https://img.invalid/b.jpg']);
+});

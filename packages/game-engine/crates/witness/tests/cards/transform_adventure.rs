@@ -54,6 +54,9 @@ fn transforming_dfcs_activation_trigger_delayed_face_and_timestamp() {
         && e.source_transforms == 0));
     g.pass_until(|g, _| g.state.rules.stack.len() < 2);
     check(&g, "stack=1; transforms 0=1");
+    // The waiting activation keeps the front face's line after its source transformed.
+    let ability = g.observe_seat(1).view.stack.remove(0).ability.unwrap();
+    assert_eq!(ability.text.unwrap(), "{5}{G}{G}: Transform this creature.");
     g.checked_recoverable();
     assert_eq!(
         restore_snapshot(&g, &g.snapshot().unwrap()).state_digest(),

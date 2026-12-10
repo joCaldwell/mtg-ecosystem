@@ -198,6 +198,19 @@ test("library tools: draw from the bottom, mill, reveal and the revealed top car
   t.act({ type: "undo" });
   assert.equal(t.view.session.frame.player.top_revealed, false);
 });
+test("phasing by hand: battlefield only, saved until phased in or moved off, logged each way", () => {
+  const t = table();
+  const [a] = ids(t).hand;
+  t.act({ type: "move", ids: [a], zone: "battlefield" });
+  t.act({ type: "phasing", ids: [a], phased_out: true });
+  t.act({ type: "next-turn" });
+  assert.equal(t.view.session.frame.objects[a].phased_out, true);
+  t.act({ type: "phasing", ids: [a], phased_out: false });
+  t.act({ type: "phasing", ids: [a], phased_out: true });
+  t.act({ type: "move", ids: [a], zone: "graveyard" });
+  assert.equal(t.view.session.frame.objects[a].phased_out, undefined);
+  assert.deepEqual(shown(t).filter((e) => e.kind.startsWith("phase")).map((e) => e.kind), ["phase-out", "phase-in", "phase-out"]);
+});
 test("face-down permanents: battlefield only, a 2/2 in the creature row, revealed as they leave", () => {
   const t = table();
   const [a, b] = ids(t).hand;

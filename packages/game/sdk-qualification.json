@@ -5,6 +5,5 @@
   "server_build_id": "d919c8deb30ebffd4d2d9e92e546765b47c19ba6c16dc8147c24141b27587760",
   "profile": "commander-foundations-v1",
   "catalog_sha256": "cc6ebd32b78a0ee457e0df532e957d8dffe1fcd1fc3e49811a32db02cf3bae0a",
-  "observation_version": 119,
   "scope": "Native protocol 2 schema, generated SDK browser build and offline Foundations Worker captures."
 }

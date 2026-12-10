@@ -122,6 +122,11 @@ struct Table {
     /// [player] pays {X}" reads the sentence's bound X, and that X once its
     /// steps have lowered it ([`payment_reads_x`]).
     payment_x: HashMap<String, Option<mtg_contracts::kir::Amount>>,
+    /// CR 107.3f: each "If you do" sentence (an archive path) whose X only
+    /// its optional payment prints, that payment's step path, and the
+    /// variable the payment binds once the sentence has lowered
+    /// ([`payment_binds_x`]).
+    paid_x: HashMap<String, (String, Option<u32>)>,
 }
 
 impl Table {
@@ -819,6 +824,44 @@ pub(crate) fn defer_x_to_payment(sentence: &ast::Sentence, x: &mtg_contracts::ki
             }
             _ => false,
         }
+    })
+}
+
+/// CR 107.3f: the "If you do" sentence `body` (an archive path) reads the
+/// X that only the optional payment at `payment` prints; its payer chooses
+/// it as they start to pay.
+pub(crate) fn payment_binds_x(body: String, payment: String) {
+    BLOCK.with(|block| {
+        if let Some(table) = block.borrow_mut().as_mut() {
+            table.paid_x.insert(body, (payment, None));
+        }
+    });
+}
+
+/// The variable `sentence` reads as the X its payment's payer chooses,
+/// taken from `bind` and recorded for the payment's `IfPays`; `None` when
+/// no payment defines the sentence's X ([`payment_binds_x`]).
+pub(crate) fn bind_payment_x(sentence: &ast::Sentence, bind: impl FnOnce() -> u32) -> Option<u32> {
+    BLOCK.with(|block| {
+        let mut block = block.borrow_mut();
+        let table = block.as_mut()?;
+        let path = placed(table, sentence.steps.first()?)?;
+        let (sentence, _) = path.rsplit_once("/steps/")?;
+        let (_, var) = table.paid_x.get_mut(sentence)?;
+        Some(*var.insert(bind()))
+    })
+}
+
+/// The variable [`bind_payment_x`] recorded for the payment at `payment`
+/// (an archive step path).
+pub(crate) fn payment_x_var(payment: &str) -> Option<u32> {
+    BLOCK.with(|block| {
+        let block = block.borrow();
+        block
+            .as_ref()?
+            .paid_x
+            .values()
+            .find_map(|(at, var)| (at == payment).then_some(*var)?)
     })
 }
 

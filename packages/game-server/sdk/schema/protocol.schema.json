@@ -1021,11 +1021,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]).",
+            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]); `negated`: \"isn't of the chosen type\".",
             "properties": {
               "atom": {
                 "const": "chosen_value",
                 "type": "string"
+              },
+              "negated": {
+                "type": "boolean"
               },
               "var": {
                 "format": "uint32",
@@ -4851,11 +4854,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]).",
+            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]); `negated`: \"isn't of the chosen type\".",
             "properties": {
               "atom": {
                 "const": "chosen_value",
                 "type": "string"
+              },
+              "negated": {
+                "type": "boolean"
               },
               "var": {
                 "format": "uint32",
@@ -11431,6 +11437,15 @@
                   "required": {
                     "description": "A player who can pay must start payment.",
                     "type": "boolean"
+                  },
+                  "x": {
+                    "description": "CR 107.3f: the variable binding an X nothing else defines, which\nthe payer chooses as they start to pay; `payment` and `node`\nread it.",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -17233,11 +17248,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]).",
+            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]); `negated`: \"isn't of the chosen type\".",
             "properties": {
               "atom": {
                 "const": "chosen_value",
                 "type": "string"
+              },
+              "negated": {
+                "type": "boolean"
               },
               "var": {
                 "format": "uint32",
@@ -21522,11 +21540,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]).",
+            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]); `negated`: \"isn't of the chosen type\".",
             "properties": {
               "atom": {
                 "const": "chosen_value",
                 "type": "string"
+              },
+              "negated": {
+                "type": "boolean"
               },
               "var": {
                 "format": "uint32",
@@ -28557,6 +28578,16 @@
                   "required": {
                     "description": "A player who can pay must start payment.",
                     "type": "boolean"
+                  },
+                  "x": {
+                    "description": "CR 107.3f: the variable binding an X nothing else defines, which\nthe payer chooses as they start to pay; `payment` and `node`\nread it.",
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -33832,6 +33863,13 @@
           },
           "source": {
             "$ref": "#/definitions/VisibleTarget"
+          },
+          "text": {
+            "description": "CR 113.7a: the line the ability was activated from, as it was then.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -35447,6 +35485,13 @@
           "cast_complete": {
             "type": "boolean"
           },
+          "chosen_mode_labels": {
+            "description": "CR 700.2: each chosen mode's printed line, in `chosen_modes` order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "chosen_modes": {
             "description": "Zero-based indices in printed order, including each repeated choice.\nAbsent until modes are announced.",
             "items": {
@@ -35744,6 +35789,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "text": {
+            "description": "CR 113.7a: the line the ability triggered from, as it was then.",
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -37409,11 +37461,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]).",
+            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]); `negated`: \"isn't of the chosen type\".",
             "properties": {
               "atom": {
                 "const": "chosen_value",
                 "type": "string"
+              },
+              "negated": {
+                "type": "boolean"
               },
               "var": {
                 "format": "uint32",
@@ -44444,6 +44499,16 @@
                   "required": {
                     "description": "A player who can pay must start payment.",
                     "type": "boolean"
+                  },
+                  "x": {
+                    "description": "CR 107.3f: the variable binding an X nothing else defines, which\nthe payer chooses as they start to pay; `payment` and `node`\nread it.",
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -50036,6 +50101,13 @@
           },
           "source": {
             "$ref": "#/definitions/VisibleTarget"
+          },
+          "text": {
+            "description": "CR 113.7a: the line the ability was activated from, as it was then.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -51651,6 +51723,13 @@
           "cast_complete": {
             "type": "boolean"
           },
+          "chosen_mode_labels": {
+            "description": "CR 700.2: each chosen mode's printed line, in `chosen_modes` order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "chosen_modes": {
             "description": "Zero-based indices in printed order, including each repeated choice.\nAbsent until modes are announced.",
             "items": {
@@ -51948,6 +52027,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "text": {
+            "description": "CR 113.7a: the line the ability triggered from, as it was then.",
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
