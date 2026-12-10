@@ -368,12 +368,8 @@ export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<
     return { face: { name: 'Face-down', typeLine, stats }, ...(hidden ? { hiddenFace: hidden } : {}) };
   }
   const copied = object.copied_oracle_id;
-  const card = printed.get(copied ?? object.oracle_id);
+  const { card, face, active } = printedFace(object, printed);
   const faces = object.faces ?? null;
-  const active = faces ? (faces.active_face === 'back' ? faces.back_name : faces.front_name) : null;
-  const named = card?.faces.filter((f) => object.names?.includes(f.name));
-  const face = active !== null ? card?.faces.find((f) => f.name === active)
-    : card?.faces.length === 1 ? card.faces[0] : named?.length === 1 ? named[0] : undefined;
   const pictured = !object.token || !!copied;
   const shown = (f: Printed['faces'][number], own: boolean): PlayFace => ({
     name: own ? object.token?.name ?? f.name : f.name,
@@ -393,6 +389,18 @@ export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<
   const pair = facePair(card.faces.map((f, i) => shown(f, i === at)), at);
   const whole = faces.layout === 'split' && faces.active_face === null && object.zone.zone !== 'stack';
   return whole ? { ...pair, face: { ...pair.face, name: card.faces.map((f) => f.name).join(' // ') } } : pair;
+}
+
+/** The printed face core names for a visible object: its active face, its
+ * only face, or the one face its names pick. */
+function printedFace(object: VisibleObject, printed: ReadonlyMap<string, Printed>) {
+  const card = printed.get(object.copied_oracle_id ?? object.oracle_id);
+  const faces = object.faces ?? null;
+  const active = faces ? (faces.active_face === 'back' ? faces.back_name : faces.front_name) : null;
+  const named = card?.faces.filter((f) => object.names?.includes(f.name));
+  const face = active !== null ? card?.faces.find((f) => f.name === active)
+    : card?.faces.length === 1 ? card.faces[0] : named?.length === 1 ? named[0] : undefined;
+  return { card, face, active };
 }
 
 type CopyExceptions = VisibleObject['copy_exceptions'];
@@ -498,9 +506,26 @@ function sourceFace(entry: View['stack'][number], byHandle: ReadonlyMap<string, 
   const source = entry.ability ?? entry.triggered;
   const handle = entry.ability?.source.current ?? entry.triggered?.source?.current;
   const object = handle ? byHandle.get(handle) : undefined;
-  if (object) return faceOf(object, printed, (url) => images(url, 'stack'));
+  if (object) {
+    const face = faceOf(object, printed, (url) => images(url, 'stack'));
+    return { ...face, text: abilityLine(entry, printedFace(object, printed).face) ?? face.text ?? null };
+  }
   const faces = source?.oracle_id ? printed.get(source.oracle_id)?.faces : undefined;
   const first = faces?.[0];
   if (!faces || !first) return null;
-  return { name: faces.map((f) => f.name).join(' // '), image: first.image_url ? images(first.image_url, 'stack') : null, text: faces.length === 1 ? first.oracle_text : null };
+  const only = faces.length === 1 ? first : undefined;
+  return { name: faces.map((f) => f.name).join(' // '), image: first.image_url ? images(first.image_url, 'stack') : null, text: abilityLine(entry, only) ?? only?.oracle_text ?? null };
+}
+
+/** A printed ability's own source block, as the compiler bound it: printed
+ * activated ability i is `blocks[activated[i]]`, intrinsic trigger i is
+ * `blocks[triggered[i]]`. Granted, gained, follow-up and rule abilities have
+ * none, and keep their source's text. */
+function abilityLine(entry: View['stack'][number], face: Printed['faces'][number] | undefined): string | null {
+  const labels = face?.labels;
+  if (!labels) return null;
+  const activated = entry.ability?.ability, triggered = entry.triggered?.ability;
+  const block = activated?.ability === 'printed' ? labels.activated[activated.index]
+    : triggered?.origin === 'intrinsic' ? labels.triggered[triggered.index] : undefined;
+  return block === undefined ? null : labels.blocks[block] ?? null;
 }

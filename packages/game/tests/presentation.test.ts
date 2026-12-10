@@ -8,7 +8,7 @@ import { decisionSurface } from '../web/src/decisions/controls.ts';
 import { decisionImage, livePlayModel, ownOriginImages, printedSources, stackAliases } from '../web/src/presentation/live-play.ts';
 
 const resume = opening.resume as SeatResume;
-const metadata = presentation as PresentationArtifact;
+const metadata = presentation as unknown as PresentationArtifact;
 test('live table preserves exact totals, private hand image rules, and own-origin image routing', () => {
   const changed = structuredClone(resume);
   if (changed.state.status !== 'available') assert.fail();
@@ -173,6 +173,12 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const splitCard = spModel.hand.cards.find(c => c.id === inHand.handle)!;
   assert.deepEqual([splitCard.face.name, splitCard.otherFace?.name], ['Left // Right', 'Right']);
   assert.equal(spModel.stack?.cards[0]?.face.name, 'Left // Right: trigger');
+  // A printed ability on the stack shows its own source block, not the whole text.
+  const owner = sp.state.observation.view.objects.find(o => o !== inHand && metadata.cards.find(c => c.oracle_id === o.oracle_id)?.faces.length === 1)!;
+  const labelled = metadata.cards.map(c => c.oracle_id === owner.oracle_id ? { ...c, faces: [{ ...c.faces[0]!, labels: { blocks: ['Line A', 'Line B'], activated: [1], triggered: [] } }] } : c) as typeof metadata.cards;
+  sp.state.observation.view.stack = [{ spell: null, controller: 0, cast_complete: true, targets: [], handle: 'ab',
+    ability: { handle: 'aa', ability: { ability: 'printed', index: 0 }, oracle_id: owner.oracle_id!, source: { announced: owner.handle, current: owner.handle } } }];
+  assert.equal(livePlayModel(sp, { ...metadata, cards: labelled })!.stack?.cards[0]?.face.text, 'Line B');
   // Every visible object off the stack is named for decision options.
   assert.equal(spModel.objects.size, sp.state.observation.view.objects.filter(o => o.zone.zone !== 'stack').length);
 });

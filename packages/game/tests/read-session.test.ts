@@ -26,7 +26,7 @@ function rig(overrides: Partial<ReadTransport> = {}) {
   const calls: string[] = [];
   const transport: ReadTransport = {
     async manifest() { assert.ok(acquired); calls.push('manifest'); return structuredClone(manifest); },
-    async presentation() { assert.ok(acquired); calls.push('presentation'); return structuredClone(metadata) as PresentationArtifact; },
+    async presentation() { assert.ok(acquired); calls.push('presentation'); return structuredClone(metadata) as unknown as PresentationArtifact; },
     async resume() { assert.ok(acquired); calls.push('resume'); return structuredClone(original); },
     async poll(after) { assert.ok(acquired); assert.equal(after, original.next); polls++; const result = deferred<StreamPage>(); pollResults.push(result); return result.promise; },
     ...overrides,

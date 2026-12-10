@@ -6,7 +6,7 @@ import { openingFixtureTable } from '../presentation/opening-fixture.ts';
 
 // Exact fixture hashes and both producer schemas are checked before build. These
 // assertions are only for immutable checked-in fixtures, never network/file input.
-export const fixtureTable = openingFixtureTable(opening.resume as SeatResume, presentation as PresentationArtifact);
+export const fixtureTable = openingFixtureTable(opening.resume as SeatResume, presentation as unknown as PresentationArtifact);
 const resume = opening.resume as SeatResume;
 if (resume.state.status !== 'available' || !resume.state.observation.decision) throw new Error('Expected captured opening decision');
 export const decisionGalleryFixture = {

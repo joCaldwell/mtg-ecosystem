@@ -12,6 +12,19 @@ export function canonical(value: any): string {
 }
 // This producer-owned source schema is shared by the native loader and SDK generator.
 export const presentationSchema = JSON.parse(readFileSync(new URL('./presentation.schema.json', import.meta.url), 'utf8'));
+// The compiler's source blocks for one lowered face (contracts `SourceLabels`),
+// copied verbatim: `activated[i]` and `triggered[i]` index `blocks` for printed
+// ability i. A face the catalog lowered under another name has none.
+function labels(definition: any, name: string) {
+  const source = definition?.name === name ? definition.source_labels : undefined;
+  if (source == null) return null;
+  const { blocks, activated, triggered } = source;
+  if (!Array.isArray(blocks) || blocks.length > 64 || blocks.some((block: unknown) => typeof block !== 'string' || block.length > 16384)) throw new Error('source label bound');
+  for (const indices of [activated, triggered]) {
+    if (!Array.isArray(indices) || indices.length > 64 || indices.some((index: unknown) => !Number.isInteger(index) || (index as number) < 0 || (index as number) >= blocks.length)) throw new Error('source label index');
+  }
+  return { blocks, activated, triggered };
+}
 export function presentation(catalog: any) {
   if (!Array.isArray(catalog.definitions) || catalog.definitions.length > 1000) throw new Error('catalog definition bound');
   const seen = new Set<string>();
@@ -30,7 +43,6 @@ export function presentation(catalog: any) {
     };
     return {
       oracle_id: source.oracle_id, printing_id: source.id, source_sha256: p.source_sha256,
-      ability_mapping: 'unavailable',
       faces: sourceFaces.map((face: any, face_index: number) => {
         if (typeof face.name !== 'string' || !face.name.length || face.name.length > 1024) throw new Error('source name bound');
         // Scryfall card objects keep one shared `image_uris` on the card when the faces
@@ -42,7 +54,8 @@ export function presentation(catalog: any) {
           const url = new URL(image_url);
           if (url.protocol !== 'https:' || url.username || url.password) throw new Error('source image scheme');
         }
-        return { face_index, name: face.name, oracle_text: text(face.oracle_text), mana_cost: text(face.mana_cost), type_line: text(face.type_line), image_url };
+        return { face_index, name: face.name, oracle_text: text(face.oracle_text), mana_cost: text(face.mana_cost), type_line: text(face.type_line), image_url,
+          labels: labels([definition, definition.back_face][face_index], face.name) };
       }),
     };
   });

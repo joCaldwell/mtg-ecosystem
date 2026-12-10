@@ -41,9 +41,9 @@ test('a published lost call queues beside its source or under the seat strip', a
   const identity = { protocol_version, match_id, engine_build_id, server_build_id, catalog_sha256 };
   const metadata = JSON.parse(readFileSync(new URL('../../fixtures/foundations-opening/presentation.json', import.meta.url), 'utf8'));
   metadata.cards.push({
-    oracle_id: card.oracle_id, printing_id: card.id, source_sha256: frozen.sourceSha256, ability_mapping: 'unavailable',
+    oracle_id: card.oracle_id, printing_id: card.id, source_sha256: frozen.sourceSha256,
     faces: [{ face_index: 0, name: card.name, image_url: card.image_uris.normal, oracle_text: card.oracle_text,
-      type_line: card.type_line, mana_cost: card.mana_cost }],
+      type_line: card.type_line, mana_cost: card.mana_cost, labels: null }],
   });
   const presentation = JSON.stringify(metadata);
   const digest = createHash('sha256').update(presentation).digest('hex');
