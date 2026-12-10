@@ -5,8 +5,186 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
+pub(super) struct MoveZone;
+
+impl VerbDesc for MoveZone {
+    fn step(&self, verb: &Verb) -> StepFacts {
+        let Verb::Move { what, to } = verb else {
+            return StepFacts::default();
+        };
+        StepFacts {
+            result_zone: match to {
+                Destination::Exile => Some(ResultZone::Exile),
+                Destination::Battlefield { .. } => Some(ResultZone::Battlefield),
+                _ => None,
+            },
+            singleton_move: matches!(what, SetExpr::One { .. }),
+            ..StepFacts::default()
+        }
+    }
+
+    fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
+        match verb {
+            Verb::ReturnFromLinkedExile => Ok(()),
+            // CR 608.2n, 701.24c: this is the resolving spell itself, rather
+            // than a reference to one of the ordinary object domains.
+            Verb::Move {
+                what: SetExpr::One {
+                    object: Ref::Source,
+                },
+                to: Destination::OwnerLibraryShuffled | Destination::Exile,
+            } if walk.env.context == Context::Spell => Ok(()),
+            Verb::Move {
+                what:
+                    SetExpr::One {
+                        object:
+                            object @ Ref::EventObject {
+                                role: EventObjectRole::ZoneChangeSuccessor,
+                            },
+                    },
+                to,
+            } => {
+                if walk.scan {
+                    walk.reference(object)?;
+                } else if walk.env.context != Context::Triggered
+                    || !walk.env.event.is_some_and(|event| {
+                        event
+                            .pattern()
+                            .supplies_object(EventObjectRole::ZoneChangeSuccessor)
+                    })
+                {
+                    return scope("move has no zone-change event successor");
+                }
+                walk.destination(to)
+            }
+            Verb::Move {
+                what:
+                    SetExpr::One {
+                        object: object @ Ref::Target { .. },
+                    },
+                to: Destination::OwnerHand,
+            } => walk
+                .expect(
+                    object,
+                    &[
+                        RefKind::Object,
+                        RefKind::StackObject,
+                        RefKind::StackOrBattlefield,
+                        RefKind::Entity,
+                    ],
+                    "owner-hand move target",
+                )
+                .map(drop),
+            Verb::Move { what, to } => {
+                walk.set(what)?;
+                walk.destination(to)
+            }
+            _ => foreign(verb),
+        }
+    }
+
+    fn audit(
+        &self,
+        walk: &Walk<'_, '_>,
+        verb: &Verb,
+        _evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
+    ) -> Result<Tiers, KirError> {
+        match verb {
+            Verb::Move { what, to } => walk.audit_move(what, to),
+            Verb::ReturnFromLinkedExile
+                if walk.env.context == Context::Triggered
+                    && walk.env.event.is_some_and(|event| {
+                        matches!(event.pattern(),
+                    EventPattern::LeavesBattlefield { object, without_dying: false }
+                        if *object == Pred::source())
+                    }) =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
+            Verb::ReturnFromLinkedExile => unaudited("linked exile return event"),
+            _ => foreign(verb),
+        }
+    }
+
+    fn nested_entry(&self, walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
+        if matches!(verb, Verb::Move {
+            what: SetExpr::One { object: Ref::Target { slot } },
+            to: Destination::OwnerHand,
+        } if walk.domain(*slot)? == &TargetDomain::StackOrBattlefield)
+        {
+            return unaudited("cross-zone target in nested control");
+        }
+        // CR 608.2n: the resolving spell leaves the stack only as its final
+        // top-level instruction.
+        if walk.env.context == Context::Spell
+            && matches!(
+                verb,
+                Verb::Move {
+                    what: SetExpr::One {
+                        object: Ref::Source
+                    },
+                    ..
+                }
+            )
+        {
+            return unaudited("resolving spell movement needs a top-level instruction");
+        }
+        Ok(())
+    }
+
+    fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
+        match verb {
+            Verb::Move {
+                to: Destination::OwnerLibraryShuffled,
+                ..
+            } => unaudited("library shuffle movement needs a top-level instruction"),
+            Verb::Move {
+                to: Destination::BattlefieldWithEffects { .. },
+                ..
+            } => unaudited("entry effects require a direct instruction"),
+            _ => nested_default(verb),
+        }
+    }
+
+    fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
+        match verb {
+            Verb::ReturnFromLinkedExile => {
+                out.insert(Capability::LinkedZoneReturnV1);
+            }
+            Verb::Move { what, to } => capabilities(what, to, out),
+            _ => foreign(verb),
+        }
+    }
+}
+
 impl Walk<'_, '_> {
-    pub(super) fn audit_move(&self, what: &SetExpr, to: &Destination) -> Result<Tiers, KirError> {
+    pub(super) fn destination(&mut self, to: &Destination) -> Result<(), KirError> {
+        match to {
+            Destination::Battlefield {
+                controller,
+                counters,
+                ..
+            } => {
+                self.player(controller)?;
+                counters
+                    .iter()
+                    .try_for_each(|entry| self.amount(&entry.amount))
+            }
+            Destination::Exile
+            | Destination::ExileUntilSourceLeaves
+            | Destination::ExileLinkedToSource
+            | Destination::OwnerHand
+            | Destination::OwnerLibraryTop
+            | Destination::OwnerLibraryBottom
+            | Destination::OwnerLibraryBottomRandom
+            | Destination::OwnerLibraryShuffled
+            | Destination::OneTappedRestOwnerHand
+            | Destination::OwnerGraveyard
+            | Destination::BattlefieldWithEffects { .. } => Ok(()),
+        }
+    }
+
+    fn audit_move(&self, what: &SetExpr, to: &Destination) -> Result<Tiers, KirError> {
         // CR 122.6, 614.1c, 400.7e: counters ride a printed target's entry
         // or a dies trigger's returned card; the arms below admit each shape.
         if let Destination::Battlefield { counters, .. } = to
@@ -480,7 +658,7 @@ impl Walk<'_, '_> {
 /// Exiling or shuffling one announced player's graveyard has its own
 /// capability (CR 404.1, 701.24c). Board-wide movement shares the reviewed
 /// wipe surface. A single object's capability follows its destination.
-pub(super) fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>) {
+fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>) {
     if let Destination::Battlefield { counters, .. } = to {
         for entry in counters {
             super::counters::capabilities(&entry.counter, &entry.amount, out);

@@ -1,4 +1,5 @@
-//! Search, shuffle, scry and surveil (CR 701.22-701.25).
+//! Library verbs: search, shuffle, scry and surveil (CR 701.22-701.25),
+//! mill and exile from the top.
 //!
 //! A library is a hidden zone (CR 401.2). Only the player who searches,
 //! scries or surveils looks at its cards. Each player names its own library: "you", or the
@@ -8,6 +9,111 @@
 //! Pinned Comprehensive Rules 2026-11-06:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+
+pub(super) struct Library;
+
+impl VerbDesc for Library {
+    fn step(&self, verb: &Verb) -> StepFacts {
+        StepFacts {
+            result_zone: matches!(verb, Verb::ExileLibraryTop { .. }).then_some(ResultZone::Exile),
+            ..StepFacts::default()
+        }
+    }
+
+    fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
+        match verb {
+            // CR 701.57a, 702.85a: the found cards are counted.
+            Verb::ExileLibraryTop {
+                player,
+                amount,
+                until: Some(until),
+            } => {
+                walk.player(player)?;
+                walk.amount(amount)?;
+                if until.is_empty() || amount.as_fixed() != Some(&Quantity::from(1)) {
+                    return unaudited("library exile until");
+                }
+                walk.pred(until)
+            }
+            Verb::Mill { player, amount }
+            | Verb::ExileLibraryTop {
+                player,
+                amount,
+                until: None,
+            }
+            | Verb::PartitionLibraryTop { player, amount, .. } => {
+                walk.player(player)?;
+                walk.amount(amount)
+            }
+            Verb::Search { player, search } => {
+                walk.player(player)?;
+                walk.pred(&search.filter)?;
+                walk.amount(&search.maximum)?;
+                walk.destination(&search.to)
+            }
+            Verb::Shuffle { player } => walk.player(player),
+            _ => foreign(verb),
+        }
+    }
+
+    fn audit(
+        &self,
+        walk: &Walk<'_, '_>,
+        verb: &Verb,
+        evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
+    ) -> Result<Tiers, KirError> {
+        let Some((signature, operands)) = evaluated else {
+            foreign(verb)
+        };
+        match operands {
+            Evaluated::PlayerAmount { player, amount } => {
+                walk.audit_player_amount(signature.verb, player, amount)
+            }
+            Evaluated::Shuffle { player } => {
+                walk.audit_shuffle(player)?;
+                Ok(Tiers::EXECUTES)
+            }
+            Evaluated::Search { player, search } => {
+                walk.audit_search(player, search)?;
+                Ok(Tiers::EXECUTES)
+            }
+            Evaluated::PartitionLibrary { player, amount, .. } => {
+                walk.audit_look(player, amount)?;
+                Ok(Tiers::EXECUTES)
+            }
+            _ => foreign(verb),
+        }
+    }
+
+    fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
+        match verb {
+            Verb::ExileLibraryTop { until, .. } => {
+                out.insert(Capability::ExilePlayPermissionV1);
+                if until.is_some() {
+                    out.insert(Capability::LibraryExileUntilV1);
+                }
+            }
+            Verb::Mill { amount, .. } => {
+                out.insert(if amount.is_announced_x() {
+                    Capability::AnnouncedXEffectsV1
+                } else {
+                    Capability::FixedMillProgramV1
+                });
+            }
+            Verb::Search { search, .. } if search.from != SelectionZone::Library => {
+                out.insert(Capability::ResolutionCardChoiceV1);
+            }
+            Verb::Search { search, .. } if search.to == Destination::OwnerLibraryTop => {
+                out.insert(Capability::SearchLibraryTopV1);
+            }
+            Verb::Search { search, .. } if search.to == Destination::OneTappedRestOwnerHand => {
+                out.insert(Capability::SearchSplitBasicLandsV1);
+            }
+            Verb::Search { .. } | Verb::PartitionLibraryTop { .. } | Verb::Shuffle { .. } => {}
+            _ => foreign(verb),
+        }
+    }
+}
 
 impl Walk<'_, '_> {
     /// A library operation acts on the controller's or the
@@ -63,11 +169,7 @@ impl Walk<'_, '_> {
     /// admitted for one ungrouped search for a stated quality, so finding
     /// fewer stays the searcher's choice. The shuffle that follows is its
     /// own verb.
-    pub(super) fn audit_search(
-        &self,
-        player: &PlayerExpr,
-        search: &SearchSpec,
-    ) -> Result<(), KirError> {
+    fn audit_search(&self, player: &PlayerExpr, search: &SearchSpec) -> Result<(), KirError> {
         // CR 122.6: no search route gives its entrants counters.
         if matches!(&search.to, Destination::Battlefield { counters, .. } if !counters.is_empty()) {
             return unaudited("entry counters on a search");
@@ -193,13 +295,13 @@ impl Walk<'_, '_> {
     }
 
     /// CR 701.24a: a player shuffles their own library.
-    pub(super) fn audit_shuffle(&self, player: &PlayerExpr) -> Result<(), KirError> {
+    fn audit_shuffle(&self, player: &PlayerExpr) -> Result<(), KirError> {
         self.library_player(player).map(drop)
     }
 
     /// CR 701.20e, 701.22a, 701.25a: the controller privately looks at a
     /// fixed positive number for an audited library procedure.
-    pub(super) fn audit_look(&self, player: &PlayerExpr, amount: &Amount) -> Result<(), KirError> {
+    fn audit_look(&self, player: &PlayerExpr, amount: &Amount) -> Result<(), KirError> {
         if self.library_player(player)? {
             return unaudited("look player");
         }

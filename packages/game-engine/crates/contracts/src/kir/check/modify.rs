@@ -1,5 +1,404 @@
-//! Continuous effect and replacement operands (CR 611.2c, 613).
+//! Resolving modifications: continuous effects, combat restrictions,
+//! installed replacements and rules, and attachments (CR 611.2c, 613,
+//! 614, 701.3).
+//! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+
+pub(super) struct Modify;
+
+impl VerbDesc for Modify {
+    fn operands(&self, walk: &mut Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
+        match verb {
+            Verb::InstallReplacement {
+                rule: ReplacementRule::Destruction { what },
+                ..
+            } => walk.set(what),
+            Verb::InstallReplacement {
+                rule: rule @ ReplacementRule::Move { .. },
+                until,
+            } => {
+                let slot = walk.audit_resolved_move(rule, until)?;
+                walk.expect(
+                    &Ref::Target { slot },
+                    &[RefKind::Object],
+                    "move replacement target",
+                )
+                .map(drop)
+            }
+            Verb::Attach { what, to } => {
+                walk.expect(what, &[RefKind::Object], "attachment")?;
+                walk.expect(to, &[RefKind::Object, RefKind::Pool], "attachment host")
+                    .map(drop)
+            }
+            Verb::InstallReplacement {
+                rule: ReplacementRule::Damage { prevention },
+                ..
+            } => {
+                if let Some(to) = &prevention.to {
+                    walk.damage_to(to)?;
+                }
+                match &prevention.by {
+                    Some(PreventionSources::One { object }) => walk
+                        .expect(object, &[RefKind::Object], "prevented damage source")
+                        .map(drop),
+                    Some(PreventionSources::Matching { .. }) | None => Ok(()),
+                }
+            }
+            Verb::InstallRule { rule, .. } => match rule {
+                InstallableRule::Player(PlayerRestriction { player, action }) => {
+                    if !action.admitted() {
+                        return unaudited(match action {
+                            PlayerAction::Activate { .. } => "player_restriction:activate:sources",
+                            _ => "player_restriction:cast:spell_filter",
+                        });
+                    }
+                    walk.player(player)
+                }
+                InstallableRule::DamageCantBePrevented { .. } => Ok(()),
+                InstallableRule::Activation(ActivationProhibition { affects, .. }) => walk
+                    .expect(affects, &[RefKind::Object], "activation-banned permanent")
+                    .map(drop),
+                InstallableRule::UntapSkip { affects, .. } => walk
+                    .expect(affects, &[RefKind::Object], "untap-skipped permanent")
+                    .map(drop),
+                InstallableRule::SpellRule(rule) => walk.player(&rule.caster),
+            },
+            Verb::RestrictCombat { affects, .. } => match affects {
+                CombatProhibitionScope::Target {
+                    target: SetExpr::One { object },
+                } => walk
+                    .expect(object, &[RefKind::Object], "restricted creature")
+                    .map(drop),
+                CombatProhibitionScope::Target {
+                    target: set @ SetExpr::Targets { .. },
+                } => walk.set(set),
+                CombatProhibitionScope::Target { .. } => unaudited("restricted creature set"),
+                // Its filter binds only "you" (`audit_combat_prohibition`).
+                CombatProhibitionScope::Matching { .. } => Ok(()),
+            },
+            Verb::Continuous { what, changes, .. } => {
+                // CR 109.2b: a change can name a spell or permanent; the
+                // audit admits which changes may reach the stack.
+                if let SetExpr::One {
+                    object: object @ Ref::Target { .. },
+                } = what
+                {
+                    walk.expect(
+                        object,
+                        &[
+                            RefKind::Object,
+                            RefKind::StackObject,
+                            RefKind::StackOrBattlefield,
+                        ],
+                        "object",
+                    )?;
+                } else {
+                    walk.set(what)?;
+                }
+                if changes.is_empty() {
+                    return kind("empty continuous effect");
+                }
+                // CR 707.2, 613.2a: a copy effect makes one object a copy of
+                // one permanent, and no other change shares its effect.
+                if changes.iter().any(|c| matches!(c, Change::Copy { .. })) {
+                    let (SetExpr::One { object }, [_]) = (what, changes.as_slice()) else {
+                        return kind("copy effect shape");
+                    };
+                    walk.expect(object, &[RefKind::Object], "copy recipient")?;
+                }
+                for change in changes {
+                    walk.resolving_change(change)?;
+                }
+                Ok(())
+            }
+            _ => foreign(verb),
+        }
+    }
+
+    fn audit(
+        &self,
+        walk: &Walk<'_, '_>,
+        verb: &Verb,
+        _evaluated: Option<(&'static VerbSignature, Evaluated<'_>)>,
+    ) -> Result<Tiers, KirError> {
+        match verb {
+            Verb::Continuous {
+                what,
+                changes,
+                until,
+            } => return walk.audit_continuous(what, changes, until),
+            Verb::RestrictCombat {
+                affects,
+                restriction,
+                until,
+            } => walk.audit_combat_prohibition(affects, *restriction, until),
+            Verb::InstallRule { rule, until } => walk.audit_installed_rule(rule, until),
+            Verb::InstallReplacement { rule, until } => match rule {
+                ReplacementRule::Damage { prevention } => {
+                    walk.audit_resolved_prevention(prevention, until)
+                }
+                ReplacementRule::Destruction { what } if *until == Until::EndOfTurn => {
+                    walk.audit_regenerate(what)
+                }
+                ReplacementRule::Destruction { .. } => {
+                    unaudited("destruction replacement duration")
+                }
+                ReplacementRule::Move { .. } => walk.audit_resolved_move(rule, until).map(drop),
+            },
+            Verb::Attach {
+                what: Ref::Source,
+                to: Ref::Target { slot: 0 },
+            } if walk.env.context == Context::Activated
+                && walk.domain(0)? == &TargetDomain::ControlledBattlefieldPermanent
+                && walk.creature_target(0)? =>
+            {
+                Ok(())
+            }
+            // CR 701.3a-b: the source attaches to the one object an
+            // enclosing choice named, if it still legally can (core
+            // `resolution_attachment_legal`); a spell is not attached.
+            Verb::Attach {
+                what: Ref::Source,
+                to: Ref::BoundVar { id },
+            } if walk.env.context != Context::Spell && walk.single_choices.contains(id) => Ok(()),
+            Verb::Attach { .. } => unaudited("verb"),
+            _ => foreign(verb),
+        }?;
+        Ok(Tiers::EXECUTES)
+    }
+
+    fn nested(&self, walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
+        match verb {
+            Verb::Continuous {
+                what:
+                    SetExpr::Pool {
+                        pool: Ref::BoundVar { .. },
+                    },
+                ..
+            } => Ok(()),
+            // CR 701.3a: an attachment completes as it is performed.
+            Verb::Attach {
+                what: Ref::Source,
+                to: Ref::BoundVar { .. },
+            } => Ok(()),
+            Verb::Continuous { .. }
+            | Verb::RestrictCombat { .. }
+            | Verb::InstallReplacement { .. }
+            | Verb::InstallRule { .. } => {
+                walk.nested_durable(verb, true)?;
+                match verb {
+                    // CR 115.1d: the direct executor retains announced slot
+                    // order in the effect capture. The nested executor
+                    // normalizes a set.
+                    Verb::Continuous {
+                        what: SetExpr::Targets { slots },
+                        ..
+                    } if slots.len() > 1 => {
+                        unaudited("multiple continuous target slots need a direct instruction")
+                    }
+                    // CR 608.2h: core's nested executor reads fixed amounts
+                    // only (`nested_continuous_kind`); a count or X is read
+                    // at top level.
+                    Verb::Continuous { changes, .. }
+                        if !changes.iter().all(Change::fixed_amounts) =>
+                    {
+                        unaudited("nested continuous effect needs fixed amounts")
+                    }
+                    _ => Ok(()),
+                }
+            }
+            _ => nested_default(verb),
+        }
+    }
+
+    fn capabilities(&self, verb: &Verb, out: &mut BTreeSet<Capability>) {
+        match verb {
+            Verb::InstallReplacement {
+                rule: ReplacementRule::Destruction { .. },
+                ..
+            } => {
+                out.insert(Capability::RegenerationShieldV1);
+            }
+            Verb::InstallReplacement {
+                rule: ReplacementRule::Move { .. },
+                ..
+            } => {
+                out.insert(Capability::ResolvedMoveReplacementV1);
+            }
+            Verb::InstallReplacement {
+                rule: ReplacementRule::Damage { prevention },
+                ..
+            } => prevention_capabilities(prevention, out),
+            Verb::Continuous {
+                what,
+                changes,
+                until,
+            } => capabilities(what, changes, until, out),
+            Verb::RestrictCombat { .. } => {
+                out.insert(Capability::TemporaryCombatProhibitionV1);
+            }
+            // Each installed rule shares its static form's readers and
+            // capability.
+            Verb::InstallRule { rule, .. } => {
+                out.insert(match rule {
+                    InstallableRule::Player(_) => Capability::PlayerRestrictionV1,
+                    InstallableRule::DamageCantBePrevented { .. } => {
+                        Capability::UnpreventableDamageV1
+                    }
+                    InstallableRule::Activation(_) => Capability::ActivationProhibitionV1,
+                    InstallableRule::SpellRule(_) | InstallableRule::UntapSkip { .. } => {
+                        Capability::RuleStaticsV1
+                    }
+                });
+            }
+            // CR 701.3a: attaching can use a target or a host chosen during
+            // resolution.
+            Verb::Attach { .. } => {
+                out.insert(Capability::AttachmentsV1);
+            }
+            _ => foreign(verb),
+        }
+    }
+}
+
+impl Walk<'_, '_> {
+    /// The operands of one change of a resolving continuous effect.
+    fn resolving_change(&mut self, change: &Change) -> Result<(), KirError> {
+        match change {
+            Change::PowerToughness { power, toughness } => {
+                for (delta, axis) in [(power, Stat::Power), (toughness, Stat::Toughness)] {
+                    if !delta.is_recipient_signed_stat(axis) {
+                        self.amount(delta)?;
+                    }
+                }
+                Ok(())
+            }
+            Change::SetPowerToughness { power, toughness } => {
+                if power.is_none() && toughness.is_none() {
+                    return kind("empty base power/toughness change");
+                }
+                for amount in [power, toughness].into_iter().flatten() {
+                    self.amount(amount)?;
+                }
+                Ok(())
+            }
+            Change::AddKeywords { keywords } | Change::RemoveKeywords { keywords } => {
+                if keywords.is_empty() {
+                    return kind("empty keyword change");
+                }
+                Ok(())
+            }
+            Change::Colors {
+                colors: ColorsValue::Listed { .. },
+                ..
+            }
+            | Change::AllCreatureTypes => Ok(()),
+            // CR 608.2d: colors an enclosing decided choice named.
+            Change::Colors {
+                colors: ColorsValue::Chosen { var },
+                ..
+            } => {
+                self.bound_reads.insert(*var);
+                if self.bound_kind(*var) != Some(RefKind::ChosenColors) {
+                    return scope("chosen colors outside their choice");
+                }
+                Ok(())
+            }
+            // CR 607.2d: a source's entry choice is read only by its
+            // static (`kir::statics`).
+            Change::Colors {
+                colors: ColorsValue::SourceChosen {},
+                ..
+            } => scope("source-chosen colors outside a static"),
+            Change::AddTypes { kinds } => {
+                if kinds.is_empty() {
+                    return kind("empty type change");
+                }
+                Ok(())
+            }
+            Change::Subtypes {
+                family: SubtypeFamily::Creature,
+                ..
+            } => Ok(()),
+            Change::Controller { player } => self.player(player),
+            Change::Copy { of, exceptions } => {
+                // CR 608.2b, 707.2: both executors read the original as an
+                // announced target or the source, and nothing else.
+                if !matches!(of, Ref::Target { .. } | Ref::Source) {
+                    return unaudited("copied permanent reference");
+                }
+                self.expect(of, &[RefKind::Object], "copied permanent")?;
+                for exception in exceptions {
+                    match exception {
+                        // CR 707.9a, 602.1: "this ability" names a printed
+                        // activated ability resolving from its source's
+                        // values; a granted, triggered, delayed or
+                        // reflexive one is refused.
+                        CopyException::ThisAbility {} => {
+                            if self.env.context != Context::Activated
+                                || self.env.granted
+                                || self.nested_trigger
+                            {
+                                return kind(
+                                    "copy exception: this ability outside a printed activated ability",
+                                );
+                            }
+                        }
+                        // CR 707.9b: no resolving copy lowers a changed
+                        // characteristic yet.
+                        CopyException::Types { .. } | CopyException::Keywords { .. } => {
+                            return unaudited("copy exception: characteristics of a resolved copy");
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Change::RemoveAllAbilities { .. } => Ok(()),
+            // CR 205.1a, 305.7: resolving type replacement is not admitted.
+            Change::SetCardTypes { .. }
+            | Change::RemoveCardTypes { .. }
+            | Change::Subtypes {
+                family: SubtypeFamily::Land,
+                ..
+            } => kind("resolving type replacement"),
+            // CR 613.1f: resolving keyword prohibition is not admitted.
+            Change::ForbidKeywords { .. } => kind("resolving ability loss"),
+            // CR 113.10a, 611.2c: a resolving grant gives the captured
+            // recipients the quoted ability, checked as a static's grant is
+            // (`kir::statics`). Its recipients are fixed, so no filter
+            // re-reads them; it has no saved mana row.
+            Change::GrantAbility {
+                ability: GrantedAbility::Activated(a),
+            } if super::super::statics::granted_activated_supported(&Scope::Source, a) => Ok(()),
+            Change::GrantAbility {
+                ability: GrantedAbility::Triggered(a),
+            } if super::super::statics::granted_triggered_supported(None, a) => Ok(()),
+            Change::GrantAbility { .. } => kind("resolving ability grant"),
+        }
+    }
+
+    fn audit_resolved_move(&self, rule: &ReplacementRule, until: &Until) -> Result<u32, KirError> {
+        if self.env.context != Context::Spell || *until != Until::EndOfTurn {
+            return unaudited("resolving move replacement context or duration");
+        }
+        let Some(slot) = rule.battlefield_exile_target() else {
+            return unaudited("resolving move replacement scope or destination");
+        };
+        let [target] = self.env.targets else {
+            return unaudited("resolving move replacement needs one permanent target");
+        };
+        if target.slot != slot
+            || target.announcement.optional
+            || !matches!(
+                target.domain,
+                TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent
+            )
+        {
+            return unaudited("resolving move replacement needs one required permanent target");
+        }
+        Ok(slot)
+    }
+}
 
 impl Walk<'_, '_> {
     /// CR 611.2a-c, 613: one resolving continuous effect. Each
@@ -9,7 +408,7 @@ impl Walk<'_, '_> {
     /// - a signed power/toughness change (7c) alone;
     /// - a keyword grant (6) alone;
     /// - otherwise a characteristic setter over layers 4-7b.
-    pub(super) fn audit_continuous(
+    fn audit_continuous(
         &self,
         what: &SetExpr,
         changes: &[Change],
@@ -427,7 +826,7 @@ impl Walk<'_, '_> {
     /// recipient] this turn". Matching sources are read when the damage
     /// would be dealt (CR 609.7a); an announced source or recipient is bound
     /// to the incarnation it named.
-    pub(super) fn audit_resolved_prevention(
+    fn audit_resolved_prevention(
         &self,
         prevention: &ResolvedPrevention,
         until: &Until,
@@ -492,7 +891,7 @@ impl Walk<'_, '_> {
         }
     }
 
-    pub(super) fn audit_combat_prohibition(
+    fn audit_combat_prohibition(
         &self,
         affects: &CombatProhibitionScope<SetExpr>,
         restriction: CombatRequirement,
@@ -594,11 +993,7 @@ impl Walk<'_, '_> {
     /// and neither a spell filter nor an ordinal: the turn's casts before it
     /// was installed are not its to count. An untap skip names one
     /// battlefield permanent.
-    pub(super) fn audit_installed_rule(
-        &self,
-        rule: &InstallableRule,
-        until: &Until,
-    ) -> Result<(), KirError> {
+    fn audit_installed_rule(&self, rule: &InstallableRule, until: &Until) -> Result<(), KirError> {
         if !rule.admits_until(until) {
             return unaudited("installed rule duration");
         }
@@ -856,12 +1251,7 @@ fn creature_subtypes(subtypes: &[String]) -> bool {
 /// its complete ability (`Definition::requirements`). CR 613.1b: a control
 /// change; CR 613.1d-f, 613.4b: a characteristic setter. CR 613.1f: the
 /// source's own keyword grant.
-pub(super) fn capabilities(
-    what: &SetExpr,
-    changes: &[Change],
-    until: &Until,
-    out: &mut BTreeSet<Capability>,
-) {
+fn capabilities(what: &SetExpr, changes: &[Change], until: &Until, out: &mut BTreeSet<Capability>) {
     for change in changes {
         match change {
             Change::AddKeywords { keywords } => grant_capabilities(keywords, out),
@@ -929,10 +1319,7 @@ pub(super) fn grant_capabilities(keywords: &[KeywordAbility], out: &mut BTreeSet
 }
 
 /// CR 615.1, 615.7: an all-damage prevention or a damage-budget shield.
-pub(super) fn prevention_capabilities(
-    prevention: &ResolvedPrevention,
-    out: &mut BTreeSet<Capability>,
-) {
+fn prevention_capabilities(prevention: &ResolvedPrevention, out: &mut BTreeSet<Capability>) {
     out.insert(match prevention.shield {
         PreventionShield::All => Capability::DamagePreventionV1,
         PreventionShield::Next { .. } => Capability::DamageBudgetPreventionV1,
