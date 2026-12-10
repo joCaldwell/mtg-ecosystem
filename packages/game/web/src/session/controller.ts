@@ -10,9 +10,11 @@ export interface ReadTransport {
   retryAfter?(): number;
   manifest(signal: AbortSignal): Promise<PublicManifest>;
   resume(signal: AbortSignal): Promise<SeatResume>;
-  /** Entries with changes applied to `base`; null when they do not reach the
-   *  host's digest, so the caller reads a full view. */
-  poll(after: string, signal: AbortSignal, base: Observation | null): Promise<StreamPage | null>;
+  /** The seat's pages after `after` as the host commits them, each page's
+   *  changes applied to the view before it (from `base`). Null when they do not
+   *  reach the host's digest, so the caller reads a full view; the stream then
+   *  ends. It also ends when the connection drops. */
+  stream(after: string, signal: AbortSignal, base: Observation | null): AsyncIterable<StreamPage | null>;
   /** Null means an explicit missing metadata response, never failed validation. */
   presentation(signal: AbortSignal): Promise<PresentationArtifact | null>;
   /** Core's read-only preview of the seat's current payment, bound to the
@@ -54,7 +56,7 @@ const position = (read: SeatResume) => ({ revision: read.next, token: read.state
 interface VerifiedReads { readonly manifest: PublicManifest; readonly metadata: PresentationArtifact | null }
 interface Run {
   readonly cancel: ReturnType<SessionEffects<unknown>['cancellation']>;
-  pollCancel: ReturnType<SessionEffects<unknown>['cancellation']> | null;
+  streamCancel: ReturnType<SessionEffects<unknown>['cancellation']> | null;
   release: (() => void) | null;
   commands: CommandLifecycle | null;
   transport?: ReadTransport;
@@ -81,7 +83,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     if (run.finishing) return;
     run.finishing = true;
     if (this.#run === run) this.#run = null;
-    run.pollCancel?.abort();
+    run.streamCancel?.abort();
     run.cancel.abort();
     run.release?.();
     run.release = null;
@@ -117,7 +119,7 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
     this.stop();
     const intent = this.#joinIntent;
     if (intent !== this.#joinIntent) return;
-    const run: Run = { cancel: this.#effects.cancellation(), pollCancel: null, release: null, commands: null, finishing: false, incarnation: ++nextIncarnation };
+    const run: Run = { cancel: this.#effects.cancellation(), streamCancel: null, release: null, commands: null, finishing: false, incarnation: ++nextIncarnation };
     this.#run = run;
     this.#update({ connection: 'importing' });
     const signal = run.cancel.signal;
@@ -135,12 +137,29 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
       // A sliding window may allow only one request after each cooldown.
       let verification: { manifest: PublicManifest; reads?: VerifiedReads } | null = null;
       let consecutiveFailures = 0;
-      // A successful empty poll does not reset a collision/rate-limit budget.
+      // Only a page read resets a collision/rate-limit budget.
       let rateLimitFailures = 0;
       let cooledDown = false;
+      /** Publish a new read (none: the opening one is out); true when the
+       * session is over. A stream read renews the retry budget; a recovery
+       * resume alone cannot, since the next read may still fail. */
+      const settled = async (next: NonNullable<ReadSnapshot['read']> | null, page?: StreamPage): Promise<boolean> => {
+        if (next) {
+          // One publish (one render) carries the view and the move it settled.
+          const command = run.commands?.settle(position(next));
+          this.#update({ read: next, trail: extendTrail(this.#snapshot.trail, next, page), ...(command ? { command } : {}) });
+          verification = null;
+          consecutiveFailures = 0;
+          // Successful reads after an observed server cooldown establish real
+          // recovery. Hintless collision loops retain their bounded budget.
+          if (cooledDown) { rateLimitFailures = 0; cooledDown = false; }
+        }
+        const read = this.#snapshot.read!;
+        this.#update({ connection: read.outcome ? 'ended' : read.state.status === 'pending' ? 'pending' : 'ready', retry: 0, failure: null });
+        await run.commands?.read();
+        return !this.#current(run) || !!read.outcome;
+      };
       while (this.#current(run)) {
-        const polling = initialized;
-        let empty = false;
         try {
           if (!initialized) {
             this.#update({ connection: 'authenticating' });
@@ -177,43 +196,32 @@ export class ReadSession<Input> implements ExternalStore<ReadSnapshot> {
             }
             if (!cooledDown) verification = null;
             initialized = true;
-          } else {
-            const current = this.#snapshot.read!;
-            const pollCancel = this.#effects.cancellation();
-            run.pollCancel = pollCancel;
-            // Changes apply to the current view; when they do not lead to the
-            // host's digest, a full view (resume) replaces it.
-            const base = current.state.status === 'available' ? current.state.observation : null;
-            let full: StreamPage | null;
-            try { full = await transport.poll(current.next, pollCancel.signal, base); }
-            finally { if (run.pollCancel === pollCancel) run.pollCancel = null; }
-            if (!this.#current(run)) return;
-            empty = full?.entries.length === 0;
-            const resumed = full ? null : await transport.resume(signal);
-            if (!this.#current(run)) return;
-            const read = full ? streamRead(binding, current, full) : resumeRead(binding, current, resumed!);
-            // One publish (one render) carries the view and the move it settled.
-            const command = run.commands?.settle(position(read));
-            this.#update({ read, trail: extendTrail(this.#snapshot.trail, read, full ?? undefined), ...(command ? { command } : {}) });
+            if (await settled(null)) return;
           }
-          // A successful recovery resume alone cannot renew the retry budget:
-          // the next poll may still fail. Only a successful stream read does.
-          if (polling) {
-            verification = null;
-            consecutiveFailures = 0;
-            // Successful reads after an observed server cooldown establish real
-            // recovery. Hintless collision loops retain their bounded budget.
-            if (cooledDown) { rateLimitFailures = 0; cooledDown = false; }
-          }
-          const read = this.#snapshot.read!;
-          this.#update({ connection: read.outcome ? 'ended' : read.state.status === 'pending' ? 'pending' : 'ready', retry: 0, failure: null });
-          await run.commands?.read();
+          // The host pushes each page as it commits. A stream that delivered
+          // pages and then dropped reopens at once from the last page's
+          // cursor; one that delivered none counts as a failed read.
+          const opened = this.#snapshot.read!;
+          const streamCancel = this.#effects.cancellation();
+          run.streamCancel = streamCancel;
+          let delivered = false, mismatch = false;
+          try {
+            for await (const page of transport.stream(opened.next, streamCancel.signal, opened.state.status === 'available' ? opened.state.observation : null)) {
+              if (!this.#current(run)) return;
+              if (!page) { mismatch = true; break; }
+              delivered = true;
+              if (await settled(streamRead(binding, this.#snapshot.read!, page), page)) return;
+            }
+          } catch (error) {
+            if (!delivered || !this.#current(run) || this.#effects.classify(error) !== 'disconnected') throw error;
+          } finally { streamCancel.abort(); if (run.streamCancel === streamCancel) run.streamCancel = null; }
           if (!this.#current(run)) return;
-          if (read.outcome) return;
-          // Long poll is bounded at 20s in the adapter. An empty page (the
-          // bound elapsed, or a host that answers at once) waits 100ms first;
-          // a page with news goes straight back to the open poll.
-          if (empty) await this.#effects.wait(100, signal);
+          if (mismatch) {
+            // Changes that do not lead to the host's digest: a full view replaces the view.
+            const read = resumeRead(binding, this.#snapshot.read!, await transport.resume(signal));
+            if (!this.#current(run)) return;
+            if (await settled(read)) return;
+          } else if (!delivered) throw new SessionFailure('disconnected');
         } catch (error) {
           if (!this.#current(run)) return;
           const kind = error instanceof SessionFailure ? error.kind : this.#effects.classify(error);

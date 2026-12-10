@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { PRESENTATION_PRODUCER_SHA256, PRESENTATION_SCHEMA_SHA256 } from '../../node_modules/@multiverse/game-server-sdk/generated/presentation-identity.ts';
 import opening from '../current-opening.ts';
+import { fulfillStream } from './seat-stream.ts';
 import type { SeatResume } from '@multiverse/game-server-sdk';
 
 // Synthetic ongoing effects over the permitted opening capture, with two
@@ -61,7 +62,7 @@ async function host(page: Page, effects = true) {
         presentation_sha256: presentationSha, presentation_version: 1, producer_sha256: PRESENTATION_PRODUCER_SHA256 } }); return;
     }
     if (path.endsWith('/resume')) { await route.fulfill({ json: read }); return; }
-    if (path.endsWith('/events')) { await route.fulfill({ json: { protocol_version: 2, entries: [], next: new URL(incoming.url()).searchParams.get('after') ?? read.next, has_more: false } }); return; }
+    if (path.endsWith('/events')) return fulfillStream(route);
     await route.fulfill({ status: 404, json: {} });
   });
   await page.goto('/join');

@@ -2,8 +2,17 @@
 import {
   GameClient, HttpError, ProtocolError, TransportError, PROTOCOL_VERSION, resolvePage,
   type CommandEnvelope, type Observation, type Answer, type Shape,
-  type PublicManifest, type RulesResult,
+  type PublicManifest, type RulesResult, type StreamPage,
 } from '../client.ts';
+
+/** The next page of a seat stream, then closes it; an ended stream is a drop. */
+async function firstPage(pages: AsyncGenerator<StreamPage, void, void>): Promise<StreamPage> {
+  try {
+    const read = await pages.next();
+    if (read.done) throw new TransportError();
+    return read.value;
+  } finally { await pages.return(); }
+}
 
 interface ConsumerLimits {
   acceptedInputs: number;
@@ -37,7 +46,7 @@ export interface ConsumerCounts {
   submission_attempts: number;
   accepted_inputs: number;
   rejected_inputs: number;
-  poll_pages: number;
+  stream_pages: number;
   publications: number;
   replacement_views: number;
   retries: number;
@@ -174,7 +183,7 @@ export async function runFoundationsConsumer(input: ConsumerBootstrap, options: 
   const sleep = options.sleep ?? (milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)));
   const limits = { ...CONSUMER_LIMITS, ...options.limits };
   const expectedProfile = options.expectedProfile ?? 'commander-foundations-v1';
-  const counts: ConsumerCounts = { commands_created: 0, submission_attempts: 0, accepted_inputs: 0, rejected_inputs: 0, poll_pages: 0, publications: 0, replacement_views: 0, retries: 0 };
+  const counts: ConsumerCounts = { commands_created: 0, submission_attempts: 0, accepted_inputs: 0, rejected_inputs: 0, stream_pages: 0, publications: 0, replacement_views: 0, retries: 0 };
   let cursor = '0', manifest: PublicManifest | undefined;
   const summary = (): Summary => ({
     consumer_version: 1, viewer: input.viewer, counts, cursor,
@@ -237,8 +246,8 @@ export async function runFoundationsConsumer(input: ConsumerBootstrap, options: 
       active();
       let more: boolean;
       do {
-        const page = await resolvePage(observation ?? null, await request(signal => client.poll({ after: cursor, limit: 32, waitMs: 20_000, signal })));
-        counts.poll_pages++;
+        const page = await resolvePage(observation ?? null, await request(signal => firstPage(client.pages({ after: cursor, signal }))));
+        counts.stream_pages++;
         for (const entry of page.entries) {
           counts.publications++;
           switch (entry.publication.kind) {
@@ -284,7 +293,7 @@ export async function runFoundationsConsumer(input: ConsumerBootstrap, options: 
         protocol_version: PROTOCOL_VERSION, command_id: identifier(bootstrap.viewer, counts.commands_created),
         expected_revision: cursor, command: { kind: 'decision', token, answer: response },
       };
-      // This exact object/body/ID is retained across ambiguous retries; no poll,
+      // This exact object/body/ID is retained across ambiguous retries; no stream read,
       // token rebinding or new ID occurs until this submission has an outcome.
       answered.add(token);
       const result = await request(signal => {

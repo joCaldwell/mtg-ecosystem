@@ -59,19 +59,18 @@ test('private capability is header-only, commands are never retried, and errors 
   await assert.rejects(client(async () => json({ status: 'accepted', command_id: 'f'.repeat(32) })).submit(envelope()), ProtocolError);
 });
 
-test('long polling preserves exact cursor and rejects reordered, duplicate, missing or future pages', async () => {
+test('a seat stream yields pages in cursor order and rejects reordered, duplicate, missing or future pages', async () => {
   let seen;
-  const max = '18446744073709551615';
-  const sdk = client(async (url, init) => { seen = { url, init }; return json(page([], max)); });
-  const actual = await sdk.poll({ after: max }); assert.equal(actual.next, max);
-  const url = new URL(seen.url); assert.equal(url.searchParams.get('after'), max);
-  assert.equal(url.searchParams.get('limit'), '32'); assert.equal(url.searchParams.get('wait_ms'), '20000');
+  const events = [page(['1'], '0'), page(['2', '3'], '1')].map(value => `id: ${value.next}\ndata: ${JSON.stringify(value)}\n\n`).join(':\n\n');
+  const sdk = client(async (url, init) => { seen = { url, init }; return new Response(events, { headers: { 'content-type': 'text/event-stream' } }); });
+  const pages = []; for await (const read of sdk.pages({ after: '0' })) pages.push(read.next);
+  assert.deepEqual(pages, ['1', '3']);
+  const url = new URL(seen.url); assert.equal(url.searchParams.get('after'), '0');
   assert(!url.href.includes(capability)); assert.equal(seen.init.method, 'GET'); assert.equal(seen.init.body, undefined);
+  await assert.rejects(sdk.pages({ after: '1' }).next(), ProtocolError, 'a page that does not follow the cursor');
   for (const invalid of [page(['1', '1']), page(['2', '1']), { ...page(['1']), next: '2' }, { ...page([], '0'), next: '1' }, { ...page(['1']), protocol_version: 1 }, { ...page(['1']), raw_state: {} }]) {
     assert.throws(() => stream(invalid, '0'), ProtocolError);
   }
-  await assert.rejects(sdk.poll({ after: '0', limit: 33 }), /bounds/);
-  await assert.rejects(sdk.poll({ after: '0', waitMs: 20_001 }), /bounds/);
 });
 
 function observation() {

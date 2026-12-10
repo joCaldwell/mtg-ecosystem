@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import type { PublicManifest, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
+import { TransportError, type PublicManifest, type SeatResume, type StreamPage } from '@multiverse/game-server-sdk';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
 import opening from './current-opening.ts';
 import metadata from '../fixtures/foundations-opening/presentation.json' with { type: 'json' };
 import { ReadSession, type ReadTransport, type SessionEffects } from '../web/src/session/controller.ts';
-import { browserCommandSession, resolved } from '../web/src/session/effects/browser.ts';
+import { browserCommandSession, resolvedPages } from '../web/src/session/effects/browser.ts';
 import { viewDigest } from '../../game-server/sdk/src/views.ts';
 import { checkManifest, resumeRead, streamRead, SessionFailure, type ReadBinding } from '../web/src/session/read-state.ts';
 
@@ -19,16 +19,17 @@ const identity = { protocol_version: 2, match_id: original.match_id, engine_buil
 
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (error: unknown) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
 async function flush() { for (let i = 0; i < 30; i++) await Promise.resolve(); }
+/** A stream that stays open without pages until its reader leaves. */
+async function* quiet(signal: AbortSignal): AsyncGenerator<never> { await new Promise(done => signal.addEventListener('abort', done, { once: true })); }
 function rig(overrides: Partial<ReadTransport> = {}) {
-  let acquired = false, releases = 0, aborts = 0, polls = 0;
+  let acquired = false, releases = 0, aborts = 0, streams = 0;
   const sleeps: { milliseconds: number; done: ReturnType<typeof deferred<void>>; signal: AbortSignal }[] = [];
-  const pollResults: ReturnType<typeof deferred<StreamPage>>[] = [];
   const calls: string[] = [];
   const transport: ReadTransport = {
     async manifest() { assert.ok(acquired); calls.push('manifest'); return structuredClone(manifest); },
     async presentation() { assert.ok(acquired); calls.push('presentation'); return structuredClone(metadata) as PresentationArtifact; },
     async resume() { assert.ok(acquired); calls.push('resume'); return structuredClone(original); },
-    async poll(after) { assert.ok(acquired); assert.equal(after, original.next); polls++; const result = deferred<StreamPage>(); pollResults.push(result); return result.promise; },
+    stream(after, signal) { assert.ok(acquired); assert.equal(after, original.next); streams++; return quiet(signal); },
     ...overrides,
   };
   const effects: SessionEffects<string> = {
@@ -38,7 +39,7 @@ function rig(overrides: Partial<ReadTransport> = {}) {
     wait(milliseconds, signal) { const done = deferred<void>(); sleeps.push({ milliseconds, done, signal }); return done.promise; },
     classify(error) { return error instanceof SessionFailure ? error.kind : 'disconnected'; },
   };
-  return { controller: new ReadSession(effects), effects, calls, sleeps, pollResults, transport, stats: () => ({ releases, aborts, polls }) };
+  return { controller: new ReadSession(effects), effects, calls, sleeps, transport, stats: () => ({ releases, aborts, streams }) };
 }
 
 // ---- Read-state & controller invariants ----
@@ -51,10 +52,9 @@ test('lock precedes reads, snapshots are frozen, duplicate/unavailable/late lock
   assert.equal(r.controller.getSnapshot().connection, 'ready');
   assert.equal(r.controller.getSnapshot(), r.controller.getSnapshot());
   assert.ok(Object.isFrozen(r.controller.getSnapshot().read?.state));
-  // The poll opens at once; only an empty page waits before the next one.
-  assert.equal(r.stats().polls, 1); assert.equal(r.sleeps.length, 0);
-  r.pollResults[0]!.resolve({ protocol_version: 2, entries: [], next: '1', has_more: false }); await flush();
-  r.controller.stop(); r.controller.stop(); r.sleeps[0]!.done.resolve(); await running;
+  // The stream opens at once.
+  assert.equal(r.stats().streams, 1); assert.equal(r.sleeps.length, 0);
+  r.controller.stop(); r.controller.stop(); await running;
   assert.equal(r.stats().releases, 1); assert.equal(r.controller.getSnapshot().read, null);
 
   for (const [acquire, expected] of [
@@ -71,19 +71,22 @@ test('lock precedes reads, snapshots are frozen, duplicate/unavailable/late lock
   lock.resolve(() => { released++; }); await old;
   assert.equal(released, 1); assert.deepEqual(late.calls, []);
 });
-test('a view change applies to the current view; a digest mismatch reads a full view', async () => {
+test('a seat stream applies pages in order, reopens from its cursor after a drop, and reads a full view on a digest mismatch', async () => {
   if (original.state.status !== 'available') throw new Error('opening fixture has a view');
   const base = original.state.observation, [one, two] = [1n, 2n].map(n => String(BigInt(original.next) + n)) as [string, string];
   const changed = { ...base, view: { ...base.view, priority: base.view.priority === 0 ? 1 : 0 } };
   const change = (cursor: string, digest: string): StreamPage => ({ protocol_version: 2, next: cursor, has_more: false,
     entries: [{ cursor, publication: { kind: 'view_changed', changes: { view_set: { priority: changed.view.priority } }, digest } }] });
-  const pages = [change(one, await viewDigest(changed)), change(two, '0'.repeat(64))];
+  // The first stream drops after one page; the second starts at that page's cursor.
+  const streams = [async function* () { yield change(one, await viewDigest(changed)); throw new TransportError(); }, async function* () { yield change(two, '0'.repeat(64)); }];
+  const opened: string[] = [];
   let resumes = 0;
   const r = rig({ async resume() { return { ...structuredClone(original), next: resumes++ ? two : original.next }; },
-    poll: async (_after, _signal, base) => { const page = pages.shift(); return page ? resolved(base, page) : new Promise<never>(() => {}); } });
+    stream: (after, signal, view) => { opened.push(after); const next = streams.shift(); return next ? resolvedPages(next(), view) : quiet(signal); } });
   void r.controller.join('seat0');
-  const read = async () => { await new Promise(done => setTimeout(done, 20)); return r.controller.getSnapshot(); };
-  const first = await read();
+  await new Promise(done => setTimeout(done, 20));
+  const first = r.controller.getSnapshot();
+  assert.deepEqual(opened, [original.next, one, two]);
   assert.ok(resumes === 2 && first.read?.next === two && first.read.state.status === 'available');
   assert.deepEqual(first.read.state.observation, base);
   assert.deepEqual(first.trail.map(step => step.cursor), [original.next, one, two]);
@@ -156,7 +159,7 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
       if (url.pathname.endsWith('/manifest')) return json({ ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog });
       if (url.pathname.endsWith('/presentation')) return json({}, 404);
       if (url.pathname.endsWith('/resume')) return json(original);
-      if (url.pathname.endsWith('/events')) { queueMicrotask(() => session.stop()); return json({ protocol_version: 2, next: original.next, entries: [], has_more: false }); }
+      if (url.pathname.endsWith('/events')) { queueMicrotask(() => session.stop()); return new Response('', { headers: { 'content-type': 'text/event-stream' } }); }
       throw new Error('Unexpected SDK route');
     };
     const restore = install(injected ? async () => assert.fail('Hosted request bypassed transport') : requestFetch);
@@ -183,10 +186,12 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
   // 429 Retry-After cooldown via real SDK
   const delays: number[] = [], seen: string[] = [];
   const origTimeout = globalThis.setTimeout;
-  let polls = 0, session: ReturnType<typeof browserCommandSession>;
+  let streams = 0, session: ReturnType<typeof browserCommandSession>;
+  // Server cooldowns run at once; 45 s is the SDK's stream silence bound.
+  const cooldown = (ms?: number) => !!ms && ms > 30_000 && ms !== 45_000;
   globalThis.setTimeout = ((cb: (...args: any[]) => void, ms?: number, ...args: any[]) => {
-    if (ms && ms > 30_000) delays.push(ms);
-    return origTimeout(cb, ms && (ms === 100 || ms > 30_000) ? 0 : ms, ...args);
+    if (cooldown(ms)) delays.push(ms!);
+    return origTimeout(cb, cooldown(ms) ? 0 : ms, ...args);
   }) as typeof setTimeout;
   const restore429 = install(async (input) => {
     const url = new URL(String(input)); seen.push(url.pathname);
@@ -196,9 +201,9 @@ test('account-scoped transport, bootstrap binding and SDK 429 Retry-After cooldo
     if (url.pathname.endsWith('/presentation')) return json({}, 404);
     if (url.pathname.endsWith('/resume')) return json(original);
     if (url.pathname.endsWith('/events')) {
-      if (++polls === 1) return json({}, 429, { 'Retry-After': '35' });
+      if (++streams === 1) return json({}, 429, { 'Retry-After': '35' });
       queueMicrotask(() => session.stop());
-      return json({ protocol_version: 2, next: original.next, entries: [], has_more: false });
+      return new Response('', { headers: { 'content-type': 'text/event-stream' } });
     }
     throw new Error('Unexpected SDK route');
   });

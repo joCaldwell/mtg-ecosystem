@@ -10,6 +10,7 @@ import type { GameRecord } from "../shared/contracts.ts";
 import type { Action, Observation, Answer, SeatBootstrap, RulesResult } from "@multiverse/game-server-sdk";
 import { check, completeResponse, fileHash, repository, verifyInputs, OBSERVATION_VERSION, type Inputs } from "./lib/product-session-fixture.ts";
 import { ObserverAudit, SubmissionAudit, finishOwnedChild, waitForUiRead, readCooldownPending, boundedRetryAfter } from "./lib/product-session-safety.ts";
+import { tapSeatPages } from "./lib/seat-pages.ts";
 
 const option = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? undefined : process.argv[i + 1]; };
 const required = (name: string) => { const value = option(name); check(value && !value.startsWith("--"), `argument_${name}`); return resolve(value); };
@@ -60,7 +61,7 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
   const pins = verifyInputs(inputs);
   const naturalLimitMs = natural ? Number(option("natural-ms") ?? 240_000) : 0;
   check(!natural || Number.isSafeInteger(naturalLimitMs) && naturalLimitMs >= 1 && naturalLimitMs <= 5_400_000, "natural_bound");
-  const checkerSources = ["check-product-session.ts", "lib/product-session-fixture.ts", "lib/product-session-host.ts", "lib/product-session-safety.ts"].map(path => ({ path, sha256: fileHash(fileURLToPath(new URL(path, import.meta.url))) }));
+  const checkerSources = ["check-product-session.ts", "lib/product-session-fixture.ts", "lib/product-session-host.ts", "lib/product-session-safety.ts", "lib/seat-pages.ts"].map(path => ({ path, sha256: fileHash(fileURLToPath(new URL(path, import.meta.url))) }));
   const directory = mkdtempSync(join(output, `${name}-`));
   const log = openSync(join(directory, "host.log"), "wx", 0o600);
   const child = fork(fileURLToPath(new URL("./lib/product-session-host.ts", import.meta.url)), [], { stdio: ["ignore", log, log, "ipc"] });
@@ -169,6 +170,17 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
     context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: "block", reducedMotion: "reduce" });
     const cookie = (value: string) => ({ name: "better-auth.session_token", value, url: ready!.origin, httpOnly: true, sameSite: "Lax" as const });
     await context.addCookies([cookie(ready.owner.cookie)]);
+    await tapSeatPages(context, read => audit.track(async () => {
+      revision = read.next;
+      // Changes rebuild on the last view; a mismatch waits for the app's resume.
+      const resolved = await sdk.resolvePage(observation ?? null, read).catch(() => null);
+      for (const entry of resolved?.entries ?? []) {
+        if (entry.publication.kind === "view_replaced") observation = entry.publication.observation;
+        if (entry.publication.kind === "outcome") outcome = entry.publication.result;
+        if (entry.publication.kind === "lifecycle") lifecycle = entry.publication.status.status;
+      }
+      if (observation) check(observation.observation_version === OBSERVATION_VERSION && observation.view.viewer === 0, "qualified_observation");
+    }));
     page = await context.newPage(); page.setDefaultTimeout(20_000);
     page.on("pageerror", () => { audit.pageErrors++; });
     // No traces, HAR, video, screenshots, console text, DOM snapshots or failing
@@ -243,21 +255,13 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
             submissions.missing(decodeURIComponent(path.split("/").at(-1)!)); return;
           }
           check(response.status() === 200, "native_browser_http");
+          if (operation === "events") return; // tapSeatPages reads the held stream.
           const value = await audit.json(response);
           if (path.endsWith("/resume")) {
             check(value.viewer === 0 && value.match_id === gameId && value.engine_build_id === ready!.identity.engine_build_id
               && value.server_build_id === ready!.identity.server_build_id && value.catalog_sha256 === ready!.identity.catalog_sha256, "resume_identity");
             activeReads++; revision = value.next; outcome = value.outcome; lifecycle = value.lifecycle?.status ?? "";
             if (value.state.status === "available") observation = value.state.observation;
-          } else if (path.endsWith("/events")) {
-            revision = value.next;
-            // Changes rebuild on the last view; a mismatch waits for the app's resume.
-            const page = await sdk.resolvePage(observation ?? null, value).catch(() => null);
-            for (const entry of page?.entries ?? []) {
-              if (entry.publication.kind === "view_replaced") observation = entry.publication.observation;
-              if (entry.publication.kind === "outcome") outcome = entry.publication.result;
-              if (entry.publication.kind === "lifecycle") lifecycle = entry.publication.status.status;
-            }
           } else if (path.endsWith("/commands")) {
             const id = sdk.parsePreparedCommand(response.request().postData()!).envelope.command_id;
             check(value.command_id === id && value.status === "accepted", "human_command_rejected");

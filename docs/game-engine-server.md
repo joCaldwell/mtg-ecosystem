@@ -26,7 +26,7 @@ Kind: Contract.
 - The acting seat receives its `Decision` inside its `Observation`.
 - Callers never choose a seat; authorization alone binds viewer identity.
 - Transport counters and core quantities encode as exact decimal strings.
-- Each authenticated seat has a private revisioned stream: ≤32 entries per page, ≤20 s long poll.
+- Each authenticated seat has a private revisioned stream, pushed as Server-Sent Events from `GET …/events?after=CURSOR`: each event is `id: NEXT` plus one page (≤32 entries) as `data:`. Commits within 25 ms coalesce into one page; a `:` comment every 15 s keeps an idle stream open. A bad cursor or stopped match fails as HTTP before the stream opens; a new stream for the same seat ends the held one. A client reopens from its last `next`.
 - The worker pages each seat's last 64 entries from memory; an older cursor gets the latest publication of each kind and skips forward.
 - A seat's view arrives whole (`view_replaced`) only as its first view, the first of each turn, or for a resume or older cursor. Otherwise `view_changed` carries the changes from that seat's previous permitted view plus the SHA-256 of the new full view's canonical JSON. A client that misses the digest reads `resume`; there are no periodic full sends.
 - Each view is serialised once in the worker; the parent forwards page bytes raw. The site and relay gzip bodies of 1 KiB or more.

@@ -54,7 +54,10 @@ the host machine. Server records and keys belong to the deck-builder backend
 **Phase 1 answers.** The pairing code rides in the `/servers/connect` fragment and
 the `mvh_` key only in the `Authorization` header; the site stores hashes of both,
 and each key is bound to the one site it paired with. Relay limits live in
-`packages/game/server/relay-protocol.ts`. Losing the server pauses its games
+`packages/game/server/relay-protocol.ts`. A seat's stream is one relay `stream`
+request: after its response the server sends one `event` frame per page, paced to
+`events_per_second` so commits coalesce, then `end`; the site's `cancel` stops it,
+and a browser that falls `stream_backlog` pages behind loses its stream. Losing the server pauses its games
 without a result; absence counts toward neither lifetime nor think time, and a
 reconnect resumes the same match. A connected host that fails supervision keeps
 a live game through two failed sweeps; after that the game pauses as absence and

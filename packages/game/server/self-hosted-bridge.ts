@@ -3,7 +3,7 @@
 // lifecycle on this machine. Losing the site stops every local game without
 // ending it, so the site can resume it exactly after reconnecting.
 import { gzipSync } from "node:zlib";
-import type { GameRecord, GameStopTarget, NativeGameAdapter, NativeGameProxyRequest } from "../shared/contracts.ts";
+import type { GameRecord, GameStopTarget, NativeGameAdapter, NativeGameProxyRequest, NativeGameStreamRequest } from "../shared/contracts.ts";
 import { CLOSE, OPERATIONS, parseRelease, RELAY_LIMITS, RELAY_VERSION, type RelayOperation, type ServerRelease } from "./relay-protocol.ts";
 
 export interface BridgeOptions {
@@ -68,6 +68,25 @@ function session(options: BridgeOptions, games: Map<string, GameStopTarget>, sig
     signal.addEventListener("abort", abort, { once: true });
     const sendText = (text: string) => { if (socket.readyState === WebSocket.OPEN) socket.send(text); };
     const send = (value: unknown) => sendText(JSON.stringify(value));
+    // Stream events share one pace below the site's frame limit; a waiting
+    // event holds its stream's read, so the native host coalesces pages.
+    let paced = 0;
+    const pace = async () => {
+      const at = Math.max(performance.now(), paced);
+      paced = at + 1000 / RELAY_LIMITS.events_per_second;
+      if (at > performance.now()) await new Promise(resolve => setTimeout(resolve, at - performance.now()));
+    };
+    const relay = async (id: number, pages: AsyncIterable<string>, signal: AbortSignal) => {
+      try {
+        for await (const page of pages) {
+          await pace();
+          if (signal.aborted || socket.readyState !== WebSocket.OPEN) return;
+          const event = JSON.stringify({ type: "event", id, ...packed(page) });
+          if (Buffer.byteLength(event) > RELAY_LIMITS.message_bytes) return;
+          sendText(event);
+        }
+      } catch { /* the stream dropped */ } finally { send({ type: "end", id }); }
+    };
     socket.addEventListener("open", () => {
       opened = true; connected(); quiet();
       send({ type: "hello", version: RELAY_VERSION, server_version: options.server_version, platform: options.platform,
@@ -89,7 +108,11 @@ function session(options: BridgeOptions, games: Map<string, GameStopTarget>, sig
       const id = message.id, controller = new AbortController();
       inflight.set(id, controller);
       void perform(options.adapter, games, message.op as RelayOperation, message.args as Record<string, unknown>, controller.signal).then(
-        result => {
+        async result => {
+          if (result instanceof Streamed) {
+            send({ type: "response", id, ok: true, result: { status: 200, stream: true } });
+            return relay(id, result.pages, controller.signal);
+          }
           const reply = JSON.stringify({ type: "response", id, ok: true, result: result ?? null });
           // The site refuses oversized messages; answer with a failure instead.
           if (Buffer.byteLength(reply) <= RELAY_LIMITS.message_bytes) sendText(reply); else send({ type: "response", id, ok: false });
@@ -105,6 +128,11 @@ function session(options: BridgeOptions, games: Map<string, GameStopTarget>, sig
     socket.addEventListener("error", () => { /* close follows */ });
   });
 }
+
+/** A large body crosses the relay gzipped (server-relay.ts unpacks). */
+const packed = (body: string) => body.length < 1024 ? { body } : { gzip: gzipSync(body, { level: 3 }).toString("base64") };
+/** An open seat stream; its pages follow the response as events. */
+class Streamed { readonly pages: AsyncIterable<string>; constructor(pages: AsyncIterable<string>) { this.pages = pages; } }
 
 async function perform(adapter: NativeGameAdapter, games: Map<string, GameStopTarget>, op: RelayOperation, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
   if (op === "admit") return adapter.admit(args.deck as Parameters<NativeGameAdapter["admit"]>[0], signal);
@@ -125,8 +153,14 @@ async function perform(adapter: NativeGameAdapter, games: Map<string, GameStopTa
       const request = args.request as NativeGameProxyRequest;
       if (!request || !["GET", "POST"].includes(request.method) || typeof request.path !== "string" || typeof request.body !== "string" || typeof request.authorization !== "string") throw new Error("Invalid request");
       const reply = await adapter.proxy(game, { method: request.method, path: request.path, body: request.body, authorization: request.authorization }, signal);
-      // The relay hop carries large bodies gzipped (server-relay.ts unpacks).
-      return reply.body.length < 1024 ? reply : { status: reply.status, gzip: gzipSync(reply.body, { level: 3 }).toString("base64") };
+      return { status: reply.status, ...packed(reply.body) };
+    }
+    case "stream": {
+      if (!adapter.stream) throw new Error("No stream");
+      const request = args.request as NativeGameStreamRequest;
+      if (!request || typeof request.after !== "string" || typeof request.authorization !== "string") throw new Error("Invalid request");
+      const opened = await adapter.stream(game, { after: request.after, authorization: request.authorization }, signal);
+      return opened.pages ? new Streamed(opened.pages) : { status: opened.status, ...packed(opened.body) };
     }
     case "bootstrap": return adapter.humanBootstrap(game, signal);
   }

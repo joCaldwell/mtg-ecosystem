@@ -33,8 +33,8 @@ function transport(pages, submit = body => json({ status: 'accepted', command_id
       if (url.pathname.endsWith('/manifest')) return json(manifest(manifests++));
       if (url.pathname.endsWith('/events')) {
         polls.push(url.searchParams.get('after'));
-        const next = pages.shift(); assert(next, 'fixture must supply every actual poll');
-        return json(typeof next === 'function' ? next() : next);
+        const next = pages.shift(); assert(next, 'fixture must supply every actual stream read');
+        return new Response(`data: ${JSON.stringify(typeof next === 'function' ? next() : next)}\n\n`, { headers: { 'content-type': 'text/event-stream' } });
       }
       assert(url.pathname.endsWith('/commands'));
       bodies.push(init.body);
@@ -116,7 +116,8 @@ test('four real Node processes receive only stdin capabilities and use the actua
       const input = JSON.parse(body); bodies.push({ seat, input }); submitted[seat] = true;
       result = { status: 'accepted', command_id: input.command_id };
     }
-    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result));
+    const events = url.pathname.endsWith('/events');
+    response.writeHead(200, { 'content-type': events ? 'text/event-stream' : 'application/json' }).end(events ? `data: ${JSON.stringify(result)}\n\n` : JSON.stringify(result));
   });
   try {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

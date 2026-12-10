@@ -1,11 +1,11 @@
 import { GameClient, type Observation, type Decision, type CommandEnvelope,
-  type ClientOptions, type PollOptions, type SeatResume, type SeatBootstrap } from '@multiverse/game-server-sdk';
+  type ClientOptions, type StreamOptions, type SeatResume, type SeatBootstrap } from '@multiverse/game-server-sdk';
 import { GameClient as BrowserClient, type Observation as BrowserObservation } from '@multiverse/game-server-sdk/browser';
 
 const options: ClientOptions = { baseURL: 'http://127.0.0.1:3000', matchId: 'abc', capability: 'fixture', fetch: globalThis.fetch };
-const poll: PollOptions = { after: '0', waitMs: 0 };
+const stream: StreamOptions = { after: '0' };
 const browser: GameClient = new BrowserClient(options);
-const page = browser.poll(poll);
+const page = browser.pages(stream);
 declare const observation: Observation;
 const identical: BrowserObservation = observation;
 const decision: Decision | null = identical.decision;

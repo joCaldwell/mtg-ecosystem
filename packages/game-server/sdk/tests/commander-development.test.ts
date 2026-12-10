@@ -54,7 +54,7 @@ test('callback retains private bindings and sends the six indexed decisions once
  const report=await runFoundationsConsumer({baseURL:'http://127.0.0.1:3000',matchId:'abc',viewer:0,capability:'c'.repeat(64)},{policy,fetch:async(address,options)=>{
   if(address.endsWith('/manifest'))return json(manifest());
   if(address.endsWith('/commands')){const body=JSON.parse(options.body);sent.push(body);return json({status:'accepted',command_id:body.command_id});}
-  const cursor=String(++index);return json({protocol_version:2,entries:[{cursor,publication:index<=states.length?{kind:'view_replaced',observation:states[index-1]}:{kind:'outcome',result:{outcome:'win',player:0}}}],next:cursor,has_more:false});
+  const cursor=String(++index);return new Response(`data: ${JSON.stringify({protocol_version:2,entries:[{cursor,publication:index<=states.length?{kind:'view_replaced',observation:states[index-1]}:{kind:'outcome',result:{outcome:'win',player:0}}}],next:cursor,has_more:false})}\n\n`,{headers:{'content-type':'text/event-stream'}});
  }});
  assert.equal(report.status,'completed');assert.equal(report.counts.accepted_inputs,6);
  assert.deepEqual(sent.map(row=>row.command.answer),[expectedPick(1),expectedPick(1),{answer:'pay',pay:{step:'activate',source:0}},{answer:'pay',pay:{step:'finish',undo_on_failure:true}},{answer:'pay',pay:{step:'spend',unrestricted:{W:'1'}}},expectedPick(2)]);

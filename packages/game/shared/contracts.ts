@@ -76,6 +76,11 @@ export interface NativeGameProxyRequest {
   authorization: string;
 }
 export interface NativeGameProxyResponse { status: number; body: string }
+/** The human seat's pushed pages after `after` (protocol.rs `stream_events`). */
+export interface NativeGameStreamRequest { after: string; authorization: string }
+/** A refused stream is the host's status and body; an open one yields each
+ * page's exact JSON until the host, relay or signal ends it. */
+export type NativeGameStream = { status: number; body: string; pages?: undefined } | { status: 200; pages: AsyncIterable<string> };
 /** Monotonic offsets from one attempt's start, saturated at 24 hours. Missing
  * marks mean the boundary was not reached (or its clock was unavailable). */
 export interface GameStatusTiming {
@@ -113,6 +118,7 @@ export interface NativeGameAdapter {
   /** Exact identities are mandatory on admission AND recovery. */
   identity: GameIdentity;
   proxy?(game: GameRecord, request: NativeGameProxyRequest, signal: AbortSignal): Promise<NativeGameProxyResponse>;
+  stream?(game: GameRecord, request: NativeGameStreamRequest, signal: AbortSignal): Promise<NativeGameStream>;
   /** True only after real durable create/recover + isolated bots + stop proof. */
   lifecycle_qualified: boolean;
   admit(deck: GameDeck, signal: AbortSignal): Promise<GameAdmission>;

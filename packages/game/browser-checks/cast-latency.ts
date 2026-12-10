@@ -21,6 +21,7 @@ import { chromium, type Response } from "@playwright/test";
 import type { Observation, SeatBootstrap } from "@multiverse/game-server-sdk";
 import { gameApplication } from "../server/index.ts";
 import { freePort, repository, OBSERVATION_VERSION } from "./lib/product-session-fixture.ts";
+import { tapSeatPages } from "./lib/seat-pages.ts";
 import type { GameIdentity, GameRecord } from "../shared/contracts.ts";
 
 const started = Date.now();
@@ -190,6 +191,11 @@ try {
   // Read-only observer of the owner's browser: the seat grant, the relayed
   // native reads and the one command the table sends.
   const seen = { grants: [] as SeatBootstrap[], clientConfig: 0, manifest: 0, presentations: 0, observation: null as Observation | null, submitted: 0, accepted: 0, lazy: false, statuses: {} as Record<string, number> };
+  const see = (observation: Observation | null) => {
+    if (!observation) return;
+    check(observation.observation_version === OBSERVATION_VERSION && observation.view.viewer === 0, "qualified_observation");
+    seen.observation = observation;
+  };
   const inspect = async (response: Response) => {
     const url = new URL(response.url()), path = url.pathname, status = response.status();
     if (url.origin !== site) return;
@@ -211,12 +217,8 @@ try {
     if ([429, 502, 503, 504].includes(status) || (status === 404 && ["presentation", "execution"].includes(operation))) return;
     check(status === 200, `native_${operation}_http`);
     if (operation === "client-config.json") { seen.clientConfig++; return; }
+    if (operation === "events") return; // tapSeatPages reads the held stream.
     const value = await response.json();
-    const see = (observation: Observation | null) => {
-      if (!observation) return;
-      check(observation.observation_version === OBSERVATION_VERSION && observation.view.viewer === 0, "qualified_observation");
-      seen.observation = observation;
-    };
     if (operation === "manifest") seen.manifest++;
     else if (operation === "artifact") {
       check(value.catalog_sha256 === identity.catalog_sha256, "presentation_catalog");
@@ -229,10 +231,6 @@ try {
       check(value.viewer === 0 && value.engine_build_id === identity.engine_build_id && value.server_build_id === identity.server_build_id
         && value.catalog_sha256 === identity.catalog_sha256, "resume_identity");
       if (value.state.status === "available") see(value.state.observation);
-    } else if (operation === "events") {
-      // Changes rebuild on the last view seen; a mismatch waits for the app's resume.
-      const page = await sdk.resolvePage(seen.observation, value).catch(() => null);
-      for (const entry of page?.entries ?? []) if (entry.publication.kind === "view_replaced") see(entry.publication.observation);
     } else if (operation === "submit") {
       seen.submitted++;
       check(value.status === "accepted" && value.command_id === sdk.parsePreparedCommand(response.request().postData()!).envelope.command_id, "human_command_rejected");
@@ -244,6 +242,11 @@ try {
   await context.addCookies([{ name: "better-auth.session_token", value: cookie, url: site, httpOnly: true, sameSite: "Lax" }]);
   context.on("page", page => page.on("pageerror", error => { pageErrors++; console.error(`page error: ${error.message}`); }));
   context.on("response", response => void inspect(response).catch(error => faults.push(error instanceof Error && error.message.startsWith("audit failed: ") ? error.message.slice(14) : `observer: ${error}`)));
+  await tapSeatPages(context, async page => {
+    // Changes rebuild on the last view seen; a mismatch waits for the app's resume.
+    const resolved = await sdk.resolvePage(seen.observation, page).catch(() => null);
+    for (const entry of resolved?.entries ?? []) if (entry.publication.kind === "view_replaced") see(entry.publication.observation);
+  }, RTT / 2);
   await context.addInitScript(() => {
     const w = window as unknown as Record<string, unknown>;
     const net: Record<string, unknown>[] = []; w.__net = net; w.__click = 0;
@@ -265,8 +268,9 @@ try {
       } catch (error) { entry.end = performance.now(); entry.aborted = true; throw error; }
     };
   });
-  // Simulated relay distance: half the round trip on the way out, half back.
-  if (RTT > 0) await context.route(/\/api\/games\/[a-f0-9]{32}\/native\//, async route => {
+  // Simulated relay distance: half the round trip on the way out, half back;
+  // the tap holds each pushed stream chunk back by the return half.
+  if (RTT > 0) await context.route(/\/api\/games\/[a-f0-9]{32}\/native\/(?!.*\/events\?)/, async route => {
     await new Promise(r => setTimeout(r, RTT / 2));
     let response;
     try { response = await route.fetch({ timeout: 0 }); } catch { return route.abort().catch(() => {}); }

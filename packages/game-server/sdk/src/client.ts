@@ -11,7 +11,7 @@ import type { AutopilotRequest } from '../generated/autopilot_request.js';
 import type { AutopilotResult } from '../generated/autopilot.js';
 import { autopilotRequest, autopilotResult, command, commandIdentifier, counter, execution, manifest, stream, submission, resume, bootstrap, paymentAdviceRequest, paymentAdviceResponse, ProtocolError } from './validation.ts';
 import { strictJSON } from './strict-json.ts';
-import { requestJSON } from './transport.ts';
+import { requestEvents, requestJSON } from './transport.ts';
 import { resolvePage } from './views.ts';
 import type { Observation } from '../generated/stream.js';
 export { ViewMismatch, resolvePage } from './views.ts';
@@ -65,7 +65,7 @@ export interface ClientOptions {
   fetch?: typeof globalThis.fetch;
   maximumResponseBytes?: number;
 }
-export interface PollOptions { after: string; limit?: number; waitMs?: number; signal?: AbortSignal }
+export interface StreamOptions { after: string; signal?: AbortSignal }
 /** One seat capability; no administrative or raw-state endpoints. */
 export class GameClient {
   #base: string;
@@ -173,24 +173,31 @@ export class GameClient {
     if (result.command_id !== commandId) throw new ProtocolError('Cancellation result has a different command identifier');
     return result;
   }
-  async poll(options: PollOptions): Promise<StreamPage> {
-    const after = counter(options.after), limit = options.limit ?? 32, waitMs = options.waitMs ?? 20_000;
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 32 || !Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 20_000) throw new Error('Invalid long-poll bounds');
-    const query = new URLSearchParams({ after, limit: String(limit), wait_ms: String(waitMs) });
-    const page = stream(await this.#request('poll_events', undefined, options.signal, { query }), after);
-    if (page.entries.length > limit) throw new ProtocolError('Server exceeded requested page limit');
-    return page;
+  /** The seat's stream after `after`, each page as the host commits it
+   * (server-sent events). It ends when the host or the network ends it;
+   * reconnect from the last page's `next`. */
+  async *pages(options: StreamOptions): AsyncGenerator<StreamPage, void, void> {
+    let after = counter(options.after);
+    const path = ROUTES.stream_events.path.replace('{match_id}', this.#matchId);
+    const events = requestEvents(this.#fetch, `${this.#base}${path}?${new URLSearchParams({ after })}`, {
+      method: ROUTES.stream_events.method, headers: { Authorization: `Bearer ${this.#capability}`, Accept: 'text/event-stream' },
+    }, this.#maximumResponseBytes, options.signal);
+    for await (const value of events) {
+      const page = stream(value, after);
+      after = page.next;
+      yield page;
+    }
   }
-  /** Reconnect from the last entry the consumer processed; no hidden acknowledgment.
-   * Views arrive full (`resolvePage`) from `base`, the view at `after`. On
-   * ViewMismatch, resume and continue from its cursor and observation. */
-  async *events(options: PollOptions & { base?: Observation | null }): AsyncGenerator<StreamEntry, void, void> {
-    let after = counter(options.after), view = options.base ?? null;
-    for (;;) {
-      const page = await resolvePage(view, await this.poll({ ...options, after }));
+  /** Entries after `after` with views arriving full (`resolvePage`) from
+   * `base`, the view at `after`, until the stream ends. On ViewMismatch,
+   * resume and continue from its cursor and observation. */
+  async *events(options: StreamOptions & { base?: Observation | null }): AsyncGenerator<StreamEntry, void, void> {
+    let view = options.base ?? null;
+    for await (const raw of this.pages(options)) {
+      const page = await resolvePage(view, raw);
       for (const entry of page.entries) {
         if (entry.publication.kind === 'view_replaced') view = entry.publication.observation;
-        yield entry; after = entry.cursor;
+        yield entry;
       }
     }
   }

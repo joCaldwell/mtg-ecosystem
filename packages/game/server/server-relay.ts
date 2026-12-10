@@ -4,7 +4,7 @@
 // to the server, and the site runs no game logic.
 import { gunzipSync } from "node:zlib";
 import type { ApplicationPorts, ApplicationUpgrade } from "@mtg-ecosystem/deck-builder/application";
-import type { GameIdentity, GameServerAdapters, NativeGameAdapter } from "../shared/contracts.ts";
+import type { GameIdentity, GameServerAdapters, NativeGameAdapter, NativeGameStream } from "../shared/contracts.ts";
 import { acceptWebSocket, refuseUpgrade, type WebSocketPeer } from "./websocket.ts";
 import { CLOSE, parseHello, RELAY_LIMITS, validRemoteSeat, type Hello, type RelayOperation, type ServerRelease } from "./relay-protocol.ts";
 
@@ -16,6 +16,8 @@ interface Connection {
   greeted?: boolean;
   adapter?: NativeGameAdapter;
   pending: Map<number, { resolve(value: unknown): void; reject(error: Error): void }>;
+  /** Open seat streams by request id. */
+  streams: Map<number, { push(page: string): void; end(): void }>;
   next: number;
   heard: number;
   tokens: number;
@@ -33,14 +35,18 @@ export interface ServerRelayOptions {
   limits?: Partial<Record<keyof typeof RELAY_LIMITS, number>>;
 }
 const failure = () => new Error("Self-hosted server unavailable");
-/** A proxied reply; the server gzips large bodies for this hop (self-hosted-bridge.ts). */
-function unpack(reply: unknown): { status: number; body: string } {
-  const { status, body, gzip } = (reply ?? {}) as { status?: unknown; body?: unknown; gzip?: unknown };
-  if (typeof status !== "number") throw failure();
-  if (typeof body === "string") return { status, body };
+/** A proxied body; the server gzips large ones for this hop (self-hosted-bridge.ts). */
+function unpackBody(value: unknown): string {
+  const { body, gzip } = (value ?? {}) as { body?: unknown; gzip?: unknown };
+  if (typeof body === "string") return body;
   if (typeof gzip !== "string") throw failure();
-  try { return { status, body: gunzipSync(Buffer.from(gzip, "base64"), { maxOutputLength: 8 * 1024 * 1024 }).toString("utf8") }; }
+  try { return gunzipSync(Buffer.from(gzip, "base64"), { maxOutputLength: 8 * 1024 * 1024 }).toString("utf8"); }
   catch { throw failure(); }
+}
+function unpack(reply: unknown): { status: number; body: string } {
+  const status = (reply as { status?: unknown } | null)?.status;
+  if (typeof status !== "number") throw failure();
+  return { status, body: unpackBody(reply) };
 }
 
 export function createServerRelay(ports: ApplicationPorts, options: ServerRelayOptions) {
@@ -60,6 +66,8 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
     }
     for (const waiter of connection.pending.values()) waiter.reject(failure());
     connection.pending.clear();
+    for (const stream of connection.streams.values()) stream.end();
+    connection.streams.clear();
   };
   const heartbeat = setInterval(() => void (async () => {
     for (const connection of [...connections]) {
@@ -71,11 +79,12 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
   })().catch(() => {}), limits.heartbeat_ms);
   heartbeat.unref();
 
-  function request(connection: Connection, op: RelayOperation, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  function request(connection: Connection, op: RelayOperation, args: Record<string, unknown>, signal: AbortSignal, sent?: (id: number) => void): Promise<unknown> {
     if (!connection.peer.open || online.get(connection.server) !== connection) return Promise.reject(failure());
-    if (connection.pending.size >= limits.pending) return Promise.reject(failure());
+    if (connection.pending.size + connection.streams.size >= limits.pending) return Promise.reject(failure());
     signal.throwIfAborted();
     const id = connection.next++;
+    sent?.(id);
     return new Promise<unknown>((resolve, reject) => {
       const abort = () => {
         if (connection.pending.delete(id)) connection.peer.send(JSON.stringify({ type: "cancel", id }));
@@ -86,6 +95,32 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
       connection.pending.set(id, { resolve: settle(resolve), reject: settle(reject) });
       if (!connection.peer.send(JSON.stringify({ type: "request", id, op, args }))) connection.pending.get(id)?.reject(failure());
     });
+  }
+  /** A seat stream: events queue here until the site's reader takes them. */
+  async function stream(connection: Connection, args: Record<string, unknown>, signal: AbortSignal): Promise<NativeGameStream> {
+    const queue: string[] = [];
+    let id = -1, done = false, wake: (() => void) | undefined;
+    const finish = () => { done = true; wake?.(); };
+    const stop = () => { if (connection.streams.delete(id)) connection.peer.send(JSON.stringify({ type: "cancel", id })); finish(); };
+    // A browser this far behind reads again from its own cursor.
+    const sink = { push: (page: string) => { if (queue.length >= limits.stream_backlog) return stop(); queue.push(page); wake?.(); }, end: finish };
+    let reply: unknown;
+    try { reply = await request(connection, "stream", args, signal, sent => { id = sent; connection.streams.set(id, sink); }); }
+    catch (error) { connection.streams.delete(id); throw error; }
+    if ((reply as { stream?: unknown } | null)?.stream !== true) { connection.streams.delete(id); return unpack(reply); }
+    if (signal.aborted) { stop(); throw failure(); }
+    signal.addEventListener("abort", stop, { once: true });
+    async function* pages(): AsyncGenerator<string> {
+      try {
+        for (;;) {
+          while (queue.length) yield queue.shift()!;
+          if (done) return;
+          await new Promise<void>(resolve => { wake = resolve; });
+          wake = undefined;
+        }
+      } finally { signal.removeEventListener("abort", stop); stop(); }
+    }
+    return { status: 200, pages: pages() };
   }
   function adapter(connection: Connection, hello: Hello): NativeGameAdapter {
     const call = (op: RelayOperation, args: Record<string, unknown>, signal: AbortSignal) => request(connection, op, args, signal);
@@ -98,6 +133,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
       status: async (game, signal) => await call("status", { game }, signal) as Awaited<ReturnType<NativeGameAdapter["status"]>>,
       stop: async (game, reason, signal) => { await call("stop", { game: { id: game.id, identity: game.identity }, reason }, signal); },
       proxy: async (game, proxied, signal) => unpack(await call("proxy", { game, request: proxied }, signal)),
+      stream: (game, streamed, signal) => stream(connection, { game, request: streamed }, signal),
       humanBootstrap: async (game, signal) => {
         const bytes = await call("bootstrap", { game }, signal);
         if (typeof bytes !== "string") throw failure();
@@ -143,6 +179,15 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
       }, () => connection.peer.close(1011, "unavailable"));
     }
     if (message.type === "pong") return;
+    if ((message.type === "event" || message.type === "end") && typeof message.id === "number") {
+      // Events may arrive after the site cancelled their stream.
+      const open = connection.streams.get(message.id);
+      if (!open) return;
+      if (message.type === "end") { connection.streams.delete(message.id); return open.end(); }
+      let page: string;
+      try { page = unpackBody(message); } catch { return connection.peer.close(CLOSE.protocol, "event"); }
+      return open.push(page);
+    }
     if (message.type !== "response" || typeof message.id !== "number") return connection.peer.close(CLOSE.protocol, "message");
     const waiter = connection.pending.get(message.id);
     // A reply may legitimately arrive after the site cancelled its request.
@@ -164,7 +209,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
         frame: () => { if (connection) charge(connection); },
       });
       if (!peer) return;
-      connection = { server: principal.server_id, user: principal.user_id, peer, pending: new Map(), next: 1, heard: now(), tokens: limits.frames_per_second, refilled: now() };
+      connection = { server: principal.server_id, user: principal.user_id, peer, pending: new Map(), streams: new Map(), next: 1, heard: now(), tokens: limits.frames_per_second, refilled: now() };
       connections.add(connection);
       const helloTimer = setTimeout(() => { if (!connection!.hello) peer.close(CLOSE.protocol, "hello"); }, limits.hello_ms);
       helloTimer.unref();

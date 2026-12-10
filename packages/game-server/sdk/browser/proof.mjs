@@ -10,6 +10,9 @@ const reject = async (operation, check) => {
 };
 const test = async (name, run) => { await run(); results.push(name); };
 const json = value => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
+const sse = text => new Response(`data: ${text}\n\n`, { headers: { 'content-type': 'text/event-stream' } });
+/** The stream's first page. */
+const first = async (sdk, after, signal) => { const read = await sdk.pages({ after, signal }).next(); assert(!read.done, 'stream ended'); return read.value; };
 const empty = next => ({ protocol_version: 2, entries: [], next, has_more: false });
 const capability = 'synthetic-browser-test-capability';
 const commandId = 'a'.repeat(32);
@@ -69,26 +72,26 @@ try {
       valid.replace('"protocol_version":2', '"protocol_version":9007199254740991.1'),
       valid.replace('"0"', '"\\ud800"'), '['.repeat(129) + '0' + ']'.repeat(129),
     ]) {
-      await reject(() => client(async () => new Response(raw, { headers: { 'content-type': 'application/json' } })).poll({ after: '0' }), error => error instanceof ProtocolError);
+      await reject(() => first(client(async () => sse(raw)), '0'), error => error instanceof ProtocolError);
     }
   });
   await test('response byte bounds cancel streams before unbounded buffering', async () => {
     let cancelled = false;
     const body = new ReadableStream({ pull(controller) { controller.enqueue(new Uint8Array(65)); }, cancel() { cancelled = true; } });
-    await reject(() => client(async () => new Response(body, { headers: { 'content-type': 'application/json' } }), 64).poll({ after: '0' }), error => error instanceof ProtocolError);
+    await reject(() => first(client(async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }), 64), '0'), error => error instanceof ProtocolError);
     assert(cancelled, 'over-limit stream not cancelled');
     let errorCancelled = false;
     const errorBody = new ReadableStream({ cancel() { errorCancelled = true; } });
-    await reject(() => client(async () => new Response(errorBody, { status: 503 })).poll({ after: '0' }), error => error instanceof HttpError);
+    await reject(() => first(client(async () => new Response(errorBody, { status: 503 })), '0'), error => error instanceof HttpError);
     assert(errorCancelled, 'HTTP error body not cancelled');
   });
   await test('chunked decoding, fatal UTF-8 errors and lifecycle cursor validation', async () => {
     const page = { protocol_version: 2, entries: [{ cursor: '1', publication: { kind: 'lifecycle', status: { status: 'running' } } }], next: '1', has_more: false };
-    const bytes = new TextEncoder().encode(JSON.stringify(page));
+    const bytes = new TextEncoder().encode(`data: ${JSON.stringify(page)}\n\n`);
     const body = new ReadableStream({ start(controller) { for (const byte of bytes) controller.enqueue(Uint8Array.of(byte)); controller.close(); } });
-    assert((await client(async () => new Response(body, { headers: { 'content-type': 'application/json' } })).poll({ after: '0' })).next === '1', 'split decoding');
-    await reject(() => client(async () => new Response(Uint8Array.of(0xff), { headers: { 'content-type': 'application/json' } })).poll({ after: '0' }), error => error instanceof ProtocolError);
-    await reject(() => client(async () => json({ ...page, next: '2' })).poll({ after: '0' }), error => error instanceof ProtocolError);
+    assert((await first(client(async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } })), '0')).next === '1', 'split decoding');
+    await reject(() => first(client(async () => new Response(Uint8Array.of(0xff), { headers: { 'content-type': 'text/event-stream' } })), '0'), error => error instanceof ProtocolError);
+    await reject(() => first(client(async () => sse(JSON.stringify({ ...page, next: '2' }))), '0'), error => error instanceof ProtocolError);
   });
   await test('ambiguous failures have no implicit retries or secret error details', async () => {
     let calls = 0;
@@ -97,15 +100,15 @@ try {
     assert(calls === 1, 'unexpected retry');
   });
   await test('native browser fetch reaches same-origin HTTP with exact u64 cursor', async () => {
-    const page = await client().poll({ after: '18446744073709551615', waitMs: 0 });
+    const page = await first(client(), '18446744073709551615');
     assert(page.next === '18446744073709551615', 'HTTP exact counter');
   });
   await test('explicitly injected native fetch retains its browser receiver', async () => {
-    assert((await client(globalThis.fetch).poll({ after: '0', waitMs: 0 })).next === '0', 'injected native fetch receiver');
+    assert((await first(client(globalThis.fetch), '0')).next === '0', 'injected native fetch receiver');
   });
   await test('native fetch abort during a pending HTTP response', async () => {
     const controller = new AbortController();
-    const pending = client().poll({ after: '0', waitMs: 20000, signal: controller.signal });
+    const pending = first(client(), '1', controller.signal);
     setTimeout(() => controller.abort(), 40);
     await reject(() => pending, error => error.name === 'AbortError');
   });

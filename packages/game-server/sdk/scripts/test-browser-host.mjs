@@ -33,7 +33,7 @@ const build = JSON.parse(buildBytes);
 for (const file of build.files) assert.equal(sha(fs.readFileSync(path.join(sdk, 'dist', file.path))), file.sha256, 'Build artifact mismatch');
 const csp = "default-src 'none'; script-src 'self'; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'";
 const files = new Map([['/', ['browser/live.html', 'text/html']], ['/live.mjs', ['browser/live.mjs', 'text/javascript']], ['/browser.js', ['dist/browser.js', 'text/javascript']]]);
-const permittedPaths = new Set(seats.flatMap(seat => ['get_resume', 'get_manifest', 'poll_events'].map(name => ROUTES[name].path.replace('{match_id}', seat.match))));
+const permittedPaths = new Set(seats.flatMap(seat => ['get_resume', 'get_manifest', 'stream_events'].map(name => ROUTES[name].path.replace('{match_id}', seat.match))));
 const proxyStatuses = [];
 let origin;
 const server = createServer(async (req, res) => {
@@ -51,7 +51,7 @@ const server = createServer(async (req, res) => {
     // This is an explicitly configured test proxy, not a general URL proxy or
     // production serving/auth policy. The bootstrap cannot choose a destination.
     const response = await fetch(`${upstream.origin}${url.pathname}${url.search}`, {
-      headers: { Authorization: req.headers.authorization, Accept: 'application/json' },
+      headers: { Authorization: req.headers.authorization, Accept: req.headers.accept ?? 'application/json' },
       redirect: 'error', credentials: 'omit', cache: 'no-store', signal: controller.signal,
     });
     assert.equal(response.headers.get('cache-control'), 'no-store', 'Native API cache policy');

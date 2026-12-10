@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import opening from '../current-opening.ts';
+import { fulfillStream } from './seat-stream.ts';
 import type { Decision, SeatResume } from '@multiverse/game-server-sdk';
 
 // Synthetic host requests over an unchanged permitted capture. Tests establish
@@ -73,7 +74,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land'
     if (path.endsWith('/manifest')) { await route.fulfill({ json: { ...identity, profile: opening.profile, decks: [deck, deck, deck, deck], starting_player: 0, catalog } }); return; }
     if (path.endsWith('/presentation')) { await route.fulfill({ status: 404, json: {} }); return; }
     if (path.endsWith('/resume')) { await route.fulfill({ json: read }); return; }
-    if (path.endsWith('/events')) { await route.fulfill({ json: { protocol_version: 2, entries: [], next: new URL(incoming.url()).searchParams.get('after') ?? read.next, has_more: false } }); return; }
+    if (path.endsWith('/events')) return fulfillStream(route);
     if (path.endsWith('/payment-advice') && incoming.method() === 'POST') {
       const asked = JSON.parse(incoming.postData()!); advised.push(asked);
       await route.fulfill({ json: { protocol_version: 2, revision: asked.expected_revision, token: asked.token, ...(advice[asked.token] ?? { kind: 'none' }) } }); return;

@@ -26,14 +26,19 @@ use tokio::sync::{Semaphore, watch};
 const REQUEST_LIMIT: usize = 64;
 const ADVICE_REQUEST_LIMIT: usize = 8;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
-/// A poll woken while automated seats act waits this long for them to finish.
+/// A read woken while automated seats act waits this long for them to finish.
 const POLL_LINGER: Duration = Duration::from_millis(50);
+/// Pushed pages are at least this far apart, so a burst of commits coalesces
+/// (the site relay closes a connection above 100 frames/s, relay-protocol.ts).
+const STREAM_PACE: Duration = Duration::from_millis(25);
+/// An idle stream sends a comment this often, so no proxy times it out.
+const STREAM_IDLE: Duration = Duration::from_secs(15);
 pub struct HostedMatch {
     pub credentials: CredentialHashes,
     pub manifest: PublicManifest,
     pub broker: Broker,
-    /// Per-seat long-poll owner: a new poll takes the seat and the held one
-    /// returns 429, so a dropped browser poll never locks the seat out.
+    /// Per-seat event stream owner: a new stream takes the seat and ends the
+    /// held one, so a dropped browser stream never locks the seat out.
     polls: [watch::Sender<u64>; 4],
     resumes: [Arc<Semaphore>; 4],
 }
@@ -308,9 +313,12 @@ async fn autopilot(State(host): State<Host>, Path(id): Path<String>, request: Re
 #[serde(deny_unknown_fields)]
 struct EventQuery {
     after: String,
-    limit: Option<u32>,
-    wait_ms: Option<u32>,
 }
+/// The seat's stream after `after` as server-sent events
+/// (https://html.spec.whatwg.org/multipage/server-sent-events.html): one
+/// `StreamPage` per event, its `next` as the event id, pushed as it commits.
+/// A reconnect resumes from the last id; a cursor older than the ring gets
+/// full views, as a resume does.
 async fn events(
     State(host): State<Host>,
     Path(id): Path<String>,
@@ -321,29 +329,54 @@ async fn events(
         Ok(value) => value,
         Err(status) => return failure(status),
     };
-    let (after, limit, wait) = match (
-        protocol::Counter::try_from(query.after),
-        query.limit.unwrap_or(32),
-        query.wait_ms.unwrap_or(0),
-    ) {
-        (Ok(after), limit, wait)
-            if (1..=crate::recent::PAGE_ENTRIES).contains(&limit) && wait <= 20_000 =>
-        {
-            (after.get(), limit, wait)
-        }
-        _ => return failure(StatusCode::BAD_REQUEST),
+    let Ok(after) = protocol::Counter::try_from(query.after) else {
+        return failure(StatusCode::BAD_REQUEST);
     };
-    replaceable(
-        &item.polls[usize::from(seat)],
-        poll(&item, seat, after, limit, wait),
+    // The first read answers an invalid cursor or a stopped match with a status.
+    let limit = crate::recent::PAGE_ENTRIES;
+    let after = after.get();
+    let first = match item
+        .broker
+        .call(WorkerCommand::Page { seat, after, limit })
+        .await
+    {
+        Ok(WorkerReply::Page { entries, page }) => (entries > 0).then(|| page.get().to_owned()),
+        Ok(WorkerReply::Error { code }) => return worker_failure(code),
+        Err(error) => return broker_failure(error),
+        _ => return failure(StatusCode::SERVICE_UNAVAILABLE),
+    };
+    let (sender, receiver) = tokio::sync::mpsc::channel(1);
+    tokio::spawn(async move {
+        let owner = &item.polls[usize::from(seat)];
+        tokio::select! {
+            () = replaceable(owner, push_pages(&item, seat, after, first, &sender)) => {}
+            () = sender.closed() => {}
+        }
+    });
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/event-stream"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        Body::from_stream(Pushed(receiver)),
     )
-    .await
+        .into_response()
 }
-/// Run `work` as the owner's only poll: a later call replaces it (429).
-async fn replaceable(
-    owner: &watch::Sender<u64>,
-    work: impl std::future::Future<Output = Response>,
-) -> Response {
+/// The pushed events as a body stream; it ends when the pusher stops.
+struct Pushed(tokio::sync::mpsc::Receiver<String>);
+impl futures_core::Stream for Pushed {
+    type Item = Result<String, std::convert::Infallible>;
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        self.0.poll_recv(context).map(|event| event.map(Ok))
+    }
+}
+/// Run `work` as the owner's only stream: a later call ends it.
+async fn replaceable(owner: &watch::Sender<u64>, work: impl std::future::Future<Output = ()>) {
     let mut turn = 0;
     owner.send_modify(|current| {
         *current += 1;
@@ -351,35 +384,81 @@ async fn replaceable(
     });
     let mut replaced = owner.subscribe();
     tokio::select! {
-        response = work => response,
-        _ = replaced.wait_for(|current| *current != turn) => failure(StatusCode::TOO_MANY_REQUESTS),
+        () = work => {}
+        _ = replaced.wait_for(|current| *current != turn) => {}
     }
 }
-async fn poll(item: &HostedMatch, seat: u8, after: u64, limit: u32, wait: u32) -> Response {
-    let end = tokio::time::Instant::now() + Duration::from_millis(u64::from(wait));
+/// Each page as it commits. A page waits `STREAM_PACE` after the previous
+/// one, so commits in between coalesce into it; an idle stream sends a
+/// comment every `STREAM_IDLE`. Any host failure ends the stream.
+async fn push_pages(
+    item: &HostedMatch,
+    seat: u8,
+    mut after: u64,
+    mut first: Option<String>,
+    sender: &tokio::sync::mpsc::Sender<String>,
+) {
+    #[derive(Deserialize)]
+    struct Next {
+        next: protocol::Counter,
+    }
+    let mut paced = tokio::time::Instant::now();
+    loop {
+        tokio::time::sleep_until(paced).await;
+        let read = match first.take() {
+            Some(page) => Ok(Some(page)),
+            None => page_after(item, seat, after, tokio::time::Instant::now() + STREAM_IDLE).await,
+        };
+        let event = match read {
+            Ok(Some(page)) => {
+                let Ok(Next { next }) = serde_json::from_str(&page) else {
+                    return;
+                };
+                after = next.get();
+                paced = tokio::time::Instant::now() + STREAM_PACE;
+                format!("id: {after}\ndata: {page}\n\n")
+            }
+            Ok(None) => ":\n\n".to_owned(),
+            Err(()) => return,
+        };
+        if sender.send(event).await.is_err() {
+            return;
+        }
+    }
+}
+/// The seat's next non-empty page after `after`, or None at `end`. A woken
+/// read lingers while automated seats act, so one page carries their turn.
+async fn page_after(
+    item: &HostedMatch,
+    seat: u8,
+    after: u64,
+    end: tokio::time::Instant,
+) -> Result<Option<String>, ()> {
     loop {
         item.broker
             .settle(end.min(tokio::time::Instant::now() + POLL_LINGER))
             .await;
+        let limit = crate::recent::PAGE_ENTRIES;
         let page = match item
             .broker
             .call(WorkerCommand::Page { seat, after, limit })
             .await
         {
             Ok(WorkerReply::Page { entries, page }) => (entries, page),
-            Ok(WorkerReply::Error { code }) => return worker_failure(code),
-            Err(error) => return broker_failure(error),
-            _ => return failure(StatusCode::SERVICE_UNAVAILABLE),
+            _ => return Err(()),
         };
         // The broker publishes heads before releasing this Page reply, so an
         // empty page can wait for the next commit without a lost wakeup.
         if page.0 > 0 {
-            return response(StatusCode::OK, page.1.get().to_owned());
+            return Ok(Some(page.1.get().to_owned()));
         }
-        match item.broker.wait_beyond(seat, after, end).await {
-            Ok(true) => {}
-            Ok(false) => return response(StatusCode::OK, page.1.get().to_owned()),
-            Err(error) => return broker_failure(error),
+        if !item
+            .broker
+            .wait_beyond(seat, after, end)
+            .await
+            .map_err(|_| ())?
+        {
+            return Ok(None);
         }
     }
 }
@@ -662,13 +741,11 @@ mod delivery_tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     #[tokio::test]
-    async fn a_new_poll_replaces_the_held_one() {
+    async fn a_new_stream_replaces_the_held_one() {
         let owner = watch::Sender::new(0);
         let held = replaceable(&owner, std::future::pending());
-        let next = replaceable(&owner, async { response(StatusCode::OK, "{}".into()) });
-        let (held, next) = tokio::join!(held, next);
-        assert_eq!(held.status(), StatusCode::TOO_MANY_REQUESTS);
-        assert_eq!(next.status(), StatusCode::OK);
+        let next = replaceable(&owner, async {});
+        tokio::join!(held, next);
     }
     #[tokio::test]
     async fn delivery_boundary_enforces_security_and_bounded_errors_over_http() {

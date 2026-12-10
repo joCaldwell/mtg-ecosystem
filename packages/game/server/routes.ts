@@ -1,14 +1,38 @@
 import { ServiceError, type ApplicationRequest } from "@mtg-ecosystem/deck-builder/application";
 import type { createGameCoordinator } from "./games.ts";
-import { gzipSync } from "node:zlib";
-/** Gzip (RFC 9110 §8.4.1.3) when the client accepts it: a page of views shrinks many-fold. */
-function gzipped(accept: string | undefined, body: string): Buffer | null {
-  if (body.length < 1024) return null;
-  const accepted = String(accept ?? "").split(",").some(part => {
+import { once } from "node:events";
+import { constants, createGzip, gzipSync } from "node:zlib";
+import type { ServerResponse } from "node:http";
+import type { NativeGameStream } from "../shared/contracts.ts";
+/** Whether the client accepts gzip (RFC 9110 §12.5.3): a page of views shrinks many-fold. */
+function acceptsGzip(accept: string | undefined): boolean {
+  return String(accept ?? "").split(",").some(part => {
     const [coding, ...params] = part.trim().toLowerCase().split(";");
     return coding === "gzip" && !params.some(p => /^\s*q=0(\.0*)?\s*$/.test(p));
   });
-  return accepted ? gzipSync(body, { level: 3 }) : null;
+}
+function gzipped(accept: string | undefined, body: string): Buffer | null {
+  return body.length >= 1024 && acceptsGzip(accept) ? gzipSync(body, { level: 3 }) : null;
+}
+/** A seat stream as server-sent events (https://html.spec.whatwg.org/multipage/server-sent-events.html),
+ * one page per event; gzip flushes each event whole. A comment every 15 s
+ * keeps idle proxies open and lets the reader tell a quiet stream from a dropped one. */
+async function serveEvents(res: ServerResponse, accept: string | undefined, pages: AsyncIterable<string>): Promise<void> {
+  const gzip = acceptsGzip(accept) ? createGzip({ level: 3 }) : null;
+  res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no", Vary: "Accept-Encoding", ...(gzip ? { "Content-Encoding": "gzip" } : {}) });
+  gzip?.pipe(res);
+  const out = gzip ?? res;
+  const write = async (text: string) => {
+    const room = out.write(text);
+    gzip?.flush(constants.Z_SYNC_FLUSH);
+    if (room || res.destroyed) return;
+    const waited = new AbortController();
+    await Promise.race([once(out, "drain", waited), once(res, "close", waited)]).finally(() => waited.abort());
+  };
+  const keepalive = setInterval(() => void write(":\n\n").catch(() => {}), 15_000);
+  try { for await (const page of pages) { if (res.destroyed) break; await write(`data: ${page}\n\n`); } }
+  catch { /* the stream dropped; the reader resumes from its cursor */ }
+  finally { clearInterval(keepalive); out.end(); }
 }
 function num(value: unknown, name = "number", min = 0): number {
   if ((typeof value !== "number" && typeof value !== "string") || String(value).trim() === "") throw new ServiceError(`${name} must be an integer`);
@@ -44,10 +68,18 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
     const path = `/${nativePath[2]}${url.search}`;
     const originalPath = (req.url ?? "").split("?")[0];
     if (!originalPath.startsWith("/") || originalPath.startsWith("//") || originalPath.includes("%") || originalPath.includes("\\") || /(^|\/)\.{1,2}(\/|$)/.test(originalPath)) return json(400, { error: "Invalid native path" });
-    // A browser that leaves (reload, navigation) cancels its relayed request,
-    // so a held long poll frees the seat's poll at once.
+    // A browser that leaves (reload, navigation) cancels its relayed request
+    // and ends its seat stream at once.
     const gone = new AbortController();
     res.once("close", () => { if (!res.writableFinished) gone.abort(); });
+    if (req.method === "GET" && nativePath[2] === `v1/matches/${nativePath[1]}/events`) {
+      const after = url.searchParams.get("after") ?? "";
+      if ([...url.searchParams.keys()].join() !== "after" || !/^(?:0|[1-9][0-9]{0,19})$/.test(after)) return json(400, { error: "Invalid cursor" });
+      const opened: NativeGameStream = await games.nativeStream(actor, nativePath[1], { after, authorization: authorization! }, gone.signal);
+      if (opened.pages) return serveEvents(res, req.headers["accept-encoding"], opened.pages);
+      res.writeHead(opened.status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(opened.body); return;
+    }
     const reply = await games.nativeProxy(actor, nativePath[1], { method: req.method, path, body, authorization: authorization ?? "" }, gone.signal);
     const packed = gzipped(req.headers["accept-encoding"], reply.body);
     res.writeHead(reply.status, { "Content-Type": "application/json", "Cache-Control": "no-store", Vary: "Accept-Encoding", ...(packed ? { "Content-Encoding": "gzip", "Content-Length": packed.length } : {}) });

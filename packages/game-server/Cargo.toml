@@ -16,6 +16,8 @@ jsonschema = { version = "=0.58.6", default-features = false }
 rusqlite = { version = "=0.40.2", features = ["bundled"] }
 getrandom = "=0.4.3"
 subtle = "=2.6.1"
+# Stream trait for the server-sent events body (axum Body::from_stream).
+futures-core = { version = "=0.3.34", default-features = false }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio", "json", "query"] }
 tokio = { version = "=1.53.3", default-features = false, features = ["rt-multi-thread", "macros", "net", "io-util", "process", "sync", "time", "signal"] }
 

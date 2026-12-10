@@ -18,7 +18,7 @@ const operations = {
   set_autopilot: { method: 'POST', response_schema: 'autopilot' },
   submit_command: { method: 'POST', response_schema: 'submission' },
   get_manifest: { method: 'GET', response_schema: 'manifest' },
-  poll_events: { method: 'GET', response_schema: 'stream' },
+  stream_events: { method: 'GET', response_schema: 'stream' },
   command_execution: { method: 'GET', response_schema: 'execution', command_id: true },
   cancel_command: { method: 'POST', response_schema: 'submission', command_id: true },
 };

@@ -9,9 +9,10 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   GameClient, parsePreparedCommand, parseSeatBootstrap, prepareCommand, resolvePage,
   type Action, type Answer, type Observation,
-  type SeatResume, type StreamPage,
+  type SeatResume,
 } from '@multiverse/game-server-sdk/browser';
 import { OBSERVATION_VERSION } from '../../web/src/session/read-state.ts';
+import { tapSeatPages } from '../../browser-checks/lib/seat-pages.ts';
 
 const qualification = JSON.parse(readFileSync(new URL('../../sdk-qualification.json', import.meta.url), 'utf8'));
 
@@ -129,10 +130,16 @@ test('native first turn: App keeps, discovers, pays, resolves commander and reim
       try { return (await fetch(`${origin}/client-config.json`, { signal: AbortSignal.timeout(2_000) })).status; } catch { return 0; }
     }).toBe(200);
     page.on('pageerror', () => { errors++; });
+    await tapSeatPages(page, async read => {
+      // Changes rebuild on the last view; a mismatch waits for the app's resume.
+      const resolved = await resolvePage(observation ?? null, read).catch(() => null);
+      for (const entry of resolved?.entries ?? []) if (entry.publication.kind === 'view_replaced') observation = entry.publication.observation;
+      revision = read.next;
+    });
     page.on('response', response => {
       const job = (async () => {
         const path = new URL(response.url()).pathname;
-        if (!path.startsWith('/v1/') || response.status() !== 200) return;
+        if (!path.startsWith('/v1/') || path.endsWith('/events') || response.status() !== 200) return;
         const value = await response.json();
         if (path.endsWith('/resume')) {
           const read = value as SeatResume;
@@ -141,12 +148,6 @@ test('native first turn: App keeps, discovers, pays, resolves commander and reim
           resumes++;
           revision = read.next;
           if (read.state.status === 'available') observation = read.state.observation;
-        } else if (path.endsWith('/events')) {
-          const read = value as StreamPage;
-          // Changes rebuild on the last view; a mismatch waits for the app's resume.
-          const page = await resolvePage(observation ?? null, read).catch(() => null);
-          for (const entry of page?.entries ?? []) if (entry.publication.kind === 'view_replaced') observation = entry.publication.observation;
-          revision = read.next;
         } else if (/\/commands$/.test(path)) {
           if (value.status === 'accepted') accepted.add(value.command_id);
           else throw Error('human command rejected');

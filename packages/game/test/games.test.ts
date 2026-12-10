@@ -115,9 +115,9 @@ test("native typed completion persists and stops consumers; human clock expiry i
     assert.deepEqual((await f.coordinator.get(OWNER, game.id)).outcome, { kind: "win", winner: 2 });
     // The human seat still reads the final view for a moment, then its host stops.
     f.adapter.proxy = async () => ({ status: 200, body: "final-view" });
-    const read = { method: "GET" as const, path: `/v1/matches/${game.id}/events`, body: "", authorization: "" };
+    const read = { method: "GET" as const, path: `/v1/matches/${game.id}/resume`, body: "", authorization: "" };
     assert.equal((await f.coordinator.nativeProxy(OWNER, game.id, read)).body, "final-view");
-    // A browser that leaves cancels its held relayed poll at once.
+    // A browser that leaves cancels its held relayed read at once.
     const left = new AbortController();
     const held = new Promise<AbortSignal>((resolve) => { f.adapter.proxy = (_game, _request, signal) => { resolve(signal); return new Promise((_, reject) => signal.addEventListener("abort", reject)); }; });
     const leaving = assert.rejects(f.coordinator.nativeProxy(OWNER, game.id, read, left.signal), { status: 503 });

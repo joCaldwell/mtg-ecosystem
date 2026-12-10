@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import type { Observation, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
 import { PRESENTATION_PRODUCER_SHA256, PRESENTATION_SCHEMA_SHA256 } from '../../node_modules/@multiverse/game-server-sdk/generated/presentation-identity.ts';
 import opening from '../current-opening.ts';
+import { fulfillStream } from './seat-stream.ts';
 
 // A synthetic observation for display coverage. Printed facts and art come
 // directly from the engine's frozen Scryfall source record.
@@ -71,11 +72,7 @@ test('a published lost call queues beside its source or under the seat strip', a
       presentation_sha256: digest, presentation_version: 1, producer_sha256: PRESENTATION_PRODUCER_SHA256,
     } });
     if (path.endsWith('/resume')) return route.fulfill({ json: read });
-    if (path.endsWith('/events')) {
-      const after = url.searchParams.get('after') ?? read.next;
-      const entries = publications.filter((item) => BigInt(item.cursor) > BigInt(after));
-      return route.fulfill({ json: { protocol_version, entries, next: entries.at(-1)?.cursor ?? after, has_more: false } });
-    }
+    if (path.endsWith('/events')) return fulfillStream(route, () => publications);
     return route.fulfill({ status: 404, json: {} });
   });
 

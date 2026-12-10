@@ -75,7 +75,7 @@ pub const ROUTES: [RouteSpec; 10] = [
         response_schema: "submission",
     },
     RouteSpec {
-        operation: "poll_events",
+        operation: "stream_events",
         method: "GET",
         path: EVENTS_ROUTE,
         response_schema: "stream",

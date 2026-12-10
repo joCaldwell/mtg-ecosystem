@@ -45,6 +45,8 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
     async status() { return status; },
     async stop(_game, reason) { stops.push(reason); },
     async proxy(_game, request) { return { status: 200, body: JSON.stringify({ echoed: request.path, auth: request.authorization }) }; },
+    // Two pages, the second big enough to cross both hops gzipped.
+    async stream(_game, request) { return { status: 200, pages: (async function* () { yield `{"after":"${request.after}"}`; yield "x".repeat(4096); })() }; },
     async humanBootstrap() { return "not-a-seat"; },
     validateHumanBootstrap: () => true,
   };
@@ -97,6 +99,10 @@ test("an owner's game runs on their server over the relay, pauses while it is aw
     // The native proxy route is unchanged; the request crosses the relay intact.
     const proxied = await f.api(`/api/games/${game.id}/native/v1/observation?x=1`, { headers: { Authorization: `Bearer ${"e".repeat(64)}` } }).then(r => r.json());
     assert.deepEqual(proxied, { echoed: "/v1/observation?x=1", auth: `Bearer ${"e".repeat(64)}` });
+    // A seat stream's pages cross the relay in order as server-sent events.
+    const streamed = await f.api(`/api/games/${game.id}/native/v1/matches/${game.id}/events?after=7`, { headers: { Authorization: `Bearer ${"e".repeat(64)}` } });
+    assert.equal(streamed.headers.get("content-type"), "text/event-stream");
+    assert.equal(await streamed.text(), `data: {"after":"7"}\n\ndata: ${"x".repeat(4096)}\n\n`);
     // A seat that does not bind this game and the server's loopback origin is refused.
     assert.equal((await f.api(`/api/games/${game.id}/seat`, { method: "POST", body: "{}" })).status, 503);
 

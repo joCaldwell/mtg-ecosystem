@@ -22,8 +22,12 @@ document.getElementById('bootstrap').addEventListener('change', async event => {
     assert(resume.viewer === bootstrap.viewer, 'Authenticated viewer mismatch');
     assert(resume.state.status === 'available', 'Opening observation unavailable');
     assert(resume.state.observation.view.viewer === bootstrap.viewer, 'Observation viewer mismatch');
-    const page = await sdk.poll({ after: resume.next, waitMs: 0 });
-    assert(page.entries.length === 0 && page.next === resume.next, 'Read-only opening boundary changed');
+    // Nothing commits on a read-only opening: its stream stays quiet.
+    const quiet = new AbortController(); setTimeout(() => quiet.abort(), 300);
+    let pushed = 0;
+    try { for await (const _ of sdk.pages({ after: resume.next, signal: quiet.signal })) pushed++; }
+    catch (error) { assert(error.name === 'AbortError', 'Stream failed'); }
+    assert(pushed === 0, 'Read-only opening boundary changed');
     const second = await sdk.resume();
     assert(JSON.stringify(second) === JSON.stringify(resume), 'Read-only resume changed committed state');
     assert(violations.length === 0, 'Production proof violated CSP');

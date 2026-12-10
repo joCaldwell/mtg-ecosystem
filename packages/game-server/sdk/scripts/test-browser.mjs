@@ -34,12 +34,12 @@ const server = createServer((req, res) => {
   }
   if (req.method === 'GET' && url.pathname === '/v1/matches/a/events' && req.headers.authorization === 'Bearer synthetic-browser-test-capability') {
     requests++;
-    if (url.searchParams.get('wait_ms') === '20000') {
+    if (url.searchParams.get('after') === '1') {
       pendingResponses++; // Browser abort must close this connection; no timer/retry loop.
       res.on('close', () => { pendingResponses--; }); return;
     }
-    res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ protocol_version: 2, entries: [], next: url.searchParams.get('after'), has_more: false })); return;
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.end(`data: ${JSON.stringify({ protocol_version: 2, entries: [], next: url.searchParams.get('after'), has_more: false })}\n\n`); return;
   }
   res.writeHead(404).end();
 });
@@ -63,7 +63,7 @@ try {
       await context.close();
     } finally { await browser.close(); }
   }
-  assert.equal(requests, 6, 'two polls and one aborted poll per browser; no retries');
+  assert.equal(requests, 6, 'two streams and one aborted stream per browser; no retries');
   assert.equal(pendingResponses, 0, 'aborted HTTP responses closed');
   const sourcePaths = ['browser/index.html', 'browser/proof.mjs', 'scripts/test-browser.mjs', 'package-lock.json'];
   const report = { format_version: 1, status: 'browser-fixture-proof-passed',

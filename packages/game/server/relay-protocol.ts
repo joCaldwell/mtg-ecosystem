@@ -14,6 +14,11 @@ export const RELAY_LIMITS = {
   pending: 32,
   /** Inbound frames per second the site accepts from one connection. */
   frames_per_second: 100,
+  /** Stream events per second a server sends on one connection, leaving the
+   * rest for replies; a slower read lets the native host coalesce pages. */
+  events_per_second: 50,
+  /** Events the site holds for one slow browser before ending its stream. */
+  stream_backlog: 64,
   /** The site pings this often and drops a connection silent this long. */
   heartbeat_ms: 15_000,
   silence_ms: 45_000,
@@ -30,8 +35,8 @@ export const RELAY_LIMITS = {
 /** WebSocket close codes in the private 4000–4999 range (RFC 6455 §7.4.2). */
 /** `restart`: the owner asked the server to restart; it reconnects at once. */
 export const CLOSE = { protocol: 4400, revoked: 4401, replaced: 4409, limit: 4429, restart: 4503 } as const;
-export type RelayOperation = "admit" | "ensure" | "status" | "stop" | "proxy" | "bootstrap";
-export const OPERATIONS: readonly RelayOperation[] = ["admit", "ensure", "status", "stop", "proxy", "bootstrap"];
+export type RelayOperation = "admit" | "ensure" | "status" | "stop" | "proxy" | "stream" | "bootstrap";
+export const OPERATIONS: readonly RelayOperation[] = ["admit", "ensure", "status", "stop", "proxy", "stream", "bootstrap"];
 
 export interface Hello {
   type: "hello";
@@ -68,6 +73,10 @@ export type ServerMessage =
   | Hello
   | { type: "response"; id: number; ok: true; result: unknown }
   | { type: "response"; id: number; ok: false }
+  /** An open `stream` request (its response says `stream: true`) sends each
+   * page as an event, `body` or gzipped `gzip`, then `end`. A site `cancel` stops it. */
+  | { type: "event"; id: number; body?: string; gzip?: string }
+  | { type: "end"; id: number }
   | { type: "pong" };
 
 const text = (value: unknown, max: number) => typeof value === "string" && value.length > 0 && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);

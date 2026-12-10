@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import type { Observation, SeatResume, StreamPage } from '@multiverse/game-server-sdk';
 import { PRESENTATION_PRODUCER_SHA256, PRESENTATION_SCHEMA_SHA256 } from '../../node_modules/@multiverse/game-server-sdk/generated/presentation-identity.ts';
 import opening from '../current-opening.ts';
+import { fulfillStream } from './seat-stream.ts';
 
 // A synthetic game over the permitted opening capture: its cards (Plains,
 // Isamaru, Yargle and Multani) move between zones across five turns. Proves
@@ -89,11 +90,7 @@ async function host(page: Page) {
         presentation_sha256: presentationSha, presentation_version: 1, producer_sha256: PRESENTATION_PRODUCER_SHA256 } }); return;
     }
     if (path.endsWith('/resume')) { await route.fulfill({ json: read }); return; }
-    if (path.endsWith('/events')) {
-      const after = url.searchParams.get('after') ?? read.next;
-      const entries = publications.filter((item) => BigInt(item.cursor) > BigInt(after));
-      await route.fulfill({ json: { protocol_version, entries, next: entries.at(-1)?.cursor ?? after, has_more: false } }); return;
-    }
+    if (path.endsWith('/events')) return fulfillStream(route, () => publications);
     await route.fulfill({ status: 404, json: {} });
   });
   await page.goto('/join');

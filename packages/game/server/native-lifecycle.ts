@@ -50,6 +50,12 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
   };
   const bootstrap = (game: GameRecord, observe?: NativeFileObserver) =>
     readNativeBootstrap(game.identity, options.identity, () => running.get(game.id), () => root(game), observe);
+  /** Only the human seat's own capability reaches the native host. */
+  const human = (game: GameRecord, authorization: string) => {
+    const expected = Buffer.from(`Bearer ${parseSeatBootstrap(bootstrap(game)).capability}`);
+    const received = Buffer.from(authorization);
+    if (expected.length !== received.length || !timingSafeEqual(expected, received)) throw unavailable();
+  };
   const validate = (bytes: string, game: GameRecord) => {
     try {
       const seat = parseSeatBootstrap(bytes);
@@ -203,10 +209,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
       if (Buffer.byteLength(request.body) > 65_536 || (request.method === "GET" && request.body)) throw unavailable();
       if (request.method === "GET" && state.presentation && request.path === state.presentation.descriptor.path) return { status: 200, body: state.presentation.body };
       if (request.method === "GET" && request.path === "/client-config.json") return { status: 200, body: JSON.stringify({ client_config_version: 1, server_origin: options.humanOrigin }) };
-      const human = parseSeatBootstrap(bootstrap(game));
-      const expected = Buffer.from(`Bearer ${human.capability}`);
-      const received = Buffer.from(request.authorization);
-      if (expected.length !== received.length || !timingSafeEqual(expected, received)) throw unavailable();
+      human(game, request.authorization);
       if (request.method === "GET" && request.path === `/v1/matches/${game.id}/presentation`) {
         if (!state.presentation) throw unavailable();
         return { status: 200, body: JSON.stringify(state.presentation.descriptor) };
@@ -218,29 +221,64 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
       const tail = url.pathname.slice(prefix.length);
       // Reviewed route authority: game-server/src/protocol.rs ROUTES. No arbitrary
       // proxy, operator, other match, encoded path or caller-selected destination.
-      if (!nativeRouteAllowed(request.method, tail) || (url.search && !(request.method === "GET" && tail === "events"))) throw unavailable();
-      if (url.search) {
-        const keys = [...url.searchParams.keys()];
-        if (new Set(keys).size !== keys.length || keys.some(k => !["after", "limit", "wait_ms"].includes(k))) throw unavailable();
-      }
+      // Events stream through `stream`.
+      if (!nativeRouteAllowed(request.method, tail) || url.search) throw unavailable();
       const response = await fetch(url, { method: request.method, headers: { Authorization: request.authorization, Host: new URL(state.origin).host, Origin: state.origin, Accept: "application/json", "Content-Type": "application/json" }, ...(request.method === "POST" ? { body: request.body } : {}), redirect: "error", signal });
-      const declared = Number(response.headers.get("content-length"));
-      if (response.redirected || !/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "") || Number.isFinite(declared) && declared > 8 * 1024 * 1024) {
-        await response.body?.cancel().catch(() => {}); throw unavailable();
-      }
-      const reader = response.body?.getReader();
-      if (!reader) throw unavailable();
-      const chunks: Uint8Array[] = []; let size = 0;
-      try {
-        for (;;) { const chunk = await reader.read(); if (chunk.done) break; size += chunk.value.length; if (size > 8 * 1024 * 1024) throw unavailable(); chunks.push(chunk.value); }
-        signal.throwIfAborted();
-        if (state.stopping || running.get(game.id) !== state || !same(game.identity, options.identity)) throw unavailable();
-        return { status: response.status, body: new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)) };
-      } finally { await reader.cancel().catch(() => {}); }
+      const body = await jsonBody(response);
+      signal.throwIfAborted();
+      if (state.stopping || running.get(game.id) !== state || !same(game.identity, options.identity)) throw unavailable();
+      return { status: response.status, body };
+    },
+    async stream(game, request, signal) {
+      const state = running.get(game.id);
+      signal.throwIfAborted();
+      if (!same(game.identity, options.identity) || !/^(?:0|[1-9][0-9]{0,19})$/.test(request.after)) throw unavailable();
+      if (!state?.origin || state.stopping || state.child.exitCode !== null || state.child.signalCode !== null || !state.live) throw unavailable();
+      human(game, request.authorization);
+      const url = new URL(`/v1/matches/${game.id}/events?${new URLSearchParams({ after: request.after })}`, state.origin);
+      const response = await fetch(url, { headers: { Authorization: request.authorization, Host: new URL(state.origin).host, Origin: state.origin, Accept: "text/event-stream" }, redirect: "error", signal });
+      // A refusal (bad cursor, stopped match) answers JSON like any other route.
+      if (!/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) return { status: response.status, body: await jsonBody(response) };
+      if (response.redirected || response.status !== 200 || !response.body) { await response.body?.cancel().catch(() => {}); throw unavailable(); }
+      return { status: 200, pages: eventData(response.body) };
     },
     async humanBootstrap(game, signal) { signal.throwIfAborted(); const bytes = bootstrap(game); if (!validate(bytes, game)) throw unavailable(); return bytes; },
     validateHumanBootstrap: validate,
   };
+}
+
+/** An exact JSON reply of at most 8 MiB, as its text. */
+async function jsonBody(response: Response): Promise<string> {
+  const declared = Number(response.headers.get("content-length"));
+  if (response.redirected || !/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "") || Number.isFinite(declared) && declared > 8 * 1024 * 1024) {
+    await response.body?.cancel().catch(() => {}); throw unavailable();
+  }
+  const reader = response.body?.getReader();
+  if (!reader) throw unavailable();
+  const chunks: Uint8Array[] = []; let size = 0;
+  try {
+    for (;;) { const chunk = await reader.read(); if (chunk.done) break; size += chunk.value.length; if (size > 8 * 1024 * 1024) throw unavailable(); chunks.push(chunk.value); }
+    return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+  } finally { await reader.cancel().catch(() => {}); }
+}
+/** Each server-sent event's data (game-server http.rs writes one compact JSON
+ * page per event, and comments as keepalives), at most 8 MiB each. */
+async function* eventData(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+  const reader = body.getReader(), decoder = new TextDecoder("utf-8", { fatal: true });
+  let buffer = "", data = "";
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) return;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      for (let end; (end = buffer.indexOf("\n")) >= 0;) {
+        const line = buffer.slice(0, end); buffer = buffer.slice(end + 1);
+        if (line === "" && data) { yield data; data = ""; }
+        else if (line.startsWith("data: ")) data = line.slice(6);
+      }
+      if (buffer.length + data.length > 8 * 1024 * 1024) throw unavailable();
+    }
+  } finally { await reader.cancel().catch(() => {}); }
 }
 
 /** Seat routes the authenticated proxy forwards under `/v1/matches/<id>/`.
@@ -248,7 +286,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
  * advice is a seat-bound read the host serves by POST; autopilot sets the
  * seat's own host-side answers. */
 export function nativeRouteAllowed(method: string, tail: string): boolean {
-  return method === "GET" ? /^(manifest|resume|presentation|events|commands\/[a-f0-9]{32})$/.test(tail)
+  return method === "GET" ? /^(manifest|resume|presentation|commands\/[a-f0-9]{32})$/.test(tail)
     : method === "POST" && /^(commands|commands\/[a-f0-9]{32}\/cancel|payment-advice|autopilot)$/.test(tail);
 }
 

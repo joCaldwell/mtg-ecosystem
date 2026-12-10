@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { ServiceError, type Actor, type ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
-import type { GameAdmission, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameLaunchResult, GamePause, GameRecord, GameServersView, GameStopTarget, NativeGameAdapter, NativeGameStatus, NativeGameProxyRequest, NativeGameProxyResponse } from "../shared/contracts.ts";
+import type { GameAdmission, GameCoordinatorOptions, GameDiagnosticEvent, GameDeck, GameIdentity, GameLaunchResult, GamePause, GameRecord, GameServersView, GameStopTarget, NativeGameAdapter, NativeGameStatus, NativeGameProxyRequest, NativeGameProxyResponse, NativeGameStream, NativeGameStreamRequest } from "../shared/contracts.ts";
 import { openGame } from "../shared/open-game.ts";
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -490,6 +490,20 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       const current = await sql(() => read(actor, id));
       if (closed || !readable(current) || adapterFor(current) !== native || !sameIdentity(current.identity, game.identity) || !sameIdentity(current.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
       return { status: response.status, body: response.body };
+    },
+    /** The human seat's pushed pages; `disconnected` (the browser left) ends them. */
+    async nativeStream(actor: Actor, id: string, request: NativeGameStreamRequest, disconnected: AbortSignal): Promise<NativeGameStream> {
+      const game = await sql(() => read(actor, id));
+      const native = adapterFor(game);
+      const readable = (record: GameRecord) => record.state === "active" || finalReads(record);
+      if (closed || !native?.lifecycle_qualified || !native.stream || !readable(game) || !sameIdentity(game.identity, native.identity)) throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503);
+      let opened: NativeGameStream;
+      try {
+        // Opening is bounded like a proxied read; the stream then lasts until either side ends it.
+        opened = await call(signal => native.stream!(structuredClone(game), { after: request.after, authorization: request.authorization }, AbortSignal.any([signal, disconnected])), 25_000);
+        if (!Number.isInteger(opened.status) || opened.status < 200 || opened.status > 599 || (!opened.pages && (typeof opened.body !== "string" || Buffer.byteLength(opened.body) > 8 * 1024 * 1024))) throw Error("Invalid native reply");
+      } catch { throw new ServiceError("Games are unavailable right now. Try again in a minute.", 503); }
+      return opened;
     },
     async humanSeat(actor: Actor, id: string): Promise<{ bootstrap_file: string }> {
       const game = await sql(() => read(actor, id));
