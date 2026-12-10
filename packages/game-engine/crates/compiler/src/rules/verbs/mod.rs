@@ -544,6 +544,7 @@ fn pilot_amount_relative(
         ast::Amount::DiceResult(result) => crate::operands::read_die_result(result),
         ast::Amount::VoteCount(count) => crate::operands::read_vote_count(&count.choice),
         ast::Amount::ThatMuch(_) => card_result::counted(cx, amount),
+        ast::Amount::PerPlayerExtremum(extremum) => card_result::greatest_discarded(cx, extremum),
         ast::Amount::Plus(sum) => Ok(Amount::Sum {
             terms: vec![
                 pilot_amount_relative(cx, &sum.a, subject)?,

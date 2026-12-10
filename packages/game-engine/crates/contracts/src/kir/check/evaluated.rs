@@ -122,6 +122,16 @@ impl Walk<'_, '_> {
             }
             Amount::History { .. } => Ok(()),
             Amount::CountPlayers { players } => self.audit_evaluated_player(players),
+            // CR 102.2-102.3, 608.2h: the greatest value for one player of a
+            // group; `amount` checks the member binding.
+            Amount::Greatest {
+                over: Domain::Players { players },
+                of,
+                ..
+            } => {
+                self.audit_evaluated_player(players)?;
+                self.audit_quantity(of)
+            }
             amount => self.audit_verb_amount(amount),
         }
     }

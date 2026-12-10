@@ -1414,15 +1414,18 @@ impl<'a, 'e> Walk<'a, 'e> {
                     Some(_) => return unaudited("result destination"),
                 }
                 // CR 608.2h: a destroyed or sacrificed permanent keeps its
-                // last-known controller, which the filter may test.
-                let battlefield = self
+                // last-known controller, which the filter may test; a
+                // discarded card's is its owner, who discarded it (CR 108.4a).
+                let controlled = self
                     .steps
                     .get(*step as usize)
                     .and_then(Option::as_ref)
                     .is_some_and(|producer| {
                         matches!(
                             producer.signature.verb,
-                            EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice
+                            EvaluatedVerb::Destroy
+                                | EvaluatedVerb::Sacrifice
+                                | EvaluatedVerb::Discard
                         )
                     });
                 let printed = filter
@@ -1430,7 +1433,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     .iter()
                     .filter(|atom| {
                         !matches!(atom, Atom::ControlledBy { player }
-                            if battlefield && Self::evaluated_singleton(player))
+                            if controlled && Self::evaluated_singleton(player))
                     })
                     .cloned()
                     .collect();
