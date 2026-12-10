@@ -143,12 +143,16 @@ pub(super) fn changed<'a>(raw: impl Into<Fixture<'a>>, f: impl FnOnce(&mut Value
 }
 pub(super) fn blockers<'a>(a: &AcceptedArchive, f: impl Into<Fixture<'a>>) -> Blockers {
     match f.into() {
-        Fixture::Exact(raw) => super::blockers(a, &ingest::verify_current_fixture(a, raw).unwrap()),
-        Fixture::Edited(ed) => {
-            let (mut found, failure) = probe_blockers(a, edited_card(a, ed).unwrap());
-            found.card = failure;
-            found
+        Fixture::Exact(raw) => {
+            match ingest::read_card(&ingest::verify_current_fixture(a, raw).unwrap()) {
+                Ok(card) => probe_blockers(a, card),
+                Err(failure) => Blockers {
+                    card: Some(failure),
+                    ..Blockers::default()
+                },
+            }
         }
+        Fixture::Edited(ed) => probe_blockers(a, edited_card(a, ed).unwrap()),
     }
 }
 
@@ -756,7 +760,6 @@ fn unlowered_mirror_and_ast_local_accounts() {
         lc(raw).unwrap();
     }
     for row in [
-        r#"0|2|/costs/0/count|{"amount":"x"}|account:account_binding_x_unannounced"#,
         r#"0|2|/costs/0/counter|"any"|cost:source_counter_removal_of_any_counter_kind"#,
         r#"1|0|/effects/0/steps/0/spec/inAddition|"types"|verb:become:type_operation"#,
     ] {

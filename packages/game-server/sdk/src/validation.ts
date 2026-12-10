@@ -13,7 +13,7 @@ import { commandValidator, streamValidator, submissionValidator, executionValida
   manifestValidator, commandIdValidator, counterValidator, resumeValidator, bootstrapValidator,
   payment_advice_requestValidator, payment_adviceValidator, autopilot_requestValidator, autopilotValidator } from '../generated/validators.js';
 import { PROTOCOL_VERSION } from '../generated/protocol.ts';
-export { PROTOCOL_VERSION } from '../generated/protocol.ts';
+export { PROTOCOL_VERSION, PROTOCOL_SCHEMA_SHA256 } from '../generated/protocol.ts';
 export class ProtocolError extends Error {
   constructor(message = 'Invalid server protocol data') { super(message); this.name = 'ProtocolError'; }
 }

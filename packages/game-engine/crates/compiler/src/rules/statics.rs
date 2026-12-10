@@ -1179,9 +1179,9 @@ fn zoned_scope(what: &ast::ObjectRef) -> Result<Option<Scope>, Failure> {
 
 /// CR 707.5, 614.1c: "you may have this enter as a copy of [a permanent]",
 /// with its exceptions (CR 707.9): added card types, removed supertypes and
-/// gained keywords modify the copied values; entering tapped and the entry
-/// counters ride on the entry. Every other exception, and a copy that
-/// lasts only for a duration, is refused by name.
+/// gained keywords modify the copied values; entering tapped, the entry
+/// counters and an end-of-turn duration ride on the entry. Every other
+/// exception is refused by name.
 fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
     let ast::StaticEffectEntryCopy {
         what,
@@ -1212,12 +1212,11 @@ fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
         return Err(gap("entry-copy:zone"));
     }
     let choices = static_filter(&filter)?;
-    if !admits_no_aura(&choices) {
-        return Err(gap("entry-copy:aura"));
-    }
-    if duration.is_some() {
-        return Err(gap("entry-copy:duration"));
-    }
+    let duration = match duration.as_deref() {
+        None => None,
+        Some(ast::Duration::EndOfTurn(_)) => Some(mtg_contracts::Duration::UntilEndOfTurn),
+        Some(_) => return Err(gap("entry-copy:duration")),
+    };
     Ok(StaticEffect::EnterAsCopy {
         choices,
         optional: optional.is_some(),
@@ -1232,6 +1231,7 @@ fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
             .map(entry_copy_counter)
             .collect::<Result<_, _>>()?,
         tapped: entry.is_some(),
+        duration,
     })
 }
 
@@ -1318,28 +1318,6 @@ fn entry_copy_counter(
             amount: kir::Amount::fixed(i64::from(count)),
         },
         if_type,
-    })
-}
-
-/// CR 303.4f: a permanent that enters as a copy of an Aura chooses what
-/// it enchants as it enters. That question isn't asked after an entry copy
-/// yet, so the choices must require a card type or subtype no Aura has. A
-/// printed Aura's other card type is at most kindred, which carries creature
-/// subtypes (CR 205.3d; Lignify), so a creature subtype alone admits one. A
-/// type-changing effect is not a copiable value (CR 707.2).
-fn admits_no_aura(choices: &Pred) -> bool {
-    let not_enchantment = |kind: &CardKind| *kind != CardKind::Enchantment;
-    choices.0.iter().any(|atom| match atom {
-        kir::Atom::Type { kind } => not_enchantment(kind),
-        kir::Atom::AnyType { kinds } => !kinds.is_empty() && kinds.iter().all(not_enchantment),
-        kir::Atom::NotType { kind } => !not_enchantment(kind),
-        kir::Atom::Subtype { subtype } => kir::subtype_card_type(subtype)
-            .is_some_and(|kind| not_enchantment(&kind) && kind != CardKind::Creature),
-        kir::Atom::NotSubtype { subtype } => subtype == "Aura",
-        kir::Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty() && alternatives.iter().all(admits_no_aura)
-        }
-        _ => false,
     })
 }
 

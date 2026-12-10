@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { schemaSha256, trackedSchema } from "../game-server/sdk/scripts/protocol-schema.mjs";
 
 // DECKBUILDER_PORT moves the API server (scripts/dev.mjs passes it on), so the
 // proxy follows it rather than assuming 8787.
@@ -19,9 +20,8 @@ export default defineConfig({
   plugins: [react(), {
     name: "protocol-meta",
     transformIndexHtml() {
-      const id = readFileSync(resolve(here, "../game/generated/sdk-identity.ts"), "utf8");
-      const hash = /protocolSchemaHash = '([0-9a-f]{64})'/.exec(id)?.[1];
-      return hash ? [{ tag: "meta", attrs: { name: "multiverse-protocol", content: hash }, injectTo: "head" }] : [];
+      const hash = schemaSha256(readFileSync(trackedSchema.protocol));
+      return [{ tag: "meta", attrs: { name: "multiverse-protocol", content: hash }, injectTo: "head" }];
     },
   }, {
     name: "no-game-server-runtime",

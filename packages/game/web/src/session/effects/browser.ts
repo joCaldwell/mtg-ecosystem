@@ -1,5 +1,7 @@
 import { GameClient, HttpError, ProtocolError, ViewMismatch, resolvePage, TransportError, parseClientConfig, parseSeatBootstrap, readClientConfig, prepareCommand, parsePreparedCommand, PROTOCOL_VERSION, type ClientConfig } from '@multiverse/game-server-sdk/browser';
 import type { Observation, StreamPage } from '@multiverse/game-server-sdk';
+/** The protocol schema this bundle was built against: an SDK build constant, never server-supplied. */
+export { PROTOCOL_SCHEMA_SHA256 } from '@multiverse/game-server-sdk/browser';
 import { ReadSession, type SessionEffects } from '../controller.ts';
 import { immutable, SessionFailure, type FailureKind } from '../read-state.ts';
 import { IndexedDBCommandJournal } from './command-journal.ts';

@@ -881,9 +881,19 @@ pub(crate) fn append_spell_effects(
             },
             sentence,
         )?;
+        // CR 107.3a, 602.2b: a "Remove X counters" cost fixes X as it is paid.
+        let fixed_x = bound.is_none() && scope.counter_x;
+        let bound = bound.or_else(|| {
+            fixed_x.then_some(Amount::Var {
+                of: Ref::CostResult {
+                    role: kir::StepRole::Amount,
+                },
+            })
+        });
         // CR 107.3, 118.12a: an X only the sentence's "unless pays {X}"
         // reads goes to that payment.
-        if let Some(x) = &bound
+        if !fixed_x
+            && let Some(x) = &bound
             && !(x_readers.iter().all(|reads| !reads)
                 && crate::references::defer_x_to_payment(sentence, x))
         {

@@ -440,6 +440,7 @@ impl SampleBuildWork {
                     adventure_player: None,
                     face_down: false,
                     copy: None,
+                    copy_ends: None,
                     deathtouch_damage: false,
                     exile_on_leave: false,
                     entry_haste: false,

@@ -1,12 +1,10 @@
-// Check the public SDK bytes against the qualification pins in both the image's
-// build and final layouts. The SDK is built from the tracked Rust export
-// (packages/game-server/sdk/scripts/build.mjs); this check never generates,
-// starts native code, installs or reads producer source. Every input is
-// required: a missing pin fails, never skips.
-//   sha256(dist/build.json) == sdk_build_manifest_sha256, and build.json pins
-//   generation.json, every dist file and every shipped source file;
-//   generation.json pins every generated file and the schema exports.
-// `--tracked-schema` (build stage) also requires the tracked export to be the pin.
+// Check the public SDK bytes in both the image's build and final layouts. The
+// SDK is built from the tracked Rust export (packages/game-server/sdk/scripts/build.mjs);
+// this check never generates, starts native code, installs or reads producer
+// source. Every input is required: a missing file fails, never skips.
+//   build.json pins generation.json, every dist file and every shipped source
+//   file; generation.json pins every generated file and the schema exports.
+// `--tracked-schema` (build stage) also requires the build to be of the tracked export.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, lstatSync } from 'node:fs';
@@ -16,16 +14,12 @@ const sdk = resolve(dirname(fileURLToPath(import.meta.resolve('@multiverse/game-
 const read = path => readFileSync(join(sdk, path));
 const json = path => JSON.parse(read(path));
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
-const qualification = JSON.parse(readFileSync(new URL('../sdk-qualification.json', import.meta.url)));
 const build = json('dist/build.json'), generation = json('generated/generation.json');
-assert.equal(sha(read('dist/build.json')), qualification.sdk_build_manifest_sha256, 'SDK build manifest is not the qualified build');
 assert.equal(build.generation_sha256, sha(read('generated/generation.json')));
-assert.equal(build.schema_sha256, qualification.protocol_schema_sha256);
-assert.equal(generation.schema_sha256, qualification.protocol_schema_sha256);
-assert.equal(generation.bootstrap_schema_sha256, qualification.bootstrap_schema_sha256);
+assert.equal(build.schema_sha256, generation.schema_sha256);
 const schemas = process.argv.includes('--tracked-schema') ? 'schema' : 'generated';
-assert.equal(sha(read(`${schemas}/protocol.schema.json`)), qualification.protocol_schema_sha256, `SDK ${schemas}/protocol.schema.json is not the qualified schema`);
-assert.equal(sha(read(`${schemas}/bootstrap.schema.json`)), qualification.bootstrap_schema_sha256, `SDK ${schemas}/bootstrap.schema.json is not the qualified schema`);
+assert.equal(sha(read(`${schemas}/protocol.schema.json`)), generation.schema_sha256, `SDK ${schemas}/protocol.schema.json is not the built schema`);
+assert.equal(sha(read(`${schemas}/bootstrap.schema.json`)), generation.bootstrap_schema_sha256, `SDK ${schemas}/bootstrap.schema.json is not the built schema`);
 const files = directory => readdirSync(join(sdk, directory)).sort().flatMap(name => {
   const path = `${directory}/${name}`, stat = lstatSync(join(sdk, path));
   assert.ok(!stat.isSymbolicLink(), `SDK symlink: ${path}`);

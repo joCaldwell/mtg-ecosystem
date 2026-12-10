@@ -61,6 +61,16 @@ pub(super) struct EntryEffects {
     pub(super) exile_on_leave: bool,
 }
 
+/// CR 707.9e: the last copy rule's added counters and whether it enters
+/// tapped.
+pub(super) type CopyAdditions = (Vec<mtg_contracts::kir::EntryCopyCounter>, bool);
+
+pub(super) enum EntryCopy {
+    Entered(Option<CopyAdditions>),
+    /// CR 303.4g: it copied an Aura with nothing to enchant.
+    Hostless,
+}
+
 #[derive(Clone)]
 pub struct ProspectiveEntryState {
     pub(super) entrant: ObjectId,
@@ -99,6 +109,18 @@ impl RulesTxn {
         prospective_entry(self, entrant, token)
     }
 
+    /// CR 616.1c, 707.5, 303.4f: enter as a copy, then choose what a copied
+    /// Aura enchants.
+    #[inline]
+    pub(super) fn enter_as_copy(
+        &self,
+        previous: ObjectId,
+        entrant: &mut Object,
+        token: Option<&tokens::TokenIdentity>,
+    ) -> Result<EntryCopy, RuleError> {
+        enter_as_copy(self, previous, entrant, token)
+    }
+
     #[inline]
     pub(super) fn apply_entry_replacements(
         &self,
@@ -106,8 +128,9 @@ impl RulesTxn {
         entrant: &mut Object,
         modifiers: &EntryModifiers,
         token: Option<&tokens::TokenIdentity>,
+        copied: Option<CopyAdditions>,
     ) -> Result<Vec<replacement::QuantityApplication>, RuleError> {
-        apply_entry_replacements(self, previous, entrant, modifiers, token)
+        apply_entry_replacements(self, previous, entrant, modifiers, token, copied)
     }
 
     /// CR 122.6, 614.12, 614.16: an entrant's own entry counters of one kind
@@ -337,6 +360,7 @@ fn new_zone_object(
         zone,
         face_down,
         copy: None,
+        copy_ends: None,
         tapped: modifiers.tapped,
         attached_to: modifiers.attached_to,
         attachment_timestamp: timestamp.filter(|_| modifiers.attached_to.is_some()),
@@ -417,9 +441,7 @@ pub(super) fn entry_definition<'a>(
 }
 
 /// CR 707.5, 614.1c: the "enters as a copy" rule on `own`, the values a
-/// permanent has before it becomes a copy. A copy came from this rule, so
-/// how long it lasts is read here too, never from the copied values, which
-/// carry no duration (CR 707.2, 611.2a).
+/// permanent has before it becomes a copy.
 pub(in crate::engine) fn own_entry_copy(own: &Definition) -> Option<&StaticEffect> {
     own.static_abilities
         .iter()
@@ -427,20 +449,22 @@ pub(in crate::engine) fn own_entry_copy(own: &Definition) -> Option<&StaticEffec
         .find(|effect| matches!(effect, StaticEffect::EnterAsCopy { .. }))
 }
 
-fn apply_entry_replacements(
+fn enter_as_copy(
     txn: &RulesTxn,
     previous: ObjectId,
     entrant: &mut Object,
-    modifiers: &EntryModifiers,
     token: Option<&tokens::TokenIdentity>,
-) -> Result<Vec<replacement::QuantityApplication>, RuleError> {
+) -> Result<EntryCopy, RuleError> {
     let mut definition = entry_definition(txn, entrant, token)?;
-    let mut counters = BTreeMap::<mtg_contracts::kir::CounterKind, Quantity>::new();
     // CR 616.1c, 707.5: entering as a copy is applied before any other
     // entry replacement, and the copied values bring their own (CR 707.6).
     // CR 614.12: a copied "enters as a copy" rule then applies in turn; a
     // face whose rule already applied doesn't apply again (CR 614.5).
+    // CR 611.2a, 613.7: a layer lasts as long as the rule that made it
+    // says, never as its copied values say (CR 707.2); when the timed
+    // layers end in cleanup, the latest untimed one is in effect.
     let mut rule = own_entry_copy(definition);
+    let mut untimed = None;
     let mut applied_keys = std::collections::BTreeSet::new();
     let mut copying = None;
     let mut last = None;
@@ -450,6 +474,7 @@ fn apply_entry_replacements(
         exceptions,
         counters: extra,
         tapped,
+        duration,
     }) = rule
         && !txn
             .prospective_entry(entrant, token)?
@@ -470,6 +495,15 @@ fn apply_entry_replacements(
             CopiedValues::Card { key, .. } => Some(*key),
             CopiedValues::FaceDown { .. } => None,
         };
+        entrant.copy_ends = match duration {
+            None => {
+                untimed = Some(values.clone());
+                None
+            }
+            Some(mtg_contracts::Duration::UntilEndOfTurn) => Some(CopyEnd {
+                then: untimed.clone(),
+            }),
+        };
         entrant.copy = Some(values);
         copying = Some(original);
         definition = entry_definition(txn, entrant, token)?;
@@ -481,7 +515,44 @@ fn apply_entry_replacements(
             _ => None,
         };
     }
-    if let Some((extra, tapped)) = last {
+    let Some((extra, tapped)) = last else {
+        return Ok(EntryCopy::Entered(None));
+    };
+    // CR 303.4f: a copied Aura's controller chooses what it enchants as it
+    // enters, from hosts read with the copy applied; with none it doesn't
+    // enter (CR 303.4g).
+    if entrant.attached_to.is_none()
+        && let Some(hosts) =
+            entry_preview(txn, entrant, token)?.entry_hosts(entrant.id, Some(entrant.controller))?
+    {
+        if hosts.is_empty() {
+            return Ok(EntryCopy::Hostless);
+        }
+        let question = kir::EntryQuestion::Attach {
+            aura: entrant.id,
+            hosts,
+        };
+        let kir::EntryAnswer::Attach { host } =
+            txn.token_entry_answer(entrant.id, entrant.controller, question)?
+        else {
+            return Err("expected an entry host".into());
+        };
+        entrant.attached_to = Some(host);
+        entrant.attachment_timestamp = entrant.battlefield_entry_timestamp;
+    }
+    Ok(EntryCopy::Entered(Some((extra.clone(), tapped))))
+}
+fn apply_entry_replacements(
+    txn: &RulesTxn,
+    previous: ObjectId,
+    entrant: &mut Object,
+    modifiers: &EntryModifiers,
+    token: Option<&tokens::TokenIdentity>,
+    copied: Option<CopyAdditions>,
+) -> Result<Vec<replacement::QuantityApplication>, RuleError> {
+    let definition = entry_definition(txn, entrant, token)?;
+    let mut counters = BTreeMap::<mtg_contracts::kir::CounterKind, Quantity>::new();
+    if let Some((extra, tapped)) = copied {
         // CR 707.9f: "if it's a creature" reads the copy as the other
         // exceptions leave it. CR 707.9e: these counters aren't copiable;
         // they join the entrant's own (CR 122.6).

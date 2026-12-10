@@ -1,4 +1,4 @@
-import { protocolSchemaHash } from '../../../generated/sdk-identity.ts';
+import { PROTOCOL_SCHEMA_SHA256 } from '@multiverse/game-server-sdk';
 
 export interface ProductSessionIdentity {
   readonly profile: string;
@@ -27,14 +27,14 @@ export interface ServerBuildIdentity extends ProductSessionIdentity {
 // `browser-checks/self-hosted-witness.ts --server <unpacked download>`
 // (docs/self-hosted-server.md).
 const approvedServerBuilds: readonly ServerBuildIdentity[] = [
-  // Build 484a41bd0de4 (release 1796936593), archive sha256 4c14b85a16ba939889496a89bb6ea5d9f5a32da4411b22e05e389fd23f2a49e3.
+  // Build ee55f5f8be29 (release 1796943927), archive sha256 69d19de54857f681c0c9af6feb163c16ec0b2aa5cdc1eeb69fcef52c1ba9347d.
   {
     profile: "commander-foundations-v1",
     catalog_sha256: "7f3c93d8c70686cc88136b3b51ab13d0b2ad42d684d220204330062edde0c362",
-    engine_build_id: "88b4b41b2dabab6c7e92b051e6abf2be198a8f557f0d01732cc050a92e4c074c",
-    server_build_id: "c7626522cd851fc0cbaf28d78308202c91761aa991e530b0c13eb1196fd7f67f",
-    payload_sha256: "4c76432bfc812e882e80264031cb1a3ee02234611fd1ba69bd0216f4d4ef8faa",
-    protocol_schema_sha256: "089eaac86387de05bd21e098b1b5848b2d2941ed55b626c62fb2867eb982bca0",
+    engine_build_id: "3b7af089b30a35fb2af2f70bcbcb57715b5656a76e03aeb9798a5a0e778b3a86",
+    server_build_id: "930031e2c534fdcb3152d5c9a625f04ee4acf3c507554058da8f7be237a68f9b",
+    payload_sha256: "01e91ff75eccf91e0dfd4feda146b5789071aaf3a28e86d37814fe7fe5d6f5c5",
+    protocol_schema_sha256: "9bc299ed0bccc3760a713ec3b07b9c4e23b7ae1690cc1763221abd1895f5864c",
   },
 ];
 
@@ -42,7 +42,7 @@ const approvedServerBuilds: readonly ServerBuildIdentity[] = [
  * A build whose protocol differs from this site's table client never qualifies,
  * so the server is told to update instead of opening a table that cannot read it. */
 export function isQualifiedServerBuild(identity: ProductSessionIdentity | undefined, payload_sha256: string | null): boolean {
-  return !!identity && payload_sha256 !== null && approvedServerBuilds.some(value => same(value, identity) && value.payload_sha256 === payload_sha256 && value.protocol_schema_sha256 === protocolSchemaHash);
+  return !!identity && payload_sha256 !== null && approvedServerBuilds.some(value => same(value, identity) && value.payload_sha256 === payload_sha256 && value.protocol_schema_sha256 === PROTOCOL_SCHEMA_SHA256);
 }
 
 function same(a: ProductSessionIdentity, b: ProductSessionIdentity): boolean {

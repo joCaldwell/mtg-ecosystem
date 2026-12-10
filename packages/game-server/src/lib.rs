@@ -1,4 +1,4 @@
-//! Local hosting boundary for the Foundations Commander profile.
+//! Local hosting boundary for the hosted Commander profiles.
 //! Protocol code is not evidence that HTTP hosting/recovery has been completed.
 // Doctests belong to mtg-core alone; rustdoc's collection pass skips this crate.
 #![cfg(not(doctest))]
@@ -65,5 +65,6 @@ pub static SERVER_BUILD_ID: std::sync::LazyLock<String> = std::sync::LazyLock::n
 pub mod delivery;
 
 pub mod admission;
+pub mod bulk;
 
 pub mod lifecycle;

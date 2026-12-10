@@ -69,6 +69,15 @@ pub enum CopiedValues {
     },
 }
 
+/// CR 611.2a, 514.2, 613.7: an entry copy that ends in the next cleanup
+/// step; `then` is the copy in effect after it ends, if any.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CopyEnd {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub then: Option<CopiedValues>,
+}
+
 /// CR 707.9a: an activated ability a copy exception added to copiable
 /// values: the printed ability `index` of the face `key` names. It is read
 /// and put on the stack as that printed ability (CR 113.7a).

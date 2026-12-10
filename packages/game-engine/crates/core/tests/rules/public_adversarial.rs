@@ -547,7 +547,10 @@ fn pod_normalization_constructs_exact_four_hundred_cards_without_scenario_overri
     let b = validate_pod(&cat, &perm).unwrap();
     let phys = a.physical_config();
     assert_eq!(a.normalized_config(), b.normalized_config());
-    assert_eq!(a.identity_digest().unwrap(), b.identity_digest().unwrap());
+    assert_eq!(
+        a.identity_digest("").unwrap(),
+        b.identity_digest("").unwrap()
+    );
     assert!(phys == b.physical_config() && phys.cards.len() == 400);
     assert_eq!(phys.commanders, [C(0), C(100), C(200), C(300)]);
     let uniq: BTreeSet<_> = phys.cards.iter().map(|x| x.id).collect();
