@@ -1,18 +1,15 @@
-//! Hooks for the blocker probe (`blocker_probe.rs`), which lists
-//! every blocker of a card rather than the first one. The hooks have no
-//! effect outside test builds: there, every function below is a constant
-//! no-op, so product acceptance and output do not depend on them.
+//! Hooks for the blocker probe (`blocker_probe.rs`), which lists every
+//! blocker of a card rather than the first one. Only the probe sets them,
+//! and it resets them after each card; left at their defaults they change
+//! nothing, so product acceptance and output do not depend on them.
 //!
-//! The probe can ask for three things:
+//! The probe can ask for:
 //! - where the account was reading when it declined (a face and a block);
 //! - every decline the account finds in a block, not only the first;
-//! - a read of each face without its grammar-failed lines, which skips the
-//!   printed-line check for faces the probe has edited.
+//! - no printed-line check, for faces the probe has edited.
 
-#[cfg(test)]
 pub(crate) use state::*;
 
-#[cfg(test)]
 mod state {
     use std::cell::RefCell;
 
@@ -35,8 +32,6 @@ mod state {
         pub(crate) collect: bool,
         pub(crate) declines: Vec<String>,
         pub(crate) stage: Stage,
-        /// Read each face without its grammar-failed lines.
-        pub(crate) partial_faces: bool,
         /// Skip the printed-line check of faces the probe has edited.
         pub(crate) skip_printed_lines: bool,
     }
@@ -94,40 +89,7 @@ mod state {
         with(|probe| probe.declines.first().cloned())
     }
 
-    pub(crate) fn partial_faces() -> bool {
-        with(|probe| probe.partial_faces)
-    }
-
     pub(crate) fn skip_printed_lines() -> bool {
         with(|probe| probe.skip_printed_lines)
     }
 }
-
-#[cfg(not(test))]
-mod off {
-    #[inline(always)]
-    pub(crate) fn at_face(_: usize) {}
-    #[inline(always)]
-    pub(crate) fn at_block(_: usize) {}
-    #[inline(always)]
-    pub(crate) fn proved() {}
-    #[inline(always)]
-    pub(crate) fn collect(_: &str) -> bool {
-        false
-    }
-    #[inline(always)]
-    pub(crate) fn first_collected() -> Option<String> {
-        None
-    }
-    #[inline(always)]
-    pub(crate) fn partial_faces() -> bool {
-        false
-    }
-    #[inline(always)]
-    pub(crate) fn skip_printed_lines() -> bool {
-        false
-    }
-}
-
-#[cfg(not(test))]
-pub(crate) use off::*;

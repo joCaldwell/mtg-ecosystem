@@ -47,7 +47,7 @@ class SweepTests(unittest.TestCase):
         })
         (receipts / 'records.tsv').write_text('oracle_id\tname\tstatus\treason\n' + ''.join(
             f'{oid}\tName\t{status}\t{reason}\n' for oid, _, status, reason, _ in cases))
-        (receipts / 'blockers.tsv').write_text('oracle_id\tcommander_legal\tkind\tblock\tcode\n')
+        (receipts / 'blockers.tsv').write_text('oracle_id\tcommander_legal\tkind\tface\tblock\tcode\tdepth\tafter_removing\tprimary\n')
         return archive, receipts
 
     def sweep_args(self, archive, receipts, output):

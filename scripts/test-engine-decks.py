@@ -24,8 +24,8 @@ if args[:2] == ['catalog', 'coverage']:
     lines = ['oracle_id\tname\tstatus\treason'] + [f'{k}\tn\t{s}\t{r}' for k, (s, r) in sorted(statuses.items())]
     (out / 'records.tsv').write_text('\n'.join(lines) + '\n')
     blockers = json.loads(os.environ.get('FAKE_BLOCKERS', '{}'))
-    rows = ['oracle_id\tcommander_legal\tkind\tblock\tcode'] + [
-        f'{k}\t{legal}\tblock\t0\t{code}' for k, (legal, codes) in sorted(blockers.items()) for code in codes]
+    rows = ['oracle_id\tcommander_legal\tkind\tface\tblock\tcode\tdepth\tafter_removing\tprimary'] + [
+        f'{k}\t{legal}\tblock\t0\t0\t{code}\t0\t\ttrue' for k, (legal, codes) in sorted(blockers.items()) for code in codes]
     (out / 'blockers.tsv').write_text('\n'.join(rows) + '\n')
     (out / 'summary.json').write_text(json.dumps({'archive_sha256': os.environ.get('FAKE_ARCHIVE', 'a' * 64),
         'total': len(statuses), 'lowered_validated': 0, 'lowered_validated_percent': 0.0, 'statuses': {}}))

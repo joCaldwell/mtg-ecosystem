@@ -140,13 +140,13 @@ def read_observations(path):
     observations = defaultdict(list)
     with path.open(newline='') as stream:
         reader = csv.DictReader(stream, delimiter='\t', quoting=csv.QUOTE_NONE)
-        require(reader.fieldnames == ['oracle_id', 'commander_legal', 'kind', 'block', 'code'],
-                f'{path}: unexpected blocker header')
+        require(reader.fieldnames == ['oracle_id', 'commander_legal', 'kind', 'face', 'block', 'code', 'depth',
+                                      'after_removing', 'primary'], f'{path}: unexpected blocker header')
         for row in reader:
             require(row['commander_legal'] in ('true', 'false') and row['kind'] in ('card', 'block', 'binding'),
                     f"{path}: invalid blocker row for {row['oracle_id']}")
-            block = None if row['block'] == '-' else int(row['block'])
-            observations[row['oracle_id']].append((row['code'], row['kind'], block))
+            at = None if row['block'] == '-' else (int(row['face']), int(row['block']))
+            observations[row['oracle_id']].append((row['code'], row['kind'], at))
     return observations
 
 
