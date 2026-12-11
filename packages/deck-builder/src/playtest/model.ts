@@ -73,6 +73,9 @@ export interface TableObject {
   /** Phased out by hand: treated as though it does not exist until phased
    * back in (CR 702.26b). Absent unless phased out. */
   phased_out?: true;
+  /** An ability the player put on the stack, with its source's card and
+   * face: only ever on the stack, and gone once it leaves (CR 113.7, 405.1). */
+  ability?: { kind: "activated" | "triggered"; text: string };
 }
 /** The most opponents a table seats. */
 export const MAX_OPPONENTS = 5;
@@ -259,7 +262,7 @@ const SHARED_ZONES: ReadonlySet<Zone> = new Set(["battlefield", "stack"]);
 export const LOG_KINDS = [
   "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up", "foretell", "phase-out", "phase-in",
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
-  "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat", "deck", "effect",
+  "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat", "deck", "effect", "ability",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -534,6 +537,7 @@ export const actionSchema = z.discriminatedUnion("type", [
     seat: seat.optional(),
   }),
   z.object({ type: z.literal("effect-remove"), ids }),
+  z.object({ type: z.literal("ability"), source: z.string().min(1), kind: z.enum(["activated", "triggered"]), text: z.string().trim().min(1).max(500) }),
   z.object({ type: z.literal("effect-clear") }),
   batchAction,
 ]);
@@ -797,8 +801,10 @@ function move(
       if (frame.objects[id]!.owner === owner && seen++ === index) { at = i; break; }
     list.splice(at, 0, ...ids.filter((id) => frame.objects[id]!.owner === owner));
   }
-  // A token anywhere but the battlefield ceases to exist (CR 111.7, 704.5d).
+  // A token anywhere but the battlefield ceases to exist (CR 111.7, 704.5d);
+  // an ability off the stack is gone.
   if (zone !== "battlefield") vanish(frame, ids.filter((id) => frame.objects[id].token));
+  if (zone !== "stack") vanish(frame, ids.filter((id) => frame.objects[id]?.ability));
 }
 /** Objects that leave the table: nothing stays attached to them. */
 function vanish(frame: Frame, ids: readonly string[]) {
@@ -1007,6 +1013,14 @@ function moveEntries(
   const kind: PlaytestLogKind = intent === "place" ? "move" : intent;
   for (const id of ids) {
     const obj = object(f, id), from = zoneOf(f, id), face = faceOf(session, obj), position = positionOf(obj.owner);
+    // An ability resolves or is removed, whatever the zone named: it leaves the stack and is gone.
+    if (obj.ability) {
+      if (intent !== "place" && intent !== "resolve") throw new ServiceError("An ability only resolves or leaves the stack");
+      if (zone !== "stack")
+        out.push({ kind: intent === "resolve" ? "resolve" : "ability", cards: [obj.oracle_id], count: 1, name: obj.ability.kind,
+          ...(intent === "resolve" ? {} : { on: false }), ...(obj.controller ? { seat: obj.controller } : {}) });
+      continue;
+    }
     if (intent === "land" && (from !== "hand" || zone !== "battlefield" || !isLand(face)))
       throw new ServiceError("Only a land card from the hand is played onto the battlefield");
     if (intent === "cast" && (zone !== "stack" && zone !== "battlefield" || from === zone))
@@ -1491,6 +1505,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       let obj: TableObject;
       if (action.copy_id) {
         const original = object(f, action.copy_id);
+        if (original.ability) throw new ServiceError("An ability is copied onto the stack, not the battlefield");
         obj = {
           ...structuredClone(original),
           id: randomUUID(),
@@ -1551,6 +1566,19 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       for (const e of gone) log.push({ kind: "effect", name: e.text, on: false, ...(e.controller ? { seat: e.controller } : {}) });
       f.effects = (f.effects ?? []).filter((e) => !gone.includes(e));
       if (!f.effects.length) delete f.effects;
+      break;
+    }
+    case "ability": {
+      // The player puts any ability on the stack; the table checks only
+      // that its source can be shown: a card nobody's library hides, and no
+      // face-down permanent, which has no abilities (CR 708.2a).
+      const source = object(f, action.source), from = zoneOf(f, source.id);
+      if (from === "library" || (source.face_down && !source.ability)) throw new ServiceError("Choose a face-up card outside the library");
+      const obj: TableObject = { ...makeObject(session.cards[source.oracle_id]!), oracle_id: source.oracle_id, face: source.face,
+        owner: source.controller, controller: source.controller, ability: { kind: action.kind, text: action.text } };
+      f.objects[obj.id] = obj;
+      f.zones.stack.push(obj.id);
+      log.push({ kind: "ability", cards: [obj.oracle_id], count: 1, name: action.kind, on: true, ...(obj.controller ? { seat: obj.controller } : {}) });
       break;
     }
     case "remove-token": {
@@ -1664,6 +1692,7 @@ const objectSchema = z.object({
   face_down: z.boolean(),
   foretold: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0) }).optional(),
   phased_out: z.literal(true).optional(),
+  ability: z.object({ kind: z.enum(["activated", "triggered"]), text: z.string().min(1).max(500) }).optional(),
   summoning_sick: z.boolean(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged
