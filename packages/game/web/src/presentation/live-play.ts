@@ -1,5 +1,5 @@
 import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
-import { commanderDamageBadge, commanderTaxMark, counterBadge, EXILED_FACE_DOWN, facePair, foretoldMark } from '@multiverse/game-ui/badges';
+import { commanderDamageBadge, commanderTaxMark, counterBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { liveEffects, type EffectNames } from './live-effects.ts';
@@ -246,7 +246,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const badges = (player: View['players'][number]): PlayBadge[] => [
     ...(player.poison_counters && player.poison_counters !== '0' ? [{ key: 'poison', short: 'Poison', label: 'Poison counters', value: player.poison_counters, icon: 'poison' as const, tone: 'bad' as const }] : []),
     ...(player.energy_counters && player.energy_counters !== '0' ? [{ key: 'energy', short: 'Energy', label: 'Energy counters', value: player.energy_counters, icon: 'energy' as const }] : []),
-    { key: 'hand', short: 'Hand', label: 'Cards in hand', value: player.hand_count },
+    handBadge(player.hand_count),
   ];
   const designations = (player: View['players'][number]) => player.monarch ? [{ key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' as const, active: true }] : [];
   const seats: PlaySeat[] = ordered.map((player, i) => {
