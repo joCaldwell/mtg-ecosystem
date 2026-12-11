@@ -261,6 +261,22 @@ pub fn target_filter_keyword(keyword: KeywordAbility) -> bool {
     TARGET_FILTER_KEYWORDS.contains(&keyword)
 }
 
+/// CR 400.7: a member's own move this turn on `route`. Entries are read in
+/// battlefield sets; departures only where a graveyard move hands each
+/// member to the reader as the candidate (`graveyard_card_filter`), since
+/// a graveyard count or permission reads History as Unknown.
+fn candidate_move(atom: &Atom, route: CandidateRoute) -> bool {
+    matches!(atom, Atom::History { query, value, .. }
+        if !value.is_negative() && query.event.candidate_route() == Some(route))
+}
+
+fn candidate_move_check(atom: &Atom) -> Result<(), KirError> {
+    match atom {
+        Atom::History { query, .. } => query.check_at(super::HistoryReader::Candidate),
+        _ => Ok(()),
+    }
+}
+
 /// CR 601.2c, 608.2b: a battlefield target's characteristic, status and
 /// keyword terms, evaluated on the permanent's current derived facts at
 /// announcement and again at resolution (CR 110.5, 506.4, 509.1g,
@@ -3805,13 +3821,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                     player: PlayerExpr::Is { who: Ref::BoundVar { id } },
                 } if bound_player(bound, *id) => {}
                 Atom::Counters { .. } | Atom::Modified => battlefield_target_atom(atom, true)?,
-                // CR 400.7: each member's own entry this turn.
-                Atom::History { query, value, .. }
+                Atom::History { .. }
                     if *zone == ZoneExpr::Battlefield
-                        && !value.is_negative()
-                        && matches!(query.event, HistoryEvent::Move { candidate: true, .. }) =>
+                        && candidate_move(atom, CandidateRoute::Entry) =>
                 {
-                    query.check_at(super::HistoryReader::Candidate)?;
+                    candidate_move_check(atom)?;
                 }
                 // CR 608.2h: a battlefield set the step reads as it is
                 // performed measures X or an object the site names first.

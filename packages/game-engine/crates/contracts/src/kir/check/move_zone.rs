@@ -459,7 +459,7 @@ impl Walk<'_, '_> {
                 },
                 Destination::Exile,
             ) if of.is_you() || self.player_target(of)?.is_some() => {
-                Self::library_card_filter(filter).map(|()| Tiers::EXECUTES)
+                Self::graveyard_card_filter(filter).map(|()| Tiers::EXECUTES)
             }
             (
                 SetExpr::Matching {
@@ -467,7 +467,7 @@ impl Walk<'_, '_> {
                     filter,
                 },
                 Destination::OwnerHand,
-            ) if of.is_you() => Self::library_card_filter(filter).map(|()| Tiers::EXECUTES),
+            ) if of.is_you() => Self::graveyard_card_filter(filter).map(|()| Tiers::EXECUTES),
             (
                 SetExpr::Matching {
                     zone: ZoneExpr::Graveyard { of },
@@ -475,7 +475,7 @@ impl Walk<'_, '_> {
                 },
                 Destination::Battlefield { controller, .. },
             ) if of.is_you() && *controller == PlayerExpr::you(self.env.context) => {
-                Self::library_card_filter(filter).map(|()| Tiers::EXECUTES)
+                Self::graveyard_card_filter(filter).map(|()| Tiers::EXECUTES)
             }
             // CR 400.3, 400.7: exile or return every matching permanent.
             (
@@ -497,7 +497,7 @@ impl Walk<'_, '_> {
                     filter,
                 },
                 Destination::Exile,
-            ) => Self::library_card_filter(filter).map(|()| Tiers::EXECUTES),
+            ) => Self::graveyard_card_filter(filter).map(|()| Tiers::EXECUTES),
             // CR 400.3, 400.7, 608.2c-d: the objects an enclosing object
             // choice named (its domain was audited as a current public
             // set) to exile or their owners' hands; a chosen object that
