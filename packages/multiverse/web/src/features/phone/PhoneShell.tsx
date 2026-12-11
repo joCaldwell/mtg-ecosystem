@@ -29,7 +29,7 @@ function section(route: Route): Tab | "inbox" | null {
 export function PhoneShell({ route, children }: { route: Route; children: ReactNode }) {
   const { waiting, inPlaygroups } = useInbox();
   const current = section(route);
-  const title = current === "inbox" ? "Inbox" : TABS.find(t => t.tab === current)?.label ?? "Multiverse";
+  const title = TABS.find(t => t.tab === current)?.label ?? "Multiverse";
   useWindowScroll();
   return (
     <div className={styles.shell}>
@@ -37,7 +37,7 @@ export function PhoneShell({ route, children }: { route: Route; children: ReactN
         <a className={styles.brand} href={href({ page: "home" })} aria-label="Multiverse home">
           <BrandMark className={styles.mark} />
         </a>
-        <span className={styles.title}>{title}</span>
+        {current !== "inbox" && <span className={styles.title}>{title}</span>}
         <a className={styles.inbox} href={href({ page: "inbox" })} aria-current={current === "inbox" ? "page" : undefined}>
           Inbox{waiting > 0 && <> <span className={styles.count}>{waiting}</span><span className="visually-hidden"> waiting</span></>}
         </a>

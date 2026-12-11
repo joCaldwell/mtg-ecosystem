@@ -119,11 +119,7 @@ function BrowseDecks() {
   const onlyLeader = leader !== null && !narrowed;
 
   return <div className={styles.body}>
-    <div className={styles.heading}>
-      <h1>Browse decks</h1>
-      <span role="status">{current && !current.error && `${current.total.toLocaleString()} public deck${current.total === 1 ? "" : "s"}`}</span>
-      {filtered && <Button variant="ghost" size="sm" onClick={clear}>Clear filters</Button>}
-    </div>
+    <h1 className="visually-hidden">Browse decks</h1>
     <div className={styles.search}>
       <Icon name="search" size={19} />
       <TextField ref={find} type="search" aria-label="Find a deck" value={terms.q} maxLength={100}
@@ -144,6 +140,8 @@ function BrowseDecks() {
         options={[{ value: "", label: "Any budget" }, ...BUDGETS.map(c => ({ value: String(c), label: `Up to ${amount(c, currency)}` }))]} />
       <Select fitLabel className={styles.filter} aria-label="Power" value={filters.power} onChange={power => set({ power })}
         options={[{ value: "", label: "Any power" }, ...BRACKETS.map((name, i) => ({ value: String(i + 1), label: `Bracket ${i + 1}, ${name}` }))]} />
+      <span className={styles.count} role="status">{current && !current.error && `${current.total.toLocaleString()} public deck${current.total === 1 ? "" : "s"}`}</span>
+      {filtered && <Button variant="ghost" size="sm" onClick={clear}>Clear filters</Button>}
       <Select fitLabel className={`${styles.filter} ${styles.sort}`} aria-label="Sort" value={filters.sort} onChange={sort => set({ sort: sort as PublicDeckSort })} options={SORTS} />
     </div>
     {advanced && <div id="advanced-search" className={styles.advanced}>
