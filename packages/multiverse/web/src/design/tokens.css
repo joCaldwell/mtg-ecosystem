@@ -27,12 +27,12 @@
   --raised: #1a1a1a;
   --hover: rgba(255, 255, 255, 0.04);
   --overlay: #181818;
-  --overlay-border: #383838;
   --line: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.11);
   /* Translucent so fields remain distinct on both black and raised panels. */
   --field-bg: rgba(255, 255, 255, 0.067);
-  --field-focus-bg: rgba(255, 255, 255, 0.1);
+  --control-active: rgba(255, 255, 255, 0.1);
+  --field-focus-bg: var(--control-active);
   --control-line: transparent;
   --line-hover: rgba(255, 255, 255, 0.18);
   --scrollbar: #757575; /* 4.6:1 against the black scrollbar track. */
@@ -447,8 +447,6 @@
      portalled into that dialog (ui/Popover.tsx), so it stacks within the
      dialog's own layer and needs no higher value. Hover cards sit above
      everything a pointer can be over; toasts above them. */
-  /* Dropdowns use fill and shadow. Other floating panels keep an opaque
-     border over changing backgrounds. */
   --edge: 0 0 0 1px rgba(255, 255, 255, 0.12);
   --edge-hover: 0 0 0 1px rgba(255, 255, 255, 0.22);
   --elevation-1: 0 2px 6px rgba(0, 0, 0, 0.5), 0 16px 40px rgba(0, 0, 0, 0.55);

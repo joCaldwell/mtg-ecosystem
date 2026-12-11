@@ -113,7 +113,7 @@ export function MultiSelect({ label, placeholder = "Select…", options, value, 
           ))}
         </div>
       )}
-      <Popover data-dropdown anchor={anchor} open={open} onClose={close} className={styles.popover}>
+      <Popover anchor={anchor} open={open} onClose={close} className={styles.popover}>
         <div
           ref={panel}
           id={id}

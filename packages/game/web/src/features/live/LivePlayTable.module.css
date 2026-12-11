@@ -38,7 +38,7 @@
   overflow: auto hidden;
   scrollbar-width: none;
   border-radius: .875rem;
-  border: 1px solid var(--game-dialog-border);
+  border: 1px solid transparent;
   background: var(--game-dialog);
   box-shadow: 0 4px 14px rgb(0 0 0 / .45);
 }
@@ -61,7 +61,7 @@
   overflow: auto;
   padding: var(--game-space-3);
   border-radius: .875rem;
-  border: 1px solid var(--game-dialog-border);
+  border: 1px solid transparent;
   background: var(--game-dialog);
   box-shadow: 0 8px 24px rgb(0 0 0 / .5);
 }

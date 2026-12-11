@@ -14,7 +14,6 @@
   border: 1px solid transparent;
   border-radius: var(--r-pill);
   background: var(--raised);
-  box-shadow: var(--edge);
   color: var(--muted);
 }
 

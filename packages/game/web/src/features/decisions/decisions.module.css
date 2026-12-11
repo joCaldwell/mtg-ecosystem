@@ -22,12 +22,12 @@
 .option span { font-size: var(--game-text-body); overflow-wrap: anywhere; }
 .option small, .order small { display: block; color: var(--game-muted); font: var(--game-text-small)/1.5 var(--game-mono); overflow-wrap: anywhere; }
 .control .count { color: var(--game-soft); font-variant-numeric: tabular-nums; font-size: var(--game-text-small); }
-.order { padding-left: 20px; }.order li { padding: var(--game-space-2) 0; }.order li > span { display: block; padding-right: var(--game-space-2); overflow-wrap: anywhere; }.order button { margin: var(--game-space-1); padding: 6px 10px; border: 1px solid var(--game-control-line); border-radius: var(--game-radius); font: inherit; color: var(--game-text); background: transparent; min-height: 30px; cursor: pointer; }
+.order { padding-left: 20px; }.order li { padding: var(--game-space-2) 0; }.order li > span { display: block; padding-right: var(--game-space-2); overflow-wrap: anywhere; }.order button { margin: var(--game-space-1); padding: 6px 10px; border: 1px solid transparent; border-radius: var(--game-radius); font: inherit; color: var(--game-text); background: var(--game-control-bg); min-height: 30px; cursor: pointer; }
 .control button[aria-disabled='true'] { color: var(--game-disabled); cursor: default; }
 .quantity { display: grid; gap: var(--game-space-2); max-width: 100%; margin: var(--game-space-4) 0; }
-.quantity input { width: min(100%, 540px); padding: var(--game-space-2); background: var(--game-surface); color: var(--game-text); border: 1px solid var(--game-control-line); border-radius: var(--game-radius); font-family: var(--game-mono); }
-.complete { padding: 6px 10px; border: 1px solid var(--game-accent); border-radius: var(--game-radius); font: inherit; background: var(--game-accent); color: var(--game-ink); border-color: var(--game-accent); min-height: 32px; font-weight: 600; }.complete:hover { background: var(--game-accent); filter: brightness(1.1); }
-.complete:disabled { background: transparent; color: var(--game-disabled); border-color: var(--game-control-line); cursor: default; filter: none; }
+.quantity input { width: min(100%, 540px); padding: var(--game-space-2); background: var(--game-control-bg); color: var(--game-text); border: 1px solid transparent; border-radius: var(--game-radius); font-family: var(--game-mono); }
+.complete { padding: 6px 10px; border: 1px solid transparent; border-radius: var(--game-radius); font: inherit; background: var(--game-accent); color: var(--game-ink); min-height: 32px; font-weight: 600; }.complete:hover { background: var(--game-accent); filter: brightness(1.1); }
+.complete:disabled { background: var(--game-hover); color: var(--game-disabled); cursor: default; filter: none; }
 .boundary { color: var(--game-muted); font-size: var(--game-text-small); margin-bottom: 0; }
 .receiptPanel { padding: var(--game-space-4); border-top: 1px solid var(--game-line); }
 .receipt { overflow-wrap: anywhere; white-space: pre-wrap; color: var(--game-soft); font-size: var(--game-text-small); }
@@ -38,7 +38,8 @@
 
 /* Text entry stays readable without iOS focus zoom; labels keep the native inputs. */
 .quantity input { font-size: max(1rem, 1em); min-block-size: 2.75rem; }
-.quantity select { width: 100%; min-block-size: 2.75rem; padding: var(--game-space-2); background: var(--game-surface); color: var(--game-text); border: 1px solid var(--game-control-line); border-radius: var(--game-radius); font: inherit; font-size: max(1rem, 1em); }
+.quantity select { width: 100%; min-block-size: 2.75rem; padding: var(--game-space-2); background: var(--game-control-bg); color: var(--game-text); border: 1px solid transparent; border-radius: var(--game-radius); font: inherit; font-size: max(1rem, 1em); }
+.quantity select option { background: var(--game-dialog); }
 .quantity small { color: var(--game-muted); overflow-wrap: anywhere; }
 .subject { display: flex; align-items: center; gap: var(--game-space-2); font-weight: 600; overflow-wrap: anywhere; }
 .control fieldset > p { white-space: pre-line; }
@@ -55,6 +56,6 @@
 @media (pointer: coarse) { .gallery nav a { min-block-size: 2.75rem; } }
 .srOnly { position: absolute; inline-size: 1px; block-size: 1px; padding: 0; overflow: clip; clip-path: inset(50%); white-space: nowrap; }
 .hint:empty, .announcement:empty { margin: 0; }
-.livePanel .option { border: 1px solid var(--game-card-edge); border-radius: var(--game-radius); }
+.livePanel .option { border: 1px solid transparent; border-radius: var(--game-radius); }
 .livePanel .options { gap: var(--game-space-2); }
 .livePanel .complete { inline-size: 100%; }

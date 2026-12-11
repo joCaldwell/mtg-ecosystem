@@ -46,8 +46,7 @@
   gap: .3125rem;
   padding: .4375rem .5rem .5rem;
   border-radius: .625rem;
-  background: rgb(255 255 255 / .035);
-  box-shadow: inset 0 0 0 1px var(--game-line);
+  background: var(--game-control-bg);
   color: var(--game-text);
 }
 .head { display: flex; align-items: center; justify-content: flex-end; block-size: 1.125rem; }

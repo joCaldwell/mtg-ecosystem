@@ -29,11 +29,10 @@
   --game-mat-edge: #101210;
   --game-shelf: #080808;
   --game-hand-surface: linear-gradient(180deg, var(--game-mat-top), var(--game-panel) 88%);
-  /* Raised surfaces (menus, drawers, dialogs): match the product's
-     --overlay and --overlay-border. */
+  /* Raised panels use the product overlay fill and a shadow. */
   --game-dialog: #181818;
-  --game-dialog-border: #383838;
-  --game-edge: 0 0 0 1px rgb(255 255 255 / .12);
+  --game-control-bg: rgb(255 255 255 / .067);
+  --game-control-hover: rgb(255 255 255 / .1);
   --game-elevation: 0 4px 12px rgb(0 0 0 / .6), 0 30px 90px rgb(0 0 0 / .85);
   --game-card: #111;
   --game-card-edge: rgb(255 255 255 / .16);
@@ -79,8 +78,8 @@
 .surface { font: var(--game-text-body)/1.45 var(--game-sans); font-variant-numeric: tabular-nums; color: var(--game-text); color-scheme: dark; font-synthesis: none; text-rendering: optimizeLegibility; min-width: 0; }
 .surface, .surface * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--game-control-line) transparent; }
 :where(.surface) :where(button, input) { font: inherit; font-variant-numeric: tabular-nums; }
-.control { color: var(--game-text); background: rgb(255 255 255 / .04); border: 1px solid transparent; box-shadow: var(--game-edge); border-radius: var(--game-radius); padding: 6px 10px; min-height: 30px; font-weight: 600; cursor: pointer; }
-.control:hover { background: rgb(255 255 255 / .08); }
+.control { color: var(--game-text); background: var(--game-control-bg); border: 1px solid transparent; border-radius: var(--game-radius); padding: 6px 10px; min-height: 30px; font-weight: 600; cursor: pointer; }
+.control:hover { background: var(--game-control-hover); }
 .control:disabled { color: var(--game-disabled); cursor: default; }
 :where(.surface) :where(input) { accent-color: var(--game-accent); }
 :where(.surface) :where(a) { color: var(--game-accent); text-underline-offset: 3px; }
