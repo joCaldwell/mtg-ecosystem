@@ -61,6 +61,9 @@ export interface TableObject {
   cast_count: number;
   /** The player this creature attacks, 0 for you, or null (CR 508.1b). */
   attacking: number | null;
+  /** The planeswalker or battle it attacks, that player's (CR 506.1); kept
+   * once that permanent leaves, to name it. Absent when it attacks a player. */
+  attacking_permanent?: { id: string; oracle_id: string };
   /** The seats that control effects still in force gave this permanent,
    * oldest first, each seat once at its latest timestamp (CR 613.7). The
    * controller is the last, or the owner when none is left; a seat leaving
@@ -522,7 +525,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("life"), value: integer, seat: seat.optional() }),
   z.object({ type: z.literal("opponents"), count: z.number().int().min(0).max(MAX_OPPONENTS) }),
   // CR 508.1b: each attacker attacks one player; null removes it from combat.
-  z.object({ type: z.literal("attack"), ids, defender: seat.nullable() }),
+  z.object({ type: z.literal("attack"), ids, defender: seat.nullable(), permanent: z.string().optional() }),
   z.object({ type: z.literal("combat-damage") }),
   z.object({ type: z.literal("block"), ids, attackers: ids.nullable() }),
   z.object({ type: z.literal("damage"), ids, delta: integer }),
@@ -869,14 +872,17 @@ function leave(frame: Frame, seat: number) {
 }
 /** Block marks and marked damage live on the battlefield: a permanent that
  * leaves loses both (CR 400.7), a block on an attacker that left or stopped
- * attacking goes, and an attacker blocks nothing. */
+ * attacking goes, and an attacker blocks nothing. A permanent no longer
+ * attacking attacks no planeswalker or battle either. */
 function tidyCombat(f: Frame) {
   const field = new Set(f.zones.battlefield);
   for (const obj of Object.values(f.objects)) {
     if (!field.has(obj.id)) {
       delete obj.damage;
       delete obj.blocking;
-    } else if (obj.blocking) {
+    }
+    if (obj.attacking === null) delete obj.attacking_permanent;
+    if (field.has(obj.id) && obj.blocking) {
       const left = obj.attacking === null ? obj.blocking.filter((id) => field.has(id) && f.objects[id]!.attacking !== null) : [];
       if (left.length) obj.blocking = left;
       else delete obj.blocking;
@@ -1406,6 +1412,11 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       // battlefield, at a player still in the game other than its controller.
       // Which permanents may attack is the engine's to decide, not the table's.
       if (action.defender !== null) livePlayer(f, action.defender);
+      // A planeswalker or battle the player names: face up, so its name is public.
+      const at = action.permanent === undefined ? undefined : object(f, action.permanent);
+      if (at && (action.defender === null || zoneOf(f, at.id) !== "battlefield" || at.face_down || action.ids.includes(at.id)))
+        throw new ServiceError("Attack a face-up permanent on the battlefield");
+      const target = at && { id: at.id, oracle_id: at.oracle_id };
       const changed: string[] = [];
       for (const id of action.ids) {
         const obj = object(f, id);
@@ -1415,14 +1426,18 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           continue;
         }
         if (obj.controller === action.defender) throw new ServiceError("A permanent cannot attack its own controller");
-        if (obj.attacking !== action.defender) changed.push(id);
+        if (obj.attacking !== action.defender || obj.attacking_permanent?.id !== target?.id) changed.push(id);
       }
-      for (const id of changed)
-        // Marking an attacker taps it, as a player would; vigilance is untapped by hand.
-        Object.assign(object(f, id), action.defender === null ? { attacking: null } : { attacking: action.defender, tapped: true });
+      // Marking an attacker taps it, as a player would; vigilance is untapped by hand.
+      for (const id of changed) {
+        const obj = object(f, id);
+        Object.assign(obj, action.defender === null ? { attacking: null } : { attacking: action.defender, tapped: true });
+        if (target) obj.attacking_permanent = target;
+        else delete obj.attacking_permanent;
+      }
       // Each attacking player's declaration is logged as theirs.
       const entry: LogDraft = action.defender === null ? { kind: "attack", on: false }
-        : { kind: "attack", ...(action.defender ? { target: action.defender } : {}) };
+        : { kind: "attack", ...(action.defender ? { target: action.defender } : {}), ...(at ? { name: faceOf(session, at).name.slice(0, 60) } : {}) };
       for (const by of controllers(f, changed))
         log.push(...byVisibility(f, changed.filter((id) => object(f, id).controller === by), unknown, { ...entry, ...(by ? { seat: by } : {}) }));
       break;
@@ -1431,8 +1446,11 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       // A calculator over the attack marks: each marked attacker's current
       // power comes off its target's life, and a commander's adds to its
       // tally there. Nothing is decided from the totals.
-      const attackers = f.zones.battlefield.filter((id) => f.objects[id].attacking !== null);
-      if (!attackers.length) throw new ServiceError("No creature is attacking");
+      // Only attackers at a player deal damage here; one at a planeswalker or
+      // battle is the player's to resolve with counters, by hand.
+      const marked = f.zones.battlefield.filter((id) => f.objects[id].attacking !== null);
+      if (!marked.length) throw new ServiceError("No creature is attacking");
+      const attackers = marked.filter((id) => !f.objects[id].attacking_permanent);
       const powers = new Map(attackers.map((id) => [id, combatPower(session, object(f, id))]));
       // Power 0 or less assigns no damage (CR 510.1a).
       const dealt = (id: string) => Math.max(0, powers.get(id)!);
@@ -1456,7 +1474,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
             ...(commanders.length ? { ...(hidden ? {} : { cards: named(commanders) }), amounts: commanders.map(dealt) } : {}),
             ...(hidden ? { private: true } : {}) });
         }
-      for (const id of attackers) f.objects[id].attacking = null;
+      for (const id of marked) f.objects[id].attacking = null;
       break;
     }
     case "block": {
@@ -1785,6 +1803,7 @@ const objectSchema = z.object({
   attached_to: z.string().nullable(),
   cast_count: z.number().int().min(0),
   attacking: z.number().int().min(0).max(MAX_OPPONENTS).nullable(),
+  attacking_permanent: z.object({ id: z.string(), oracle_id: z.string() }).optional(),
   control: z.array(z.number().int().min(0).max(MAX_OPPONENTS)).max(MAX_OPPONENTS + 1),
 });
 const openingObject = z.object({

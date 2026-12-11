@@ -132,11 +132,30 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     const obj = f.objects[id]!;
     return !obj.tapped && (obj.face_down || obj.row === "creatures" || /\bCreature\b/.test(faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? ""));
   };
-  /** Declares attackers against a seat, or removes them from combat (null). */
-  function attack(ids: readonly string[], seat: number | null) {
+  /** Whether it attacks this seat, or that seat's planeswalker or battle. */
+  const attacksAt = (id: string, seat: number, permanent?: string) =>
+    f.objects[id].attacking === seat && f.objects[id].attacking_permanent?.id === permanent;
+  /** The planeswalkers and battles a stack may attack, each with the seat it
+   * defends for: a planeswalker's controller, and for a battle each player but
+   * the attackers' controller, since the player picks its protector (CR 310.8). */
+  const defended = (ids: readonly string[]) => f.zones.battlefield.flatMap((id) => {
+    const obj = f.objects[id]!, type = faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "";
+    if (obj.face_down || ids.includes(id)) return [];
+    if (isPlaneswalker(s.cards[obj.oracle_id], obj.face)) return ids.every((a) => canAttackSeat(a, obj.controller)) ? [{ id, seat: obj.controller, battle: false }] : [];
+    if (!/\bBattle\b/.test(type)) return [];
+    return players.filter(({ seat }) => ids.every((a) => canAttackSeat(a, seat))).map(({ seat }) => ({ id, seat, battle: true }));
+  });
+  /** The planeswalker a drop on `card` attacks, if the stack may attack it. */
+  const walkerAt = (ids: readonly string[], card: string) => {
+    const at = defended(ids).find((d) => d.id === card && !d.battle);
+    return at && ids.some((id) => !attacksAt(id, at.seat, at.id)) ? at : null;
+  };
+  /** Declares attackers against a seat or one of its planeswalkers or
+   * battles, or removes them from combat (null). */
+  function attack(ids: readonly string[], seat: number | null, permanent?: string) {
     if (!playing) return;
-    const field = inTableOrder(ids).filter((id) => seat === null ? f.objects[id].attacking !== null : canAttackSeat(id, seat) && f.objects[id].attacking !== seat);
-    if (field.length) act({ type: "attack", ids: field, defender: seat });
+    const field = inTableOrder(ids).filter((id) => seat === null ? f.objects[id].attacking !== null : canAttackSeat(id, seat) && !attacksAt(id, seat, permanent));
+    if (field.length) act({ type: "attack", ids: field, defender: seat, ...(permanent ? { permanent } : {}) });
   }
   /** Each attacker deals its current power to the player it attacks. */
   function combatDamage() {
@@ -379,8 +398,12 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const targets = players.filter(({ seat }) => objs.some((o) => o.controller !== seat));
       if (ids.every(canAttack) || attacking) items.push({ id: "attack", label: "Attack", items: [
         ...targets.map(({ seat, name: who }): PlayMenuItem => ({ id: `attack-${seat}`, label: who,
-          detail: objs.every((o) => o.attacking === seat) ? "Attacking" : undefined,
-          disabled: !ids.every((id) => canAttackSeat(id, seat)) || objs.every((o) => o.attacking === seat), onSelect: () => attack(ids, seat) })),
+          detail: ids.every((id) => attacksAt(id, seat)) ? "Attacking" : undefined,
+          disabled: !ids.every((id) => canAttackSeat(id, seat)) || ids.every((id) => attacksAt(id, seat)), onSelect: () => attack(ids, seat) })),
+        ...defended(ids).map(({ id, seat, battle }, i): PlayMenuItem => ({ id: `attack-${id}-${seat}`, separated: i === 0,
+          label: battle ? `${name(id)} — ${seatName(view, seat)} protects` : `${name(id)} (${seatName(view, seat)})`,
+          detail: ids.every((a) => attacksAt(a, seat, id)) ? "Attacking" : undefined,
+          disabled: ids.every((a) => attacksAt(a, seat, id)), onSelect: () => attack(ids, seat, id) })),
         ...(attacking ? [{ id: "attack-none", label: "Remove from combat", separated: true, onSelect: () => attack(ids, null) }] : []),
       ] });
       // Blocks are marked per attacker: each toggles in or out of the first card's blocks.
@@ -498,12 +521,12 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     canDrop(ids, place) {
       const moving = dropping(ids, place);
       if (!moving.length) return false;
-      // A drop on an attacker blocks it.
-      if (place.card) return canBlock(moving, place.card);
+      // A drop on an attacker blocks it; one on a planeswalker attacks it.
+      if (place.card) return canBlock(moving, place.card) || walkerAt(moving, place.card) !== null;
       if (!playing) return place.zone === "hand" && moving.every((id) => own("hand").includes(id));
       // A drag onto a player's seat declares those creatures as its attackers.
       const seat = seatOf(place.zone);
-      if (seat !== null) return moving.every((id) => canAttackSeat(id, seat)) && moving.some((id) => f.objects[id].attacking !== seat);
+      if (seat !== null) return moving.every((id) => canAttackSeat(id, seat)) && moving.some((id) => !attacksAt(id, seat));
       // Another player's board takes cards only while they are in the game.
       const board = place.seat === undefined ? side : seatOf(place.seat);
       if (place.zone === "battlefield" && (board === null || !inGame(board))) return false;
@@ -520,7 +543,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         // The creatures of the player whose board is shown attack; never that player.
         if (seat !== shown) {
           const ready = f.zones.battlefield.filter((id) => f.objects[id].controller === shown && canAttackSeat(id, seat)
-            && looksReady(id) && f.objects[id].attacking !== seat);
+            && looksReady(id) && !attacksAt(id, seat));
           items.push({ id: "attack-all", label: "Attack with all untapped creatures", disabled: !ready.length, onSelect: () => attack(ready, seat) });
         }
         const on = f.zones.battlefield.filter((id) => f.objects[id].attacking === seat);
@@ -547,13 +570,15 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (!adapter.canDrop!(ids, place)) return;
       const moving = dropping(ids, place);
       if (place.card) {
-        if (moving.some((id) => (f.objects[id].blocking ?? []).join() !== place.card)) block(moving, [place.card]);
+        const walker = walkerAt(moving, place.card);
+        if (walker) attack(moving, walker.seat, walker.id);
+        else if (moving.some((id) => (f.objects[id].blocking ?? []).join() !== place.card)) block(moving, [place.card]);
         return;
       }
       const seat = seatOf(place.zone);
       if (seat !== null) {
         // A whole stack may split between seats: the host asks how many.
-        const ready = inTableOrder(moving).filter((id) => canAttackSeat(id, seat) && f.objects[id].attacking !== seat);
+        const ready = inTableOrder(moving).filter((id) => canAttackSeat(id, seat) && !attacksAt(id, seat));
         if (place.stack && ready.length > 1 && host.askAttack) host.askAttack(ready, seat);
         else attack(moving, seat);
         return;

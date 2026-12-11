@@ -47,6 +47,7 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       (o.ability && (!f.zones.stack.includes(id) || o.token || o.controller !== o.owner || o.control.length > 0)) ||
       (o.owner !== 0 && !o.ability && (o.token ? !onField : !f.opponents[o.owner - 1]!.deck)) ||
       (!onField && o.controller !== o.owner) ||
+      (o.attacking_permanent !== undefined && (o.attacking === null || !s.cards[o.attacking_permanent.oracle_id])) ||
       (o.attacking !== null &&
         (!onField || o.attacking === o.controller || o.attacking > seats ||
           (o.attacking > 0 && f.opponents[o.attacking - 1]!.defeated_turn !== null)))
