@@ -2,7 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use crate::engine::{battlefield_entry, events::MoveContext, tokens::TokenIdentity};
-use mtg_contracts::kir::{Atom, Destination, Pred, ReplacementRule, Scope, ZoneExpr};
+use mtg_contracts::kir::{Atom, Destination, MoveSubject, Pred, ReplacementRule, Scope, ZoneExpr};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -390,15 +390,10 @@ fn move_candidates(
         add(MoveReplacementKey::Commander, Zone::Command { owner });
     }
     for effect in &txn.state.rules.effects {
-        if let ResolvedEffectKind::MoveReplacement {
-            target,
-            from,
-            to,
-            instead: Destination::Exile,
-        } = &effect.kind
-            && *target == subject.id
-            && zone_matches(subject.zone, from)
-            && zone_matches(destination, to)
+        if matches!(&effect.kind, ResolvedEffectKind::MoveReplacement { .. })
+            && subject.zone == Zone::Battlefield
+            && matches!(destination, Zone::Graveyard { .. })
+            && move_subject_matches(txn, effect, &txn.object_before(subject.id)?, destination)?
         {
             add(
                 MoveReplacementKey::Resolved { effect: effect.id },
@@ -524,13 +519,11 @@ pub(in crate::engine) fn paid_move_destination(
         [MoveReplacementKey::Resolved { effect }]
             if before.zone == Zone::Battlefield && matches!(proposed, Zone::Graveyard { .. }) =>
         {
+            let Some(row) = txn.state.rules.effects.iter().find(|row| row.id == *effect) else {
+                return Ok(false);
+            };
             return Ok(movement.destination == Zone::Exile
-                && txn.state.rules.effects.iter().any(|row| {
-                    row.id == *effect
-                        && matches!(&row.kind, ResolvedEffectKind::MoveReplacement {
-                            target, from, to, instead: Destination::Exile,
-                        } if *target == before.object && zone_matches(before.zone, from) && zone_matches(proposed, to))
-                }));
+                && move_subject_matches(txn, row, before, proposed)?);
         }
         _ => return Ok(false),
     };
@@ -564,6 +557,46 @@ pub(in crate::engine) fn paid_move_destination(
         _ => false,
     })
 }
+/// CR 611.2c, 614.6: both live moves and paid-cost replay read the
+/// permanent immediately before the proposed event.
+fn move_subject_matches(
+    txn: &RulesTxn,
+    effect: &effects::ResolvedEffect,
+    before: &ObjectBefore,
+    destination: Zone,
+) -> Result<bool, String> {
+    let ResolvedEffectKind::MoveReplacement {
+        affects,
+        from,
+        to,
+        instead: Destination::Exile,
+    } = &effect.kind
+    else {
+        return Ok(false);
+    };
+    if from
+        .as_ref()
+        .is_some_and(|zone| !zone_matches(before.zone, zone))
+        || !zone_matches(destination, to)
+    {
+        return Ok(false);
+    }
+    let filter = match affects {
+        MoveSubject::Target { target } => return Ok(*target == before.object),
+        MoveSubject::Captured { objects, .. } if !objects.contains(&before.object) => {
+            return Ok(false);
+        }
+        MoveSubject::Captured { filter, .. } | MoveSubject::Matching { filter } => filter,
+    };
+    txn.declaration_predicate(
+        filter,
+        effects::Holder::resolved(effect.origin.controller),
+        &before.restored_object(),
+        &before.characteristics,
+        &before.keywords,
+    )
+}
+
 fn zone_matches(proposed: Zone, zone: &ZoneExpr) -> bool {
     matches!(
         (proposed, zone),

@@ -453,7 +453,9 @@ fn beginning_candidates(
         // face, including when the front and back have different types.
         let graveyard = obj.zone == (Zone::Graveyard { owner: player });
         let exile = obj.zone == Zone::Exile && txn.state.rules.cards[&id.card].owner == player;
-        if priority && (hand || command || graveyard || exile) {
+        let library_top = obj.zone == (Zone::Library { owner: player })
+            && txn.top_library_card(player) == Some(id.card);
+        if priority && (hand || command || graveyard || exile || library_top) {
             for face in txn.card_definition(id.card)?.faces() {
                 if land_play && txn.playable_land_face(player, id.card, face)? {
                     actions.push(match face {

@@ -12,7 +12,7 @@ type Pred = NonNullable<Arm<'play_permission'>['filter']>;
 type Atom = Pred[number];
 type Ref = Extract<Atom, { atom: 'is' }>['object'];
 type PlayerExpr = Extract<Atom, { atom: 'controlled_by' }>['player'];
-type ZoneExpr = Arm<'move_replacement'>['from'];
+type ZoneExpr = Arm<'move_replacement'>['to'];
 type Destination = Arm<'move_replacement'>['instead'];
 type Requirement = Arm<'combat_prohibition'>['restriction'];
 type Change = Arm<'continuous'>['changes'][number];
@@ -156,7 +156,13 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
       return { text: `Doesn’t untap during its controller’s ${effect.next ? 'next ' : ''}untap step`, ...one(effect.target) };
     case 'move_replacement': {
       const text = moveReplacement(effect, source);
-      return { text: text ?? fallback('Replacement', source), ...one(effect.target) };
+      const scope = effect.affects;
+      const label = text ?? fallback('Replacement', source);
+      if (scope.scope === 'target') return { text: label, ...one(scope.target) };
+      const noun = nounPhrase(scope.filter, 'creatures', names, effect.origin.controller);
+      if (scope.scope === 'matching') return { text: label, affects: noun, table: true };
+      const cards = scope.objects.flatMap(target => target.current ? [target.current] : []);
+      return { text: label, affects: noun && `${noun} dealt damage this way`, cards };
     }
     case 'combat_prohibition': {
       const scope = effect.affects;
@@ -273,8 +279,8 @@ function stepName(step: Extract<Duration, { duration: 'until_step_of' }>['step']
  * affected set, not necessarily what was announced, so it names none. */
 function recipientOf(effect: VisibleEffect): Target | null {
   switch (effect.effect) {
-    case 'regeneration_shield': case 'activation_prohibition': case 'move_replacement': case 'untap_skip': case 'copy': return effect.target;
-    case 'combat_prohibition': return effect.affects.scope === 'target' ? effect.affects.target : null;
+    case 'regeneration_shield': case 'activation_prohibition': case 'untap_skip': case 'copy': return effect.target;
+    case 'move_replacement': case 'combat_prohibition': return effect.affects.scope === 'target' ? effect.affects.target : null;
     default: return null;
   }
 }
@@ -340,7 +346,7 @@ const YOU = new Set<string>(['spell_controller', 'ability_controller', 'static_c
 
 /** CR 614.1a: "If [it] would [move], [instead]". */
 function moveReplacement(effect: Arm<'move_replacement'>, source: string): string | null {
-  const when = moveEvent(effect.from, effect.to);
+  const when = moveEvent(effect.from ?? { zone: 'anywhere' }, effect.to);
   const instead = destination(effect.instead, source);
   return when && instead ? `If it would ${when}, ${instead} instead` : null;
 }
@@ -437,6 +443,8 @@ function playPermission(effect: Arm<'play_permission'>, names: EffectNames): str
   const who = effect.origin.controller;
   const verb = effect.action === 'play' ? 'play' : 'cast';
   const zone = effect.zone ?? 'exile';
+  const origin = zone === 'exile' ? 'exile' : zone === 'own_library_top'
+    ? `the top of ${own(who, names)} library` : `${own(who, names)} graveyard`;
   const filter = effect.filter?.length ? effect.filter : null;
   // Only cards still where the permission finds them count: one already
   // played or moved away is gone (CR 400.7), and with none left the
@@ -445,14 +453,14 @@ function playPermission(effect: Arm<'play_permission'>, names: EffectNames): str
   const subject = `${names.player(who)} may ${verb}`;
   if (effect.targets.length > 0 && !filter) {
     if (n === 0) return null;
-    // CR 400.7: the permitted player's own graveyard (core casting.rs).
+    // CR 400.7: an exact set keeps the original incarnations.
     return zone === 'exile' ? `${subject} ${n === 1 ? 'an exiled card' : `${n} exiled cards`}`
-      : `${subject} ${n === 1 ? 'a card' : `${n} cards`} from ${own(who, names)} graveyard`;
+      : `${subject} ${n === 1 ? 'a card' : `${n} cards`} from ${origin}`;
   }
   if (effect.targets.length === 0 && filter) {
     const noun = nounPhrase(filter, effect.action === 'cast' ? 'spells' : 'cards', names, who);
     if (!noun) return null;
-    return `${subject} ${noun} from ${zone === 'exile' ? 'exile' : `${own(who, names)} graveyard`}`;
+    return `${subject} ${noun} from ${origin}`;
   }
   return null;
 }

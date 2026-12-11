@@ -410,6 +410,14 @@ impl RulesTxn {
     // CR 400.2, 401.2, 402.3: own hand is visible; all libraries and other
     // hands remain hidden. https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
+    pub(in crate::engine) fn look_tops(
+        &self,
+        prior: Option<(PlayerId, ObjectId)>,
+    ) -> Result<Vec<(PlayerId, ObjectId)>, String> {
+        look_tops(self, prior)
+    }
+
+    #[inline]
     pub(in crate::engine) fn visible_to(&self, viewer: PlayerId, object: &Object) -> bool {
         visible_to(self, viewer, object)
     }
@@ -1119,6 +1127,67 @@ fn player_entity(
         }),
     }
 }
+/// CR 401.5: read live permissions without writing to knowledge. At restore,
+/// a spell already moved to the stack was on top at the start of its cast.
+fn look_tops(
+    txn: &RulesTxn,
+    prior: Option<(PlayerId, ObjectId)>,
+) -> Result<Vec<(PlayerId, ObjectId)>, String> {
+    use mtg_contracts::kir::{StaticEffect, StaticRule};
+    let grants = |effect: &StaticEffect| {
+        matches!(
+            effect,
+            StaticEffect::Rule {
+                rule: StaticRule::LookPermission { .. },
+                condition: None,
+            }
+        )
+    };
+    let mut tops = Vec::new();
+    if !txn
+        .indexed_battlefield_statics(None)
+        .any(|(_, _, effect)| grants(effect))
+    {
+        return Ok(tops);
+    }
+    for (source, effect) in txn.battlefield_statics(None)? {
+        let player = source.controller;
+        if grants(effect) && txn.is_live(player) {
+            let top = prior
+                .filter(|(owner, _)| *owner == player)
+                .map(|(_, id)| id)
+                .or_else(|| {
+                    txn.top_library_card(player)
+                        .and_then(|card| txn.object_id(card))
+                });
+            if let Some(id) = top {
+                tops.push((player, id));
+            }
+        }
+    }
+    tops.sort_unstable();
+    tops.dedup();
+    Ok(tops)
+}
+
+fn visible_tops(txn: &RulesTxn) -> Result<Vec<(PlayerId, ObjectId)>, String> {
+    if matches!(txn.state.rules.frame, Frame::Finished { .. }) {
+        return Ok(vec![]);
+    }
+    let mut tops = txn.look_tops(None)?;
+    if !tops.is_empty() {
+        let frame = txn.underlying_mana_frame(&txn.state.rules.frame)?;
+        let recorded = match frame {
+            Frame::SpecialAction { payment } => Some(&payment.look_tops),
+            _ => frame.announcement().map(|cast| &cast.look_tops),
+        };
+        if let Some(recorded) = recorded {
+            tops.retain(|row| recorded.contains(row));
+        }
+    }
+    Ok(tops)
+}
+
 fn visible_to(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
     if match object.zone {
         Zone::Hand { owner } => owner == viewer,
@@ -1148,7 +1217,9 @@ fn visible_to(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
     // or surveiling sees the library cards of their own choice, while it
     // waits; no position or other card is published.
     if matches!(object.zone, Zone::Library { owner } if owner == viewer)
-        && txn.library_choice_visible(viewer, object.id)
+        && (txn.library_choice_visible(viewer, object.id)
+            || (txn.top_library_card(viewer) == Some(object.id.card)
+                && visible_tops(txn).is_ok_and(|tops| tops.contains(&(viewer, object.id)))))
     {
         return true;
     }
@@ -2322,6 +2393,7 @@ fn publish_full(
         .collect();
     let ability_set: BTreeSet<_> = abilities.iter().copied().collect();
     let revision = _txn.state.rules.revision;
+    let tops = visible_tops(_txn)?;
     for v in 0..4 {
         let viewer = PlayerId(v);
         let searches = _txn.search_library_viewer() == Some(viewer);
@@ -2330,9 +2402,11 @@ fn publish_full(
             .active_private_library_prefix()
             .filter(|(chooser, _)| *chooser == viewer)
             .map(|(_, pool)| pool);
-        // A library card can be visible only through a resolving look, reveal
-        // or entry choice. Keep the reference scan independent of the index.
+        // A continuing look shares the full scan with resolving looks.
+        // Stored views require card order for binary search.
+        let top = tops.iter().find(|(p, _)| *p == viewer).map(|(_, id)| *id);
         let current: Vec<_> = if reference
+            || top.is_some()
             || looked_prefix.is_some()
             || searches
             || inspects
@@ -2367,6 +2441,7 @@ fn publish_full(
             .into_iter()
             .flatten()
             .copied()
+            .chain(top)
             .chain(
                 _txn.visible_inspected_cards(viewer)
                     .filter(|id| matches!(_txn.zone(*id), Some(Zone::Library { .. }))),

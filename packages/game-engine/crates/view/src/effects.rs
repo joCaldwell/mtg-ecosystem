@@ -1,7 +1,8 @@
 use super::*;
 use mtg_contracts::kir::{
     ChangeOp, CombatProhibitionScope, CombatRequirement, Cond, DamageKindFilter, Destination,
-    HistoryZone, PlayAction, PlayZone, PlayerAction, Pred, SpellRuleGift, SubtypeFamily, ZoneExpr,
+    HistoryZone, MoveSubject, PlayAction, PlayZone, PlayerAction, Pred, SpellRuleGift,
+    SubtypeFamily, ZoneExpr,
 };
 /// CR 611.2c-d, 608.2h: one change of a resolved continuous effect, as the
 /// KIR `Change` it came from with each amount read once at resolution and
@@ -167,6 +168,18 @@ macro_rules! effect_field {
     ($value:ident, handles) => {
         $value.iter().map(P::from).collect()
     };
+    ($value:ident, move_subject) => {
+        match $value {
+            MoveSubject::Target { target } => MoveSubject::Target {
+                target: target.convert(),
+            },
+            MoveSubject::Matching { filter } => MoveSubject::Matching { filter },
+            MoveSubject::Captured { objects, filter } => MoveSubject::Captured {
+                objects: objects.into_iter().map(|row| row.convert()).collect(),
+                filter,
+            },
+        }
+    };
     ($value:ident, combat_scope) => {
         match $value {
             CombatProhibitionScope::Target { target } => CombatProhibitionScope::Target {
@@ -230,11 +243,12 @@ visible_effects! {
         copied_oracle_id: Option<String>,
         duration: VisibleDuration,
     },
-    // CR 614.1a, 400.7: a move of the announced incarnation is redirected.
+    // CR 614.1a, 400.7: a matching move is redirected.
     MoveReplacement(handle) {
         origin: VisibleEffectSource<O> => nested,
-        target: VisibleTarget<O> => nested,
-        from: ZoneExpr,
+        affects: MoveSubject<VisibleTarget<O>> => move_subject,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<ZoneExpr>,
         to: ZoneExpr,
         instead: Destination,
         duration: VisibleDuration,

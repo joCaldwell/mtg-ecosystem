@@ -666,6 +666,12 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         | Frame::ChosenObjectCost { cast, .. }
         | Frame::Payment { cast, .. } => {
             let top = txn.top()?;
+            let prior_top = match top.cast_from {
+                Zone::Library { owner } if cast.origin.is_spell() && cast.resume.is_none() => {
+                    Some((owner, cast.original_object))
+                }
+                _ => None,
+            };
             let valid_graveyard_slot = match (top.cast_from, cast.origin.is_spell()) {
                 (Zone::Graveyard { owner }, true) => {
                     s.rules
@@ -685,6 +691,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                 ))
                 || cast.origin.is_spell() != top.kind.is_spell()
                 || !valid_graveyard_slot
+                || cast.look_tops != txn.look_tops(prior_top)?
                 || cast.stack_id != top.id
                 || cast.original_object.card != top.source_id()?.card
                 || if cast.origin.is_spell() {

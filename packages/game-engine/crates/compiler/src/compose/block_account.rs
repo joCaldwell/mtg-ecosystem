@@ -1171,6 +1171,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::EntryCopy(_)
             | S::Group(_)
             | S::Modify(_)
+            | S::LookPermission(_)
             | S::PlayPermission(_)
             | S::PlayerAbilities(_)
             | S::PlayerCombatRule(_)
@@ -4226,6 +4227,9 @@ impl<'a> Walker<'a> {
     /// CR 614.1a: the consequence refers to the exact subject of the proposed move.
     fn installed_move_target(&self, path: &str) -> Option<ResolvedRef> {
         let subject = self.paths.installed_move_subject(path)?;
+        if matches!(self.paths.object(&subject), Some(ast::ObjectRef::Filter(_))) {
+            return Some(bound_var(&subject));
+        }
         self.out.iter().find_map(|entry| match entry {
             RefEntry::Ref(row)
                 if row.path == subject && matches!(row.r#ref.as_ref(), ResolvedRef::Target(_)) =>

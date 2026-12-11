@@ -97,13 +97,14 @@ pub enum PlayAction {
     Cast,
 }
 
-/// CR 400.7, 611.2: zone from which a resolved play permission applies.
+/// CR 400.7, 611.2: zone from which a play permission applies.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PlayZone {
     #[default]
     Exile,
     OwnGraveyard,
+    OwnLibraryTop,
 }
 
 /// CR 601.2i: an allowance is used when the authorized action completes.
@@ -973,10 +974,20 @@ pub enum ReplacementRule {
     },
 }
 
+/// CR 611.2c, 400.7: the class is read at each move. A damage result
+/// limits membership to the incarnations hit by the indicated step.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "scope", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MoveSubject<T, C = Vec<T>> {
+    Target { target: T },
+    Matching { filter: Pred },
+    Captured { objects: C, filter: Pred },
+}
+
 impl ReplacementRule {
-    /// The resolving spell's one announced permanent, marked for exile this turn.
-    /// CR 614.1a and 700.4: this replaces the move, including a death.
-    pub fn battlefield_exile_target(&self) -> Option<u32> {
+    /// CR 614.1a, 700.4: an initial identity operand names a single
+    /// announced permanent or membership in an earlier step's object set.
+    pub fn battlefield_exile_subject(&self) -> Option<MoveSubject<u32, u32>> {
         let Self::Move {
             affects:
                 Scope::Matching {
@@ -996,7 +1007,29 @@ impl ReplacementRule {
                 Atom::Is {
                     object: Ref::Target { slot },
                 },
-            ] => Some(*slot),
+            ] => Some(MoveSubject::Target { target: *slot }),
+            [
+                Atom::Is {
+                    object:
+                        Ref::StepResult {
+                            step,
+                            role: StepRole::Objects,
+                        },
+                },
+                rest @ ..,
+            ] => Some(MoveSubject::Captured {
+                objects: *step,
+                filter: Pred(rest.to_vec()),
+            }),
+            _ => Some(MoveSubject::Matching {
+                filter: filter.clone(),
+            }),
+        }
+    }
+
+    pub fn battlefield_exile_target(&self) -> Option<u32> {
+        match self.battlefield_exile_subject()? {
+            MoveSubject::Target { target } => Some(target),
             _ => None,
         }
     }

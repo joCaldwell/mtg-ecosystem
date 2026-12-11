@@ -201,6 +201,10 @@ pub enum StaticRule {
         cause: EventPattern,
         count: u32,
     },
+    /// CR 401.5: privately look at the top card of this player's library.
+    LookPermission {
+        player: PlayerExpr,
+    },
     /// CR 113.6m, 611.3: permit playing cards in the stated zone.
     PlayPermission {
         zone: PlayZone,
@@ -1093,6 +1097,7 @@ impl StaticRule {
             | Self::DamageCantBePrevented { event } => event.scopes().collect(),
             Self::RestrictStackActions
             | Self::MaximumHandSize { .. }
+            | Self::LookPermission { .. }
             | Self::AdditionalLandPlays { .. }
             | Self::ModifyQuantity { .. }
             | Self::PlayerRestriction(_)
@@ -1133,6 +1138,15 @@ impl StaticEffect {
                     },
                 ..
             } => Capability::GraveyardPlayPermissionV1,
+            Self::Rule {
+                rule:
+                    StaticRule::LookPermission { .. }
+                    | StaticRule::PlayPermission {
+                        zone: PlayZone::OwnLibraryTop,
+                        ..
+                    },
+                ..
+            } => Capability::LibraryTopPermissionV1,
             Self::Rule {
                 rule: StaticRule::RestrictStackActions,
                 condition: None,
@@ -2794,6 +2808,17 @@ impl crate::StaticAbility {
                             && scope_valid(affects, definition, Layer::Ability)
                             && super::events::check_additional_trigger_cause(cause).is_ok()
                     }
+                    StaticRule::LookPermission { player } => {
+                        on_battlefield
+                            && condition.is_none()
+                            && *player == PlayerExpr::static_controller()
+                    }
+                    StaticRule::PlayPermission {
+                        zone: PlayZone::OwnLibraryTop,
+                        affects: affects @ Scope::Matching { .. },
+                        action: PlayAction::Cast | PlayAction::Play,
+                        use_limit: None,
+                    } => on_battlefield && condition.is_none() && spell_scope(affects),
                     StaticRule::PlayPermission {
                         zone,
                         affects,

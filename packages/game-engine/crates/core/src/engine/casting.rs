@@ -645,7 +645,8 @@ fn priority_spell_with_grant(
                 && (ordinary_graveyard
                     || definition.can_cast_from_graveyard()
                     || transformed_cast))
-            || (object.zone == Zone::Exile && play_permission.is_some()))
+            || (matches!(object.zone, Zone::Exile | Zone::Library { .. })
+                && play_permission.is_some()))
         || txn.state.rules.cards[&card].owner != player
         || definition.spell.is_none()
     {
@@ -1244,6 +1245,7 @@ fn begin_spell_announcement(
         .ok_or("stack ID resource limit")?;
     txn.record_event(Event::SpellProposed { card, stack_id: id })?;
     let known_before = txn.known_hand_count(original_object.card);
+    let look_tops = txn.look_tops(None)?;
     let graveyard_slot = match cast_from {
         Zone::Graveyard { owner } => Some(
             txn.graveyard(owner)
@@ -1346,6 +1348,7 @@ fn begin_spell_announcement(
     // condition is read now, once.
     txn.record_alternative_condition()?;
     let cast = Casting {
+        look_tops,
         sacrifices: vec![],
         origin: AnnouncementOrigin::Spell,
         spending: None,
@@ -1449,6 +1452,7 @@ fn play_origin(zone: PlayZone, player: PlayerId) -> Zone {
     match zone {
         PlayZone::Exile => Zone::Exile,
         PlayZone::OwnGraveyard => Zone::Graveyard { owner: player },
+        PlayZone::OwnLibraryTop => Zone::Library { owner: player },
     }
 }
 fn play_permission_matches(
@@ -1612,7 +1616,11 @@ fn play_permissions(
     land: bool,
 ) -> Result<Vec<(PlayPermissionId, Option<TurnUseLimit>)>, String> {
     let mut matches = Vec::new();
-    if (object.zone != (Zone::Graveyard { owner: player }) && object.zone != Zone::Exile)
+    let library_top = object.zone == (Zone::Library { owner: player })
+        && txn.top_library_card(player) == Some(object.id.card);
+    if (!library_top
+        && object.zone != (Zone::Graveyard { owner: player })
+        && object.zone != Zone::Exile)
         || txn
             .state
             .rules
@@ -1645,9 +1653,12 @@ fn play_permissions(
             add(permission)?;
         }
     }
-    if matches!(object.zone, Zone::Graveyard { .. }) && !land {
-        let local = txn
-            .static_abilities_in(object, FunctioningZone::Graveyard)?
+    if library_top || (matches!(object.zone, Zone::Graveyard { .. }) && !land) {
+        let local = (!library_top)
+            .then(|| txn.static_abilities_in(object, FunctioningZone::Graveyard))
+            .transpose()?
+            .into_iter()
+            .flatten()
             .map(|effect| (object, effect));
         for (source, effect) in local.chain(txn.battlefield_statics(None)?) {
             // CR 611.3a: the permission is read live at each offer; the
@@ -2160,6 +2171,14 @@ fn reverse_cast(
         o.controller = owner;
         o.default_controller = owner;
         o.tapped = false;
+        // CR 734.1: undoing a proposal returns the same incarnation on top.
+        if stack.cast_from == (Zone::Library { owner }) && cast.resume.is_none() {
+            txn.rules_mut()
+                .libraries
+                .entry(owner)
+                .or_default()
+                .insert(0, cast.original_object.card);
+        }
         if let Some(slot) = cast.graveyard_slot {
             let pile = &mut txn.rules_mut().graveyards[usize::from(owner.0)];
             if stack.cast_from != (Zone::Graveyard { owner }) || slot > pile.len() {

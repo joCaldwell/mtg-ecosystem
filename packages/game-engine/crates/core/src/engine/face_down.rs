@@ -116,6 +116,9 @@ pub enum SpecialActionKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpecialPayment {
+    /// CR 401.5: the same top-card boundary as casting and activating.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) look_tops: Vec<(PlayerId, ObjectId)>,
     pub player: PlayerId,
     pub kind: SpecialActionKind,
     pub object: ObjectId,
@@ -252,6 +255,7 @@ fn begin_special_action(
     let cost = txn.special_action_cost(kind, player, object)?;
     txn.rules_mut().frame = Frame::SpecialAction {
         payment: SpecialPayment {
+            look_tops: txn.look_tops(None)?,
             player,
             kind,
             object,
@@ -378,7 +382,8 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
     Ok(())
 }
 fn validate_special_payment(txn: &RulesTxn, payment: &SpecialPayment) -> Result<(), String> {
-    if payment.player.0 >= 4
+    if payment.look_tops != txn.look_tops(None)?
+        || payment.player.0 >= 4
         || payment.cost.generic.is_negative()
         || payment.receipts.iter().any(|r| r.player != payment.player)
         || (payment.stage == SpecialStage::Spend

@@ -1262,7 +1262,21 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
     let (mc_games, last_rider) = mana_and_cost_games();
     let (sc_games, repl0) = spell_and_combat_games();
     let blk = crate::search_work::search::shared_history_tests::block_history_shape();
+    let mut looking = g4(
+        add_sa(
+            W,
+            "Sol Ring",
+            r#"{"functioning_zone":"battlefield","effect":{"rule":{"rule":{"rule":"look_permission","player":{"player":"is","who":{"ref":"controller","role":"static_controller"}}}}}}"#,
+        ),
+        "Grizzly Bears",
+        "0:Sol Ring;0:Forest",
+        "Island",
+    );
+    Driver::cast(&mut looking, CardId(0));
+    looking.req();
+    assert_restorable(&looking);
     let extra = [
+        looking,
         kc::suspended_control(),
         kc::suspended_computed_payment(),
         kc::suspended_counted_draw(),
@@ -1304,6 +1318,24 @@ fn snapshot_shape_fingerprint_is_pinned_to_snapshot_version() {
 fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 7]) -> Vec<String> {
     let (base, obj) = (snap(mid), mid.obj(0));
     let mut out = vec![];
+
+    // CR 611.2c, 400.7: installed class and damage-set replacements.
+    let mut moves = snap(&installed_move_replacement_shape(false));
+    for subject in [
+        json!({"scope":"matching","filter":[{"atom":"type","kind":"creature"}]}),
+        json!({"scope":"captured","objects":[obj],"filter":[{"atom":"type","kind":"creature"}]}),
+    ] {
+        moves["state"]["effects"][0]["kind"]["affects"] = subject;
+        out.push(jstr(&moves));
+    }
+
+    let mut special = base.clone();
+    special["state"]["frame"] = json!({"stage":"special_action","payment":{
+        "kind":"turn_face_up","player":0,"object":obj,"stage":"mana",
+        "cost":{"generic":"1","colored":[]},"look_tops":[[0,obj]]
+    }});
+    chk_fr(&special["state"]["frame"]);
+    out.push(jstr(&special));
 
     // Sacrificed mana receipt
     fn visit_ce(v: &mut Value, f: &mut impl FnMut(&mut serde_json::Map<String, Value>)) -> bool {
