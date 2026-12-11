@@ -3,8 +3,8 @@ import { add, cross, dot, mul, turn, unit, type Vec } from './throw-solids.ts';
 
 type Pen = CanvasRenderingContext2D;
 type Body = ThrowScene['bodies'][number];
-const camera: Vec = [-0.12, 0.24, 1];
-const light = unit([-0.4, -0.5, 1]);
+const camera: Vec = [-0.09, 0.18, 1];
+const light = unit([-0.08, -0.11, 1]);
 const project = ([x, y, z]: Vec): [number, number] => [x - z * camera[0], y - z * camera[1]];
 
 function polygon(ctx: Pen, points: Vec[]) {
@@ -63,24 +63,59 @@ function pips(ctx: Pen, value: number) {
   }
 }
 
-function drawBody(ctx: Pen, body: Body, pose: Pose) {
+type Point = [number, number];
+
+// Trace both halves of the convex silhouette cast onto the table.
+function outline(points: Point[]) {
+  const edge = () => {
+    const chain: Point[] = [];
+    for (const p of points) {
+      while (chain.length >= 2) {
+        const a = chain.at(-2)!;
+        const b = chain.at(-1)!;
+        if ((b[0] - a[0]) * (p[1] - a[1]) > (b[1] - a[1]) * (p[0] - a[0])) break;
+        chain.pop();
+      }
+      chain.push(p);
+    }
+    chain.pop();
+    return chain;
+  };
+  points.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const lower = edge();
+  points.reverse();
+  return lower.concat(edge());
+}
+
+function drawShadow(ctx: Pen, body: Body, pose: Pose) {
+  const vertices = body.shape.vertices.map((v) => add(pose.position, turn(pose.rotation, v)));
+  // Clearance, unlike center height, is zero when any corner touches down.
+  const gap = Math.max(0, Math.min(...vertices.map((v) => v[2])));
+  const shadow = vertices.map<Point>(([x, y, z]) => [x - (z * light[0]) / light[2], y - (z * light[1]) / light[2]]);
+  ctx.save();
+  ctx.beginPath();
+  for (const point of outline(shadow)) ctx.lineTo(...point);
+  ctx.closePath();
+  ctx.lineJoin = 'round';
+  ctx.fillStyle = ctx.strokeStyle = '#090704';
+  ctx.globalAlpha = 0.43 / (1 + 2 * gap);
+  ctx.fill();
+  for (const width of [0.07, 0.16, 0.32, 0.56]) {
+    ctx.globalAlpha *= 0.67;
+    ctx.lineWidth = width * (1 + gap);
+    ctx.stroke();
+  }
+  ctx.restore();
+  return gap;
+}
+
+function drawBody(ctx: Pen, body: Body, pose: Pose, gap: number) {
   const { shape, labels, coin } = body;
   const sides = shape.faces.length;
   const rotate = (v: Vec) => turn(pose.rotation, v);
-  const [x, y, z] = pose.position;
-  ctx.save();
-  ctx.translate(x + 0.23 * z, y + 0.34 * z);
-  ctx.scale(1.08 + z * 0.17, 0.95 + z * 0.15);
-  const shadow = ctx.createRadialGradient(0, 0, 0.25, 0, 0, 1.22);
-  shadow.addColorStop(0, `rgba(0,0,0,${1 / (1 + 0.42 * z)})`);
-  shadow.addColorStop(1, 'transparent');
-  ctx.fillStyle = shadow;
-  ctx.fillRect(-1.25, -1.25, 2.5, 2.5);
-  ctx.restore();
-
   ctx.save();
   ctx.translate(...project(pose.position));
-  ctx.scale(1 + z * 0.095, 1 + z * 0.095);
+  ctx.scale(1 + gap * 0.095, 1 + gap * 0.095);
   ctx.lineJoin = 'round';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -103,7 +138,7 @@ function drawBody(ctx: Pen, body: Body, pose: Pose) {
     if (dot(camera, n) <= 0) continue;
     const points = face.points.map(rotate);
     const center = rotate(face.center);
-    const shade = Math.round(57 + 32 * dot(light, n) + 10 * n[2]);
+    const shade = Math.round(46 + 33 * dot(light, n) + 14 * n[2]);
     const ivory = ctx.createLinearGradient(-0.4, -1, 0.4, 1);
     ivory.addColorStop(0, `hsl(44 40% ${shade + 6}%)`);
     ivory.addColorStop(1, `hsl(39 24% ${shade - 7}%)`);
@@ -111,7 +146,7 @@ function drawBody(ctx: Pen, body: Body, pose: Pose) {
     ctx.lineWidth = sides === 6 ? 0.085 : 0.038;
     polygon(ctx, points);
     ctx.lineWidth = 0.016;
-    ctx.strokeStyle = '#fff9';
+    ctx.strokeStyle = '#fff5';
     ctx.stroke();
     if (dot(camera, n) < 0.08) continue;
 
@@ -157,7 +192,10 @@ export function drawThrow(ctx: Pen, scene: ThrowScene, frame: number) {
   ctx.resetTransform();
   ctx.clearRect(0, 0, width, height);
   ctx.setTransform(scale, 0, 0, scale, width / 2, height / 2 + 0.4 * scale);
-  const bodies = scene.bodies.map((body) => ({ body, pose: body.frames[frame] ?? body.frames.at(-1)! }));
+  const bodies = scene.bodies.map((body) => {
+    const pose = body.frames[frame] ?? body.frames.at(-1)!;
+    return { body, pose, gap: drawShadow(ctx, body, pose) };
+  });
   bodies.sort((a, b) => a.pose.position[2] - b.pose.position[2]);
-  for (const { body, pose } of bodies) drawBody(ctx, body, pose);
+  for (const { body, pose, gap } of bodies) drawBody(ctx, body, pose, gap);
 }

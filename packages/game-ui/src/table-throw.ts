@@ -109,7 +109,7 @@ export function simulate(result: ThrowResult, aspect: number) {
   let seed = Math.imul(result.id, 2654435761);
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
   const items = pieces(result);
-  const height = Math.max(9, Math.sqrt((items.length * 12) / aspect), 8 / aspect);
+  const height = Math.max(11.5, Math.sqrt((items.length * 12) / aspect), 8 / aspect);
   const width = height * aspect;
   const columns = Math.min(items.length, Math.floor(width / 2.1));
   const drift = (random() - 0.5) * Math.min(width - columns * 2.05, 4);
