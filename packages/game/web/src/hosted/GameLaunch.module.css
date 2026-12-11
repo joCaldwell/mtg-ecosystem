@@ -1,9 +1,5 @@
-.launch { padding-block-start: var(--s-5); }
-.launch p { color: var(--muted); margin-block: 0 var(--s-4); }
-.actions { display: flex; flex-wrap: wrap; gap: var(--s-3); }
-.actions + p { margin-block-start: var(--s-4); }
-.launch p:empty { margin: 0; }
-.seats { display: grid; gap: var(--s-3); margin-block-end: var(--s-4); }
-.seat { display: grid; grid-template-columns: 7rem minmax(0, 1fr); align-items: center; gap: var(--s-3); }
-.unplayable { margin: 0 0 var(--s-4); padding-inline-start: var(--s-4); max-block-size: 16rem; overflow-y: auto; }
+.launch { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); flex: 1 1 30rem; }
+.launch p { color: var(--muted); margin: 0; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--s-3); margin-inline-start: auto; }
+.unplayable { order: 1; flex-basis: 100%; margin: 0; padding-inline-start: var(--s-4); max-block-size: 16rem; overflow-y: auto; }
 .unplayable span { color: var(--muted); font-size: 0.85em; }
