@@ -637,15 +637,52 @@ fn extract_verified(
         ),
     )
     .map_err(|e| e.to_string())?;
-    fs::write(
-        provenance_path,
-        format!(
-            "{}\n",
-            serde_json::to_string_pretty(&provenance).map_err(|e| e.to_string())?
-        ),
-    )
-    .map_err(|e| e.to_string())?;
+    fs::write(provenance_path, provenance_text(&provenance)?).map_err(|e| e.to_string())?;
     Ok(serde_json::json!({"archive_sha256":expected_hash,"extracted":report}))
+}
+
+/// `provenance.json` as tracked: a pretty header and one record per line, so
+/// a registration or witness addition diffs only the rows it changes.
+fn provenance_text(provenance: &FixtureProvenance) -> Result<String, String> {
+    /// One-line JSON with `", "` and `": "` separators.
+    struct Spaced;
+    impl serde_json::ser::Formatter for Spaced {
+        fn begin_object_key<W: ?Sized + std::io::Write>(
+            &mut self,
+            writer: &mut W,
+            first: bool,
+        ) -> std::io::Result<()> {
+            writer.write_all(if first { b"" } else { b", " })
+        }
+        fn begin_object_value<W: ?Sized + std::io::Write>(
+            &mut self,
+            writer: &mut W,
+        ) -> std::io::Result<()> {
+            writer.write_all(b": ")
+        }
+    }
+    let mut rows = vec![];
+    for record in &provenance.records {
+        let mut row = b"    ".to_vec();
+        record
+            .serialize(&mut serde_json::Serializer::with_formatter(
+                &mut row, Spaced,
+            ))
+            .map_err(|e| e.to_string())?;
+        rows.push(String::from_utf8(row).map_err(|e| e.to_string())?);
+    }
+    let records = if rows.is_empty() {
+        "[]".to_owned()
+    } else {
+        format!("[\n{}\n  ]", rows.join(",\n"))
+    };
+    let text = |value: &str| serde_json::to_string(value).map_err(|e| e.to_string());
+    Ok(format!(
+        "{{\n  \"fixture_version\": {},\n  \"rules_edition\": {},\n  \"rules_sha256\": {},\n  \"records\": {records}\n}}\n",
+        provenance.fixture_version,
+        text(&provenance.rules_edition)?,
+        text(&provenance.rules_sha256)?,
+    ))
 }
 
 #[cfg(test)]
