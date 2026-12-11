@@ -1367,6 +1367,28 @@ fn compose_face(
                         ));
                     }
                     match keywords.as_slice() {
+                        // CR 702.124a: a partner ability modifies deck
+                        // construction and functions before the game
+                        // begins, on any card type; "partner with" also
+                        // means an enter trigger (CR 702.124j).
+                        [one]
+                            if keywords::deck_construction(one)
+                                && wards.is_empty()
+                                && word.is_none() =>
+                        {
+                            if one.keyword == "partner with" {
+                                definition
+                                    .triggered
+                                    .push(keywords::partner_with(one, label)?);
+                                labels.triggered.push(label);
+                            }
+                        }
+                        _ if listed.iter().any(keywords::deck_construction) => {
+                            return Err(unsupported(
+                                "keyword",
+                                "keyword:deck-construction:combined-line",
+                            ));
+                        }
                         [one] if matches!(one.keyword.as_str(), "entwine" | "escalate") => {
                             has_mode_cost = true;
                         }

@@ -405,6 +405,38 @@ const NAMED: &[&str] = &[
     "mentor",
 ];
 
+/// CR 702.124a: the partner abilities, by the parser's names. They modify
+/// deck construction in the Commander variant and function before the game
+/// begins, on any card type; pairing legality is admission's, not KIR's.
+const DECK_CONSTRUCTION: &[&str] = &[
+    "partner",
+    "partner with",
+    "partner\u{2014}friends forever",
+    "partner\u{2014}character select",
+    "partner\u{2014}survivors",
+    "friends forever",
+    "doctor's companion",
+    "choose a background",
+];
+
+/// Whether `keyword` is a partner ability (CR 702.124a).
+pub(super) fn deck_construction(keyword: &ast::KeywordInstance) -> bool {
+    DECK_CONSTRUCTION.contains(&keyword.keyword.as_str())
+}
+
+/// CR 702.124a: a partner ability's line is its name and, for "partner
+/// with", the paired name (CR 702.124j), which the normalized line quotes,
+/// as printed: case and the apostrophe's form aside.
+pub(super) fn deck_construction_line(keyword: &ast::KeywordInstance, text: &str) -> bool {
+    let printed = match &keyword.paired_with {
+        Some(name) if keyword.keyword == "partner with" => format!("partner with \"{name}\""),
+        None => keyword.keyword.clone(),
+        Some(_) => return false,
+    };
+    let fold = |text: &str| text.replace('\u{2019}', "'").to_lowercase();
+    text.starts_with(|c: char| c.is_uppercase()) && fold(text) == fold(&printed)
+}
+
 /// The parameters one keyword instance prints, by archived field name in
 /// archived (sorted) order. Exhaustive over `ast::KeywordInstance`.
 pub(crate) fn parameters(keyword: &ast::KeywordInstance) -> Vec<&'static str> {
@@ -470,6 +502,7 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
         return Err(gap(reason.into()));
     }
     if !NAMED.contains(&name)
+        && !DECK_CONSTRUCTION.contains(&name)
         && KeywordAbility::deserialize(
             serde::de::value::StrDeserializer::<serde::de::value::Error>::new(name),
         )
@@ -486,6 +519,7 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
         "equip" if keyword.filter.is_none() => &["cost"],
         "equip" | "typecycling" => &["cost", "filter"],
         "protection" => &["from"],
+        "partner with" => &["pairedWith"],
         "crew" | "bushido" | "afterlife" | "soulshift" | "afflict" | "rampage" | "annihilator" => {
             &["amount"]
         }
@@ -938,6 +972,56 @@ pub(super) fn token_equipment(
                 })),
             },
         ]),
+        block,
+    )];
+    Ok(TriggeredAbility {
+        chapter: None,
+        functioning_zone: FunctioningZone::Battlefield,
+        condition: TriggerCondition::on(EventPattern::self_enters()),
+        modal: None,
+        program,
+    })
+}
+
+/// CR 702.124j: "Partner with [name]" also means "When this permanent
+/// enters, target player may search their library for a card named [name],
+/// reveal it, put it into their hand, then shuffle." The rule's text, not
+/// the printed reminder. The search may find nothing (CR 701.23b).
+pub(super) fn partner_with(
+    keyword: &ast::KeywordInstance,
+    block: u32,
+) -> Result<TriggeredAbility, Failure> {
+    use kir::{Node, Verb};
+
+    let name = keyword
+        .paired_with
+        .clone()
+        .ok_or_else(|| unsupported("keyword", "keyword:partner with:field:missing_parameter"))?;
+    let player = PlayerExpr::target(0);
+    let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    program.targets = vec![TargetSpec {
+        selection_id: "partner-with-player".into(),
+        ..target(TargetDomain::AnyPlayer, None)
+    }];
+    program.instructions = vec![kernel(
+        Node::Optional {
+            chooser: player.clone(),
+            node: Box::new(Node::Seq(vec![
+                Node::Do(Verb::Search {
+                    player: player.clone(),
+                    search: kir::SearchSpec {
+                        group: None,
+                        filter: Pred(vec![Atom::Named { name }]),
+                        maximum: kir::Amount::fixed(1),
+                        to: Destination::OwnerHand,
+                        reveal: true,
+                        from: kir::SelectionZone::Library,
+                        optional: false,
+                    },
+                }),
+                Node::Do(Verb::Shuffle { player }),
+            ])),
+        },
         block,
     )];
     Ok(TriggeredAbility {
