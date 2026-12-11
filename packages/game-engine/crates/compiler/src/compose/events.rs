@@ -1019,7 +1019,8 @@ pub(super) fn pattern(
             }))
         }),
         // CR 602.2, 605.1a: a player activates an ability of a filtered
-        // source. A source "on the battlefield", or a permanent (CR 110.1),
+        // source. A source "on the battlefield", a permanent (CR 110.1) or
+        // a typed source with no zone and no "card" or "source" (CR 109.2)
         // is matched there; otherwise every zone matches.
         T::Activate(activated) => tiers(None, Err(unbound()), &|| {
             if let Some(field) = trigger.first_unread_field(&["who", "what"]) {
@@ -1044,10 +1045,22 @@ pub(super) fn pattern(
             let Some(mut source) = what.ability_source.as_deref().and_then(one).cloned() else {
                 return activate_reject("source");
             };
-            let from = match source.zone.take().as_deref() {
-                None if source.cls == Some(ast::ObjectFilterCls::Permanent) => {
-                    Some(kir::HistoryZone::Battlefield)
+            let typed = |f: &ast::ObjectFilter| f.types.is_some() || f.subtypes.is_some();
+            let permanent = match source.cls {
+                Some(ast::ObjectFilterCls::Permanent | ast::ObjectFilterCls::Token) => true,
+                None => {
+                    typed(&source)
+                        || source
+                            .any_of
+                            .iter()
+                            .chain(&source.all_of)
+                            .flatten()
+                            .any(typed)
                 }
+                Some(_) => false,
+            };
+            let from = match source.zone.take().as_deref() {
+                None if permanent => Some(kir::HistoryZone::Battlefield),
                 None => None,
                 Some(ast::ZoneRef {
                     zone: ast::Zone::Battlefield,
