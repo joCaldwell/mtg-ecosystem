@@ -824,3 +824,22 @@ test("a new game is one undo step under the table's rule, dealt from the saved d
   const saved = savePlaytestUi(t.db, OWNER, t.deck, { session_id: s.id, expected_version: s.version, ui: { draft: { text: "Too slow", oracle_id: null, request_id: s.ui.draft.request_id } } });
   assert.equal(saved.session.ui.draft.deck_revision, before.deck_revision);
 });
+
+test("effects are recorded by hand: nothing ends one but the player, and a gone token leaves only its name", () => {
+  const t = table(["id-squadron-hawk"], 1);
+  const [hawk] = field(t, "id-squadron-hawk");
+  t.act({ type: "token", oracle_id: "id-llanowar" });
+  const elf = ids(t).battlefield.at(-1)!;
+  const effect = { type: "effect-add" as const, text: "+3/+3", seats: [] as number[], tone: "good" as const };
+  t.act({ ...effect, source: elf, cards: [hawk], ends: "turn" });
+  t.act({ ...effect, source: null, cards: [], seats: [1], ends: "ongoing" });
+  t.act({ type: "next-turn" });
+  assert.equal(reload(t).frame.effects!.length, 2);
+  t.act({ type: "remove-token", ids: [elf] });
+  assert.deepEqual(t.view.session.frame.effects![0]!.source, { oracle_id: "id-llanowar", id: null });
+  t.act({ type: "effect-clear" });
+  assert.deepEqual(t.view.session.frame.effects!.map((e) => e.seats), [[1]]);
+  t.act({ type: "effect-remove", ids: [t.view.session.frame.effects![0]!.id] });
+  assert.equal(reload(t).frame.effects, undefined);
+  assert.deepEqual(shown(t).filter((e) => e.kind === "effect").map((e) => e.on), [true, true, false, false]);
+});

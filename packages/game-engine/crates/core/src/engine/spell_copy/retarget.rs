@@ -158,8 +158,13 @@ fn retarget_request(
     let mut options = Vec::with_capacity(original.len());
     for (slot, target) in original.iter().enumerate() {
         let spec = target_spec_at(program, slot).ok_or("missing retarget specification")?;
-        let alternatives =
-            target_alternatives(txn, spec, target.candidate(), TargetingSpell::Live(entry))?;
+        let alternatives = target_alternatives(
+            txn,
+            spec,
+            target.candidate(),
+            TargetingSpell::Live(entry),
+            entry.target_players.get(slot).copied(),
+        )?;
         options.push(alternatives);
     }
     if !can_change_target_tuple(program, &original, &options) {
@@ -207,9 +212,17 @@ fn can_change_target_tuple(
         true
     }
     let original: Vec<_> = original.iter().map(AnnouncedTarget::candidate).collect();
-    if original.len() > 1
-        && (program.target_group().is_some() || program.variable_target_count().is_some())
-    {
+    // A per-player pick keeps its player, so its members never exchange
+    // slots; the tuple search below decides it.
+    let shared_spec = match program.variable_target_count() {
+        Some(
+            mtg_contracts::kir::VariableTargetCount::Any
+            | mtg_contracts::kir::VariableTargetCount::X,
+        ) => true,
+        Some(mtg_contracts::kir::VariableTargetCount::PerPlayer { .. }) => false,
+        None => program.target_group().is_some(),
+    };
+    if original.len() > 1 && shared_spec {
         // Every member of an expanded occurrence has the same domain and
         // filter. A new legal object can fill any slot, and two old legal
         // objects can exchange slots. With only one old legal object no
@@ -499,12 +512,21 @@ pub(in crate::engine) fn valid_target_update(
         update.before.costs.as_deref(),
     )?;
     if let Some(program) = program {
-        if !txn.valid_target_tuple(program, &update.before, upper_before) {
+        let original = match &update.affected_ability {
+            Some(ability) => Some(ability.copy_of.unwrap_or(update.affected_controller)),
+            None => txn
+                .state
+                .rules
+                .history
+                .cast(update.affected)
+                .map(|cast| cast.spell.controller),
+        };
+        if !txn.valid_target_tuple(program, &update.before, original, upper_before) {
             return Ok(false);
         }
         let mut after = update.before.clone();
         after.targets.clone_from(&update.after);
-        if !txn.valid_target_tuple(program, &after, update.stack_limit) {
+        if !txn.valid_target_tuple(program, &after, original, update.stack_limit) {
             return Ok(false);
         }
     }

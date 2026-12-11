@@ -2455,7 +2455,14 @@ pub(crate) fn lower_target_filter(
                 PlayerExpr::Is { who } => variant(who),
                 other => variant(other),
             };
-            if !player.is_event_player() {
+            // CR 601.2c: a per-player pick's own player is admitted too.
+            let pick = matches!(
+                player,
+                PlayerExpr::Is {
+                    who: Ref::PickPlayer
+                }
+            );
+            if !player.is_event_player() && !pick {
                 return Err(operand("target_filter", format!("controller:{kind}")));
             }
             let bound = Atom::ControlledBy {
