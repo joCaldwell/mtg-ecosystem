@@ -696,7 +696,13 @@ fn zone_change(
     let (from, to) =
         move_route(*event, from.as_deref(), to.as_deref()).ok_or_else(|| reject("route"))?;
     let object = crate::operands::lower_event_filter(&subject.filter)?;
-    let query = HistoryQuery::count(window, HistoryEvent::Move { from, to, object }, player);
+    let event = HistoryEvent::Move {
+        from,
+        to,
+        object,
+        candidate: false,
+    };
+    let query = HistoryQuery::count(window, event, player);
     query.check().map_err(|error| reject(&error.to_string()))?;
     count_occurrences(
         query,

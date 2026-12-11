@@ -1619,6 +1619,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 700.9: a permanent with a counter on it, an Equipment attached\nto it, or an Aura attached to it that its controller controls.",
+            "properties": {
+              "atom": {
+                "const": "modified",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.5: the referenced object itself. Only an event pattern\ncompares its object with a reference this way.",
             "properties": {
               "atom": {
@@ -2480,6 +2494,10 @@
           {
             "additionalProperties": false,
             "properties": {
+              "candidate": {
+                "description": "CR 400.7: the bound candidate is the incarnation that entered.",
+                "type": "boolean"
+              },
               "event": {
                 "const": "move",
                 "type": "string"
@@ -5484,6 +5502,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 700.9: a permanent with a counter on it, an Equipment attached\nto it, or an Aura attached to it that its controller controls.",
+            "properties": {
+              "atom": {
+                "const": "modified",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.5: the referenced object itself. Only an event pattern\ncompares its object with a reference this way.",
             "properties": {
               "atom": {
@@ -5869,6 +5901,7 @@
               "menace_v1",
               "fight_v1",
               "populate_v1",
+              "player_counters_v1",
               "proliferate_v1",
               "creature_tokens_v1",
               "multi_type_creature_tokens_v1",
@@ -6039,11 +6072,6 @@
           {
             "const": "flanking_v1",
             "description": "CR 702.25a: the flanking marker and its block-pair trigger.",
-            "type": "string"
-          },
-          {
-            "const": "player_counters_v1",
-            "description": "CR 702.134a, 608.2b: a target whose power must be less than the\ntriggering source's, current or last known.",
             "type": "string"
           },
           {
@@ -10234,6 +10262,10 @@
           {
             "additionalProperties": false,
             "properties": {
+              "candidate": {
+                "description": "CR 400.7: the bound candidate is the incarnation that entered.",
+                "type": "boolean"
+              },
               "event": {
                 "const": "move",
                 "type": "string"
@@ -17961,6 +17993,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 700.9: a permanent with a counter on it, an Equipment attached\nto it, or an Aura attached to it that its controller controls.",
+            "properties": {
+              "atom": {
+                "const": "modified",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.5: the referenced object itself. Only an event pattern\ncompares its object with a reference this way.",
             "properties": {
               "atom": {
@@ -18853,6 +18899,10 @@
           {
             "additionalProperties": false,
             "properties": {
+              "candidate": {
+                "description": "CR 400.7: the bound candidate is the incarnation that entered.",
+                "type": "boolean"
+              },
               "event": {
                 "const": "move",
                 "type": "string"
@@ -22298,6 +22348,20 @@
               "counter",
               "cmp",
               "value"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 700.9: a permanent with a counter on it, an Equipment attached\nto it, or an Aura attached to it that its controller controls.",
+            "properties": {
+              "atom": {
+                "const": "modified",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
             ],
             "type": "object"
           },
@@ -27177,6 +27241,10 @@
           {
             "additionalProperties": false,
             "properties": {
+              "candidate": {
+                "description": "CR 400.7: the bound candidate is the incarnation that entered.",
+                "type": "boolean"
+              },
               "event": {
                 "const": "move",
                 "type": "string"
@@ -38363,6 +38431,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 700.9: a permanent with a counter on it, an Equipment attached\nto it, or an Aura attached to it that its controller controls.",
+            "properties": {
+              "atom": {
+                "const": "modified",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.5: the referenced object itself. Only an event pattern\ncompares its object with a reference this way.",
             "properties": {
               "atom": {
@@ -43237,6 +43319,10 @@
           {
             "additionalProperties": false,
             "properties": {
+              "candidate": {
+                "description": "CR 400.7: the bound candidate is the incarnation that entered.",
+                "type": "boolean"
+              },
               "event": {
                 "const": "move",
                 "type": "string"

@@ -412,8 +412,15 @@ fn pilot_filter_relative(
         Some(true) => true,
         None => false,
     };
+    // CR 400.7: "that entered this turn" is the candidate's own entry.
+    let entered = filter
+        .zone_change_history
+        .take()
+        .map(|clause| crate::operands::entered_this_turn(&clause, "filter"))
+        .transpose()?;
     let measured = measured_properties(cx, printed, &mut filter, relative_player)?;
     let mut result = lower_filter(&filter, cx.context)?;
+    result.0.extend(entered);
     result.0.extend(measured);
     if let Some(player) = controller {
         result.0.push(Atom::ControlledBy { player });

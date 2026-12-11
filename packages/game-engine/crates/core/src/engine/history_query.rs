@@ -462,6 +462,15 @@ impl RulesTxn {
         history_cast_facts(self, entry, spent, completed)
     }
 
+    /// CR 400.7, 603.6a, 702.26d: whether this incarnation entered the
+    /// battlefield this turn and is there now. Phasing in is not entering,
+    /// and leaves the entry turn alone. The one "entered this turn" reader.
+    pub(super) fn entered_this_turn(&self, object: ObjectId) -> Result<bool, String> {
+        let current = self.current(object)?;
+        Ok(current.present_on_battlefield()
+            && current.battlefield_entry_turn == Some(self.state.rules.turn.number))
+    }
+
     #[inline]
     pub(super) fn read_history(
         &self,
@@ -1005,15 +1014,16 @@ fn read_history(
     query: &HistoryQuery,
     context: HistoryContext<'_>,
 ) -> Result<Quantity, String> {
-    if matches!(
-        query.event,
-        HistoryEvent::CombatDeclaration {
-            candidate: true,
-            ..
-        }
-    ) && context.candidate.is_none()
+    if query.event.binds_candidate() && context.candidate.is_none() {
+        return Err("candidate history requires an object candidate".into());
+    }
+    // The checker admits a candidate entry only as existence this turn.
+    if let HistoryEvent::Move {
+        candidate: true, ..
+    } = query.event
     {
-        return Err("block history requires an object candidate".into());
+        let entered = txn.entered_this_turn(context.candidate.ok_or("no candidate")?)?;
+        return Ok(Quantity::from(i64::from(entered)));
     }
     let rules = &txn.state.rules;
     if query.window == HistoryWindow::Game {
@@ -1203,7 +1213,12 @@ fn history_matches(
             zone_matches(*from, Some(*actual), actor)
         }
         (
-            HistoryEvent::Move { from, to, object },
+            HistoryEvent::Move {
+                from,
+                to,
+                object,
+                candidate: false,
+            },
             HistoryFact::Moved {
                 from: prior,
                 to: current,
