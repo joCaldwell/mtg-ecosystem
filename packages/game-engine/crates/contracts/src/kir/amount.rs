@@ -165,7 +165,6 @@ impl Amount {
         self.as_fixed()
             .is_some_and(|value| *value == Quantity::from(1) || *value == Quantity::from(2))
     }
-    /// CR 107.3: the value announced for X.
     /// CR 608.2h: the greatest `stat` among the objects of `set`.
     pub fn greatest_stat_of(var: u32, set: SetExpr, stat: Stat) -> Self {
         Self::Greatest {
@@ -198,6 +197,7 @@ impl Amount {
         }
     }
 
+    /// CR 107.3: the value announced for X.
     pub fn announced_x() -> Self {
         Self::Var {
             of: Ref::AnnouncedX,
