@@ -2109,17 +2109,11 @@ fn refs(
     // CR 107.3m: an entering permanent's replacement effect or
     // enters-the-battlefield trigger that refers to X uses the X of the spell
     // that became it.
-    let entering = match kind {
-        "static" => static_effect.is_some_and(enters_replacement),
-        "triggered" => {
-            matches!(trigger, Some(ast::Trigger::Enters(_)))
-                && matches!(
-                    object_evidence::reference(paths, "/trigger/what"),
-                    Some(object_evidence::Reference::Source)
-                )
-        }
-        _ => false,
-    };
+    // CR 107.3i: the spell's own cast trigger shares its announced X.
+    let self_event = matches!(
+        object_evidence::reference(paths, "/trigger/what"),
+        Some(object_evidence::Reference::Source)
+    );
     let counter_x = match typed {
         ast::Ability::Activated(block) => block
             .costs
@@ -2135,7 +2129,13 @@ fn refs(
                 .strip_prefix("/costs/")
                 .is_some_and(|cost| cost.parse::<usize>().is_ok())
         }),
-        _ => permanent && x_cost && entering,
+        "static" => permanent && x_cost && static_effect.is_some_and(enters_replacement),
+        "triggered" if self_event && x_cost => match trigger {
+            Some(ast::Trigger::Enters(_)) => permanent,
+            Some(ast::Trigger::Cast(_)) => !permanent,
+            _ => false,
+        },
+        _ => false,
     };
     let payment_x = match (
         typed,
@@ -3438,6 +3438,22 @@ impl<'a> Walker<'a> {
                         self.refer(path.to_owned(), source());
                     }
                 }
+                // CR 601.2i, 707.10: the explicit cast-event operand of
+                // "copy it" names this spell's stack invocation. Permanent
+                // spells have separate copy resolution rules (CR 707.10f).
+                Reference::Object(ObjectRef::TriggerEventObject(object))
+                    if !self.permanent
+                        && object.event == ast::ObjectRefTriggerEventObjectEvent::Cast
+                        && matches!(self.trigger, Some(ast::Trigger::Cast(_)))
+                        && self.source_event_role() == Some(EventObjectRole::CastSpell)
+                        && matches!(
+                            path.strip_suffix("/what")
+                                .and_then(|step| self.paths.effect(step)),
+                            Some(ast::Effect::CopyStackObject(_))
+                        ) =>
+                {
+                    self.refer(path.to_owned(), event_object(EventObjectRole::CastSpell));
+                }
                 // CR 115.4: "any target" is a target.
                 Reference::Object(object @ (ObjectRef::Target(_) | ObjectRef::AnyTarget(_))) => {
                     let slot = self.target(path)?;
@@ -4544,6 +4560,7 @@ fn spans(
                     matches!(
                         sentence,
                         "You may choose new targets for the copy."
+                            | "You may choose new targets for the copies."
                             | "You may choose a new target for the copy."
                     ) && effects.get(kept_len - 1).is_some_and(|before| {
                         one_step(before, |step| {

@@ -479,6 +479,16 @@ fn greatest_stat(
 }
 fn announced_x(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quantity>, String> {
     match &entry.kind {
+        // CR 107.3i, 608.2h: the original invocation's X survives the
+        // spell leaving the stack. A granted trigger has its own X (107.3j).
+        StackKind::Triggered {
+            ability: EffectiveTriggerAbility::Intrinsic { .. },
+            event: TriggerOccurrenceId::Cast(id),
+            witness: TriggerEventWitness::SpellCast { cast },
+            ..
+        } if entry.source == Some(cast.spell.object) && id.cast == cast.stack_id => {
+            Ok(cast.x.clone())
+        }
         StackKind::Triggered {
             witness: TriggerEventWitness::ZoneChange { member, change, .. },
             ..

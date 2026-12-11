@@ -2482,9 +2482,20 @@ impl Definition {
             })
     }
 
+    /// CR 107.3a/i, 601.2b: a spell's own cast trigger shares its X.
+    /// Only printed triggers are checked against this definition.
+    pub(crate) fn trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
+        self.entry_trigger_reads_x(ability)
+            || (matches!(
+                self.characteristics.kind,
+                CardKind::Instant | CardKind::Sorcery
+            ) && self.cost_announces_x()
+                && ability.functioning_zone == FunctioningZone::Stack
+                && ability.condition.pattern().casts_source())
+    }
+
     /// CR 107.3m: an ability that triggers when this permanent enters reads
-    /// the X of the spell that became it as it resolved. Any other entry,
-    /// and every other triggered ability, has no announced X.
+    /// the X of the spell that became it as it resolved.
     /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     pub fn entry_trigger_reads_x(&self, ability: &TriggeredAbility) -> bool {
         self.cost_announces_x()
