@@ -149,7 +149,7 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
     case "land": return line("Played ");
     case "cast": return line("Cast ", entry.from && entry.from !== "hand" ? from : "");
     case "resolve": return entry.name ? line(`Resolved ${ability(entry.name)} of `) : line("Resolved ", entry.to === "graveyard" ? " into the graveyard" : "");
-    case "ability": return entry.on ? (entry.name === "triggered" ? line("", " triggered") : line("Activated an ability of "))
+    case "ability": return entry.on ? (entry.from ? line(`Copied ${ability(entry.name)} of `) : entry.name === "triggered" ? line("", " triggered") : line("Activated an ability of "))
       : line(`Removed ${ability(entry.name)} of `, " from the stack");
     case "move":
       if (entry.from === "library" && entry.to === "library") return line("Put ", ` ${into(entry, their)}`);

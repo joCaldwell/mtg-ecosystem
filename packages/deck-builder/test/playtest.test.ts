@@ -854,5 +854,6 @@ test("an ability goes on the stack with its source's card, and is gone once it l
   t.act({ type: "move", ids: [copy], zone: "graveyard", intent: "resolve" });
   t.act({ type: "move", ids: [ids(t).stack[0]!], zone: "battlefield" });
   assert.deepEqual([ids(t).stack, ids(t).graveyard, ids(t).battlefield], [[], [], [hawk]]);
-  assert.deepEqual(shown(t).slice(-4).map((e) => [e.kind, e.on]), [["ability", true], ["ability", true], ["resolve", undefined], ["ability", false]]);
+  assert.deepEqual(shown(t).slice(-4).map((e) => [e.kind, e.on, e.from]),
+    [["ability", true, undefined], ["ability", true, "stack"], ["resolve", undefined, undefined], ["ability", false, undefined]]);
 });

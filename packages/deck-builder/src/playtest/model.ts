@@ -1012,7 +1012,7 @@ function moveEntries(
   };
   const kind: PlaytestLogKind = intent === "place" ? "move" : intent;
   for (const id of ids) {
-    const obj = object(f, id), from = zoneOf(f, id), face = faceOf(session, obj), position = positionOf(obj.owner);
+    const obj = object(f, id), from = zoneOf(f, id), face = faceOf(session, obj);
     // An ability resolves or is removed, whatever the zone named: it leaves the stack and is gone.
     if (obj.ability) {
       if (intent !== "place" && intent !== "resolve") throw new ServiceError("An ability only resolves or leaves the stack");
@@ -1021,6 +1021,7 @@ function moveEntries(
           ...(intent === "resolve" ? {} : { on: false }), ...(obj.controller ? { seat: obj.controller } : {}) });
       continue;
     }
+    const position = positionOf(obj.owner);
     if (intent === "land" && (from !== "hand" || zone !== "battlefield" || !isLand(face)))
       throw new ServiceError("Only a land card from the hand is played onto the battlefield");
     if (intent === "cast" && (zone !== "stack" && zone !== "battlefield" || from === zone))
@@ -1578,7 +1579,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         owner: source.controller, controller: source.controller, ability: { kind: action.kind, text: action.text } };
       f.objects[obj.id] = obj;
       f.zones.stack.push(obj.id);
-      log.push({ kind: "ability", cards: [obj.oracle_id], count: 1, name: action.kind, on: true, ...(obj.controller ? { seat: obj.controller } : {}) });
+      log.push({ kind: "ability", cards: [obj.oracle_id], count: 1, name: action.kind, on: true, ...(source.ability ? { from: "stack" as const } : {}), ...(obj.controller ? { seat: obj.controller } : {}) });
       break;
     }
     case "remove-token": {
