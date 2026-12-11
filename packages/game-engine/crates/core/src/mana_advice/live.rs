@@ -733,6 +733,7 @@ fn mana_tap(event: &EventPattern, work: &mut Work) -> Option<bool> {
         | EventPattern::AttacksWithGreaterPower { .. }
         | EventPattern::AttacksUnblocked { .. }
         | EventPattern::Copy { .. }
+        | EventPattern::Activates { .. }
         | EventPattern::Cast { .. }
         | EventPattern::ManaSpent { .. }
         | EventPattern::BecomesTarget { .. }
@@ -740,6 +741,8 @@ fn mana_tap(event: &EventPattern, work: &mut Work) -> Option<bool> {
         | EventPattern::GainsLife { .. }
         | EventPattern::Sacrifices { .. }
         | EventPattern::Discards { .. }
+        | EventPattern::Mills { .. }
+        | EventPattern::PlayerKeywordAction { .. }
         | EventPattern::LandPlayed { .. }
         | EventPattern::Moves { .. }
         | EventPattern::LeavesBattlefield { .. }

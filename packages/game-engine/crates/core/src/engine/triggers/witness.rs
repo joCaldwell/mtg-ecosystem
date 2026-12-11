@@ -136,10 +136,7 @@ fn collect_pass(
         .filter(|object| !public_order.contains(&object.id))
         .chain(wave)
         .filter(|o| {
-            !matches!(
-                &witness,
-                TriggerEventWitness::Tapped { .. } | TriggerEventWitness::TurnedFaceUp { .. }
-            ) || Some(o.id) == subject
+            !matches!(&witness, TriggerEventWitness::TurnedFaceUp { .. }) || Some(o.id) == subject
         })
     {
         // CR 113.6m, 702.29c: a card in a graveyard observes through its
@@ -253,6 +250,14 @@ fn collect_pass(
                         controller_at_match,
                         ..
                     }
+                    | TriggerEventWitness::Milled {
+                        controller_at_match,
+                        ..
+                    }
+                    | TriggerEventWitness::KeywordAction {
+                        controller_at_match,
+                        ..
+                    }
                     | TriggerEventWitness::LandPlayed {
                         controller_at_match,
                         ..
@@ -306,6 +311,16 @@ fn collect_pass(
                         && pattern.object().is_some_and(Pred::reads_characteristics)
                     {
                         *card = Some(Box::new(observers.object_before(movement.successor)?));
+                    }
+                    if let TriggerEventWitness::Milled {
+                        movements, card, ..
+                    } = &mut matched_witness
+                        && let EventPattern::Mills { card: pred, .. } = pattern
+                        && pred.reads_characteristics()
+                    {
+                        let milled = first_milled(observers, pred, movements, you, &identity)
+                            .ok_or("missing matched milled card")?;
+                        *card = Some(Box::new(observers.object_before(milled)?));
                     }
                     if let TriggerEventWitness::ZoneChange { change, card, .. } =
                         &mut matched_witness
@@ -651,6 +666,7 @@ fn pattern_holds(
         EventPattern::BecomesTapped {
             object: pred,
             activator: Some(activator),
+            ..
         } => {
             matches!(witness, TriggerEventWitness::ManaProduced { .. })
                 && player_in(
@@ -671,11 +687,16 @@ fn pattern_holds(
         EventPattern::BecomesTapped {
             object: pred,
             activator: None,
+            untapped,
         } => {
-            matches!(&witness, TriggerEventWitness::Tapped { object: tapped, .. }
-            if observers.current(*tapped).is_ok_and(|t| {
-                holds(pred, Some(&observers.object_facts(t)), you, *tapped, &identity)
-            }))
+            matches!(&witness, TriggerEventWitness::Tapped { object: tapped, untapped: changed }
+            if changed == untapped && holds(
+                pred,
+                Some(&observers.frozen_event_fact(tapped)),
+                you,
+                tapped.object,
+                &identity,
+            ))
         }
         EventPattern::TurnedFaceUp { object: pred } => {
             matches!(&witness, TriggerEventWitness::TurnedFaceUp { object: turned, .. }
@@ -739,6 +760,17 @@ fn pattern_holds(
                 if player_in(copier, Some(copy.copier), you)
                     && copy_spell_holds(spell, copy, you, observers.is_live(copy.copier), &identity))
         }
+        // CR 602.2: the source as announced, or last known.
+        EventPattern::Activates {
+            player,
+            source,
+            from,
+        } => {
+            matches!(&witness, TriggerEventWitness::AbilityActivated { activation }
+                if player_in(player, Some(activation.player), you)
+                    && from.is_none_or(|from| history_query::zone_matches(from, Some(activation.from), you))
+                    && holds(source, Some(&observers.frozen_event_fact(&activation.source)), you, activation.source.object, &identity))
+        }
         EventPattern::AttacksUnblocked { attacker: pred } => {
             matches!(&witness, TriggerEventWitness::AttackerUnblocked { attacker, .. }
                 if holds(pred, Some(&observers.frozen_event_fact(attacker)), you, attacker.object, &identity))
@@ -746,6 +778,10 @@ fn pattern_holds(
         EventPattern::Draws { player, .. } => {
             matches!(&witness, TriggerEventWitness::CardDrawn { player: drawing, .. }
                 if player_in(player, Some(*drawing), you))
+        }
+        EventPattern::PlayerKeywordAction { player, action } => {
+            matches!(&witness, TriggerEventWitness::KeywordAction { player: actor, action: actual, .. }
+                if action == actual && player_in(player, Some(*actor), you))
         }
         EventPattern::StepBegins { .. } => step_pattern_holds(pattern, witness, you),
         EventPattern::DealsDamage {
@@ -824,6 +860,12 @@ fn pattern_holds(
                 } else {
                     identity_holds(card, movement.successor, &identity)
                 })
+        }
+        // CR 701.17c: any milled card, read where it was put.
+        EventPattern::Mills { player, card } => {
+            matches!(&witness, TriggerEventWitness::Milled { player: milling, movements, .. }
+            if player_in(player, Some(*milling), you)
+                && first_milled(observers, card, movements, you, &identity).is_some())
         }
         // CR 116.2a, 305.4: the played land as the permanent it became.
         EventPattern::LandPlayed {
@@ -1046,4 +1088,34 @@ fn additional_triggers<'a>(
         }
     }
     Ok(extra)
+}
+
+/// CR 701.17c: the first milled card `card` matches, found in the public
+/// zone it was put into.
+fn first_milled(
+    observers: &RulesTxn,
+    card: &Pred,
+    movements: &[MoveOutcome],
+    you: PlayerId,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> Option<ObjectId> {
+    movements
+        .iter()
+        .filter(|moved| matches!(moved.destination, Zone::Graveyard { .. } | Zone::Exile))
+        .map(|moved| moved.successor)
+        .find(|&milled| {
+            if card.reads_characteristics() {
+                observers.current(milled).is_ok_and(|c| {
+                    holds(
+                        card,
+                        Some(&observers.object_facts(c)),
+                        you,
+                        milled,
+                        identity,
+                    )
+                })
+            } else {
+                identity_holds(card, milled, identity)
+            }
+        })
 }

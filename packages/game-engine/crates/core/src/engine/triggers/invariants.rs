@@ -335,6 +335,22 @@ fn valid_entry_subject(
             .is_some_and(|c| c.owner == entrant.owner))
 }
 
+/// CR 602.2: a completed activation by its player, from the zone its
+/// history row records.
+fn valid_activation_facts(
+    txn: &RulesTxn,
+    activation: &ActivationOccurrence,
+) -> Result<bool, String> {
+    txn.validate_fact_identity(&activation.source)?;
+    let rules = &txn.state.rules;
+    Ok(activation.stack_id.0 < rules.next_stack_id
+        && rules.history.records.iter().any(|record| {
+            record.id == history_query::HistoryId::Activation(activation.stack_id)
+                && record.player == activation.player
+                && matches!(record.fact, history_query::HistoryFact::Activated { from } if from == activation.from)
+        }))
+}
+
 /// CR 707.10: the copy was a spell copy on the stack under its copier,
 /// made by this copy event; while it is still there, X is its copied X.
 fn valid_copy_facts(txn: &RulesTxn, copy: &CopyOccurrence) -> Result<bool, String> {
@@ -820,6 +836,14 @@ fn validate_trigger_branch(
                 && matches!(pattern, EventPattern::AttacksUnblocked { attacker: pred }
                         if holds(pred, Some(&frozen(attacker)), controller, attacker.object, &identity(attacker.object)))
         }
+        TriggerEventWitness::AbilityActivated { activation } => {
+            valid_activation_facts(txn, activation)?
+                && matches!(pattern, EventPattern::Activates { player, source, from }
+                    if player_in(player, Some(activation.player), controller)
+                        && from.is_none_or(|from| history_query::zone_matches(from, Some(activation.from), controller))
+                        && holds(source, Some(&frozen(&activation.source)), controller, activation.source.object, &identity(activation.source.object)))
+                && death_controller.is_none()
+        }
         TriggerEventWitness::CardDrawn {
             player,
             controller_at_match,
@@ -829,6 +853,18 @@ fn validate_trigger_branch(
                 && txn.state.rules.original_seating.contains(player)
                 && matches!(pattern, EventPattern::Draws { player: expected, .. }
                         if player_in(expected, Some(*player), controller))
+        }
+        TriggerEventWitness::KeywordAction {
+            player,
+            action,
+            controller_at_match,
+            ..
+        } => {
+            *controller_at_match == controller
+                && txn.state.rules.original_seating.contains(player)
+                && matches!(pattern, EventPattern::PlayerKeywordAction { player: expected, action: printed }
+                        if printed == action && player_in(expected, Some(*player), controller))
+                && death_controller.is_none()
         }
         // CR 119.9: replay proves the actual gain and its turn count.
         TriggerEventWitness::LifeGained {
@@ -873,6 +909,36 @@ fn validate_trigger_branch(
                         None => !pred.reads_characteristics()
                             && identity_holds(pred, movement.successor,
                                 &identity(movement.successor)),
+                    })
+                && death_controller.is_none()
+        }
+        // CR 701.17a: the player's own library cards, one matching when the
+        // pattern reads characteristics (CR 701.17c).
+        TriggerEventWitness::Milled {
+            player,
+            movements,
+            controller_at_match,
+            card,
+            ..
+        } => {
+            if let Some(facts) = card {
+                txn.validate_fact_identity(facts)?;
+            }
+            *controller_at_match == controller
+                && txn.state.rules.original_seating.contains(player)
+                && !movements.is_empty()
+                && movements
+                    .iter()
+                    .all(|moved| moved.from == (Zone::Library { owner: *player }))
+                && matches!(pattern, EventPattern::Mills { player: expected, card: pred }
+                if player_in(expected, Some(*player), controller)
+                    && match card {
+                        Some(facts) => pred.reads_characteristics()
+                            && facts.owner == *player
+                            && movements.iter().any(|moved| moved.successor == facts.object)
+                            && holds(pred, Some(&frozen(facts)), controller,
+                                facts.object, &identity(facts.object)),
+                        None => !pred.reads_characteristics(),
                     })
                 && death_controller.is_none()
         }
@@ -1175,7 +1241,7 @@ fn validate_trigger_branch(
                         && evidence.source == facts.object
                         && evidence.tap.as_ref().is_some_and(|tap| tap < member)
                         && matches!(pattern, EventPattern::BecomesTapped {
-                            object: pred, activator: Some(who),
+                            object: pred, activator: Some(who), untapped: false,
                         } if player_in(who, Some(evidence.activator), controller)
                             && holds(pred, Some(&frozen(facts)), controller, facts.object,
                                 &identity(facts.object)))
@@ -1186,14 +1252,21 @@ fn validate_trigger_branch(
                     .iter()
                     .all(|bucket| bucket.amount > Quantity::zero())
         }
-        TriggerEventWitness::Tapped {
-            object,
-            controller: at_tap,
-        } => {
-            matches!(pattern, EventPattern::BecomesTapped { object: pred, activator: None }
-                    if pred.is_ref(Ref::Source) && identity_holds(pred, *object, &identity(*object)))
-                && *object == source
-                && *at_tap == controller
+        TriggerEventWitness::Tapped { object, untapped } => {
+            txn.validate_fact_identity(object)?;
+            object.zone == Zone::Battlefield
+                && object.tapped != *untapped
+                && (object.object != source || object.controller == controller)
+                && txn
+                    .state
+                    .rules
+                    .original_seating
+                    .contains(&object.controller)
+                && matches!(pattern, EventPattern::BecomesTapped {
+                        object: pred, activator: None, untapped: expected,
+                    } if expected == untapped
+                        && holds(pred, Some(&frozen(object)), controller, object.object,
+                            &identity(object.object)))
                 && death_controller.is_none()
         }
         TriggerEventWitness::TurnedFaceUp {
@@ -1383,6 +1456,13 @@ fn check_trigger_occurrence(
                                 })
                     })
         }
+        (
+            TriggerOccurrenceId::Activation(id),
+            TriggerEventWitness::AbilityActivated { activation },
+        ) => {
+            id.activation == activation.stack_id
+                && id.activation.0 < txn.state.rules.next_stack_id
+        }
         (TriggerOccurrenceId::Copy(id), TriggerEventWitness::SpellCopied { copy }) => {
             id.copy == copy.stack_id && id.copy.0 < txn.state.rules.next_stack_id
         }
@@ -1398,6 +1478,19 @@ fn check_trigger_occurrence(
         (TriggerOccurrenceId::Batch(id), TriggerEventWitness::CardDrawn { player, member, .. }) => {
             return checked_history_occurrence(txn, id, member, *player, |fact| {
                 matches!(fact, HistoryFact::Drew {})
+            });
+        }
+        (
+            TriggerOccurrenceId::Batch(id),
+            TriggerEventWitness::KeywordAction {
+                player,
+                action,
+                member,
+                ..
+            },
+        ) => {
+            return checked_history_occurrence(txn, id, member, *player, |fact| {
+                matches!(fact, HistoryFact::KeywordAction { action: recorded } if recorded == action)
             });
         }
         (
@@ -1459,6 +1552,9 @@ fn check_trigger_occurrence(
             member.occurrence == *id && id.batch < txn.state.rules.next_batch_id
         }
         // CR 116.2a: the played land's entry move.
+        (TriggerOccurrenceId::Batch(id), TriggerEventWitness::Milled { member, .. }) => {
+            member.occurrence == *id && id.batch < txn.state.rules.next_batch_id
+        }
         (TriggerOccurrenceId::Batch(id), TriggerEventWitness::LandPlayed { member, .. }) => {
             member.occurrence == *id && id.batch < txn.state.rules.next_batch_id
         }
@@ -1473,6 +1569,7 @@ fn check_trigger_occurrence(
                 w,
                 TriggerEventWitness::SpellCast { .. }
                     | TriggerEventWitness::SpellCopied { .. }
+                    | TriggerEventWitness::AbilityActivated { .. }
                     | TriggerEventWitness::BecameTarget { .. }
             ) && id.batch < txn.state.rules.next_batch_id
         }
