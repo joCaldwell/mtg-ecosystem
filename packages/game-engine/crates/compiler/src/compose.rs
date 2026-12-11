@@ -758,7 +758,7 @@ fn activation_header(
 /// "[event] during your turn" (CR 102.1, 500.1) lowers the event without
 /// the window, then requires the controller to be the active player. "Your/
 /// their Nth [filtered] spell or card each turn" lowers the event without
-/// the ordinal, then attaches it to the cast, draw, life-gain or cycle
+/// the ordinal, then attaches it to the cast, draw, life-gain, cycle or surveil
 /// pattern it counts; any other qualified event, period or count rejects by
 /// name.
 fn trigger(
@@ -812,7 +812,8 @@ fn trigger(
         EventPattern::Cast { caster, .. } => caster,
         EventPattern::Draws { player }
         | EventPattern::GainsLife { player }
-        | EventPattern::Discards { player, .. } => player,
+        | EventPattern::Discards { player, .. }
+        | EventPattern::PlayerKeywordAction { player, .. } => player,
         other => return Err(reject(other.reporting_key())),
     };
     // "The Nth spell of a turn" includes every caster. Per-player
@@ -844,6 +845,14 @@ fn trigger_event(
     // CR 603.2: a printed "while" is part of the event, read as it occurs
     // ([`events::pattern`]). The rules core keeps one condition read at the
     // event, so a gate never stands beside an intervening "if".
+    // CR 605.1a: a printed "if it isn't a mana ability" is the event's own
+    // non-mana reading, not a second read.
+    let normalized =
+        condition.and_then(|(clause, _)| crate::resolution::non_mana_trigger(trigger, clause));
+    let (trigger, condition) = match &normalized {
+        Some(trigger) => (trigger, None),
+        None => (trigger, condition),
+    };
     let (pattern, match_if) = events::pattern(card, trigger)?;
     if pattern.casts_source() && crate::references::effects_read_cast_source() {
         return Err(trigger_field("cast", "source_read"));

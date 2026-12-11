@@ -101,7 +101,7 @@ ok|1|{"event":"dies","object":[{"atom":"is","object":{"ref":"attached_to"}},{"at
 err|0|{"event":"any_of","first":{"event":"enters","object":[{"atom":"is","object":{"ref":"source"}}]},"second":{"event":"enters","object":[{"atom":"is","object":{"ref":"attached_to"}}]}}
 err|0|{"event":"any_of","first":{"event":"enters","object":[{"atom":"is","object":{"ref":"source"}}]},"second":{"event":"cast","caster":$YT,"spell":[{"atom":"is","object":{"ref":"source"}}]}}
 err|0|{"event":"cast","caster":$YT,"spell":[],"from":"own_graveyard","not_from":"own_hand"}
-err|0|{"event":"becomes_tapped","object":$C}
+err|0|{"event":"becomes_tapped","object":$C,"activator":{"player":"each_player"},"untapped":true}
 err|0|{"event":"cast","caster":{"player":"each_player"},"spell":[{"atom":"tapped"}]}
 err|0|{"event":"attacks","attacker":[{"atom":"any_of","alternatives":[[{"atom":"untapped"}]]}]}
 err|1|{"event":"dies","object":[{"atom":"type","kind":"creature"},{"atom":"is_not","object":{"ref":"attached_to"}}]}

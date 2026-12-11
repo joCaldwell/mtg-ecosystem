@@ -2004,7 +2004,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             | HistoryEvent::Life { .. }
             | HistoryEvent::Draw {}
             | HistoryEvent::Discard { .. }
-            | HistoryEvent::CreateToken {} => {}
+            | HistoryEvent::CreateToken {}
+            | HistoryEvent::KeywordAction { .. } => {}
         }
         for player in players {
             match player {

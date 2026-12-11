@@ -47,7 +47,55 @@ pub(super) struct Resolution {
 /// The one subtree of `ability` its lowerer reads whole, which the account
 /// and the reference check omit: [`closed_rider`] or [`closed_attack_cost`].
 pub(super) fn closed_subtree(ability: &ast::Ability) -> Option<&'static str> {
-    closed_rider(ability).or_else(|| closed_attack_cost(ability))
+    closed_rider(ability)
+        .or_else(|| closed_attack_cost(ability))
+        .or_else(|| closed_activation_clause(ability))
+}
+
+/// CR 605.1a: "if it isn't a mana ability" on an "activates an ability"
+/// trigger restates the event, which the trigger lowerer reads as part of
+/// it ([`non_mana_activation`]), so the account omits the clause.
+fn closed_activation_clause(ability: &ast::Ability) -> Option<&'static str> {
+    let ast::Ability::Triggered(ability) = ability else {
+        return None;
+    };
+    non_mana_activation(&ability.trigger, ability.condition.as_deref()?).then_some("/condition")
+}
+
+/// The trigger with its non-mana reading printed, when `condition` is
+/// exactly [`non_mana_activation`]'s clause.
+pub(crate) fn non_mana_trigger(
+    trigger: &ast::Trigger,
+    condition: &ast::Condition,
+) -> Option<ast::Trigger> {
+    let ast::Trigger::Activate(activated) = trigger else {
+        return None;
+    };
+    non_mana_activation(trigger, condition).then(|| {
+        let mut activated = activated.clone();
+        activated.what.mana_ability = Some(false);
+        ast::Trigger::Activate(activated)
+    })
+}
+
+/// Whether `condition` is exactly "if it isn't a mana ability" on an
+/// "activates an ability" trigger that prints no mana-ability field.
+fn non_mana_activation(trigger: &ast::Trigger, condition: &ast::Condition) -> bool {
+    let ast::Trigger::Activate(activated) = trigger else {
+        return false;
+    };
+    let ast::Condition::Not(not) = condition else {
+        return false;
+    };
+    let ast::Condition::IsFilter(is) = not.of.as_ref() else {
+        return false;
+    };
+    activated.what.mana_ability.is_none()
+        && matches!(is.what.as_ref(), ast::ObjectRef::It(_))
+        && is.time.is_none()
+        && is.filter.cls == Some(ast::ObjectFilterCls::Ability)
+        && is.filter.mana_ability == Some(true)
+        && crate::operands::present_fields(&is.filter).len() == 2
 }
 
 /// CR 508.1h: an attack-cost static in the exact form its lowerer reads
