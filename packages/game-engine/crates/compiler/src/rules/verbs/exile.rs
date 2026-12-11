@@ -118,10 +118,13 @@ fn spell_with_counters(
     optional: bool,
     counters: &[ast::EffectExileCountersItem],
 ) -> Result<Instruction, Failure> {
+    // CR 608.2n: "exile [this spell] with N counters on it" moves the
+    // resolving spell itself.
     if cx.context != Context::Spell
         || optional
         || counters.is_empty()
         || !matches!(what, ast::ObjectRef::SelfObject(_))
+            && !matches!(what, ast::ObjectRef::This(this) if this.noun == "spell")
     {
         return Err(step("exile", "exiled_state"));
     }
