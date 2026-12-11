@@ -725,6 +725,7 @@ fn static_atom(
             cmp,
             value,
         } => static_compare(&target.counters_of(counter.as_ref()), *cmp, value),
+        Atom::Modified => txn.is_modified(target, controller).unwrap_or(false),
         Atom::IsNot { object } => {
             *object == Ref::Source && holder.source.is_some_and(|source| source.id != target.id)
         }
@@ -1067,7 +1068,7 @@ fn static_amount(
 ) -> Result<Option<Quantity>, String> {
     Ok(match amount {
         Amount::Fixed { value } => Some(value.clone()),
-        Amount::History { query } if query.command_zone_casts() => Some(txn.read_history(
+        Amount::History { query } if query.static_read() => Some(txn.read_history(
             query,
             history_query::HistoryContext::for_controller(source.controller),
         )?),

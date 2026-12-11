@@ -202,9 +202,9 @@ fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr,
             card_result::reported_players(cx, who, filtered, read)
         }
         ast::PlayerRef::Filtered(filtered)
-            if let Some(code) = crate::operands::turn_history_player(&filtered.filter) =>
+            if crate::compose::reads_player_history(&filtered.filter) =>
         {
-            Err(operand("player", code))
+            crate::operands::history_player_set(filtered, cx.context, cx.vars)
         }
         player if each_other_player(player) => {
             let member = cx.vars.bind();
@@ -412,8 +412,15 @@ fn pilot_filter_relative(
         Some(true) => true,
         None => false,
     };
+    // CR 400.7: "that entered this turn" is the candidate's own entry.
+    let entered = filter
+        .zone_change_history
+        .take()
+        .map(|clause| crate::operands::entered_this_turn(&clause, "filter"))
+        .transpose()?;
     let measured = measured_properties(cx, printed, &mut filter, relative_player)?;
     let mut result = lower_filter(&filter, cx.context)?;
+    result.0.extend(entered);
     result.0.extend(measured);
     if let Some(player) = controller {
         result.0.push(Atom::ControlledBy { player });
@@ -639,7 +646,10 @@ fn pilot_amount_relative(
             crate::operands::fixed_product(factors)
         }
         ast::Amount::Devotion(devotion) => lower_devotion(devotion, cx.context),
-        ast::Amount::CastCount(_) | ast::Amount::LifeChange(_) | ast::Amount::ManaSpent(_) => {
+        ast::Amount::CastCount(_)
+        | ast::Amount::LifeChange(_)
+        | ast::Amount::ManaSpent(_)
+        | ast::Amount::PlayerActionCount(_) => {
             crate::operands::lower_history_amount(amount, "amount")
         }
         ast::Amount::CastManaValueSum(sum) => lower_other_casts_mana_value(sum, cx.context),

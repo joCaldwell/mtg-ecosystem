@@ -459,7 +459,7 @@ fn characteristic_amount(
             let live = txn.current(object)?;
             txn.mana_value_of(live.id, &*txn.copiable_characteristics(live)?)
         }
-        Amount::History { query } if query.command_zone_casts() => txn.read_history(
+        Amount::History { query } if query.static_read() => txn.read_history(
             query,
             history_query::HistoryContext::for_controller(source.controller),
         )?,
