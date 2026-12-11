@@ -15,6 +15,10 @@
   box-shadow: var(--elevation-1);
 }
 
+.popover[data-dropdown] {
+  border-color: var(--control-line);
+}
+
 /* Native anchor positioning takes over without coordinate layout reads. The
    JS path remains tethered and clamps to the viewport in older browsers. */
 @supports (position-area: block-end) {

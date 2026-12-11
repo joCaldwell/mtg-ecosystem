@@ -75,11 +75,10 @@
   border: 1px solid transparent;
   border-radius: var(--r-lg);
   background: var(--button-bg);
-  box-shadow: var(--edge);
   color: var(--text);
   font-size: var(--text-sm);
   font-weight: var(--weight-button);
   text-decoration: none;
   white-space: nowrap;
 }
-.reviewInbox:hover { background: var(--button-bg-hover); box-shadow: var(--edge-hover); }
+.reviewInbox:hover { background: var(--button-bg-hover); }

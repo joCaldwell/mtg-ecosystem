@@ -158,7 +158,7 @@ export function Menu({ label, icon, ariaLabel, items, variant = "default", size 
           <Chevron />
         </Button>
       )}
-      <Popover anchor={trigger} open={open} onClose={close} align={align}>
+      <Popover data-dropdown anchor={trigger} open={open} onClose={close} align={align}>
         <div
           id={menuId}
           ref={list}
