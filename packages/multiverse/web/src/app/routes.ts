@@ -16,7 +16,7 @@ export type Route =
   /** `server` is the picked host: one of the owner's servers, or "site". */
   | { page: "play"; deckId?: number; server?: string }
   | { page: "live-game"; gameId: string }
-  | { page: "servers" }
+  | { page: "servers"; deckId?: number; server?: string }
   | { page: "server-connect" }
   | { page: "playgroup"; id: number }
   /** An invite link (contract §18.8): public, like a shared deck. */
@@ -35,13 +35,12 @@ function segment(raw: string): string | null {
 export function parseRoute(pathname: string, search = ""): Route {
   const path = pathname.replace(/\/+$/, "") || "/";
   if (path === "/") return { page: "home" };
-  if (path === "/play") {
+  if (path === "/play" || path === "/servers") {
     const params = new URLSearchParams(search), selected = params.get("deck"), server = params.get("server");
     if (selected !== null && (!/^[1-9]\d*$/.test(selected) || !Number.isSafeInteger(Number(selected)))) return { page: "missing" };
     if (server !== null && !/^(?:[a-f0-9]{32}|site)$/.test(server)) return { page: "missing" };
-    return { page: "play", ...(selected === null ? {} : { deckId: Number(selected) }), ...(server === null ? {} : { server }) };
+    return { page: path === "/play" ? "play" : "servers", ...(selected === null ? {} : { deckId: Number(selected) }), ...(server === null ? {} : { server }) };
   }
-  if (path === "/servers") return { page: "servers" };
   if (path === "/servers/connect") return { page: "server-connect" };
   const liveGame = path.match(/^\/play\/games\/([a-f0-9]{32})$/);
   if (liveGame) return { page: "live-game", gameId: liveGame[1] };
@@ -75,15 +74,15 @@ export function href(route: Route): string {
   switch (route.page) {
     case "home": return "/";
     case "decks": return "/decks";
+    case "servers":
     case "play": {
       const query = new URLSearchParams({ ...(route.deckId === undefined ? {} : { deck: String(route.deckId) }), ...(route.server ? { server: route.server } : {}) }).toString();
-      return `/play${query ? `?${query}` : ""}`;
+      return `/${route.page}${query ? `?${query}` : ""}`;
     }
     case "deck": return `/deck/${route.deckId}${route.importing ? "?import=1" : ""}`;
     case "review": return `/deck/${route.deckId}/review`;
     case "inbox": return `/inbox${route.entry ? `?${new URLSearchParams({ entry: route.entry })}` : ""}`;
     case "live-game": return `/play/games/${route.gameId}`;
-    case "servers": return "/servers";
     case "server-connect": return "/servers/connect";
     case "playtest": return `/deck/${route.deckId}/playtest`;
     case "playgroup": return `/playgroups/${route.id}`;

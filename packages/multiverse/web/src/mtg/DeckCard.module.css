@@ -8,7 +8,7 @@
 .link::after { content: ""; position: absolute; inset: calc(-1 * var(--s-2)); border-radius: var(--r-md); }
 .link:focus-visible { outline: none; }
 .link:focus-visible::after { outline: var(--focus-width) solid var(--sel); }
-.tile:hover > :first-child { box-shadow: inset 0 0 0 1px var(--line-hover); }
+[data-view="plate"] > .tile:hover > :first-child { box-shadow: inset 0 0 0 1px var(--line-hover); }
 .commander, .lineage { color: var(--text-soft); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .commander :is(a, button), .lineage a, .meta :is(a, button) { position: relative; z-index: 1; }
 .commander button { color: inherit; border-bottom: 0; }
@@ -32,6 +32,102 @@
 /* A phone shows two across: the name and one line of facts. */
 @media (max-width: 719px) {
   .name { margin-top: var(--s-4); font-size: var(--text-md); }
-  .commander, .lineage, .meta > [data-wide] { display: none; }
+  [data-view="plate"] :is(.commander, .lineage, .meta > [data-wide]) { display: none; }
   .meta { gap: var(--s-3); }
+}
+
+.switcher button { display: grid; place-items: center; padding-inline: var(--s-4); }
+.art {
+  position: relative; overflow: hidden; isolation: isolate; border-radius: var(--r-lg);
+  background: linear-gradient(125deg, var(--raised), var(--surface));
+}
+.art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: var(--art-position); }
+.art img:first-child:has(+ img:not([hidden])) { width: 57%; }
+.art img:not([hidden]) + img { left: 43%; width: 57%; mask-image: linear-gradient(90deg, transparent, var(--bg) 25%); }
+.art img[hidden], .art:not(:has(img:not([hidden]))) .credit { display: none; }
+.credit {
+  position: absolute; left: var(--s-3); bottom: var(--s-3); max-width: calc(100% - 2 * var(--s-3));
+  font-size: var(--text-2xs); color: var(--text); padding: var(--s-1) var(--s-3); border-radius: var(--r-pill);
+  background: var(--glass); backdrop-filter: var(--glass-filter); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.caption { display: grid; min-width: 0; gap: var(--s-1); }
+.caption .name { margin: 0; min-width: 0; }
+.identity { --identity-pip: var(--text-md); display: flex; align-items: center; }
+.caption + .meta { flex-wrap: wrap; gap: var(--s-2) var(--s-4); }
+.caption + .meta a { overflow-wrap: anywhere; }
+.caption + .meta .lineage { display: flex; align-items: center; gap: var(--s-2); margin-left: auto; min-width: 0; }
+.lineage svg { flex: none; }
+.caption + .meta > [data-end][role="img"] { display: flex; order: 1; }
+.caption + .meta:has(.lineage) > [data-end] { margin-left: 0; }
+
+/* My decks. The title and all roster facts share the fade, including wrapped lines. */
+[data-view="cover"] { gap: var(--s-6); }
+[data-view="cover"] .tile {
+  isolation: isolate; justify-content: flex-end; padding: var(--s-6);
+  min-height: clamp(15rem, 21vw, 25rem);
+}
+[data-view="cover"] .art { position: absolute; inset: 0; z-index: -2; }
+[data-view="cover"] .tile::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: var(--r-lg);
+  background: linear-gradient(to top, var(--art-overlay-text), color-mix(in srgb, var(--bg) 75%, transparent) 26%, transparent 74%);
+}
+[data-view="cover"] .caption { margin-top: calc(var(--tap) + var(--s-7)); text-shadow: 0 1px var(--s-3) var(--bg); }
+:is([data-view="cover"], [data-view="compact"]) .name {
+  font: 600 clamp(var(--text-2xl), 2vw, var(--text-3xl))/1.1 var(--font-heading);
+}
+[data-view="cover"] .identity {
+  position: absolute; left: var(--s-5); top: var(--s-5); border-radius: var(--r-pill);
+  background: var(--glass); backdrop-filter: var(--glass-filter); padding: var(--s-3) var(--s-4);
+}
+[data-view="cover"] .meta { margin-top: var(--s-5); color: var(--text); }
+[data-view="cover"] .credit {
+  left: var(--s-5); bottom: auto; top: calc(var(--s-5) + 2rem);
+  max-width: calc(100% - var(--tap) - var(--s-7));
+}
+
+/* Browse. A wider crop leaves room for a distinct title and price below. */
+[data-view="panorama"] .art { aspect-ratio: 2.15; }
+[data-view="panorama"] .name { font-size: var(--text-xl); }
+[data-view="panorama"] .art img:only-of-type { object-position: center 22%; }
+[data-view="panorama"] .art img:not([hidden]) + img { mask-image: none; clip-path: polygon(23% 0, 100% 0, 100% 100%, 0 100%); }
+[data-view="panorama"] .caption { margin-top: var(--s-5); grid-template-columns: minmax(0, 1fr) auto; }
+[data-view="panorama"] .identity { grid-area: 1 / 2; margin-left: var(--s-3); }
+[data-view="panorama"] .commander { grid-column: 1 / -1; }
+[data-view="panorama"] .meta { padding-top: var(--s-3); margin-top: auto; }
+.caption + .meta [data-end]:not([role]) { font-size: var(--text-md); font-weight: 600; }
+
+/* Compact keeps the same links and actions, with one row per deck. */
+.grid[data-view="compact"] { grid-template-columns: minmax(0, 1fr); gap: 0; }
+[data-view="compact"] .tile {
+  display: grid; grid-template-columns: clamp(9rem, 19%, 14rem) minmax(0, 1fr) minmax(0, 29%);
+  gap: var(--s-6); align-items: center; padding-block: var(--s-5);
+}
+[data-view="compact"] .tile + .tile { border-top: 1px solid var(--line); }
+[data-view="compact"] .art { height: clamp(5rem, 7vw, 7rem); }
+[data-view="compact"] .name { font-size: var(--text-2xl); }
+[data-view="compact"] .identity { margin-top: var(--s-2); }
+[data-view="compact"] .meta { justify-content: flex-end; margin: 0; }
+[data-view="compact"] .meta:has(a) { flex-direction: column-reverse; align-items: end; }
+[data-view="compact"] .meta [data-end] { margin: 0; }
+[data-view="compact"] .meta .lineage { flex-basis: 100%; justify-content: flex-end; order: 2; }
+[data-view="compact"] .tile:has(.actions) .meta { padding-right: calc(var(--tap) + var(--s-2)); }
+[data-view="compact"] .actions { right: 0; top: 50%; transform: translateY(-50%); }
+[data-view="compact"] .link::after { inset-block: 0; }
+[data-view="compact"] .credit { white-space: normal; border-radius: var(--r-md); }
+
+@media (hover: hover) and (pointer: fine) {
+  :is([data-view="cover"], [data-view="compact"]) .tile:not(:hover, :focus-within) .credit { opacity: 0; }
+  .art img { transition: transform var(--base); }
+  @media (prefers-reduced-motion: no-preference) { .tile:hover .art img { transform: scale(1.035); } }
+}
+@media (max-width: 719px) {
+  .grid:not([data-view="plate"]) { grid-template-columns: minmax(0, 1fr); }
+  [data-view="compact"] .name { font-size: var(--text-xl); }
+  [data-view="cover"] .name { font-size: var(--text-2xl); }
+  [data-view="compact"] .tile { grid-template-columns: 28% minmax(0, 1fr); gap: var(--s-3) var(--s-5); }
+  [data-view="compact"] .art { grid-row: 1 / 3; height: 100%; min-height: 5rem; }
+  [data-view="compact"] .meta, [data-view="compact"] .meta:has(a) { grid-column: 2; flex-direction: row; align-items: center; justify-content: flex-start; }
+  [data-view="compact"] .meta .lineage { justify-content: flex-start; }
+  [data-view="compact"] .meta a + [data-end] { margin-left: auto; }
+  [data-view="compact"] .credit { overflow-wrap: anywhere; }
 }

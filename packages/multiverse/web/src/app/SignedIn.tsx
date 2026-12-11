@@ -72,7 +72,7 @@ function screen(route: Route): ReactNode {
     case "play": return <PlayPage deckId={route.deckId} server={route.server} />;
     case "live-game": return <LiveGamePage gameId={route.gameId} key={route.gameId} />;
     case "server-connect": return <ConnectServerPage />;
-    case "servers": return <ServersPage />;
+    case "servers": return <ServersPage deckId={route.deckId} server={route.server} />;
     case "playtest":
       return <DesktopPlaytest deckId={route.deckId} key={route.deckId} />;
     case "deck":
@@ -117,7 +117,7 @@ export function SignedIn({ route }: { route: Route }) {
   // Connecting a server is a standalone step, like sign-in, on any screen.
   if (route.page === "server-connect") return screen(route);
   const shell = phone ? <PhoneApp route={route} /> : <AppShell route={route}>{screen(route)}</AppShell>;
-  return route.page === "play" ? <PlaySetup>{shell}</PlaySetup> : shell;
+  return route.page === "play" || route.page === "servers" ? <PlaySetup>{shell}</PlaySetup> : shell;
 }
 
 function DesktopPlaytest({ deckId }: { deckId: number }) {
