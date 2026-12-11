@@ -202,7 +202,7 @@ fn fighter(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<kir::Ref, Fai
     match object {
         // CR 701.14a: an announced fighter must be a creature.
         ast::ObjectRef::Target(_) => Ok(kir::Ref::Target {
-            slot: bind_printed_target(cx.program, cx.slots, object, TargetRequirement::Creature)?,
+            slot: printed_target(cx, object, TargetRequirement::Creature)?,
         }),
         // CR 701.14b: a fighter that is not a creature on the battlefield at
         // resolution deals and is dealt no damage; the runtime checks both.

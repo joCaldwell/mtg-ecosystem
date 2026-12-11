@@ -72,12 +72,7 @@ pub(super) fn lower(
         }
     } else {
         // CR 122.1: every kind goes on any permanent the target admits.
-        kir::SetExpr::target(bind_printed_target(
-            cx.program,
-            cx.slots,
-            on,
-            TargetRequirement::Permanent,
-        )?)
+        kir::SetExpr::target(printed_target(cx, on, TargetRequirement::Permanent)?)
     };
     Ok(cx.act(Verb::put_counters(on, counter, amount)))
 }
@@ -131,7 +126,7 @@ pub(super) fn remove(
     let from = if cx.context != Context::Spell && crate::references::names_source(from) {
         kir::Ref::Source
     } else if matches!(from, ast::ObjectRef::Target(_)) {
-        let slot = bind_printed_target(cx.program, cx.slots, from, TargetRequirement::Permanent)?;
+        let slot = printed_target(cx, from, TargetRequirement::Permanent)?;
         kir::Ref::Target { slot }
     } else {
         return Err(reject());

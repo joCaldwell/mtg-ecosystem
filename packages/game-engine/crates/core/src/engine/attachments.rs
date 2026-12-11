@@ -149,6 +149,24 @@ impl RulesTxn {
         targetable_by(self, object, controller)
     }
 
+    /// CR 702.11c, 702.18a: whether a spell or ability `controller`
+    /// controls may target `player`. Every player-target site reads this.
+    #[inline]
+    pub(crate) fn player_targetable_by(
+        &self,
+        player: PlayerId,
+        controller: PlayerId,
+    ) -> Result<bool, String> {
+        player_targetable_by(self, player, controller)
+    }
+
+    /// CR 115.1: the live players a spell or ability `controller` controls
+    /// may target, in turn order.
+    #[inline]
+    pub(crate) fn targetable_players(&self, controller: PlayerId) -> Result<Vec<PlayerId>, String> {
+        targetable_players(self, controller)
+    }
+
     /// CR 115.1, 601.2c: each target slot is legal by its own domain, so
     /// "target player or planeswalker" beside "any target" restricts only
     /// its own slot.
@@ -241,6 +259,7 @@ fn validate_aura_entry(
             AttachmentHost::Player { player } => {
                 RulesTxn::aura_enchants_player(txn.copiable_definition(object)?)
                     && txn.is_live(player)
+                    && (chosen || txn.player_targetable_by(player, source.controller)?)
             }
         }
     {
@@ -295,7 +314,7 @@ fn enchant_allows(
     if !spec.is_enchant_restriction() {
         return Err("unadmitted enchant restriction".into());
     }
-    match txn.permanent_spec_matches(candidate, you, None, spec)? {
+    match txn.permanent_spec_matches(candidate, you, None, spec, None)? {
         crate::query::Tri::Yes => Ok(true),
         crate::query::Tri::No => Ok(false),
         crate::query::Tri::Unknown => Err("undecided enchant restriction".into()),
@@ -491,6 +510,26 @@ fn targetable_by(txn: &RulesTxn, object: ObjectId, controller: PlayerId) -> Resu
     Ok(!keywords.contains(&KeywordAbility::Shroud)
         && (o.controller == controller || !keywords.contains(&KeywordAbility::Hexproof)))
 }
+fn player_targetable_by(
+    txn: &RulesTxn,
+    player: PlayerId,
+    controller: PlayerId,
+) -> Result<bool, String> {
+    // CR 702.11c: in Commander every other player is an opponent.
+    let keywords = txn.player_keywords(player)?;
+    Ok(!keywords.contains(&KeywordAbility::Shroud)
+        && (player == controller || !keywords.contains(&KeywordAbility::Hexproof)))
+}
+fn targetable_players(txn: &RulesTxn, controller: PlayerId) -> Result<Vec<PlayerId>, String> {
+    let mut players = txn.live_players();
+    let mut keep = Vec::with_capacity(players.len());
+    for player in &players {
+        keep.push(txn.player_targetable_by(*player, controller)?);
+    }
+    let mut keep = keep.into_iter();
+    players.retain(|_| keep.next().unwrap_or(false));
+    Ok(players)
+}
 fn entity_target_legal(
     txn: &RulesTxn,
     target: TargetEntity,
@@ -528,7 +567,7 @@ fn damage_target_legal<'a>(
 ) -> Result<bool, String> {
     Ok(txn.entity_legal(target)?
         && match target {
-            TargetEntity::Player { .. } => true,
+            TargetEntity::Player { player } => txn.player_targetable_by(player, controller)?,
             TargetEntity::Object { object } => {
                 (!planeswalker_only || txn.is_battlefield_planeswalker(object))
                     && txn.targetable_by(object, controller)?

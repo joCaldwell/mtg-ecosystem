@@ -850,14 +850,14 @@ fn target_alternatives(
     match spec.domain {
         TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => {
             candidates.extend(
-                txn.eligible_players(&spec.domain, controller)
+                txn.eligible_players(&spec.domain, controller)?
                     .into_iter()
                     .map(|player| Candidate::Player { player }),
             );
         }
         TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
             candidates.extend(
-                txn.live_players()
+                txn.targetable_players(controller)?
                     .into_iter()
                     .map(|player| Candidate::Player { player }),
             );
@@ -902,6 +902,7 @@ fn target_alternatives(
                             None,
                             spec,
                             XBound::Entry(copy.announcement.x.as_ref()),
+                            copy.event(),
                         )?,
                     };
                     if legal {
@@ -1279,6 +1280,15 @@ impl Copies<'_> {
             Copied::Ability {
                 characteristics, ..
             } => characteristics,
+        }
+    }
+
+    /// CR 707.10: a triggered ability's copy has its event, so its targets
+    /// read the same bound players.
+    fn event(&self) -> Option<&triggers::EventBinding> {
+        match &self.copied {
+            Copied::Spell { .. } => None,
+            Copied::Ability { entry, .. } => entry.kind.event_binding().ok(),
         }
     }
 }

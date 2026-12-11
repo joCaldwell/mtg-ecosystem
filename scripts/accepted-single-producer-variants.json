@@ -9,6 +9,7 @@
  {"variant": "StaticEffect::EnterAsCopy", "item": "CAP-73"},
  {"variant": "Verb::AddPhases", "item": "CAP-82"},
  {"variant": "InstallableRule::UntapSkip", "item": "CAP-83"},
+ {"variant": "StaticRule::PlayerKeywords", "item": "CAP-104"},
  {"variant": "Verb::CopyCard", "item": "CAP-76"},
  {"variant": "Destination::ExileLinkedToSource", "item": "CAP-97"},
  {"variant": "Atom::SourceChosenCreatureType", "item": "CAP-98"},

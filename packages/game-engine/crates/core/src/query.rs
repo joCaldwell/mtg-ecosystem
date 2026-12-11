@@ -14,9 +14,7 @@
 //! state. Target legality additionally needs hexproof, shroud, protection, a
 //! required filter and per-ability restrictions, which stay with the core.
 use crate::{PermittedView, PlayerId, PlayerStatus, VisibleObject, Zone};
-use mtg_contracts::kir::{
-    Amount, Atom, Cmp, CounterKind, HistoryQuery, PlayerExpr, Pred, Ref, ZoneExpr,
-};
+use mtg_contracts::kir::{Amount, Atom, Cmp, CounterKind, PlayerExpr, Pred, Ref, ZoneExpr};
 use mtg_contracts::{
     CardKind, Characteristics, CreaturePowerFilter, KeywordAbility, PermanentFilter, Quantity,
     TargetDomain,
@@ -149,20 +147,19 @@ pub fn matches_permanent_filter(
     you: PlayerId,
     filter: &PermanentFilter,
 ) -> Tri {
-    matches_permanent_filter_with_source(object, you, filter, None, |_, _, _| {
-        Ok::<_, Infallible>(Tri::Unknown)
-    })
-    .unwrap_or_else(|never| match never {})
+    matches_permanent_filter_with_source(object, you, filter, None, |_| Ok::<_, Infallible>(None))
+        .unwrap_or_else(|never| match never {})
 }
 
 /// `is_source`: whether the candidate is the targeting object itself
-/// (CR 201.5); without it, "another" is unknown.
+/// (CR 201.5); without it, "another" is unknown. `invocation` answers an
+/// atom that reads the invocation (history, a bound player), or `None`.
 pub(crate) fn matches_permanent_filter_with_source<E>(
     object: &impl ObjectFacts,
     you: PlayerId,
     filter: &PermanentFilter,
     is_source: Option<bool>,
-    history: impl Fn(&HistoryQuery, Cmp, &Quantity) -> Result<Tri, E>,
+    invocation: impl Fn(&Atom) -> Result<Option<Tri>, E>,
 ) -> Result<Tri, E> {
     if !present(object)
         || (filter.opponent && object.controller() == you)
@@ -183,6 +180,9 @@ pub(crate) fn matches_permanent_filter_with_source<E>(
         && let Some(predicate) = &filter.predicate
     {
         typed = typed.and(match_pred(predicate, &|atom| {
+            if let Some(answer) = invocation(atom)? {
+                return Ok(answer);
+            }
             Ok(match (atom, is_source) {
                 (
                     Atom::IsNot {
@@ -190,7 +190,7 @@ pub(crate) fn matches_permanent_filter_with_source<E>(
                     },
                     Some(is_source),
                 ) => (!is_source).into(),
-                (Atom::History { query, cmp, value }, _) => history(query, *cmp, value)?,
+                (Atom::History { .. }, _) => Tri::Unknown,
                 _ => matches_atom(object, you, atom),
             })
         })?);

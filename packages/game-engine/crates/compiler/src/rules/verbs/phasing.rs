@@ -25,12 +25,7 @@ pub(super) fn phase_out(
     } else if let Some(pronoun) = referent::pronoun(cx, what)? {
         pronoun
     } else {
-        SetExpr::target(bind_printed_target(
-            cx.program,
-            cx.slots,
-            what,
-            TargetRequirement::Permanent,
-        )?)
+        SetExpr::target(printed_target(cx, what, TargetRequirement::Permanent)?)
     };
     Ok(cx.act(Verb::PhaseOut { what }))
 }

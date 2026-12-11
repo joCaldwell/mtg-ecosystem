@@ -89,7 +89,7 @@ pub(super) fn copied_permanent(
     verb: &str,
 ) -> Result<kir::Ref, Failure> {
     if matches!(what, ast::ObjectRef::Target(_)) {
-        let slot = bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?;
+        let slot = printed_target(cx, what, TargetRequirement::Permanent)?;
         if !cx.program.targets[slot as usize]
             .domain
             .is_battlefield_permanent()

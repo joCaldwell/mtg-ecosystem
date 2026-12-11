@@ -217,7 +217,11 @@ fn target_stat_bound(atom: &Atom) -> bool {
     )
 }
 
-pub(super) fn audit_target_predicate(filter: &Pred, graveyard: bool) -> Result<(), KirError> {
+pub(super) fn audit_target_predicate(
+    filter: &Pred,
+    graveyard: bool,
+    event: Option<&TriggerCondition>,
+) -> Result<(), KirError> {
     if filter.0.is_empty() {
         return unaudited("empty target predicate");
     }
@@ -232,7 +236,7 @@ pub(super) fn audit_target_predicate(filter: &Pred, graveyard: bool) -> Result<(
     filter
         .0
         .iter()
-        .try_for_each(|atom| battlefield_target_atom(atom, true))
+        .try_for_each(|atom| battlefield_target_atom(atom, true, event))
 }
 
 /// The evergreen keywords a battlefield target filter may test.
@@ -261,12 +265,33 @@ pub fn target_filter_keyword(keyword: KeywordAbility) -> bool {
     TARGET_FILTER_KEYWORDS.contains(&keyword)
 }
 
+/// CR 400.7: a member's own move this turn on `route`. Entries are read in
+/// battlefield sets; departures only where a graveyard move hands each
+/// member to the reader as the candidate (`graveyard_card_filter`), since
+/// a graveyard count or permission reads History as Unknown.
+fn candidate_move(atom: &Atom, route: CandidateRoute) -> bool {
+    matches!(atom, Atom::History { query, value, .. }
+        if !value.is_negative() && query.event.candidate_route() == Some(route))
+}
+
+fn candidate_move_check(atom: &Atom) -> Result<(), KirError> {
+    match atom {
+        Atom::History { query, .. } => query.check_at(super::HistoryReader::Candidate),
+        _ => Ok(()),
+    }
+}
+
 /// CR 601.2c, 608.2b: a battlefield target's characteristic, status and
 /// keyword terms, evaluated on the permanent's current derived facts at
 /// announcement and again at resolution (CR 110.5, 506.4, 509.1g,
 /// 613.1d-f). Stat bounds are [`target_bound`]s. "Another" (`IsNot` the source) is a
-/// top-level conjunct; controller terms use the target domain instead.
-fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
+/// top-level conjunct. Controller terms use the target domain, except a
+/// player the trigger's `event` supplies.
+fn battlefield_target_atom(
+    atom: &Atom,
+    top: bool,
+    event: Option<&TriggerCondition>,
+) -> Result<(), KirError> {
     match atom {
         Atom::Type { .. }
         | Atom::NotType { .. }
@@ -304,6 +329,14 @@ fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
         Atom::IsNot {
             object: Ref::Source,
         } if top => Ok(()),
+        // CR 603.3d, 608.2b: the trigger's binding freezes the player, so
+        // announcement and the resolution recheck read the same one.
+        Atom::ControlledBy {
+            player:
+                PlayerExpr::Is {
+                    who: Ref::EventPlayer { role },
+                },
+        } if top && event.is_some_and(|event| event_supplies(event, *role)) => Ok(()),
         Atom::Counters { counter, value, .. }
             if !value.is_negative() && counter.as_ref().is_none_or(CounterKind::admitted) =>
         {
@@ -318,7 +351,7 @@ fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
             alternatives
                 .iter()
                 .flat_map(|alternative| &alternative.0)
-                .try_for_each(|atom| battlefield_target_atom(atom, false))
+                .try_for_each(|atom| battlefield_target_atom(atom, false, None))
         }
         _ => unaudited("battlefield target predicate atom"),
     }
@@ -2580,6 +2613,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                         distributable = false;
                         self.nested(body, true)
                     }
+                    // CR 120.3, 608.2h: every member deals its damage in the
+                    // one simultaneous event.
+                    (Domain::Objects { .. }, body)
+                        if !in_control && signatures::distributes_object_actions(*var, body) =>
+                    {
+                        self.nested(body, false)
+                    }
                     (Domain::Objects { .. }, _) => self.nested(body, true),
                 };
                 self.bound.pop();
@@ -3804,14 +3844,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Atom::OwnedBy {
                     player: PlayerExpr::Is { who: Ref::BoundVar { id } },
                 } if bound_player(bound, *id) => {}
-                Atom::Counters { .. } | Atom::Modified => battlefield_target_atom(atom, true)?,
-                // CR 400.7: each member's own entry this turn.
-                Atom::History { query, value, .. }
+                Atom::Counters { .. } | Atom::Modified => battlefield_target_atom(atom, true, None)?,
+                Atom::History { .. }
                     if *zone == ZoneExpr::Battlefield
-                        && !value.is_negative()
-                        && matches!(query.event, HistoryEvent::Move { candidate: true, .. }) =>
+                        && candidate_move(atom, CandidateRoute::Entry) =>
                 {
-                    query.check_at(super::HistoryReader::Candidate)?;
+                    candidate_move_check(atom)?;
                 }
                 // CR 608.2h: a battlefield set the step reads as it is
                 // performed measures X or an object the site names first.
@@ -3830,6 +3868,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                     object: Ref::BoundVar { id },
                 } if *zone == ZoneExpr::Battlefield
                     && bound.iter().any(|(var, kind)| var == id && *kind == RefKind::Pool) => {}
+                // CR 608.2c: "all other" excludes the antecedent a spell
+                // names: an announced target (core `kernel_set`) or an
+                // earlier step's recorded objects (core `pool_exclusions`).
+                Atom::IsNot {
+                    object: Ref::Target { .. } | Ref::StepResult { role: StepRole::Objects, .. },
+                } if *zone == ZoneExpr::Battlefield => {}
                 Atom::AnyOf { alternatives } => {
                     if alternatives.iter().any(|alternative| {
                         alternative
@@ -3947,6 +3991,16 @@ impl ResolutionScope for Walk<'_, '_> {
         match set {
             // Audited with its producing step by the operand pass.
             SetExpr::Result { .. } => Ok(()),
+            // CR 608.2c: a condition is read once, not per member, so no
+            // member binds the candidate a move in its history names.
+            SetExpr::Matching { filter, .. }
+                if super::events::any_atom(filter, &|atom| {
+                    matches!(atom, Atom::History { query, .. }
+                        if matches!(query.event, HistoryEvent::Move { candidate: true, .. }))
+                }) =>
+            {
+                scope("condition set reads no candidate history")
+            }
             _ => self.audit_control_set(set),
         }
     }

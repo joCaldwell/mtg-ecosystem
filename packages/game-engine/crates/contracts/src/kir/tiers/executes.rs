@@ -312,7 +312,7 @@ fn validate_program(
     if matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X)) && !announced_x {
         return cell("target", "variable_group_requires_announced_x");
     }
-    validate_target_bindings(p, Some(context), modal)?;
+    validate_target_bindings(p, Some(context), modal, event)?;
     let env = kir::Env {
         in_combat,
         linked_type,
@@ -551,7 +551,7 @@ pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<()
     {
         return cell("target", "resolution_trigger_announcement");
     }
-    validate_target_bindings(p, None, false)
+    validate_target_bindings(p, None, false, None)
 }
 
 /// CR 608.2b, 608.2h: every player and amount slot of a life or draw
@@ -637,6 +637,7 @@ fn validate_target_bindings(
     p: &SpellProgram,
     context: Option<Context>,
     modal: bool,
+    event: Option<&TriggerCondition>,
 ) -> Result<(), String> {
     if p.targets
         .iter()
@@ -920,6 +921,7 @@ fn validate_target_bindings(
                                     | TargetDomain::OwnGraveyardCard
                                     | TargetDomain::OwnGraveyardCreatureCard
                             ),
+                            event,
                         )
                         .is_err()
                 })

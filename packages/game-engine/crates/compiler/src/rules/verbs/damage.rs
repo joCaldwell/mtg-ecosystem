@@ -9,7 +9,39 @@ pub(super) fn lower(
     lower_damage(cx, damage)
 }
 
+/// CR 120.3, 608.2h: "each [object] deals ..." is dealt by every member,
+/// each its own source with its own amount and recipients, all in one
+/// simultaneous event. The member is bound while the instruction lowers,
+/// so the source and every mention the account resolved to it read it.
+fn each_source(
+    cx: &mut StepCx<'_>,
+    damage: &ast::EffectDamage,
+    path: String,
+) -> Result<Instruction, Failure> {
+    let set = pilot_board_set(cx, &damage.source, None)?;
+    let member = cx.vars.bind_named(&path);
+    let var = member.id();
+    let Instruction::Kernel { node, source_block } = lower_damage(cx, damage)?;
+    if !kir::distributes_object_actions(var, &node) {
+        return Err(step("damage", "each_source"));
+    }
+    Ok(Instruction::Kernel {
+        node: kir::Node::ForEach {
+            var,
+            over: kir::Domain::Objects { set },
+            body: Box::new(node),
+        },
+        source_block,
+    })
+}
+
 fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instruction, Failure> {
+    if matches!(damage.source.as_ref(), ast::ObjectRef::Each(_))
+        && let Some(path) = crate::references::path(&damage.source)
+        && cx.vars.named(&path).is_none()
+    {
+        return each_source(cx, damage, path);
+    }
     let ast::EffectDamage {
         optional,
         decided_by,
@@ -54,9 +86,14 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
         ast::ObjectRef::SelfObject(_) => Ref::Source,
         ast::ObjectRef::This(this) if (this.noun == "spell") == cx.spell_source => Ref::Source,
         ast::ObjectRef::Target(_) => Ref::Target {
-            slot: bind_printed_target(cx.program, cx.slots, source, TargetRequirement::Permanent)?,
+            slot: printed_target(cx, source, TargetRequirement::Permanent)?,
         },
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::damage_source(cx, source)?,
+        ast::ObjectRef::Each(_) => Ref::BoundVar {
+            id: crate::references::path(source)
+                .and_then(|path| cx.vars.named(&path))
+                .ok_or_else(|| step("damage", "source"))?,
+        },
         _ => return Err(step("damage", "source")),
     };
     // CR 608.2c: "they control" in a count can refer to the single
@@ -254,12 +291,7 @@ fn recipient_object(
     }
     let who = match object {
         ast::ObjectRef::Target(_) => Ref::Target {
-            slot: bind_printed_target(
-                cx.program,
-                cx.slots,
-                object,
-                TargetRequirement::DamageRecipient,
-            )?,
+            slot: printed_target(cx, object, TargetRequirement::DamageRecipient)?,
         },
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, object)?,
         _ => match attached_host(cx, object, TargetRequirement::Permanent)? {

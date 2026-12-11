@@ -247,6 +247,7 @@ test('noun phrases cover simple predicates and reject the rest', () => {
   assert.equal(noun([{ atom: 'not_type', kind: 'creature' }, { atom: 'not_color', color: 'B' }]), 'noncreature nonblack sources');
   assert.equal(noun([{ atom: 'token' }, { atom: 'subtype', subtype: 'Goblin' }]), 'Goblin tokens');
   assert.equal(noun([{ atom: 'type', kind: 'creature' }, { atom: 'keyword', keyword: 'flying' }]), 'creatures with flying');
+  assert.equal(noun([{ atom: 'modified' }, { atom: 'type', kind: 'creature' }]), 'modified creatures');
   assert.equal(noun([{ atom: 'type', kind: 'creature' },
     { atom: 'controlled_by', player: { player: 'is', who: { ref: 'controller', role: 'static_controller' } } }]), 'creatures you control');
   assert.equal(noun([{ atom: 'any_type', kinds: ['instant', 'sorcery'] }, { atom: 'type', kind: 'creature' }]), null);

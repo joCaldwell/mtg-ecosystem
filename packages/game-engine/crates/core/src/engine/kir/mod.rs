@@ -314,12 +314,43 @@ fn kernel_set(
     unbound_values(filter)?;
     let entry = txn.entry(frame.stack_id)?;
     let you = entry.controller;
-    // CR 109.1: a top-level "other" excludes the exact source; the rest
-    // of the filter is read as performed.
-    let other = mtg_contracts::kir::Atom::IsNot {
+    // CR 109.1: a top-level "other" excludes the exact source. CR 608.2c:
+    // a spell's "all other" excludes its announced target, which excludes
+    // nothing once illegal (CR 608.2b). The rest of the filter is read as
+    // performed.
+    let source = Atom::IsNot {
         object: Ref::Source,
     };
-    let excluded = entry.source.filter(|_| filter.0.contains(&other));
+    let mut excluded: Vec<ObjectId> = entry
+        .source
+        .filter(|_| filter.0.contains(&source))
+        .into_iter()
+        .collect();
+    let target = |atom: &Atom| {
+        matches!(
+            atom,
+            Atom::IsNot {
+                object: Ref::Target { .. }
+            }
+        )
+    };
+    // CR 608.2c: a pool or step result exclusion is the control
+    // executor's (`pool_exclusions`), removed before this read.
+    if filter.0.iter().any(|atom| {
+        matches!(atom, Atom::IsNot { object } if !matches!(object, Ref::Source | Ref::Target { .. }))
+    }) {
+        return Err("kernel set exclusion has no audited evaluation".into());
+    }
+    let other = !excluded.is_empty() || filter.0.iter().any(target);
+    for atom in &filter.0 {
+        if let Atom::IsNot {
+            object: Ref::Target { slot },
+        } = atom
+            && frame.legal_targets.get(*slot as usize) == Some(&true)
+        {
+            excluded.extend(txn.bound_object_target(entry, *slot as usize).copied());
+        }
+    }
     let histories: Vec<_> = filter
         .0
         .iter()
@@ -329,11 +360,11 @@ fn kernel_set(
         })
         .collect();
     let bound;
-    let filter = if !histories.is_empty() || excluded.is_some() {
+    let filter = if !histories.is_empty() || other {
         let mut resolved = filter.clone();
         resolved
             .0
-            .retain(|a| *a != other && !matches!(a, Atom::History { .. }));
+            .retain(|a| *a != source && !target(a) && !matches!(a, Atom::History { .. }));
         bound = resolved;
         &bound
     } else {
@@ -341,7 +372,7 @@ fn kernel_set(
     };
     let mut objects = Vec::new();
     for object in txn.state.rules.objects.values() {
-        if Some(object.id) == excluded
+        if excluded.contains(&object.id)
             || !crate::query::matches_zone_pred(&txn.object_facts(object), you, zone, filter)
                 .is_yes()
         {

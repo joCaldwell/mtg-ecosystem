@@ -204,8 +204,9 @@ impl RulesTxn {
         player: PlayerId,
         source: &Characteristics,
         source_object: Option<ObjectId>,
+        event: Option<&triggers::EventBinding>,
     ) -> Result<bool, String> {
-        has_target_domain(self, program, player, source, source_object)
+        has_target_domain(self, program, player, source, source_object, event)
     }
 
     /// CR 115.3, 601.2c: each required slot needs a compatible choice.
@@ -217,9 +218,10 @@ impl RulesTxn {
         player: PlayerId,
         source: &Characteristics,
         source_object: Option<ObjectId>,
+        event: Option<&triggers::EventBinding>,
         selected: &mut Vec<ObjectId>,
     ) -> Result<bool, String> {
-        has_distinct_targets(self, specs, player, source, source_object, selected)
+        has_distinct_targets(self, specs, player, source, source_object, event, selected)
     }
 
     #[inline]
@@ -373,11 +375,20 @@ fn top_has_target_domain(txn: &RulesTxn) -> Result<bool, String> {
             &source,
             Some(top.source_id()?),
             top.selected_additional_costs.as_deref().unwrap_or_default(),
+            // CR 603.3d: a modal trigger's mode targets read its binding too.
+            top.kind.event_binding().ok(),
         );
     }
     let program = txn.program_for(top)?;
     let source = txn.targeting_characteristics(top)?;
-    txn.has_target_domain(program, top.controller, &source, Some(top.source_id()?))
+    // CR 603.3d: a trigger's targets read its frozen event binding.
+    txn.has_target_domain(
+        program,
+        top.controller,
+        &source,
+        Some(top.source_id()?),
+        top.kind.event_binding().ok(),
+    )
 }
 fn has_target_domain(
     txn: &RulesTxn,
@@ -385,6 +396,7 @@ fn has_target_domain(
     player: PlayerId,
     source: &Characteristics,
     source_object: Option<ObjectId>,
+    event: Option<&triggers::EventBinding>,
 ) -> Result<bool, String> {
     // CR 601.2c, 107.3: the fewest objects any announcement needs; the
     // caster may announce X as zero.
@@ -403,6 +415,7 @@ fn has_target_domain(
                 source_object,
                 spec,
                 XBound::Unannounced,
+                event,
             )? {
                 return Ok(true);
             }
@@ -425,6 +438,7 @@ fn has_target_domain(
                 source_object,
                 spec,
                 XBound::Unannounced,
+                event,
             )?);
         }
         return Ok(eligible >= minimum);
@@ -434,16 +448,23 @@ fn has_target_domain(
         .iter()
         .any(|spec| !spec.announcement.distinct_from.is_empty())
     {
-        return txn.has_distinct_targets(required, player, source, source_object, &mut vec![]);
+        return txn.has_distinct_targets(
+            required,
+            player,
+            source,
+            source_object,
+            event,
+            &mut vec![],
+        );
     }
     for spec in required {
         let present = match &spec.domain {
             TargetDomain::PlayerGraveyardCards { .. } => false,
             TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
-                !txn.live_players().is_empty() || legal_object(spec)?
+                !txn.targetable_players(player)?.is_empty() || legal_object(spec)?
             }
             domain @ (TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer) => {
-                !txn.eligible_players(domain, player).is_empty()
+                !txn.eligible_players(domain, player)?.is_empty()
             }
             TargetDomain::Stack { .. } => !txn
                 .eligible_stack_targets_for(spec, player, None)
@@ -471,6 +492,7 @@ fn has_distinct_targets(
     player: PlayerId,
     source: &Characteristics,
     source_object: Option<ObjectId>,
+    event: Option<&triggers::EventBinding>,
     selected: &mut Vec<ObjectId>,
 ) -> Result<bool, String> {
     let Some(spec) = specs.get(selected.len()) else {
@@ -489,12 +511,14 @@ fn has_distinct_targets(
                 source_object,
                 spec,
                 XBound::Unannounced,
+                event,
             )?
         {
             continue;
         }
         selected.push(object.id);
-        let possible = txn.has_distinct_targets(specs, player, source, source_object, selected)?;
+        let possible =
+            txn.has_distinct_targets(specs, player, source, source_object, event, selected)?;
         selected.pop();
         if possible {
             return Ok(true);
@@ -638,8 +662,14 @@ fn validate_activation(
     let source = txn.color_layer(object)?;
     if !match &ability.modal {
         // CR 700.2a: a modal ability needs one selection with legal targets.
-        Some(modal) => txn.modal_has_selection(modal, player, &source, Some(object), &[])?,
-        None => txn.has_target_domain(&ability.program, player, source.as_ref(), Some(object))?,
+        Some(modal) => txn.modal_has_selection(modal, player, &source, Some(object), &[], None)?,
+        None => txn.has_target_domain(
+            &ability.program,
+            player,
+            source.as_ref(),
+            Some(object),
+            None,
+        )?,
     } {
         return Err("no eligible ability targets".into());
     }
