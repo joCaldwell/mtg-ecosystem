@@ -301,14 +301,13 @@ function Buttons() {
           </Row>
         </Demo>
       </Section>
-      <Section title="BrandMark" aside="app/; currentColor, cap height of its wordmark">
+      <Section title="BrandMark" aside="Centered gold fan">
         <Demo>
           <Row gap={7} wrap align="center">
             <span className={styles.brandSidebar}><BrandMark className={styles.brandGap} />Multiverse</span>
             <span className={styles.brandDisplay}><BrandMark className={styles.brandGap} />Multiverse</span>
             <span className={styles.brandRail}><BrandMark /></span>
             <span className={`${styles.brandRail} ${styles.brandLarge}`}><BrandMark /></span>
-            <span className={`${styles.brandRail} ${styles.brandMuted}`}><BrandMark /></span>
           </Row>
         </Demo>
       </Section>
