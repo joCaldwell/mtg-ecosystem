@@ -78,16 +78,6 @@
   color: var(--text);
 }
 .nav a.current { font-weight: 600; }
-.nav a.current::before,
-.decks a.current::before {
-  content: "";
-  position: absolute;
-  inset-block: 24%;
-  inset-inline-start: 0;
-  width: 2px;
-  border-radius: var(--r-pill);
-  background: var(--indicator);
-}
 
 /* What waits on the owner: an ivory number at the row's end, like the Inbox's. */
 .count {

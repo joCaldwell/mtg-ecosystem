@@ -31,7 +31,7 @@ const SURFACES: Token[] = [
 const ACCENTS: Token[] = [
   { name: "--action", note: "Primary buttons and links" },
   { name: "--action-hover", note: "Primary action on hover" },
-  { name: "--indicator", note: "Current section and active tab" },
+  { name: "--indicator", note: "Active tabs and phone navigation" },
   { name: "--deck-title-wash", note: "Expanded and folded deck headers" },
   { name: "--curve-bar", note: "Mana curve" },
   { name: "--type-bar", note: "Card types" },
