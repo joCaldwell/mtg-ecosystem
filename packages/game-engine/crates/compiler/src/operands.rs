@@ -2354,7 +2354,7 @@ pub(crate) fn lower_target_filter(
 ) -> Result<(TargetDomain, PermanentFilter), Failure> {
     // Check a shared qualifier before projecting any field onto the permanent arm.
     cross_zone_arms(filter)?;
-    const TERMS: [&str; 26] = [
+    const TERMS: [&str; 27] = [
         "cls",
         "name",
         "not_name",
