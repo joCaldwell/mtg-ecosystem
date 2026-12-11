@@ -6,8 +6,8 @@ export function admissionMessage(admission: GameAdmission): string {
     case "checking": return "Checking deck compatibility…";
     case "stale_revision": return "A chosen deck changed. Review it and check compatibility again.";
     case "unavailable": return "Games are unavailable right now. Try again later.";
-    case "unsupported": return (admission.seat ? `Opponent ${admission.seat}'s deck: ` : "") + (admission.deck_issues?.includes("invalid_commander_pair") ? "These two commanders can't be partners." : admission.unplayable?.length ? `${admission.unplayable.length} ${admission.unplayable.length === 1 ? "card is" : "cards are"} not playable yet.` : admission.code === "companion" ? "This game profile does not support companions." : "This deck is not supported by the selected game profile.");
-    case "supported": return admission.launch_ready ? "This deck is ready." : "This deck is compatible. Live games are unavailable.";
+    case "unsupported": return (admission.seat ? `Bot ${admission.seat}'s deck: ` : "") + (admission.deck_issues?.includes("invalid_commander_pair") ? "These two commanders can't be partners." : admission.unplayable?.length ? `${admission.unplayable.length} ${admission.unplayable.length === 1 ? "card is" : "cards are"} not playable yet.` : admission.code === "companion" ? "This game profile does not support companions." : "This deck is not supported by the selected game profile.");
+    case "supported": return admission.launch_ready ? "All decks are ready." : "All decks are compatible. Live games are unavailable.";
   }
 }
 

@@ -1,6 +1,7 @@
 /** Public in-process application ports. No game runtime/SDK dependency. */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
+import { creditedArt } from "./art.ts";
 import type { Database } from "./sqlite.ts";
 import type { Actor } from "./actor.ts";
 import { requireDeckOwner, requireUi } from "./actor.ts";
@@ -40,6 +41,13 @@ export function applicationPorts(db: Database) {
     ownedDeckCards(actor: Actor): Array<{ deck_id: number; oracle_id: string; role: DeckCapture["cards"][number]["role"]; quantity: number }> {
       authorizeHuman(actor);
       return db.prepare("SELECT dc.deck_id, dc.oracle_id, dc.role, dc.quantity FROM deck_cards dc JOIN decks d ON d.id = dc.deck_id WHERE d.user_id = ? AND dc.maybe = 0").all(actor.user_id) as never;
+    },
+    /** Shared catalog facts for a set of commanders. Callers hold sql. */
+    commanderDisplay(ids: string[]) {
+      const rows = db.prepare(`SELECT oracle_id, name, color_identity, image_art_crop, artist FROM cards
+        WHERE oracle_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as unknown as
+        Array<Parameters<typeof creditedArt>[0] & { color_identity: string }>;
+      return new Map(rows.map(row => [row.oracle_id, { colors: row.color_identity, art: creditedArt(row) }]));
     },
     /** A card's printed name, if the local card table has it. Callers hold `sql`. */
     cardName: (oracleId: string): string | undefined => (db.prepare("SELECT name FROM cards WHERE oracle_id=?").get(oracleId) as { name: string } | undefined)?.name,
