@@ -16,7 +16,7 @@ export const publicDecks = (q: PublicDeckQuery) => request<PublicDeckListing>("G
 // Budgets and tile prices are whole amounts in the viewer's currency.
 export const amount = (cents: number, currency: Currency) => `${currency === "EUR" ? "€" : "$"}${Math.round(cents / 100).toLocaleString("en-US")}`;
 
-/** Tiles in Browse's grid and Home's recently shared. */
+/** Public deck tiles for Browse. */
 export function DeckTiles({ decks }: { decks: readonly PublicDeckTile[] }) {
   return <DeckGrid>{decks.map(d => <DeckTile key={d.slug} deck={d} />)}</DeckGrid>;
 }

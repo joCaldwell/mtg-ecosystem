@@ -863,12 +863,12 @@ fn granted_abilities<'a>(
 /// `definition` it reads: a static's change, or the change of a resolving
 /// grant step (`Definition::grant_steps`). It is read from the grant
 /// itself, so it exists after the grantor, effect or recipient is gone.
-pub(in crate::engine) fn granted_ability(
+pub(in crate::engine) fn granted_ability<O, E>(
     definition: &Definition,
-    grant: GrantKey,
+    grant: GrantedAbilityId<O, E>,
 ) -> Result<&GrantedAbility, String> {
     let change = match grant {
-        GrantKey::Static {
+        GrantedAbilityId::Static {
             static_ability,
             change,
             ..
@@ -883,7 +883,7 @@ pub(in crate::engine) fn granted_ability(
             }
             _ => None,
         },
-        GrantKey::Effect { step, change, .. } => {
+        GrantedAbilityId::Effect { step, change, .. } => {
             match definition.grant_steps().get(step as usize) {
                 Some((_, mtg_contracts::kir::Verb::Continuous { changes, .. })) => {
                     changes.get(change as usize)
@@ -946,17 +946,17 @@ pub(in crate::engine) fn spell_rule_trigger(
 
 /// CR 113.7a, 113.10a: the triggered ability `grant` names in the face
 /// `definition`, as `granted_activated` reads an activation.
-pub(in crate::engine) fn granted_triggered(
+pub fn granted_triggered<O, E>(
     definition: &Definition,
-    grant: GrantKey,
+    grant: GrantedAbilityId<O, E>,
 ) -> Result<&mtg_contracts::TriggeredAbility, String> {
-    let GrantKey::Static {
+    let GrantedAbilityId::Static {
         static_ability,
         change,
         ..
     } = grant
     else {
-        if let GrantKey::Effect {
+        if let GrantedAbilityId::Effect {
             step, change: 0, ..
         } = grant
             && let Ok(ability) = spell_rule_trigger(definition, step)

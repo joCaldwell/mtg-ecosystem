@@ -1,21 +1,27 @@
-import { lazy, Suspense } from "react";
+import { useState } from "react";
+import { useQuery } from "../../api/useQuery.ts";
 import { requestSignIn } from "../../app/routes.ts";
 import { useSession } from "../../app/Session.tsx";
-import { Button, Page } from "../../ui/index.ts";
+import { Button, Loading, Page } from "../../ui/index.ts";
 import { LegalFooter } from "../auth/LegalFooter.tsx";
+import { publicDecks } from "../browse/index.ts";
 import { HomeBanner } from "./HomeBanner.tsx";
-import styles from "./HomePage.module.css";
+import { HomeShowcase } from "./HomeShowcase.tsx";
+import { RecentlyShared } from "./RecentlyShared.tsx";
 
-// Below the fold and only a decoration: Browse's code loads after the landing paints.
-const RecentlyShared = lazy(() => import("../browse/index.ts").then(m => ({ default: m.RecentlyShared })));
-
-/** Home for a visitor who is not signed in: the same page, before any decks. */
 export function HomeLanding() {
   const { session } = useSession();
-  return <Page footer={<LegalFooter />}>
-    <HomeBanner art={session.backdrop ? [session.backdrop] : null} title="Build Commander decks. Play them with your playgroup.">
-      <div className={styles.actions}><Button variant="primary" aria-haspopup="dialog" onClick={() => requestSignIn()}>Sign in</Button></div>
-    </HomeBanner>
-    <Suspense fallback={null}><RecentlyShared /></Suspense>
+  const { data, loading } = useQuery(() => publicDecks({ sort: "views", limit: 4 }), [], "decks");
+  const [slug, select] = useState<string>();
+  const decks = data?.decks ?? [];
+  const selected = decks.find(d => d.slug === slug) ?? decks[0];
+  return <Page width="full" footer={<LegalFooter />}>
+    {loading ? <Loading /> : selected ?
+      <HomeShowcase selected={selected} decks={decks} onSelect={select}
+        onNew={() => requestSignIn("Sign in to build a deck")} onImport={() => requestSignIn("Sign in to import a deck")} /> :
+      <HomeBanner art={session.backdrop ? [session.backdrop] : null} title="Build Commander decks. Play them with your playgroup.">
+        <Button variant="primary" aria-haspopup="dialog" onClick={() => requestSignIn()}>Sign in</Button>
+      </HomeBanner>}
+    {!loading && <RecentlyShared exclude={decks} />}
   </Page>;
 }

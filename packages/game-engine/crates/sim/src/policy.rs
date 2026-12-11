@@ -766,7 +766,8 @@ impl Strategy<'_> {
             ) => crate::mana_spend::pool_spend_answer(cost, pool)
                 .ok_or("cannot spend announced cost")?,
             (Reason::Targets { specs }, Shape::Pick { slots, rules }) => {
-                let (definition, program) = self.top_program(v).ok_or("missing target program")?;
+                let (definition, program) =
+                    self.target_program(o).ok_or("missing target program")?;
                 let mut picks = Vec::<Vec<u32>>::new();
                 let mut counted = Vec::new();
                 for (ordinal, slot) in slots.iter().enumerate() {

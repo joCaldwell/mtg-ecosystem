@@ -12,6 +12,17 @@ import {
 const COMMON_COUNTERS: readonly string[] = ["p1p1", "m1m1", "loyalty", "generic"];
 /** A printed foretell keyword line (CR 702.143a), on the card or any face. */
 const FORETELL = /^Foretell\b/m;
+/** A face's printed abilities by kind: a line with a cost and colon is
+ * activated (CR 602.1), one starting When, Whenever or At is triggered
+ * (CR 603.1). Reminder text and an ability word (CR 207.2c) are dropped. */
+export function printedAbilities(text: string | null | undefined): { activated: string[]; triggered: string[] } {
+  const lines = (text ?? "").split("\n").map((line) => line.replace(/\s*\([^)]*\)/g, "").trim()).filter(Boolean);
+  const body = (line: string) => line.replace(/^[A-Z][\w' ,-]* — /, "");
+  return {
+    activated: lines.filter((line) => /^[^"]*?:/.test(body(line))),
+    triggered: lines.filter((line) => /^(When|Whenever|At)\b/.test(body(line))),
+  };
+}
 const oracleText = (card: TableCard | undefined) => [card?.oracle_text, ...(card?.faces ?? []).map((face) => face.oracle_text)].join("\n");
 
 export type Destination = Zone | "library-bottom";
@@ -179,7 +190,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   function resolve(ids: readonly string[]) {
     if (!playing) return;
     routed(ids, (id) => zoneOf(id) !== "stack" ? null
-      : { zone: kindOf(id) === "spell" ? "graveyard" : "battlefield", intent: "resolve" });
+      : { zone: f.objects[id].ability || kindOf(id) === "spell" ? "graveyard" : "battlefield", intent: "resolve" });
   }
   /** What a drag means: a permanent spell off the stack onto the
    * battlefield is a resolve (one dragged to the graveyard may have been
@@ -300,6 +311,13 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     }
     if (card?.emblem && zone === "command")
       return [{ id: "remove-token", label: "Remove emblem", tone: "cut", onSelect: () => act({ type: "remove-token", ids }) }];
+    // An ability on the stack resolves, is copied or leaves; it is no card.
+    const ability = single?.ability;
+    if (single && ability) return [
+      { id: "resolve", label: "Resolve", onSelect: () => resolve(ids) },
+      { id: "copy-ability", label: "Copy", onSelect: () => act({ type: "ability", source: single.id, ...ability }) },
+      { id: "remove-ability", label: "Remove from the stack", tone: "cut", separated: true, onSelect: () => moveTo(ids, "graveyard") },
+    ];
     const zones = new Set(ids.map(zoneOf));
     const onField = zones.size === 1 && zones.has("battlefield");
     if (onField) {
@@ -394,6 +412,19 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         .filter((row) => rows.size !== 1 || !rows.has(row))
         .map((row) => ({ id: `lane-${row}`, label: ROW_LABELS[row], onSelect: () => moveTo(ids, "battlefield", row) })) });
       if (playing && host.addEffect) items.push({ id: "effect", label: "Add effect…", onSelect: () => host.addEffect!(ids, []) });
+    }
+    // Any ability onto the stack: its printed lines, or the player's own words.
+    if (single && card && zone !== "library" && !single.face_down) {
+      const printed = printedAbilities(faceOf(card, single.face).oracle_text);
+      for (const kind of ["activated", "triggered"] as const) items.push({ id: kind, label: kind === "activated" ? "Activate" : "Trigger",
+        separated: kind === "activated", items: [
+          ...printed[kind].map((text, i) => ({ id: `${kind}-${i}`, label: text.length > 60 ? `${text.slice(0, 59)}…` : text,
+            onSelect: () => act({ type: "ability", source: single.id, kind, text }) })),
+          { id: `${kind}-other`, label: printed[kind].length ? "Other…" : "Ability…", separated: printed[kind].length > 0,
+            input: { placeholder: "Its text", submitLabel: "Put on stack", onSubmit: (value) => {
+              if (value.trim()) act({ type: "ability", source: single.id, kind, text: value.trim().slice(0, 500) });
+            } } },
+        ] });
     }
     if (single && onField) items.push({ id: "copy", label: "Create token copy", hint: "X", separated: true, onSelect: () => tokenCopy([single.id]) });
     // The tokens its card makes, for the player who has it (CR 111.2): a

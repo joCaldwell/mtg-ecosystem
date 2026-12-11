@@ -121,6 +121,8 @@ export function describe(session: Session, raw: LogEntry): LogPart[] {
   return by && !NAMED.has(raw.kind) && typeof first === "string" ? [`${by} ${first[0]!.toLowerCase()}${first.slice(1)}`, ...rest] : parts;
 }
 
+const ability = (kind: string | undefined) => kind === "triggered" ? "a trigger" : "an ability";
+
 function sentence(session: Session, raw: LogEntry): LogPart[] {
   const entry = publicEntry(raw);
   const who = entry.target ? seatName(session, entry.target) : null;
@@ -146,7 +148,9 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
     case "top-revealed": return [entry.on ? "Started playing with the top card revealed" : "Stopped revealing the top card"];
     case "land": return line("Played ");
     case "cast": return line("Cast ", entry.from && entry.from !== "hand" ? from : "");
-    case "resolve": return line("Resolved ", entry.to === "graveyard" ? " into the graveyard" : "");
+    case "resolve": return entry.name ? line(`Resolved ${ability(entry.name)} of `) : line("Resolved ", entry.to === "graveyard" ? " into the graveyard" : "");
+    case "ability": return entry.on ? (entry.from ? line(`Copied ${ability(entry.name)} of `) : entry.name === "triggered" ? line("", " triggered") : line("Activated an ability of "))
+      : line(`Removed ${ability(entry.name)} of `, " from the stack");
     case "move":
       if (entry.from === "library" && entry.to === "library") return line("Put ", ` ${into(entry, their)}`);
       if (entry.to === "exile") return line("Exiled ", from);
