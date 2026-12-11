@@ -24,12 +24,7 @@ pub(super) fn lower(
         Some(object) => SetExpr::One { object },
         None => match referent::pronoun(cx, what)? {
             Some(pronoun) => pronoun,
-            None => SetExpr::target(bind_printed_target(
-                cx.program,
-                cx.slots,
-                what,
-                TargetRequirement::Permanent,
-            )?),
+            None => SetExpr::target(printed_target(cx, what, TargetRequirement::Permanent)?),
         },
     };
     match (optional, regeneration_forbidden) {

@@ -753,7 +753,7 @@ fn priority_spell_with_grant(
         ));
     }
     if let Some(modal) = &definition.modal_spell
-        && !txn.modal_has_selection(modal, player, &definition.characteristics, None, &[])?
+        && !txn.modal_has_selection(modal, player, &definition.characteristics, None, &[], None)?
     {
         return Err(RuleError::illegal(
             "no legal mode selection for this proposal",
@@ -868,7 +868,7 @@ fn spell_proposal_obstacle(
         return Ok(Some("no payable additional cost"));
     }
     // A spell names no battlefield source, so no target excludes one.
-    if !txn.has_target_domain(program, player, source, None)? {
+    if !txn.has_target_domain(program, player, source, None, None)? {
         return Ok(Some("no legal target for this proposal"));
     }
     Ok(None)
@@ -1171,7 +1171,7 @@ fn resolution_spell_announcement(
         return Ok(None);
     }
     if let Some(modal) = &definition.modal_spell
-        && !txn.modal_has_selection(modal, player, &definition.characteristics, None, &[])?
+        && !txn.modal_has_selection(modal, player, &definition.characteristics, None, &[], None)?
     {
         return Ok(None);
     }

@@ -329,7 +329,7 @@ pub(super) fn lower(
     if let Some(what) = referent::pronoun(cx, what)? {
         return Ok(cx.act(Verb::Move { what, to }));
     }
-    let slot = bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?;
+    let slot = printed_target(cx, what, TargetRequirement::Permanent)?;
     Ok(Instruction::move_target(slot, to, cx.source_block))
 }
 

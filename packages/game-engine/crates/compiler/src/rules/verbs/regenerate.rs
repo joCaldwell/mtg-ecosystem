@@ -16,7 +16,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
             attached_host(cx, what, TargetRequirement::Permanent)?.expect("an attached host")
         }
         ast::ObjectRef::Target(_) => kir::Ref::Target {
-            slot: bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?,
+            slot: printed_target(cx, what, TargetRequirement::Permanent)?,
         },
         _ => return Err(step("regenerate", "unsupported recipient")),
     };

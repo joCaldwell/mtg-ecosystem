@@ -57,8 +57,10 @@ impl RulesTxn {
     /// characteristics (last known once the source has left) and
     /// `source_object` its identity, which a controlled-creature target and
     /// "another" exclude. Announcement before the stack entry exists and
-    /// the resolution recheck share this test. A missing object is not
-    /// legal; a failed layer read is an error.
+    /// the resolution recheck share this test, reading a trigger's frozen
+    /// `event` binding. A missing object is not legal; a failed layer read
+    /// is an error.
+    #[allow(clippy::too_many_arguments)]
     #[inline]
     pub(super) fn object_target_legal_by(
         &self,
@@ -68,8 +70,18 @@ impl RulesTxn {
         source_object: Option<ObjectId>,
         spec: &mtg_contracts::TargetSpec,
         x: XBound<'_>,
+        event: Option<&triggers::EventBinding>,
     ) -> Result<bool, String> {
-        object_target_legal_by(self, object, controller, source, source_object, spec, x)
+        object_target_legal_by(
+            self,
+            object,
+            controller,
+            source,
+            source_object,
+            spec,
+            x,
+            event,
+        )
     }
 }
 
@@ -128,8 +140,10 @@ fn entry_target_legal(
         Some(entry.source_id()?),
         spec,
         x,
+        entry.kind.event_binding().ok(),
     )
 }
+#[allow(clippy::too_many_arguments)]
 fn object_target_legal_by(
     txn: &RulesTxn,
     object: ObjectId,
@@ -138,6 +152,7 @@ fn object_target_legal_by(
     source_object: Option<ObjectId>,
     spec: &mtg_contracts::TargetSpec,
     x: XBound<'_>,
+    event: Option<&triggers::EventBinding>,
 ) -> Result<bool, String> {
     if txn.protected_from(object, source) != Ok(false) {
         return Ok(false);
@@ -165,7 +180,7 @@ fn object_target_legal_by(
         TargetDomain::BattlefieldPermanent
         | TargetDomain::ControlledBattlefieldPermanent
         | TargetDomain::StackOrBattlefield => {
-            txn.permanent_target_legal(object, controller, source_object, spec)?
+            txn.permanent_target_legal(object, controller, source_object, spec, event)?
         }
         TargetDomain::GraveyardCard { .. }
         | TargetDomain::OwnGraveyardCreatureCard
