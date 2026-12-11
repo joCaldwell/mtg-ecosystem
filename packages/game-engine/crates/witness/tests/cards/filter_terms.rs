@@ -13,6 +13,8 @@ const UNLIVING_PSYCHOPATH: &str = record!("038463c8-d2e1-4e7b-829d-67a744ae2660"
 const NOVIJEN: &str = record!("b3b5137d-0225-4dba-9231-d235ab0f137c");
 const CHISHIRO: &str = record!("c98a4af3-3e58-4927-9a60-d2664cf0b139");
 const BOOTS: &str = record!("c8b143ad-43ec-4e0d-a440-e348daa31391");
+const FAITHS_REWARD: &str = record!("2fbb6703-3517-4117-9ca4-45e90a6216ce");
+const SMALLPOX: &str = record!("7bd22c98-0782-447f-a5fa-4281585a3eab");
 
 /// CR 903.3, 611.3a: "commander creatures" in a static's scope; CR 608.2c-d:
 /// "that aren't of the chosen type" reads the resolution's choice.
@@ -134,5 +136,20 @@ fn entered_this_turn_and_modified() {
         "use 1 t=2 check; to End; settle; chk pt 2=3/3; chk pt 3=2/2; to_turn 0; to Main; \
          use 1 t=3 check; to End; settle",
         "pt 2=4/4; pt 3=3/3",
+    );
+}
+
+/// CR 400.7, 700.4: "put there from the battlefield this turn" is this
+/// card's own departure. The sacrificed creature and land return; a card
+/// discarded this turn and one already in the graveyard stay.
+#[test]
+fn put_there_from_the_battlefield_this_turn() {
+    mtg_witness::run(
+        &[FAITHS_REWARD, SMALLPOX],
+        "0H Faith's Reward; 0H Smallpox; 0H Grizzly Bears; 0G Grizzly Bears; 0B Grizzly Bears; \
+         0B Swamp*2; 0B Plains*4; libs Forest*8",
+        "cast 1; pay 5,6; to_choice; pickc 2; to_choice; pickc 4; to_choice; pickc 5; settle; \
+         chk zone 4=G0; chk zone 5=G0; cast 0; pay 7..=10; settle",
+        "zone 4=B; zone 5=B; zone 2=G0; zone 3=G0",
     );
 }

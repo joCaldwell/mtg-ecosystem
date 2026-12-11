@@ -220,7 +220,35 @@ impl HistoryEvent {
     }
 }
 
+/// CR 400.7: the two routes a bound candidate's own move is read on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CandidateRoute {
+    /// From anywhere onto the battlefield; the candidate is the entrant.
+    Entry,
+    /// From the battlefield into a graveyard; the candidate is the card there.
+    Departure,
+}
+
 impl HistoryEvent {
+    /// The route of a candidate-bound move, if it is one the core reads.
+    pub fn candidate_route(&self) -> Option<CandidateRoute> {
+        match self {
+            Self::Move {
+                from: HistoryZone::Any,
+                to: HistoryZone::Battlefield,
+                candidate: true,
+                ..
+            } => Some(CandidateRoute::Entry),
+            Self::Move {
+                from: HistoryZone::Battlefield,
+                to: HistoryZone::Graveyard,
+                candidate: true,
+                ..
+            } => Some(CandidateRoute::Departure),
+            _ => None,
+        }
+    }
+
     /// CR 400.7: the occurrence names the bound candidate itself.
     pub fn binds_candidate(&self) -> bool {
         matches!(
@@ -540,12 +568,11 @@ impl HistoryQuery {
                     return Err(error("move must enter or leave the battlefield"));
                 }
                 // CR 400.7: the bound candidate is the incarnation that
-                // entered this turn. A departure would need the new object's
-                // link to the one that left, which no record keeps.
+                // entered this turn, or the graveyard card that is the next
+                // incarnation of a permanent that left this turn.
                 if *candidate
                     && (!binds_candidate
-                        || *from != HistoryZone::Any
-                        || *to != HistoryZone::Battlefield
+                        || self.event.candidate_route().is_none()
                         || !object.0.is_empty()
                         || self.player != HistoryPlayer::Any
                         || !matches!(self.aggregate, Exists {})

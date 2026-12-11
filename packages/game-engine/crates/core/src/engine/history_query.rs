@@ -5,8 +5,8 @@ use super::*;
 use crate::engine::publish::stored_history::StoredRow;
 use actuals::CounterPlacementRoute;
 use mtg_contracts::kir::{
-    HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent, HistoryField, HistoryPhase,
-    HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone, Pred, Ref,
+    CandidateRoute, HistoryAggregate, HistoryCast, HistoryCombatRole, HistoryEvent, HistoryField,
+    HistoryPhase, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone, Pred, Ref,
 };
 
 /// Cast and activation IDs are allocated at announcement. Only completed
@@ -474,6 +474,15 @@ impl RulesTxn {
         entered_this_turn(self, object)
     }
 
+    /// CR 400.7: whether this graveyard card is the next incarnation of a
+    /// permanent that went from the battlefield into a graveyard this turn.
+    /// A row with no object identity never matches. The one "put into a
+    /// graveyard from the battlefield this turn" reader.
+    #[inline]
+    pub(super) fn left_battlefield_this_turn(&self, object: ObjectId) -> Result<bool, String> {
+        left_battlefield_this_turn(self, object)
+    }
+
     #[inline]
     pub(super) fn read_history(
         &self,
@@ -498,6 +507,26 @@ fn entered_this_turn(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
     let current = txn.current(object)?;
     Ok(current.present_on_battlefield()
         && current.battlefield_entry_turn == Some(txn.state.rules.turn.number))
+}
+
+fn left_battlefield_this_turn(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
+    let current = txn.current(object)?;
+    if !matches!(current.zone, Zone::Graveyard { .. }) {
+        return Ok(false);
+    }
+    let turn = txn.state.rules.turn.number;
+    Ok(txn.state.rules.history.records.iter().any(|row| {
+        row.turn == turn
+            && matches!(&row.fact, HistoryFact::Moved {
+                from: Some(Zone::Battlefield),
+                to: Some(Zone::Graveyard { .. }),
+                appearance,
+                ..
+            } if appearance.object.is_some_and(|prior| {
+                prior.card == current.id.card
+                    && prior.incarnation.checked_add(1) == Some(current.id.incarnation)
+            }))
+    }))
 }
 
 fn validate_history_appearance(
@@ -1026,13 +1055,14 @@ fn read_history(
     if query.event.binds_candidate() && context.candidate.is_none() {
         return Err("candidate history requires an object candidate".into());
     }
-    // The checker admits a candidate entry only as existence this turn.
-    if let HistoryEvent::Move {
-        candidate: true, ..
-    } = query.event
-    {
-        let entered = txn.entered_this_turn(context.candidate.ok_or("no candidate")?)?;
-        return Ok(Quantity::from(i64::from(entered)));
+    // The checker admits a candidate move only as existence this turn.
+    if let Some(route) = query.event.candidate_route() {
+        let candidate = context.candidate.ok_or("no candidate")?;
+        let moved = match route {
+            CandidateRoute::Entry => txn.entered_this_turn(candidate)?,
+            CandidateRoute::Departure => txn.left_battlefield_this_turn(candidate)?,
+        };
+        return Ok(Quantity::from(i64::from(moved)));
     }
     let rules = &txn.state.rules;
     if query.window == HistoryWindow::Game {

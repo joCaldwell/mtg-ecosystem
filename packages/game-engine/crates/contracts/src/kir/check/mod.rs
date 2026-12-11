@@ -266,6 +266,30 @@ pub fn target_filter_keyword(keyword: KeywordAbility) -> bool {
 /// announcement and again at resolution (CR 110.5, 506.4, 509.1g,
 /// 613.1d-f). Stat bounds are [`target_bound`]s. "Another" (`IsNot` the source) is a
 /// top-level conjunct; controller terms use the target domain instead.
+/// CR 400.7: a member's own move this turn, read in the zone that move put
+/// it in: an entry on the battlefield, or a departure from the battlefield
+/// into a graveyard.
+fn candidate_move_in(zone: &ZoneExpr, atom: &Atom) -> bool {
+    let Atom::History { query, value, .. } = atom else {
+        return false;
+    };
+    !value.is_negative()
+        && match query.event.candidate_route() {
+            Some(CandidateRoute::Entry) => *zone == ZoneExpr::Battlefield,
+            Some(CandidateRoute::Departure) => {
+                matches!(zone, ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. })
+            }
+            None => false,
+        }
+}
+
+fn candidate_move_check(atom: &Atom) -> Result<(), KirError> {
+    match atom {
+        Atom::History { query, .. } => query.check_at(super::HistoryReader::Candidate),
+        _ => Ok(()),
+    }
+}
+
 fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
     match atom {
         Atom::Type { .. }
@@ -3804,13 +3828,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                     player: PlayerExpr::Is { who: Ref::BoundVar { id } },
                 } if bound_player(bound, *id) => {}
                 Atom::Counters { .. } | Atom::Modified => battlefield_target_atom(atom, true)?,
-                // CR 400.7: each member's own entry this turn.
-                Atom::History { query, value, .. }
-                    if *zone == ZoneExpr::Battlefield
-                        && !value.is_negative()
-                        && matches!(query.event, HistoryEvent::Move { candidate: true, .. }) =>
-                {
-                    query.check_at(super::HistoryReader::Candidate)?;
+                Atom::History { .. } if candidate_move_in(zone, atom) => {
+                    candidate_move_check(atom)?;
                 }
                 // CR 608.2h: a battlefield set the step reads as it is
                 // performed measures X or an object the site names first.
@@ -3946,6 +3965,11 @@ impl ResolutionScope for Walk<'_, '_> {
         match set {
             // Audited with its producing step by the operand pass.
             SetExpr::Result { .. } => Ok(()),
+            // The condition reader reads no history per member, so a
+            // candidate's own move would read false for every member.
+            SetExpr::Matching { filter, .. } if filter.binds_candidate_history() => {
+                unaudited("candidate history in a condition set")
+            }
             _ => self.audit_control_set(set),
         }
     }
