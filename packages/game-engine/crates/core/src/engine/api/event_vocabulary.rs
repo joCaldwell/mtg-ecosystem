@@ -53,7 +53,8 @@ pub enum ProposedEvent {
         player: PlayerId,
         found: Option<ObjectId>,
     },
-    /// CR 701.23e: the found cards, now in their owner's hand, were revealed.
+    /// CR 701.23e: the found cards, now in their owner's hand, were revealed;
+    /// CR 701.20a: or a cost revealed cards from its payer's hand.
     RevealFound {
         player: PlayerId,
         objects: Vec<ObjectId>,

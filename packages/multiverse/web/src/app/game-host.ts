@@ -14,6 +14,8 @@ export const gameBrowserHost: GameBrowserHost = {
   api, ApiError, backHref: href({ page: "play" }),
   // Deck-builder serves exact Scryfall card art from this origin.
   cardImages: "/api/card-images",
+  // Signed-in token art by creator (deck-builder `deck/tokens.ts`).
+  tokenPrintings: "/api/token-printings",
   gameHref: gameId => href({ page: "live-game", gameId }),
   navigateGame: gameId => navigate({ page: "live-game", gameId }),
   navigateBack: () => navigate({ page: "play" }),

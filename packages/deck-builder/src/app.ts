@@ -41,6 +41,7 @@ import { applyImport, diffImport, exportDeck, exportPublicDeck, previewNewImport
 import { ownershipEvidence } from "./deck/sourcing.ts";
 import { cardHistory, hideLogEntry, listLog, unreviewedCount } from "./deck/log.ts";
 import { applyChanges, setQuantity, undo } from "./deck/membership.ts";
+import { tokenPrintings } from "./deck/tokens.ts";
 import { getPower, setPowerTarget, recordPowerAssessment } from "./deck/power.ts";
 import {
   applyReview,
@@ -707,6 +708,10 @@ export function createApp(db: Database, opts: AppOptions = {}) {
       throw e;
     }
   });
+
+  // Signed in: a live table's token art (pre-flight 3), never a catalog dump.
+  route("GET", /^\/api\/token-printings$/, (_actor, _p, _b, url) =>
+    tokenPrintings(db, (url.searchParams.get("made_by") ?? "").split(",").filter(Boolean)));
 
   const quiet = new Set(["/api/focus"]);
   const reportFocus: Handler = (actor, _p, body) => {

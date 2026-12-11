@@ -301,17 +301,16 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
     }
 }
 
-/// CR 601.2h, 118.8: only a printed additional sacrifice names a cost object.
+/// CR 601.2h, 118.8: only a printed additional cost of one chosen object
+/// names a cost object.
 pub(crate) fn spell_cost_object(p: &SpellProgram) -> bool {
-    p.printed_sacrifice().is_some_and(|cost| cost.count == 1)
+    p.printed_cost_object().is_some_and(|cost| cost.count == 1)
 }
 
 /// CR 602.2b, 118.8: an activation's cost records exactly one object when it
-/// is a mandatory sacrifice of one selected permanent.
+/// sacrifices, discards, exiles, reveals, taps or returns one chosen object.
 pub(crate) fn activation_cost_object(a: &crate::ActivatedAbility) -> bool {
-    a.cost
-        .chosen()
-        .is_some_and(|cost| cost.action == ChosenCostAction::Sacrifice && cost.count == 1)
+    a.cost.chosen().is_some_and(|cost| cost.count == 1)
 }
 
 /// Review of a definition’s checked execution paths, independent of its

@@ -14,6 +14,7 @@ const VITO: &str = r7!("7336a541-3ae9-4ab2-acb8-f574c0a5b3a9");
 const AWAKEN: &str = r7!("06fa6719-aa4f-4857-8029-e42d01232645");
 const DOUBLING_SEASON: &str = r7!("01546b7d-a233-4176-8843-d732074dc5b6");
 const PLAGUECRAFTER: &str = r7!("2e3ee458-fa3f-4452-ab95-5a7fb5a0483b");
+const WINDFALL: &str = r7!("08becc07-28bc-4a2f-a6b0-28a2998d2f50");
 
 #[test]
 fn tolarian_winds_and_victimize_counted_and_conditional_results() {
@@ -31,6 +32,14 @@ fn tolarian_winds_and_victimize_counted_and_conditional_results() {
             "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Tolarian Winds; 0B Island*2; libs Swamp*6",
             "cast 0; pay 1,2; settle",
             "hand 0=0",
+        ),
+        (
+            // CR 608.2h, 108.4a: each draws the most any one player discarded.
+            "windfall draws the greatest count discarded",
+            &[WINDFALL],
+            "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Windfall; 0B Island*3; 0H Grizzly Bears; 1H Grizzly Bears*3; libs Swamp*6",
+            "cast 0; pay 1..=3; settle",
+            "hand 0=3; hand 1=3; zone 4=G0; zone 7=G1",
         ),
         (
             "victimize returns targets when creature sacrificed",

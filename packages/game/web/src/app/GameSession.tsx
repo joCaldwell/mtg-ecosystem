@@ -17,19 +17,21 @@ export interface GameSessionProps {
   readonly requestFetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   /** Same-origin card image route; without it only public zones show images. */
   readonly cardImages?: string;
+  /** Same-origin token printings route; without it tokens stay bare. */
+  readonly tokenPrintings?: string;
   /** The product account, keying browser-local preferences such as phase stops. */
   readonly account?: string;
   /** The way out of the game, at the start of the table's bar and in its ⋯ menu. */
   readonly back?: LiveBack | undefined;
 }
-function OwnedGameSession({ gameId, bootstrapFile, headingLevel = 2, stopped, requestFetch, cardImages, account, back }: GameSessionProps) {
+function OwnedGameSession({ gameId, bootstrapFile, headingLevel = 2, stopped, requestFetch, cardImages, tokenPrintings, account, back }: GameSessionProps) {
   const [session] = useState(() => browserCommandSession(PROTOCOL_SCHEMA_SHA256, {
     endpoint: `/api/games/${gameId}/native`, ...(requestFetch ? { requestFetch } : {}),
   }));
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const images = useMemo(() => cardImages ? ownOriginImages(cardImages) : undefined, [cardImages]);
   useEffect(() => { void session.join(bootstrapFile); return () => session.stop(); }, [session, bootstrapFile]);
-  return <LiveSessionTable session={session} snapshot={snapshot} headingLevel={headingLevel} stopped={stopped} {...(images ? { images } : {})} {...(account ? { account } : {})} back={back} />;
+  return <LiveSessionTable session={session} snapshot={snapshot} headingLevel={headingLevel} stopped={stopped} {...(images ? { images } : {})} {...(tokenPrintings ? { tokenPrintings } : {})} {...(requestFetch ? { requestFetch } : {})} {...(account ? { account } : {})} back={back} />;
 }
 /** Router-free real session, separate from the harness fixtures. An imported
  * bootstrap never selects a proxy target; the host explicitly selects gameId. */

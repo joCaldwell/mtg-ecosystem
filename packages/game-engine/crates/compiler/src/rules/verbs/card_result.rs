@@ -660,6 +660,62 @@ pub(super) fn linked_count(
     }))
 }
 
+/// CR 608.2h, 701.9a: "the greatest number of cards a player discarded this
+/// way": each player of the group bound in turn, counting the earlier
+/// discard's cards that player controls, their own (CR 108.4a).
+pub(super) fn greatest_discarded(
+    cx: &mut StepCx<'_>,
+    extremum: &ast::AmountPerPlayerExtremum,
+) -> Result<Amount, Failure> {
+    let ast::PerPlayerCount::EventResult(count) = &*extremum.count else {
+        return Err(operand("amount", "per_player_extremum:count"));
+    };
+    let players = pilot_player(cx, &extremum.among)?;
+    if !players.is_group() {
+        return Err(operand("amount", "per_player_extremum:among"));
+    }
+    let mut of = (*count.of).clone();
+    if of.relation.is_some() {
+        return Err(operand("amount", "per_player_extremum:relation"));
+    }
+    of.relation = Some(Box::new(ast::ObjectRelation::EventResult(Box::new(
+        ast::ObjectRelationEventResult {
+            period: None,
+            who: None,
+            event: ast::ObjectRelationEventResultEvent::Discard,
+            scope: ast::ObjectRelationEventResultScope::ThisWay,
+        },
+    ))));
+    let Some(Amount::Count {
+        set:
+            SetExpr::Result {
+                step,
+                mut filter,
+                destination,
+            },
+    }) = linked_count(cx, &of)?
+    else {
+        return Err(operand("amount", "per_player_extremum:result"));
+    };
+    let member = cx.vars.bind();
+    filter.0.push(kir::Atom::ControlledBy {
+        player: PlayerExpr::Is {
+            who: Ref::BoundVar { id: member.id() },
+        },
+    });
+    Ok(Amount::Greatest {
+        var: member.id(),
+        over: kir::Domain::Players { players },
+        of: Box::new(Amount::Count {
+            set: SetExpr::Result {
+                step,
+                filter,
+                destination,
+            },
+        }),
+    })
+}
+
 /// CR 603.2, 608.2c: lower the account's quantity producer. A local
 /// discard yields its actual count in the same sequence (CR 701.9).
 pub(super) fn counted(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Amount, Failure> {

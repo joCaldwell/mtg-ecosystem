@@ -305,7 +305,14 @@ fn result_cards(
                 .filter(|current| !hidden_zone(current.zone))
                 .map(|_| txn.object_before(object))
                 .transpose()?;
-            if txn.damage_fact_matches(filter, you, None, current.as_ref().unwrap_or(facts)) {
+            let facts = current.as_ref().unwrap_or(facts);
+            // CR 108.4a: a card that isn't a permanent is controlled by
+            // its owner, so a discarded card by the player who discarded it.
+            if controllers
+                .as_ref()
+                .is_none_or(|players| players.contains(&facts.controller))
+                && txn.damage_fact_matches(&printed, you, None, facts)
+            {
                 matching.push(object);
             }
         }

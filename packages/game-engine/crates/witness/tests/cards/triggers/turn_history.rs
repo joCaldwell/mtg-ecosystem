@@ -78,6 +78,17 @@ fn trigger_turn_history_ordinals_once_per_turn_draws_and_sacrifices() {
     check(&g, &format!("hand 0={h0}; zone 3=B"));
     exec(&mut g, "play 5 t=3 pay=9 check");
     check(&g, &format!("zone 3=G1; hand 0={}", h0 - 1));
+    // CR 603.10a: dying beside a Bears, it still looks back and draws once.
+    mtg_witness::run(
+        &[
+            MORBID_OPPORTUNIST,
+            record!("0230de18-8d15-4cfa-9d42-7ccddd9f9570"),
+        ],
+        "0B Morbid Opportunist; 1B Grizzly Bears; 0H Supreme Verdict; 0B Plains*2; 0B Island*2; \
+         libs Island*6",
+        "play 2 pay=3,4,5,6 prio; settle",
+        "zone 0=G0; zone 1=G1; hand 0=1",
+    );
 
     // Faerie Mastermind: opponent's 2nd draw via Sign in Blood triggers once (opponent 2, controller 1).
     let g = mtg_witness::run(

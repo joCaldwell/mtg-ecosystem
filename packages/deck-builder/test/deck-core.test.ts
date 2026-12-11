@@ -5,9 +5,12 @@ import { CardResolutionError, lintProse, resolveCard, resolveCards, suggestNames
 import { cardHistory, getLogEntry, markReviewed, unreviewedCount } from "../src/deck/log.ts";
 import { applyChanges, undo } from "../src/deck/membership.ts";
 import { acceptItems, applyReview, createProposal, undoReview, getProposal, listProposals, pendingItemIds, rejectItems } from "../src/deck/proposals.ts";
-import { toRow } from "../src/ingest.ts";
+import { ingestCards, toRow } from "../src/ingest.ts";
 import { createSlot, createTag, deleteSlot, getDeck, organizeCard, setDeckCategory } from "../src/deck/service.ts";
 import { OWNER } from "./actors.ts";
+import { tokenPrintings } from "../src/deck/tokens.ts";
+import { ServiceError } from "../src/errors.ts";
+import { FIXTURES } from "./fixtures.ts";
 import { AGENT, add, cut, newDeck, testDb } from "./helpers.ts";
 
 const db = testDb();
@@ -193,4 +196,15 @@ test("a review applies kept and skipped changes across proposals in one act, and
   const c = createProposal(db, AGENT, id, { items: [{ action: "cut", oracle_id: "id-forest", reason: "Still too many." }] });
   assert.match(undoReview(db, OWNER, id, again).join(), /already waiting/);
   assert.deepEqual([pendingItemIds(db, OWNER, b).length, pendingItemIds(db, OWNER, c).length], [0, 1]);
+});
+
+test("token printings name each creator's tokens as facts only, for a capped list of Oracle IDs", () => {
+  const db = testDb(), creator = "0b5d2a6e-1c3f-4e8a-9d7b-2f6c8e1a4b3d", token = { oracle_id: "t-1", name: "Goblin", kind: "token", type_line: "Token Creature — Goblin",
+    oracle_text: "", power: "1", toughness: "1", colors: "R", image_small: null, image_normal: "n.jpg", image_art_crop: null, artist: "A" };
+  ingestCards(db, [...FIXTURES, { ...FIXTURES[0]!, oracle_id: creator, name: "Goblin Maker" }]);
+  db.prepare("INSERT INTO token_catalog VALUES (?, ?)").run("t-1", JSON.stringify(token));
+  db.prepare("INSERT INTO card_token_links VALUES (?, ?)").run(creator, "t-1");
+  const { kind: _k, image_small: _s, image_art_crop: _a, artist: _r, ...facts } = token;
+  assert.deepEqual(tokenPrintings(db, [creator, creator]), { creators: { [creator]: [facts] } });
+  assert.throws(() => tokenPrintings(db, Array.from({ length: 101 }, (_, i) => creator.replace(/.{3}$/, String(i).padStart(3, "0")))), ServiceError);
 });

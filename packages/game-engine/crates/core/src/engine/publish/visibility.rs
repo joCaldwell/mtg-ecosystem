@@ -1138,6 +1138,9 @@ fn visible_to(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
     }) {
         return true;
     }
+    if txn.cost_revealed(object.id) {
+        return true;
+    }
     // CR 701.22a, 701.23a, 701.25a: only the player searching, scrying
     // or surveiling sees the library cards of their own choice, while it
     // waits; no position or other card is published.
@@ -1676,6 +1679,12 @@ fn object_core(
             name: token.definition.name.clone(),
             keywords: token.definition.keywords.clone(),
             mana_template,
+            // CR 708.2: a face-down token shows no printing.
+            creator_oracle_id: if object.face_down {
+                None
+            } else {
+                txn.token_creator_oracle_id(token)?
+            },
         })
     } else {
         None

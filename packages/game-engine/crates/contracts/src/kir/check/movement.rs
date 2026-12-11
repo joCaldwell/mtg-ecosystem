@@ -133,9 +133,13 @@ fn amount_names(amount: &Amount, named: Ref) -> bool {
         | Amount::CountersOn { object: of, .. }
         | Amount::BlockersOf { object: of, .. } => *of == named,
         Amount::Count { set }
-        | Amount::Greatest { set, .. }
+        | Amount::Greatest {
+            over: Domain::Objects { set },
+            ..
+        }
         | Amount::Distinct { set, .. }
         | Amount::Total { set, .. } => set_names(set, named),
+        Amount::Greatest { of, .. } => amount_names(of, named),
         Amount::Times { of, .. } | Amount::Half { of, .. } => amount_names(of, named),
         Amount::Sum { terms } => terms.iter().any(|term| amount_names(term, named)),
         Amount::Difference {

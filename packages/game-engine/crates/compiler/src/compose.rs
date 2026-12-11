@@ -138,12 +138,6 @@ fn check_block_fields(fields: &[(&str, bool)]) -> Result<(), Failure> {
     }
 }
 
-/// A trigger executes its printed effects, or returns its linked exile.
-enum TriggerBody<'a> {
-    Effects(&'a [ast::Sentence]),
-    ReturnFromLinkedExile,
-}
-
 /// Where a static's quoted abilities lower: the static's block, its
 /// installed tree and printed line, and the block's variable ids.
 struct QuotedSite<'a> {
@@ -405,13 +399,7 @@ fn quoted_trigger(
     let modifiers = ast::TriggerModifiers::default();
     let lower = |sentences: &[ast::Sentence]| {
         trigger(
-            site.card,
-            event,
-            &modifiers,
-            TriggerBody::Effects(sentences),
-            None,
-            site.block,
-            site.vars,
+            site.card, event, &modifiers, sentences, None, site.block, site.vars,
         )
     };
     let mut lowered = lower(&peeled.sentences)?;
@@ -777,7 +765,7 @@ fn trigger(
     card: &Card<'_>,
     event: &ast::Trigger,
     modifiers: &ast::TriggerModifiers,
-    body: TriggerBody<'_>,
+    effects: &[ast::Sentence],
     condition: Option<(&ast::Condition, &[crate::resolution::RefEntry])>,
     block: usize,
     vars: &VarIds,
@@ -805,7 +793,7 @@ fn trigger(
             Ok((nth, matches!(per, Some(ast::LitPlayer::Player))))
         })
         .transpose()?;
-    let mut ability = trigger_event(card, event, body, condition, block, vars)?;
+    let mut ability = trigger_event(card, event, effects, condition, block, vars)?;
     let TriggerCondition::Event {
         your_turn: window, ..
     } = &mut ability.condition;
@@ -848,7 +836,7 @@ fn trigger(
 fn trigger_event(
     card: &Card<'_>,
     trigger: &ast::Trigger,
-    body: TriggerBody<'_>,
+    effects: &[ast::Sentence],
     condition: Option<(&ast::Condition, &[crate::resolution::RefEntry])>,
     block: usize,
     vars: &VarIds,
@@ -890,31 +878,13 @@ fn trigger_event(
         *intervening_if = Some(clause.clone());
     }
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
-    match body {
-        TriggerBody::ReturnFromLinkedExile => {
-            if !matches!(condition.pattern(), EventPattern::LeavesBattlefield { object, without_dying: false }
-                if *object == kir::Pred::source())
-            {
-                return Err(unsupported(
-                    "compose.block",
-                    "trigger:linked-exile:return-event",
-                ));
-            }
-            program.instructions.push(Instruction::Kernel {
-                node: kir::Node::Do(kir::Verb::ReturnFromLinkedExile),
-                source_block: source_block(block)?,
-            });
-        }
-        TriggerBody::Effects(effects) => {
-            if let [sentence] = effects
-                && let Some(pump) = events::object_effect(condition.pattern(), sentence, block)?
-            {
-                program.instructions.push(pump);
-            } else {
-                let clause = intervening.as_ref().ok().and_then(Option::as_ref);
-                triggered_effects(&condition, clause, effects, block, &mut program, vars)?;
-            }
-        }
+    if let [sentence] = effects
+        && let Some(pump) = events::object_effect(condition.pattern(), sentence, block)?
+    {
+        program.instructions.push(pump);
+    } else {
+        let clause = intervening.as_ref().ok().and_then(Option::as_ref);
+        triggered_effects(&condition, clause, effects, block, &mut program, vars)?;
     }
     intervening?;
     let functioning_zone = condition.pattern().functioning_zone().ok_or_else(|| {
@@ -931,9 +901,7 @@ fn trigger_event(
         program,
     };
     // CR 113.6m: an effect moving this card "from your graveyard".
-    if let TriggerBody::Effects(effects) = body
-        && moves_own_card_from_graveyard(effects)
-    {
+    if moves_own_card_from_graveyard(effects) {
         ability.functioning_zone = FunctioningZone::Graveyard;
         if !ability.moves_own_graveyard_card() {
             return Err(unsupported("compose.effects", "graveyard ability shape"));
@@ -1288,7 +1256,6 @@ fn compose_face(
     };
     // CR 115.3: each printed block announces its own target occurrences.
     let mut slots = BTreeMap::new();
-    let exile_pair = linked_exile::pair(&typed_blocks);
     let mut has_mode_cost = false;
     for (block, ability) in canonical.into_iter().enumerate() {
         let refs = resolution.block_refs(block)?;
@@ -2327,13 +2294,7 @@ fn compose_face(
                             |sentences| {
                                 direct_sentences(sentences)?;
                                 trigger(
-                                    &card,
-                                    event,
-                                    &modifiers,
-                                    TriggerBody::Effects(sentences),
-                                    condition,
-                                    block,
-                                    &vars,
+                                    &card, event, &modifiers, sentences, condition, block, &vars,
                                 )
                             },
                             |a: &mut TriggeredAbility| &mut a.program,
@@ -2359,33 +2320,10 @@ fn compose_face(
                         trigger: None,
                     };
                     // Read the original payment and body before peeling control.
-                    let ability = if exile_pair.is_some_and(|(_, leave)| leave == block) {
-                        if !line.ends_with(", return the exiled card to the battlefield under its owner's control.")
-                            && !line.ends_with(", return the exiled card to the battlefield under its owner’s control.")
-                        {
-                            return Err(unsupported("compose.block", "trigger:linked-exile:printed-return"));
-                        }
-                        trigger(
-                            &card,
-                            event,
-                            &modifiers,
-                            TriggerBody::ReturnFromLinkedExile,
-                            condition,
-                            block,
-                            &vars,
-                        )?
-                    } else {
+                    let ability = {
                         let peeled = control::peel(effects)?;
                         let lower = |sentences: &[ast::Sentence]| {
-                            trigger(
-                                &card,
-                                event,
-                                &modifiers,
-                                TriggerBody::Effects(sentences),
-                                condition,
-                                block,
-                                &vars,
-                            )
+                            trigger(&card, event, &modifiers, sentences, condition, block, &vars)
                         };
                         let mut ability = lower(&peeled.sentences)?;
                         // CR 603.2, 608.2c: a resolving "if" may read the
@@ -2417,9 +2355,6 @@ fn compose_face(
                         ability
                     };
                     let mut ability = ability;
-                    if exile_pair.is_some_and(|(enter, _)| enter == block) {
-                        linked_exile::mark_exile(&mut ability)?;
-                    }
                     if producer {
                         linked_exile::mark_producer(&mut ability.program.instructions)?;
                     }

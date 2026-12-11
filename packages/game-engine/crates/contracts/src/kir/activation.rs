@@ -11,9 +11,6 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "measure", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Measure {
-    /// CR 102.2-102.3, 109.5: the most phased-in permanents satisfying
-    /// `filter` that any one opponent of the activator controls.
-    OpponentControls { filter: Pred },
     /// CR 201.2: the most phased-in permanents the activator controls
     /// satisfying `filter` that share one name.
     SharedName { filter: Pred },

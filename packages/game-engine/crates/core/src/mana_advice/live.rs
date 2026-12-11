@@ -12,8 +12,8 @@ use mtg_contracts::{
 };
 use mtg_view::{
     Action, Answer, Candidate, ManaAbilityIdentity, ManaPool, ObjectHandle, Observation, PayAnswer,
-    PayStep, PermittedView, Reason, ResolvedChange, Shape, StackHandle, VisibleEffect,
-    VisibleObject, VisibleStackEntry, Zone,
+    PayStep, PermittedView, Reason, ResolvedChange, Shape, StackHandle, VisibleAbility,
+    VisibleEffect, VisibleObject, VisibleStackEntry, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -40,7 +40,8 @@ pub struct ActivationAdvice {
     pub pool_after: ManaPool,
 }
 
-/// A preview for the current outer spell payment (CR 601.2g–h).
+/// A preview for the viewer's current mana payment: a spell or ability being
+/// put on the stack, or a payment while the top entry resolves.
 pub fn payment_advice(catalog: &Catalog, observation: &Observation) -> Option<PaymentAdvice> {
     advice(catalog, observation, MAX_STEPS)
 }
@@ -72,37 +73,48 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
     {
         return None;
     }
+    // The anchor is the entry this payment belongs to: the spell or ability
+    // being put on the stack (CR 601.2g-h, 602.2b) or, mid-resolution, the
+    // resolving entry (CR 608.2d, 118.12).
     let entry = view.stack.last()?;
     let stack = entry.handle.as_ref()?;
     work.charge(view.stack.len() + view.objects.len())?;
-    if entry.cast_complete
-        || entry.spell_copy
-        || entry.triggered.is_some()
-        || entry.ability.is_some()
-        || entry.controller != view.viewer
-        || view
-            .stack
-            .iter()
-            .filter(|row| !row.cast_complete && row.spell.is_some())
-            .count()
-            != 1
-    {
-        return None;
-    }
-    let spell_handle = entry.spell.as_ref()?;
     let mut objects = BTreeMap::new();
     for (index, object) in view.objects.iter().enumerate() {
         if objects.insert(&object.handle.0, (index, object)).is_some() {
             return None;
         }
     }
-    let (_, spell) = *objects.get(&spell_handle.0)?;
-    if spell.zone != Zone::Stack || spell.controller != view.viewer || spell.token.is_some() {
+    let incomplete = |spell: bool| {
+        view.stack
+            .iter()
+            .filter(|row| !row.cast_complete && (!spell || row.spell.is_some()))
+            .count()
+    };
+    if entry.cast_complete {
+        if incomplete(false) != 0 {
+            return None;
+        }
+    } else if entry.controller != view.viewer || entry.triggered.is_some() {
         return None;
-    }
-    let definition = active_face(catalog, spell)?;
-    if !mana_only_cast(definition, entry, &mut work)? {
-        return None;
+    } else if let Some(ability) = &entry.ability {
+        if incomplete(false) != 1
+            || !mana_only_activation(catalog, &objects, ability, entry, &mut work)?
+        {
+            return None;
+        }
+    } else {
+        if entry.spell_copy || incomplete(true) != 1 {
+            return None;
+        }
+        let (_, spell) = *objects.get(&entry.spell.as_ref()?.0)?;
+        if spell.zone != Zone::Stack || spell.controller != view.viewer || spell.token.is_some() {
+            return None;
+        }
+        let definition = active_face(catalog, spell)?;
+        if !mana_only_cast(definition, entry, &mut work)? {
+            return None;
+        }
     }
 
     work.charge(1 + cost.colored.len() + pool.restricted.len())?;
@@ -188,6 +200,29 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
         stack: stack.clone(),
         activations,
     })
+}
+
+/// CR 602.2b: a printed ability whose whole cost is mana, with no hybrid
+/// or mode left to read; any other activation needs manual control.
+fn mana_only_activation(
+    catalog: &Catalog,
+    objects: &BTreeMap<&String, (usize, &VisibleObject)>,
+    ability: &VisibleAbility,
+    entry: &VisibleStackEntry,
+    work: &mut Work,
+) -> Option<bool> {
+    let index = ability.ability.printed_index()?;
+    let (_, source) = *objects.get(&ability.source.current.as_ref()?.0)?;
+    let activated = active_face(catalog, source)?
+        .activated
+        .get(index as usize)?;
+    work.charge(1 + activated.cost.0.len())?;
+    Some(
+        activated.modal.is_none()
+            && activated.hybrid_mana.is_empty()
+            && entry.hybrid_colors.is_empty()
+            && (activated.cost.0.iter()).all(|term| matches!(term, CostTerm::Mana { .. })),
+    )
 }
 
 fn mana_only_cast(
@@ -706,6 +741,7 @@ fn mana_tap(event: &EventPattern, work: &mut Work) -> Option<bool> {
         | EventPattern::Sacrifices { .. }
         | EventPattern::Discards { .. }
         | EventPattern::LandPlayed { .. }
+        | EventPattern::Moves { .. }
         | EventPattern::LeavesBattlefield { .. }
         | EventPattern::Blocks { .. }
         | EventPattern::BecomesBlocked { .. }

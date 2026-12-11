@@ -457,7 +457,7 @@ fn greatest_stat(
 fn announced_x(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quantity>, String> {
     match &entry.kind {
         StackKind::Triggered {
-            witness: TriggerEventWitness::ZoneChange { member, change },
+            witness: TriggerEventWitness::ZoneChange { member, change, .. },
             ..
         } if entry.source == Some(change.successor) => {
             txn.state.rules.history.entry_x(member, change).map(Some)
@@ -503,16 +503,19 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
         // CR 608.2h: the greatest current power or toughness (CR 613.4)
         // or mana value (CR 202.3) among the matching permanents. Zero
         // when none match, and never below zero (CR 107.1b).
-        Amount::Greatest {
-            set:
+        greatest @ Amount::Greatest { .. }
+            if let Some((
                 SetExpr::Matching {
                     zone: zone @ ZoneExpr::Battlefield,
                     filter,
                 },
-            stat,
-        } => Ok(txn
-            .greatest_stat(txn.kernel_set(frame, zone, filter)?.0, *stat)?
-            .max(Quantity::zero())),
+                stat,
+            )) = greatest.greatest_stat() =>
+        {
+            Ok(txn
+                .greatest_stat(txn.kernel_set(frame, zone, filter)?.0, stat)?
+                .max(Quantity::zero()))
+        }
         // CR 122.1, 608.2h: the source's counters now, or as it last
         // existed on the battlefield.
         Amount::CountersOn {
