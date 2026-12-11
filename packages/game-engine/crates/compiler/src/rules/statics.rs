@@ -1126,10 +1126,10 @@ fn host_filter_fold(
             ..
         } = &mut a.effect
         else {
-            return Err(gap("conditional:is_filter:subject"));
+            return Err(gap("conditional:is_filter:effect"));
         };
         let Some(rest) = affects.attachment() else {
-            return Err(gap("conditional:is_filter:subject"));
+            return Err(gap("conditional:is_filter:effect"));
         };
         let mut atoms = held.clone();
         atoms.extend(rest.iter().filter(|atom| !held.contains(atom)).cloned());
