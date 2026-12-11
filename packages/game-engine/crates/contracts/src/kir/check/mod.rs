@@ -217,7 +217,11 @@ fn target_stat_bound(atom: &Atom) -> bool {
     )
 }
 
-pub(super) fn audit_target_predicate(filter: &Pred, graveyard: bool) -> Result<(), KirError> {
+pub(super) fn audit_target_predicate(
+    filter: &Pred,
+    graveyard: bool,
+    event: Option<&TriggerCondition>,
+) -> Result<(), KirError> {
     if filter.0.is_empty() {
         return unaudited("empty target predicate");
     }
@@ -232,7 +236,7 @@ pub(super) fn audit_target_predicate(filter: &Pred, graveyard: bool) -> Result<(
     filter
         .0
         .iter()
-        .try_for_each(|atom| battlefield_target_atom(atom, true))
+        .try_for_each(|atom| battlefield_target_atom(atom, true, event))
 }
 
 /// The evergreen keywords a battlefield target filter may test.
@@ -265,8 +269,13 @@ pub fn target_filter_keyword(keyword: KeywordAbility) -> bool {
 /// keyword terms, evaluated on the permanent's current derived facts at
 /// announcement and again at resolution (CR 110.5, 506.4, 509.1g,
 /// 613.1d-f). Stat bounds are [`target_bound`]s. "Another" (`IsNot` the source) is a
-/// top-level conjunct; controller terms use the target domain instead.
-fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
+/// top-level conjunct. Controller terms use the target domain, except a
+/// player the trigger's `event` supplies.
+fn battlefield_target_atom(
+    atom: &Atom,
+    top: bool,
+    event: Option<&TriggerCondition>,
+) -> Result<(), KirError> {
     match atom {
         Atom::Type { .. }
         | Atom::NotType { .. }
@@ -302,6 +311,14 @@ fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
         Atom::IsNot {
             object: Ref::Source,
         } if top => Ok(()),
+        // CR 603.3d, 608.2b: the trigger's binding freezes the player, so
+        // announcement and the resolution recheck read the same one.
+        Atom::ControlledBy {
+            player:
+                PlayerExpr::Is {
+                    who: Ref::EventPlayer { role },
+                },
+        } if top && event.is_some_and(|event| event_supplies(event, *role)) => Ok(()),
         Atom::Counters { counter, value, .. }
             if !value.is_negative() && counter.as_ref().is_none_or(CounterKind::admitted) =>
         {
@@ -325,7 +342,7 @@ fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
             alternatives
                 .iter()
                 .flat_map(|alternative| &alternative.0)
-                .try_for_each(|atom| battlefield_target_atom(atom, false))
+                .try_for_each(|atom| battlefield_target_atom(atom, false, None))
         }
         _ => unaudited("battlefield target predicate atom"),
     }
@@ -3737,7 +3754,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Atom::OwnedBy {
                     player: PlayerExpr::Is { who: Ref::BoundVar { id } },
                 } if bound_player(bound, *id) => {}
-                Atom::Counters { .. } => battlefield_target_atom(atom, true)?,
+                Atom::Counters { .. } => battlefield_target_atom(atom, true, None)?,
                 // CR 608.2h: a battlefield set the step reads as it is
                 // performed measures X or an object the site names first.
                 Atom::Power { value, .. }

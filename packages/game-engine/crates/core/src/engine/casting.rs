@@ -865,7 +865,7 @@ fn spell_proposal_obstacle(
         return Ok(Some("no payable additional cost"));
     }
     // A spell names no battlefield source, so no target excludes one.
-    if !txn.has_target_domain(program, player, source, None)? {
+    if !txn.has_target_domain(program, player, source, None, None)? {
         return Ok(Some("no legal target for this proposal"));
     }
     Ok(None)

@@ -91,7 +91,7 @@ pub(super) fn lower(
                     } else {
                         TargetRequirement::Permanent
                     };
-                    bind_printed_target(cx.program, cx.slots, what, requirement)?
+                    printed_target(cx, what, requirement)?
                 }
                 _ => return Err(reject("to")),
             };
@@ -114,12 +114,7 @@ pub(super) fn lower(
         Some(ast::DamagePreventionBy::ObjectRef(what)) => Some(match &**what {
             ast::ObjectRef::Target(_) => PreventionSources::One {
                 object: kir::Ref::Target {
-                    slot: bind_printed_target(
-                        cx.program,
-                        cx.slots,
-                        what,
-                        TargetRequirement::AdmittedCreature,
-                    )?,
+                    slot: printed_target(cx, what, TargetRequirement::AdmittedCreature)?,
                 },
             },
             ast::ObjectRef::Each(each) => PreventionSources::Matching {

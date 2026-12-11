@@ -1,5 +1,5 @@
 //! CAP-98: one filter-term lowering read at every site.
-//! CR 205.3, 607.2d, 608.2c-d, 608.2h, 611.2c, 611.3a, 903.3.
+//! CR 205.3, 603.3d, 607.2d, 608.2b-d, 608.2h, 611.2c, 611.3a, 903.3.
 use mtg_witness::{exec, record, run_cases, setup};
 
 const BASTION_PROTECTOR: &str = record!("858f53ef-3fec-4aa0-867d-b7f040614b3c");
@@ -10,6 +10,8 @@ const CRIPPLING_FEAR: &str = record!("e7a7ba65-ad14-41d5-889b-9bbeae9ab3f7");
 const KNOW_NO_FEAR: &str = record!("0ea6d165-2c30-41a4-8829-6d0510afc03f");
 const FELL_THE_MIGHTY: &str = record!("1fbb2a7c-8093-4729-b8fe-cf032d99470f");
 const UNLIVING_PSYCHOPATH: &str = record!("038463c8-d2e1-4e7b-829d-67a744ae2660");
+const TRYGON_PREDATOR: &str = record!("c744b5f4-fbcf-48b8-9d60-5e9c6ac297e0");
+const THE_WASP: &str = record!("4b706959-ea38-4808-870a-7c35d83f7ab2");
 
 /// CR 903.3, 611.3a: "commander creatures" in a static's scope; CR 608.2c-d:
 /// "that aren't of the chosen type" reads the resolution's choice.
@@ -110,5 +112,24 @@ fn bound_by_the_source() {
         "act 0; pay 1; settle; act 0; pay 2; settle; act 0.1; chk has_offer=4; chk no_offer=5; \
          t 4; pay 3; settle",
         "pt 0=2/2; zone 4=G1; zone 5=B",
+    );
+}
+
+/// CR 603.3d, 608.2b: "that player controls" and "defending player
+/// controls" name the player the trigger bound; only that player's
+/// permanents are offered.
+#[test]
+fn controlled_by_the_bound_player() {
+    mtg_witness::run(
+        &[TRYGON_PREDATOR],
+        "0B Trygon Predator; 1B Sol Ring; 2B Sol Ring; libs Island*8",
+        "atk 0->1; to_choice; chk has_offer=1; chk no_offer=2; t 1; to_choice; flag y; settle",
+        "zone 1=G1; zone 2=B",
+    );
+    mtg_witness::run(
+        &[THE_WASP],
+        "0B The Wasp, Winsome Avenger; 1B Grizzly Bears; 2B Grizzly Bears; libs Island*8",
+        "atk 0->2; to_choice; chk has_offer=2; chk no_offer=1; t 2; settle",
+        "tap 2=y; tap 1=n",
     );
 }

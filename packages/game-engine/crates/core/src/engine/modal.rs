@@ -231,7 +231,13 @@ fn legal_selections<'a>(
             return None;
         }
         let legal = txn
-            .has_target_domain(program, player, source, source_object)
+            .has_target_domain(
+                program,
+                player,
+                source,
+                source_object,
+                entry.and_then(|entry| entry.kind.event_binding().ok()),
+            )
             .and_then(|has_targets| match entry {
                 Some(entry) if has_targets => can_pay_mode(txn, entry, key),
                 _ => Ok(has_targets),

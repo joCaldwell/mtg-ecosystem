@@ -172,6 +172,27 @@ pub(crate) fn each_other_player(player: &ast::PlayerRef) -> bool {
         )
 }
 
+/// CR 601.2c, 608.2b: a printed target, with the player its filter's
+/// "that player" or "defending player" resolved to.
+fn printed_target(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    requirement: TargetRequirement,
+) -> Result<u32, Failure> {
+    let controller = match crate::operands::target_occurrence(what) {
+        Ok((printed, ..)) if printed.control == Some(ast::ObjectFilterControl::ThatPlayer) => {
+            Some(referent::filter_controller(cx, printed)?)
+        }
+        Ok((printed, ..)) => printed
+            .controlled_by
+            .as_deref()
+            .map(|who| pilot_player(cx, who))
+            .transpose()?,
+        Err(_) => None,
+    };
+    bind_printed_target(cx.program, cx.slots, what, requirement, controller.as_ref())
+}
+
 fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr, Failure> {
     if let Some(path) = crate::references::player_path(who)
         && let Some(id) = cx.vars.named(&path)
@@ -324,7 +345,7 @@ fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Fai
         }
         ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_) => Ok(Ref::Source),
         ast::ObjectRef::Target(_) => Ok(Ref::Target {
-            slot: bind_printed_target(cx.program, cx.slots, object, TargetRequirement::Permanent)?,
+            slot: printed_target(cx, object, TargetRequirement::Permanent)?,
         }),
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::resolve(cx, object),
         // CR 601.2h, 602.2b: the one object the invocation's cost acted on,
@@ -841,7 +862,7 @@ pub(crate) fn append_spell_effects(
         if target_group::counted(object) {
             declared = Some(object);
         } else {
-            bind_printed_target(program, slots, object, TargetRequirement::Permanent)?;
+            bind_printed_target(program, slots, object, TargetRequirement::Permanent, None)?;
         }
         if program.has_optional_targets() {
             return Err(reject());
