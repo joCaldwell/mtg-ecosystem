@@ -310,7 +310,7 @@ pub(super) struct TokenCopyView {
 /// (its origin's key) satisfies `holds`. A copied ability runs the copied
 /// card's program, so the creator's own card, face, zone and face-down
 /// status never change the answer (CR 707.2, 708.2a, 712.15).
-fn creator_program_holds(
+pub(super) fn creator_program_holds(
     txn: &RulesTxn,
     origin: Option<&TokenOrigin>,
     holds: &mut dyn FnMut(&SpellProgram) -> bool,
