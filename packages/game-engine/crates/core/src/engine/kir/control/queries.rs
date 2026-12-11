@@ -356,7 +356,11 @@ fn bound_set(
     filter: &Pred,
 ) -> Result<Vec<ObjectId>, String> {
     let mut owners = vec![];
-    let mut rest = bound_values(task, filter)?;
+    // CR 608.2b: a comparison an illegal target would supply matches nothing.
+    let Resolved::Present(mut rest) = txn.measured_filter(task, &bound_values(task, filter)?)?
+    else {
+        return Ok(vec![]);
+    };
     let excluded = super::pool_exclusions(task, &mut rest)?;
     rest.0.retain(|atom| match atom {
         Atom::OwnedBy {

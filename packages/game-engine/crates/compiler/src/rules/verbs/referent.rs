@@ -69,8 +69,34 @@ pub(super) fn event_members(object: &ast::ObjectRef) -> Result<Option<SetExpr>, 
 /// CR 301.5, 303.4, 608.2c: a battlefield "all"/"each" set whose printed
 /// "attached to it" names the permanent the account resolved the pronoun
 /// to, read as the set is. Any other set lowers unchanged.
-pub(super) fn board_set(cx: &StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
-    let filter = match what {
+pub(super) fn board_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
+    let mut plain = what.clone();
+    let measured = match (what, &mut plain) {
+        (ast::ObjectRef::All(printed), ast::ObjectRef::All(set)) => {
+            super::measured_properties(cx, &printed.filter, &mut set.filter, None)?
+        }
+        (ast::ObjectRef::Each(printed), ast::ObjectRef::Each(set)) => {
+            super::measured_properties(cx, &printed.filter, &mut set.filter, None)?
+        }
+        _ => vec![],
+    };
+    Ok(match unmeasured_board_set(cx, what, &plain)? {
+        SetExpr::Matching { zone, mut filter } => {
+            filter.0.extend(measured);
+            SetExpr::Matching { zone, filter }
+        }
+        set => set,
+    })
+}
+
+/// `printed` answers referent lookups (the account is keyed by the printed
+/// node); `what` is the copy to lower, its measured properties removed.
+fn unmeasured_board_set(
+    cx: &StepCx<'_>,
+    printed: &ast::ObjectRef,
+    what: &ast::ObjectRef,
+) -> Result<SetExpr, Failure> {
+    let filter = match printed {
         ast::ObjectRef::All(set) => &set.filter,
         ast::ObjectRef::Each(set) => &set.filter,
         _ => return lower_board_set(what, cx.context),

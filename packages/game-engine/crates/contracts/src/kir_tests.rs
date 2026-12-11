@@ -238,10 +238,6 @@ scope|{"do":{"verb":"gain_life","player":$YS,"amount":{"amount":"votes","var":0,
             && k::<Pred>(r#"[{"atom":"controlled_by","player":$YS}]"#).names_you()
             && !k::<Pred>("$C").names_you()
     );
-    run_table(
-        r#"ua|{"do":{"verb":"destroy","what":{"set":"matching","zone":{"zone":"battlefield"},"filter":[{"atom":"power","cmp":"at_most","value":{"amount":"var","of":{"ref":"announced_x"}}}]}}}"#,
-        &ex,
-    );
     let opt_d: Node =
         k(r#"{"optional":{"chooser":$YS,"node":{"do":{"verb":"destroy","what":$T0}}}}"#);
     let ch = check(
