@@ -1,5 +1,5 @@
 import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
-import { commanderDamageBadge, commanderTaxMark, counterBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge } from '@multiverse/game-ui/badges';
+import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { liveEffects, type EffectNames } from './live-effects.ts';
@@ -217,9 +217,8 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       marks: [
         ...(tax ? [tax] : []),
         ...(foretold !== null ? [foretoldMark(foretold, view.turn.number > foretold)] : []),
-        ...(object.marked_damage !== '0' ? [{ key: 'damage', short: 'Dmg', label: 'Damage marked', value: object.marked_damage, tone: 'bad' as const }] : []),
-        ...(blocking.has(object.handle) ? [{ key: 'blocking', short: 'Blk', tone: 'accent' as const,
-          label: `Blocking ${blocking.get(object.handle)!.map((h) => faceOf(byHandle.get(h), printed, images).name).join(', ')}` }] : []),
+        ...(object.marked_damage !== '0' ? [damageBadge(object.marked_damage)] : []),
+        ...(blocking.has(object.handle) ? [blockingBadge(blocking.get(object.handle)!.map((h) => faceOf(byHandle.get(h), printed, images).name))] : []),
       ],
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
       ...(facts.length ? { facts } : {}),

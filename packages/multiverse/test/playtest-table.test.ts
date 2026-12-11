@@ -20,7 +20,7 @@ const cards: Record<string, TableCard> = {
 };
 
 function object(id: string, oracle_id: string, extra: Partial<TableObject> = {}): TableObject {
-  return { id, oracle_id, token: false, role: "card", owner: 0, controller: 0, tapped: false, face: 0, face_down: false, summoning_sick: false,
+  return { id, oracle_id, token: false, role: "card", owner: 0, controller: 0, tapped: false, face: 0, face_down: false,
     row: "creatures", counters: {}, power: null, toughness: null, attached_to: null, cast_count: 0, attacking: null, control: [], ...extra };
 }
 
@@ -546,4 +546,35 @@ test("a recorded effect reaches the shared Effects panel and marks, lit from its
   const [effect] = buildModel(view, options).effects!;
   assert.deepEqual([effect!.source.name, effect!.source.id, effect!.affects, effect!.cards, effect!.seats, effect!.mark],
     ["Test Instant", "bolt", "Test Creature, Opponent 1", ["bear"], ["opponent:1"], { icon: "up", tone: "good" }]);
+});
+
+test("a permanent that entered this turn says so, and a roll reads as the live log words it", () => {
+  const view = table([object("c", "creature", { entered: { turn: 1, seat: 0 } })], { battlefield: ["c"] }, [opponent(1)]);
+  assert.equal(cardMaker(view, options)("c").facts![0], "Entered this turn");
+  const roll = { step: 1, turn: 1, seat: 1, kind: "roll", roll: { kind: "coin", coins: [{ heads: true, won: true }] } } as LogEntry;
+  assert.equal(lineText(describe(view.session, roll)), "Opponent 1 flipped a coin: heads (won)");
+});
+test("a drop on an attacker blocks it, the blocker names it, and marked damage steps on the counter panel", () => {
+  const view = table([object("x", "creature", { owner: 1, controller: 1, attacking: 0 }), object("b", "walker"), object("c", "walker", { blocking: ["x"], damage: 2 })],
+    { battlefield: ["x", "b", "c"] }, [opponent(1)]);
+  const { play, sent } = recorder(view);
+  play.adapter.move(["b"], { zone: "battlefield", card: "x" });
+  play.adapter.adjustCounter!(["b"], play.adapter.counterKinds!("b")[0]!.key, 1);
+  assert.deepEqual(sent, [{ type: "block", ids: ["b"], attackers: ["x"] }, { type: "damage", ids: ["b"], delta: 1 }]);
+  assert.deepEqual(cardMaker(view, options)("c").marks!.map((m) => m.label), ["Damage marked", "Blocking Test Creature"]);
+});
+test("a card's printed abilities go on the stack, where one shows its source and copies or resolves as an ability", () => {
+  const elf = { oracle_id: "elf", name: "Test Elf", faces: [], oracle_text: "Landfall — Whenever a land enters, draw a card.\n{T}: Add {G}. (Reminder.)" };
+  const view = table([object("e", "elf"), object("a", "elf", { ability: { kind: "activated", text: "{T}: Add {G}." } })], { battlefield: ["e"], stack: ["a"] });
+  view.session.cards.elf = elf;
+  const { play, sent } = recorder(view);
+  const menu = play.adapter.menu({ id: "e", ids: ["e"], group: ["e"], zone: "battlefield" });
+  menu.find((item) => item.id === "activated")!.items![0]!.onSelect!();
+  menu.find((item) => item.id === "triggered")!.items![0]!.onSelect!();
+  play.adapter.menu({ id: "a", ids: ["a"], group: ["a"], zone: "stack" }).find((item) => item.id === "copy-ability")!.onSelect!();
+  assert.deepEqual(sent, [{ type: "ability", source: "e", kind: "activated", text: "{T}: Add {G}." },
+    { type: "ability", source: "e", kind: "triggered", text: "Landfall — Whenever a land enters, draw a card." },
+    { type: "ability", source: "a", kind: "activated", text: "{T}: Add {G}." }]);
+  const { name, typeLine, text } = cardMaker(view, options)("a").face;
+  assert.deepEqual([name, typeLine, text], ["Test Elf: ability", "Activated ability", "{T}: Add {G}."]);
 });

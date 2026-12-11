@@ -31,10 +31,10 @@ export function PhoneDecks() {
   if (decks.error && !decks.data) return <div className={styles.page}><ErrorPanel heading="h1" title="Couldn't load your decks" onRetry={decks.reload}>{decks.error}</ErrorPanel></div>;
   if (!decks.data) return <Loading />;
   if (!decks.data.length)
-    return <div className={styles.page}><h1 className={styles.title}>My decks</h1><DeckArt cards={session.backdrop ? [session.backdrop] : null} variant="backdrop" priority="auto"><div className={styles.empty}><h2>No decks yet</h2><Text as="p" tone="muted" size="sm">{voice("Create or import your first deck on a larger screen, then read it here.", "Ask your agent to build one, or create one on a larger screen.")}</Text></div></DeckArt></div>;
+    return <div className={styles.page}><h1 className="visually-hidden">My decks</h1><DeckArt cards={session.backdrop ? [session.backdrop] : null} variant="backdrop" priority="auto"><div className={styles.empty}><h2>No decks yet</h2><Text as="p" tone="muted" size="sm">{voice("Create or import your first deck on a larger screen, then read it here.", "Ask your agent to build one, or create one on a larger screen.")}</Text></div></DeckArt></div>;
   return (
     <div className={styles.page}>
-      <h1 className={styles.title}>My decks</h1>
+      <h1 className="visually-hidden">My decks</h1>
       <DeckFilters {...filters} />
       {shown.length ? <DeckGrid>
         {shown.map(({ deck, fork }) => <PhoneDeckRow key={deck.id} deck={deck} fork={fork} playable={!!playable?.has(deck.id)} />)}

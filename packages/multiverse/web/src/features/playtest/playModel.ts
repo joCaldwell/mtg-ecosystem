@@ -1,4 +1,4 @@
-import { commanderDamageBadge, commanderTaxMark, handBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats } from "@multiverse/game-ui/badges";
+import { blockingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats } from "@multiverse/game-ui/badges";
 import type { PlayBadge, PlayCard, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
@@ -201,11 +201,16 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     if (options.drawn.includes(id)) marks.push({ key: "new", short: "New", label: "Just drawn", tone: "good" });
     // A foretold card may be cast from the next turn on, any seat's (CR 702.143a).
     if (obj.foretold) marks.push(foretoldMark(obj.foretold.turn, f.turn !== obj.foretold.turn || f.active !== obj.foretold.seat));
+    if (onField && obj.damage) marks.push(damageBadge(obj.damage));
+    if (onField && obj.blocking) marks.push(blockingBadge(obj.blocking.map(nameOf)));
     const down = onField && obj.face_down;
     const faces = down ? null : facePair(playFaces(tc), obj.face);
     const host = obj.attached_to && zoneOf.get(obj.attached_to) === "battlefield" ? obj.attached_to : null;
     const tucked = onField ? attachments.get(id) ?? [] : [];
+    const entered = onField && obj.entered?.turn === f.turn && obj.entered.seat === f.active;
     const facts = [
+      // Shown, never enforced (CR 302.6).
+      entered ? "Entered this turn" : null,
       host ? `Attached to ${nameOf(host)}` : null,
       tucked.length ? `Equipped or enchanted by ${tucked.map(nameOf).join(", ")}` : null,
       obj.role === "commander" ? `Cast ${obj.cast_count} ${obj.cast_count === 1 ? "time" : "times"} from the command zone` : null,
@@ -244,11 +249,17 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // cards are the same) stays on its own. The key is a structured tuple,
       // so no free-text name can collide with another field.
       stackKey: onField && !host && !tucked.length && obj.role === "card" && !manual && !down
-        ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, obj.summoning_sick, obj.attacking !== null,
-          Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
+        ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, entered, obj.attacking !== null,
+          obj.damage ?? 0, obj.blocking ?? null, Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       attachments: tucked.map(card),
     };
+    // An ability on the stack shows its source's art and name, as live does.
+    if (obj.ability) {
+      const source = playFace(tc, obj.face), activated = obj.ability.kind === "activated";
+      return { ...shown, face: { name: `${source.name}: ${activated ? "ability" : "trigger"}`, image: source.image, manaCost: null,
+        typeLine: activated ? "Activated ability" : "Triggered ability", text: obj.ability.text, stats: null }, otherFace: null, facts: [] };
+    }
     // Exiled face down, it has no characteristics; its owner may look at it.
     return zone === "exile" && obj.face_down ? exiledFaceDown(shown, true) : shown;
   }

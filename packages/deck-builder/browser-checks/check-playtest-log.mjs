@@ -55,7 +55,7 @@ async function opponentTurn(spells, attack = false) {
   await act({ type: 'phase', phase: 'draw', untap: true, draw: true });
   await play(LAND, 1);
   for (let i = 0; i < spells; i++) await play(LAND, 1, true);
-  const creature = attack && f().zones.battlefield.find((id) => f().objects[id].controller === 1 && CREATURE.test(typeOf(id)) && !f().objects[id].summoning_sick);
+  const creature = attack && f().zones.battlefield.find((id) => f().objects[id].controller === 1 && CREATURE.test(typeOf(id)) && f().objects[id].entered?.turn !== f().turn);
   if (creature) { await act({ type: 'phase', phase: 'combat' }); await act({ type: 'attack', ids: [creature], defender: 0 }); await act({ type: 'combat-damage' }); }
 }
 

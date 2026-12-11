@@ -62,10 +62,10 @@ function Pick({ deck, active, onPick, children }: { deck: Deck; active: boolean;
 export function HomeShowcase(props: (OwnerProps | VisitorProps) & { onNew: () => void; onImport: () => void }) {
   const deck = props.selected;
   const owner = "stats" in props ? props : null;
-  return <div className={styles.home} data-owner={owner ? "" : undefined}>
+  return <div className={styles.home}>
     <HomeArt cards={deck.commander_art} />
     <header className={styles.top}>
-      <h1>Home</h1>
+      <h1 className="visually-hidden">Home</h1>
       <Toolbar label="Create" className={styles.bar}>
         <Button variant="ghost" icon={<Icon name="import" />} onClick={props.onImport}>Import</Button>
         <Button variant="primary" icon={<Icon name="plus" />} onClick={props.onNew}>New deck</Button>

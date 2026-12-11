@@ -16,7 +16,7 @@ export function PhoneInbox() {
   const entries = inboxEntries(inbox);
   return (
     <div className={styles.page}>
-      <h1 className={styles.title}>Inbox</h1>
+      <h1 className="visually-hidden">Inbox</h1>
       {entries.length === 0 ? (
         <EmptyState icon="inbox" title="Nothing is waiting on you" />
       ) : (
