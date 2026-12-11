@@ -211,6 +211,26 @@ impl VerifiedRow {
         })
     }
 
+    /// `(face, line, code)` for each failed line, `unparsed:<construct>`,
+    /// and each face without oracle text, `unparsed:missing-text`.
+    pub(crate) fn unparsed_lines(&self) -> Vec<(usize, Option<usize>, String)> {
+        let mut out = vec![];
+        for (i, face) in self.faces.iter().enumerate() {
+            let Some(result) = face else {
+                out.push((i, None, "unparsed:missing-text".into()));
+                continue;
+            };
+            for (j, line) in result.lines.iter().enumerate().filter(|(_, line)| !line.ok) {
+                let code = line
+                    .construct
+                    .as_deref()
+                    .map_or("unparsed".into(), |c| format!("unparsed:{c}"));
+                out.push((i, Some(j), code));
+            }
+        }
+        out
+    }
+
     pub(crate) fn blocks(&self) -> impl Iterator<Item = &Value> {
         self.faces
             .iter()

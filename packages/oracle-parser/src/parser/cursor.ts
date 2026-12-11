@@ -12,6 +12,19 @@ import type { Token } from "../lexer.ts";
 import { tokenCapture, type PrintedCapture } from "../printed/capture.ts";
 import type { ImplicitReason } from "../printed/schema.ts";
 
+/** Cursors made while a line session collects (see `collectCursors`). */
+let collecting: Cursor[] | undefined;
+
+/** Run fn, adding every cursor it makes (sub-cursors included) to `into`, so a
+ * failed line's farthest failure sees every attempt. */
+export function collectCursors<T>(into: Cursor[], fn: () => T): T {
+  const outer = collecting;
+  collecting = into;
+  try { return fn(); } finally { collecting = outer; }
+}
+
+const PARSER_FRAME = /^\s*at (?:async )?(?:[\w$<>.]+\.)?([\w$]+) \(.*\/parser\/([\w-]+)\.ts:\d+:\d+\)$/;
+
 export class Cursor {
   private position = 0;
   readonly printed?: PrintedCapture;
@@ -34,10 +47,14 @@ export class Cursor {
   readonly tokens: Token[];
   private farthestPos = 0;
   private farthestExpected: string[] = [];
+  /** The call stack of the failure that set `farthestPos`, formatted only
+   * when a failed line reports its construct. */
+  private farthestTrace?: Error;
 
   constructor(tokens: Token[]) {
     this.tokens = tokens;
     this.printed = tokenCapture(tokens);
+    collecting?.push(this);
   }
 
   done(): boolean {
@@ -174,9 +191,14 @@ export class Cursor {
 
   /** Record a failure expectation at the current position; returns null. */
   fail(expected: string): null {
-    if (this.pos > this.farthestPos) {
+    if (this.pos > this.farthestPos || !this.farthestTrace) {
       this.farthestPos = this.pos;
       this.farthestExpected = [expected];
+      // Deep enough that the innermost named parse function is never cut off.
+      const limit = Error.stackTraceLimit;
+      Error.stackTraceLimit = 1000;
+      this.farthestTrace = new Error();
+      Error.stackTraceLimit = limit;
     } else if (this.pos === this.farthestPos && !this.farthestExpected.includes(expected)) {
       this.farthestExpected.push(expected);
     }
@@ -188,11 +210,27 @@ export class Cursor {
     return this.farthestPos;
   }
 
+  /** The innermost named function of a `parser/` module (other than this
+   * one) that recorded the farthest failure, as `module.function`; arrow and
+   * anonymous frames are skipped. Renaming a parse function renames the
+   * construct that archived failed lines carry. */
+  get construct(): string {
+    for (const frame of this.farthestTrace?.stack?.split("\n").slice(1) ?? []) {
+      const match = PARSER_FRAME.exec(frame);
+      if (match && match[2] !== "cursor" && match[1] !== "anonymous") return `${match[2]}.${match[1]}`;
+    }
+    return "unknown";
+  }
+
+  /** The token at the farthest failure, as printed, or "end". */
+  get farthestToken(): string {
+    const tok = this.tokens[this.farthestPos];
+    return tok ? tokenText(tok) : "end";
+  }
+
   errorMessage(offset = 0): string {
     const tok = this.tokens[this.farthestPos];
-    const at = tok
-      ? `"${tok.kind === "word" ? tok.raw : tok.kind === "number" ? tok.raw : tok.kind === "symbol" ? `{${tok.value}}` : tok.kind === "selfref" ? "~" : tok.value}"`
-      : "end of line";
+    const at = tok ? `"${tokenText(tok)}"` : "end of line";
     const expected = this.farthestExpected.length
       ? this.farthestExpected.slice(0, 8).join(" | ") +
         (this.farthestExpected.length > 8 ? ` | … (${this.farthestExpected.length - 8} more alternatives)` : "")
@@ -302,4 +340,8 @@ export class Cursor {
     const t = this.peek();
     return t?.kind === "punct" && t.value === value;
   }
+}
+
+function tokenText(tok: Token): string {
+  return tok.kind === "word" || tok.kind === "number" ? tok.raw : tok.kind === "symbol" ? `{${tok.value}}` : tok.kind === "selfref" ? "~" : tok.value;
 }
