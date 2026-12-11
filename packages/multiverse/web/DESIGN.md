@@ -19,7 +19,7 @@ Kind: Architecture.
 - Semantic palette: green (`--add`) = add, red (`--cut`) = cut, amber (`--warn`) = warn. Agents have no colour.
 - Gold (`--brand`, `--brand-deep`) marks the primary action per group, active tabs, active deck toolbar labels, deck title wash, mana curve and card-type bars. Use role tokens. Editable fields use muted gold (`--field-focus-line`) on focus. Selection, button focus and active filters stay ivory (`--sel`, `--on`). Blue is for mana only.
 - Inline panels (`--surface`), modal dialogs and dropdowns (`--overlay`) are borderless. Other floating panels keep a 1px `--overlay-border` over changing backgrounds. Preserve warning and dashed edges. Fields and secondary buttons use borderless fills. Dropdowns share the button radius. Active filters stay ivory. Keep transparent borders for forced colours and visible focus outlines.
-- Type: the system sans everywhere, numbers in tabular figures. One serif, `--font-heading` (self-hosted EB Garamond 600), sets page-sized headings only: a deck's name, the Home hero, a profile's name; pointing the token at `--font-sans` removes it. Scale `--text-sm` to `--text-3xl` (13, 14, 15, 18, 24, 36).
+- Type: the system sans everywhere, numbers in tabular figures. One serif, `--font-heading` (self-hosted EB Garamond 600), sets headings: a deck's name, the Home hero, a profile's name; pointing the token at `--font-sans` removes it. Scale `--text-sm` to `--text-3xl` (13, 14, 15, 18, 24, 36).
 - No template chrome: section heads are sentence case at 15–18px with any count beside them; no uppercase eyebrows, no middle dots in meta lines (commas), no zero counts, no boxes inside boxes.
 - Motion: dialogs fade and rise (`--enter`); art settles in; the primary never animates; reduced motion removes all of it.
 
@@ -62,7 +62,7 @@ Stored, credited card art only (`cards.scryfall.io/art_crop/` with nonblank arti
 
 - **Home** scales credited art behind the selected deck and fades it into the page. Only signed-in owners see deck stats. Visitors choose from public decks.
 - **Plate** (`DeckPlate`): art in a mat at its own size (at most 626px wide), never upscaled, dimmed or faded; the mat is the deck's identity colours at `--plate-mat` over the surface, with one hairline; the artist sits in a glass pill.
-- **Tiles** (`DeckCard` in `DeckGrid`, three columns, two on narrower screens): plate, name, commander, one meta row (identity, owner or facts, a number at the end). No agent state or badges.
+- **Deck cards**: My decks fades commander art behind the title. Browse keeps the title and price below a wide crop. Each remembers its own compact view. Profiles and playgroups use plates. Keep agent state off cards.
 - **Public deck page**: a side column of plate, name, "Rowan Ellis's deck", one facts line (identity, cards, bracket, price), thesis and actions, beside the list grouped by type. On a phone the list follows the lead and long groups fold to their first rows.
 - **Deck editor**: the header keeps the editor's structure (title row, add bar and filters, list, tabbed panel): the serif name, the commander, one facts line (identity, price, power) and unboxed counts of cards and checks on a gold-to-black fade, with the commander's art at native size on the right fading into it; it folds to one sans line as the list scrolls. The phone deck uses a plate head.
 - **Plate heads** (profile, playgroup, join link): the plate (at most 440px, 320px on a tablet, full width on a phone) beside a serif name, one facts line in commas, then actions. Without a banner the name stands alone.

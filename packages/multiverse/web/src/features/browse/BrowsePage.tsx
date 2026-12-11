@@ -2,6 +2,7 @@
 // Unlisted and Private decks never reach this list; the server decides that.
 
 import { useEffect, useRef, useState } from "react";
+import { useDeckView } from "../../mtg/index.ts";
 import { errorWords } from "../../api/transport.ts";
 import type { Currency, PublicDeckQuery, PublicDeckSort, PublicDeckTile } from "../../api/client.ts";
 import { useIsPhone } from "../../app/breakpoints.ts";
@@ -69,6 +70,7 @@ export function PublicBrowse() {
 }
 
 function BrowseDecks() {
+  const { view, switcher } = useDeckView("browse");
   const phone = useIsPhone();
   const [filters, setFilters] = useState(readFilters);
   const [terms, setTerms] = useState<Terms>({ q: filters.q, name: filters.name, creator: filters.creator });
@@ -143,6 +145,7 @@ function BrowseDecks() {
       <span className={styles.count} role="status">{current && !current.error && `${current.total.toLocaleString()} public deck${current.total === 1 ? "" : "s"}`}</span>
       {filtered && <Button variant="ghost" size="sm" onClick={clear}>Clear filters</Button>}
       <Select fitLabel className={styles.sort} aria-label="Sort" value={filters.sort} onChange={sort => set({ sort: sort as PublicDeckSort })} options={SORTS} />
+      {switcher}
     </div>
     {advanced && <div id="advanced-search" className={styles.advanced}>
       <label>Deck name<TextField type="search" value={terms.name} placeholder="Any deck name" maxLength={100}
@@ -179,7 +182,7 @@ function BrowseDecks() {
       : current.decks.length === 0 ? (current.error ? <ErrorPanel title="Couldn't load public decks" onRetry={() => setAttempt(n => n + 1)}>{current.error}</ErrorPanel>
         : <EmptyState icon="search" title={onlyLeader ? `No public ${leader} decks yet` : filtered ? "No public decks match" : "No public decks yet"} />)
       : <>
-        <DeckTiles decks={current.decks} />
+        <DeckTiles view={view} decks={current.decks} />
         {current.error ? <ErrorLine action={{ label: "Try again", onAction: showMore }}>Couldn't load more decks. {current.error}</ErrorLine>
           : current.next && <Button className={styles.more} onClick={showMore} disabled={more}>{more ? "Loading…" : "Show more"}</Button>}
       </>}

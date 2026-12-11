@@ -62,7 +62,7 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
             {hosts.length > 0 && <Select aria-label="Server" fitLabel value={host?.value ?? ""} disabled={launching !== null}
               options={hosts} onChange={value => navigate({ page: "play", ...(deckId === undefined ? {} : { deckId }), server: value })} />}
             {blocked && <span role="status">{blocked}</span>}
-            <ButtonLink variant="ghost" href={href({ page: "servers" })} aria-label={hosts.length ? "Manage servers" : "Add server"} title="Manage servers">
+            <ButtonLink variant="ghost" href={href({ page: "servers", deckId, server })} aria-label={hosts.length ? "Manage servers" : "Add server"} title="Manage servers">
               <Icon name="settings" />{!hosts.length && "Add server"}
             </ButtonLink>
           </>}

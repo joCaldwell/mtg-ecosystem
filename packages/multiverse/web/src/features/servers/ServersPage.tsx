@@ -25,7 +25,7 @@ function gameState(game: GameRecord): string {
   return "Paused";
 }
 
-export function ServersPage() {
+export function ServersPage({ deckId, server }: { deckId?: number; server?: string }) {
   const servers = useGameServers();
   const decks = useQuery(() => api.listDecks(), [], "decks");
   const phone = useIsPhone();
@@ -62,13 +62,15 @@ export function ServersPage() {
   const list = servers.data?.servers;
   const deckById = new Map((decks.data ?? []).map(deck => [deck.id, deck] as const));
 
-  return <Page width="md" header={<PageHeader title="Servers" actions={
+  return <Page width="md" header={<PageHeader title="Servers"
+    meta={<ButtonLink variant="ghost" size="sm" href={href({ page: "play", deckId, server })} icon={<Icon name="back" />}>Back to Play</ButtonLink>}
+    actions={
     <ButtonLink href={href({ page: "server-connect" })}><Icon name="plus" size={14} aria-hidden="true" />Add server</ButtonLink>} />}>
     <div className={styles.list}>
       {servers.error && !list ? <ErrorPanel title="Couldn't load your servers" onRetry={servers.reload}>{servers.error}</ErrorPanel> : servers.loading && !list ? <Loading /> : !list?.length
         ? <EmptyState icon="globe" title="No servers yet" action={<ButtonLink variant="primary" href={href({ page: "server-connect" })}>Add server</ButtonLink>} />
         : list.map(server => <ServerRow key={server.id} server={server} decks={deckById} busy={busy}
-          onStart={() => navigate({ page: "play", server: server.id })}
+          onStart={() => navigate({ page: "play", deckId, server: server.id })}
           onRename={() => { setName(server.name); setRenaming(server); }}
           onPause={() => pause(server)}
           onRestart={() => restart(server)}

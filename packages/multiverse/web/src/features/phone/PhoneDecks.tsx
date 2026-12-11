@@ -26,7 +26,7 @@ export function PhoneDecks() {
   const voice = useVoice();
   const { session } = useSession();
   const decks = useQuery(() => api.listDecks(), [], "decks");
-  const { shown, playable, filters } = useRosterFilters(decks.data);
+  const { shown, playable, filters, view } = useRosterFilters(decks.data);
   useScrollRestore(decks.data !== null);
   if (decks.error && !decks.data) return <div className={styles.page}><ErrorPanel heading="h1" title="Couldn't load your decks" onRetry={decks.reload}>{decks.error}</ErrorPanel></div>;
   if (!decks.data) return <Loading />;
@@ -36,7 +36,7 @@ export function PhoneDecks() {
     <div className={styles.page}>
       <h1 className="visually-hidden">My decks</h1>
       <DeckFilters {...filters} />
-      {shown.length ? <DeckGrid>
+      {shown.length ? <DeckGrid view={view}>
         {shown.map(({ deck, fork }) => <PhoneDeckRow key={deck.id} deck={deck} fork={fork} playable={!!playable?.has(deck.id)} />)}
       </DeckGrid> : <EmptyState icon="search" title="No decks match" />}
     </div>

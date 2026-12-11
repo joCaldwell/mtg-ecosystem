@@ -9,7 +9,7 @@ interface Setup {
 
 const Context = createContext<Setup | null>(null);
 
-/** Keep choices across desktop/phone shell changes, only while on Play. */
+/** Keep choices across desktop/phone shell changes, while on Play or managing servers. */
 export function PlaySetup({ children }: { children: ReactNode }) {
   const [bots, setBots] = useState(["self", "self", "self"]);
   const [fallback, setFallback] = useState<string>();
