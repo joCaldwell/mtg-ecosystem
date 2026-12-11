@@ -1,5 +1,6 @@
 import type { PlaytestView, Zone } from "../../api/client.ts";
 import { ZONE_LABELS } from "../../domain/table.ts";
+import { rollLine } from "@multiverse/game-ui/badges";
 import { COUNTER_LABELS, counterLabel, PLAYER_COUNTERS } from "./playModel.ts";
 
 type Session = PlaytestView["session"];
@@ -168,6 +169,7 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
       const label = Object.hasOwn(COUNTER_LABELS, key) ? counterLabel(key).toLowerCase() : key;
       return d >= 0 ? line(`Added ${plural(d, `${label} counter`)} to `) : line(`Removed ${plural(-d, `${label} counter`)} from `);
     }
+    case "roll": return entry.roll ? [rollLine(entry.roll)] : [];
     case "proliferate":
       if (!entry.cards?.length && !entry.count) return [entry.on ? "Proliferated you" : "Proliferated nothing"];
       return line("Proliferated ", entry.on ? " and you" : "");

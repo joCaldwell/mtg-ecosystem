@@ -206,6 +206,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     const host = obj.attached_to && zoneOf.get(obj.attached_to) === "battlefield" ? obj.attached_to : null;
     const tucked = onField ? attachments.get(id) ?? [] : [];
     const facts = [
+      // Shown, never enforced (CR 302.6).
+      onField && obj.entered?.turn === f.turn && obj.entered.seat === f.active ? "Entered this turn" : null,
       host ? `Attached to ${nameOf(host)}` : null,
       tucked.length ? `Equipped or enchanted by ${tucked.map(nameOf).join(", ")}` : null,
       obj.role === "commander" ? `Cast ${obj.cast_count} ${obj.cast_count === 1 ? "time" : "times"} from the command zone` : null,
@@ -244,7 +246,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // cards are the same) stays on its own. The key is a structured tuple,
       // so no free-text name can collide with another field.
       stackKey: onField && !host && !tucked.length && obj.role === "card" && !manual && !down
-        ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, obj.summoning_sick, obj.attacking !== null,
+        ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, obj.attacking !== null,
           Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       attachments: tucked.map(card),
