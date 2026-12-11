@@ -1,11 +1,11 @@
 //! Pure gap inspection and finite four-seat headless admission.
 //! CR 702.124 and 903.3–.5: https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::match_admission::{commander_eligible, deck_color_violations, physical_match_rosters};
+use super::match_admission::{deck_color_violations, physical_match_rosters};
 use super::*;
 use crate::profile_data::parse_commander_bans;
 use mtg_contracts::bulk_catalog::{
-    BulkArtifact, BulkCardFacts, BulkIndexRow, BulkStatus, CommanderLegality, ValidatedCatalog,
-    is_oracle_id,
+    BulkArtifact, BulkCardFacts, BulkIndexRow, BulkStatus, CommanderLegality, PartnerAbility,
+    ValidatedCatalog, is_oracle_id,
 };
 use std::sync::LazyLock;
 
@@ -78,7 +78,7 @@ impl DynamicMatchConfig {
                     .map(|row| DynamicDeckEntry {
                         oracle_id: row.oracle_id.clone(),
                         quantity: row.count,
-                        role: if row.oracle_id == deck.commander {
+                        role: if deck.commanders.contains(&row.oracle_id) {
                             DeckRole::Commander
                         } else {
                             DeckRole::Main
@@ -154,6 +154,8 @@ pub struct CardGaps {
 #[serde(rename_all = "snake_case")]
 pub enum CommanderPairing {
     Partner,
+    PartnerWith,
+    Background,
     DoctorsCompanion,
 }
 /// CR 903.3, 702.124a: two commanders need a pairing; a pair of commander
@@ -163,24 +165,60 @@ fn commander_pair(
     first: &BulkCardFacts,
     second: &BulkCardFacts,
 ) -> Result<Option<CommanderPairing>, DeckGapCode> {
-    match pairing(first, second) {
+    match pairing(first, second).or_else(|| pairing(second, first)) {
         None if first.commander && second.commander => Err(DeckGapCode::InvalidCommanderPair),
         paired => Ok(paired),
     }
 }
 
-/// The partner fact already requires a commander (CR 702.124h) and the
-/// Doctor facts legendary creatures (CR 702.124m).
+/// CR 903.3, 702.124: the printed facts of each definition's attached source
+/// admit these one or two cards as one deck's commanders.
+pub(super) fn designation_admitted(cards: &[&Definition]) -> bool {
+    let Some(facts) = cards
+        .iter()
+        .map(|d| {
+            let source = serde_json::from_str(&d.provenance.source_json).ok()?;
+            BulkCardFacts::from_source(&source).ok()
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    match facts.as_slice() {
+        [one] => one.commander,
+        [a, b] => matches!(commander_pair(a, b), Ok(Some(paired)) if [a, b].iter().all(|f| {
+            f.commander || paired == CommanderPairing::Background && f.background
+        })),
+        _ => false,
+    }
+}
+
+/// CR 702.124f-m: the partner ability of `first` that `second` satisfies.
+/// Abilities never combine; the facts already require commander cards, and
+/// Doctor's companion a legendary creature card.
 fn pairing(first: &BulkCardFacts, second: &BulkCardFacts) -> Option<CommanderPairing> {
-    if first.partner && second.partner {
-        return Some(CommanderPairing::Partner);
-    }
-    if (first.doctors_companion && second.time_lord_doctor)
-        || (second.doctors_companion && first.time_lord_doctor)
-    {
-        return Some(CommanderPairing::DoctorsCompanion);
-    }
-    None
+    first.partners.iter().find_map(|ability| match ability {
+        PartnerAbility::Partner | PartnerAbility::Variant { .. }
+            if second.partners.contains(ability) =>
+        {
+            Some(CommanderPairing::Partner)
+        }
+        PartnerAbility::With { name }
+            if *name == second.name
+                && second.partners.contains(&PartnerAbility::With {
+                    name: first.name.clone(),
+                }) =>
+        {
+            Some(CommanderPairing::PartnerWith)
+        }
+        PartnerAbility::ChooseABackground if second.background => {
+            Some(CommanderPairing::Background)
+        }
+        PartnerAbility::DoctorsCompanion if second.time_lord_doctor => {
+            Some(CommanderPairing::DoctorsCompanion)
+        }
+        _ => None,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -252,6 +290,7 @@ fn inspect(
         .iter()
         .filter(|r| r.role == DeckRole::Commander)
         .collect();
+    let mut paired_background = None;
     if !(1..=2).contains(&commanders.len())
         || commanders
             .iter()
@@ -274,9 +313,17 @@ fn inspect(
         } else {
             true
         };
+        // CR 702.124k: a legendary Background enchantment card is a
+        // commander only beside a "choose a Background" commander.
+        if report.commander_pairing == Some(CommanderPairing::Background) {
+            paired_background = records
+                .iter()
+                .find(|row| row.facts.background)
+                .map(|row| row.oracle_id.as_str());
+        }
         if allowed_pair
             && records.iter().all(|row| {
-                row.facts.commander
+                (row.facts.commander || paired_background == Some(row.oracle_id.as_str()))
                     && !policy.banned.contains_key(&row.oracle_id)
                     && row.facts.commander_legality == CommanderLegality::Legal
                     && !row.facts.conspiracy
@@ -299,6 +346,12 @@ fn inspect(
 
     for ((id, role), (quantity, includes_zero)) in groups {
         let mut issues = Vec::new();
+        // The paired Background answers to no commander-type check.
+        let checked = if paired_background == Some(id) {
+            DeckRole::Main
+        } else {
+            role
+        };
         if includes_zero || quantity > DECK_SIZE {
             issues.push(CardGapIssue::new(CardGapCode::InvalidQuantity));
         }
@@ -311,7 +364,7 @@ fn inspect(
         if !is_oracle_id(id) {
             issues.push(CardGapIssue::new(CardGapCode::InvalidOracleId));
         } else if let Some(row) = artifact.lookup(id) {
-            inspect_index_row(row, role, &mut issues);
+            inspect_index_row(row, checked, &mut issues);
         } else {
             issues.push(CardGapIssue::new(CardGapCode::ArchiveMissing));
         }
@@ -322,7 +375,6 @@ fn inspect(
             inspect_definition(
                 definition,
                 report.commander_color_identity.as_deref(),
-                role,
                 quantity,
                 &names,
                 &mut issues,
@@ -358,7 +410,7 @@ pub fn playable_oracle_ids(artifact: &BulkArtifact) -> Result<Vec<String>, Strin
                 Some(row) => inspect_index_row(row, DeckRole::Main, &mut issues),
                 None => return false,
             }
-            inspect_definition(d, None, DeckRole::Main, 1, &BTreeMap::new(), &mut issues);
+            inspect_definition(d, None, 1, &BTreeMap::new(), &mut issues);
             issues.is_empty() && !policy.banned.contains_key(&d.oracle_id)
         })
         .map(|d| d.oracle_id.clone())
@@ -407,14 +459,10 @@ fn inspect_index_row(row: &BulkIndexRow, role: DeckRole, issues: &mut Vec<CardGa
 fn inspect_definition(
     d: &Definition,
     commander_colors: Option<&[Color]>,
-    role: DeckRole,
     quantity: u64,
     names: &BTreeMap<&str, BTreeSet<&str>>,
     issues: &mut Vec<CardGapIssue>,
 ) {
-    if role == DeckRole::Commander && !commander_eligible(&d.characteristics) {
-        issues.push(CardGapIssue::new(CardGapCode::UnsupportedCommanderType));
-    }
     if !d.characteristics.basic {
         if quantity > 1 {
             issues.push(CardGapIssue::new(CardGapCode::UnsupportedRepeatQuantity));

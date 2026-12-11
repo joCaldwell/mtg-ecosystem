@@ -282,10 +282,50 @@ pub struct BulkCardFacts {
     pub ante: bool,
     /// CR 903.3: this card may be designated a commander.
     pub commander: bool,
+    /// CR 702.124m: a legendary Time Lord Doctor creature card with no other
+    /// creature types.
     pub time_lord_doctor: bool,
-    pub doctors_companion: bool,
-    pub partner: bool,
+    /// CR 702.124k: a legendary Background enchantment card.
+    pub background: bool,
+    /// CR 702.124a: the partner abilities this commander card prints.
+    pub partners: Vec<PartnerAbility>,
     pub color_identity: Vec<Color>,
+}
+
+/// CR 702.124a, h-m: a partner ability, read from its exact Oracle keyword line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PartnerAbility {
+    Partner,
+    /// "Partner—[text]": pairs only with the same text.
+    Variant { text: String },
+    /// "Partner with [name]".
+    With { name: String },
+    ChooseABackground,
+    DoctorsCompanion,
+}
+impl PartnerAbility {
+    /// A keyword line with any trailing reminder text removed.
+    fn from_line(line: &str) -> Option<Self> {
+        let line = match line.split_once(" (") {
+            Some((keyword, reminder)) if reminder.ends_with(')') => keyword,
+            _ => line,
+        };
+        Some(match line {
+            "Partner" => Self::Partner,
+            "Choose a Background" => Self::ChooseABackground,
+            "Doctor's companion" => Self::DoctorsCompanion,
+            _ => {
+                if let Some(text) = line.strip_prefix("Partner—") {
+                    Self::Variant { text: text.into() }
+                } else {
+                    Self::With {
+                        name: line.strip_prefix("Partner with ")?.into(),
+                    }
+                }
+            }
+        })
+    }
 }
 impl BulkCardFacts {
     pub fn from_source(source: &Value) -> Result<Self, String> {
@@ -306,12 +346,13 @@ impl BulkCardFacts {
         let conspiracy = type_line
             .split_whitespace()
             .any(|term| term == "Conspiracy");
-        // CR 712.6a, 716.4 and 903.3: a double-faced card's front face, or an
-        // adventurer's normal characteristics, determine command eligibility.
+        // CR 712.6a, 716.4, 710.2, 723.4 and 903.3: a double-faced card's
+        // front face, or an adventurer's, flip card's or preparation card's
+        // normal characteristics, determine command eligibility.
         let front = &source["card_faces"][0];
         let modal_front = matches!(
             source["layout"].as_str(),
-            Some("modal_dfc" | "transform" | "adventure")
+            Some("modal_dfc" | "transform" | "adventure" | "flip" | "prepare")
         ) && front.is_object();
         let (face_name, oracle_text, type_line) = if modal_front {
             (
@@ -347,9 +388,23 @@ impl BulkCardFacts {
         // card with a power/toughness box.
         let printed = if modal_front { front } else { source };
         let subtype = |name: &str| subtypes.split_whitespace().any(|t| t == name);
+        // CR 903.3a: "[This card] can be your commander." as a whole line;
+        // a permission that adds further deck rules is not read. A card that
+        // is a creature off the battlefield is a creature card (Grist).
+        let permission = oracle_text.lines().any(|line| {
+            line.strip_suffix(" can be your commander.")
+                .is_some_and(|subject| !subject.contains(['.', '—']))
+        });
+        let creature_card = oracle_text.lines().any(|line| {
+            line.starts_with("As long as ")
+                && line.contains(" isn't on the battlefield, it's a ")
+                && line.ends_with(" creature in addition to its other types.")
+        });
         let commander = legendary_creature
             || legendary
-                && (subtype("Vehicle")
+                && (permission
+                    || creature_card
+                    || subtype("Vehicle")
                     || subtype("Spacecraft")
                         && printed["power"].is_string()
                         && printed["toughness"].is_string());
@@ -364,21 +419,18 @@ impl BulkCardFacts {
             && !changeling
             && !all_types
             && matches!(subtypes, "Time Lord Doctor" | "Doctor Time Lord");
-        let doctors_companion = legendary_creature && oracle_text.lines().any(|line| {
-            matches!(
-                line,
-                "Doctor's companion"
-                    | "Doctor's companion (You can have two commanders if the other is the Doctor.)"
-            )
-        });
-        // CR 702.124h: partner pairs any two commanders (CR 903.3).
-        let partner = commander
-            && oracle_text.lines().any(|line| {
-                matches!(
-                    line,
-                    "Partner" | "Partner (You can have two commanders if both have partner.)"
-                )
-            });
+        let background = legendary
+            && types.split_whitespace().any(|t| t == "Enchantment")
+            && subtype("Background");
+        // CR 702.124h-m: each ability needs a commander card; Doctor's
+        // companion needs a legendary creature card.
+        let partners = oracle_text
+            .lines()
+            .filter_map(PartnerAbility::from_line)
+            .filter(|ability| {
+                commander && (legendary_creature || *ability != PartnerAbility::DoctorsCompanion)
+            })
+            .collect();
         let mut color_identity: Vec<Color> =
             serde_json::from_value(source["color_identity"].clone())
                 .map_err(|_| "missing or invalid source color identity")?;
@@ -394,8 +446,8 @@ impl BulkCardFacts {
             ante,
             commander,
             time_lord_doctor,
-            doctors_companion,
-            partner,
+            background,
+            partners,
             color_identity,
         })
     }

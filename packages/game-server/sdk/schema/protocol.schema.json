@@ -8273,13 +8273,16 @@
             },
             "type": "array"
           },
-          "commander": {
-            "description": "This physical designation is included in the hundred cards below.",
-            "type": "string"
+          "commanders": {
+            "description": "CR 903.3, 702.124: one commander, or two joined by a partner ability.\nEach designation is also one of the hundred cards below.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
-          "commander",
+          "commanders",
           "cards"
         ],
         "type": "object"

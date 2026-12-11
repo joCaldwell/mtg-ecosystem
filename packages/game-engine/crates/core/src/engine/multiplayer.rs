@@ -170,12 +170,11 @@ impl RulesTxn {
     }
 }
 
+/// Deck construction (CR 903.3, 702.124) is admission's: a planeswalker or a
+/// Background may be a commander here.
 fn initialize_commanders(txn: &mut RulesTxn) -> Result<(), String> {
     for card in txn.prepared.config.commanders.clone() {
         let d = txn.card_definition(card)?;
-        if !super::match_admission::commander_eligible(&d.characteristics) {
-            return Err("unsupported commander eligibility".into());
-        }
         let history = CommanderHistory {
             owner: txn.state.rules.cards[&card].owner,
             color_identity: d.characteristics.color_identity.clone(),
