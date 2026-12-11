@@ -45,11 +45,16 @@
   gap: var(--s-1);
 }
 
-/* The deck's own black well, as Box draws it, wide enough for one label column. */
+/* Keep the form darker than the menus that open over it. */
 .work {
+  display: grid;
   gap: var(--s-6);
   padding: var(--s-5);
+  border-radius: var(--r-lg);
+  background: var(--surface);
 }
+
+.work [aria-expanded="true"] { --raised: var(--button-bg-hover); }
 
 .history {
   display: grid;
