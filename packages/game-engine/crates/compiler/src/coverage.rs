@@ -390,6 +390,25 @@ pub fn composition_gaps(archive: &Path) -> Result<Vec<CompositionGap>, CoverageE
     Ok(gaps)
 }
 
+/// One block blocker per failed line, by the parse construct that failed
+/// there; the first is the record's reported location.
+fn unparsed_blockers(row: &VerifiedRow) -> Vec<Blocker> {
+    let lines = row.unparsed_lines();
+    lines
+        .into_iter()
+        .enumerate()
+        .map(|(n, (face, block, code))| Blocker {
+            kind: BlockerKind::Block,
+            face: Some(face),
+            block,
+            code,
+            depth: 0,
+            after_removing: String::new(),
+            primary: n == 0,
+        })
+        .collect()
+}
+
 pub fn coverage(archive: &Path, out: &Path) -> Result<CoverageSummary, CoverageError> {
     coverage_selected(archive, out, None)
 }
@@ -452,14 +471,22 @@ pub fn coverage_selected(
             })?
             == "legal";
         let result = assess_record(accepted, row);
-        if let RecordAssessment::Gap {
-            status: BulkStatus::Unsupported,
-            reason,
-            ..
-        } = &result
+        let found = match &result {
+            RecordAssessment::Gap {
+                status: BulkStatus::Unsupported,
+                reason,
+                ..
+            } => blocker_probe::blockers(accepted, row, reason),
+            RecordAssessment::Gap {
+                status: BulkStatus::Unparsed,
+                phase: OutcomePhase::Read,
+                ..
+            } => unparsed_blockers(row),
+            _ => vec![],
+        };
         {
             let dash = |n: Option<usize>| n.map_or("-".into(), |n| n.to_string());
-            for blocker in blocker_probe::blockers(accepted, row, reason) {
+            for blocker in found {
                 blockers.push_str(&format!(
                     "{}\t{legal}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                     escape_tsv(id),
@@ -662,6 +689,60 @@ mod tests {
             first,
             "compose.control:kir_unsupported_kernel_operation_resolving_condition_object"
         );
+    }
+}
+
+#[cfg(test)]
+mod cut_tests {
+    use super::*;
+
+    /// CAP-105: an unparsed line reports its failing construct; turn-history
+    /// player qualifiers and pooled play permissions parse and refuse by name.
+    #[test]
+    fn unparsed_constructs_and_turn_history_refusals() {
+        let arc = mtg_contracts::accepted_manifest(crate::tests::CURRENT).unwrap();
+        let row = |raw: &str| crate::ingest::verify_current_fixture(arc, raw).unwrap();
+        let specter = row(include_str!(
+            "../../../tests/fixtures/cards/529ace49-c50e-4d3e-ac29-91e08af57fdc.json"
+        ));
+        let codes = |blockers: Vec<Blocker>| -> Vec<_> {
+            blockers
+                .into_iter()
+                .map(|b| (b.face, b.block, b.code))
+                .collect()
+        };
+        assert_eq!(
+            codes(unparsed_blockers(&specter)),
+            [(Some(0), Some(1), "unparsed:refs.parseObjectRelation".into())]
+        );
+        for (raw, block, code) in [
+            (
+                include_str!(
+                    "../../../tests/fixtures/cards/17b29350-4f37-4552-8192-4856b15345f9.json"
+                ),
+                0,
+                "operand:player_count:event_results:this_turn",
+            ),
+            (
+                include_str!(
+                    "../../../tests/fixtures/cards/51c511c0-783a-456d-a7e2-959f6e8ddfc8.json"
+                ),
+                2,
+                "static:play-permission:from-among",
+            ),
+        ] {
+            let row = row(raw);
+            let RecordAssessment::Gap { reason, .. } = assess_record(arc, &row) else {
+                panic!("lowered")
+            };
+            assert!(
+                codes(blocker_probe::blockers(arc, &row, &reason)).contains(&(
+                    Some(0),
+                    Some(block),
+                    code.into()
+                ))
+            );
+        }
     }
 }
 

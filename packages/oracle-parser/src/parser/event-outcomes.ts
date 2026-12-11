@@ -190,9 +190,12 @@ export function parseEventResultPlayerQualifier(c: Cursor, g: SubjectGrammar): P
     if (!entry) return null;
     const article = c.isWord("a", "an");
     const subject = parseSubject(c, g, true);
-    if (!subject || subject.match !== "filter" || !c.words("this", "way") || (negate && !article)) return null;
+    // "who drew two or more cards this turn": the player's own events this
+    // turn (CR 608.2i looks back over the turn), not one instruction's.
+    const scope = c.words("this", "way") ? "this-way" as const : c.words("this", "turn") ? "this-turn" as const : null;
+    if (!subject || subject.match !== "filter" || !scope || (negate && !article)) return null;
     const comparison: Comparison = negate ? { op: "eq", value: { amount: "fixed", value: 0 } } : subject.comparison;
-    return { eventResults: { of: { ...subject.filter, relation: { relation: "event-result", event: entry[0], scope: "this-way" } }, comparison } };
+    return { eventResults: { of: { ...subject.filter, relation: { relation: "event-result", event: entry[0], scope } }, comparison } };
   });
 }
 

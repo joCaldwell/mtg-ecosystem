@@ -1,28 +1,28 @@
 [
   {
     "cut": "r7",
-    "manifest_file": "archive-manifest-r7-candidate-2c17d2041d2f0e113f6deeda45d7509cee4cbdb5766439d22d047faa55dc1d42.json",
-    "manifest_sha256": "2c17d2041d2f0e113f6deeda45d7509cee4cbdb5766439d22d047faa55dc1d42",
-    "file_sha256": "9e901a8afc19df04ac324c165f50049626a2c0f12d3b44824c1da78c09dcc325",
-    "parser_revision": "a39551236a0d1b34415a49c8e9e510dcd39599c9",
-    "parser_source_sha256": "b6fe6255e5459e663e0bf49a535244a8734cf5cf7b0478ff1431546083599cc6",
+    "manifest_file": "archive-manifest-r7-candidate-778620148e3c4c312c7edfa8d371560d6b9ecc218bf25eef1e37e34ce9803497.json",
+    "manifest_sha256": "778620148e3c4c312c7edfa8d371560d6b9ecc218bf25eef1e37e34ce9803497",
+    "file_sha256": "29ab0667ae89f653fdf60c260fc89face19e3989de143310497da71fc96d610e",
+    "parser_revision": "08ba8483645950bb5e91cee78c98be4f3ded1724",
+    "parser_source_sha256": "5d6439528d21666826b13a2747cf3ac59602a99a13af095a87d9b82111ee5542",
     "corpus_sha256": "6d478a565f622ff23d8373e31914fe5bcc141b521d5a2f4d23fcdfee90aa20f4",
     "r6": {
-      "file_bytes": 434578218,
+      "file_bytes": 435002052,
       "max_line_bytes": 96190,
       "input_records": 39412,
       "canonical_records_sha256": "b1782c85d8e00f4ca518671fc6767d5618db6f3e8468dfbf9bae37ea7cb7f1c3",
       "printed_schema_sha256": "372726596d541248b2b2caf0bfe2797b8b98ab19d513ec4a251044e0585dcf35",
       "printed_vocabulary_sha256": "9cb5c98e08b292d267afa16e657a2f5f58aa4ca9af7ff31d05c31ab78b379d3e",
       "printed_generator_sha256": "d3d6583e1d32a4083faab5117b037c7c14a953d90d0714ecf69c6611b04feada",
-      "printed_records_sha256": "2f7e2c90d6193ba07f6cd22cce22971670af49b3794fe7110af6dae4d4ce2a5d",
+      "printed_records_sha256": "787bf7c1f19c8c2b657f74fd37613c043ac41383699bd3a40d54df184e7671d9",
       "name_catalog_sha256": "0230b777080c7f7b07ce063bd939888cf54e8782b76972540d1e51e0a70cd173",
       "name_catalog_names": 40753
     },
     "baseline": {
       "cut": "r7",
-      "manifestSha256": "6aa10f03fa310e7acc1b32d89c9d46faf5bae879635bf9291fb2324a6919562c",
-      "fileSha256": "6b827adffe8bba8aac393fbb3420b1974a0cefe53d7dd94874ae6a5ec9206426"
+      "manifestSha256": "2c17d2041d2f0e113f6deeda45d7509cee4cbdb5766439d22d047faa55dc1d42",
+      "fileSha256": "9e901a8afc19df04ac324c165f50049626a2c0f12d3b44824c1da78c09dcc325"
     },
     "record_sha256": [
       "2de9af3693232f173650032c4691d3aec9333e7f3ef4eb653a3805dc37989861",

@@ -35090,6 +35090,13 @@
           },
           "id": {
             "$ref": "#/definitions/GrantedAbilityId"
+          },
+          "text": {
+            "description": "CR 113.10a: the granting line, named by its grantor, as the decision\nlabels show it. Absent when the grantor has no printed line.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -35273,6 +35280,13 @@
           "restrictions": {
             "items": {
               "$ref": "#/definitions/CreatureRestriction"
+            },
+            "type": "array"
+          },
+          "statics": {
+            "description": "CR 604.1: this battlefield permanent's printed static abilities that\nfunction there, one row per printed line; public like its text. A row\nsays the line is printed, not that its condition holds. None for any\nother zone, or a face-down, phased-out or ability-less permanent.",
+            "items": {
+              "$ref": "#/definitions/VisibleStatic"
             },
             "type": "array"
           },
@@ -35670,6 +35684,26 @@
         "required": [
           "announced",
           "current"
+        ],
+        "type": "object"
+      },
+      "VisibleStatic": {
+        "additionalProperties": false,
+        "description": "One printed static line of an object: `index` is the first of the\nobject's static abilities that line printed (`EffectKey::StaticAbility`).",
+        "properties": {
+          "index": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "text"
         ],
         "type": "object"
       },
@@ -51319,6 +51353,13 @@
           },
           "id": {
             "$ref": "#/definitions/GrantedAbilityId"
+          },
+          "text": {
+            "description": "CR 113.10a: the granting line, named by its grantor, as the decision\nlabels show it. Absent when the grantor has no printed line.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -51502,6 +51543,13 @@
           "restrictions": {
             "items": {
               "$ref": "#/definitions/CreatureRestriction"
+            },
+            "type": "array"
+          },
+          "statics": {
+            "description": "CR 604.1: this battlefield permanent's printed static abilities that\nfunction there, one row per printed line; public like its text. A row\nsays the line is printed, not that its condition holds. None for any\nother zone, or a face-down, phased-out or ability-less permanent.",
+            "items": {
+              "$ref": "#/definitions/VisibleStatic"
             },
             "type": "array"
           },
@@ -51899,6 +51947,26 @@
         "required": [
           "announced",
           "current"
+        ],
+        "type": "object"
+      },
+      "VisibleStatic": {
+        "additionalProperties": false,
+        "description": "One printed static line of an object: `index` is the first of the\nobject's static abilities that line printed (`EffectKey::StaticAbility`).",
+        "properties": {
+          "index": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "text"
         ],
         "type": "object"
       },

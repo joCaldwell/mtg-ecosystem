@@ -2172,6 +2172,11 @@ fn untap_step_limit(x: &ast::StaticEffectUntapStepLimit) -> Result<StaticAbility
 }
 
 fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbility, Failure> {
+    // "from among cards in graveyards that were put there from libraries
+    // this turn": no play-permission rule reads a pool of cards yet.
+    if permission.from_among.is_some() {
+        return Err(gap("play-permission:from-among"));
+    }
     let ast::CardPlayInstruction {
         who,
         action: ast::CardPlayInstructionAction::Cast,

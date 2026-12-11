@@ -403,20 +403,21 @@ fn lower_clause(
         // CR 400.7: "if this land entered this turn", the source itself.
         C::ZoneChangeHistory(history) => {
             let ast::ConditionZoneChangeHistory {
-                event: ast::ConditionZoneChangeHistoryEvent::Enters,
+                event: ast::PlayerFilterZoneChangeHistoryEvent::Enters,
                 subject,
                 from: None,
                 to: Some(to),
                 controller_at_move: None,
-                during: ast::ConditionZoneChangeHistoryDuring::ThisTurn,
+                during: ast::PlayerFilterZoneChangeHistoryDuring::ThisTurn,
             } = history.as_ref()
             else {
                 return Err(reject("zone_change_history"));
             };
-            let ast::ConditionZoneChangeHistorySubject::Object(subject) = subject.as_ref() else {
+            let ast::PlayerFilterZoneChangeHistorySubject::Object(subject) = subject.as_ref()
+            else {
                 return Err(reject("zone_change_history"));
             };
-            let ast::ConditionZoneChangeHistorySubjectObject { what } = subject.as_ref();
+            let ast::PlayerFilterZoneChangeHistorySubjectObject { what } = subject.as_ref();
             require(
                 site,
                 crate::references::names_source(what) && is_zone(to, ast::Zone::Battlefield, false),

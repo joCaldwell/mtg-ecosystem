@@ -15,7 +15,7 @@ import { LexError, lexForParsing, type Token } from "../lexer.ts";
 import { normalizeOracleText } from "../normalize.ts";
 import type { CardNameCatalog } from "../card-names.ts";
 import { tokenCapture } from "../printed/capture.ts";
-import { Cursor } from "./cursor.ts";
+import { collectCursors, Cursor } from "./cursor.ts";
 import { parseActivationCostList, parseCostList } from "./costs.ts";
 import { type EffectContext, parseSentences, registerLineParser } from "./effects.ts";
 import { isKeywordName, parseKeywordLine } from "./keywords.ts";
@@ -55,18 +55,26 @@ import { parseCommanderPregameChoice } from "./pregame-choice.ts";
 
 class LineSession {
   readonly tokens: Token[];
-  readonly cursors: { cursor: Cursor; offset: number }[] = [];
+  /** Every cursor made while this line parses, sub-cursors included. */
+  readonly cursors: Cursor[] = [];
+  private readonly roots = new Set<Cursor>();
   constructor(tokens: Token[]) { this.tokens = tokens; }
   cursor(tokens: Token[]): Cursor {
     const cursor = new Cursor(tokens);
-    const offset = tokens.length ? this.tokens.indexOf(tokens[0]) : this.tokens.length;
-    this.cursors.push({ cursor, offset });
+    this.roots.add(cursor);
     return cursor;
   }
-  error(): string {
-    const best = this.cursors.reduce((a, b) =>
-      b.offset + b.cursor.farthest > a.offset + a.cursor.farthest ? b : a);
-    return best.cursor.errorMessage(best.offset);
+  /** The farthest failure among cursors over this line's own tokens (a cursor
+   * over rebuilt tokens has no line offset), with its construct and token. A
+   * sub-cursor counts once it read a token: one failing on its first token is
+   * a lookahead probe ("… during your turn"), not the line's progress. */
+  failure(): { error: string; construct: string; token: string } | undefined {
+    let best: { cursor: Cursor; offset: number } | undefined;
+    for (const cursor of this.cursors) {
+      const offset = cursor.tokens.length ? this.tokens.indexOf(cursor.tokens[0]) : this.tokens.length;
+      if (offset >= 0 && (this.roots.has(cursor) || cursor.farthest > 0) && (!best || offset + cursor.farthest > best.offset + best.cursor.farthest)) best = { cursor, offset };
+    }
+    return best && { error: best.cursor.errorMessage(best.offset), construct: best.cursor.construct, token: best.cursor.farthestToken };
   }
 }
 
@@ -493,20 +501,22 @@ function parseLineWithDiagnostics(text: string, optionTokens: Token[][], sourceI
     tokens = readLine(text, sourceId, cardNames);
   } catch (e) {
     if (e instanceof LexError) {
-      return { text, ok: false, error: `${e.message} at position ${e.position}` };
+      return { text, ok: false, error: `${e.message} at position ${e.position}`, construct: "lexer" };
     }
     throw e;
   }
   const session = new LineSession(tokens);
-  const ability = cleave && hasBrackets(tokens) ? (optionTokens.length ? null : parseCleaveParagraph(tokens, t => parseLineTokens(t, [], session)))
-    : parseLineTokens(tokens, optionTokens, session);
+  const ability = collectCursors(session.cursors, () => cleave && hasBrackets(tokens)
+    ? (optionTokens.length ? null : parseCleaveParagraph(tokens, t => parseLineTokens(t, [], session)))
+    : parseLineTokens(tokens, optionTokens, session));
   if (ability) {
     if (optionTokens.length && !containsModal(ability))
-      return { text, ok: false, error: "modal bullets require a consuming modal header" };
+      return { text, ok: false, error: "modal bullets require a consuming modal header", construct: "structure.modal-header" };
     return { text, ok: true, ability };
   }
   // Unpaired, empty or nested cleave brackets fail before any parse attempt.
-  return { text, ok: false, error: session.cursors.length ? session.error() : "malformed square brackets in cleave text" };
+  const failure = session.failure();
+  return failure ? { text, ok: false, ...failure } : { text, ok: false, error: "malformed square brackets in cleave text", construct: "structure.cleave-brackets" };
 
 }
 
@@ -556,10 +566,10 @@ function parseAbilityBlocks(lines: readonly string[], startIndex: number, contex
         const table = parseDiceTableRows(rowTokens, c => parseSentences(c, { modalOptions: [], allowRollAgain: true }));
         const ability = header.ok && table ? attachDiceTable(header.ability, table) : null;
         results.push(ability ? { text, ok: true, ability: finalizeCharacteristicDefinitions(ability) }
-          : { text, ok: false, error: header.ok ? "unsupported or incomplete dice results table" : header.error });
+          : header.ok ? { text, ok: false, error: "unsupported or incomplete dice results table", construct: "structure.dice-table" } : { ...header, text });
       } catch (error) {
         if (!(error instanceof LexError)) throw error;
-        results.push({ text, ok: false, error: `dice results table: ${error.message} at position ${error.position}` });
+        results.push({ text, ok: false, error: `dice results table: ${error.message} at position ${error.position}`, construct: "lexer" });
       }
       i = end - 1;
       continue;
@@ -585,7 +595,7 @@ function parseAbilityBlocks(lines: readonly string[], startIndex: number, contex
         results.push({ ...parsed, text: blockText });
       } catch (error) {
         if (!(error instanceof LexError)) throw error;
-        results.push({ text: blockText, ok: false, error: `modal option: ${error.message} at position ${error.position}` });
+        results.push({ text: blockText, ok: false, error: `modal option: ${error.message} at position ${error.position}`, construct: "lexer" });
       }
       i = j - 1;
       continue;
@@ -619,7 +629,7 @@ export function parseNormalizedOracleText(lines: string[], text: string, cardNam
   // certify these cards. They remain failures in the unchanged corpus scope.
   // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
   if (context.layout === "dungeon" || /^Dungeon\b/.test(context.typeLine ?? "")) {
-    return { name: cardName ?? "", ok: false, lines: (lines.length ? lines : [""]).map(text => ({ text, ok: false, error: "unsupported dungeon room structure" })) };
+    return { name: cardName ?? "", ok: false, lines: (lines.length ? lines : [""]).map(text => ({ text, ok: false, error: "unsupported dungeon room structure", construct: "structure.dungeon-rooms" })) };
   }
   const blocks = (section: readonly string[], startIndex: number) => parseAbilityBlocks(section, startIndex, context, readLine);
   const results = parseStickerSheet(lines, blocks, context.typeLine)
@@ -639,7 +649,7 @@ export function parseNormalizedOracleText(lines: string[], text: string, cardNam
     for (let i = 0; i < results.length; i++) {
       const result = results[i];
       if (result.ok && result.ability.kind === "spell")
-        results[i] = { text: result.text, ok: false, error: "unsupported permanent ability; resolving spell instructions require an instant or sorcery face" };
+        results[i] = { text: result.text, ok: false, error: "unsupported permanent ability; resolving spell instructions require an instant or sorcery face", construct: "structure.permanent-spell-instructions" };
     }
   }
 
