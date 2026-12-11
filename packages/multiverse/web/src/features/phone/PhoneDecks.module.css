@@ -1,4 +1,3 @@
 .page { display: grid; gap: var(--s-6); padding: var(--s-5) var(--s-4) var(--s-8); }
-.title { font-size: var(--text-xl); font-weight: 650; }
 .empty { display: grid; gap: var(--s-2); padding: var(--s-5); }
 .empty h2 { font-size: var(--text-lg); font-weight: 600; }

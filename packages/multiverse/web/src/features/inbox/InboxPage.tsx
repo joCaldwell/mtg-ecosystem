@@ -70,7 +70,7 @@ export function InboxPage({ entryKey }: { entryKey?: string }) {
   const header = (
     <>
       <a className={styles.back} href={href({ page: "inbox" })}>← Back to inbox</a>
-      <PageHeader
+      <PageHeader hideTitle={!(tablet && detailOpen && selected)}
         title={tablet && detailOpen && selected ? { changes: "Changes waiting", edit: "Document edit", invite: "Invite", mention: "Mention", comment: "Comment" }[selected.type] : "Inbox"}
         actions={inbox != null && !(tablet && detailOpen) ?
           <Button variant="ghost" aria-expanded={history} onClick={() => setHistory(!history)}>{history ? "Hide proposal history" : "Show proposal history"}</Button> : undefined}
