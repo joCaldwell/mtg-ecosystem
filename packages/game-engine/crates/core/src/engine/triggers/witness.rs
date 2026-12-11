@@ -250,6 +250,10 @@ fn collect_pass(
                         controller_at_match,
                         ..
                     }
+                    | TriggerEventWitness::Milled {
+                        controller_at_match,
+                        ..
+                    }
                     | TriggerEventWitness::LandPlayed {
                         controller_at_match,
                         ..
@@ -303,6 +307,16 @@ fn collect_pass(
                         && pattern.object().is_some_and(Pred::reads_characteristics)
                     {
                         *card = Some(Box::new(observers.object_before(movement.successor)?));
+                    }
+                    if let TriggerEventWitness::Milled {
+                        movements, card, ..
+                    } = &mut matched_witness
+                        && let EventPattern::Mills { card: pred, .. } = pattern
+                        && pred.reads_characteristics()
+                    {
+                        let milled = first_milled(observers, pred, movements, you, &identity)
+                            .ok_or("missing matched milled card")?;
+                        *card = Some(Box::new(observers.object_before(milled)?));
                     }
                     if let TriggerEventWitness::ZoneChange { change, card, .. } =
                         &mut matched_witness
@@ -839,6 +853,12 @@ fn pattern_holds(
                     identity_holds(card, movement.successor, &identity)
                 })
         }
+        // CR 701.17c: any milled card, read where it was put.
+        EventPattern::Mills { player, card } => {
+            matches!(&witness, TriggerEventWitness::Milled { player: milling, movements, .. }
+            if player_in(player, Some(*milling), you)
+                && first_milled(observers, card, movements, you, &identity).is_some())
+        }
         // CR 116.2a, 305.4: the played land as the permanent it became.
         EventPattern::LandPlayed {
             player,
@@ -1060,4 +1080,34 @@ fn additional_triggers<'a>(
         }
     }
     Ok(extra)
+}
+
+/// CR 701.17c: the first milled card `card` matches, found in the public
+/// zone it was put into.
+fn first_milled(
+    observers: &RulesTxn,
+    card: &Pred,
+    movements: &[MoveOutcome],
+    you: PlayerId,
+    identity: &impl Fn(&Ref) -> Option<ObjectId>,
+) -> Option<ObjectId> {
+    movements
+        .iter()
+        .filter(|moved| matches!(moved.destination, Zone::Graveyard { .. } | Zone::Exile))
+        .map(|moved| moved.successor)
+        .find(|&milled| {
+            if card.reads_characteristics() {
+                observers.current(milled).is_ok_and(|c| {
+                    holds(
+                        card,
+                        Some(&observers.object_facts(c)),
+                        you,
+                        milled,
+                        identity,
+                    )
+                })
+            } else {
+                identity_holds(card, milled, identity)
+            }
+        })
 }

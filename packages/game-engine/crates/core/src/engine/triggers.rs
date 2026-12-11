@@ -932,6 +932,17 @@ pub enum TriggerEventWitness {
         /// The cycle's count this turn, recorded for a turn-ordinal observer.
         member: EventId,
     },
+    /// CR 701.17a, 701.17c: one player's mill action and its moves. `card`
+    /// is the first milled card the pattern matched where it was put,
+    /// retained only when the pattern read its characteristics.
+    Milled {
+        player: PlayerId,
+        movements: Vec<MoveOutcome>,
+        controller_at_match: PlayerId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card: Option<Box<ObjectBefore>>,
+        member: EventId,
+    },
     /// CR 116.2a, 305.4: a land played to the battlefield; `movement` is
     /// its entry move in the same batch.
     LandPlayed {
@@ -1169,6 +1180,7 @@ impl TriggerEventWitness {
             Self::ZoneChange { member, .. }
             | Self::ManaProduced { member, .. }
             | Self::Discarded { member, .. }
+            | Self::Milled { member, .. }
             | Self::LandPlayed { member, .. } => Some(WitnessMember::Actual(member.clone())),
             Self::Entered { .. }
             | Self::TokenEntered { .. }
@@ -1243,6 +1255,7 @@ impl TriggerEventWitness {
             Self::Discarded { movement, .. } => Some(movement.previous),
             Self::LandPlayed { movement, .. } => Some(movement.successor),
             Self::LifeGained { .. }
+            | Self::Milled { .. }
             | Self::Grouped { .. }
             | Self::AttackDeclared { .. }
             | Self::StepBegan { .. }

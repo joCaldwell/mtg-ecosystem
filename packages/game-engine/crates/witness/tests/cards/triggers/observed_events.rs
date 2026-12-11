@@ -1,9 +1,9 @@
 //! Observed trigger events: Warstorm Surge departure power + forgeries, Sheoldred draws,
 //! becoming-target on completed/reversed cast + forgeries, the targeting player (Thunderbreak),
 //! the activating player (Harsh Mentor), untaps of your permanents and of the source
-//! (Wake Thrasher, Servant of Tymaret),
+//! (Wake Thrasher, Servant of Tymaret), an opponent's mill (Lo and Li),
 //! Worthy Knight/Staff, Loyal Warhound per-opponent land count + departure, and Surrak
-//! ferocious recheck. CR 115.1, 121.2, 603.2e, 605.1a, 701.26b, 509.3g, 601.2c, 603.4, 608.2h, 800.4a.
+//! ferocious recheck. CR 115.1, 121.2, 603.2e, 605.1a, 701.17a, 701.26b, 509.3g, 601.2c, 603.4, 608.2h, 800.4a.
 use super::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -16,6 +16,7 @@ const HARSH_MENTOR: &str = record!("168336e2-d795-4b75-bf21-ce128b0dd7b0");
 const SCAVENGING_OOZE: &str = record!("1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67");
 const WAKE_THRASHER: &str = record!("f2d1e991-e13a-43c7-85aa-d53dd14822e6");
 const SERVANT_OF_TYMARET: &str = record!("1ea5a8c2-d8c4-4028-b1fe-9951514ea882");
+const LO_AND_LI: &str = record!("b5018037-cf4e-46d2-86c3-fb8eec6e44d1");
 const WORTHY_KNIGHT: &str = record!("37733e29-3ade-4bfd-89c9-efd13b548a53");
 const STAFF: &str = record!("fc71710a-8294-4370-89da-7ab1c2b38d19");
 const LOYAL_WARHOUND: &str = record!("cc6a83c7-e645-4a53-9550-be79b42cd851");
@@ -149,6 +150,13 @@ fn observed_events_warstorm_forgeries_draws_becoming_target_warhound_and_surrak(
         "0B Servant of Tymaret; libs Island*6",
         "atk 0->1; to_main 1; to_main 0",
         "life 1=38; life 2=39; life 3=39; life 0=43",
+    );
+    // An opponent's mill of four cards is one event.
+    mtg_witness::run(
+        &[LO_AND_LI],
+        "0B Lo and Li, Royal Advisors; 0B Swamp*3; libs Island*6",
+        "act 0; hyb B; t p1; pay 1,2,3; settle; restore",
+        "ctr 0:+1=1; gy 1=4; lib 1=2",
     );
 
     for (extra, ahead) in [("", false), ("; 1B Island", true)] {

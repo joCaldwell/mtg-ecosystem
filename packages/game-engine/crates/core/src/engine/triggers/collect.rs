@@ -543,6 +543,24 @@ fn collect_triggers(
                 }
                 _ => {}
             }
+            // CR 701.17a, 603.2c: a mill action that moved a card.
+            if let Some(Facet::Mill { player, .. }) = member.facet(FacetKind::Mill) {
+                let movements: Vec<_> = members
+                    .iter()
+                    .filter_map(|moved| moved.zone_change())
+                    .filter(|moved| moved.from == (Zone::Library { owner: *player }))
+                    .cloned()
+                    .collect();
+                if !movements.is_empty() {
+                    witnesses.push(TriggerEventWitness::Milled {
+                        player: *player,
+                        movements,
+                        controller_at_match: *player,
+                        card: None,
+                        member: member.id.clone(),
+                    });
+                }
+            }
         }
         // CR 116.2a, 305.4: the played land's own entry move is the play;
         // a land an effect puts onto the battlefield isn't played.
@@ -616,6 +634,7 @@ fn collect_triggers(
                         | TriggerEventWitness::TurnedFaceUp { .. }
                         | TriggerEventWitness::LifeGained { .. }
                         | TriggerEventWitness::Discarded { .. }
+                        | TriggerEventWitness::Milled { .. }
                         | TriggerEventWitness::LandPlayed { .. }
                         | TriggerEventWitness::Sacrificed { .. }
                         | TriggerEventWitness::Blocked { .. }

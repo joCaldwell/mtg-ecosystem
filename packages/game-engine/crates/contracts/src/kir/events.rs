@@ -233,6 +233,15 @@ pub enum EventPattern {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         cycled: bool,
     },
+    /// CR 701.17a, 603.2c: a player mills one or more cards; each player's
+    /// mill action is one occurrence, and one that moved no card is none.
+    /// It matches when any milled card matches `card`, read where it was
+    /// put (CR 701.17c). (D) "Mills a card" per card has no lowering.
+    Mills {
+        player: PlayerExpr,
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        card: Pred,
+    },
     /// CR 603.6c, 603.2: a card moves between zones other than the
     /// battlefield: "a card leaves your graveyard", "a card is put into a
     /// graveyard from anywhere other than the battlefield". Each moved card
@@ -345,6 +354,7 @@ impl EventPattern {
             | Self::Sacrifices { object, .. }
             | Self::LandPlayed { land: object, .. }
             | Self::Discards { card: object, .. }
+            | Self::Mills { card: object, .. }
             | Self::Moves { object, .. }
             | Self::Activates { source: object, .. }
             | Self::LeavesBattlefield { object, .. }
@@ -459,6 +469,7 @@ impl EventPattern {
             | Self::GainsLife { .. }
             | Self::Sacrifices { .. }
             | Self::Discards { .. }
+            | Self::Mills { .. }
             | Self::LandPlayed { .. }
             | Self::Moves { .. }
             | Self::LeavesBattlefield { .. } => false,
@@ -505,6 +516,7 @@ impl EventPattern {
             Self::GainsLife { .. } => "gains_life",
             Self::Sacrifices { .. } => "sacrifices",
             Self::Discards { .. } => "discards",
+            Self::Mills { .. } => "mills",
             Self::LandPlayed { .. } => "land_played",
             Self::Moves { .. } => "moves",
             Self::LeavesBattlefield { .. } => "leaves_battlefield",
@@ -785,6 +797,7 @@ impl EventPattern {
             | Self::BecomesTarget { object, .. }
             | Self::Sacrifices { object, .. }
             | Self::Discards { card: object, .. }
+            | Self::Mills { card: object, .. }
             | Self::LandPlayed { land: object, .. }
             | Self::Moves { object, .. }
             | Self::Activates { source: object, .. }
@@ -1234,6 +1247,7 @@ fn check_event_branches(
         | EventPattern::GainsLife { player, .. }
         | EventPattern::Sacrifices { player, .. }
         | EventPattern::Discards { player, .. }
+        | EventPattern::Mills { player, .. }
         | EventPattern::LandPlayed { player, .. } => &[player],
         EventPattern::BecomesTarget { by, .. } => &[by],
         EventPattern::CountersPlaced {
@@ -1414,7 +1428,10 @@ fn check_event_branches(
         // which functions from the graveyard (CR 702.29c); otherwise only
         // "another" names the source.
         if (matches!(pattern, EventPattern::Discards { .. }) && *object != Pred::source()
-            || matches!(pattern, EventPattern::Moves { .. }))
+            || matches!(
+                pattern,
+                EventPattern::Moves { .. } | EventPattern::Mills { .. }
+            ))
             && any_atom(object, &|a| {
                 !matches!(
                     a,
@@ -1439,7 +1456,10 @@ fn check_event_branches(
         {
             // A moved card is never "this card" (only "another" names it).
             return Err(KirError::Unaudited(
-                if matches!(pattern, EventPattern::Moves { .. }) {
+                if matches!(
+                    pattern,
+                    EventPattern::Moves { .. } | EventPattern::Mills { .. }
+                ) {
                     "moved card atom"
                 } else {
                     "discarded card atom"

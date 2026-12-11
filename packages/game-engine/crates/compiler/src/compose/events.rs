@@ -1085,6 +1085,31 @@ pub(super) fn pattern(
                 trigger.first_unread_field(&["who", "what"]),
             )
         }),
+        // CR 701.17a, 603.2c: "[player] mills one or more [cards]".
+        T::Mills(mill) => tiers(None, Err(unbound()), &|| {
+            let reject = |detail: &str| {
+                Err(unsupported(
+                    "compose.block",
+                    format!("trigger:mills:{detail}"),
+                ))
+            };
+            if let Some(field) = trigger.first_unread_field(&["who", "what", "grouping"]) {
+                return reject(field);
+            }
+            if mill.grouping.is_none() {
+                return reject("per_card");
+            }
+            let Some(player) = mill.who.as_deref().and_then(player_match) else {
+                return reject("player");
+            };
+            let Some(filter) = one(&mill.what).and_then(card_filter) else {
+                return reject("what");
+            };
+            Ok(Some(EventPattern::Mills {
+                player,
+                card: lower_event_filter(&filter)?,
+            }))
+        }),
         T::Recipient(_) => tiers(None, Err(unbound()), &|| single(trigger)),
         _ => tiers(None, Err(unbound()), &none),
     }

@@ -900,6 +900,36 @@ fn validate_trigger_branch(
                     })
                 && death_controller.is_none()
         }
+        // CR 701.17a: the player's own library cards, one matching when the
+        // pattern reads characteristics (CR 701.17c).
+        TriggerEventWitness::Milled {
+            player,
+            movements,
+            controller_at_match,
+            card,
+            ..
+        } => {
+            if let Some(facts) = card {
+                txn.validate_fact_identity(facts)?;
+            }
+            *controller_at_match == controller
+                && txn.state.rules.original_seating.contains(player)
+                && !movements.is_empty()
+                && movements
+                    .iter()
+                    .all(|moved| moved.from == (Zone::Library { owner: *player }))
+                && matches!(pattern, EventPattern::Mills { player: expected, card: pred }
+                if player_in(expected, Some(*player), controller)
+                    && match card {
+                        Some(facts) => pred.reads_characteristics()
+                            && facts.owner == *player
+                            && movements.iter().any(|moved| moved.successor == facts.object)
+                            && holds(pred, Some(&frozen(facts)), controller,
+                                facts.object, &identity(facts.object)),
+                        None => !pred.reads_characteristics(),
+                    })
+                && death_controller.is_none()
+        }
         // CR 116.2a, 305.4: the owner played a nontoken card from a zone
         // other than the battlefield onto it.
         TriggerEventWitness::LandPlayed {
@@ -1497,6 +1527,9 @@ fn check_trigger_occurrence(
             member.occurrence == *id && id.batch < txn.state.rules.next_batch_id
         }
         // CR 116.2a: the played land's entry move.
+        (TriggerOccurrenceId::Batch(id), TriggerEventWitness::Milled { member, .. }) => {
+            member.occurrence == *id && id.batch < txn.state.rules.next_batch_id
+        }
         (TriggerOccurrenceId::Batch(id), TriggerEventWitness::LandPlayed { member, .. }) => {
             member.occurrence == *id && id.batch < txn.state.rules.next_batch_id
         }
