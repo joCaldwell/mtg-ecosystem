@@ -1274,42 +1274,52 @@ pub(crate) fn append_spell_effects(
             // A peeled "may" encloses the choice and its "if you do" reader,
             // which arrives here as the choice's next step.
             if let Some((verb, chooser, domain, chosen)) = choice {
+                // A choice ending its sentence reads into every step of the
+                // next one ("get +1/+0 and gain indestructible").
                 let following = if at + 1 == sentence.steps.len() {
                     sentences.peek().copied().filter(|next| {
                         next.condition.is_none()
                             && next.condition_kind.is_none()
                             && next.bindings.as_ref().is_none_or(Vec::is_empty)
-                            && next.steps.len() == 1
+                            && !next.steps.is_empty()
                     })
                 } else {
                     None
                 };
-                let Some(next) = sentence
-                    .steps
-                    .get(at + 1)
-                    .or_else(|| following.map(|s| &s.steps[0]))
-                else {
-                    return Err(step(verb, "unlowered"));
+                let readers = match sentence.steps.get(at + 1) {
+                    Some(next) => std::slice::from_ref(next),
+                    None => match following {
+                        Some(next) => next.steps.as_slice(),
+                        None => return Err(step(verb, "unlowered")),
+                    },
                 };
                 if reads(at..at + 2) {
                     return Err(step(verb, "unlowered"));
                 }
                 // CR 608.2c-d: what the choice binds is in scope while the
-                // next step, which reads it, is lowered.
+                // steps that read it are lowered.
                 let bound = vars.bind();
                 let var = bound.id();
                 let scope = crate::operands::bind_chosen(var, chosen);
-                let Instruction::Kernel { node, .. } = lower_step(&mut cx, next)?;
+                let mut body = Vec::with_capacity(readers.len());
+                for next in readers {
+                    let Instruction::Kernel { node, .. } = lower_step(&mut cx, next)?;
+                    body.push(node);
+                }
                 if !scope.read() || cx.result_from.is_some() {
                     return Err(step(verb, "unlowered"));
                 }
                 drop(scope);
+                let body = match <[kir::Node; 1]>::try_from(body) {
+                    Ok([node]) => node,
+                    Err(members) => kir::Node::Seq(members),
+                };
                 program.instructions.push(Instruction::Kernel {
                     node: kir::Node::Choose {
                         var,
                         chooser,
                         domain,
-                        body: Box::new(node),
+                        body: Box::new(body),
                     },
                     source_block,
                 });

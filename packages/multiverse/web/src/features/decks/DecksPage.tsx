@@ -1,6 +1,5 @@
-import { DeckFilters } from "./DeckFilters.tsx";
+import { DeckFilters, useRosterFilters } from "./DeckFilters.tsx";
 import { FirstRun } from "./FirstRun.tsx";
-import { familyOrder } from "../../domain/familyOrder.ts";
 import { Fragment, useState } from "react";
 import { api, type DeckSummary } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
@@ -44,19 +43,20 @@ function Commanders({ deck }: { deck: DeckSummary }) {
 
 /** One deck on the roster: its lifecycle, an unfinished count, and who can
  * see it. What agents left waiting lives in the Inbox and the deck itself. */
-function RosterCard({ deck, fork, onAction }: { deck: DeckSummary; fork: boolean; onAction: (action: DeckAction) => void }) {
+function RosterCard({ deck, fork, playable, onAction }: { deck: DeckSummary; fork: boolean; playable: boolean; onAction: (action: DeckAction) => void }) {
   return <DeckCard name={deck.name} href={href({ page: "deck", deckId: deck.id })}
     art={deck.commander_art} identity={deck.color_identity}
     commanders={<Commanders deck={deck} />} lineage={fork && deck.parent_name ? `Fork of ${deck.parent_name}` : undefined}
     actions={<DeckActions deck={deck} onAction={onAction} />}>
-    <RosterFacts deck={deck} />
+    <RosterFacts deck={deck} playable={playable} />
   </DeckCard>;
 }
 
 /** The roster line after the identity, shared with the phone's roster. */
-export function RosterFacts({ deck }: { deck: DeckSummary }) {
+export function RosterFacts({ deck, playable }: { deck: DeckSummary; playable: boolean }) {
   return <>
     <span data-wide>{DECK_CATEGORY_LABELS[deck.category]}</span>
+    {playable && <Text tone="add" size="sm" title="Live games admit every card in this deck">Playable now</Text>}
     {deck.card_count !== 100 && <Text tone="warn" size="sm">{deck.card_count} of 100</Text>}
     {deck.visibility !== "private" && <span data-end role="img" aria-label={VISIBILITY_LABEL[deck.visibility]} title={VISIBILITY_LABEL[deck.visibility]}><Icon name={VISIBILITY_ICON[deck.visibility]} size={14} /></span>}
   </>;
@@ -68,13 +68,8 @@ export function DecksPage() {
   const [importing, setImporting] = useState(false);
   const decks = useQuery(() => api.listDecks(), [], "decks");
   const [creating, setCreating] = useState(false);
-  const [search, setSearch] = useState("");
-  const [category, setCategory] = useState("all");
   const [editing, setEditing] = useState<{ deck: DeckSummary; action: DeckAction } | null>(null);
-  const rows = familyOrder(decks.data ?? []);
-  const query = search.trim().toLocaleLowerCase();
-  const shown = rows.filter(({ deck }) => (category === "all" || deck.category === category)
-    && (!query || [deck.name, ...deck.commanders].some(name => name.toLocaleLowerCase().includes(query))));
+  const { rows, shown, playable, filters } = useRosterFilters(decks.data);
 
   return (
     <Page
@@ -99,10 +94,9 @@ export function DecksPage() {
             <FirstRun onCreate={() => setCreating(true)} />
           ) : (
             <div className={styles.collection}>
-              <DeckFilters search={search} category={category} shown={shown.length} total={rows.length}
-                onSearch={setSearch} onCategory={setCategory} />
+              <DeckFilters {...filters} />
               {shown.length ? <DeckGrid>
-                {shown.map(({ deck, fork }) => <RosterCard key={deck.id} deck={deck} fork={fork} onAction={action => setEditing({ deck, action })} />)}
+                {shown.map(({ deck, fork }) => <RosterCard key={deck.id} deck={deck} fork={fork} playable={!!playable?.has(deck.id)} onAction={action => setEditing({ deck, action })} />)}
               </DeckGrid> : <EmptyState icon="search" title="No decks match" />}
             </div>
           ))}

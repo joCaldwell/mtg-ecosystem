@@ -413,7 +413,7 @@ fn quoted_trigger(
     }
     // CR 303.4: the holder is never the Aura, so an event reading the
     // source's attachment checks as a non-attachment source's would.
-    if mtg_contracts::kir::check_event(pattern, false).is_err()
+    if mtg_contracts::kir::check_event(pattern, false, false).is_err()
         || pattern.alternatives().any(|event| {
             event
                 .object()
@@ -953,6 +953,7 @@ fn control_env<'a>(
     kir::Env {
         // Definition admission decides it, as for X.
         in_combat: true,
+        linked_type: true,
         context,
         source_zone,
         targets,

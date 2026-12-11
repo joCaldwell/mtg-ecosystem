@@ -1,4 +1,6 @@
 import { gameApplication } from "../server/index.ts";
+import { playableList } from "../server/playable.ts";
+import { createHash } from "node:crypto";
 import { applicationPorts } from "@mtg-ecosystem/deck-builder/application";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -251,6 +253,26 @@ test("game HTTP endpoints require current human auth, reject cross-origin writes
     release?.(); await app?.close(); await f.coordinator.close(); f.db.close();
     if (savedOrigin === undefined) delete process.env.DECKBUILDER_PUBLIC_ORIGIN; else process.env.DECKBUILDER_PUBLIC_ORIGIN = savedOrigin;
   }
+});
+test("the playable list is served only as release.json pins it, and marks the decks it admits", async () => {
+  const { createApp } = await import("../../deck-builder/src/app.ts");
+  const f = fixture();
+  add(f.db, f.id, "id-forest", { quantity: 98 });
+  const other = newDeck(f.db); add(f.db, other, "id-atraxa", { role: "commander" }); add(f.db, other, "id-counterspell"); add(f.db, other, "id-forest", { quantity: 98 });
+  const bytes = new TextEncoder().encode(JSON.stringify({ oracle_ids: ["id-atraxa", "id-forest", "id-solring"] }));
+  const asset = { url: "https://example.invalid/playable.json", sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length };
+  assert.equal(await playableList(asset, async () => bytes.map(b => b === 0x61 ? 0x62 : b))(), null);
+  const app = createApp(f.db, { mode: "local", resolveUiActor: () => OWNER, application: gameApplication({ native: f.adapter, browser_session_qualified: false, playable: { asset, fetchBytes: async () => bytes } }) });
+  try {
+    await new Promise<void>(resolve => app.server.listen(0, "127.0.0.1", resolve));
+    const address = app.server.address(); assert.ok(address && typeof address !== "string");
+    const base = `http://127.0.0.1:${address.port}`;
+    const list = await fetch(base + "/api/games/playable");
+    assert.equal(list.headers.get("etag"), `"${asset.sha256}"`);
+    assert.deepEqual((await list.json()).oracle_ids, ["id-atraxa", "id-forest", "id-solring"]);
+    assert.equal((await fetch(base + "/api/games/playable", { headers: { "If-None-Match": `"${asset.sha256}"` } })).status, 304);
+    assert.deepEqual((await fetch(base + "/api/games/playable/decks").then(r => r.json())).deck_ids, [f.id]);
+  } finally { await app.close(); await f.coordinator.close(); f.db.close(); }
 });
 test("public presentation artifact still requires owner UI, active identity and post-I/O authority", async () => {
   for (const change of ["identity", "state", "owner"]) {

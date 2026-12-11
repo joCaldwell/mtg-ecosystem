@@ -66,7 +66,7 @@ function usePublicView(): DeckViewModel {
     return l.groups.length === 1 && l.groups[0].key === UNFILED_KEY ? { ...l, groups: [{ ...l.groups[0], title: "Main deck" }] } : l;
   }, [state, groupBy, sortBy]);
   return useMemo(() => ({
-    layout, marks: new Map(),
+    layout, marks: new Map(), playable: null,
     matches: { active: false, cardIds: new Set() },
   }), [layout]);
 }

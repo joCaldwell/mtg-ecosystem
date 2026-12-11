@@ -1253,7 +1253,7 @@ fn subject(card: &Card<'_>, what: &ast::ObjectRef) -> Result<Pred, Failure> {
                 && f.random.is_none()
                 && matches!(&*f.count, ast::Amount::Fixed(n) if n.value == 1) =>
         {
-            lower_event_filter(&f.filter)
+            crate::operands::lower_linked_event_filter(&f.filter)
         }
         other => Err(unsupported(
             "trigger.what",

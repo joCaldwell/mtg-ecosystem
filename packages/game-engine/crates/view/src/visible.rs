@@ -33,6 +33,17 @@ impl EntrySelection {
             _ => None,
         }
     }
+
+    /// CR 607.2d: the linked creature-type answer, as the value
+    /// [`mtg_contracts::kir::Pred::with_source_choice`] reads in.
+    pub fn chosen_type(self) -> Option<mtg_contracts::kir::ChosenValue> {
+        match self {
+            Self::CreatureType { kind } => {
+                Some(mtg_contracts::kir::ChosenValue::CreatureType { kind })
+            }
+            _ => None,
+        }
+    }
 }
 
 impl<H, E> VisibleObject<H, E> {

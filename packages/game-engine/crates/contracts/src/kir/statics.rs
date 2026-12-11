@@ -1718,7 +1718,7 @@ fn choice_predicate_linked(pred: &Pred, definition: &crate::Definition) -> bool 
 
 /// Whether `definition` chooses a color (`color`) or a creature type as it
 /// enters (CR 614.12).
-fn entry_choice(definition: &crate::Definition, color: bool) -> bool {
+pub(crate) fn entry_choice(definition: &crate::Definition, color: bool) -> bool {
     definition
         .static_abilities
         .iter()
@@ -2034,7 +2034,7 @@ pub fn granted_triggered_supported(condition: Option<&Cond>, a: &crate::Triggere
         && !a.condition.your_turn()
         // CR 113.7a, 303.4: the source is the holder, never an Aura, so the
         // event must check as a non-attachment source's would.
-        && super::events::check_event(a.condition.pattern(), false).is_ok()
+        && super::events::check_event(a.condition.pattern(), false, false).is_ok()
         && !a
             .condition
             .pattern()

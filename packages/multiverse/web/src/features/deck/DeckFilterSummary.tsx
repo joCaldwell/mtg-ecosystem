@@ -1,5 +1,6 @@
 import type { MouseEvent } from "react";
 import { matchCount } from "../../domain/deckSearch.ts";
+import { LIVE_FILTER_LABEL } from "../../domain/liveFilter.ts";
 import { Button, Text } from "../../ui/index.ts";
 import { useSharedDeckView } from "./DeckViewContext.ts";
 import { useDeckState } from "./DeckStore.tsx";
@@ -13,18 +14,19 @@ import styles from "./DeckFilterSummary.module.css";
 export function DeckFilterSummary() {
   const ui = useDeckUi();
   const { tags } = useDeckState();
-  const { matches } = useSharedDeckView();
+  const { matches, playable, live } = useSharedDeckView();
   if (!matches.active) return null;
   const total = matchCount(matches);
   const selected = tags.filter(tag => ui.tagIds.includes(tag.id)).map(tag => tag.name);
   const query = [ui.searchTerm.trim() ? `“${ui.searchTerm.trim()}”` : "", selected.length
-    ? `${ui.tagInverted ? "Not " : ""}${ui.tagMatch} of: ${selected.join(", ")}` : ""].filter(Boolean).join("; ");
+    ? `${ui.tagInverted ? "Not " : ""}${ui.tagMatch} of: ${selected.join(", ")}` : "", playable && live && live.value !== "all" ? LIVE_FILTER_LABEL[live.value] : ""].filter(Boolean).join("; ");
 
   function clear(e: MouseEvent<HTMLButtonElement>) {
     const trigger = e.currentTarget;
     const page = trigger.closest<HTMLElement>("[data-deck-page]");
     ui.setSearchTerm("");
     ui.setTagIds([]);
+    live?.set("all");
     requestAnimationFrame(() => {
       if (!page?.isConnected || (document.activeElement !== trigger && document.activeElement !== document.body)) return;
       const search = page.querySelector<HTMLElement>("[data-deck-filter-input]");

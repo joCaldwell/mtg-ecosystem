@@ -243,6 +243,31 @@ impl Pred {
     pub fn characteristics_only(&self) -> bool {
         self.0.iter().all(Atom::is_characteristic)
     }
+
+    /// CR 607.2d: the predicate with the source's linked "as this enters,
+    /// choose a creature type" answer read in, through [`ChosenValue::atom`].
+    /// A source with no answer is of no chosen type, so the term matches
+    /// nothing.
+    pub fn with_source_choice(&self, chosen: Option<&ChosenValue>) -> Pred {
+        Pred(
+            self.0
+                .iter()
+                .map(|atom| match atom {
+                    Atom::SourceChosenCreatureType {} => chosen
+                        .filter(|value| matches!(value, ChosenValue::CreatureType { .. }))
+                        .and_then(|value| value.atom(false))
+                        .unwrap_or(Atom::AnyType { kinds: vec![] }),
+                    Atom::AnyOf { alternatives } => Atom::AnyOf {
+                        alternatives: alternatives
+                            .iter()
+                            .map(|alternative| alternative.with_source_choice(chosen))
+                            .collect(),
+                    },
+                    other => other.clone(),
+                })
+                .collect(),
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
