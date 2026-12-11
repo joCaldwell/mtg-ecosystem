@@ -1,7 +1,7 @@
-//! Fixed chosen-object terms (CR 302.6, 400.3, 602.2b, 701.9, 701.13, 701.21, 701.26).
+//! Fixed chosen-object terms (CR 302.6, 400.3, 602.2b, 701.9, 701.13, 701.20, 701.21, 701.26).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
-use ChosenCostAction::{Discard, Exile, ReturnToHand, Sacrifice, Tap};
+use ChosenCostAction::{Discard, Exile, ReturnToHand, Reveal, Sacrifice, Tap};
 
 pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
     use ast::ObjectFilterCls::Card;
@@ -22,6 +22,7 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
             (ast::CostDiscardWhat::ObjectRef(what), None) => (Discard, &**what),
             _ => return Err(gap()),
         },
+        ast::Cost::Reveal(reveal) if reveal.from.is_none() => (Reveal, &*reveal.what),
         ast::Cost::TapObjects(tap) => (Tap, &*tap.what),
         ast::Cost::Sacrifice(sacrifice) => (Sacrifice, &*sacrifice.what),
         // The exiled card's zone is in its filter; the action names it.
@@ -74,6 +75,12 @@ pub(crate) fn lower(cost: &ast::Cost) -> Result<ChosenObjectCost, Failure> {
             crate::operands::lower_cost_permanent_filter(&filter)?
         }
         Discard if filter.cls == Some(Card) => crate::operands::lower_card_filter(&filter)?,
+        // CR 701.20b: the revealed card stays in its owner's hand.
+        Reveal
+            if filter.cls == Some(Card) && filter.zone.take().as_deref().is_some_and(your_hand) =>
+        {
+            crate::operands::lower_card_filter(&filter)?
+        }
         Exile { .. } if filter.cls == Some(Card) => {
             let from = match filter.zone.take().as_deref() {
                 Some(zone) if your_graveyard(zone) => CostCardZone::Graveyard,

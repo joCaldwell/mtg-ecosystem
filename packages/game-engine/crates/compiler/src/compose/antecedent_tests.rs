@@ -37,7 +37,7 @@ fn heroic_modal_graveyard_and_ambiguous_antecedents() {
             &c,
             &t.trigger,
             &mods,
-            TriggerBody::Effects(&t.effects),
+            &t.effects,
             None,
             1,
             &VarIds::default(),

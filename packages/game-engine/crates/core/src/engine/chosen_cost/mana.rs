@@ -151,7 +151,7 @@ fn search_chosen_funding(
                                 Tap => true,
                                 // A tapped permanent can still be returned.
                                 Sacrifice | ReturnToHand => output.sacrifices_source,
-                                Discard | Exile { .. } => false,
+                                Discard | Exile { .. } | Reveal => false,
                             },
                     );
                 if spent > can_spend {

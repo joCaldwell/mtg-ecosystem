@@ -377,10 +377,6 @@ pub struct StackInstance {
     pub(in crate::engine) counter_removal: Option<CounterRemoval>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub death_controller: Option<PlayerId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sacrificed: Option<ObjectBefore>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sacrificed_set: Vec<ObjectId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(in crate::engine) chosen_payment: Vec<chosen_cost::PaidObject>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -449,14 +445,6 @@ pub(in crate::engine) struct CounterRemoval {
 }
 
 impl StackInstance {
-    pub(in crate::engine) fn paid_cost_amount(&self) -> Result<Quantity, String> {
-        match (&self.sacrificed, &self.counter_removal) {
-            (Some(_), None) => Ok(Quantity::from(1)),
-            (None, Some(removal)) if self.paid.is_some() => Ok(removal.count.clone()),
-            _ => Err("invocation has no single paid cost amount".into()),
-        }
-    }
-
     pub(in crate::engine) fn uses_printed_graveyard_route(&self) -> bool {
         matches!(self.cast_from, Zone::Graveyard { .. }) && self.play_permission.is_none()
     }

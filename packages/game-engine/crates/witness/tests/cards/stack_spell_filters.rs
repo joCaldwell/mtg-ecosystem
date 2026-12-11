@@ -149,12 +149,11 @@ fn spell_targets_counters_and_ability_copies_on_the_stack() {
         GOBLIN_BOMBARDMENT,
     ];
     let aboard = "any; 0B Strionic Resonator; 0B Grizzly Bears; 0B Island*2; 0H Piranha Marsh; 1H Stifle; 1B Island; 0H Peter Parker's Camera; 0B Goblin Bombardment; 0B Island; libs Forest*4";
-    for (label, pre, copier, sac, retarget, exp) in [
+    for (label, pre, copier, retarget, exp) in [
         (
             "Resonator retarget",
             "land 4; t p1",
             "act 0",
-            false,
             "pickp 0",
             "life 0=39; life 1=40",
         ),
@@ -162,7 +161,6 @@ fn spell_targets_counters_and_ability_copies_on_the_stack() {
             "Resonator keep",
             "land 4; t p1",
             "act 0",
-            false,
             "pick -",
             "life 0=40; life 1=39",
         ),
@@ -170,7 +168,6 @@ fn spell_targets_counters_and_ability_copies_on_the_stack() {
             "Camera",
             "play 7 pay=9; act 8; t p1; pickc 1",
             "act 7",
-            true,
             "pickp 0",
             "life 0=39; life 1=40",
         ),
@@ -182,12 +179,7 @@ fn spell_targets_counters_and_ability_copies_on_the_stack() {
         assert_stack_targets(&g, &[orig], label);
         exec(&mut g, &format!("t s0; pay 2,3; choice; {retarget}; req"));
         let copy = g.state.rules.stack.last().unwrap();
-        assert!(
-            copy.controller == PlayerId(0)
-                && copy.sacrificed == g.state.rules.stack[0].sacrificed
-                && copy.sacrificed.is_some() == sac,
-            "{label}"
-        );
+        assert!(copy.controller == PlayerId(0), "{label}");
         let cid = copy.id;
         exec(&mut g, "pass; cast 5; t s0; pay 6; recover");
         resolve_top(&mut g);

@@ -447,13 +447,27 @@ fn apply_found_reveal(
     player: PlayerId,
     objects: &[ObjectId],
 ) -> Result<EventFacts, String> {
-    if objects.is_empty()
-        || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
-        || objects
-            .iter()
-            .any(|o| txn.current(*o).map(|o| o.zone).ok() != Some(Zone::Library { owner: player }))
-    {
-        return Err("revealed found cards must be in the searcher's library".into());
+    let zone = objects
+        .first()
+        .and_then(|o| txn.current(*o).ok())
+        .map(|o| o.zone);
+    let zone = match zone {
+        Some(zone @ (Zone::Library { owner } | Zone::Hand { owner }))
+            if owner == player
+                && objects
+                    .iter()
+                    .all(|o| txn.current(*o).is_ok_and(|o| o.zone == zone)) =>
+        {
+            zone
+        }
+        _ => return Err("revealed cards must share their revealer's library or hand".into()),
+    };
+    if objects.iter().collect::<BTreeSet<_>>().len() != objects.len() {
+        return Err("revealed cards must be distinct".into());
+    }
+    // CR 701.20a: a cost reveals a hand card to every player.
+    if zone == (Zone::Hand { owner: player }) {
+        txn.remember_revealed_hand_cards(player, objects)?;
     }
     Ok(EventFacts {
         player: Some(player),

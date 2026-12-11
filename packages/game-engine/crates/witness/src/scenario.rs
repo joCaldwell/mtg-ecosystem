@@ -1102,6 +1102,19 @@ fn check_one(g: &Game, raw: &str) {
             let obj = g.current(resolve_obj(g, arg)).unwrap();
             assert_eq!(obj.phased_out.is_some(), parse_bool(rhs), "{raw}");
         }
+        // `seen V,O=N`: seat V identifies N cards in seat O's hand.
+        "seen" => {
+            let (viewer, owner) = arg.split_once(',').expect("seen V,O=N");
+            let hand = Zone::Hand {
+                owner: PlayerId(parse_u8(owner)),
+            };
+            let view = g.observe_seat(parse_u8(viewer)).view;
+            let seen = view
+                .objects
+                .iter()
+                .filter(|o| o.zone == hand && o.names.is_some());
+            assert_eq!(seen.count(), parse_u32(rhs) as usize, "{raw}");
+        }
         "hand" => {
             assert_eq!(
                 g.hand_cards(parse_u8(arg)).len(),

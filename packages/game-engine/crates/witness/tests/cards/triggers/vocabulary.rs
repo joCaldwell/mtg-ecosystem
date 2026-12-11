@@ -13,6 +13,7 @@ const LIVES: &str = record!("84dc94b2-95fb-4d53-aaa2-191cb645639f");
 const BANISHING_LIGHT: &str = record!("f28b21a6-f7ce-437a-8c5b-0423cb55cefb");
 const OBLIVION_RING: &str = record!("bd9b9772-f5f9-4c6b-913e-7193bea5d0a7");
 const NATURALIZE: &str = record!("bdb3ca68-ec1f-4e16-81cc-d23f8f52c728");
+const PETRADON: &str = record!("ef2e711f-7362-4eed-8f91-f3d653e7f434");
 const THORN: &str = record!("a7894a81-8c0a-4015-8bc1-2698cf5306d1");
 const LABYRINTH: &str = record!("d565cd3d-68d4-4039-9e45-7e69e31d0ffb");
 const SANCTUM: &str = record!("643ddf81-bbd3-4398-b5a7-1169c6e2b081");
@@ -135,8 +136,9 @@ fn monarch_draws_and_transfers_through_source_independent_triggers() {
     check(&g, "monarch=1");
 }
 
-/// Linked exile (Banishing Light one-shot duration vs Oblivion Ring separate LTB trigger) and
-/// per-object linked exile scoping (Ugin's Labyrinth & Synod Sanctum).
+/// Linked exile (Banishing Light one-shot duration vs Oblivion Ring and Petradon's separate LTB
+/// trigger returning "the exiled cards") and per-object linked exile scoping (Ugin's Labyrinth &
+/// Synod Sanctum).
 #[test]
 fn linked_exile_and_linked_abilities() {
     for (raw, name, separate) in [
@@ -166,6 +168,14 @@ fn linked_exile_and_linked_abilities() {
             }
         }
     }
+
+    // Petradon exiles two target lands; when it dies both return to their owner.
+    run(
+        &[PETRADON],
+        "any; 0H Petradon; 1B Forest; 1B Island; 0B Mountain*8; 0H Murder; 0B Swamp*3; libs Island*6",
+        "cast 0; pay 3,4,5,6,7,8,9,10; choice; pickc 1,2; settle; chk zone 1=E; chk zone 2=E; play 11 t=0 pay=12,13,14 check; settle",
+        "zone 0=G0; zone 1=B; zone 2=B; ctrl 1=1; ctrl 2=1",
+    );
 
     // Ugin's Labyrinth: decline, imprint for {C}{C} (other Labyrinth still {C}), return, flicker breaks link.
     for (label, script, first_mana, second_mana, expected, links) in [

@@ -610,7 +610,11 @@ impl Verb {
             }
             | Self::Move {
                 what,
-                to: Destination::Exile | Destination::OwnerHand | Destination::Battlefield { .. },
+                to:
+                    Destination::Exile
+                    | Destination::ExileLinkedToSource
+                    | Destination::OwnerHand
+                    | Destination::Battlefield { .. },
             } => whole(what),
             // CR 611.2c: one restriction per legal member.
             Self::RestrictCombat {
