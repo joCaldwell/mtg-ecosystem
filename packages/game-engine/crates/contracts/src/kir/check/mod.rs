@@ -2220,9 +2220,12 @@ impl<'a, 'e> Walk<'a, 'e> {
     fn player_member_body(&mut self, body: &Node) -> Result<(), KirError> {
         let decisions = std::mem::take(&mut self.decisions);
         let member = std::mem::replace(&mut self.member_steps, true);
-        let result = self.node(body, false);
+        // The engine performs the body once per member (`child.iterations`).
+        let iterated = std::mem::replace(&mut self.iterated, true);
+        let result = self.node(body, true);
         self.decisions = decisions;
         self.member_steps = member;
+        self.iterated = iterated;
         result
     }
 
