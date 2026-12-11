@@ -1385,7 +1385,10 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     let source_kind = match zone {
         // CR 702.85a, 305.9: any spell, never a land.
         FunctioningZone::Stack => kind != CardKind::Land,
-        FunctioningZone::Battlefield | FunctioningZone::Graveyard => !matches!(
+        // CR 113.6k/m, 702.29c: self-discard and own-graveyard moves
+        // also function on instant and sorcery cards.
+        FunctioningZone::Graveyard => kind != CardKind::Planeswalker,
+        FunctioningZone::Battlefield => !matches!(
             kind,
             CardKind::Instant | CardKind::Sorcery | CardKind::Planeswalker
         ),
@@ -2083,9 +2086,6 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                         FunctioningZone::Hand | FunctioningZone::Graveyard
                     )
                 })
-                && d.triggered
-                    .iter()
-                    .all(|ability| ability.condition.pattern().casts_source())
                 && d.mana_abilities.is_empty()
                 && d.spell.as_ref().is_some_and(|p| p.timing == cast_timing)
         }

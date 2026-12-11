@@ -8,8 +8,7 @@ export interface IconButtonProps
   label: string;
   /** `touch` is one touch target tall (--tap), for phone and touch layouts. */
   size?: "sm" | "md" | "touch";
-  /** `round` is raised (fill, ring edge, highlight): the compact accept or
-   *  reject where a labelled Button does not fit. */
+  /** Use the filled circle for accept or reject where a labelled Button does not fit. */
   shape?: "round";
   /** Meaning, never an outline. Round: the icon is always in colour and the
    *  fill tints on hover. Otherwise grey until hover or focus, for a row action

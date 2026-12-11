@@ -508,7 +508,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     await drainStopJobs();
   }
   return {
-    admission, launch, resume, precons, servers, pauseServer, restartServer, serverRemoved, endGame, removeGame,
+    admission, launch, resume, precons: () => sql(() => precons(ports.commanderDisplay)), servers, pauseServer, restartServer, serverRemoved, endGame, removeGame,
     async nativeProxy(actor: Actor, id: string, request: NativeGameProxyRequest, disconnected?: AbortSignal): Promise<NativeGameProxyResponse> {
       const game = await sql(() => read(actor, id));
       const native = adapterFor(game);

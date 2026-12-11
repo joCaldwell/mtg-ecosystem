@@ -9,7 +9,7 @@
   gap: var(--s-5);
   max-width: calc(100vw - var(--s-4) * 2);
   padding: var(--s-4) var(--s-5);
-  border: 1px solid var(--overlay-border);
+  border: 1px solid var(--control-line);
   border-radius: var(--r-lg);
   background: var(--overlay);
   box-shadow: var(--elevation-1);

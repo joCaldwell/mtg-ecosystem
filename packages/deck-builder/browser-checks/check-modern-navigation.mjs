@@ -34,12 +34,12 @@ for (const [name, engine] of browsers) {
       assert.equal(await input.evaluate(node => node === document.activeElement), true, 'Background updates preserve editing focus');
       await page.goBack();
       await page.waitForFunction(() => document.title === 'Home · Multiverse' && document.activeElement?.textContent === 'Home');
-      await page.getByRole('link', { name: 'Start a game', exact: true }).click();
+      await page.locator('a[href="/play"]:visible').first().click();
       await page.waitForFunction(() => document.title === 'New game · Multiverse' && document.activeElement?.tagName === 'H1');
-      const select = page.getByRole('combobox', { name: 'Your deck', exact: true });
+      const select = page.getByRole('button', { name: /^Your deck:/ });
       await select.click();
-      const option = page.getByRole('option').filter({ hasNotText: 'Choose' }).first();
-      await option.click();
+      await page.getByRole('dialog').locator('button[aria-pressed]').first().click();
+      await page.getByRole('button', { name: 'Use this deck' }).click();
       assert.equal(await select.evaluate(node => node === document.activeElement), true, 'Changing selected deck is not page navigation');
       await page.getByRole('link', { name: 'Edit deck', exact: true }).click();
       await page.waitForFunction(() => document.activeElement?.tagName === 'H1' && document.title === `${document.activeElement.textContent.trim()} · Multiverse`);
@@ -101,8 +101,8 @@ for (const [name, engine] of browsers) {
         return route.continue();
       });
       await page.goto('/');
-      await page.getByRole('heading', { name: 'Unable to open Multiverse', exact: true }).waitFor();
-      await page.getByRole('button', { name: 'Retry', exact: true }).click();
+      await page.getByRole('heading', { name: "Couldn't reach Multiverse", exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Try again', exact: true }).click();
       await page.getByRole('heading', { name: 'Home', exact: true }).waitFor();
       await page.unroute('**/api/session');
     });

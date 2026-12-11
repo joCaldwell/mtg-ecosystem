@@ -9,14 +9,10 @@
   max-height: calc(100dvh - var(--s-7));
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--overlay-border);
+  border: 1px solid var(--control-line);
   border-radius: var(--r-lg);
   background: var(--overlay);
   box-shadow: var(--elevation-1);
-}
-
-.popover[data-dropdown] {
-  border-color: var(--control-line);
 }
 
 /* Native anchor positioning takes over without coordinate layout reads. The

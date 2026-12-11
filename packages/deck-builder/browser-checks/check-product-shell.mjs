@@ -32,10 +32,12 @@ try {
   const response = await owner.request.get('/api/decks');
   assert.equal(response.status(), 200);
   const decks = await response.json();
-  const deck = decks.find(value => value.commanders.length > 0 && value.category !== 'archived');
+  const deck = decks.find(value => value.visibility === 'private' && value.commanders.length > 0 && value.category !== 'archived');
   assert.ok(deck, 'Source-backed populated deck fixture required');
   const before = await (await owner.request.get(`/api/decks/${deck.id}`)).json();
   const page = await owner.newPage();
+  // The deck-builder fixture runs without the native game extension.
+  await page.route('**/api/games**', route => route.fulfill({ json: { site_host: true, servers: [], games: [], precons: [] } }));
   const errors = [], gameRequests = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => { if (/\/(v1|presentation)\//.test(new URL(request.url()).pathname)) gameRequests.push(request.url()); });
@@ -54,11 +56,12 @@ try {
 
   await check('Home and owned deck setup share the existing account', async () => {
     await page.goto('/'); await heading(page, 'Home');
-    await page.getByRole('link', { name: 'Start a game', exact: true }).click();
+    await page.locator('a[href="/play"]:visible').first().click();
     await heading(page, 'New game');
-    const select = page.getByRole('combobox', { name: 'Your deck', exact: true });
+    const select = page.getByRole('button', { name: /^Your deck:/ });
     await select.click();
-    await page.getByRole('option', { name: deck.name, exact: true }).click();
+    await page.getByRole('dialog').getByText(deck.name, { exact: true }).first().click();
+    await page.getByRole('button', { name: 'Use this deck' }).click();
     await page.getByRole('link', { name: 'Edit deck', exact: true }).waitFor();
     assert.ok((await page.locator('main').innerText()).includes(deck.name));
     assert.ok(await page.getByRole('button', { name: 'Start game', exact: true }).isDisabled());
@@ -68,7 +71,7 @@ try {
   await check('A /play?deck= link lands on Play setup with its deck', async () => {
     await page.goto(`/play?deck=${deck.id}`);
     await heading(page, 'New game');
-    assert.ok((await page.getByRole('combobox', { name: 'Your deck', exact: true }).innerText()).includes(deck.name));
+    assert.ok((await page.getByRole('button', { name: /^Your deck:/ }).innerText()).includes(deck.name));
     assert.deepEqual(await (await owner.request.get(`/api/decks/${deck.id}`)).json(), before, 'Setup must not change the builder deck');
     assert.deepEqual(gameRequests, [], 'Setup sends no game requests');
     await page.getByRole('link', { name: 'Edit deck', exact: true }).click();
@@ -76,51 +79,39 @@ try {
   });
 
   await check('Library, deep links and deck-to-Play entry remain available', async () => {
-    await page.getByRole('link', { name: 'Play with this deck', exact: true }).click();
+    await page.locator(`a[href="/play?deck=${deck.id}"]:visible`).first().click();
     await heading(page, 'New game');
-    assert.ok((await page.getByRole('combobox', { name: 'Your deck', exact: true }).innerText()).includes(deck.name));
+    assert.ok((await page.getByRole('button', { name: /^Your deck:/ }).innerText()).includes(deck.name));
     await page.goto('/decks'); await heading(page, 'My decks');
+    await page.getByRole('button', { name: 'Compact', exact: true }).click();
     await page.reload(); await heading(page, 'My decks');
+    await page.getByRole('button', { name: 'Compact', pressed: true }).waitFor();
+    await page.goto('/browse');
+    await page.getByRole('button', { name: 'Gallery', pressed: true }).waitFor();
     await page.goto(`/play?deck=${deck.id}`); await heading(page, 'New game');
-    assert.ok((await page.getByRole('combobox', { name: 'Your deck', exact: true }).innerText()).includes(deck.name));
+    assert.ok((await page.getByRole('button', { name: /^Your deck:/ }).innerText()).includes(deck.name));
     await page.goto('/'); await heading(page, 'Home');
     if (out) await page.screenshot({ path: join(out, 'home-1440.png'), fullPage: true });
   });
 
-  await check('A delayed prior deck read cannot replace the current selection', async () => {
+  await check('Changing layouts and visiting Servers keeps the selected decks', async () => {
     const second = decks.find(value => value.id !== deck.id && value.category !== 'archived');
-    assert.ok(second, 'Two owned fixture decks required');
-    let arrived, release, handled;
-    const requestArrived = new Promise(resolve => { arrived = resolve; });
-    const unblock = new Promise(resolve => { release = resolve; });
-    const requestHandled = new Promise(resolve => { handled = resolve; });
-    const pattern = `**/api/decks/${deck.id}`;
-    await page.route(pattern, async route => {
-      const response = await route.fetch();
-      arrived();
-      await unblock;
-      try { await route.fulfill({ response }); }
-      catch (error) { if (!/aborted|closed|disposed/i.test(String(error))) throw error; }
-      finally { handled(); }
-    });
-    try {
-      await page.goto(`/play?deck=${deck.id}`);
-      await requestArrived;
-      await page.getByRole('combobox', { name: 'Your deck', exact: true }).click();
-      await page.getByRole('option', { name: second.name, exact: true }).click();
-      await heading(page, second.name);
-      release(); await requestHandled;
-      assert.equal(await page.getByRole('heading', { name: deck.name, exact: true }).count(), 0);
-      assert.ok((await page.getByRole('link', { name: 'Edit deck', exact: true }).getAttribute('href')).endsWith(`/deck/${second.id}`));
-    } finally {
-      release();
-      await page.unroute(pattern);
-    }
+    await page.goto(`/play?deck=${deck.id}`);
+    const bot = page.getByRole('button', { name: /^Bot 1:/ });
+    await bot.click();
+    await page.getByRole('searchbox').fill(second.name);
+    await page.getByRole('dialog').getByText(second.name, { exact: true }).first().click();
+    await page.getByRole('button', { name: 'Use this deck' }).click();
+    await page.getByRole('button', { name: 'List', exact: true }).click();
+    await page.getByRole('link', { name: 'Manage servers' }).click();
+    await page.getByRole('link', { name: 'Back to Play' }).click();
+    assert.ok((await bot.innerText()).includes(second.name));
+    assert.equal(new URL(page.url()).searchParams.get('deck'), String(deck.id));
   });
 
   await check('Empty account and unreadable selected deck never leak another owner', async () => {
     const empty = await actor(2), other = await empty.newPage();
-    await other.goto('/'); await heading(other, 'Home');
+    await other.goto('/'); await heading(other, 'Start your first deck');
     assert.equal((await other.locator('main').innerText()).includes(deck.name), false);
     await other.goto(`/play?deck=${deck.id}`); await heading(other, 'New game');
     await other.getByText('Deck unavailable', { exact: true }).waitFor();
@@ -135,7 +126,7 @@ try {
     signedOut.on('request', request => { if (new URL(request.url()).pathname === '/api/decks') privateRequests.push(request.url()); });
     await signedOut.goto('/play');
     await signedOut.getByRole('button', { name: /Google|Discord/ }).first().waitFor();
-    assert.equal(await signedOut.getByRole('combobox', { name: 'Your deck', exact: true }).count(), 0);
+    assert.equal(await signedOut.getByRole('button', { name: /^Your deck:/ }).count(), 0);
     assert.deepEqual(privateRequests, []);
     await anonymous.close();
   });

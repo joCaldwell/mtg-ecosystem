@@ -71,7 +71,7 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
   const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end))?$/);
   if (req.method === "POST" && url.pathname === "/api/games/admission") return json(200, { admission: await games.admission(actor, seats(body.seats), server(body.server_id)) });
   if (req.method === "POST" && url.pathname === "/api/games") return json(200, await games.launch(actor, seats(body.seats), body.request_id, server(body.server_id)));
-  if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: games.precons() });
+  if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: await games.precons() });
   // The deck builder's "playable now" marks: the list (revalidated by its
   // SHA-256 ETag, so a new release shows at once) and the owner's decks it admits.
   if (req.method === "GET" && (url.pathname === "/api/games/playable" || url.pathname === "/api/games/playable/decks")) {

@@ -11,7 +11,7 @@
   padding: .75rem;
   background: var(--game-dialog);
   color: var(--game-text);
-  border: 1px solid var(--game-dialog-border);
+  border: 1px solid transparent;
   border-radius: .875rem;
   box-shadow: 0 14px 40px rgb(0 0 0 / .6);
 }
@@ -57,7 +57,7 @@
   padding: .45rem .75rem;
   background: var(--game-surface);
   color: var(--game-soft);
-  border: 1px solid var(--game-control-line);
+  border: 1px solid transparent;
   border-radius: 2rem;
   box-shadow: 0 2px 8px rgb(0 0 0 / .4);
   cursor: pointer;

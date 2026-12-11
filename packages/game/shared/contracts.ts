@@ -18,7 +18,13 @@ export type SeatDeck = GameDeck | PreconDeck;
 /** A seat's deck choice; seat 0, the human's, is always one of the owner's decks. */
 export type SeatChoice = { deck_id: number; revision: number } | { precon: number };
 /** A precon a bot can play, as the launch page lists it. */
-export interface PreconSummary { id: number; name: string; commanders: string[] }
+export interface PreconSummary {
+  id: number;
+  name: string;
+  commanders: string[];
+  color_identity: string | null;
+  commander_art: Array<{ oracle_id: string; name: string; image_art_crop: string; artist: string }>;
+}
 /** A seat's deck for admission; `fill`: a bot's precon, whose unplayable cards
  * the host replaces with basic lands (game-server `bulk::fill`). */
 export interface AdmissionDeck { cards: GameCards; fill: boolean }

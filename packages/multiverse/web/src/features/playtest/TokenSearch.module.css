@@ -16,15 +16,15 @@
 .input {
   block-size: 2rem;
   padding: 0 var(--s-3);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-line);
   border-radius: var(--r-md);
-  background: var(--raised);
+  background: var(--field-bg);
   color: var(--text);
   font: inherit; font-variant-numeric: tabular-nums;
   font-size: var(--text-sm);
 }
 .input::placeholder { color: var(--faint); }
-.input:focus-visible { outline: var(--focus-width) solid var(--sel); outline-offset: 1px; }
+.input:focus-visible { outline: var(--focus-width) solid var(--field-focus-line); outline-offset: 1px; }
 .results {
   min-block-size: 0;
   max-block-size: 24rem;

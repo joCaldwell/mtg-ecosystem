@@ -3,6 +3,8 @@ import type { SVGAttributes } from "react";
 // Simple 16x16 stroke icons. The first six are the prototype's; the rest follow
 // the same weight.
 const PATHS = {
+  bot: "M2 5h12v9H2zM8 5V2M6.5 2h3M5.5 8v3M10.5 8v3",
+  grid: "M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z",
   home: "M2 7l6-5 6 5 M3.5 6.5V14h9V6.5 M6.5 14V9h3v5",
   play: "M5 2.5L13 8l-8 5.5z",
   inbox: "M2 9l2-6h8l2 6v4H2z M2 9h3l1 2h4l1-2h3",

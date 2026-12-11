@@ -11,7 +11,10 @@
   backdrop-filter: var(--glass-filter);
   color: var(--muted);
 }
-.field:focus-within { outline: var(--focus-width) solid var(--sel); outline-offset: 1px; }
+.field:focus-within { border-color: var(--field-focus-line); box-shadow: var(--field-focus-halo); }
+@media (forced-colors: active) {
+  .field:focus-within { outline: var(--focus-width) solid Highlight; outline-offset: 1px; }
+}
 .input {
   flex: 1;
   min-inline-size: 0;
