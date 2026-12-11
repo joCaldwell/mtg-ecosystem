@@ -37,7 +37,7 @@ export interface TableCard extends CardFace {
   faces: CardFace[];
 }
 /** One table object. The fields an engine import would need (zone, owner,
- * controller, tapped, face, face-down, summoning sickness, counter kinds,
+ * controller, tapped, face, face-down, when it entered, counter kinds,
  * attachments, commander identity) are kept even where the manual table has
  * no behaviour for them yet (docs/play-table.md, phase 4). */
 export interface TableObject {
@@ -51,7 +51,6 @@ export interface TableObject {
   tapped: boolean;
   face: number;
   face_down: boolean;
-  summoning_sick: boolean;
   row: Row;
   /** Known kinds use COUNTER_KINDS keys; any other name is free text. */
   counters: Record<string, number>;
@@ -73,6 +72,10 @@ export interface TableObject {
   /** Phased out by hand: treated as though it does not exist until phased
    * back in (CR 702.26b). Absent unless phased out. */
   phased_out?: true;
+  /** When it last entered the battlefield, as your turn count and the active
+   * seat: shown as "Entered this turn", never enforced (CR 302.6). Absent
+   * off the battlefield. */
+  entered?: { turn: number; seat: number };
   /** An ability the player put on the stack, with its source's card and
    * face: only ever on the stack, and gone once it leaves (CR 113.7, 405.1). */
   ability?: { kind: "activated" | "triggered"; text: string };
@@ -267,7 +270,7 @@ const SHARED_ZONES: ReadonlySet<Zone> = new Set(["battlefield", "stack"]);
 export const LOG_KINDS = [
   "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up", "foretell", "phase-out", "phase-in",
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
-  "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat", "deck", "effect", "ability",
+  "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat", "deck", "effect", "ability", "roll",
   "block", "damage",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
@@ -304,7 +307,14 @@ export interface PlaytestLogEntry {
   target?: number;
   /** Combat damage: each commander's part, in `cards` order. */
   amounts?: number[];
+  roll?: PlaytestRoll;
 }
+/** A coin flip, dice roll or random number from the tray, as it fell
+ * (CR 705, 706). */
+export type PlaytestRoll =
+  | { kind: "coin"; coins: { heads: boolean; won?: boolean }[] }
+  | { kind: "dice"; dice: { sides: number; value: number }[] }
+  | { kind: "number"; min: number; max: number; value: number };
 /** An entry is the acting seat's: you (0) unless it names another. */
 type LogDraft = Omit<PlaytestLogEntry, "step" | "turn" | "seat"> & { seat?: number };
 /** The longest log a session keeps; the oldest entries go first. */
@@ -359,6 +369,13 @@ const ids = z
 const integer = z.number().int().min(-1000000).max(1000000);
 /** A player: 0 is you, 1 to MAX_OPPONENTS a dummy opponent. */
 const seat = z.number().int().min(0).max(MAX_OPPONENTS);
+const bound = z.number().int().min(-1e9).max(1e9);
+const rollSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("coin"), coins: z.array(z.object({ heads: z.boolean(), won: z.boolean().optional() })).min(1).max(100) }),
+  z.object({ kind: z.literal("dice"), dice: z.array(z.object({ sides: z.number().int().min(2).max(1000), value: z.number().int().min(1).max(1000) })).min(1).max(100) }),
+  z.object({ kind: z.literal("number"), min: bound, max: bound, value: bound }),
+]).refine((r) => r.kind === "coin" || (r.kind === "dice" ? r.dice.every((d) => d.value <= d.sides) : r.min <= r.value && r.value <= r.max),
+  "A roll lands within its range");
 const opponentSeat = seat.min(1);
 const COUNTER_LIMIT = 1000000;
 const PAST_BOUND = "That would take a value past what the table can track";
@@ -473,6 +490,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   phasingAction,
   z.object({ type: z.literal("day-night"), value: z.enum(DAY_NIGHT) }),
   z.object({ type: z.literal("shuffle"), seat: seat.optional() }),
+  z.object({ type: z.literal("roll"), roll: rollSchema, seat: seat.optional() }),
   /** Untaps the new active seat's permanents unless `untap` is false. */
   z.object({ type: z.literal("next-turn"), untap: z.boolean().optional() }),
   /** Moves the turn to a step; `untap` also untaps the active seat's
@@ -595,7 +613,6 @@ export function makeObject(
     tapped: false,
     face: 0,
     face_down: false,
-    summoning_sick: false,
     row: defaultRow(card.faces[0] ?? card),
     counters: {},
     power: null,
@@ -788,9 +805,11 @@ function move(
       obj.controller = obj.owner;
       obj.control = [];
       obj.attacking = null;
+      delete obj.entered;
       for (const other of Object.values(frame.objects))
         if (other.attached_to === id) other.attached_to = null;
     }
+    if (zone === "battlefield" && source !== "battlefield") obj.entered = { turn: frame.turn, seat: frame.active };
     if (faceDown && source !== "battlefield") obj.face_down = true;
     if (foretold !== undefined) obj.foretold = foretold;
     if (row) obj.row = row;
@@ -1112,7 +1131,7 @@ function faceDownLabels(f: Frame, ids: readonly string[]): string[] | undefined 
 }
 type SingleAction = Exclude<PlaytestAction, { type: "batch" | "undo" | "redo" }>;
 /** Actions on one player's library, hand or opening, for `seat` or you. */
-const SEATED: ReadonlySet<string> = new Set(["draw", "mill", "reveal", "top-revealed", "arrange-top", "shuffle", "untap-all", "mulligan", "keep", "bottom"]);
+const SEATED: ReadonlySet<string> = new Set(["roll", "draw", "mill", "reveal", "top-revealed", "arrange-top", "shuffle", "untap-all", "mulligan", "keep", "bottom"]);
 /** What a new game takes from the account, as a fresh start does: the
  * player's chosen opponent count and the saved deck's revision. */
 export interface NextGame { opponents: number; deck_revision: number }
@@ -1138,6 +1157,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     action.type !== "opponents" &&
     action.type !== "seat-deck" &&
     action.type !== "new-game" &&
+    action.type !== "roll" &&
     !reorderingHand &&
     !(
       action.type === "edit" &&
@@ -1243,6 +1263,11 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     case "day-night":
       if (f.day_night !== action.value) log.push({ kind: "day-night", state: action.value });
       f.day_night = action.value;
+      break;
+    case "roll":
+      // The tray's result, recorded as the player rolled it (CR 705, 706).
+      livePlayer(f, seat);
+      log.push({ kind: "roll", roll: action.roll, ...mine });
       break;
     case "shuffle":
       library();
@@ -1579,7 +1604,6 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           token: true,
           attached_to: null,
           cast_count: 0,
-          summoning_sick: false,
           // Status and counters are not copiable values (CR 707.2).
           tapped: false,
           counters: {},
@@ -1600,6 +1624,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         obj = { ...makeObject(tokenCard), token: true };
       }
       obj.owner = obj.controller = seat;
+      obj.entered = { turn: f.turn, seat: f.active };
       f.objects[obj.id] = obj;
       f.zones.battlefield.push(obj.id);
       log.push({ kind: "token", cards: [obj.oracle_id], count: 1, to: "battlefield", ...(seat ? { target: seat } : {}) });
@@ -1759,9 +1784,9 @@ const objectSchema = z.object({
   foretold: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0) }).optional(),
   phased_out: z.literal(true).optional(),
   ability: z.object({ kind: z.enum(["activated", "triggered"]), text: z.string().min(1).max(500) }).optional(),
+  entered: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0).max(MAX_OPPONENTS) }).optional(),
   blocking: z.array(z.string()).min(1).max(1000).optional(),
   damage: z.number().int().min(1).max(COUNTER_LIMIT).optional(),
-  summoning_sick: z.boolean(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged
   // value the table cannot store fails the parse, which takes the explicit
@@ -1874,6 +1899,7 @@ const logSchema = z.object({
   labels: z.array(z.string().max(60)).max(1000).optional(),
   target: z.number().int().min(1).max(MAX_OPPONENTS).optional(),
   amounts: z.array(z.number().int().min(0).max(COUNTER_LIMIT)).max(1000).optional(),
+  roll: rollSchema.optional(),
 });
 export const sessionSchema = z.object({
   format: z.literal(1),

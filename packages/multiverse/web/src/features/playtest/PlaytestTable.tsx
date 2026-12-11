@@ -487,6 +487,10 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         {dialog === "roll" && (
           <RollTray anchor={rollButton.current} rolls={throwState === "rolling" ? rolls.slice(1) : rolls} onRoll={(roll) => {
             setRolls((previous) => [roll, ...previous].slice(0, 12));
+            // The log records each result as it fell.
+            act({ type: "roll", ...mine, roll: roll.kind === "dice" ? { kind: "dice", dice: roll.dice }
+              : roll.kind === "coin" ? { kind: "coin", coins: roll.coins.map(({ heads, won }) => ({ heads, ...(won != null ? { won } : {}) })) }
+              : { kind: "number", min: roll.min, max: roll.max, value: roll.value } });
             setThrowState(roll.kind === "number" ? null : "rolling");
           }} onClose={() => setDialog(null)} />
         )}
