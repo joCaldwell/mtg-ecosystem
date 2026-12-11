@@ -70,9 +70,9 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     {
         return Err(step("exile", "qualified"));
     }
-    // CR 406.3, 708: a face-down or countered exile, a pile, another
+    // CR 406.3, 708: a face-down exile, a pile, another
     // exiling player or a printed origin zone has no reviewed lowering.
-    if face_down.is_some() || counters.is_some() || pile.is_some() {
+    if face_down.is_some() || pile.is_some() {
         return Err(step("exile", "exiled_state"));
     }
     if who.is_some() || decided_by.is_some() {
@@ -82,6 +82,9 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
         return Err(step("exile", "from"));
     }
     uncounted(cx)?;
+    if let Some(counters) = counters {
+        return spell_with_counters(cx, what, optional.is_some(), counters);
+    }
     // CR 608.2c-d: cards of your hand chosen as the step resolves; only a
     // linked producer's exile is admitted (CR 607.2a).
     if let Ok(Some(chosen)) = crate::operands::chosen_cards(what)
@@ -105,6 +108,39 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
         None => movement,
         Some(_) => optional_step(cx, movement)?,
     })
+}
+
+/// CR 608.2n, 122.6: "Exile [this spell] with N [kind] counters on it"
+/// moves the resolving spell itself, entering exile with the counters.
+fn spell_with_counters(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    optional: bool,
+    counters: &[ast::EffectExileCountersItem],
+) -> Result<Instruction, Failure> {
+    if cx.context != Context::Spell
+        || optional
+        || counters.is_empty()
+        || !matches!(what, ast::ObjectRef::SelfObject(_))
+    {
+        return Err(step("exile", "exiled_state"));
+    }
+    let counters = counters
+        .iter()
+        .map(|item| {
+            let count = crate::operands::fixed_count(&item.count)
+                .filter(|count| *count > 0)
+                .ok_or_else(|| step("exile", "counter_count"))?;
+            Ok(kir::EntryCounter {
+                counter: crate::operands::object_counter_kind(&item.counter.r#type)?,
+                amount: Amount::fixed(i64::from(count)),
+            })
+        })
+        .collect::<Result<_, Failure>>()?;
+    Ok(cx.act(Verb::Move {
+        what: SetExpr::source(),
+        to: Destination::Exile { counters },
+    }))
 }
 
 fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
