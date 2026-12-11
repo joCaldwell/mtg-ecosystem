@@ -947,6 +947,7 @@ fn validate_target_bindings(
                                     | TargetDomain::OwnGraveyardCreatureCard
                             ),
                             event,
+                            p.per_player_targets().is_some(),
                         )
                         .is_err()
                 })
@@ -2863,6 +2864,14 @@ err|{"do":{"verb":"put_counters","parts":[{"on":{"set":"one","object":{"ref":"ta
             r#"{"verb":"destroy","what":{"set":"targets","slots":[0]}}"#,
         )];
         admit(&var, true).unwrap();
+        let mut unbound = var.clone();
+        unbound.targets[0].filter.as_mut().unwrap().predicate =
+            Some(kir::Pred(vec![kir::Atom::ControlledBy {
+                player: kir::PlayerExpr::Is {
+                    who: kir::Ref::PickPlayer,
+                },
+            }]));
+        assert!(admit(&unbound, true).is_err());
         var.targets.push(cr[1].clone());
         assert!(admit(&var, true).is_err());
     }

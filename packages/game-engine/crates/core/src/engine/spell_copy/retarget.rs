@@ -512,12 +512,21 @@ pub(in crate::engine) fn valid_target_update(
         update.before.costs.as_deref(),
     )?;
     if let Some(program) = program {
-        if !txn.valid_target_tuple(program, &update.before, upper_before) {
+        let original = match &update.affected_ability {
+            Some(ability) => Some(ability.copy_of.unwrap_or(update.affected_controller)),
+            None => txn
+                .state
+                .rules
+                .history
+                .cast(update.affected)
+                .map(|cast| cast.spell.controller),
+        };
+        if !txn.valid_target_tuple(program, &update.before, original, upper_before) {
             return Ok(false);
         }
         let mut after = update.before.clone();
         after.targets.clone_from(&update.after);
-        if !txn.valid_target_tuple(program, &after, update.stack_limit) {
+        if !txn.valid_target_tuple(program, &after, original, update.stack_limit) {
             return Ok(false);
         }
     }

@@ -191,9 +191,10 @@ impl RulesTxn {
         &self,
         program: &SpellProgram,
         announcement: &SpellAnnouncement,
+        original: Option<PlayerId>,
         upper_stack: StackId,
     ) -> bool {
-        valid_target_tuple(self, program, announcement, upper_stack)
+        valid_target_tuple(self, program, announcement, original, upper_stack)
     }
 
     #[inline]
@@ -488,12 +489,13 @@ fn validate_frozen_announcement(
         })
         .collect::<BTreeSet<_>>();
     Ok(objects.into_iter().eq(cast.targets.iter().copied())
-        && txn.valid_target_tuple(program, announcement, cast.stack_id))
+        && txn.valid_target_tuple(program, announcement, Some(cast.caster), cast.stack_id))
 }
 fn valid_target_tuple(
     txn: &RulesTxn,
     program: &SpellProgram,
     announcement: &SpellAnnouncement,
+    original: Option<PlayerId>,
     upper_stack: StackId,
 ) -> bool {
     let targets = &announcement.targets;
@@ -501,24 +503,14 @@ fn valid_target_tuple(
     let count_valid = program
         .target_count_bounds(u32::MAX, announcement.x.as_ref())
         .is_some_and(|(min, max)| (min as usize..=max as usize).contains(&count));
-    let picks_valid = if program.per_player_targets().is_some() {
-        announcement.target_players.len() == count
-            && announcement
-                .target_players
-                .iter()
-                .collect::<BTreeSet<_>>()
-                .len()
-                == count
-            && announcement
-                .target_players
-                .iter()
-                .all(|player| player.0 < 4)
-    } else {
-        announcement.target_players.is_empty()
-    };
     check_tuple_domains(program).is_ok()
         && count_valid
-        && picks_valid
+        && divided_counters::valid_target_players(
+            program,
+            count,
+            &announcement.target_players,
+            original,
+        )
         && targets.iter().enumerate().all(|(slot, target)| {
             let Some(spec) = target_spec_at(program, slot) else {
                 return false;
@@ -1393,7 +1385,13 @@ mod tuple_tests {
                 handles: (0..4).map(|s| publish::HandleId::new(s, 1, None)).collect(),
             },
         ];
-        assert!(!valid_target_tuple(&txn, &prog, &ann, entry.id));
+        assert!(!valid_target_tuple(
+            &txn,
+            &prog,
+            &ann,
+            Some(entry.controller),
+            entry.id
+        ));
         assert_eq!(
             freeze_target_tuple(&entry, &prog).unwrap_err(),
             "retarget:dependent_target_domain"

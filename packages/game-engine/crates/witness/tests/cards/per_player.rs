@@ -104,14 +104,16 @@ fn each_opponent_picks_one_target_that_player_controls() {
     use crate::token_controllers::{ACT_OF_AGGRESSION, aggression};
     let mut g = setup(
         &[GRASP_OF_FATE, ACT_OF_AGGRESSION],
-        "any; 0H Grasp of Fate; 0B Plains*3; 1B Grizzly Bears; 2B Grizzly Bears; \
+        "any; 0H Grasp of Fate; 0B Plains*3; 1B Grizzly Bears; 2B Sol Ring; \
          3B Grizzly Bears; 2H Act of Aggression; 2B Mountain*5; libs Island*8",
     );
-    exec(&mut g, "play 0 pay=1,2,3 prio; to_choice; t 4|5|-");
+    exec(&mut g, "play 0 pay=1,2,3 prio; to_choice; t 4|5|-; pass 2");
+    mtg_witness::reject_forged(
+        &g,
+        |s| s["stack"][0]["target_players"][0] = u8::MAX.into(),
+        "target",
+    );
     let stolen = g.obj(4);
-    while g.req().player != PlayerId(2) {
-        Driver::pass(&mut g);
-    }
     aggression(&mut g, 7, stolen, &[8, 9, 10, 11, 12]);
     exec(&mut g, "settle");
     check(&g, "ctrl 4=2; zone 4=B; zone 5=E; zone 6=B");
