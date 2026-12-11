@@ -1,5 +1,6 @@
 //! Quoted triggered abilities and costed keywords granted by statics.
 //! CR 113.2c, 113.7a, 113.10a, 503.1a, 603.2/3a/6a/10a, 608.2h, 613.1f, 701.21a, 702.21a, 702.130a.
+use crate::granted_activated::grant_of;
 use crate::token_controllers::{ACT_OF_AGGRESSION, aggression};
 use mtg_contracts::kir::{Change, GrantedAbility, StaticEffect, Tiers, definition_tiers};
 use mtg_core::{GrantedAbilityId, testkit::*};
@@ -12,27 +13,6 @@ const WINGED_BOOTS: &str = record!("a178a789-1f5f-46ca-a90b-574bd236a671");
 const BRONZE_GUARDIAN: &str = record!("922a030c-857b-4c61-93df-b70ebb32abd3");
 const CYBERMAN_PATROL: &str = record!("1e51fab7-3ca5-4fbb-a1e9-b39c842895e8");
 const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
-
-fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg_core::EffectKey> {
-    let d = g.definition(CardId(grantor)).unwrap();
-    let (s, c) = d
-        .static_abilities
-        .iter()
-        .enumerate()
-        .find_map(|(s, a)| match &a.effect {
-            StaticEffect::Continuous { changes, .. } => changes
-                .iter()
-                .position(|c| matches!(c, Change::GrantAbility { .. }))
-                .map(|c| (s as u32, c as u32)),
-            _ => None,
-        })
-        .expect("quoted grant");
-    GrantedAbilityId::Static {
-        grantor: g.obj(grantor),
-        static_ability: s,
-        change: c,
-    }
-}
 
 fn granted(a: EffectiveTriggerAbility) -> Option<GrantedAbilityId<ObjectId, mtg_core::EffectKey>> {
     match a {

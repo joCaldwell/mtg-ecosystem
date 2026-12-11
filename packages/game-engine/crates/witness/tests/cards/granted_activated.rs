@@ -16,7 +16,8 @@ const HERD_HEIRLOOM: &str = record!("78b6dd40-c182-4037-a4d3-9fd012b2c584");
 const LIGHTNING_VOLLEY: &str = record!("93b6083b-f49a-4641-b76f-8ccbec22f91d");
 const TURN_TO_FROG: &str = record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
 
-fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg_core::EffectKey> {
+/// Identify the first quoted ability granted by a static on this card.
+pub(super) fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg_core::EffectKey> {
     let (s, c) = g
         .definition(CardId(grantor))
         .unwrap()

@@ -426,7 +426,7 @@ impl ActivatedAbility {
 
 impl TriggeredAbility {
     /// CR 113.6m, 603.3a, 400.7: a trigger whose effect only moves this card
-    /// out of its graveyard, optionally ("you may"), functions from that
+    /// out of its graveyard, optionally after a mana payment, functions from that
     /// graveyard unless its event put the card there or reads it leaving the
     /// battlefield. Its condition reads nothing of the card.
     pub fn moves_own_graveyard_card(&self) -> bool {
@@ -444,7 +444,11 @@ impl TriggeredAbility {
             && self.chapter.is_none()
             && self.modal.is_none()
             && self.program.targets.is_empty()
-            && matches!(self.program.instructions.as_slice(), [Instruction::Kernel { node, .. }] if moves_own_card(node))
+            && matches!(self.program.instructions.as_slice(), [Instruction::Kernel { node, .. }]
+                if moves_own_card(node)
+                || matches!(node, kir::Node::IfPays {
+                    payment: kir::ResolutionCost::Mana { .. }, node, ..
+                } if moves_source(node)))
     }
 }
 

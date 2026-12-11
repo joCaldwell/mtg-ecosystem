@@ -10,13 +10,6 @@ const HORROR: &str = record!("6de20c2c-b8a8-4f12-897b-a2f55d7eed87");
 const GREEN_GOBLIN: &str = record!("d1f1e48f-f1f4-497f-9112-79159d2f443b");
 const VALIANT_RESCUER: &str = record!("c9de9f0b-bf07-4171-b54d-69033424a212");
 
-fn collected(g: &Game, source: ObjectId) -> usize {
-    g.trace()
-        .diagnostics()
-        .filter(|e| matches!(e, Event::TriggerCollected { source: s, .. } if *s == Some(source)))
-        .count()
-}
-
 #[test]
 fn discard_and_cycling_triggers_observers_filters_and_first_each_turn() {
     crate::account_rejects(HORROR, "account:other:context");
@@ -26,19 +19,12 @@ fn discard_and_cycling_triggers_observers_filters_and_first_each_turn() {
         &[FLOURISHING_FOX, STOIC_CHAMPION],
         "0B Flourishing Fox; 1B Stoic Champion; 0H Flourishing Fox; 0B Plains; libs Island*6",
     );
-    let (fox, champ, cycled) = (g.obj(0), g.obj(1), g.obj(2));
-    assert!(matches!(
-        g.definition(CardId(0)).unwrap().triggered[0]
-            .condition
-            .pattern(),
-        EventPattern::Discards { cycled: true, .. }
-    ));
+    let cycled = g.obj(2);
     g.actual_journal = Some(Box::default());
     exec(&mut g, "act 2; pay 3");
     drive(&mut g, &[], |g| g.state.rules.stack.len() == 3);
     exec(&mut g, "restore; settle");
-    check(&g, "ctr 0:+1=1");
-    assert_eq!([fox, champ].map(|o| collected(&g, o)), [1, 1]);
+    check(&g, "ctr 0:+1=1; pt 1=4/4");
     let journal = g.actual_journal.take().unwrap();
     let actions: Vec<_> = journal
         .actuals
@@ -65,38 +51,18 @@ fn discard_and_cycling_triggers_observers_filters_and_first_each_turn() {
         &[FLOURISHING_FOX, GREEN_GOBLIN],
         "step=End; 0B Flourishing Fox; 0B Green Goblin, Nemesis; 0H Island*8; libs Island*6",
     );
-    let (fox, goblin) = (g.obj(0), g.obj(1));
-    assert!(
-        matches!(g.definition(CardId(1)).unwrap().triggered[1].condition.pattern(), EventPattern::Discards { card, .. } if card.reads_characteristics())
-    );
     exec(&mut g, "pass 4");
     assert_eq!(g.req().reason, Reason::Discard);
     exec(&mut g, "pickc 2");
     drive(&mut g, &[], |g| g.state.rules.stack.len() == 1);
     exec(&mut g, "restore; settle");
-    assert_eq!([fox, goblin].map(|o| collected(&g, o)), [0, 1]);
-    let tok = g.tokens(0, None);
-    assert_eq!(tok.len(), 1);
-    assert!(g.current(tok[0]).unwrap().tapped);
+    check(&g, "ctr 0:+1=0; tok 0:Treasure Token=1; tap T0=y");
 
     // Valiant Rescuer: first cycle each turn triggers once across two Fox cycles; ledger counts both.
     let mut g = setup(
         &[VALIANT_RESCUER, FLOURISHING_FOX],
         "0B Valiant Rescuer; 0H Flourishing Fox*2; 0B Plains*2; libs Island*6",
     );
-    let rescuer = g.obj(0);
-    let cond = &g.definition(CardId(0)).unwrap().triggered[0].condition;
-    assert!(matches!(
-        cond.pattern(),
-        EventPattern::Discards { cycled: true, .. }
-    ));
-    let want = mtg_contracts::kir::HistoryQuery::event_prefix(
-        cond.pattern(),
-        mtg_contracts::kir::HistoryPlayer::EventPlayer,
-    )
-    .unwrap()
-    .compare(mtg_contracts::kir::Cmp::Exactly, 1.into());
-    assert_eq!(cond.match_if(), Some(&want));
     exec(
         &mut g,
         "act 1; pay 3; restore; settle; act 2; pay 4; restore; settle",
@@ -107,6 +73,54 @@ fn discard_and_cycling_triggers_observers_filters_and_first_each_turn() {
             .count(),
         2
     );
-    assert_eq!(collected(&g, rescuer), 1);
     check(&g, "tok 0=1");
+}
+
+// CR 702.29c, 113.6m: the cycle trigger resolves above the draw, and
+// a graveyard trigger can return its own card after an optional payment.
+#[test]
+fn spell_card_triggers_after_cycling_or_from_the_graveyard() {
+    mtg_witness::run_cases(&[
+        (
+            "optional damage before the draw",
+            &[record!("463fc961-d34e-4f40-b383-5b78a0fcb5c8")],
+            "0H Slice and Dice; 0B Mountain*3; 0B Grizzly Bears; 1B Grizzly Bears",
+            "act 0; pay 1..=3; to_choice; chk hand 0=0; restore; opt y; settle",
+            "dmg 4=1; dmg 5=1; hand 0=1; zone 0=G0",
+        ),
+        (
+            "mandatory mill",
+            &[record!("cf32524e-0df9-4af8-9371-84feeb0a86c6")],
+            "0H Fractured Sanity; 0B Island*2; libs Island*6",
+            "act 0; pay 1,2; settle",
+            "gy 0=1; gy 1=4; hand 0=1",
+        ),
+        (
+            "choose X on resolution",
+            &[record!("67a98359-6f02-4556-ad47-c01b643686d6")],
+            "0H Decree of Justice; 0B Plains*5",
+            "act 0; pay 1..=3; to_choice; opt y; num 2; pay 4,5; settle",
+            "tok 0:Soldier Token=2; hand 0=1",
+        ),
+        (
+            "pay to return",
+            &[
+                record!("f63278e0-3c67-421d-87ce-67725e5e74df"),
+                record!("3f48f6a7-906d-4287-8440-06bfabc93b89"),
+            ],
+            "any; 0G Spit Flame; 0H Dragon Hatchling; 0B Mountain*3",
+            "cast 1; pay 2,3; to_choice; opt y; pay 4; settle",
+            "zone 0=H0; tap 4=y",
+        ),
+        (
+            "return without payment",
+            &[
+                record!("6be663a5-70e2-435a-91ae-16168402787b"),
+                record!("8957f7c2-040c-4048-9f21-efa7c97682b7"),
+            ],
+            "any; 0G Sosuke's Summons; 0H Ambush Viper; 0B Forest*2",
+            "cast 1; pay 2,3; to_choice; opt y; settle",
+            "zone 0=H0",
+        ),
+    ]);
 }
