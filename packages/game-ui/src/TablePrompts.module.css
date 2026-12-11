@@ -12,7 +12,7 @@
 }
 .quick { display: flex; gap: .375rem; }
 .number { inline-size: 2rem; block-size: 2rem; padding: 0; border: 1px solid var(--game-control-line); border-radius: 6px; background: none; color: var(--game-soft); font: 600 var(--game-text-body)/1 var(--game-sans); cursor: pointer; }
-.number:hover:not(:disabled), .number:focus-visible { border-color: rgb(255 255 255 / .5); color: var(--game-text); }
+.number:hover:where(:not(:disabled)), .number:focus-visible { border-color: rgb(255 255 255 / .5); color: var(--game-text); }
 .number[data-current] { border-color: var(--game-accent); color: var(--game-text); }
 .custom { display: flex; align-items: center; gap: .5rem; }
 .field { inline-size: 3.5rem; block-size: 1.875rem; padding: 0 .5rem; border: 1px solid var(--game-control-line); border-radius: 6px; background: rgb(255 255 255 / .05); color: var(--game-text); font: 600 var(--game-text-body)/1 var(--game-sans); text-align: center; appearance: textfield; }
@@ -31,7 +31,7 @@
 .prompt[data-stepper] .quick, .prompt[data-stepper] .custom { gap: .25rem; }
 .prompt[data-stepper] .number, .prompt[data-stepper] .field { border-color: rgb(255 255 255 / .11); line-height: inherit; }
 .prompt[data-stepper] .number { border-radius: var(--game-radius); }
-.prompt[data-stepper] .number:is(:hover:not(:disabled), :focus-visible) { background: var(--game-hover); border-color: rgb(255 255 255 / .18); }
+.prompt[data-stepper] .number:hover:not(:disabled), .prompt[data-stepper] .number:focus-visible { background: var(--game-hover); border-color: rgb(255 255 255 / .18); }
 .prompt[data-stepper] .number[data-current] { border-color: var(--game-accent); }
 .prompt[data-stepper] .field { block-size: 1.75rem; padding: 0 .25rem; border-radius: 4px; background: var(--game-raised); }
 .prompt[data-stepper] .field:focus-visible { outline: 2px solid var(--game-accent); outline-offset: 1px; }
@@ -68,7 +68,7 @@
 
 /* A host dialog has room for several columns of shortcuts. */
 .sheet { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1rem 2rem; }
-.sheet .group { margin: 0 0 .5rem; font-weight: 700; line-height: 1.55; }
+.sheet .group { margin: 0 0 .5rem; font-weight: 700; line-height: 1.55; font-synthesis: initial; }
 .sheet .entry { display: flex; gap: .5rem; font-size: var(--game-text-md); line-height: 1.55; }
 .sheet dt { flex: 0 0 5.5rem; }
 .sheet dd { font-size: var(--game-text-body); }
