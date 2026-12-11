@@ -172,8 +172,8 @@
   top: calc(var(--s-1) * -1);
   right: 0;
   padding: 0 var(--s-2);
-  color: var(--action-ink);
-  background: var(--action);
+  color: var(--on-ink);
+  background: var(--on);
   pointer-events: none;
 }
 .minus {
