@@ -1661,8 +1661,10 @@ fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
 /// "This creature", "this enchantment" or a node the account resolved to
 /// the source.
 fn names_source_subject(what: &ast::ObjectRef) -> bool {
-    matches!(what, ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_))
-        || crate::references::names_source(what)
+    matches!(
+        what,
+        ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_)
+    ) || crate::references::names_source(what)
 }
 
 fn static_leaf(path: &str, clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
@@ -1694,8 +1696,7 @@ fn source_counters(clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
         let fields = crate::operands::present_fields(&is.filter).join("+");
         return Err(gap(&format!("conditional:is_filter:source:{fields}")));
     };
-    let (counter, cmp, value) =
-        crate::operands::lower_counter_comparison(constraint, "condition")?;
+    let (counter, cmp, value) = crate::operands::lower_counter_comparison(constraint, "condition")?;
     // CR 122.1: "a counter on it" sums every kind, which no reader admits.
     let Some(kind) = counter else {
         return Err(gap("conditional:is_filter:source:all_kinds"));
