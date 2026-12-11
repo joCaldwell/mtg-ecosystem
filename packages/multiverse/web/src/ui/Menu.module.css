@@ -48,7 +48,7 @@
 .pill {
   display: inline-flex;
   align-items: center;
-  border-radius: var(--r-pill);
+  border-radius: var(--r-lg);
 }
 
 .pillFace {
@@ -57,7 +57,7 @@
   gap: var(--s-2);
   min-height: var(--h-sm);
   padding: 0 var(--chevron-inset) 0 var(--s-4);
-  border-radius: var(--r-pill);
+  border-radius: var(--r-lg);
   background: var(--glass);
   backdrop-filter: var(--glass-filter);
   box-shadow: var(--glass-edge);

@@ -45,16 +45,10 @@
   gap: var(--s-1);
 }
 
-/* Keep the form darker than the menus that open over it. */
-.work {
-  display: grid;
+.layout .work {
   gap: var(--s-6);
   padding: var(--s-5);
-  border-radius: var(--r-lg);
-  background: var(--surface);
 }
-
-.work [aria-expanded="true"] { --raised: var(--button-bg-hover); }
 
 .history {
   display: grid;

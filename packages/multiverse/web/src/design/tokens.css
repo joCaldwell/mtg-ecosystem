@@ -1,7 +1,7 @@
 /* Design tokens. Every colour, size and radius in the UI comes from here;
    component CSS never states a raw value. See web/DESIGN.md for the rules.
 
-   The Plate identity: true black, one solid hairline on raised surfaces, a
+   The Plate identity: true black, borderless panels, a
    real type scale, and card art matted at its own size. Colour carries
    meaning and nothing else:
      add    (green)  — a card coming in; a rule that passes; an accept
@@ -32,6 +32,7 @@
   --line-strong: rgba(255, 255, 255, 0.11);
   /* Translucent so fields remain distinct on both black and raised panels. */
   --field-bg: rgba(255, 255, 255, 0.067);
+  --field-focus-bg: rgba(255, 255, 255, 0.1);
   --control-line: transparent;
   --line-hover: rgba(255, 255, 255, 0.18);
   --scrollbar: #757575; /* 4.6:1 against the black scrollbar track. */
@@ -306,6 +307,7 @@
   /* A toast's message beside its actions before they wrap below it. */
   --toast-message-min: 10ch;
   --toast-message-max: 440px;
+  --toolbar-add-min: 248px;
   --toolbar-add-w: 300px;
   /* The add field's results: wide enough for the key hints and the colour
      scope on one footer line. */
@@ -439,8 +441,8 @@
      portalled into that dialog (ui/Popover.tsx), so it stacks within the
      dialog's own layer and needs no higher value. Hover cards sit above
      everything a pointer can be over; toasts above them. */
-  /* Controls and art retain translucent rings. Panels use an opaque border
-     so the edge stays the same colour over black, art and other panels. */
+  /* Floating menus use an opaque border over changing backgrounds.
+     Inline panels and dialogs rely on the fill and the modal backdrop. */
   --edge: 0 0 0 1px rgba(255, 255, 255, 0.12);
   --edge-hover: 0 0 0 1px rgba(255, 255, 255, 0.22);
   --elevation-1: 0 2px 6px rgba(0, 0, 0, 0.5), 0 16px 40px rgba(0, 0, 0, 0.55);

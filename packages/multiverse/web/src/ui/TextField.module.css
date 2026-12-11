@@ -13,7 +13,8 @@
   color: var(--faint);
 }
 
-.field:focus {
+.field:where(:focus) {
+  background: var(--field-focus-bg);
   border-color: var(--sel);
   box-shadow: 0 0 0 3px var(--focus-halo);
 }

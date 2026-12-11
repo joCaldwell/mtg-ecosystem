@@ -28,9 +28,8 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--s-2);
-  border: 1px solid var(--overlay-border);
   border-radius: var(--r-md);
-  background: var(--overlay);
+  background: var(--surface);
 }
 .none { padding: var(--s-2) var(--s-3); }
 @media (max-width: 719px) {

@@ -9,7 +9,7 @@ import { ptString } from "../../../domain/cards.ts";
 import { formatPrice } from "../../../domain/price.ts";
 import { pendingOf } from "../../../domain/grouping.ts";
 import { CardImage, InlineText, ManaCost, OracleText, RichText, useCardLookup, type CardInfo } from "../../../mtg/index.ts";
-import { Button, Chip, Loading, Text } from "../../../ui/index.ts";
+import { Box, Button, Chip, Loading, Text } from "../../../ui/index.ts";
 import { proposer } from "../../../domain/changeReview.ts";
 import { useDeckState } from "../DeckStore.tsx";
 import { useDeckUi, type OpenCard } from "../DeckUi.tsx";
@@ -120,7 +120,7 @@ export function CardPanel({ card: open, backRef, bodyRef }: { card: OpenCard; ba
         )}
 
         {owned
-          ? <div className={styles.work}>
+          ? <Box className={styles.work}>
               <CardControls card={owned} part={slotsOnAdd ? "rest" : "all"} />
               {state.deck.category !== "archived" && <CardActions oracleId={open.oracleId} owned={owned} />}
               {/* A maybe card's slots take effect when it joins the deck, so they sit under that action. */}
@@ -128,7 +128,7 @@ export function CardPanel({ card: open, backRef, bodyRef }: { card: OpenCard; ba
                 <Text as="h3" id={onAddId} size="sm" tone="soft" weight="medium">Slot when added</Text>
                 <CardControls card={owned} part="slots" />
               </section>}
-            </div>
+            </Box>
           : state.deck.category !== "archived" && <CardActions oracleId={open.oracleId} owned={owned} />}
       </div>
 
