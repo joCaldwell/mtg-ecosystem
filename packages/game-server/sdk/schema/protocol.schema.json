@@ -2749,14 +2749,42 @@
         "type": "string"
       },
       "HistoryPlayer": {
-        "enum": [
-          "any",
-          "controller",
-          "opponents",
-          "event_player",
-          "candidate_controller"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "any",
+              "controller",
+              "opponents",
+              "event_player",
+              "candidate_controller"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2h: the one member an enclosing [`PlayerExpr::Where`] binds\nwhile its condition is tested. No other node binds it.",
+            "properties": {
+              "bound_var": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "bound_var"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "HistoryQuery": {
         "additionalProperties": false,
@@ -10518,14 +10546,42 @@
         "type": "string"
       },
       "HistoryPlayer": {
-        "enum": [
-          "any",
-          "controller",
-          "opponents",
-          "event_player",
-          "candidate_controller"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "any",
+              "controller",
+              "opponents",
+              "event_player",
+              "candidate_controller"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2h: the one member an enclosing [`PlayerExpr::Where`] binds\nwhile its condition is tested. No other node binds it.",
+            "properties": {
+              "bound_var": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "bound_var"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "HistoryQuery": {
         "additionalProperties": false,
@@ -19155,14 +19211,43 @@
         "type": "string"
       },
       "HistoryPlayer": {
-        "enum": [
-          "any",
-          "controller",
-          "opponents",
-          "event_player",
-          "candidate_controller"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "any",
+              "controller",
+              "opponents",
+              "event_player",
+              "candidate_controller"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2h: the one member an enclosing [`PlayerExpr::Where`] binds\nwhile its condition is tested. No other node binds it.",
+            "properties": {
+              "bound_var": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "bound_var"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "HistoryQuery": {
         "additionalProperties": false,
@@ -27497,14 +27582,43 @@
         "type": "string"
       },
       "HistoryPlayer": {
-        "enum": [
-          "any",
-          "controller",
-          "opponents",
-          "event_player",
-          "candidate_controller"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "any",
+              "controller",
+              "opponents",
+              "event_player",
+              "candidate_controller"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2h: the one member an enclosing [`PlayerExpr::Where`] binds\nwhile its condition is tested. No other node binds it.",
+            "properties": {
+              "bound_var": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "bound_var"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "HistoryQuery": {
         "additionalProperties": false,
@@ -43575,14 +43689,43 @@
         "type": "string"
       },
       "HistoryPlayer": {
-        "enum": [
-          "any",
-          "controller",
-          "opponents",
-          "event_player",
-          "candidate_controller"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "any",
+              "controller",
+              "opponents",
+              "event_player",
+              "candidate_controller"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2h: the one member an enclosing [`PlayerExpr::Where`] binds\nwhile its condition is tested. No other node binds it.",
+            "properties": {
+              "bound_var": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "bound_var"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "HistoryQuery": {
         "additionalProperties": false,

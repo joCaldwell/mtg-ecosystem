@@ -646,6 +646,17 @@ fn control_amount(txn: &RulesTxn, task: &Task, amount: &Amount) -> Result<Quanti
             of: Ref::BoundVar { id },
         } => bound_number(task, *id),
         Amount::Count { set } => Ok(Quantity::from(txn.control_objects(task, set)?.len() as i64)),
+        // CR 608.2h: a player filter's member reads its own history.
+        Amount::History { query } => {
+            use mtg_contracts::kir::HistoryPlayer as P;
+            let bound = match query.player {
+                P::BoundVar { id } => Some(bound_player(task, id)?),
+                P::Any | P::Controller | P::Opponents | P::EventPlayer | P::CandidateController => {
+                    None
+                }
+            };
+            crate::engine::kir::frame_history(txn, txn.kernel_root()?, query, bound)
+        }
         // CR 608.2c: the players the control expression denotes now, as the
         // choice over them reads them.
         Amount::CountPlayers { players } => Ok(Quantity::from(

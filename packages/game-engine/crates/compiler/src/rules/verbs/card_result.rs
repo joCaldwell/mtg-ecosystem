@@ -717,7 +717,8 @@ pub(super) fn greatest_discarded(
 }
 
 /// CR 603.2, 608.2c: lower the account's quantity producer. A local
-/// discard yields its actual count in the same sequence (CR 701.9).
+/// discard or sacrifice yields its actual count in the same sequence
+/// (CR 701.9, 701.21).
 pub(super) fn counted(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Amount, Failure> {
     use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
 
@@ -775,11 +776,14 @@ pub(super) fn counted(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Amoun
     if from < cx.floor.instructions
         || from + 1 != instructions.len()
         || instructions[from].source_block() != cx.source_block
-        || !verb.is_some_and(|verb| ResultFamily::Discard.produces(verb))
+        || !verb.is_some_and(|verb| {
+            ResultFamily::Discard.produces(verb) || ResultFamily::Sacrifice.produces(verb)
+        })
     {
         return Err(unproved());
     }
-    if matches!(verb, Some(Verb::Discard { player, .. }) if player.is_group()) {
+    if matches!(verb, Some(Verb::Discard { player, .. } | Verb::Sacrifice { player, .. }) if player.is_group())
+    {
         return Err(operand("amount", "quantity_per_member"));
     }
     if cx.result_from.is_some_and(|previous| previous != from) {

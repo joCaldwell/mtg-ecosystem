@@ -416,6 +416,9 @@ impl Walker<'_> {
         if local.is_some() && candidates.is_empty() {
             return Err(no("ref:unrepresented"));
         }
+        if candidates.is_empty() && !self.earlier.is_empty() {
+            return self.earlier_target(anaphor);
+        }
         let pick = self.salient(anaphor, candidates, &agreement)?;
         let mut entry = pick.named.map_err(no)?;
         if local.is_some() && !matches!(entry, ResolvedRef::EventObject(_)) {
@@ -434,6 +437,108 @@ impl Walker<'_> {
         }
         self.live(path, &entry)?;
         Ok(entry)
+    }
+
+    /// CR 601.2c, 608.2c: an anaphor naming nothing in its own paragraph
+    /// names the one target an earlier paragraph of the spell announced
+    /// that agrees with it in number, class and types.
+    fn earlier_target(&self, anaphor: &Anaphor<'_>) -> Proof<ResolvedRef> {
+        let permanent = |cls| match cls {
+            None | Some(ast::ObjectFilterCls::Permanent) => None,
+            cls => cls,
+        };
+        let agreeing: Vec<_> = self
+            .earlier
+            .iter()
+            .filter(|target| {
+                anaphor.one
+                    && permanent(anaphor.cls) == permanent(target.cls)
+                    && anaphor.types.iter().all(|t| target.types.contains(t))
+            })
+            .collect();
+        let entry = match agreeing.as_slice() {
+            [target] => ResolvedRef::SpellTarget(Box::new(ResolvedRefSpellTarget {
+                selection: target.selection.clone(),
+            })),
+            [] => return Err(no("ref:unbound")),
+            _ => return Err(no("ref:ambiguous")),
+        };
+        self.live(anaphor.path, &entry)?;
+        Ok(entry)
+    }
+
+    /// Recency within a noun class: of `Acted` candidates printed in
+    /// different sentences of one mode, the one in the latest sentence. It
+    /// is not applied to a later instruction's elided repeat of its
+    /// sentence's subject, which names what that subject named; nor when
+    /// the latest candidate's sentence holds only under a state condition
+    /// (its object may not exist), a typed noun's candidate is not
+    /// described with that type, or a plural names one chosen object.
+    fn most_recent<'r>(
+        &self,
+        anaphor: &Anaphor<'_>,
+        ranked: &'r [Referent],
+        tier: Tier,
+    ) -> Option<&'r Referent> {
+        if tier != Tier::Acted {
+            return None;
+        }
+        let index = |c: &Referent| {
+            let sentence = sentence_of(&c.at);
+            let (mode, local) = mode_split(&sentence);
+            let n = local.strip_prefix("/effects/")?.parse::<usize>().ok()?;
+            Some((mode.to_owned(), n))
+        };
+        let placed: Vec<(String, usize)> = ranked.iter().map(index).collect::<Option<_>>()?;
+        let mut sentences: Vec<usize> = placed.iter().map(|(_, n)| *n).collect();
+        sentences.sort_unstable();
+        sentences.dedup();
+        if sentences.len() != ranked.len() || placed.iter().any(|(mode, _)| *mode != placed[0].0) {
+            return None;
+        }
+        let latest = sentences.last()?;
+        let (pick, _) = ranked.iter().zip(&placed).find(|(_, (_, n))| n == latest)?;
+
+        let path = anaphor.path;
+        if let (Some(player), Some(step)) = (path.strip_suffix("/of"), step_of(path)) {
+            let first = format!("{}/steps/0", sentence_of(path));
+            if step != first
+                && self.paths.player(player).is_some()
+                && self.paths.player(player) == self.paths.player(&format!("{first}/who"))
+            {
+                return None;
+            }
+        }
+        let sentence = self.paths.sentence(&sentence_of(&pick.at))?;
+        if !matches!(
+            sentence.condition.as_deref(),
+            None | Some(
+                ast::Condition::YouDo(_) | ast::Condition::YouDont(_) | ast::Condition::Pays(_)
+            )
+        ) {
+            return None;
+        }
+        if !anaphor.types.is_empty() {
+            let described = self
+                .paths
+                .filter(&format!("{}/filter", pick.at))
+                .or_else(|| self.paths.filter(&format!("{}/what/filter", pick.at)))
+                .and_then(|filter| filter.types.as_deref())?;
+            if !anaphor.types.iter().all(|t| described.contains(t)) {
+                return None;
+            }
+        }
+        let one = match self.paths.object(&pick.at) {
+            Some(ast::ObjectRef::FromPool(chosen)) => {
+                matches!(chosen.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
+            }
+            Some(object) => printed_number(object) == Some(true),
+            None => false,
+        };
+        if one && !anaphor.one {
+            return None;
+        }
+        Some(pick)
     }
 
     /// Stage 1: whether `at`'s mention is visible from the anaphor.
@@ -1206,7 +1311,9 @@ impl Walker<'_> {
         // names what its own sentence acted on ("search ... for four land
         // cards, put them onto the battlefield", "look at the top four cards
         // ..., then put them back") over an earlier sentence's object; any
-        // other tie is ambiguous.
+        // other tie is ambiguous, except that among objects earlier
+        // instructions acted on, each in its own sentence, the anaphor names
+        // the most recent one (recency within a noun class).
         let (_, path_local) = mode_split(path);
         let pick = match ranked.as_slice() {
             [one] => one.clone(),
@@ -1214,7 +1321,10 @@ impl Walker<'_> {
                 let near: Vec<&Referent> = ranked.iter().filter(|c| c.near).collect();
                 match near.as_slice() {
                     [one] if operand(path_local) && best != Tier::Fallback => (*one).clone(),
-                    _ => return Err(no("ref:ambiguous")),
+                    _ => match self.most_recent(anaphor, &ranked, best) {
+                        Some(latest) => latest.clone(),
+                        None => return Err(no("ref:ambiguous")),
+                    },
                 }
             }
         };

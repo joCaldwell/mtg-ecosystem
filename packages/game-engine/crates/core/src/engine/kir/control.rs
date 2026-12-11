@@ -149,6 +149,14 @@ pub(super) fn bound_number(task: &Task, id: u32) -> Result<Quantity, String> {
     }
 }
 
+/// CR 608.2h: the one member a player filter bound to `id`.
+pub(super) fn bound_player(task: &Task, id: u32) -> Result<PlayerId, String> {
+    match task.bindings.get(&id) {
+        Some(Binding::Players(players)) if players.len() == 1 => Ok(players[0]),
+        _ => Err("history player variable has no member binding".into()),
+    }
+}
+
 /// CR 701.38a: the votes cast for word `word` in the finished vote bound
 /// to `id`.
 pub(super) fn bound_votes(task: &Task, id: u32, word: u32) -> Result<Quantity, String> {

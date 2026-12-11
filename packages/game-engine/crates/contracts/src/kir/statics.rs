@@ -1354,7 +1354,7 @@ fn graveyard_other(set: &SetExpr) -> bool {
 pub(super) fn condition_amount(amount: &Amount) -> bool {
     match amount {
         Amount::Fixed { .. } => true,
-        Amount::History { query } => query.command_zone_casts(),
+        Amount::History { query } => query.static_read(),
         // CR 122.1: counters of one kind on the source are public. A count of
         // all kinds is rejected first by `counts_all_counter_kinds`.
         Amount::CountersOn {
@@ -1524,7 +1524,7 @@ pub(super) fn cda_amount(amount: &Amount) -> bool {
 
 pub(super) fn pt_modifier_amount(amount: &Amount) -> bool {
     match amount {
-        Amount::History { query } => query.command_zone_casts(),
+        Amount::History { query } => query.static_read(),
         Amount::Times { factor, of } => *factor > Quantity::zero() && pt_modifier_amount(of),
         other => cda_amount(other),
     }

@@ -184,6 +184,15 @@ pub(crate) fn history_amount(amount: &ast::Amount) -> Result<Option<HistoryQuery
                 },
             )
         }
+        // CR 121.1: "the number of cards you've drawn this turn".
+        ast::Amount::PlayerActionCount(count) => {
+            let ast::LitThisTurn::ThisTurn = count.during;
+            if !you(&count.who) {
+                return Err("player_action_count:who");
+            }
+            let event = counted_action(&count.action).map_err(|_| "player_action_count:action")?;
+            HistoryQuery::count(HistoryWindow::Turn, event, HistoryPlayer::Controller)
+        }
         _ => return Ok(None),
     }))
 }
@@ -194,8 +203,8 @@ fn action(
     clause: &ast::ConditionPlayerActionHistory,
     reject: &dyn Fn(&str) -> Failure,
 ) -> Result<Check, Failure> {
-    use ast::PlayerHistoryActionVariant0Action::{CreateToken, Discard, Sacrifice};
-    use ast::{ObjectFilterCls as Class, PlayerHistoryAction as Action};
+    use ast::PlayerHistoryAction as Action;
+    use ast::PlayerHistoryActionVariant0Action::Sacrifice;
     let ast::ConditionPlayerActionHistory {
         who,
         action,
@@ -207,34 +216,11 @@ fn action(
         Action::PutCounters(put) => {
             return counters_placed(put, player, comparison, *during, reject);
         }
-        Action::Variant2(action)
-            if action.action == ast::PlayerHistoryActionVariant2Action::Draw =>
-        {
-            HistoryEvent::Draw {}
-        }
         Action::Variant0(action) if action.action == Sacrifice => {
             return sacrificed(&action.what, player, comparison, *during, reject);
         }
-        Action::Variant0(action) => match action.action {
-            Discard if unqualified(&action.what, Class::Card) => {
-                HistoryEvent::Discard { cycled: false }
-            }
-            CreateToken if unqualified(&action.what, Class::Token) => HistoryEvent::CreateToken {},
-            Discard | CreateToken => return Err(reject("player_action_history:subject")),
-            other => return Err(reject(&format!("player_action_history:{}", other.as_str()))),
-        },
-        Action::Variant2(action) => {
-            return Err(reject(&format!(
-                "player_action_history:{}",
-                action.action.as_str()
-            )));
-        }
-        _ => {
-            return Err(reject(&format!(
-                "player_action_history:{}",
-                variant(action.as_ref())
-            )));
-        }
+        action => counted_action(action)
+            .map_err(|detail| reject(&format!("player_action_history:{detail}")))?,
     };
     count_occurrences(
         HistoryQuery::count(turn_window(*during), event, player),
@@ -242,6 +228,30 @@ fn action(
         player != HistoryPlayer::Controller,
         &|detail| reject(&format!("player_action_history:{detail}")),
     )
+}
+
+/// CR 121.1, 701.9, 111.1: a draw, discard or token creation the ledger
+/// counts one per occurrence. `Err` names the refused action.
+fn counted_action(action: &ast::PlayerHistoryAction) -> Result<HistoryEvent, String> {
+    use ast::PlayerHistoryActionVariant0Action::{CreateToken, Discard};
+    use ast::{ObjectFilterCls as Class, PlayerHistoryAction as Action};
+    Ok(match action {
+        Action::Variant2(action)
+            if action.action == ast::PlayerHistoryActionVariant2Action::Draw =>
+        {
+            HistoryEvent::Draw {}
+        }
+        Action::Variant0(action) => match action.action {
+            Discard if unqualified(&action.what, Class::Card) => {
+                HistoryEvent::Discard { cycled: false }
+            }
+            CreateToken if unqualified(&action.what, Class::Token) => HistoryEvent::CreateToken {},
+            Discard | CreateToken => return Err("subject".into()),
+            other => return Err(other.as_str().into()),
+        },
+        Action::Variant2(action) => return Err(action.action.as_str().into()),
+        other => return Err(variant(other)),
+    })
 }
 
 // CR 122.1, 122.6: "if you put a counter on a creature this turn" asks
@@ -337,6 +347,148 @@ fn count_occurrences(
     Ok(check)
 }
 
+/// CR 120.1: the damage's source, any source, this object, or one filtered
+/// source as it was when it dealt the damage.
+fn damage_source(source: Option<&ast::ObjectRef>) -> Option<Pred> {
+    Some(match source {
+        None => Pred::default(),
+        Some(ast::ObjectRef::This(_)) => Pred(vec![kir::Atom::Is {
+            object: kir::Ref::Source,
+        }]),
+        Some(ast::ObjectRef::Filter(source))
+            if !source.up_to.unwrap_or(false)
+                && source.group_constraints.is_none()
+                && source.random.is_none()
+                && matches!(source.count.as_ref(), ast::Amount::Fixed(value) if value.value == 1)
+                && source.filter.cls.is_none() =>
+        {
+            crate::operands::lower_event_filter(&source.filter).ok()?
+        }
+        _ => return None,
+    })
+}
+
+/// CR 510.2: combat damage, or any damage.
+fn combat_damage(damage: Option<ast::PlayerFilterDamageHistoryDamage>) -> Option<bool> {
+    match damage {
+        Some(ast::PlayerFilterDamageHistoryDamage::Combat) => Some(true),
+        None => Some(false),
+        _ => None,
+    }
+}
+
+/// CR 608.2h: whether a player filter tests each member's own history
+/// this turn ("each opponent who drew two or more cards this turn").
+pub(crate) fn reads_player_history(filter: &ast::PlayerFilter) -> bool {
+    filter.life_change.is_some()
+        || filter.zone_change_history.is_some()
+        || filter.damage_history.as_ref().is_some_and(|history| {
+            matches!(
+                history.window.as_ref(),
+                ast::PlayerFilterDamageHistoryWindow::During(_)
+            )
+        })
+        || filter.event_results.as_ref().is_some_and(|results| {
+            matches!(results.of.relation.as_deref(), Some(ast::ObjectRelation::EventResult(event))
+                if event.scope == ast::ObjectRelationEventResultScope::ThisTurn)
+        })
+}
+
+/// CR 608.2h, 102.1: one member's own history this turn, as the condition
+/// of a player filter whose member is `player`: draws (CR 121.1), life lost
+/// or gained (CR 119.3), damage dealt to the member (CR 120.2a), and
+/// permanents that entered under the member's control. `Err` names the
+/// refusal; [`reads_player_history`] decides whether the filter is one.
+pub(crate) fn player_history(
+    filter: &ast::PlayerFilter,
+    player: HistoryPlayer,
+    reject: &dyn Fn(&str) -> Failure,
+) -> Result<kir::Cond, Failure> {
+    let reject = |detail: &str| reject(&format!("player_history:{detail}"));
+    let fields = crate::operands::player_filter_fields(filter);
+    let check = match fields.as_slice() {
+        ["eventResults"] => {
+            let results = filter.event_results.as_deref().expect("present field");
+            let of = results.of.as_ref();
+            let Some(ast::ObjectRelation::EventResult(event)) = of.relation.as_deref() else {
+                return Err(reject("event_results:relation"));
+            };
+            if event.event != ast::ObjectRelationEventResultEvent::Draw
+                || event.who.is_some()
+                || present_fields(of)
+                    .iter()
+                    .any(|field| !matches!(*field, "cls" | "relation"))
+                || !matches!(of.cls, None | Some(ast::ObjectFilterCls::Card))
+            {
+                return Err(reject("event_results:shape"));
+            }
+            Check::compared(
+                HistoryQuery::count(HistoryWindow::Turn, HistoryEvent::Draw {}, player),
+                &results.comparison,
+            )
+            .ok_or_else(|| reject("comparison"))?
+        }
+        ["lifeChange"] => {
+            let change = filter.life_change.as_deref().expect("present field");
+            let ast::LitThisTurn::ThisTurn = change.during;
+            let query = HistoryQuery::life(
+                HistoryWindow::Turn,
+                player,
+                change.change == ast::PlayerFilterLifeChangeChange::Gained,
+            );
+            match change.comparison.as_deref() {
+                None => Check::occurred(query),
+                Some(comparison) => {
+                    Check::compared(query, comparison).ok_or_else(|| reject("comparison"))?
+                }
+            }
+        }
+        ["damageHistory"] => {
+            let history = filter.damage_history.as_deref().expect("present field");
+            let ast::PlayerFilterDamageHistoryWindow::During(window) = history.window.as_ref()
+            else {
+                return Err(reject("damage_history:window"));
+            };
+            let window = match window.during {
+                ast::PlayerFilterDamageHistoryWindowDuringDuring::ThisTurn => HistoryWindow::Turn,
+                ast::PlayerFilterDamageHistoryWindowDuringDuring::ThisCombat => {
+                    return Err(reject("damage_history:window"));
+                }
+            };
+            let source = damage_source(history.source.as_deref())
+                .ok_or_else(|| reject("damage_history:source"))?;
+            let combat =
+                combat_damage(history.damage).ok_or_else(|| reject("damage_history:damage"))?;
+            Check::occurred(HistoryQuery {
+                aggregate: HistoryAggregate::Exists {},
+                ..HistoryQuery::count(window, HistoryEvent::Damage { source, combat }, player)
+            })
+        }
+        ["zoneChangeHistory"] => {
+            let history = filter
+                .zone_change_history
+                .as_deref()
+                .expect("present field");
+            let clause = ast::ConditionZoneChangeHistory {
+                event: history.event,
+                subject: history.subject.clone(),
+                from: history.from.clone(),
+                to: history.to.clone(),
+                controller_at_move: None,
+                during: history.during,
+            };
+            zone_change(&clause, Some(player), &|detail| reject(detail))?
+                .ok_or_else(|| reject("zone_change_history:subject"))?
+        }
+        _ => return Err(reject(&format!("filter:{}", fields.join("+")))),
+    };
+    check
+        .query
+        .check()
+        .map_err(|error| reject(&error.to_string()))?;
+    Ok(check.query.compare(check.cmp, check.value))
+}
+
 pub(super) fn lower(
     condition: &ast::Condition,
     reject: &dyn Fn(&str) -> Failure,
@@ -345,7 +497,7 @@ pub(super) fn lower(
     match condition {
         LifeChange(clause) => life(clause, reject).map(Some),
         PlayerActionHistory(clause) => action(clause, reject).map(Some),
-        ZoneChangeHistory(clause) => zone_change(clause, reject),
+        ZoneChangeHistory(clause) => zone_change(clause, None, reject),
         _ => Ok(other(condition)),
     }
 }
@@ -668,6 +820,7 @@ fn cast(clause: &ast::ConditionCastCount) -> Option<Check> {
 
 fn zone_change(
     clause: &ast::ConditionZoneChangeHistory,
+    member: Option<HistoryPlayer>,
     reject: &dyn Fn(&str) -> Failure,
 ) -> Result<Option<Check>, Failure> {
     use ast::PlayerFilterZoneChangeHistoryDuring as During;
@@ -689,9 +842,12 @@ fn zone_change(
         During::LastTurn => HistoryWindow::PreviousTurn,
         During::ThisCombat => return Err(reject("window")),
     };
-    let player = match controller_at_move {
-        None => HistoryPlayer::Any,
-        Some(who) => actor(who).ok_or_else(|| reject("controller_at_move"))?,
+    // CR 608.2h: a player filter's member is the controller at each move.
+    let player = match (controller_at_move, member) {
+        (None, None) => HistoryPlayer::Any,
+        (None, Some(member)) => member,
+        (Some(who), None) => actor(who).ok_or_else(|| reject("controller_at_move"))?,
+        (Some(_), Some(_)) => return Err(reject("controller_at_move")),
     };
     let (from, to) =
         move_route(*event, from.as_deref(), to.as_deref()).ok_or_else(|| reject("route"))?;
@@ -836,27 +992,8 @@ fn damage(clause: &ast::ConditionDamageHistory) -> Option<Check> {
         ast::PlayerRef::APlayer(_) => HistoryPlayer::Any,
         _ => return None,
     };
-    let source = match source.as_deref() {
-        None => Pred::default(),
-        Some(ast::ObjectRef::This(_)) => Pred(vec![kir::Atom::Is {
-            object: kir::Ref::Source,
-        }]),
-        Some(ast::ObjectRef::Filter(source))
-            if !source.up_to.unwrap_or(false)
-                && source.group_constraints.is_none()
-                && source.random.is_none()
-                && matches!(source.count.as_ref(), ast::Amount::Fixed(value) if value.value == 1)
-                && source.filter.cls.is_none() =>
-        {
-            crate::operands::lower_event_filter(&source.filter).ok()?
-        }
-        _ => return None,
-    };
-    let combat = match damage {
-        Some(ast::PlayerFilterDamageHistoryDamage::Combat) => true,
-        None => false,
-        _ => return None,
-    };
+    let source = damage_source(source.as_deref())?;
+    let combat = combat_damage(*damage)?;
     let window = match during {
         During::ThisTurn => HistoryWindow::Turn,
         During::ThisCombat => HistoryWindow::Combat,
