@@ -298,6 +298,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (flipping) items.push(flipping);
       return items;
     }
+    if (card?.emblem && zone === "command")
+      return [{ id: "remove-token", label: "Remove emblem", tone: "cut", onSelect: () => act({ type: "remove-token", ids }) }];
     const zones = new Set(ids.map(zoneOf));
     const onField = zones.size === 1 && zones.has("battlefield");
     if (onField) {
@@ -438,8 +440,6 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const ids = target.ids.filter(exists);
       if (!ids.length) return [];
       const zone = zoneOf(target.id);
-      if (zone === "command" && f.objects[target.id]?.token)
-        return [{ id: "remove-token", label: "Remove emblem", tone: "cut", onSelect: () => act({ type: "remove-token", ids: [target.id] }) }];
       const items = actionsFor(ids, zone);
       const group = target.group.filter(exists);
       if (ids.length === 1 && group.length > 1) items.push({ id: "all", label: `All ${group.length}`, separated: true, items: actionsFor(group, zone) });

@@ -397,14 +397,13 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
   const smallZones = (seat: number, suffix: string): PlayZone[] => (["command", "companion"] as const)
     .filter((zone) => zone === "command" || hasCompanion(view, seat))
     .map((zone) => {
-      const ids = ownedIds(view, zone, seat);
-      const marker = (id: string) => view.session.cards[f.objects[id].oracle_id].emblem;
-      const emblems = ids.filter(marker).map((id) => {
-        const face = card(id).face;
-        return { id, name: face.name, text: face.text ?? "" };
-      });
-      return { id: `${zone}${suffix}`, label: zone === "command" ? "Command" : "Companion",
-        cards: ids.filter((id) => !marker(id)).map(card), ...(emblems.length ? { emblems } : {}) };
+      const cards: PlayCard[] = [], emblems = [];
+      for (const id of ownedIds(view, zone, seat)) {
+        const printed = view.session.cards[f.objects[id].oracle_id];
+        if (printed.emblem) emblems.push({ id, name: printed.name, text: printed.oracle_text ?? "" });
+        else cards.push(card(id));
+      }
+      return { id: `${zone}${suffix}`, label: zone === "command" ? "Command" : "Companion", cards, ...(emblems.length ? { emblems } : {}) };
     });
   const attackersOn = (seat: number) => f.zones.battlefield.filter((id) => f.objects[id].attacking === seat).length;
   // Every other player, you among them while another seat's side shows.
