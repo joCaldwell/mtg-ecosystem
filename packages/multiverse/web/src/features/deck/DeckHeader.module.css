@@ -1,5 +1,5 @@
 /* The editor's head (DESIGN.md): the name, the commander, one quiet line of
-   facts and the counts on the black canvas, with the commander's art
+   facts and the counts on the title wash, with the commander's art
    fading in from the right (DeckArt editor); the actions are one glass Toolbar. */
 .header {
   display: grid;
@@ -88,7 +88,7 @@ button.name:hover { text-decoration: underline dotted var(--faint); text-underli
 /* The folded bar's canvas and title fade in with the fold; its actions are
    the page's only actions on desktop and never move or fade, so the hero
    hides its own copy there. */
-.compact::before { content: ""; position: absolute; inset: 0; z-index: -1; border-bottom: 1px solid var(--line); background: var(--bg); opacity: min(1, var(--deck-compact-opacity, 0) * 2); }
+.compact::before { content: ""; position: absolute; inset: 0; z-index: -1; border-bottom: 1px solid var(--line); background: var(--deck-title-wash), var(--bg); opacity: min(1, var(--deck-compact-opacity, 0) * 2); }
 .compact .main { opacity: var(--deck-compact-opacity, 0); }
 @media (min-width: 1100px) {
   .header:not(.compact) .actions { display: none; }

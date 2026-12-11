@@ -24,7 +24,7 @@
 /* The current view is bright with a 2 px bar along its foot. */
 .links > button::after { content: ""; position: absolute; right: var(--s-2); bottom: 0; left: var(--s-2); height: 2px; border-radius: var(--r-pill); background: transparent; }
 .links > button[aria-current] { color: var(--text); }
-.links > button[aria-current]::after { background: var(--text); }
+.links > button[aria-current]::after { background: var(--indicator); }
 
 .body {
   /* Own absolute accessibility text as well as visible panel content, so

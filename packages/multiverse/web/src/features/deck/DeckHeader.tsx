@@ -202,5 +202,5 @@ export function DeckHeader({ compact = false, review }: { compact?: boolean; rev
       )}
     </header>
   );
-  return compact ? content : <DeckArt cards={commanders} identity={deck.color_identity} variant="editor" priority="high">{content}</DeckArt>;
+  return compact ? content : <DeckArt cards={commanders} variant="editor" priority="high">{content}</DeckArt>;
 }

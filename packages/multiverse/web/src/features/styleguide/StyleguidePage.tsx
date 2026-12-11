@@ -24,8 +24,17 @@ const SURFACES: Token[] = [
   { name: "--line", note: "8% white hairline dividers" },
   { name: "--line-strong", note: "11% white control borders" },
   { name: "--line-hover", note: "18% white hovered borders" },
-  { name: "--action", note: "Ivory primary, pressed toggles and filters that are on; black ink" },
+  { name: "--on", note: "Pressed toggles, checked controls and active filters" },
   { name: "--glass", note: "Frosted fill for controls on card art (--glass-filter, --glass-edge)" },
+];
+
+const ACCENTS: Token[] = [
+  { name: "--action", note: "Primary buttons and links" },
+  { name: "--action-hover", note: "Primary action on hover" },
+  { name: "--indicator", note: "Current section and active tab" },
+  { name: "--deck-title-wash", note: "Expanded and folded deck headers" },
+  { name: "--curve-bar", note: "Mana curve" },
+  { name: "--type-bar", note: "Card types" },
 ];
 
 const TEXTS: Token[] = [
@@ -120,6 +129,11 @@ function Colours() {
       <Section title="Colour: surfaces">
         <div className={styles.swatches}>
           {SURFACES.map((t) => <Swatch key={t.name} token={t.name} note={t.note} />)}
+        </div>
+      </Section>
+      <Section title="Colour: accents" aside="Derived from --brand and --brand-deep">
+        <div className={styles.swatches}>
+          {ACCENTS.map((t) => <Swatch key={t.name} token={t.name} note={t.note} />)}
         </div>
       </Section>
       <Section title="Colour: text" aside="AA minima including nested tints: 11.51 / 8.47 / 5.79 / 5.15:1">

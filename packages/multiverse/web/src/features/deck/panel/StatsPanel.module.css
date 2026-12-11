@@ -26,7 +26,7 @@
   width: 100%;
   height: calc(var(--deck-curve-bar-height) * var(--curve-share));
   border-radius: var(--r-sm) var(--r-sm) 0 0;
-  background: var(--text-soft);
+  background: var(--curve-bar);
 }
 
 .count,
@@ -45,7 +45,7 @@
 }
 .types > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) max-content; align-items: center; gap: var(--s-5); }
 .typeTrack { display: block; height: var(--s-4); background: var(--raised); border-radius: var(--r-sm); overflow: hidden; }
-.typeTrack > i { display: block; height: 100%; background: var(--text-soft); border-radius: inherit; }
+.typeTrack > i { display: block; height: 100%; background: var(--type-bar); border-radius: inherit; }
 
 .typeCount {
   color: var(--text);
