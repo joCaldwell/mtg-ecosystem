@@ -74,11 +74,20 @@ function checkSession(s: PlaytestSession, deckId: number): void {
 
 /** A saved table, read as each action reads it: the current frame checked
  * whole, the history steps by shape (undo and redo check each frame they
- * restore). Throws when it does not read. */
+ * restore), and a history that does not restore dropped. Throws when it does
+ * not read. */
 export function parseSession(json: string, deckId: number): PlaytestSession {
   const s = sessionSchema.parse(JSON.parse(json)) as PlaytestSession;
   checkSession(s, deckId);
   checkFrame(s, s.frame);
+  // A history naming a field the table no longer keeps cannot restore: undo
+  // starts afresh from the table as loaded.
+  try {
+    framesOf(s);
+  } catch {
+    s.past = [];
+    s.future = [];
+  }
   return s;
 }
 

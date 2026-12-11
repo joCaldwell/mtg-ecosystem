@@ -183,6 +183,14 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
   const zoneOf = new Map<string, Zone>();
   for (const [zone, ids] of Object.entries(f.zones) as [Zone, string[]][]) for (const id of ids) zoneOf.set(id, zone);
   const nameOf = publicNames(view);
+  /** Whom an attacker attacks: a player, or a planeswalker or battle named
+   * even after it has left the battlefield. */
+  const attackLabel = (seat: number, at?: { id: string; oracle_id: string }) => {
+    const who = seat ? seatName(view, seat) : "you";
+    if (!at) return `Attacking ${who}`;
+    const gone = !f.zones.battlefield.includes(at.id);
+    return `Attacking ${gone ? view.session.cards[at.oracle_id]?.name ?? "a permanent" : nameOf(at.id)} (${who})${gone ? ", which has left" : ""}`;
+  };
   const attachments = new Map<string, string[]>();
   for (const id of f.zones.battlefield) {
     const host = f.objects[id].attached_to;
@@ -233,7 +241,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       ...(onField ? { seat: seatId(obj.controller) } : {}),
       // Each seat has its colour; an attacker wears its seat's number in it.
       attack: onField && obj.attacking !== null ? { seat: seatId(obj.attacking), short: obj.attacking ? `→ ${obj.attacking}` : "→ You",
-        label: obj.attacking ? `Attacking ${seatName(view, obj.attacking)}` : "Attacking you", tone: obj.attacking } : null,
+        label: attackLabel(obj.attacking, obj.attacking_permanent), tone: obj.attacking } : null,
       counters,
       marks,
       ...(bottom >= 0 ? { setAside: true } : {}),
