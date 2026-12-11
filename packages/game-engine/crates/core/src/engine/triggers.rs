@@ -454,7 +454,13 @@ impl EventBinding {
             };
             let facts = match evidence.facts {
                 Some(facts) => facts.clone(),
-                None if role == EventObjectRole::ZoneChangeSuccessor => {
+                // CR 603.6a: an object's new appearance exists only after
+                // the event, even in a pass that looks back for the card.
+                None if matches!(
+                    role,
+                    EventObjectRole::ZoneChangeSuccessor | EventObjectRole::Entered
+                ) =>
+                {
                     after.object_before(evidence.id)?
                 }
                 None => observers.object_before(evidence.id)?,

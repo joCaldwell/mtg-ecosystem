@@ -15,6 +15,7 @@ const UNHOLY_INDENTURE: &str = record!("df8fe368-00eb-42fa-89d6-794fc61f8f8c");
 const SAFEHOLD_ELITE: &str = record!("68ca91ba-31fb-47e0-9b32-e4f3504cbbca");
 const YOUNG_WOLF: &str = record!("8b492764-10b6-4506-be11-22daa9220a91");
 const SYR_KONRAD: &str = record!("14c3ff84-1e82-4606-a433-869fc52cc382");
+const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
 const SCAVENGING_OOZE: &str = record!("1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67");
 
 #[test]
@@ -69,6 +70,13 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
             "0B Syr Konrad, the Grim; 0B Scavenging Ooze; 0B Forest*3; 0G Grizzly Bears; 0G Island; 1G Grizzly Bears; libs Island*6",
             "act 1; t 5; pay 2; pass 2; chk stack=1; restore; settle; act 1; t 6; pay 3; settle; act 1; t 7; pay 4; settle",
             "life 1=39; life 2=39; zone 5=E; zone 6=E; zone 7=E",
+        ),
+        (
+            "creature card returned from your graveyard to the battlefield",
+            &[SYR_KONRAD, REANIMATE],
+            "0B Syr Konrad, the Grim; 0H Reanimate; 0B Swamp; 0G Grizzly Bears; libs Island*6",
+            "play 1 t=3 pay=2; settle",
+            "zone 3=B; life 0=38; life 1=39; life 3=39",
         ),
         (
             "Fungal Fortitude does not return commander moved to command zone",
