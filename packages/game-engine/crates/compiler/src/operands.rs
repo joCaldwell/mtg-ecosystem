@@ -3420,7 +3420,7 @@ pub(crate) fn lower_x_binding(
         ast::Amount::Count(count) => lower_count(count, context).map(Some),
         amount @ ast::Amount::CounterCount(_) => source_counter_amount(amount).map(Some),
         ast::Amount::AttributeExtremum(extremum) => {
-            lower_greatest(extremum, context, "bindings", |filter| {
+            lower_greatest(extremum, context, vars.bind().id(), "bindings", |filter| {
                 lower_filter(filter, context)
             })
             .map(Some)
@@ -3475,6 +3475,7 @@ pub(crate) fn lower_history_amount(amount: &ast::Amount, kind: &str) -> Result<A
 pub(crate) fn lower_greatest(
     extremum: &ast::AmountAttributeExtremum,
     context: Context,
+    var: u32,
     operand_kind: &str,
     lower: impl FnOnce(&ast::ObjectFilter) -> Result<Pred, Failure>,
 ) -> Result<Amount, Failure> {
@@ -3491,14 +3492,12 @@ pub(crate) fn lower_greatest(
     else {
         return Err(operand(operand_kind, "attribute_extremum:zone"));
     };
-    Ok(Amount::Greatest {
-        set,
-        stat: match extremum.attribute {
-            ast::ObjectFilterImplicitComparisonAttribute::Power => kir::Stat::Power,
-            ast::ObjectFilterImplicitComparisonAttribute::Toughness => kir::Stat::Toughness,
-            ast::ObjectFilterImplicitComparisonAttribute::ManaValue => kir::Stat::ManaValue,
-        },
-    })
+    let stat = match extremum.attribute {
+        ast::ObjectFilterImplicitComparisonAttribute::Power => kir::Stat::Power,
+        ast::ObjectFilterImplicitComparisonAttribute::Toughness => kir::Stat::Toughness,
+        ast::ObjectFilterImplicitComparisonAttribute::ManaValue => kir::Stat::ManaValue,
+    };
+    Ok(Amount::greatest_stat_of(var, set, stat))
 }
 
 pub(crate) fn lower_devotion(

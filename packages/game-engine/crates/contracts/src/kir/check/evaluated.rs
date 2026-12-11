@@ -37,14 +37,17 @@ impl Walk<'_, '_> {
             } => Ok(()),
             Amount::Count { set } if self.audit_control_set(set).is_ok() => Ok(()),
             Amount::Count { set } => self.audit_counted_set(set),
-            Amount::Greatest {
-                set:
+            greatest @ Amount::Greatest { .. }
+                if let Some((
                     SetExpr::Matching {
                         zone: ZoneExpr::Battlefield,
                         filter,
                     },
-                ..
-            } => self.audited_relative_filter(filter),
+                    _,
+                )) = greatest.greatest_stat() =>
+            {
+                self.audited_relative_filter(filter)
+            }
             Amount::CountersOn {
                 object:
                     Ref::Source
@@ -119,6 +122,16 @@ impl Walk<'_, '_> {
             }
             Amount::History { .. } => Ok(()),
             Amount::CountPlayers { players } => self.audit_evaluated_player(players),
+            // CR 102.2-102.3, 608.2h: the greatest value for one player of a
+            // group; `amount` checks the member binding.
+            Amount::Greatest {
+                over: Domain::Players { players },
+                of,
+                ..
+            } => {
+                self.audit_evaluated_player(players)?;
+                self.audit_quantity(of)
+            }
             amount => self.audit_verb_amount(amount),
         }
     }

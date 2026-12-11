@@ -327,10 +327,11 @@ fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Fai
             slot: bind_printed_target(cx.program, cx.slots, object, TargetRequirement::Permanent)?,
         }),
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::resolve(cx, object),
-        // CR 601.2h, 602.2b: the one permanent the invocation's cost
-        // sacrificed, a spell's additional cost or an ability's; the checker
-        // admits it only where the cost records exactly one object.
-        ast::ObjectRef::Related(related) if crate::resolution::sacrifice_cost_object(related) => {
+        // CR 601.2h, 602.2b: the one object the invocation's cost acted on,
+        // a spell's additional cost or an ability's, as the account linked
+        // it; the checker admits it only where the cost records exactly one
+        // object.
+        ast::ObjectRef::Related(_) if crate::references::names_cost(object) => {
             Ok(Ref::CostResult {
                 role: kir::StepRole::Objects,
             })
@@ -583,6 +584,7 @@ fn pilot_amount_relative(
         ast::Amount::DiceResult(result) => crate::operands::read_die_result(result),
         ast::Amount::VoteCount(count) => crate::operands::read_vote_count(&count.choice),
         ast::Amount::ThatMuch(_) => card_result::counted(cx, amount),
+        ast::Amount::PerPlayerExtremum(extremum) => card_result::greatest_discarded(cx, extremum),
         ast::Amount::Plus(sum) => Ok(Amount::Sum {
             terms: vec![
                 pilot_amount_relative(cx, &sum.a, subject)?,
@@ -616,7 +618,8 @@ fn pilot_amount_relative(
         ast::Amount::DistinctCount(distinct) => pilot_distinct(cx, distinct, subject),
         ast::Amount::Count(count) => pilot_count(cx, &count.of, subject),
         ast::Amount::AttributeExtremum(extremum) => {
-            crate::operands::lower_greatest(extremum, cx.context, "amount", |filter| {
+            let member = cx.vars.bind();
+            crate::operands::lower_greatest(extremum, cx.context, member.id(), "amount", |filter| {
                 pilot_measure_filter(cx, filter, subject)
             })
         }

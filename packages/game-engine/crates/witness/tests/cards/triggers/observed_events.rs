@@ -1,7 +1,7 @@
 //! Observed trigger events: Warstorm Surge departure power + forgeries, Sheoldred draws,
-//! becoming-target on completed/reversed cast + forgeries, Worthy Knight/Staff, Loyal Warhound
-//! per-opponent land count + departure, and Surrak ferocious recheck.
-//! CR 121.2, 509.3g, 601.2c, 603.4, 608.2h, 800.4a.
+//! becoming-target on completed/reversed cast + forgeries, the targeting player (Thunderbreak),
+//! Worthy Knight/Staff, Loyal Warhound per-opponent land count + departure, and Surrak
+//! ferocious recheck. CR 115.1, 121.2, 509.3g, 601.2c, 603.4, 608.2h, 800.4a.
 use super::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -9,6 +9,7 @@ const WARSTORM_SURGE: &str = record!("42fb1a1c-ab3d-4cdc-a6ff-a591f7481583");
 const SHEOLDRED: &str = record!("34f34409-326d-4994-a0ea-1a69aa278f03");
 const THORN_LIEUTENANT: &str = record!("2b761ce6-4fb1-4f22-b51c-d9f25f62b39a");
 const STORMCHASER_DRAKE: &str = record!("a9530416-d5fb-4ddd-ae6f-0eefb9f276c5");
+const THUNDERBREAK_REGENT: &str = record!("bb04f927-0348-4a14-9e74-381f18083f6a");
 const WORTHY_KNIGHT: &str = record!("37733e29-3ade-4bfd-89c9-efd13b548a53");
 const STAFF: &str = record!("fc71710a-8294-4370-89da-7ab1c2b38d19");
 const LOYAL_WARHOUND: &str = record!("cc6a83c7-e645-4a53-9550-be79b42cd851");
@@ -113,6 +114,12 @@ fn observed_events_warstorm_forgeries_draws_becoming_target_warhound_and_surrak(
         "0B Staff of the Flame Magus; 0B Worthy Knight; 0H Worthy Knight; 0H Lightning Bolt; 0B Plains*2; 0B Mountain; 0H Mountain; libs Island*6",
         "play 2 pay=4,5 check; play 3 t=p1 pay=6 check; land 7; settle",
         "tok 0=1; life 0=42",
+    );
+    mtg_witness::run(
+        &[THUNDERBREAK_REGENT],
+        "0B Thunderbreak Regent; 1H Lightning Bolt; 1B Mountain; libs Island*6",
+        "pass; play 1 t=0 pay=2 prio; restore; settle",
+        "life 1=37; life 0=40; dmg 0=3",
     );
 
     for (extra, ahead) in [("", false), ("; 1B Island", true)] {
