@@ -1366,6 +1366,10 @@ impl Walker<'_> {
             && subject != pick.named.as_ref().ok()
             && self.named.iter().any(|(named, at)| {
                 !(reads_dead_object && matches!(named, Named::Player))
+                    // CR 201.5: the source names itself "this creature", so
+                    // "that creature" never competes with it ("this
+                    // creature deals damage equal to that creature's power").
+                    && (anaphor.it || !matches!(named, Named::Source))
                     && step_of(at).is_some()
                     && step_of(at) == step
             })

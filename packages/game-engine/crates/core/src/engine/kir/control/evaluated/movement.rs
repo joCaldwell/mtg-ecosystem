@@ -213,6 +213,14 @@ fn moves_graveyard_cards(txn: &RulesTxn, task: &Task, what: &SetExpr) -> Result<
         SetExpr::Matching { zone, .. } => {
             matches!(zone, ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. })
         }
+        // CR 400.7e, 603.7c: a delayed capture of a death's successor card.
+        SetExpr::Captured {} => txn
+            .resolution_capture_members(txn.kernel_root()?)?
+            .iter()
+            .any(|id| {
+                txn.current(*id)
+                    .is_ok_and(|o| matches!(o.zone, Zone::Graveyard { .. }))
+            }),
         // CR 608.2d: the cards an enclosing object choice took, from the
         // zone that choice read.
         SetExpr::Pool {
