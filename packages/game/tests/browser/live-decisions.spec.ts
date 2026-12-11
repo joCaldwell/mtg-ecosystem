@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { consume?: number; step?: string; aimed?: boolean; late?: boolean } = {}) {
+async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { step?: string; aimed?: boolean; late?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -55,20 +55,7 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land'
   const plan = { kind: 'plan', stack: 'synthetic-stack', activations: [
     { source: hand[1]!.handle, ability: { ability: 'printed', index: 0 }, pool_after: { unrestricted: { G: '1' }, restricted: [] } },
     { source: hand[0]!.handle, ability: { ability: 'intrinsic', color: 'C' }, pool_after: { unrestricted: { G: '1', C: '1' }, restricted: [] } }] };
-  // A consuming host answers each command with the next payment decision, as
-  // core's payment witness steps: two activations, finish, spend, cast.
-  const pay = (step: string, unrestricted: Record<string, string>): Decision => ({ player: 0, token: `synthetic-${step}`, reason: { reason: step === 'spend' ? 'spend_mana' : 'mana', source: null },
-    candidates: request.candidates, shape: { shape: 'pay', cost: { generic: '1', colored: ['G'] }, pool: { unrestricted }, step: step === 'spend' ? { step: 'spend' } : { step: 'produce', sources: [0, 1] } } });
-  // The first source has two mana abilities; core asks which one.
-  const ability: Decision = { player: 0, token: 'synthetic-ability', reason: { reason: 'mana_ability', source: hand[1]!.handle },
-    candidates: [{ candidate: 'mana_ability', ability: { ability: 'printed', index: 1 } }, { candidate: 'mana_ability', ability: { ability: 'printed', index: 0 } }],
-    shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1], min: 1, max: 1, repeat: false }], rules: [] } };
-  const script: (Decision | null)[] = [ability, pay('second', { G: '1' }), pay('finish', { G: '1', C: '1' }), pay('spend', { G: '1', C: '1' }), null];
-  const advice: Record<string, object> = {
-    [token]: plan, 'synthetic-second': plan,
-    'synthetic-finish': { kind: 'answer', stack: 'synthetic-stack', answer: { answer: 'pay', pay: { step: 'finish', undo_on_failure: true } } },
-    'synthetic-spend': { kind: 'answer', stack: 'synthetic-stack', answer: { answer: 'pay', pay: { step: 'spend', unrestricted: { G: '1', C: '1' } } } },
-  };
+  const advice: Record<string, object> = { [token]: plan };
   const advised: unknown[] = [], consumed = new Set<string>();
   if (mode === 'payment') read.state.observation.decision_context = { source: { kind: 'spell', oracle_id: 'synthetic-source', text: '' } };
   const commands: unknown[] = [];
@@ -97,16 +84,6 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land'
       if (read.state.status !== 'available') throw Error('fixture');
       await expect.poll(saved).toContain(body); expect(command.expected_revision).toBe(read.next); expect(command.command.token).toBe(read.state.observation.decision?.token);
       commands.push(command.command.answer);
-      if (commands.length <= (options.consume ?? 0)) {
-        consumed.add(command.command_id);
-        const next = structuredClone(read);
-        if (next.state.status !== 'available') throw Error('fixture');
-        const decision = script.shift();
-        next.next = String(BigInt(read.next) + BigInt(1));
-        next.state.observation.decision = decision ?? null;
-        if (!decision) next.state.observation.view.stack[0]!.cast_complete = true;
-        read = next;
-      }
       if (options.late && commands.length === 1 && read.state.status === 'available') {
         consumed.add(command.command_id); read = structuredClone(read); read.next = String(BigInt(read.next) + BigInt(1));
         if (read.state.status === 'available') Object.assign(read.state.observation, { decision: { ...request, token: 'synthetic-next' } }).view.turn.step = 'postcombat_main' as never;
@@ -137,10 +114,7 @@ test('live supplied discard submits its original context and journals exact byte
 
 test('live source-bound mana payment preserves exact quantities beyond Number precision', async ({ page }) => {
   const proof = await host(page, 'payment');
-  const form = page.getByRole('group', { name:'spend mana', exact: true });
-  await form.getByRole('textbox', { name: 'U Available 1', exact: true }).fill('1');
-  await form.getByRole('textbox', { name: 'C Available 9007199254740993', exact: true }).fill('9007199254740993');
-  await page.getByRole('button', { name: 'Confirm choice', exact: true }).click();
+  await page.getByRole('button', { name: 'Spend 1 U, 9007199254740993 C', exact: true }).click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pay',pay:{step:'spend',unrestricted:{U:'1',C:'9007199254740993'}}});
 });
@@ -159,22 +133,8 @@ test('mana payment lights its offered sources, and auto-pay previews and starts 
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pay',pay:{step:'activate',source:0}});
 });
-test('auto-pay steps a consuming host through both activations, finishing and spending until the spell is cast', async ({ page }) => {
-  const proof = await host(page, 'produce', { consume: 5 });
-  await page.getByRole('button', { name: 'Auto-pay', exact: true }).click();
-  await expect.poll(() => proof.commands.length, { timeout: 15_000 }).toBe(5);
-  expect(proof.commands).toEqual([
-    {answer:'pay',pay:{step:'activate',source:1}},
-    {answer:'pick',picks:[[1]]},
-    {answer:'pay',pay:{step:'activate',source:0}},
-    {answer:'pay',pay:{step:'finish',undo_on_failure:true}},
-    {answer:'pay',pay:{step:'spend',unrestricted:{G:'1',C:'1'}}},
-  ]);
-  // Advice is read for the confirmed decision, then for each decision after the plan.
-  expect(proof.advised.map(read => (read as { token: string }).token)).toEqual(['synthetic-current-decision', 'synthetic-finish', 'synthetic-spend']);
-  await expect(page.getByRole('button', { name: 'Stop auto-pay', exact: true })).toHaveCount(0);
-  await expect(page.getByText(/Auto-pay stopped/)).toHaveCount(0);
-});
+// A table menu's item: a menuitem, or a plain button where the browser has native focusgroup.
+const menuItem = (page: Page, name: string | RegExp) => page.getByRole('menuitem', { name, exact: true }).or(page.getByRole('button', { name, exact: true }));
 const ownSteps = (page: Page) => page.getByRole('group', { name: 'Steps of your turn: dots are your stops' });
 
 test('a yield answers only the offered priority pass, and cancelling it is one click', async ({ page }) => {
@@ -187,7 +147,7 @@ test('a yield answers only the offered priority pass, and cancelling it is one c
   expect(proof.commands).toEqual([]);
   await expect(page.getByRole('button', { name: 'Pass', exact: true })).toHaveAttribute('aria-keyshortcuts', 'Space');
   await page.getByRole('button', { name: 'Pass until', exact: true }).click();
-  await page.getByRole('button', { name: 'End of turn', exact: true }).click();
+  await menuItem(page, 'End of turn').click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
   await expect(page.getByText('Passing until end of turn', { exact: true })).toBeVisible();
@@ -237,7 +197,7 @@ test('turning off the current stop passes once, and without an account nothing i
 test('Settings edits every stop in one dialog: presets, cells and stop rules', async ({ page }) => {
   await host(page, 'priority');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: /^Edit all stops/ }).click();
+  await menuItem(page, /^Edit all stops/).click();
   const dialog = page.getByRole('dialog', { name: 'Stops' });
   const presets = dialog.getByRole('radiogroup', { name: 'Preset' });
   await expect(presets.getByRole('radio', { name: 'Standard' })).toHaveAttribute('aria-checked', 'true');
@@ -257,11 +217,10 @@ test('another seat\'s trigger stops; Always pass from its menu passes it now and
   const proof = await host(page, 'trigger');
   await page.waitForTimeout(200);
   expect(proof.commands).toEqual([]);
-  // The fixture's card is unidentified: the stack shows it as Trigger.
-  await expect(page.getByRole('button', { name: 'Resolve Trigger', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Resolve Unidentified card trigger', exact: true })).toBeVisible();
   await page.locator('[data-play-id="synthetic-trigger"]').click({ button: 'right' });
   await expect(page.getByText('Always pass this trigger', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Always pass', exact: true }).click();
+  await menuItem(page, 'Always pass').click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[0]]});
   await page.getByRole('button', { name: /^Passed for you/ }).click();

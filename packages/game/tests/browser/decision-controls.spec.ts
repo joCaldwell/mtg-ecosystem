@@ -72,13 +72,13 @@ test('fixture route refresh makes no API request and stores no secrets or intent
 });
 test('payment and combat amounts require explicit exact quantities and supplied allocation totals', async ({ page }) => {
   await page.goto('/fixtures/decisions');
-  const payment = page.getByRole('group', { name: 'spend mana', exact: true }).locator('..');
+  const payment = page.getByRole('group', { name: 'Spend mana', exact: true }).locator('..');
   await payment.getByRole('textbox', { name: 'U Available 1', exact: true }).fill('1');
   await payment.getByRole('textbox', { name: 'C Available 9007199254740993', exact: true }).fill('9007199254740993');
   await payment.getByRole('button', { name: 'Confirm local draft' }).click();
   const receipt = page.getByRole('region', { name: 'Last local completion' });
   await expect(receipt).toContainText('"C": "9007199254740993"');
-  const damage = page.getByRole('group', { name: 'combat damage', exact: true }).locator('..');
+  const damage = page.getByRole('group', { name: 'Assign combat damage', exact: true }).locator('..');
   const creature = damage.getByRole('textbox', { name: /Same label.*lab-b/ });
   const player = damage.getByRole('textbox', { name: 'Seat 2', exact: true });
   await creature.fill('2'); await player.fill('2');

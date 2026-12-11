@@ -485,7 +485,9 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   assert.deepEqual([run.token, run.plan.map((step) => step.source)], ['t1', ['land-a']]);
   assert.equal(autoPayState(run, first, view()), 'running');
   assert.equal(autoPayState(run, { ...first, token: 't9', reason: { reason: 'priority' } }, view(true)), 'done');
-  assert.equal(autoPayState(run, produce('t9', { G: '1' }), view()), 'stopped');
+  assert.deepEqual([view(), view(true)].map((v) => autoPayState(run, produce('t9', { G: '1' }), v)), ['stopped', 'done']);
+  const resolving = startAutoPay(plan('t1'), first, view(true), '7')!, priority = { ...first, token: 't9', reason: { reason: 'priority' } } as Decision;
+  assert.deepEqual([produce('t9', {}), priority].map((d) => autoPayState(resolving, d, view(true))), ['stopped', 'done']);
   assert.equal(adviceAt({ revision: '7', token: 't1', advice: plan('t1') }, '8', 't1'), null);
 
   // Advice read cancellation & mismatch
@@ -503,7 +505,7 @@ test('auto-pay starts only from advice for the open decision and ends when the h
   const sources = paymentSources(produce('t1', {}, ['land-a', 'lotus', 'lotus']), [{ handle: 'land-a', name: 'Card A' }], null)!;
   assert.deepEqual(sources.map((s) => [s.index, s.handle]), [[0, 'land-a'], [1, null], [2, null]]);
   assert.equal(paymentStack(first, view()), 'stack-1');
-  assert.equal(paymentStack(first, view(true)), null);
+  assert.equal(paymentStack(first, view(true)), 'stack-1');
   assert.equal(costText(cost), '{3}{G}');
   assert.equal(poolText({ unrestricted: { G: '9007199254740993', U: '0' } }), '9007199254740993 G');
   // A Spend with one possible answer: the whole pool, or the generic part from the only colour left; a choice of colours has none.

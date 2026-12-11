@@ -240,7 +240,7 @@ impl ResolutionTrigger {
             Some(slot),
             EventPattern::Dies { object },
             Some(Capture::Watched { watched }),
-            TriggerEventWitness::ZoneChange { member, change },
+            TriggerEventWitness::ZoneChange { member, change, .. },
         ) = (
             event.watched_target(),
             &event.pattern,
@@ -1501,7 +1501,7 @@ fn validate_death_watch(
     if let Some(firing) = &row.firing {
         let (
             TriggerOccurrenceId::Batch(occurrence),
-            TriggerEventWitness::ZoneChange { member, change },
+            TriggerEventWitness::ZoneChange { member, change, .. },
         ) = (&firing.occurrence, &firing.witness)
         else {
             return Err("invalid delayed death occurrence".into());

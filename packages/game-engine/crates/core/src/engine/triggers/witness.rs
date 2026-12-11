@@ -51,21 +51,47 @@ fn collect_trigger_witness_staged(
     event: TriggerOccurrenceId,
     witness: TriggerEventWitness,
 ) -> Result<(), String> {
+    let after = txn.fork();
+    // CR 603.10a: a card leaving a graveyard is seen as the game was before
+    // the move by the patterns that look back for it, and as it is after by
+    // every other pattern (an entry among them).
+    let passes: &[Option<bool>] = if witness.leaves_graveyard() {
+        &[Some(false), Some(true)]
+    } else {
+        &[None]
+    };
+    for &split in passes {
+        collect_pass(txn, &after, before.as_mut(), &event, &witness, split)?;
+    }
+    txn.check_history_capacity()?;
+    Ok(())
+}
+
+/// One collection pass: with `split`, only the patterns that do (`true`) or
+/// don't look back.
+fn collect_pass(
+    txn: &mut RulesTxn,
+    after: &RulesTxn,
+    mut before: Option<&mut ActualTriggerContext<'_>>,
+    event: &TriggerOccurrenceId,
+    witness: &TriggerEventWitness,
+    split: Option<bool>,
+) -> Result<(), String> {
     let dies = witness.dies();
     let enters = witness.enters();
 
     let subject = witness.subject();
-    let after = txn.fork();
     // CR 603.2d: the additional-triggers statics, read once per event from
     // the game just after it (CR 603.10).
     let mut additional = None;
-    let observers = if witness.looks_back() {
+    let look_back = split.unwrap_or_else(|| witness.looks_back());
+    let observers = if look_back {
         before
-            .as_ref()
+            .as_deref()
             .ok_or("leave trigger requires actual pre-event lookback")?
             .prior
     } else {
-        &after
+        after
     };
     // CR 700.4, 603.10a: a dying object is read on the battlefield
     // immediately before the event.
@@ -85,14 +111,15 @@ fn collect_trigger_witness_staged(
         _ => None,
     };
     let public_order = before
-        .as_ref()
+        .as_deref()
         .map_or(&[][..], |context| context.public_order);
     let wave = public_order
         .iter()
         .filter_map(|&id| observers.current(id).ok());
     let seen = EventSeen {
         observers,
-        witness: &witness,
+        witness,
+        look_back,
         enters,
         dies,
         subject,
@@ -151,7 +178,9 @@ fn collect_trigger_witness_staged(
             .and_then(|selection| selection.chosen_type());
         for (ability, definition) in observers.object_triggered_abilities(object.id)? {
             for pattern in definition.condition.pattern().alternatives() {
-                if pattern.casts_source() != (object.zone == Zone::Stack) {
+                if pattern.casts_source() != (object.zone == Zone::Stack)
+                    || split.is_some_and(|back| pattern.looks_back() != back)
+                {
                     continue;
                 }
                 let linked = chosen
@@ -160,7 +189,7 @@ fn collect_trigger_witness_staged(
                 let (matches, entry_witness) = pattern_holds(
                     &seen,
                     &mut reads,
-                    before.as_ref(),
+                    before.as_deref(),
                     linked.as_ref().unwrap_or(pattern),
                     &Observer {
                         object,
@@ -278,6 +307,17 @@ fn collect_trigger_witness_staged(
                     {
                         *card = Some(Box::new(observers.object_before(movement.successor)?));
                     }
+                    if let TriggerEventWitness::ZoneChange { change, card, .. } =
+                        &mut matched_witness
+                        && matches!(pattern, EventPattern::Moves { object, .. } if object.reads_characteristics())
+                    {
+                        let moved = if pattern.looks_back() {
+                            change.previous
+                        } else {
+                            change.successor
+                        };
+                        *card = Some(Box::new(observers.object_before(moved)?));
+                    }
                     if let TriggerEventWitness::LandPlayed { movement, land, .. } =
                         &mut matched_witness
                         && pattern.object().is_some_and(Pred::reads_characteristics)
@@ -315,7 +355,7 @@ fn collect_trigger_witness_staged(
                         }
                     }
                     let source_facts = observers.object_before(object.id)?;
-                    let member_key = before.as_ref().and_then(|context| {
+                    let member_key = before.as_deref().and_then(|context| {
                         context
                             .member
                             .as_ref()
@@ -333,7 +373,7 @@ fn collect_trigger_witness_staged(
                         &matched_witness,
                         Some(definition.condition.pattern()),
                         observers,
-                        &after,
+                        after,
                     )?;
                     if let EventPattern::CountersPlaced {
                         placer: Some(placer),
@@ -343,7 +383,7 @@ fn collect_trigger_witness_staged(
                         && let CounterHolder::Permanent { object: holder, .. } = change.holder
                     {
                         let occurrence = before
-                            .as_ref()
+                            .as_deref()
                             .ok_or("missing counter occurrence")?
                             .occurrence;
                         let damage = occurrence
@@ -437,10 +477,10 @@ fn collect_trigger_witness_staged(
                         Some(_) => 1,
                         None => {
                             1 + additional_triggers(
-                                &after,
+                                after,
                                 &mut additional,
                                 (&seen, &matched_witness),
-                                (object, ability, &event),
+                                (object, ability, event),
                             )?
                         }
                     };
@@ -510,7 +550,6 @@ fn collect_trigger_witness_staged(
             }
         }
     }
-    txn.check_history_capacity()?;
     Ok(())
 }
 
@@ -519,6 +558,8 @@ fn collect_trigger_witness_staged(
 struct EventSeen<'a> {
     observers: &'a RulesTxn,
     witness: &'a TriggerEventWitness,
+    /// CR 603.10a: the observers are the game before the event.
+    look_back: bool,
     enters: bool,
     dies: bool,
     subject: Option<ObjectId>,
@@ -559,6 +600,7 @@ fn pattern_holds(
         dies,
         subject,
         dying,
+        ..
     } = *seen;
     let &Observer {
         object,
@@ -802,6 +844,28 @@ fn pattern_holds(
                     identity_holds(land, movement.successor, &identity)
                 })
         }
+        // CR 603.10a, 400.7e: a card leaving a graveyard as it was there,
+        // otherwise as it is in the graveyard it was put into.
+        EventPattern::Moves {
+            object: pred,
+            from,
+            not_from,
+            to,
+        } => {
+            matches!(&witness, TriggerEventWitness::ZoneChange { change, .. }
+            if cast_zone_holds(*from, *not_from, change.from, you)
+                && to.is_none_or(|to| history_query::zone_matches(to, Some(change.destination), you))
+                && {
+                    let card = if pattern.looks_back() { change.previous } else { change.successor };
+                    if pred.reads_characteristics() {
+                        observers.current(card).is_ok_and(|c| {
+                            holds(pred, Some(&observers.object_facts(c)), you, card, &identity)
+                        })
+                    } else {
+                        identity_holds(pred, card, &identity)
+                    }
+                })
+        }
         // CR 603.10a: the sacrificed permanent as it last
         // existed on the battlefield.
         EventPattern::Sacrifices {
@@ -906,7 +970,7 @@ fn additional_triggers<'a>(
 ) -> Result<u32, String> {
     // CR 603.2d, 110.1: only a permanent's ability; a spell's own (storm,
     // cascade) is not one.
-    if seen.witness.looks_back()
+    if seen.look_back
         || !object.present_on_battlefield()
         || !matches!(
             ability,
@@ -963,6 +1027,7 @@ fn additional_triggers<'a>(
             let seen = EventSeen {
                 observers: seen.observers,
                 witness,
+                look_back: false,
                 enters: witness.enters(),
                 dies: false,
                 subject: witness.subject(),

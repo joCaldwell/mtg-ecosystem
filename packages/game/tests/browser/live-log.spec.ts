@@ -106,7 +106,7 @@ async function host(page: Page) {
 test('the Log tab reads the game from its committed views, by turn and seat', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const { publish, last } = await host(page);
-  await expect(page.getByText('Turn 5', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
   // Log sits before Effects in the bar's end group.
   const log = page.getByRole('button', { name: 'Log', exact: true });
   const effects = page.getByRole('button', { name: /^Effects: / });

@@ -1157,8 +1157,10 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::IsAttacked(_)
                 | T::IsDealtDamage(_)
                 | T::Leaves(_)
+                | T::LeavesZone(_)
                 | T::PhaseInTurn(_)
                 | T::PlayerAttacks(_)
+                | T::YouAttack(_)
                 | T::Plays(_)
                 | T::PutIntoGraveyard(_)
                 | T::Sacrifices(_)
@@ -1898,6 +1900,12 @@ fn trigger_player_mentions(
         // CR 116.2a: the player who played the land.
         Trigger::Plays(plays) if named(&plays.who) => Some(("who", Role::Caster)),
         Trigger::Draws(draws) if named(&draws.who) => Some(("who", Role::DrawingPlayer)),
+        // CR 115.1: "an opponent controls" names the targeting player.
+        Trigger::BecomesTarget(targeted)
+            if targeted.of.control == Some(ast::ObjectFilterControl::Opponent) =>
+        {
+            Some(("of", Role::TargetingPlayer))
+        }
         Trigger::PlayerAttacks(attack) if named(&attack.who) => {
             Some(("who", Role::AttackingPlayer))
         }
