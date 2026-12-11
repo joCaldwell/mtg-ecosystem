@@ -3148,7 +3148,8 @@ $.state.stack[].source_facts.counters[].kind {counter}
 $.state.stack[].source_facts.counters[].kind.counter: string
 $.state.stack[].source_facts.counters[].timestamp: number
 $.state.stack[].source_facts.default_controller: number
-$.state.stack[].source_facts.exile_permission {designation,player}
+$.state.stack[].source_facts.exile_permission {action,designation,player}
+$.state.stack[].source_facts.exile_permission.action: string
 $.state.stack[].source_facts.exile_permission.designation: string
 $.state.stack[].source_facts.exile_permission.player: number
 $.state.stack[].source_facts.exiled_face_down {lookers}
