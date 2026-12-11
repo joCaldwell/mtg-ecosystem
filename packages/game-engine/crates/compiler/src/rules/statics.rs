@@ -1557,10 +1557,13 @@ fn amount(value: &ast::Amount) -> Result<Amount, Failure> {
         ast::Amount::Count(n) => Ok(Amount::Count {
             set: counted_set(&n.of, None)?,
         }),
-        ast::Amount::CastCount(_) => match crate::compose::history_amount(value) {
-            Ok(Some(query)) => Ok(query.amount()),
-            _ => Err(gap("amount:cast-count")),
-        },
+        // CR 611.3a: "you've drawn this turn" is read on each check.
+        ast::Amount::CastCount(_) | ast::Amount::PlayerActionCount(_) => {
+            match crate::compose::history_amount(value) {
+                Ok(Some(query)) => Ok(query.amount()),
+                _ => Err(gap(&format!("amount:{}", variant(value)))),
+            }
+        }
         // CR 122.1: counters of one kind on the source itself.
         ast::Amount::CounterCount(_) => crate::operands::source_counter_amount(value)
             .map_err(|_| gap("conditional:amount:counter_count")),
