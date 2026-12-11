@@ -418,7 +418,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         onDrawSeveral={() => askCount("draw")} onCreateToken={() => openToken(side)}
         onOpponents={play.setOpponents} onDayNight={play.setDayNight} />
       <div className={styles.area}>
-        <PlayTable
+        <PlayTable key={game}
           label="Playtest table"
           rollNotice={rollNotice}
           model={model}

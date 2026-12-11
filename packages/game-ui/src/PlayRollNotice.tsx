@@ -22,6 +22,7 @@ export function PlayRollNotice({
   dockSeat,
   early,
   announce,
+  diceLanded,
   onLand,
   onDone,
 }: {
@@ -31,6 +32,7 @@ export function PlayRollNotice({
   dockSeat: string | undefined;
   early: boolean;
   announce: (id: number, message: string) => void;
+  diceLanded: boolean;
   onLand: ((id: number) => void) | undefined;
   onDone: (id: number) => void;
 }) {
@@ -38,7 +40,8 @@ export function PlayRollNotice({
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   const [pointer, setPointer] = useState(false);
   const [focused, setFocused] = useState(false);
-  const [landed, setLanded] = useState(false);
+  const [flipped, setFlipped] = useState(false);
+  const landed = outcome.dice ? diceLanded : flipped;
   const [expired, setExpired] = useState(false);
   const held = pointer || focused;
   const fading = landed && !held && expired;
@@ -121,14 +124,14 @@ export function PlayRollNotice({
 
   return (
     <>
-      <TableThrow
+      {!dice && <TableThrow
         result={outcome}
-        onLand={() => {
-          setLanded(true);
+        onFinish={() => {
+          setFlipped(true);
           onLand?.(id);
         }}
         fading={fading}
-      />
+      />}
       <section
         ref={panel}
         className={styles.panel}
