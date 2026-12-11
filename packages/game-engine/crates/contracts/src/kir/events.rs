@@ -101,13 +101,18 @@ pub enum EventPattern {
     /// battlefield. Its object is matched on the battlefield immediately
     /// before the event, including a source that dies at the same time.
     Dies { object: Pred },
-    /// CR 701.26a: a permanent actually changes from untapped to tapped.
+    /// CR 701.26a-b: a permanent actually changes from untapped to tapped,
+    /// or, when `untapped`, from tapped to untapped. Entering the
+    /// battlefield in either status is no change (CR 603.2e).
     BecomesTapped {
         object: Pred,
         /// CR 106.12, 106.12a: qualify the tap by the mana it produced
         /// as its own ability's cost. Match at production, after the tap.
+        /// Never set together with `untapped`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         activator: Option<PlayerExpr>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        untapped: bool,
     },
     /// CR 702.37e, 708.8: a face-down permanent is turned face up. It is
     /// matched on its face-up characteristics.
@@ -483,6 +488,7 @@ impl EventPattern {
             Self::BecomesTapped {
                 activator: Some(_), ..
             } => "taps_for_mana",
+            Self::BecomesTapped { untapped: true, .. } => "becomes_untapped",
             Self::BecomesTapped { .. } => "becomes_tapped",
             Self::TurnedFaceUp { .. } => "turned_face_up",
             Self::Attacks { .. } => "attacks",
@@ -562,6 +568,7 @@ impl EventPattern {
                 Self::BecomesTapped {
                     object,
                     activator: Some(_),
+                    ..
                 },
                 Role::ManaProducer,
             )
@@ -709,10 +716,7 @@ impl EventPattern {
             Role::ControllerOfEventObject => matches!(
                 event,
                 Self::Enters { .. }
-                    | Self::BecomesTapped {
-                        activator: Some(_),
-                        ..
-                    }
+                    | Self::BecomesTapped { .. }
                     | Self::Dies { .. }
                     | Self::LeavesBattlefield { .. }
                     | Self::Sacrifices { .. }
@@ -1443,16 +1447,16 @@ fn check_event_branches(
                 .into(),
             ));
         }
-        // CR 701.26a: the collector observes only the source's own tap.
+        // CR 106.12a: only a tap pays a mana ability's cost.
         if matches!(
             pattern,
             EventPattern::BecomesTapped {
-                activator: None,
+                activator: Some(_),
+                untapped: true,
                 ..
             }
-        ) && *object != Pred::source()
-        {
-            return Err(KirError::Unaudited("becomes-tapped object".into()));
+        ) {
+            return Err(KirError::Unaudited("untapped mana producer".into()));
         }
         // CR 702.37e: the collector observes only the source turning face up.
         if matches!(pattern, EventPattern::TurnedFaceUp { .. }) && *object != Pred::source() {

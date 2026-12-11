@@ -136,10 +136,7 @@ fn collect_pass(
         .filter(|object| !public_order.contains(&object.id))
         .chain(wave)
         .filter(|o| {
-            !matches!(
-                &witness,
-                TriggerEventWitness::Tapped { .. } | TriggerEventWitness::TurnedFaceUp { .. }
-            ) || Some(o.id) == subject
+            !matches!(&witness, TriggerEventWitness::TurnedFaceUp { .. }) || Some(o.id) == subject
         })
     {
         // CR 113.6m, 702.29c: a card in a graveyard observes through its
@@ -651,6 +648,7 @@ fn pattern_holds(
         EventPattern::BecomesTapped {
             object: pred,
             activator: Some(activator),
+            ..
         } => {
             matches!(witness, TriggerEventWitness::ManaProduced { .. })
                 && player_in(
@@ -671,11 +669,16 @@ fn pattern_holds(
         EventPattern::BecomesTapped {
             object: pred,
             activator: None,
+            untapped,
         } => {
-            matches!(&witness, TriggerEventWitness::Tapped { object: tapped, .. }
-            if observers.current(*tapped).is_ok_and(|t| {
-                holds(pred, Some(&observers.object_facts(t)), you, *tapped, &identity)
-            }))
+            matches!(&witness, TriggerEventWitness::Tapped { object: tapped, untapped: changed }
+            if changed == untapped && holds(
+                pred,
+                Some(&observers.frozen_event_fact(tapped)),
+                you,
+                tapped.object,
+                &identity,
+            ))
         }
         EventPattern::TurnedFaceUp { object: pred } => {
             matches!(&witness, TriggerEventWitness::TurnedFaceUp { object: turned, .. }

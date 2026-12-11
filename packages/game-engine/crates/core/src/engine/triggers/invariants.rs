@@ -1199,7 +1199,7 @@ fn validate_trigger_branch(
                         && evidence.source == facts.object
                         && evidence.tap.as_ref().is_some_and(|tap| tap < member)
                         && matches!(pattern, EventPattern::BecomesTapped {
-                            object: pred, activator: Some(who),
+                            object: pred, activator: Some(who), untapped: false,
                         } if player_in(who, Some(evidence.activator), controller)
                             && holds(pred, Some(&frozen(facts)), controller, facts.object,
                                 &identity(facts.object)))
@@ -1210,14 +1210,21 @@ fn validate_trigger_branch(
                     .iter()
                     .all(|bucket| bucket.amount > Quantity::zero())
         }
-        TriggerEventWitness::Tapped {
-            object,
-            controller: at_tap,
-        } => {
-            matches!(pattern, EventPattern::BecomesTapped { object: pred, activator: None }
-                    if pred.is_ref(Ref::Source) && identity_holds(pred, *object, &identity(*object)))
-                && *object == source
-                && *at_tap == controller
+        TriggerEventWitness::Tapped { object, untapped } => {
+            txn.validate_fact_identity(object)?;
+            object.zone == Zone::Battlefield
+                && object.tapped != *untapped
+                && (object.object != source || object.controller == controller)
+                && txn
+                    .state
+                    .rules
+                    .original_seating
+                    .contains(&object.controller)
+                && matches!(pattern, EventPattern::BecomesTapped {
+                        object: pred, activator: None, untapped: expected,
+                    } if expected == untapped
+                        && holds(pred, Some(&frozen(object)), controller, object.object,
+                            &identity(object.object)))
                 && death_controller.is_none()
         }
         TriggerEventWitness::TurnedFaceUp {

@@ -138,7 +138,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             reads(&["what"])?;
             object(&dies.what)?;
         }
-        T::Variant25(tapped) if tapped.trigger == ast::TriggerVariant25Trigger::BecomesTapped => {
+        T::Variant25(tapped) => {
             reads(&["what"])?;
             object(&tapped.what)?;
         }
@@ -431,6 +431,7 @@ pub(super) fn pattern(
             EventPattern::BecomesTapped {
                 object,
                 activator: Some(activator),
+                untapped: false,
             },
             None,
         ));
@@ -862,15 +863,27 @@ pub(super) fn pattern(
             };
             tiers(None, typed, &|| single(trigger))
         }
-        T::Variant25(tapped) => {
-            let attached = match object(&tapped.what) {
+        // CR 701.26a-b: a permanent's tap status changes in either direction.
+        T::Variant25(change) => {
+            let untapped = change.trigger == ast::TriggerVariant25Trigger::BecomesUntapped;
+            let attached = match object(&change.what) {
                 Some(Subject::Source) => Some(EventPattern::BecomesTapped {
                     object: Pred::source(),
                     activator: None,
+                    untapped,
                 }),
                 _ => None,
             };
-            tiers(attached, Err(unbound()), &none)
+            tiers(attached, Err(unbound()), &|| {
+                if !only(trigger, &["what"]) {
+                    return Ok(None);
+                }
+                Ok(Some(EventPattern::BecomesTapped {
+                    object: subject(card, &change.what)?,
+                    activator: None,
+                    untapped,
+                }))
+            })
         }
         T::Variant33(face_up) => {
             let attached = match object(&face_up.what) {

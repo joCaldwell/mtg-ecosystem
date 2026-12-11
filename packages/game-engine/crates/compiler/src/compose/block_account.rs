@@ -1128,9 +1128,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
     }
     use ast::Trigger as T;
     match trigger {
-        T::Variant25(change) => {
-            matches!(change.trigger, ast::TriggerVariant25Trigger::BecomesTapped)
-        }
+        T::Variant25(_) => true,
         T::Variant33(change) => {
             matches!(change.trigger, ast::TriggerVariant33Trigger::TurnedFaceUp)
         }

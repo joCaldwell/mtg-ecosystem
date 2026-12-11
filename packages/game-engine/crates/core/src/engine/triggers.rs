@@ -1007,9 +1007,11 @@ pub enum TriggerEventWitness {
     TokenEntered {
         object: ObjectId,
     },
+    /// CR 701.26a-b: a permanent's tap status changed in one direction; its
+    /// facts are read as it is after the change.
     Tapped {
-        object: ObjectId,
-        controller: PlayerId,
+        object: Box<ObjectBefore>,
+        untapped: bool,
     },
     /// CR 702.37e, 708.8: the source was turned face up under `controller`.
     TurnedFaceUp {
@@ -1224,8 +1226,8 @@ impl TriggerEventWitness {
             } else {
                 m.previous
             }),
+            Self::Tapped { object, .. } => Some(object.object),
             Self::TokenEntered { object }
-            | Self::Tapped { object, .. }
             | Self::TurnedFaceUp { object, .. }
             | Self::PermanentLeftGame { object, .. } => Some(*object),
             Self::CreatureAttacked { attacker, .. } | Self::AttackerUnblocked { attacker, .. } => {
@@ -1397,7 +1399,7 @@ impl TriggerEventWitness {
             }
             Self::BecameTarget { target, .. } => Some(target),
             Self::PermanentDamaged { recipient, .. } => Some(recipient),
-            Self::Sacrificed { object, .. } => Some(object),
+            Self::Sacrificed { object, .. } | Self::Tapped { object, .. } => Some(object),
             Self::SpellCast { cast } => Some(&cast.spell),
             Self::SpellCopied { copy } => Some(&copy.spell),
             Self::DamageDealt {

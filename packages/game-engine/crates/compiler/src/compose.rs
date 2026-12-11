@@ -846,7 +846,8 @@ fn trigger_event(
     // event, so a gate never stands beside an intervening "if".
     // CR 605.1a: a printed "if it isn't a mana ability" is the event's own
     // non-mana reading, not a second read.
-    let normalized = condition.and_then(|(clause, _)| crate::resolution::non_mana_trigger(trigger, clause));
+    let normalized =
+        condition.and_then(|(clause, _)| crate::resolution::non_mana_trigger(trigger, clause));
     let (trigger, condition) = match &normalized {
         Some(trigger) => (trigger, None),
         None => (trigger, condition),

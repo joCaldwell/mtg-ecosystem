@@ -6,16 +6,18 @@ impl RulesTxn {
         stack_limit(self)
     }
 
-    // CR 603.2c/603.10/701.26a: observe the source after a committed tap.
-    // Entry tapped, an attempted tap of a tapped object, and mana reversal
-    // have no tap occurrence. The player who caused the tap is irrelevant.
+    // CR 603.2c/603.10/701.26a-b: observe a committed tap or untap. Entry
+    // tapped or untapped, an attempted tap of a tapped object, a stun
+    // counter's replaced untap and mana reversal have no tap occurrence.
+    // The player who caused the change is irrelevant.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
-    pub(super) fn source_tap_witness(
+    pub(super) fn tap_witness(
         &self,
         object: ObjectId,
+        untapped: bool,
     ) -> Result<Option<TriggerEventWitness>, String> {
-        source_tap_witness(self, object)
+        tap_witness(self, object, untapped)
     }
 
     // CR 702.37e, 708.8: observe the source after it is turned face up,
@@ -115,31 +117,43 @@ fn stack_limit(_txn: &RulesTxn) -> usize {
     capacities::STACK_LIMIT
 }
 
-fn source_tap_witness(
+fn tap_witness(
     txn: &RulesTxn,
     object: ObjectId,
+    untapped: bool,
 ) -> Result<Option<TriggerEventWitness>, String> {
     let current = txn.current(object)?;
-    Ok((current.present_on_battlefield()
-        && current.tapped
-        && txn
-            .object_triggered_abilities(object)?
-            .into_iter()
-            .any(|(_, ability)| {
-                ability.condition.pattern().alternatives().any(|pattern| {
-                    matches!(
-                        pattern,
-                        EventPattern::BecomesTapped {
-                            activator: None,
-                            ..
-                        }
-                    )
-                })
-            }))
-    .then_some(TriggerEventWitness::Tapped {
-        object,
-        controller: current.controller,
+    if !current.present_on_battlefield() || current.tapped == untapped {
+        return Ok(None);
+    }
+    Ok(Some(TriggerEventWitness::Tapped {
+        object: Box::new(txn.object_before(object)?),
+        untapped,
     }))
+}
+
+/// Whether a permanent or graveyard card has a tap or untap trigger that
+/// isn't a mana tap, so unobserved taps record no witness.
+fn tap_observed(txn: &RulesTxn) -> Result<bool, String> {
+    for object in txn.state.rules.objects.values() {
+        if !object.present_on_battlefield() && !matches!(object.zone, Zone::Graveyard { .. }) {
+            continue;
+        }
+        for (_, ability) in txn.object_triggered_abilities(object.id)? {
+            if ability.condition.pattern().alternatives().any(|pattern| {
+                matches!(
+                    pattern,
+                    EventPattern::BecomesTapped {
+                        activator: None,
+                        ..
+                    }
+                )
+            }) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn source_face_up_witness(
@@ -238,14 +252,11 @@ fn collect_triggers(
         let mut taps = members
             .iter()
             .filter_map(|member| match member.facet(FacetKind::TapStatus) {
-                Some(Facet::TapStatus {
-                    object,
-                    tapped: true,
-                    ..
-                }) => Some(*object),
+                Some(Facet::TapStatus { object, tapped, .. }) => Some((*object, !*tapped)),
                 _ => None,
             })
             .peekable();
+        let tap_observed = taps.peek().is_some() && tap_observed(txn)?;
         let mut witnesses = match &occurrence.proposed {
             // CR 508.1f-m/508.2a-b/508.3a/508.4, 603.2c/g: only
             // the completed, validated declaration is an attack event.
@@ -305,8 +316,9 @@ fn collect_triggers(
                 for row in &declared {
                     let attacker = row.attacker.object;
                     // Consume only the declaration's CR 508.1f taps.
-                    if taps.next_if_eq(&attacker).is_some()
-                        && let Some(tap) = txn.source_tap_witness(attacker)?
+                    if taps.next_if_eq(&(attacker, false)).is_some()
+                        && tap_observed
+                        && let Some(tap) = txn.tap_witness(attacker, false)?
                     {
                         witnesses.push(tap);
                     }
@@ -410,8 +422,8 @@ fn collect_triggers(
         // Creation, entry and movement match their facets, never the
         // outcome or batch cause.
         witnesses.extend(members.iter().filter_map(RulesTxn::actual_witness));
-        for object in taps {
-            witnesses.extend(txn.source_tap_witness(object)?);
+        for (object, untapped) in taps.filter(|_| tap_observed) {
+            witnesses.extend(txn.tap_witness(object, untapped)?);
         }
         // CR 119.9, 120.3f: each source's positive life gain is its own
         // life-gain event; lifelink gains arrive grouped by source.

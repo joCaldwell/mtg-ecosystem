@@ -276,10 +276,7 @@ fn shattered_angel_concession_and_ichor_wellspring_forgeries() {
 
     let mut f = snap(&g);
     if let StackKind::Triggered { witness, .. } = &mut f.state.rules.stack[1].kind {
-        *witness = TriggerEventWitness::Tapped {
-            object: src,
-            controller: PlayerId(0),
-        };
+        *witness = TriggerEventWitness::TokenEntered { object: src };
     }
     assert_forgery_rejected(&g, f, "invalid triggered event binding");
 

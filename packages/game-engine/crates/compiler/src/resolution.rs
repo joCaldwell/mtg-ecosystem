@@ -63,7 +63,10 @@ fn closed_activation_clause(ability: &ast::Ability) -> Option<&'static str> {
 
 /// The trigger with its non-mana reading printed, when `condition` is
 /// exactly [`non_mana_activation`]'s clause.
-pub(crate) fn non_mana_trigger(trigger: &ast::Trigger, condition: &ast::Condition) -> Option<ast::Trigger> {
+pub(crate) fn non_mana_trigger(
+    trigger: &ast::Trigger,
+    condition: &ast::Condition,
+) -> Option<ast::Trigger> {
     let ast::Trigger::Activate(activated) = trigger else {
         return None;
     };
