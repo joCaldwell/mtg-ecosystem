@@ -1067,7 +1067,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
         // CR 608.2g: an effect cast it while resolving, under that
         // effect's permission, from the zone the effect named.
         let consistent = if resolution_cast {
-            !transformed_back && txn.valid_stack_play_permission(entry)
+            !transformed_back && txn.valid_stack_play_permission(entry)?
         } else {
             entry.controller == owner
                 && (!transformed_back || matches!(entry.cast_from, Zone::Graveyard { .. }))
@@ -1086,13 +1086,13 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
                         from == owner && {
                             let d = txn.stack_definition(entry)?;
                             if entry.play_permission.is_some() {
-                                !transformed_back && txn.valid_stack_play_permission(entry)
+                                !transformed_back && txn.valid_stack_play_permission(entry)?
                             } else {
                                 d.can_cast_from_graveyard() || transformed_back
                             }
                         }
                     }
-                    Zone::Exile => txn.valid_stack_play_permission(entry),
+                    Zone::Exile => txn.valid_stack_play_permission(entry)?,
                     Zone::Battlefield | Zone::Library { .. } | Zone::Stack => false,
                 }
         };

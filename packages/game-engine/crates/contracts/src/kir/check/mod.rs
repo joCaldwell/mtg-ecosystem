@@ -3947,6 +3947,16 @@ impl ResolutionScope for Walk<'_, '_> {
         match set {
             // Audited with its producing step by the operand pass.
             SetExpr::Result { .. } => Ok(()),
+            // CR 608.2c: a condition is read once, not per member, so no
+            // member binds the candidate a move in its history names.
+            SetExpr::Matching { filter, .. }
+                if super::events::any_atom(filter, &|atom| {
+                    matches!(atom, Atom::History { query, .. }
+                        if matches!(query.event, HistoryEvent::Move { candidate: true, .. }))
+                }) =>
+            {
+                scope("condition set reads no candidate history")
+            }
             _ => self.audit_control_set(set),
         }
     }

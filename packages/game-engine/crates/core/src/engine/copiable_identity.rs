@@ -817,7 +817,11 @@ fn object_names<'txn>(txn: &'txn RulesTxn, object: &Object) -> Result<Vec<&'txn 
     }
     let card = definition(txn, object.id.card)?;
     let names: Vec<&str> = match object.zone {
-        Zone::Stack | Zone::Battlefield if card.layout != FaceLayout::Split => {
+        // CR 601.2a, 707.2: a spell only proposed is no live object yet; it
+        // has the name of the face it is cast as, read below.
+        Zone::Stack | Zone::Battlefield
+            if card.layout != FaceLayout::Split && txn.current(object.id).is_ok() =>
+        {
             vec![&txn.copiable_definition(object.id)?.name]
         }
         Zone::Stack => vec![
