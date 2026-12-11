@@ -5,9 +5,8 @@
   gap: var(--s-4) var(--s-5);
   margin-block-start: var(--s-5);
   padding: var(--s-4);
-  border: 1px solid var(--overlay-border);
   border-radius: var(--r-xl);
-  background: var(--overlay);
+  background: var(--surface);
 }
 .text { flex: 1 1 12rem; min-width: 0; }
 .text h3 { margin: 0; font-size: inherit; font-weight: 600; }

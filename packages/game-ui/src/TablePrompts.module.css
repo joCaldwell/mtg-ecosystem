@@ -3,7 +3,7 @@
   display: grid;
   gap: .625rem;
   padding: .625rem;
-  border: 1px solid var(--game-dialog-border);
+  border: 1px solid transparent;
   border-radius: 10px;
   background: var(--game-dialog);
   box-shadow: 0 16px 40px rgb(0 0 0 / .65);
@@ -11,11 +11,11 @@
   font: var(--game-text-body)/1.4 var(--game-sans);
 }
 .quick { display: flex; gap: .375rem; }
-.number { inline-size: 2rem; block-size: 2rem; padding: 0; border: 1px solid var(--game-control-line); border-radius: 6px; background: none; color: var(--game-soft); font: 600 var(--game-text-body)/1 var(--game-sans); cursor: pointer; }
-.number:hover:where(:not(:disabled)), .number:focus-visible { border-color: rgb(255 255 255 / .5); color: var(--game-text); }
+.number { inline-size: 2rem; block-size: 2rem; padding: 0; border: 1px solid transparent; border-radius: 6px; background: var(--game-control-bg); color: var(--game-soft); font: 600 var(--game-text-body)/1 var(--game-sans); cursor: pointer; }
+.number:hover:where(:not(:disabled)), .number:focus-visible { background: var(--game-control-hover); color: var(--game-text); }
 .number[data-current] { border-color: var(--game-accent); color: var(--game-text); }
 .custom { display: flex; align-items: center; gap: .5rem; }
-.field { inline-size: 3.5rem; block-size: 1.875rem; padding: 0 .5rem; border: 1px solid var(--game-control-line); border-radius: 6px; background: rgb(255 255 255 / .05); color: var(--game-text); font: 600 var(--game-text-body)/1 var(--game-sans); text-align: center; appearance: textfield; }
+.field { inline-size: 3.5rem; block-size: 1.875rem; padding: 0 .5rem; border: 1px solid transparent; border-radius: 6px; background: var(--game-control-bg); color: var(--game-text); font: 600 var(--game-text-body)/1 var(--game-sans); text-align: center; appearance: textfield; }
 .field::-webkit-inner-spin-button, .field::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .go { margin-inline-start: auto; padding: .5rem .875rem; border: 0; border-radius: 7px; background: var(--game-accent); color: var(--game-ink); font: 600 var(--game-text-body)/1 var(--game-sans); cursor: pointer; }
 .go:disabled { opacity: .5; cursor: default; }
@@ -29,18 +29,16 @@
   line-height: 1.45;
 }
 .prompt[data-stepper] .quick, .prompt[data-stepper] .custom { gap: .25rem; }
-.prompt[data-stepper] .number, .prompt[data-stepper] .field { border-color: rgb(255 255 255 / .11); line-height: inherit; }
+.prompt[data-stepper] .number, .prompt[data-stepper] .field { line-height: inherit; }
 .prompt[data-stepper] .number { border-radius: var(--game-radius); }
-.prompt[data-stepper] .number:hover:not(:disabled), .prompt[data-stepper] .number:focus-visible { background: var(--game-hover); border-color: rgb(255 255 255 / .18); }
-.prompt[data-stepper] .number[data-current] { border-color: var(--game-accent); }
-.prompt[data-stepper] .field { block-size: 1.75rem; padding: 0 .25rem; border-radius: 4px; background: var(--game-raised); }
+.prompt[data-stepper] .field { block-size: 1.75rem; padding: 0 .25rem; border-radius: 4px; }
 .prompt[data-stepper] .field:focus-visible { outline: 2px solid var(--game-accent); outline-offset: 1px; }
 .step { display: grid; place-items: center; flex: none; inline-size: 1.5rem; block-size: 1.5rem; padding: 0; border: 0; border-radius: var(--game-radius); background: none; color: var(--game-muted); font-size: var(--game-text-md); cursor: pointer; }
 .step:hover:not(:disabled) { background: var(--game-hover); color: var(--game-text); }
 .step:disabled, .number:disabled { opacity: .5; cursor: default; }
 .prompt[data-stepper] .go { min-height: 1.75rem; padding: 0 .75rem; border: 1px solid transparent; border-radius: var(--game-radius); font-size: var(--game-text-md); line-height: inherit; white-space: nowrap; }
 .prompt[data-stepper] .go:hover:not(:disabled) { background: #fffdf6; }
-.prompt[data-stepper] .go:disabled { background: none; box-shadow: 0 0 0 1px rgb(255 255 255 / .11); color: var(--game-disabled); opacity: 1; }
+.prompt[data-stepper] .go:disabled { background: var(--game-hover); color: var(--game-disabled); opacity: 1; }
 @media (max-width: 1099px) { .prompt[data-stepper] .go { min-height: 44px; } }
 @media (pointer: coarse), (max-width: 719px) { .step { min-width: 44px; min-height: 44px; } }
 
@@ -50,7 +48,7 @@
   max-block-size: calc(100dvh - 2rem);
   padding: 1.125rem 1.375rem;
   overflow: auto;
-  border: 1px solid var(--game-dialog-border);
+  border: 1px solid transparent;
   border-radius: 12px;
   background: var(--game-dialog);
   box-shadow: 0 16px 40px rgb(0 0 0 / .65);

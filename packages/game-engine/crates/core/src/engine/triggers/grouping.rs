@@ -79,7 +79,7 @@ impl RulesTxn {
     #[inline]
     pub(super) fn valid_grouped_match(
         &self,
-        source: ObjectId,
+        source: Option<ObjectId>,
         controller: PlayerId,
         definition: &TriggeredAbility,
         event: &EventPattern,
@@ -194,7 +194,7 @@ fn grouped_match(
 }
 fn valid_grouped_match(
     txn: &RulesTxn,
-    source: ObjectId,
+    source: Option<ObjectId>,
     controller: PlayerId,
     definition: &TriggeredAbility,
     event: &EventPattern,

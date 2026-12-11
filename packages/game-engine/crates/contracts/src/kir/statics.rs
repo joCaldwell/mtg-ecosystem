@@ -2040,9 +2040,77 @@ pub fn granted_activated_supported(affects: &Scope, a: &crate::ActivatedAbility)
 /// keyed by printed ability) are not granted.
 pub fn granted_triggered_supported(condition: Option<&Cond>, a: &crate::TriggeredAbility) -> bool {
     condition.is_none()
-        && !granted_program_creates_trigger(&a.program)
-        && a.chapter.is_none()
         && a.functioning_zone == crate::FunctioningZone::Battlefield
+        && held_trigger_supported(a)
+}
+
+/// CR 114.4: an emblem's triggered ability functions in the command zone
+/// and is held as a granted one is, with the emblem as its source.
+pub fn emblem_triggered_supported(a: &crate::TriggeredAbility) -> bool {
+    a.functioning_zone == crate::FunctioningZone::Command
+        && held_trigger_supported(a)
+        && a.condition.match_if().is_none()
+        && !a.condition.pattern().alternatives().any(|event| {
+            event.casts_source()
+                || event.object().is_some_and(super::check::names_object)
+                || matches!(
+                    event,
+                    EventPattern::Cast {
+                        targets_source: true,
+                        ..
+                    }
+                )
+                || event.discards_source()
+                || event.taps_for_mana()
+                || matches!(
+                    event,
+                    EventPattern::BecomesTarget { .. } | EventPattern::TurnedFaceUp { .. }
+                )
+        })
+}
+
+/// CR 114.4, 613.1: an emblem's static ability functions in the command
+/// zone and is a continuous effect over battlefield objects it matches by
+/// filter, or a player keyword. It has no host, so it never names its
+/// source, and it grants no quoted ability.
+pub fn emblem_static_supported(a: &crate::StaticAbility) -> bool {
+    a.functioning_zone == crate::FunctioningZone::Command
+        && match &a.effect {
+            // Core reads these on battlefield permanents in layers 6 and
+            // 7c with the owner as "you" and no card source.
+            StaticEffect::Continuous {
+                affects:
+                    Scope::Matching {
+                        zone: ZoneExpr::Battlefield,
+                        filter,
+                        ..
+                    },
+                changes,
+                condition: None,
+            } => {
+                !super::check::names_object(filter)
+                    && changes.iter().all(|change| match change {
+                        Change::AddKeywords { .. } => true,
+                        Change::PowerToughness { power, toughness } => {
+                            power.as_fixed().is_some() && toughness.as_fixed().is_some()
+                        }
+                        _ => false,
+                    })
+            }
+            StaticEffect::Rule {
+                rule: StaticRule::PlayerKeywords { .. },
+                condition: None,
+            } => true,
+            _ => false,
+        }
+}
+
+/// A triggered ability held by an object that is not its printed source:
+/// no chapter, mode, intervening condition or turn limit, and an event a
+/// non-attachment source checks.
+fn held_trigger_supported(a: &crate::TriggeredAbility) -> bool {
+    !granted_program_creates_trigger(&a.program)
+        && a.chapter.is_none()
         && a.modal.is_none()
         && a.condition.intervening_if().is_none()
         && !a.condition.once_each_turn()

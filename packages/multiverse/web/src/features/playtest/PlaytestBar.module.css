@@ -35,7 +35,7 @@
   height: 34px;
   padding: 0 12px;
   border-radius: 9px;
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  background: var(--field-bg);
 }
 .won {
   display: inline-flex;
@@ -64,7 +64,7 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.chip { background: rgb(255 255 255 / .06); box-shadow: inset 0 0 0 1px var(--line-hover); color: var(--text); }
+.chip { background: var(--field-bg); color: var(--text); }
 .chip:hover:not(:disabled) { background: rgb(255 255 255 / .1); }
 .fail, .stale { margin-inline-end: 6px; padding-inline-end: 6px; }
 .fail { background: color-mix(in srgb, var(--cut) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cut) 45%, transparent); color: var(--playtest-fail); }

@@ -119,7 +119,9 @@ pub enum BatchCause {
     Instruction {
         stack_id: StackId,
         player: PlayerId,
-        source: ObjectId,
+        /// CR 109.1, 114.5: an emblem is a source without a card or permanent ID.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<ObjectId>,
         cursor: u32,
         source_block: u32,
     },

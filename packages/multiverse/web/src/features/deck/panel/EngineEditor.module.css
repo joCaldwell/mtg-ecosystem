@@ -29,7 +29,6 @@
   display: grid;
   margin: 0;
   padding: var(--s-1);
-  border: 1px solid var(--line-strong);
   border-radius: var(--r-md);
   background: var(--raised);
   list-style: none;

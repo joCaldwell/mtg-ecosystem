@@ -637,7 +637,7 @@ pub(super) fn perform_card_copies(
     }
     txn.check_token_capacity(total)?;
     let BatchCause::Instruction {
-        source,
+        source: Some(source),
         stack_id,
         cursor,
         player: controller,

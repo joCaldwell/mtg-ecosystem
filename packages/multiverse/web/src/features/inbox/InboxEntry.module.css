@@ -15,8 +15,11 @@
 }
 
 .entry[aria-current="true"] {
-  border-color: var(--line-strong);
   background: var(--raised);
+}
+
+@media (forced-colors: active) {
+  .entry[aria-current="true"] { border-color: Highlight; }
 }
 
 .top {

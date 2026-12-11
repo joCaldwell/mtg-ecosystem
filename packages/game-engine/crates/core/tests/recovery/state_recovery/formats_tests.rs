@@ -1335,7 +1335,24 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         (w.static_abilities, w.keywords) = (vec![], vec![]);
         let l = Some(3.into());
         (w.characteristics.kind, w.characteristics.loyalty) = (CardKind::Planeswalker, l);
-        w.activated.push(j(l_ab));
+        // CR 114.2–4: resolve the loyalty ability to an emblem, then
+        // draw so the saved stack and the permitted view name its trigger.
+        let mut activation: Value = j(l_ab);
+        let mut body = activation["program"].clone();
+        body["timing"] = json!("instant");
+        body["instructions"][0]["node"]["do"]["verb"] = json!("lose_life");
+        let player = body["instructions"][0]["node"]["do"]["player"].clone();
+        let trigger = json!({"functioning_zone":"command", "program":body,
+            "condition":{"event":{"pattern":{"event":"draws","player":{"player":"each_player"}}}}});
+        activation["program"]["instructions"]
+            .as_array_mut()
+            .unwrap()
+            .insert(
+                0,
+                json!({"op":"kernel","source_block":0,"node":{"do":{"verb":"create_emblem",
+                "player":player,"triggered":[trigger],"statics":[]}}}),
+            );
+        w.activated.push(jval(activation));
     });
     let mut lg = g_lib(cat, "", "0:Darksteel Relic", Some(("Forest", 3)));
     let w = lg.obj(0);
@@ -1350,6 +1367,9 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let extra_f = json!({"loyalty_used_turn": 1, "attached_to": w, "attachment_timestamp": 1, "phased_out": PhaseReturn::Indirect { attached_to: w }, "exile_permission": {"player": 0, "designation": "adventure", "action": "play"}, "hideaway": {"card": w, "source": w, "source_block": 0, "source_handles": ["v0-o1", "v1-o1", "v2-o1", "v3-o1"]}, "exiled_face_down": {"lookers": [true, false, false, false]}});
     facts.extend(extra_f.as_object().unwrap().clone());
     out.push(jstr(&ls));
+    pass_round(&mut lg);
+    lg.req();
+    out.push(lg.snapshot().unwrap());
 
     // Retarget shapes
     let sh_d = r#"{"stack":{"classes":["spell"],"target_count":1}}"#;

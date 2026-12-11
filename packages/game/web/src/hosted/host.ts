@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from "react";
-import type { GameAdmission, GameLaunchResult, GameRecord, PreconSummary, SeatChoice } from "../../../shared/contracts.ts";
+import type { GameAdmission, GameLaunchResult, GameRecord, SeatChoice } from "../../../shared/contracts.ts";
 /** Product navigation, HTTP and visual primitives; no product-private imports. */
 export interface GameBrowserHost {
   /** Share the hosted game proxy's requests with the product transport. */
@@ -16,7 +16,6 @@ export interface GameBrowserHost {
     /** `seats`: the human's deck first, then the three bots'. */
     gameAdmission(seats: SeatChoice[], server?: string): Promise<{ admission: GameAdmission }>;
     launchGame(seats: SeatChoice[], requestId: string, server?: string): Promise<GameLaunchResult>;
-    listPrecons(): Promise<{ precons: PreconSummary[] }>;
     resumeGame(id: string): Promise<GameLaunchResult>;
     listGames(): Promise<{ games: GameRecord[] }>;
     getGame(id: string, signal: AbortSignal): Promise<{ game: GameRecord }>;
@@ -43,7 +42,6 @@ export interface GameBrowserHost {
     /** Error form C: a failed button press, as an error toast with its fix. */
     useErrorToast(): (message: ReactNode, action?: { label: string; onAction(): void }) => void;
     Loading: ComponentType;
-    Select: ComponentType<{ options: { value: string; label: string }[]; value: string; onChange(value: string): void; disabled?: boolean; "aria-labelledby"?: string }>;
     ConfirmDialog: ComponentType<{ title: ReactNode; children: ReactNode; confirmLabel: string; tone?: "danger"; busy?: boolean; onConfirm(): void; onClose(): void }>;
   };
 }

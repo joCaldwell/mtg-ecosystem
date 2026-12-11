@@ -185,6 +185,7 @@ impl RulesTxn {
                 activation_uses: BTreeSet::new(),
                 trigger_uses: BTreeSet::new(),
                 tokens: Arc::default(),
+                emblems: Vec::new(),
                 retained_auxiliary_charge: 0,
                 typed_fault: None,
                 match_state: prepared

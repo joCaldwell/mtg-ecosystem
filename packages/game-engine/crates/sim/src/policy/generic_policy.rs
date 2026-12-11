@@ -412,9 +412,10 @@ impl Strategy<'_> {
                     // A token recipient need not have a catalog identity.
                     (source.unwrap_or(grantor), program)
                 }
-                VisibleTriggerAbility::Followup {} | VisibleTriggerAbility::Rule { .. } => {
-                    return None;
-                }
+                // An emblem's public label does not identify a card program.
+                VisibleTriggerAbility::Emblem { .. }
+                | VisibleTriggerAbility::Followup {}
+                | VisibleTriggerAbility::Rule { .. } => return None,
             }
         } else if let Some(a) = &s.ability {
             let d = definition(self.catalog, &a.oracle_id).ok()?;

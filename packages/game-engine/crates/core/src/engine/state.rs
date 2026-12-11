@@ -194,6 +194,9 @@ state_layout! {
         trigger_uses: BTreeSet<triggers::TriggerUse>,
         #[serde(default, skip_serializing_if = "shared_map::is_empty", with = "shared_map")]
         tokens: Arc<BTreeMap<CardId, tokens::TokenIdentity>>,
+        /// CR 114: the emblems in the command zone, in creation order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        emblems: Vec<emblems::Emblem>,
         // Deterministic conservative charge for inputs and potential detailed
         // evidence, even in Off/Compact modes. Replay proves the counter.
         #[serde(default, skip_serializing_if = "stored_history::is_zero_charge")]
