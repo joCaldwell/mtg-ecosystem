@@ -2,7 +2,7 @@
 .page { min-height: 100dvh; display: grid; place-items: start center; padding: var(--s-9, 64px) var(--s-7) var(--s-7); }
 .content { display: grid; gap: var(--s-5); width: 100%; max-width: 380px; }
 .title { font-size: var(--text-xl); font-weight: 650; letter-spacing: -0.01em; }
-.account { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.account { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-5); border: 1px solid var(--overlay-border); border-radius: var(--r-lg); background: var(--overlay); }
 .avatar { display: grid; place-items: center; inline-size: 28px; block-size: 28px; border-radius: var(--r-pill); background: var(--action); color: var(--action-ink); font-weight: 650; }
 .who { display: grid; min-inline-size: 0; }
 .grants { display: grid; gap: var(--s-3); margin: 0; padding: 0; list-style: none; }
@@ -16,7 +16,7 @@
 .code { block-size: 44px; text-align: center; font: 700 18px/1 var(--font-mono); letter-spacing: 0.14em; }
 .code::placeholder { font-weight: 400; color: var(--faint); }
 /* The connected server, as a row of the Servers page. */
-.server { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: var(--s-4); padding: var(--s-4) var(--s-5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.server { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: var(--s-4); padding: var(--s-4) var(--s-5); border: 1px solid var(--overlay-border); border-radius: var(--r-lg); background: var(--overlay); }
 .dot { inline-size: 8px; block-size: 8px; border-radius: 50%; background: var(--add); box-shadow: 0 0 0 3px color-mix(in srgb, var(--add) 20%, transparent); }
 .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .actions { display: flex; justify-content: flex-end; gap: var(--s-3); }

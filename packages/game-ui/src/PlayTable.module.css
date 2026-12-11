@@ -502,10 +502,10 @@
   display: flex;
   flex-direction: column;
   inline-size: var(--game-drawer-w);
-  border: 1px solid transparent;
+  border: 1px solid var(--game-dialog-border);
   border-radius: .75rem;
   background: var(--game-dialog);
-  box-shadow: var(--game-edge), -1rem 0 3rem rgb(0 0 0 / .55);
+  box-shadow: -1rem 0 3rem rgb(0 0 0 / .55);
   /* It slides in from the table's edge with the board's own reflow (.layout),
      same time and easing, so its edge leads the cards instead of covering them. */
   transition: translate var(--game-fast) ease-out;
@@ -540,13 +540,10 @@
 .drawerBody { flex: 1; min-block-size: 0; overflow: auto; padding: .875rem; }
 .drawerBody[data-fill] { display: flex; flex-direction: column; overflow: hidden; padding-block-end: 0; }
 .drawerBody[data-fill] > * { flex: 1; min-block-size: 0; }
-/* Bare: no outline; the surface parts it from the shelf. Its top meets the
-   seat row's and it keeps the same .5rem from the felt as from the window. */
+/* The bare drawer starts level with the seat row. */
 .drawer[data-bare] {
   --game-drawer-w: min(18.25rem, calc(100% - 2rem));
   inset-block: .75rem .5rem;
-  border: 0;
-  background: var(--game-surface);
 }
 .drawer[data-bare] > .drawerBody { padding: .5rem; }
 
@@ -559,7 +556,7 @@
    board); narrower tables let it overlay. */
 @container (min-width: 80rem) {
   .table[data-drawer] > .layout { inset-inline-end: calc(18.75rem + .5rem); }
-  .table[data-drawer] > .drawer { box-shadow: var(--game-edge); }
+  .table[data-drawer] > .drawer { box-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .lane, .pileCard, .layout, .drawer, .felt, .hand[data-fan] > [data-play-slot] > [data-play-card],

@@ -4,14 +4,18 @@
 import { useEffect, useRef, useState } from "react";
 import { errorWords } from "../../api/transport.ts";
 import type { Currency, PublicDeckQuery, PublicDeckSort, PublicDeckTile } from "../../api/client.ts";
+import { useIsPhone } from "../../app/breakpoints.ts";
 import { APP_TITLE, useScrollRestore } from "../../app/routes.ts";
-import { Button, EmptyState, ErrorLine, ErrorPanel, Icon, Loading, MultiSelect, Page, Select, TextField } from "../../ui/index.ts";
+import { Button, Checkbox, EmptyState, ErrorLine, ErrorPanel, Icon, Loading, MultiSelect, Page, Select, TextField } from "../../ui/index.ts";
+import { CommanderSearch } from "../decks/index.ts";
 import { PublicShell } from "../public/PublicShell.tsx";
 import { amount, DeckTiles, publicDecks, search, type PublicDeckListing } from "./DeckTile.tsx";
 import styles from "./BrowsePage.module.css";
 
 const SORTS: Array<{ value: PublicDeckSort; label: string }> = [
   { value: "views", label: "Most viewed" }, { value: "copies", label: "Most copied" }, { value: "new", label: "Newest" },
+  { value: "name", label: "Name A–Z" }, { value: "price", label: "Lowest price" },
+  { value: "size", label: "Most cards" }, { value: "bracket", label: "Highest bracket" },
 ];
 const COLORS = [
   { value: "W", label: "White" }, { value: "U", label: "Blue" }, { value: "B", label: "Black" },
@@ -21,14 +25,22 @@ const BUDGETS = [5_000, 10_000, 25_000, 50_000, 100_000];
 // Commander Brackets as the server names them (deck/power.ts).
 const BRACKETS = ["Exhibition", "Core", "Upgraded", "Optimized", "cEDH"];
 
-// `commander` is an oracle id; only a link sets it (a fresh deck's "See public … decks").
-interface Filters { q: string; colors: string[]; budget: string; power: string; commander: string; sort: PublicDeckSort }
-const NONE: Filters = { q: "", colors: [], budget: "", power: "", commander: "", sort: "views" };
+interface Terms { q: string; name: string; creator: string }
+interface Filters extends Terms {
+  colors: string[]; budget: string; power: string; commander: string; sort: PublicDeckSort;
+  include: string[]; exclude: string[]; complete: boolean;
+}
+const NONE: Filters = {
+  q: "", name: "", creator: "", colors: [], budget: "", power: "", commander: "", sort: "views",
+  include: [], exclude: [], complete: false,
+};
 
 function readFilters(): Filters {
   const p = new URLSearchParams(location.search);
   const sort = p.get("sort") as PublicDeckSort | null;
   return {
+    name: p.get("name") ?? "", creator: p.get("creator") ?? "", complete: p.get("complete") === "true",
+    include: p.getAll("include"), exclude: p.getAll("exclude"),
     q: p.get("q") ?? "", colors: [...(p.get("colors") ?? "")].filter(c => COLORS.some(o => o.value === c)),
     budget: p.get("max_cents") ?? "", power: p.get("bracket") ?? "", commander: p.get("commander") ?? "", sort: SORTS.some(s => s.value === sort) ? sort! : "views",
   };
@@ -38,25 +50,29 @@ type Listing = { key: string; decks: PublicDeckTile[]; total: number; currency: 
 
 function queryOf(f: Filters): PublicDeckQuery {
   return {
+    name: f.name.trim() || undefined, creator: f.creator.trim() || undefined, complete: f.complete || undefined,
+    include: f.include, exclude: f.exclude,
     q: f.q.trim() || undefined, colors: f.colors.length ? COLORS.map(c => c.value).filter(c => f.colors.includes(c)).join("") : undefined,
     max_cents: f.budget ? Number(f.budget) : undefined, bracket: f.power ? Number(f.power) : undefined,
     commander: f.commander || undefined, sort: f.sort === "views" ? undefined : f.sort,
   };
 }
 
-/** Inside the signed-in app. The navigation names the page; the heading is for screen readers. */
+/** Inside the signed-in app. */
 export function BrowsePage() {
-  return <Page width="lg"><h1 className="visually-hidden">Browse decks</h1><BrowseDecks /></Page>;
+  return <Page width="lg"><BrowseDecks /></Page>;
 }
 
 /** Signed out: the shared pages' frame. */
 export function PublicBrowse() {
-  return <PublicShell><div className={styles.public}><div className={styles.column}><h1 className="visually-hidden">Browse decks</h1><BrowseDecks /></div></div></PublicShell>;
+  return <PublicShell><div className={styles.public}><div className={styles.column}><BrowseDecks /></div></div></PublicShell>;
 }
 
 function BrowseDecks() {
+  const phone = useIsPhone();
   const [filters, setFilters] = useState(readFilters);
-  const [text, setText] = useState(filters.q);
+  const [terms, setTerms] = useState<Terms>({ q: filters.q, name: filters.name, creator: filters.creator });
+  const [advanced, setAdvanced] = useState(false);
   const find = useRef<HTMLInputElement>(null);
   const [listing, setListing] = useState<Listing | null>(null);
   const [more, setMore] = useState(false);
@@ -67,9 +83,9 @@ function BrowseDecks() {
   useEffect(() => { document.title = `Browse decks · ${APP_TITLE}`; return () => { document.title = APP_TITLE; }; }, []);
   // Typing settles before it asks the server.
   useEffect(() => {
-    const timer = setTimeout(() => setFilters(f => f.q === text ? f : { ...f, q: text }), 250);
+    const timer = setTimeout(() => setFilters(f => ({ ...f, ...terms })), 250);
     return () => clearTimeout(timer);
-  }, [text]);
+  }, [terms]);
   useEffect(() => {
     const params = search(query);
     try { history.replaceState(history.state, "", `${location.pathname}${params.size ? `?${params}` : ""}`); } catch { /* rate-limited: the list stands */ }
@@ -93,38 +109,76 @@ function BrowseDecks() {
     ).finally(() => setMore(false));
   };
   const set = (change: Partial<Filters>) => setFilters(f => ({ ...f, ...change }));
-  const narrowed = filters.q.trim() !== "" || filters.colors.length > 0 || filters.budget !== "" || filters.power !== "";
+  const extra = !!(filters.name || filters.creator || filters.complete || filters.include.length || filters.exclude.length);
+  const narrowed = extra || filters.q.trim() !== "" || filters.colors.length > 0 || filters.budget !== "" || filters.power !== "";
   const filtered = narrowed || filters.commander !== "";
-  const clear = () => { setText(""); setFilters(f => ({ ...NONE, sort: f.sort })); };
+  const clear = () => { setTerms({ q: "", name: "", creator: "" }); setFilters(f => ({ ...NONE, sort: f.sort })); };
   const currency = current?.currency ?? listing?.currency ?? "USD";
   // The server names the commander; an id it does not know names nothing.
-  const leader = filters.commander ? (current ?? listing)?.commander?.name ?? null : null;
+  const leader = filters.commander ? listing?.commander?.oracle_id === filters.commander ? listing.commander.name : null : null;
   const onlyLeader = leader !== null && !narrowed;
 
   return <div className={styles.body}>
-    <TextField ref={find} className={styles.search} type="search" aria-label="Find a deck" value={text}
-      onChange={e => setText(e.target.value)} placeholder="Search decks, commanders, cards or players" />
+    <h1 className="visually-hidden">Browse decks</h1>
+    <div className={styles.search}>
+      <Icon name="search" size={19} />
+      <TextField ref={find} type="search" aria-label="Find a deck" value={terms.q} maxLength={100}
+        onChange={e => setTerms({ ...terms, q: e.target.value })} placeholder={phone ? "Search decks" : "Search decks, commanders, cards or players"} />
+      <Button variant="ghost" icon={<Icon name="settings" />} aria-expanded={advanced} aria-controls={advanced ? "advanced-search" : undefined}
+        onClick={() => setAdvanced(!advanced)}>Advanced</Button>
+    </div>
     <div className={styles.toolbar} role="group" aria-label="Deck filters">
-      <div className={`${styles.filter} ${styles.colours}`}><MultiSelect compact label="Colours" placeholder="Any colours" options={COLORS} value={filters.colors}
+      <div className={styles.colours}>
+        <MultiSelect compact label="Colours" placeholder="Colours" options={COLORS} value={filters.colors}
+        summary={COLORS.filter(c => filters.colors.includes(c.value)).map(c => c.label).join(", ")}
         onChange={next => {
           // Colourless is an identity of its own, not a colour beside others.
           const added = next.find(c => !filters.colors.includes(c));
           set({ colors: added === "C" ? ["C"] : next.filter(c => c !== "C") });
         }} /></div>
-      <Select className={styles.filter} aria-label="Budget" value={filters.budget} onChange={budget => set({ budget })}
-        options={[{ value: "", label: "Any budget" }, ...BUDGETS.map(c => ({ value: String(c), label: `Under ${amount(c, currency)}` }))]} />
-      <Select className={styles.filter} aria-label="Power" value={filters.power} onChange={power => set({ power })}
+      <Select fitLabel filterActive={!!filters.budget} aria-label="Budget" value={filters.budget} onChange={budget => set({ budget })}
+        options={[{ value: "", label: "Any budget" }, ...BUDGETS.map(c => ({ value: String(c), label: `Up to ${amount(c, currency)}` }))]} />
+      <Select fitLabel filterActive={!!filters.power} aria-label="Power" value={filters.power} onChange={power => set({ power })}
         options={[{ value: "", label: "Any power" }, ...BRACKETS.map((name, i) => ({ value: String(i + 1), label: `Bracket ${i + 1}, ${name}` }))]} />
-      {filters.commander && <Button className={styles.filter} icon={<Icon name="close" />} aria-label={`Remove filter: led by ${leader ?? "one commander"}`}
-        onClick={() => { set({ commander: "" }); find.current?.focus(); }}>{leader ? `Led by ${leader}` : "Commander"}</Button>}
-      <Select className={`${styles.filter} ${styles.sort}`} aria-label="Sort" value={filters.sort} onChange={sort => set({ sort: sort as PublicDeckSort })} options={SORTS} />
+      <span className={styles.count} role="status">{current && !current.error && `${current.total.toLocaleString()} public deck${current.total === 1 ? "" : "s"}`}</span>
+      {filtered && <Button variant="ghost" size="sm" onClick={clear}>Clear filters</Button>}
+      <Select fitLabel className={styles.sort} aria-label="Sort" value={filters.sort} onChange={sort => set({ sort: sort as PublicDeckSort })} options={SORTS} />
     </div>
+    {advanced && <div id="advanced-search" className={styles.advanced}>
+      <label>Deck name<TextField type="search" value={terms.name} placeholder="Any deck name" maxLength={100}
+        onChange={e => setTerms({ ...terms, name: e.target.value })} /></label>
+      <label>Creator<TextField type="search" value={terms.creator} placeholder="@handle" maxLength={25}
+        onChange={e => setTerms({ ...terms, creator: e.target.value })} /></label>
+      <div>Commander<CommanderSearch key={filters.commander} onPick={card => set({ commander: card.oracle_id })} /></div>
+      {(["include", "exclude"] as const).map(kind => {
+        const label = kind === "include" ? "Must include" : "Must exclude";
+        return <div key={kind}>{label}
+          {filters[kind].length >= 10 ? <span>10 cards selected</span> :
+            <CommanderSearch key={filters[kind].join("|")} label={label} anyCard onPick={card => {
+              const other = kind === "include" ? "exclude" : "include";
+              set({ [kind]: [...new Set([...filters[kind], card.name])], [other]: filters[other].filter(n => n !== card.name) });
+            }} />}
+        </div>;
+      })}
+      <Checkbox label="100 cards only" checked={filters.complete} onChange={complete => set({ complete })} />
+    </div>}
+    {(extra || filters.commander) && <div className={styles.applied}>
+      {filters.commander && <Button size="sm" icon={<Icon name="close" />} aria-label={`Remove filter: led by ${leader ?? "one commander"}`}
+        onClick={() => { set({ commander: "" }); find.current?.focus(); }}>{leader ? `Led by ${leader}` : "Commander"}</Button>}
+      {(["include", "exclude"] as const).map(kind => filters[kind].map(name =>
+        <Button size="sm" key={kind + name} icon={<Icon name="close" />} onClick={() => set({ [kind]: filters[kind].filter(n => n !== name) })}>
+          {kind === "include" ? "Includes" : "Excludes"} {name}
+        </Button>))}
+      {!advanced && <>
+        {filters.name && <Button size="sm" icon={<Icon name="close" />} onClick={() => setTerms({ ...terms, name: "" })}>Name · {filters.name}</Button>}
+        {filters.creator && <Button size="sm" icon={<Icon name="close" />} onClick={() => setTerms({ ...terms, creator: "" })}>Creator · {filters.creator}</Button>}
+        {filters.complete && <Button size="sm" icon={<Icon name="close" />} onClick={() => set({ complete: false })}>100 cards</Button>}
+      </>}
+    </div>}
     {!current ? <Loading />
       : current.decks.length === 0 ? (current.error ? <ErrorPanel title="Couldn't load public decks" onRetry={() => setAttempt(n => n + 1)}>{current.error}</ErrorPanel>
-        : <EmptyState icon="search" title={onlyLeader ? `No public ${leader} decks yet` : filtered ? "No public decks match" : "No public decks yet"}
-            action={filtered ? <Button onClick={clear}>Clear filters</Button> : undefined} />)
+        : <EmptyState icon="search" title={onlyLeader ? `No public ${leader} decks yet` : filtered ? "No public decks match" : "No public decks yet"} />)
       : <>
-        <span role="status" className="visually-hidden">{current.total} public deck{current.total === 1 ? "" : "s"}</span>
         <DeckTiles decks={current.decks} />
         {current.error ? <ErrorLine action={{ label: "Try again", onAction: showMore }}>Couldn't load more decks. {current.error}</ErrorLine>
           : current.next && <Button className={styles.more} onClick={showMore} disabled={more}>{more ? "Loading…" : "Show more"}</Button>}

@@ -53,7 +53,7 @@ export function MemoriesPage() {
   return (
     <Page
       header={
-        <PageHeader
+        <PageHeader hideTitle
           title="Memories"
         />
       }

@@ -19,7 +19,8 @@ const SURFACES: Token[] = [
   { name: "--surface", note: "Near-black cards, panels and inputs" },
   { name: "--raised", note: "Brighter selected surfaces and neutral chips" },
   { name: "--hover", note: "4% white over the current surface" },
-  { name: "--dialog-bg", note: "Dialogs; menus and toasts sit on --overlay and --toast-bg" },
+  { name: "--overlay", note: "Panels, dialogs, menus and toasts" },
+  { name: "--overlay-border", note: "Solid 1px edge on raised surfaces" },
   { name: "--line", note: "8% white hairline dividers" },
   { name: "--line-strong", note: "11% white control borders" },
   { name: "--line-hover", note: "18% white hovered borders" },
@@ -301,14 +302,13 @@ function Buttons() {
           </Row>
         </Demo>
       </Section>
-      <Section title="BrandMark" aside="app/; currentColor, cap height of its wordmark">
+      <Section title="BrandMark" aside="Centered gold fan">
         <Demo>
           <Row gap={7} wrap align="center">
             <span className={styles.brandSidebar}><BrandMark className={styles.brandGap} />Multiverse</span>
             <span className={styles.brandDisplay}><BrandMark className={styles.brandGap} />Multiverse</span>
             <span className={styles.brandRail}><BrandMark /></span>
             <span className={`${styles.brandRail} ${styles.brandLarge}`}><BrandMark /></span>
-            <span className={`${styles.brandRail} ${styles.brandMuted}`}><BrandMark /></span>
           </Row>
         </Demo>
       </Section>

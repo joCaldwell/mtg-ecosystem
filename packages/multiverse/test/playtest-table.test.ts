@@ -16,6 +16,7 @@ const cards: Record<string, TableCard> = {
   instant: { oracle_id: "instant", name: "Test Instant", type_line: "Instant", faces: [] },
   sorcery: { oracle_id: "sorcery", name: "Test Sorcery", type_line: "Sorcery", faces: [] },
   land: { oracle_id: "land", name: "Test Land", type_line: "Land", faces: [] },
+  battle: { oracle_id: "battle", name: "Test Battle", type_line: "Battle — Siege", faces: [] },
   foretell: { oracle_id: "foretell", name: "Test Foretell", type_line: "Instant", oracle_text: "Test text.\nForetell {1}{R}", faces: [] },
 };
 
@@ -562,6 +563,16 @@ test("a drop on an attacker blocks it, the blocker names it, and marked damage s
   play.adapter.adjustCounter!(["b"], play.adapter.counterKinds!("b")[0]!.key, 1);
   assert.deepEqual(sent, [{ type: "block", ids: ["b"], attackers: ["x"] }, { type: "damage", ids: ["b"], delta: 1 }]);
   assert.deepEqual(cardMaker(view, options)("c").marks!.map((m) => m.label), ["Damage marked", "Blocking Test Creature"]);
+});
+test("creatures attack a planeswalker by menu or drop, a battle for the protector the player picks, and name one that has left", () => {
+  const view = table([object("bear", "creature"), object("w", "walker", { controller: 1 }), object("bt", "battle", { controller: 1 }),
+    object("z", "creature", { attacking: 1, attacking_permanent: { oracle_id: "walker" } })], { battlefield: ["bear", "w", "bt", "z"] }, [opponent(1)]);
+  const { play, sent } = recorder(view);
+  const attack = play.adapter.menu({ id: "bear", ids: ["bear"], group: ["bear"], zone: "battlefield" }).find((item) => item.id === "attack")!;
+  assert.deepEqual(attack.items!.map((item) => item.label), ["Opponent 1", "Test Walker (Opponent 1)", "Test Battle — Opponent 1 protects"]);
+  play.adapter.move(["bear"], { zone: "battlefield", card: "w" });
+  assert.deepEqual(sent, [{ type: "attack", ids: ["bear"], defender: 1, permanent: "w" }]);
+  assert.equal(cardMaker(view, options)("z").attack!.label, "Attacking Test Walker (Opponent 1), which has left");
 });
 test("a card's printed abilities go on the stack, where one shows its source and copies or resolves as an ability", () => {
   const elf = { oracle_id: "elf", name: "Test Elf", faces: [], oracle_text: "Landfall — Whenever a land enters, draw a card.\n{T}: Add {G}. (Reminder.)" };

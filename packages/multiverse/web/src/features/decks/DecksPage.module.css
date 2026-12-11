@@ -6,8 +6,6 @@
   min-width: 0;
 }
 
-.collection { display: grid; gap: var(--s-7); min-width: 0; }
-
 .page > header { position: relative; }
 .page.scrolled > header::after {
   content: "";

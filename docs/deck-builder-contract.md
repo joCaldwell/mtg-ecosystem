@@ -172,7 +172,7 @@ Cross-owner forks copy only list (maybes without notes), slots, thesis, constrai
 
 Anonymous hosted endpoints: `GET /api/public/decks`, `GET /api/public/decks/:slug`, `/export`, `GET /api/public/users/:handle`, `GET /api/public/playgroup-links/:code` (a missing code charges the claim limiter), deckless `/api/search`, `/api/resolve`, `/api/cards/:id/table`.
 
-`GET /api/public/decks` (Browse) lists Public decks only, as tiles drawn from the §18.3 allowlist; copies count people who forked it across owners. Parameters: `q` (deck name, main-deck card or owner handle), `colors` (exact identity, WUBRG order, `C` for colourless), `max_cents`, `bracket` (1–5), `commander` (oracle id), `sort` (`views` default, `copies`, `new`), `page`, `limit` (≤48).
+`GET /api/public/decks` (Browse) lists Public decks only, as tiles drawn from the §18.3 allowlist; copies count people who forked it across owners. Filters: `q` (name/card/handle), `name`, `creator`, `commander` (oracle ID), repeated `include`/`exclude` (exact card names), `complete` (100 cards), `colors` (WUBRG or C), `max_cents`, `bracket`. See `PublicDeckQuery` for pagination and sorting.
 
 ### 18.7 Agents
 

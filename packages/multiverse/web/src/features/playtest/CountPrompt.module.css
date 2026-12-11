@@ -3,10 +3,10 @@
   display: grid;
   gap: var(--s-3);
   padding: var(--s-3);
-  border: 1px solid transparent;
+  border: 1px solid var(--overlay-border);
   border-radius: var(--r-lg);
   background: var(--overlay);
-  box-shadow: var(--edge), var(--elevation-1);
+  box-shadow: var(--elevation-1);
 }
 .quick { display: flex; gap: var(--s-2); }
 .number {

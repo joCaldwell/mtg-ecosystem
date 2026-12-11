@@ -7,11 +7,11 @@
   padding: 0;
   overflow: hidden;
   color: var(--text);
-  border: 1px solid transparent;
+  border: 1px solid var(--overlay-border);
   border-radius: var(--r-dialog);
   outline: 0;
-  background: var(--dialog-bg);
-  box-shadow: var(--edge), var(--elevation-2);
+  background: var(--overlay);
+  box-shadow: var(--elevation-2);
 }
 
 .dialog[open] {

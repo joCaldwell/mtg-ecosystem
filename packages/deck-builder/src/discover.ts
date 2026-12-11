@@ -14,7 +14,7 @@ import type { Database } from "./sqlite.ts";
 
 /** Most viewed, and every view count shown, covers this many UTC days. */
 export const VIEW_WINDOW_DAYS = 30;
-export const SORTS = ["views", "copies", "new"] as const;
+export const SORTS = ["views", "copies", "new", "name", "price", "size", "bracket"] as const;
 export type PublicDeckSort = (typeof SORTS)[number];
 
 export interface PublicDeckTile {
@@ -37,6 +37,12 @@ export interface PublicDeckTile {
 export interface PublicDeckQuery {
   /** Deck name, a card in the deck (commanders included) or the owner's handle. */
   q?: string;
+  name?: string;
+  creator?: string;
+  /** Exact card names selected from the catalog, including commanders but never Maybes. */
+  include?: string[];
+  exclude?: string[];
+  complete?: boolean;
   /** Exact colour identity as WUBRG letters; "C" alone is colourless. */
   colors?: string;
   /** Price at most this, in the viewer's currency's minor unit. */
@@ -63,7 +69,7 @@ export function viewsAndCopies(db: Database, deckId: number, now = new Date()): 
 
 export function listPublicDecks(db: Database, viewer: Actor | null, query: PublicDeckQuery, now = new Date()) {
   const sort = query.sort ?? "views";
-  if (!SORTS.includes(sort)) throw new ServiceError("sort must be views, copies or new");
+  if (!SORTS.includes(sort)) throw new ServiceError("Unknown deck sort");
   const limit = Math.min(Math.max(query.limit ?? 24, 1), 48), page = Math.max(query.page ?? 1, 1);
   const text = (query.q ?? "").trim().slice(0, 100);
   const colors = query.colors?.toUpperCase() ?? null;
@@ -76,6 +82,20 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
     where.push(`(instr(lower(d.name), lower(:text)) OR instr(lower(u.handle), lower(:text)) OR EXISTS (SELECT 1 FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
       WHERE dc.deck_id = d.id AND dc.maybe = 0 AND instr(lower(c.name), lower(:text))))`);
     params.text = text;
+  }
+  const name = query.name?.trim(), creator = query.creator?.trim().replace(/^@/, "");
+  if (name) { where.push("instr(lower(d.name), lower(:name))"); params.name = name; }
+  if (creator) { where.push("instr(lower(u.handle), lower(:creator))"); params.creator = creator; }
+  for (const kind of ["include", "exclude"] as const) {
+    const names = query[kind] ?? [];
+    if (names.length > 10) throw new ServiceError("Choose up to ten cards per filter");
+    names.forEach((card, i) => {
+      const key = kind + i;
+      params[key] = card;
+      where.push(`${kind === "exclude" ? "NOT " : ""}EXISTS (
+        SELECT 1 FROM deck_cards dc JOIN cards c ON c.oracle_id = dc.oracle_id
+        WHERE dc.deck_id = d.id AND dc.maybe = 0 AND c.name = :${key} COLLATE NOCASE)`);
+    });
   }
   if (colors !== null) { where.push("d.color_identity = :colors"); params.colors = colors === "C" ? "" : colors; }
   if (query.commander) {
@@ -96,11 +116,17 @@ export function listPublicDecks(db: Database, viewer: Actor | null, query: Publi
     const target = r.target_json ? parseTarget(JSON.parse(r.target_json)) : null;
     const mapping = target ? mapBracket(target.profile, target.game_changers_max, { target: true }) : null;
     return { ...r, bracket: mapping?.bracket != null ? { number: mapping.bracket, name: mapping.name! } : null };
-  }).filter(r => (query.max_cents == null || r.cents <= query.max_cents) && (query.bracket == null || r.bracket?.number === query.bracket));
-  const order: Record<PublicDeckSort, (keyof typeof tiles[number])[]> = {
+  }).filter(r => (!query.complete || r.card_count === 100) && (query.max_cents == null || r.cents <= query.max_cents) && (query.bracket == null || r.bracket?.number === query.bracket));
+  const order = {
     views: ["views", "copies", "public_since"], copies: ["copies", "views", "public_since"], new: ["public_since", "views", "copies"],
-  };
+    name: [], price: [], size: ["card_count"], bracket: [],
+  } as const;
+  const byName = new Intl.Collator("en", { sensitivity: "base", numeric: true });
   tiles.sort((a, b) => {
+    const diff = sort === "name" ? byName.compare(a.name, b.name)
+      : sort === "price" ? a.cents - b.cents
+      : sort === "bracket" ? (b.bracket?.number ?? 0) - (a.bracket?.number ?? 0) : 0;
+    if (diff) return diff;
     for (const key of order[sort]) if (a[key] !== b[key]) return a[key]! < b[key]! ? 1 : -1;
     return a.slug < b.slug ? -1 : 1;
   });

@@ -14,7 +14,7 @@ export function PlaygroupsPage() {
   const query = useQuery(() => api.playgroups(), [], { resources: ["playgroups"] });
   const [creating, setCreating] = useState(false);
   const data = query.data;
-  return <Page header={<PageHeader title="Playgroups" actions={<Button variant="primary" icon={<Icon name="plus" />} onClick={() => setCreating(true)}>New playgroup</Button>} />}>
+  return <Page header={<PageHeader hideTitle title="Playgroups" actions={<Button variant="primary" icon={<Icon name="plus" />} onClick={() => setCreating(true)}>New playgroup</Button>} />}>
     {query.error && !data ? <ErrorPanel title="Couldn't load your playgroups" onRetry={query.reload}>{query.error}</ErrorPanel>
       : !data ? <Loading />
       : <>

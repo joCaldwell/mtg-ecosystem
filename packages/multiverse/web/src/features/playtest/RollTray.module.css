@@ -13,11 +13,11 @@
   gap: var(--s-4);
   padding: var(--s-4);
   color: var(--text);
-  border: 1px solid transparent;
+  border: 1px solid var(--overlay-border);
   border-radius: var(--r-xl);
   outline: 0;
   background: var(--overlay);
-  box-shadow: var(--edge), var(--elevation-1);
+  box-shadow: var(--elevation-1);
   overflow: auto;
   overscroll-behavior: contain;
 }

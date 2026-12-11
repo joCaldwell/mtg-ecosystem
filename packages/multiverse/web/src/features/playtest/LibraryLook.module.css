@@ -7,9 +7,9 @@
   inline-size: max-content;
   max-inline-size: 100%;
   background: var(--overlay);
-  border: 1px solid transparent;
+  border: 1px solid var(--overlay-border);
   border-radius: var(--r-lg);
-  box-shadow: var(--edge), var(--elevation-1);
+  box-shadow: var(--elevation-1);
   user-select: none;
 }
 .strip {
@@ -132,10 +132,10 @@
   display: grid;
   min-inline-size: 11rem;
   padding: var(--s-2);
-  border: 1px solid transparent;
+  border: 1px solid var(--overlay-border);
   border-radius: var(--r-md);
   background: var(--overlay);
-  box-shadow: var(--edge), var(--elevation-1);
+  box-shadow: var(--elevation-1);
 }
 .menu[data-side='start'] { inset-inline: auto calc(100% + var(--s-2)); }
 .menuItem {

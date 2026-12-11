@@ -1,9 +1,9 @@
 .box {
   display: grid;
   gap: var(--s-3);
-  border: 1px solid var(--line);
+  border: 1px solid var(--overlay-border);
   border-radius: var(--r-lg);
-  background: var(--bg);
+  background: var(--overlay);
 }
 
 .agent {
