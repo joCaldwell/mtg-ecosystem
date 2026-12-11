@@ -2124,6 +2124,8 @@ impl<'a, 'e> Walk<'a, 'e> {
     }
 
     fn history_query(&self, query: &HistoryQuery, candidate: bool) -> Result<(), KirError> {
+        // CR 608.2h, 903.8: this limits game history to the controller's
+        // retained command-zone cast total, available at resolution.
         query.check()?;
         if self.scan {
             return Ok(());
@@ -2156,9 +2158,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             HistoryWindow::CommittedCast if self.env.context != Context::Spell => {
                 scope("committed cast history requires a spell invocation")
             }
-            HistoryWindow::CastInProgress | HistoryWindow::Game => {
-                scope("history window outside resolution")
-            }
+            HistoryWindow::CastInProgress => scope("history window outside resolution"),
             _ => Ok(()),
         }
     }
