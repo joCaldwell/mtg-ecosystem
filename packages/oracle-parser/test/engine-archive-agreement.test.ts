@@ -6,6 +6,7 @@ import { join, relative } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
+import type { CardNameSource } from '../src/card-names.ts';
 import type { ReparseJob } from './support/archive-reparse-worker.ts';
 
 // The engine retains exact archived records as Card IR sources. Their archive
@@ -72,11 +73,13 @@ async function passOnce(t: TestContext, record: URL, key: string, rehash: () => 
 }
 
 // Reparse in interleaved shards; parsing ~1,400 faces is ~6 s on one thread.
-async function reparse(jobs: ReparseJob[]) {
+async function reparse(jobs: ReparseJob[], names: CardNameSource[]) {
   const shards = Math.max(1, Math.min(8, Math.floor(availableParallelism() / 2), jobs.length));
   const results = await Promise.all(Array.from({ length: shards }, (_, shard) =>
     new Promise<(string | null)[]>((resolve, reject) => {
-      const thread = new Worker(worker, { workerData: jobs.filter((_, index) => index % shards === shard) });
+      const thread = new Worker(worker, {
+        workerData: { jobs: jobs.filter((_, index) => index % shards === shard), names },
+      });
       thread.once('message', resolve);
       thread.once('error', reject);
       thread.once('exit', code => reject(new Error(`reparse worker exited ${code}`)));
@@ -172,11 +175,13 @@ async function agreement() {
   ]);
   const jobs: ReparseJob[] = [];
   const archived: unknown[] = [];
+  const names: CardNameSource[] = [];
   for (const witness of provenance.records) {
     assert.equal(witness.archive, archive.manifest_file, witness.file);
     assert.equal(witness.file, `cards/${witness.oracle_id}.json`);
     const raw = read(witness.file);
     const record = JSON.parse(raw);
+    names.push(record.source);
     assert.equal(sha(raw.trimEnd()), witness.record_sha256);
     assert.ok(archive.record_sha256.includes(witness.record_sha256));
     if (record.status !== 'excluded') {
@@ -207,7 +212,7 @@ async function agreement() {
     }
   }
   assert.deepEqual([...migrated], [], 'reparse every witness retained from the former cut tree');
-  const parsed = await reparse(jobs);
+  const parsed = await reparse(jobs, names);
   for (const [index, job] of jobs.entries()) {
     const abilities = parsed[index];
     assert.ok(abilities !== null, job.name);

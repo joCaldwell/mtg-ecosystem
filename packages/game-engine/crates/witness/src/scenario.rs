@@ -884,12 +884,8 @@ fn run_cmd(g: &mut Game, raw: &str) {
                 Driver::pass(g);
             }
         }
-        "req" => {
-            let _ = g.req();
-        }
-        "choice" => {
-            g.next_choice();
-        }
+        "req" => _ = g.req(),
+        "choice" => _ = g.next_choice(),
         "to_choice" => {
             advance_auto(g, |_, d| {
                 !matches!(
@@ -1120,6 +1116,11 @@ fn check_one(g: &Game, raw: &str) {
                 .iter()
                 .filter(|o| o.zone == hand && o.names.is_some());
             assert_eq!(seen.count(), parse_u32(rhs) as usize, "{raw}");
+        }
+        // `known V=N`: seat V knows N searched cards in hands (CR 701.23a).
+        "known" => {
+            let known = g.observe_seat(parse_u8(arg)).view.known_searched_hand;
+            assert_eq!(known.len(), parse_u32(rhs) as usize, "{raw}");
         }
         "hand" => {
             assert_eq!(
