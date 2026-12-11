@@ -261,26 +261,13 @@ pub fn target_filter_keyword(keyword: KeywordAbility) -> bool {
     TARGET_FILTER_KEYWORDS.contains(&keyword)
 }
 
-/// CR 601.2c, 608.2b: a battlefield target's characteristic, status and
-/// keyword terms, evaluated on the permanent's current derived facts at
-/// announcement and again at resolution (CR 110.5, 506.4, 509.1g,
-/// 613.1d-f). Stat bounds are [`target_bound`]s. "Another" (`IsNot` the source) is a
-/// top-level conjunct; controller terms use the target domain instead.
-/// CR 400.7: a member's own move this turn, read in the zone that move put
-/// it in: an entry on the battlefield, or a departure from the battlefield
-/// into a graveyard.
-fn candidate_move_in(zone: &ZoneExpr, atom: &Atom) -> bool {
-    let Atom::History { query, value, .. } = atom else {
-        return false;
-    };
-    !value.is_negative()
-        && match query.event.candidate_route() {
-            Some(CandidateRoute::Entry) => *zone == ZoneExpr::Battlefield,
-            Some(CandidateRoute::Departure) => {
-                matches!(zone, ZoneExpr::Graveyards | ZoneExpr::Graveyard { .. })
-            }
-            None => false,
-        }
+/// CR 400.7: a member's own move this turn on `route`. Entries are read in
+/// battlefield sets; departures only where a graveyard move hands each
+/// member to the reader as the candidate (`graveyard_card_filter`), since
+/// a graveyard count or permission reads History as Unknown.
+fn candidate_move(atom: &Atom, route: CandidateRoute) -> bool {
+    matches!(atom, Atom::History { query, value, .. }
+        if !value.is_negative() && query.event.candidate_route() == Some(route))
 }
 
 fn candidate_move_check(atom: &Atom) -> Result<(), KirError> {
@@ -290,6 +277,11 @@ fn candidate_move_check(atom: &Atom) -> Result<(), KirError> {
     }
 }
 
+/// CR 601.2c, 608.2b: a battlefield target's characteristic, status and
+/// keyword terms, evaluated on the permanent's current derived facts at
+/// announcement and again at resolution (CR 110.5, 506.4, 509.1g,
+/// 613.1d-f). Stat bounds are [`target_bound`]s. "Another" (`IsNot` the source) is a
+/// top-level conjunct; controller terms use the target domain instead.
 fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
     match atom {
         Atom::Type { .. }
@@ -3829,7 +3821,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                     player: PlayerExpr::Is { who: Ref::BoundVar { id } },
                 } if bound_player(bound, *id) => {}
                 Atom::Counters { .. } | Atom::Modified => battlefield_target_atom(atom, true)?,
-                Atom::History { .. } if candidate_move_in(zone, atom) => {
+                Atom::History { .. }
+                    if *zone == ZoneExpr::Battlefield
+                        && candidate_move(atom, CandidateRoute::Entry) =>
+                {
                     candidate_move_check(atom)?;
                 }
                 // CR 608.2h: a battlefield set the step reads as it is
