@@ -792,13 +792,13 @@ pub(super) fn pattern(
                 if to.is_none() {
                     return moves_reject("to");
                 }
-                moves_event(
-                    &put.what,
-                    None,
+                let unread = trigger.first_unread_field(&["what", "from", "to", "notFrom"]);
+                Ok(Some(EventPattern::Moves {
+                    object: moved_card(&put.what, unread)?,
+                    from: None,
                     not_from,
                     to,
-                    trigger.first_unread_field(&["what", "from", "to", "notFrom"]),
-                )
+                }))
             })
         }
         T::PutIntoGraveyard(_) => tiers(None, Err(unbound()), &|| single(trigger)),
@@ -808,13 +808,13 @@ pub(super) fn pattern(
             if from.is_none() {
                 return moves_reject("from");
             }
-            moves_event(
-                &leaves.what,
+            let unread = trigger.first_unread_field(&["what", "from"]);
+            Ok(Some(EventPattern::Moves {
+                object: moved_card(&leaves.what, unread)?,
                 from,
-                None,
-                None,
-                trigger.first_unread_field(&["what", "from"]),
-            )
+                not_from: None,
+                to: None,
+            }))
         }),
         T::Enters(enters) if enters.grouping.is_some() && only(trigger, &["what", "grouping"]) => {
             Ok(EventPattern::Grouped {
@@ -1229,6 +1229,27 @@ fn one(what: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
     }
 }
 
+fn moves_reject<T>(detail: &str) -> Result<T, Failure> {
+    Err(unsupported(
+        "compose.block",
+        format!("trigger:moves:{detail}"),
+    ))
+}
+
+/// CR 603.2, 603.10a: the card a move between zones other than the
+/// battlefield names, matched on its printed card filter; `unread` is the
+/// first printed field the move does not read. A source card names no move
+/// here (CR 603.6c, 702.29c own those).
+fn moved_card(what: &ast::ObjectRef, unread: Option<&str>) -> Result<kir::Pred, Failure> {
+    if let Some(field) = unread {
+        return moves_reject(field);
+    }
+    let Some(filter) = one(what).and_then(card_filter) else {
+        return moves_reject("what");
+    };
+    lower_event_filter(&filter)
+}
+
 /// CR 701.9a, 702.29a: "[player] discards [a filtered card]" (`cycled`
 /// false) or "[player] cycles [a card]", one event per card; `unread` is the
 /// first printed field besides the player and card. The card is matched
@@ -1236,37 +1257,6 @@ fn one(what: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
 /// battlefield ability's discarded card never is. "This card" functions from
 /// the zone the card was put into (CR 702.29c); any other source card
 /// rejects by name, as do a cause, a grouping and the remaining qualifiers.
-fn moves_reject(detail: &str) -> Result<Option<EventPattern>, Failure> {
-    Err(unsupported(
-        "compose.block",
-        format!("trigger:moves:{detail}"),
-    ))
-}
-
-/// CR 603.2, 603.10a: a card moved between zones other than the
-/// battlefield, matched on its printed card filter. A source card names
-/// no move here (CR 603.6c, 702.29c own those).
-fn moves_event(
-    what: &ast::ObjectRef,
-    from: Option<kir::HistoryZone>,
-    not_from: Option<kir::HistoryZone>,
-    to: Option<kir::HistoryZone>,
-    unread: Option<&str>,
-) -> Result<Option<EventPattern>, Failure> {
-    if let Some(field) = unread {
-        return moves_reject(field);
-    }
-    let Some(filter) = one(what).and_then(card_filter) else {
-        return moves_reject("what");
-    };
-    Ok(Some(EventPattern::Moves {
-        object: lower_event_filter(&filter)?,
-        from,
-        not_from,
-        to,
-    }))
-}
-
 /// CR 108.1: the printed "card" class names the moved object itself, here
 /// and in each alternative.
 fn card_filter(filter: &ast::ObjectFilter) -> Option<ast::ObjectFilter> {
