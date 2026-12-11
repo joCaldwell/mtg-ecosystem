@@ -130,6 +130,31 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn object_action_scope(
+        &self,
+        task: &Task,
+    ) -> Result<Option<(u32, &SetExpr)>, String> {
+        object_action_scope(self, task)
+    }
+
+    #[inline]
+    pub(super) fn object_action_members(
+        &self,
+        task: &Task,
+    ) -> Result<Option<Vec<(ObjectId, Task)>>, String> {
+        object_action_members(self, task)
+    }
+
+    #[inline]
+    pub(super) fn saved_source_tasks(
+        &self,
+        task: &Task,
+        sources: &[ObjectId],
+    ) -> Result<Vec<Task>, String> {
+        saved_source_tasks(self, task, sources)
+    }
+
+    #[inline]
     pub(super) fn chooser(
         &self,
         task: &Task,
@@ -361,7 +386,7 @@ fn bound_set(
     else {
         return Ok(vec![]);
     };
-    let excluded = super::pool_exclusions(task, &mut rest)?;
+    let excluded = super::pool_exclusions(txn, task, &mut rest)?;
     rest.0.retain(|atom| match atom {
         Atom::OwnedBy {
             player: PlayerExpr::Is {
@@ -586,6 +611,93 @@ fn saved_member_tasks(
         return Err("saved members differ from their player action".into());
     }
     Ok(tasks)
+}
+
+/// CR 120.3, 608.2h: the task for an object-distributed action has the
+/// leaf's address and no member; its members each deal their own damage
+/// in the one event.
+fn object_action_scope<'txn>(
+    txn: &'txn RulesTxn,
+    task: &Task,
+) -> Result<Option<(u32, &'txn SetExpr)>, String> {
+    if task.path.first() != Some(&0) {
+        return Ok(None);
+    }
+    let mut root = task.clone();
+    root.path.clear();
+    Ok(match txn.node_at(&root)?.0 {
+        Node::ForEach {
+            var,
+            over: Domain::Objects { set },
+            body,
+        } if mtg_contracts::kir::distributes_object_actions(*var, body) => Some((*var, set)),
+        _ => None,
+    })
+}
+
+/// One reader task per member of an object-distributed action, in the
+/// domain's order, each binding that member and its ordinal.
+fn object_action_members(
+    txn: &RulesTxn,
+    task: &Task,
+) -> Result<Option<Vec<(ObjectId, Task)>>, String> {
+    let Some((var, set)) = txn.object_action_scope(task)? else {
+        return Ok(None);
+    };
+    if task.bindings.contains_key(&var) {
+        return Ok(None);
+    }
+    let objects = txn.control_objects(task, set)?;
+    Ok(Some(
+        objects
+            .iter()
+            .map(|&object| (object, source_task(task, var, object, &objects)))
+            .collect(),
+    ))
+}
+
+fn source_task(task: &Task, var: u32, object: ObjectId, sources: &[ObjectId]) -> Task {
+    let mut member = task.clone();
+    member.bindings.insert(var, Binding::Objects(vec![object]));
+    let ordinal = sources.iter().position(|each| *each == object).unwrap_or(0);
+    member.iterations.push(ordinal as u32);
+    member
+}
+
+/// CR 608.2h, 800.4a: the reader tasks of the sources an object-distributed
+/// action fixed when its amounts were read. The members still in the domain
+/// are its members now, in its order, and any other source has left the
+/// battlefield. Any other list rejects.
+fn saved_source_tasks(
+    txn: &RulesTxn,
+    task: &Task,
+    sources: &[ObjectId],
+) -> Result<Vec<Task>, String> {
+    let Some((var, set)) = txn.object_action_scope(task)? else {
+        return Err("saved sources outside an object action".into());
+    };
+    let domain = txn.control_objects(task, set)?;
+    let unique: BTreeSet<&ObjectId> = sources.iter().collect();
+    let present: Vec<ObjectId> = sources
+        .iter()
+        .copied()
+        .filter(|object| domain.contains(object))
+        .collect();
+    if unique.len() != sources.len()
+        || present != domain
+        || sources.iter().any(|object| {
+            !domain.contains(object)
+                && txn
+                    .current(*object)
+                    .is_ok_and(|o| o.id == *object && o.present_on_battlefield())
+        })
+    {
+        return Err("saved sources differ from their object action".into());
+    }
+    Ok(sources
+        .iter()
+        .map(|&object| source_task(task, var, object, sources))
+        .collect())
 }
 
 fn chooser(

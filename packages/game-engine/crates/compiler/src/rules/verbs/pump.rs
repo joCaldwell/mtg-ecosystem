@@ -49,7 +49,7 @@ pub(super) fn lower(
 /// the object a pronoun names (CR 608.2c).
 fn recipients(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
     Ok(if is_set(what) {
-        let mut set = lower_board_set(what, cx.context)?;
+        let mut set = referent::board_set(cx, what)?;
         if let SetExpr::Matching { filter, .. } = &mut set {
             // CR 205.3m, 308.2: a controlled creature subtype proves creature
             // membership here because the admitted engine has no Kindred type.

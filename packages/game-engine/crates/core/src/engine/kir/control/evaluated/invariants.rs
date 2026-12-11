@@ -273,7 +273,8 @@ fn specialist_resumes(txn: &RulesTxn, depth: usize) -> bool {
 }
 
 fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
-    let distributed = txn.player_action_scope(task)?.is_some();
+    let players = txn.player_action_scope(task)?.is_some();
+    let distributed = players || txn.object_action_scope(task)?.is_some();
     let mut prefix = task.clone();
     prefix.path.clear();
     let mut iterations = task.iterations.iter().copied();
@@ -283,11 +284,15 @@ fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
         let iteration = match txn.node_at(&prefix)?.0 {
             Node::ForEach { .. } if distributed && prefix.path.is_empty() => {
                 member = iterations.next();
-                if member.is_some_and(|ordinal| {
-                    txn.apnap_seats()
-                        .nth(ordinal as usize)
-                        .is_none_or(|player| !txn.state.rules.original_seating.contains(&player))
-                }) {
+                if players
+                    && member.is_some_and(|ordinal| {
+                        txn.apnap_seats()
+                            .nth(ordinal as usize)
+                            .is_none_or(|player| {
+                                !txn.state.rules.original_seating.contains(&player)
+                            })
+                    })
+                {
                     return Err("invalid distributed player ordinal".into());
                 }
                 0
@@ -348,6 +353,13 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
             _ => {}
         }
         return Err("invalid distributed player task".into());
+    }
+    // CR 608.2h: an object-distributed action is saved without a member.
+    if txn.object_action_scope(task)?.is_some() {
+        if task.iterations.is_empty() && task.bindings.is_empty() {
+            return Ok(());
+        }
+        return Err("invalid distributed object task".into());
     }
     let mut scope = BTreeMap::new();
     let mut vote_records = BTreeSet::new();

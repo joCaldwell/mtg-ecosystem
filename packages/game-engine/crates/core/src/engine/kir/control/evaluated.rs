@@ -148,12 +148,17 @@ pub(super) enum StepProgress {
     /// is batch entry n. When a hit's amount reads the player member
     /// (CR 608.2c, 608.2h), `members` are the live members it was read for,
     /// in APNAP order, and `amounts` holds one row per hit and member,
-    /// hit-major; [`DamageRow::hits`] index those rows. Empty `members` is
-    /// one row per hit.
+    /// hit-major; [`DamageRow::hits`] index those rows. When every object
+    /// member deals its own damage (CR 120.3, 608.2h), `sources` are those
+    /// members in the domain's order, rows are laid out the same way, and
+    /// a recipient row belongs to the source of its hits. At most one of
+    /// `members` and `sources` is non-empty; both empty is one row per hit.
     Damage {
         amounts: Vec<Quantity>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         members: Vec<PlayerId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sources: Vec<ObjectId>,
         recipients: Vec<DamageRow>,
     },
     /// CR 122.6, 608.2c: the step's one counter placement is being
