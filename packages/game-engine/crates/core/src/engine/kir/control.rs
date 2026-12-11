@@ -170,25 +170,43 @@ pub(super) fn bound_votes(task: &Task, id: u32, word: u32) -> Result<Quantity, S
 }
 
 /// CR 608.2c: "the rest" of a set is the set without the objects an
-/// enclosing object choice picked. Removes each top-level
-/// `IsNot{BoundVar}` from `filter` and returns the objects it excludes.
-fn pool_exclusions(task: &Task, filter: &mut Pred) -> Result<Vec<ObjectId>, String> {
+/// enclosing object choice picked, and a spell's "all other" set is the
+/// set without the objects an earlier step recorded ("Create X tokens. ...
+/// destroy all other creatures"). Removes each top-level `IsNot{BoundVar}`
+/// and `IsNot{StepResult}` from `filter` and returns the objects they
+/// exclude; an unperformed step excludes nothing.
+fn pool_exclusions(
+    txn: &RulesTxn,
+    task: &Task,
+    filter: &mut Pred,
+) -> Result<Vec<ObjectId>, String> {
     let mut excluded = Vec::new();
     let mut pools = Vec::new();
     filter.0.retain(|atom| match atom {
         Atom::IsNot {
-            object: Ref::BoundVar { id },
+            object: pool @ (Ref::BoundVar { .. } | Ref::StepResult { .. }),
         } => {
-            pools.push(*id);
+            pools.push(*pool);
             false
         }
         _ => true,
     });
-    for id in pools {
-        let Some(Binding::Objects(objects)) = task.bindings.get(&id) else {
-            return Err("missing excluded pool binding".into());
-        };
-        excluded.extend(objects.iter().copied());
+    for pool in pools {
+        match pool {
+            Ref::BoundVar { id } => {
+                let Some(Binding::Objects(objects)) = task.bindings.get(&id) else {
+                    return Err("missing excluded pool binding".into());
+                };
+                excluded.extend(objects.iter().copied());
+            }
+            pool => {
+                if let Resolved::Present(objects) =
+                    txn.evaluated_objects(task, &SetExpr::Pool { pool })?
+                {
+                    excluded.extend(objects);
+                }
+            }
+        }
     }
     Ok(excluded)
 }
