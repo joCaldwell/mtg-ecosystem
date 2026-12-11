@@ -933,6 +933,8 @@ fn trigger_limit(limit: Option<&ast::TriggerLimit>) -> Result<bool, Failure> {
     }
 }
 
+/// CR 113.6, 603.7a: refuse the default battlefield zone on a spell card.
+/// A delayed trigger must be created by resolution.
 /// CR 603.2c: a grouped event capped at once each turn has the same first
 /// occurrence as its per-object form. A condition or an event subject read
 /// can distinguish the occurrences and precludes that fold.
@@ -942,8 +944,6 @@ fn finish_printed_trigger(
     grouped: bool,
     spell_kind: bool,
 ) -> Result<(), Failure> {
-    // CR 113.6, 603.7a: a spell card cannot observe battlefield events
-    // by default. A delayed trigger must be created by resolution.
     if spell_kind && ability.functioning_zone == FunctioningZone::Battlefield {
         return Err(unsupported(
             "compose.block",
