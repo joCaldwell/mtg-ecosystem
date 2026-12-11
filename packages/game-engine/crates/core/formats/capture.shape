@@ -228,11 +228,12 @@ $.own_knowledge[].oracle_id: string
 $.profile {catalog_digest,commander_policy_digest,decks,engine_build_id,information_policy,match_profile,reconstruction_schema,rules_digest,starting_player}
 $.profile.catalog_digest: string
 $.profile.commander_policy_digest: string
-$.profile.decks[] {cards,commander}
+$.profile.decks[] {cards,commanders}
 $.profile.decks[].cards[] {count,oracle_id}
 $.profile.decks[].cards[].count: number
 $.profile.decks[].cards[].oracle_id: string
-$.profile.decks[].commander: string
+$.profile.decks[].commanders: []
+$.profile.decks[].commanders[]: string
 $.profile.engine_build_id: string
 $.profile.information_policy: string
 $.profile.match_profile: string

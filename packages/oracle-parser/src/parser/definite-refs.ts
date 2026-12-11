@@ -32,3 +32,24 @@ export function parseDefiniteDescription(c: Cursor, g: {
     return { ref: "that", filter, ...(number === "plural" ? { plural: true as const } : {}) };
   });
 }
+
+/** "the creature with the least power", "the creature card in your graveyard
+ * with the greatest power": one object whose value is the extremum (CR
+ * 107.2). Ties are settled by the printed tie rule sentence that must
+ * follow (extremum-ties.ts). */
+export function parseDefiniteExtremum(c: Cursor, g: {
+  parseFilter: (c: Cursor) => ObjectFilter | null;
+  number: (c: Cursor, start: number, end: number) => "singular" | "plural" | null;
+}): ObjectRef | null {
+  return c.attempt((c): ObjectRef | null => {
+    // Without a printed tie rule later in the text the description has no
+    // meaning when several objects tie, so it is not this reference.
+    const words = c.tokens.slice(c.pos).map(token => token.kind === "word" ? token.value : "");
+    if (!words.some((word, index) => word === "are" && words[index + 1] === "tied" && words[index + 2] === "for")) return null;
+    if (c.word("the") === null) return null;
+    const start = c.pos;
+    const filter = g.parseFilter(c);
+    if (!filter?.properties?.some(p => p.comparison.op === "eq" && p.comparison.value.amount === "attribute-extremum")) return null;
+    return g.number(c, start, c.pos) === "singular" ? { ref: "extremum", filter } : null;
+  });
+}

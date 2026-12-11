@@ -850,7 +850,7 @@ fn entry_paid_cost(
     read: &TriggerRead<'_>,
     identity: &str,
 ) -> Result<Quantity, String> {
-    let TriggerEventWitness::ZoneChange { member, change } = read.witness else {
+    let TriggerEventWitness::ZoneChange { member, change, .. } = read.witness else {
         return Ok(Quantity::zero());
     };
     if change.successor != read.source {
@@ -886,7 +886,7 @@ pub(super) fn witnessed_cast(
 ) -> Option<StackId> {
     match witness {
         TriggerEventWitness::SpellCast { cast } => Some(cast.stack_id),
-        TriggerEventWitness::ZoneChange { member, change } if change.successor == source => {
+        TriggerEventWitness::ZoneChange { member, change, .. } if change.successor == source => {
             txn.state.rules.history.completed_cast(member, change)
         }
         _ => None,

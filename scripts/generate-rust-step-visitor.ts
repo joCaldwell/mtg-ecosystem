@@ -76,7 +76,7 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     ["ObjectRefTargetedBySource", "TargetedBySource"],
     ["AmountTargetCountOf", "TargetCountOf"],
     ["AmountTimesCastWhat", "TimesCastWhat"],
-    ["EffectPutCountersOfCountersRef", "CountersRef"],
+    ["EffectPutCountersOfCountersThoseCounters", "CountersRef"],
     ["CascadeExiledCards", "CascadeExiledCards"],
     ["TextReplacement", "TextReplacement"],
     ["StaticEffect", "StaticEffect"],

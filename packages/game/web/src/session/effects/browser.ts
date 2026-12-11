@@ -61,6 +61,11 @@ async function proxiedClientConfig(fetcher: typeof fetch, url: string, signal: A
   return parseClientConfig(await response.text());
 }
 
+/** A same-origin read, through the host's request budget when it has one. */
+export function sameOriginRead(url: string, requestFetch?: typeof fetch): Promise<Response> {
+  return (requestFetch ?? fetch)(url, { credentials: 'same-origin' });
+}
+
 /** Command-enabled composition requires the explicitly qualified SDK build
  * identity. The app separately gates reviewed opening-hand interactions. */
 export function browserCommandSession(protocolSchemaHash: string, options?: { readonly endpoint: string; readonly requestFetch?: typeof fetch }): ReadSession<File> {

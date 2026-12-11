@@ -26,10 +26,10 @@ export function commanderDevelopmentPolicy(
   const request = observation.decision;
   if (request === null) return null;
   if (request.player !== viewer || manifest.profile !== 'commander-foundations-v1') return fail();
-  const commanderId = manifest.decks[viewer]?.commander;
+  const [commanderId, ...partners] = manifest.decks[viewer]?.commanders ?? [];
   const commander = manifest.catalog.definitions.find(card => card.oracle_id === commanderId);
-  if (commander === undefined || commander.name !== 'Isamaru, Hound of Konda'
-    || manifest.decks.some(deck => deck.commander !== commanderId)) return fail();
+  if (commander === undefined || partners.length !== 0 || commander.name !== 'Isamaru, Hound of Konda'
+    || manifest.decks.some(deck => deck.commanders.join() !== commanderId)) return fail();
   const plains = new Set(manifest.catalog.definitions.filter(card => card.characteristics.kind === 'land'
     && card.characteristics.basic && card.characteristics.subtypes.includes('Plains')
     && card.intrinsic_zone === 'battlefield').map(card => card.oracle_id));

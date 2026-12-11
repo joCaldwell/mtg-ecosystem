@@ -3,7 +3,7 @@ import { isAbsolute } from "node:path";
 import type { AdmissionDeck, GameCards, GameIdentity, NativeAdmission, NativeGameAdapter, UnplayableCard } from "../shared/contracts.ts";
 
 const unavailable = (): NativeAdmission => ({ state: "unavailable", reason: "native_unavailable" });
-type NativeDeck = { commander: string; cards: { oracle_id: string; count: number }[] };
+type NativeDeck = { commanders: string[]; cards: { oracle_id: string; count: number }[] };
 /** Admission-only real native CLI adapter. No shell, inherited secrets, catalog
  * secrets, seeds, registry mutation, or pretend provisioning. Rust admit-client
  * is authoritative for the profile, its catalog and each seat's deck. */
@@ -20,9 +20,9 @@ export function createNativeAdmission(executable: string, identity: GameIdentity
         const seat = index as 0 | 1 | 2 | 3;
         if (deck.cards.some(card => card.role === "companion")) return { state: "unsupported", code: "companion", seat };
         const commanders = deck.cards.filter(card => card.role === "commander");
-        if (commanders.length > 1) return { state: "unsupported", code: "multiple_commanders", seat };
-        if (commanders.length !== 1 || commanders[0].quantity !== 1) return { state: "unsupported", code: "deck", seat };
-        native.push({ commander: commanders[0].oracle_id, cards: deck.cards.map(card => ({ oracle_id: card.oracle_id, count: card.quantity })), fill: deck.fill });
+        // CR 903.3, 702.124: one commander, or two that admit-client pairs.
+        if (commanders.length < 1 || commanders.length > 2 || commanders.some(c => c.quantity !== 1)) return { state: "unsupported", code: "deck", seat };
+        native.push({ commanders: commanders.map(c => c.oracle_id), cards: deck.cards.map(card => ({ oracle_id: card.oracle_id, count: card.quantity })), fill: deck.fill });
       }
       const input = JSON.stringify({ version: 1, operation: "admit", profile: pins.profile, engine_build_id: pins.engine_build_id, server_build_id: pins.server_build_id, catalog_sha256: pins.catalog_sha256, decks: native });
       if (Buffer.byteLength(input) > 65_536 || signal.aborted) return unavailable();
@@ -86,11 +86,11 @@ function gaps(inspection: unknown): { unplayable?: UnplayableCard[]; deck_issues
   return { ...(unplayable.length ? { unplayable } : {}), ...(issues.length ? { deck_issues: issues } : {}) };
 }
 /** An admitted seat's deck as the game records it: the request's own deck,
- * or for a filled precon the same commander with every card at most once
+ * or for a filled precon the same commanders with every card at most once
  * except basic lands, which the host chose. */
 function gameCards(value: unknown, request: NativeDeck & { fill: boolean }): GameCards | null {
   const deck = value as NativeDeck | null;
-  if (!deck || typeof deck !== "object" || deck.commander !== request.commander || !Array.isArray(deck.cards) || deck.cards.length > 100) return null;
+  if (!deck || typeof deck !== "object" || !Array.isArray(deck.commanders) || deck.commanders.join("\n") !== request.commanders.join("\n") || !Array.isArray(deck.cards) || deck.cards.length > 100) return null;
   const seen = new Set<string>();
   let total = 0;
   for (const card of deck.cards as unknown[]) {
@@ -99,8 +99,8 @@ function gameCards(value: unknown, request: NativeDeck & { fill: boolean }): Gam
     seen.add(row.oracle_id); total += row.count as number;
     if (!request.fill && !request.cards.some(c => c.oracle_id === row.oracle_id && c.count === row.count)) return null;
   }
-  if (total !== 100 || !request.fill && deck.cards.length !== request.cards.length || !seen.has(request.commander)) return null;
-  return deck.cards.map(c => ({ oracle_id: c.oracle_id, role: c.oracle_id === request.commander ? "commander" as const : "card" as const, quantity: c.count }));
+  if (total !== 100 || !request.fill && deck.cards.length !== request.cards.length || !request.commanders.every(id => seen.has(id))) return null;
+  return deck.cards.map(c => ({ oracle_id: c.oracle_id, role: request.commanders.includes(c.oracle_id) ? "commander" as const : "card" as const, quantity: c.count }));
 }
 /** Configuration is opt-in and all-or-nothing. There is deliberately no env
  * switch that claims lifecycle or browser decision qualification. */

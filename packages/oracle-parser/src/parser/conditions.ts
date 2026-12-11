@@ -136,6 +136,19 @@ function parseSearchHistory(c: Cursor, g: ConditionGrammar): Condition | null {
   });
 }
 
+/** "if it's controlled by the chosen player": the object's current
+ * controller is that player (CR 108.4). */
+function parseControllerState(c: Cursor, g: ConditionGrammar): Condition | null {
+  return c.attempt((c): Condition | null => {
+    if (c.word("it's") === null || !c.words("controlled", "by")) return null;
+    const filter: ObjectFilter | null = c.words("you") ? { control: "you" }
+      : c.words("an", "opponent") || c.words("your", "opponents") ? { control: "opponent" }
+      : (who => who && { controlledBy: who })(g.parsePlayerRef(c));
+    if (!filter) return null;
+    return { condition: "is-filter", what: { ref: "it" }, filter };
+  });
+}
+
 /** A current location predicate, not a zone-change event or a promise that
  * an object stays there. CR 400.1 defines the zones; CR 602.1b/c makes this
  * predicate part of activation legality when used in an activation limit. */
@@ -1043,7 +1056,7 @@ function parseAtom(c: Cursor, g: ConditionGrammar): Condition | null {
   const aggregate = parseAggregateCondition(c, g) ?? parsePlayerCounters(c, g);
   if (aggregate) return aggregate;
   return parseCountWithCounters(c, g) ?? (g.declaredAttackers ? parseDeclaredAttackersCount(c, g) ?? parseDeclarationAttacked(c, g) : null) ?? parseSingleTargetCondition(c)
-    ?? parseCoordinatedEntryHistory(c, g) ?? parsePutActionOutcome(c, g) ?? parseEventOutcome(c, g) ?? parseAttributeComparison(c, g) ?? parseGraveyardPosition(c, g) ?? parseCharacteristicRelationCondition(c, g) ?? parseSearchHistory(c, g) ?? parseZoneState(c, g) ?? parseKicked(c, g) ?? parseHandCount(c, g) ?? parsePersonalZoneCount(c, g) ?? parseOwnedInExile(c, g) ?? parseZoneSize(c, g) ?? parseCopularZoneCount(c, g) ?? parseQualifiedCount(c, g)
+    ?? parseCoordinatedEntryHistory(c, g) ?? parsePutActionOutcome(c, g) ?? parseEventOutcome(c, g) ?? parseAttributeComparison(c, g) ?? parseGraveyardPosition(c, g) ?? parseCharacteristicRelationCondition(c, g) ?? parseSearchHistory(c, g) ?? parseZoneState(c, g) ?? parseControllerState(c, g) ?? parseKicked(c, g) ?? parseHandCount(c, g) ?? parsePersonalZoneCount(c, g) ?? parseOwnedInExile(c, g) ?? parseZoneSize(c, g) ?? parseCopularZoneCount(c, g) ?? parseQualifiedCount(c, g)
     ?? parseHasKeyword(c, g) ?? parseManaSpent(c, g) ?? parseDamageHistory(c, g)
     ?? parseCombatHistory(c, g) ?? parseCastObjectHistory(c, g) ?? parseZoneHistory(c, g)
     ?? parseLifeHistory(c, g) ?? parseEnergyHistory(c, g) ?? parseCastPair(c, g) ?? parseCastHistory(c, g) ?? g.parseAtomic(c);

@@ -122,14 +122,14 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
         if (!validIdentity(answer.identity) || !sameIdentity(answer.identity, native.identity) || !Array.isArray(answer.decks) || answer.decks.length !== 4) return { admission: unavailable("identity_mismatch") };
         // Construct an allowlist: adapter fields and credentials never enter JSON.
         const admitted = answer.decks.map(cards => Array.isArray(cards) ? cards.map(c => ({ oracle_id: String(c?.oracle_id), role: c?.role === "commander" ? "commander" as const : "card" as const, quantity: Number(c?.quantity) })) : []);
-        // A server's admitted deck is the one stored and replayed: one
-        // commander, whole counts, and a seat not filled comes back as sent.
+        // A server's admitted deck is the one stored and replayed: one or
+        // two commanders, whole counts, and a seat not filled comes back as sent.
         if (admitted.some((cards, i) => cards.some(c => !Number.isSafeInteger(c.quantity) || c.quantity < 1)
-          || cards.filter(c => c.role === "commander").length !== 1 || !request[i]!.fill && sorted(cards) !== sorted(request[i]!.cards)))
+          || ![1, 2].includes(cards.filter(c => c.role === "commander").length) || !request[i]!.fill && sorted(cards) !== sorted(request[i]!.cards)))
           return { admission: unavailable("native_unavailable") };
         return { admission: { state: "supported", identity: publicIdentity(native.identity), launch_ready: native.lifecycle_qualified === true && browserQualified({ server }, native) }, decks: admitted };
       }
-      if (answer.state === "unsupported" && ["deck", "multiple_commanders", "companion", "catalog"].includes(answer.code) && [0, 1, 2, 3].includes(answer.seat)) return { admission: { state: "unsupported", code: answer.code, seat: answer.seat, ...await sql(() => unplayable(answer, ports.cardName)) } };
+      if (answer.state === "unsupported" && ["deck", "companion", "catalog"].includes(answer.code) && [0, 1, 2, 3].includes(answer.seat)) return { admission: { state: "unsupported", code: answer.code, seat: answer.seat, ...await sql(() => unplayable(answer, ports.cardName)) } };
       if (answer.state === "unavailable" && answer.reason === "identity_mismatch") return { admission: unavailable("identity_mismatch") };
       return { admission: unavailable("native_unavailable") };
     } catch { return { admission: unavailable("native_unavailable") }; }
