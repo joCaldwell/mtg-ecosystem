@@ -22,10 +22,14 @@ pub struct Autopilot {
     pub skip: Option<DecisionToken>,
     pub pay: Option<Paying>,
 }
-/// An auto-pay in progress: the spell, and the activation sent last while
-/// its mana ability or color choice may still follow.
+/// An auto-pay in progress: the stack entry it pays for, and the activation
+/// sent last while its mana ability or color choice may still follow.
 pub struct Paying {
     pub stack: StackHandle,
+    /// Whether the entry was still being put on the stack when the run began.
+    casting: Option<bool>,
+    /// Set once the run spends: the payment is then done.
+    spent: bool,
     step: Option<(
         ObjectHandle,
         ManaAbilityIdentity,
@@ -34,7 +38,12 @@ pub struct Paying {
 }
 impl Paying {
     pub fn new(stack: StackHandle) -> Self {
-        Self { stack, step: None }
+        Self {
+            stack,
+            casting: None,
+            spent: false,
+            step: None,
+        }
     }
 }
 
@@ -78,8 +87,10 @@ impl Autopilot {
     }
 }
 
-/// The decision this outer payment needs next: the planned source's mana
-/// ability or color, else core's advice for the payment decision.
+/// The decision this payment needs next: the planned source's mana ability
+/// or color, else core's advice for the payment decision. A cast or
+/// activation ends once its entry is on the stack; any payment ends once it
+/// has spent.
 fn pay(
     paying: &mut Paying,
     catalog: &mtg_contracts::Catalog,
@@ -91,7 +102,8 @@ fn pay(
         .stack
         .iter()
         .find(|row| row.handle.as_ref() == Some(&paying.stack))?;
-    if entry.cast_complete {
+    let casting = *paying.casting.get_or_insert(!entry.cast_complete);
+    if paying.spent || (casting && entry.cast_complete) {
         return None;
     }
     match &decision.reason {
@@ -122,6 +134,8 @@ fn pay(
             paying.step = None;
             match payment_advice(catalog, observation)? {
                 PaymentAdvice::Answer { stack, answer } => {
+                    paying.spent =
+                        matches!(&answer, Answer::Pay { pay } if pay.spending().is_some());
                     (stack == paying.stack).then_some(answer)
                 }
                 PaymentAdvice::Plan { stack, activations } => {

@@ -37,7 +37,7 @@ pub enum AbilityNode<'a> {
     TargetedBySource(&'a ObjectRefTargetedBySource),
     TargetCountOf(&'a AmountTargetCountOf),
     TimesCastWhat(&'a AmountTimesCastWhat),
-    CountersRef(&'a EffectPutCountersOfCountersRef),
+    CountersRef(&'a EffectPutCountersOfCountersThoseCounters),
     CascadeExiledCards(&'a CascadeExiledCards),
     TextReplacement(&'a TextReplacement),
     StaticEffect(&'a StaticEffect),
@@ -470,6 +470,7 @@ impl Effect {
             Self::CombatRule(_) => "combat-rule",
             Self::PlayerCombatRule(_) => "player-combat-rule",
             Self::ChooseOption(_) => "choose-option",
+            Self::ChooseDirection(_) => "choose-direction",
         }
     }
 
@@ -637,6 +638,7 @@ impl Effect {
             Self::CombatRule(m) => StepModifiers { optional: m.optional.is_some(), decided_by: m.decided_by.as_deref() },
             Self::PlayerCombatRule(m) => StepModifiers { optional: m.optional.is_some(), decided_by: m.decided_by.as_deref() },
             Self::ChooseOption(m) => StepModifiers { optional: m.optional.is_some(), decided_by: m.decided_by.as_deref() },
+            Self::ChooseDirection(m) => StepModifiers { optional: m.optional.is_some(), decided_by: m.decided_by.as_deref() },
         }
     }
 }
@@ -1066,10 +1068,10 @@ spelling! { LitThisGame: Self::ThisGame => Some("this-game") }
 spelling! { LitThisStep: Self::ThisStep => Some("this-step") }
 spelling! { LitThisTurn: Self::ThisTurn => Some("this-turn") }
 spelling! { LitThisWay: Self::ThisWay => Some("this-way") }
-spelling! { LitThoseCounters: Self::ThoseCounters => Some("those-counters") }
 spelling! { LitThosePlayers: Self::ThosePlayers => Some("those-players") }
 spelling! { LitThoseTypes: Self::ThoseTypes => Some("those-types") }
 spelling! { LitTop: Self::Top => Some("top") }
+spelling! { LitTriggerEvent: Self::TriggerEvent => Some("trigger-event") }
 spelling! { LitTriggerEventObject: Self::TriggerEventObject => Some("trigger-event-object") }
 spelling! { LitTriggered: Self::Triggered => Some("triggered") }
 spelling! { LitTurn: Self::Turn => Some("turn") }
@@ -1134,6 +1136,7 @@ spelling! { PlayerFilterZoneChangeHistoryDuring: Self::ThisTurn => Some("this-tu
 spelling! { PlayerFilterZoneChangeHistoryEvent: Self::Dies => Some("dies"), Self::Enters => Some("enters"), Self::LeavesBattlefield => Some("leaves-battlefield"), Self::LeavesZone => Some("leaves-zone"), Self::PutIntoZone => Some("put-into-zone") }
 spelling! { PlayerHistoryActionVariant0Action: Self::Sacrifice => Some("sacrifice"), Self::Discard => Some("discard"), Self::CreateToken => Some("create-token"), Self::Cycle => Some("cycle") }
 spelling! { PlayerHistoryActionVariant2Action: Self::Draw => Some("draw"), Self::PlayLand => Some("play-land"), Self::CommitCrime => Some("commit-crime"), Self::Scry => Some("scry"), Self::Surveil => Some("surveil") }
+spelling! { PlayerRefInDirectionSeat: Self::NextPlayer => Some("next-player"), Self::NearestOpponent => Some("nearest-opponent") }
 spelling! { PlayerRefReplacementEventPlayerRole: Self::Recipient => Some("recipient"), Self::Actor => Some("actor") }
 spelling! { PlayerRuleKeepUnspentManaMana: Self::Any => Some("any"), Self::White => Some("white"), Self::Blue => Some("blue"), Self::Black => Some("black"), Self::Red => Some("red"), Self::Green => Some("green") }
 spelling! { PlayerRuleVariant1Rule: Self::CantGainLife => Some("cant-gain-life"), Self::CantLoseLife => Some("cant-lose-life") }
@@ -1293,6 +1296,7 @@ rewrite! { ObjectRefEach, |this, path, f| { at(path, "filter", |path| this.filte
 rewrite! { ObjectRefVoteLeaders, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRefAll, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; Ok(()) } }
 rewrite! { ObjectRefFilter, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "groupConstraints", |path| this.group_constraints.rewrite(path, f))?; Ok(()) } }
+rewrite! { ObjectRefExtremum, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; at(path, "tieChooser", |path| this.tie_chooser.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerFilterDamageHistory, |this, path, f| { at(path, "source", |path| this.source.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerFilterCounterConstraintsItem, |this, path, f| { at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerFilterControls, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; at(path, "comparison", |path| this.comparison.rewrite(path, f))?; Ok(()) } }
@@ -1312,7 +1316,7 @@ rewrite! { PlayerRefTargetPlayer, |this, path, f| { at(path, "count", |path| thi
 rewrite! { PlayerRefTargetOpponent, |this, path, f| { at(path, "count", |path| this.count.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerRefAnyOneOf, |this, path, f| { at(path, "among", |path| this.among.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerRefThatPlayerOrController, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
-rewrite! { PlayerRefDefinite, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; Ok(()) } }
+rewrite! { PlayerRefDefinite, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; at(path, "tieChooser", |path| this.tie_chooser.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerRefGroup, |this, path, f| { at(path, "members", |path| this.members.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerRefController, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerRefOwner, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
@@ -1371,6 +1375,7 @@ rewrite! { AmountHalf, |this, path, f| { at(path, "of", |path| this.of.rewrite(p
 rewrite! { AmountPlus, |this, path, f| { at(path, "a", |path| this.a.rewrite(path, f))?; at(path, "b", |path| this.b.rewrite(path, f))?; Ok(()) } }
 rewrite! { AmountMinus, |this, path, f| { at(path, "a", |path| this.a.rewrite(path, f))?; at(path, "b", |path| this.b.rewrite(path, f))?; Ok(()) } }
 rewrite! { AmountThird, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
+rewrite! { AmountReferencedExtremum, |this, path, f| { at(path, "among", |path| this.among.rewrite(path, f))?; Ok(()) } }
 rewrite! { CostMana, |this, path, f| { at(path, "multiplier", |path| this.multiplier.rewrite(path, f))?; Ok(()) } }
 rewrite! { CostManaAmount, |this, path, f| { at(path, "amount", |path| this.amount.rewrite(path, f))?; Ok(()) } }
 rewrite! { CostManaCostOf, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
@@ -1821,7 +1826,7 @@ rewrite! { EffectRemoveCounters, |this, path, f| { at(path, "decidedBy", |path| 
 rewrite! { EffectDoubleCounters, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "on", |path| this.on.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectPutCountersOfCountersVariant0, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectPutCountersOfCountersSelect, |this, path, f| { at(path, "of", |path| this.of.rewrite(path, f))?; Ok(()) } }
-rewrite! { EffectPutCountersOf, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "counters", |path| this.counters.rewrite(path, f))?; at(path, "on", |path| this.on.rewrite(path, f))?; Ok(()) } }
+rewrite! { EffectPutCountersOf, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "counters", |path| this.counters.rewrite(path, f))?; at(path, "on", |path| this.on.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectMoveCounters, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; at(path, "to", |path| this.to.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectDistributeCounters, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "count", |path| this.count.rewrite(path, f))?; at(path, "among", |path| this.among.rewrite(path, f))?; Ok(()) } }
 rewrite! { ManaSpendingUseCast, |this, path, f| { at(path, "filter", |path| this.filter.rewrite(path, f))?; at(path, "from", |path| this.from.rewrite(path, f))?; Ok(()) } }
@@ -1960,8 +1965,10 @@ rewrite! { PlayerCombatRuleAttackRestriction, |this, path, f| { at(path, "defend
 rewrite! { PlayerCombatRuleAttackRequirement, |this, path, f| { at(path, "defenders", |path| this.defenders.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerCombatRuleBlockLimit, |this, path, f| { at(path, "maximum", |path| this.maximum.rewrite(path, f))?; Ok(()) } }
 rewrite! { PlayerCombatRuleAttackLimit, |this, path, f| { at(path, "maximum", |path| this.maximum.rewrite(path, f))?; at(path, "defenders", |path| this.defenders.rewrite(path, f))?; Ok(()) } }
+rewrite! { PlayerCombatRuleAttackOnly, |this, path, f| { at(path, "defenders", |path| this.defenders.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectPlayerCombatRule, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; at(path, "rule", |path| this.rule.rewrite(path, f))?; Ok(()) } }
 rewrite! { EffectChooseOption, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
+rewrite! { EffectChooseDirection, |this, path, f| { at(path, "decidedBy", |path| this.decided_by.rewrite(path, f))?; at(path, "startingWith", |path| this.starting_with.rewrite(path, f))?; at(path, "forEach", |path| this.for_each.rewrite(path, f))?; at(path, "duration", |path| this.duration.rewrite(path, f))?; at(path, "who", |path| this.who.rewrite(path, f))?; Ok(()) } }
 rewrite! { SentenceOtherwise, |this, path, f| { at(path, "steps", |path| this.steps.rewrite(path, f))?; Ok(()) } }
 rewrite! { SentenceBindingsItem, |this, path, f| { at(path, "value", |path| this.value.rewrite(path, f))?; Ok(()) } }
 rewrite! { Sentence, |this, path, f| { at(path, "condition", |path| this.condition.rewrite(path, f))?; at(path, "steps", |path| this.steps.rewrite(path, f))?; at(path, "otherwise", |path| this.otherwise.rewrite(path, f))?; at(path, "bindings", |path| this.bindings.rewrite(path, f))?; Ok(()) } }
@@ -2114,7 +2121,7 @@ rewrite! { ObjectRefVariant, |this, path, f| match this { ObjectRefVariant::Choi
 rewrite! { GroupConstraint, |this, path, f| match this { GroupConstraint::AttributeSum(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { ObjectRefCardExtractionGroupSource, |this, path, f| match this { ObjectRefCardExtractionGroupSource::Pool(member) => member.rewrite(path, f), ObjectRefCardExtractionGroupSource::Zone(member) => member.rewrite(path, f), } }
 rewrite! { ObjectRefTargetedBySource, |this, path, f| match this { ObjectRefTargetedBySource::ObjectRef(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { ObjectRef, |this, path, f| match this { ObjectRef::SelfObject(_) => f(path, SelfReference::ObjectRef(this)), ObjectRef::ChoiceResult(member) => member.rewrite(path, f), ObjectRef::LibraryCards(member) => member.rewrite(path, f), ObjectRef::GraveyardCards(member) => member.rewrite(path, f), ObjectRef::Variant(member) => member.rewrite(path, f), ObjectRef::That(member) => member.rewrite(path, f), ObjectRef::FromPool(member) => member.rewrite(path, f), ObjectRef::CardExtractionGroup(member) => member.rewrite(path, f), ObjectRef::Target(member) => member.rewrite(path, f), ObjectRef::AnyTarget(member) => member.rewrite(path, f), ObjectRef::TargetedBy(member) => member.rewrite(path, f), ObjectRef::Related(member) => member.rewrite(path, f), ObjectRef::SoulbondPair(member) => member.rewrite(path, f), ObjectRef::Rest(member) => member.rewrite(path, f), ObjectRef::ZoneCards(member) => member.rewrite(path, f), ObjectRef::Commander(member) => member.rewrite(path, f), ObjectRef::Each(member) => member.rewrite(path, f), ObjectRef::VoteLeaders(member) => member.rewrite(path, f), ObjectRef::All(member) => member.rewrite(path, f), ObjectRef::Filter(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { ObjectRef, |this, path, f| match this { ObjectRef::SelfObject(_) => f(path, SelfReference::ObjectRef(this)), ObjectRef::ChoiceResult(member) => member.rewrite(path, f), ObjectRef::LibraryCards(member) => member.rewrite(path, f), ObjectRef::GraveyardCards(member) => member.rewrite(path, f), ObjectRef::Variant(member) => member.rewrite(path, f), ObjectRef::That(member) => member.rewrite(path, f), ObjectRef::FromPool(member) => member.rewrite(path, f), ObjectRef::CardExtractionGroup(member) => member.rewrite(path, f), ObjectRef::Target(member) => member.rewrite(path, f), ObjectRef::AnyTarget(member) => member.rewrite(path, f), ObjectRef::TargetedBy(member) => member.rewrite(path, f), ObjectRef::Related(member) => member.rewrite(path, f), ObjectRef::SoulbondPair(member) => member.rewrite(path, f), ObjectRef::Rest(member) => member.rewrite(path, f), ObjectRef::ZoneCards(member) => member.rewrite(path, f), ObjectRef::Commander(member) => member.rewrite(path, f), ObjectRef::Each(member) => member.rewrite(path, f), ObjectRef::VoteLeaders(member) => member.rewrite(path, f), ObjectRef::All(member) => member.rewrite(path, f), ObjectRef::Filter(member) => member.rewrite(path, f), ObjectRef::Extremum(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { PlayerFilterZoneChangeHistorySubject, |this, path, f| match this { PlayerFilterZoneChangeHistorySubject::Filter(member) => member.rewrite(path, f), PlayerFilterZoneChangeHistorySubject::Object(member) => member.rewrite(path, f), } }
 rewrite! { PlayerRef, |this, path, f| match this { PlayerRef::PlayerOfChoice(member) => member.rewrite(path, f), PlayerRef::Filtered(member) => member.rewrite(path, f), PlayerRef::EachOpponentOf(member) => member.rewrite(path, f), PlayerRef::TargetPlayer(member) => member.rewrite(path, f), PlayerRef::TargetOpponent(member) => member.rewrite(path, f), PlayerRef::AnyOneOf(member) => member.rewrite(path, f), PlayerRef::ThatPlayerOrController(member) => member.rewrite(path, f), PlayerRef::Definite(member) => member.rewrite(path, f), PlayerRef::Group(member) => member.rewrite(path, f), PlayerRef::Controller(member) => member.rewrite(path, f), PlayerRef::Owner(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { AmountVariant, |this, path, f| match this { AmountVariant::LifeChange(member) => member.rewrite(path, f), AmountVariant::CoinFlip(member) => member.rewrite(path, f), AmountVariant::ManaPaid(member) => member.rewrite(path, f), AmountVariant::Damage(member) => member.rewrite(path, f), _ => Ok(()), } }
@@ -2126,7 +2133,7 @@ rewrite! { AmountTimesCastWhat, |this, path, f| match this { AmountTimesCastWhat
 rewrite! { AmountAttackedPlayerCountWhich, |this, path, f| match this { AmountAttackedPlayerCountWhich::Status(member) => member.rewrite(path, f), AmountAttackedPlayerCountWhich::During(member) => member.rewrite(path, f), } }
 rewrite! { AmountCounterCountOn, |this, path, f| match this { AmountCounterCountOn::ObjectRef(member) => member.rewrite(path, f), AmountCounterCountOn::PlayerRef(member) => member.rewrite(path, f), } }
 rewrite! { PerPlayerCount, |this, path, f| match this { PerPlayerCount::Controlled(member) => member.rewrite(path, f), PerPlayerCount::EventResult(member) => member.rewrite(path, f), _ => Ok(()), } }
-rewrite! { Amount, |this, path, f| match this { Amount::Speed(member) => member.rewrite(path, f), Amount::Variant(member) => member.rewrite(path, f), Amount::Chosen(member) => member.rewrite(path, f), Amount::Count(member) => member.rewrite(path, f), Amount::UnlockedDoorCount(member) => member.rewrite(path, f), Amount::CommanderColorIdentityCount(member) => member.rewrite(path, f), Amount::TargetCount(member) => member.rewrite(path, f), Amount::PlayerActionCount(member) => member.rewrite(path, f), Amount::CastCount(member) => member.rewrite(path, f), Amount::CastManaValueSum(member) => member.rewrite(path, f), Amount::EnergyPaidOrLost(member) => member.rewrite(path, f), Amount::TimesCast(member) => member.rewrite(path, f), Amount::PartySize(member) => member.rewrite(path, f), Amount::OpponentCount(member) => member.rewrite(path, f), Amount::AttackedPlayerCount(member) => member.rewrite(path, f), Amount::PlayerCount(member) => member.rewrite(path, f), Amount::CombatHistoryCount(member) => member.rewrite(path, f), Amount::DistinctCount(member) => member.rewrite(path, f), Amount::ManaSpent(member) => member.rewrite(path, f), Amount::EntryPayment(member) => member.rewrite(path, f), Amount::AttributeSum(member) => member.rewrite(path, f), Amount::Product(member) => member.rewrite(path, f), Amount::GreaterOf(member) => member.rewrite(path, f), Amount::CounterCount(member) => member.rewrite(path, f), Amount::KickerCount(member) => member.rewrite(path, f), Amount::MutationCount(member) => member.rewrite(path, f), Amount::AttributeExtremum(member) => member.rewrite(path, f), Amount::Attribute(member) => member.rewrite(path, f), Amount::Devotion(member) => member.rewrite(path, f), Amount::ManaSymbols(member) => member.rewrite(path, f), Amount::LifeTotal(member) => member.rewrite(path, f), Amount::LifeTotalExtremum(member) => member.rewrite(path, f), Amount::PerPlayerExtremum(member) => member.rewrite(path, f), Amount::StartingLifeTotal(member) => member.rewrite(path, f), Amount::LifeChange(member) => member.rewrite(path, f), Amount::LifeLostOnEntry(member) => member.rewrite(path, f), Amount::DamageHistoryTotal(member) => member.rewrite(path, f), Amount::CounterCountBeforeZoneChange(member) => member.rewrite(path, f), Amount::Twice(member) => member.rewrite(path, f), Amount::Half(member) => member.rewrite(path, f), Amount::Plus(member) => member.rewrite(path, f), Amount::Minus(member) => member.rewrite(path, f), Amount::Third(member) => member.rewrite(path, f), _ => Ok(()), } }
+rewrite! { Amount, |this, path, f| match this { Amount::Speed(member) => member.rewrite(path, f), Amount::Variant(member) => member.rewrite(path, f), Amount::Chosen(member) => member.rewrite(path, f), Amount::Count(member) => member.rewrite(path, f), Amount::UnlockedDoorCount(member) => member.rewrite(path, f), Amount::CommanderColorIdentityCount(member) => member.rewrite(path, f), Amount::TargetCount(member) => member.rewrite(path, f), Amount::PlayerActionCount(member) => member.rewrite(path, f), Amount::CastCount(member) => member.rewrite(path, f), Amount::CastManaValueSum(member) => member.rewrite(path, f), Amount::EnergyPaidOrLost(member) => member.rewrite(path, f), Amount::TimesCast(member) => member.rewrite(path, f), Amount::PartySize(member) => member.rewrite(path, f), Amount::OpponentCount(member) => member.rewrite(path, f), Amount::AttackedPlayerCount(member) => member.rewrite(path, f), Amount::PlayerCount(member) => member.rewrite(path, f), Amount::CombatHistoryCount(member) => member.rewrite(path, f), Amount::DistinctCount(member) => member.rewrite(path, f), Amount::ManaSpent(member) => member.rewrite(path, f), Amount::EntryPayment(member) => member.rewrite(path, f), Amount::AttributeSum(member) => member.rewrite(path, f), Amount::Product(member) => member.rewrite(path, f), Amount::GreaterOf(member) => member.rewrite(path, f), Amount::CounterCount(member) => member.rewrite(path, f), Amount::KickerCount(member) => member.rewrite(path, f), Amount::MutationCount(member) => member.rewrite(path, f), Amount::AttributeExtremum(member) => member.rewrite(path, f), Amount::Attribute(member) => member.rewrite(path, f), Amount::Devotion(member) => member.rewrite(path, f), Amount::ManaSymbols(member) => member.rewrite(path, f), Amount::LifeTotal(member) => member.rewrite(path, f), Amount::LifeTotalExtremum(member) => member.rewrite(path, f), Amount::PerPlayerExtremum(member) => member.rewrite(path, f), Amount::StartingLifeTotal(member) => member.rewrite(path, f), Amount::LifeChange(member) => member.rewrite(path, f), Amount::LifeLostOnEntry(member) => member.rewrite(path, f), Amount::DamageHistoryTotal(member) => member.rewrite(path, f), Amount::CounterCountBeforeZoneChange(member) => member.rewrite(path, f), Amount::Twice(member) => member.rewrite(path, f), Amount::Half(member) => member.rewrite(path, f), Amount::Plus(member) => member.rewrite(path, f), Amount::Minus(member) => member.rewrite(path, f), Amount::Third(member) => member.rewrite(path, f), Amount::ReferencedExtremum(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { CostDiscardWhat, |this, path, f| match this { CostDiscardWhat::ObjectRef(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { CostRemoveCountersCount, |this, path, f| match this { CostRemoveCountersCount::Amount(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { Cost, |this, path, f| match this { Cost::Mana(member) => member.rewrite(path, f), Cost::ManaAmount(member) => member.rewrite(path, f), Cost::ManaCostOf(member) => member.rewrite(path, f), Cost::Energy(member) => member.rewrite(path, f), Cost::PayLife(member) => member.rewrite(path, f), Cost::HaveGainLife(member) => member.rewrite(path, f), Cost::Sacrifice(member) => member.rewrite(path, f), Cost::Discard(member) => member.rewrite(path, f), Cost::Reveal(member) => member.rewrite(path, f), Cost::Choice(member) => member.rewrite(path, f), Cost::Exile(member) => member.rewrite(path, f), Cost::TapObjects(member) => member.rewrite(path, f), Cost::UntapObjects(member) => member.rewrite(path, f), Cost::Unattach(member) => member.rewrite(path, f), Cost::Exert(member) => member.rewrite(path, f), Cost::Mill(member) => member.rewrite(path, f), Cost::Return(member) => member.rewrite(path, f), Cost::RemoveCounters(member) => member.rewrite(path, f), Cost::PutCounters(member) => member.rewrite(path, f), Cost::MoveZone(member) => member.rewrite(path, f), Cost::CollectEvidence(member) => member.rewrite(path, f), Cost::Behold(member) => member.rewrite(path, f), Cost::Blight(member) => member.rewrite(path, f), Cost::GetCounters(member) => member.rewrite(path, f), _ => Ok(()), } }
@@ -2209,8 +2216,8 @@ rewrite! { ResolvingCharacteristicModifier, |this, path, f| match this { Resolvi
 rewrite! { CombatRuleBlockCapacityCapacity, |this, path, f| match this { CombatRuleBlockCapacityCapacity::Additional(member) => member.rewrite(path, f), CombatRuleBlockCapacityCapacity::Maximum(member) => member.rewrite(path, f), } }
 rewrite! { CombatPretense, |this, path, f| match this { CombatPretense::Keyword(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { CombatRule, |this, path, f| match this { CombatRule::ReselectAttackDefender(member) => member.rewrite(path, f), CombatRule::BlockerFilter(member) => member.rewrite(path, f), CombatRule::BlockerCount(member) => member.rewrite(path, f), CombatRule::BlockingFilter(member) => member.rewrite(path, f), CombatRule::BlockCapacity(member) => member.rewrite(path, f), CombatRule::AttackRequirement(member) => member.rewrite(path, f), CombatRule::BlockRequirement(member) => member.rewrite(path, f), CombatRule::BlockedRequirement(member) => member.rewrite(path, f), CombatRule::AttackRestriction(member) => member.rewrite(path, f), CombatRule::DeclaredWith(member) => member.rewrite(path, f), CombatRule::AloneRestriction(member) => member.rewrite(path, f), CombatRule::AsThough(member) => member.rewrite(path, f), CombatRule::DamageAssignmentValue(member) => member.rewrite(path, f), CombatRule::AssignAsUnblocked(member) => member.rewrite(path, f), CombatRule::AssignsNoCombatDamage(member) => member.rewrite(path, f), CombatRule::DeclarationCost(member) => member.rewrite(path, f), CombatRule::AllOf(member) => member.rewrite(path, f), } }
-rewrite! { PlayerCombatRule, |this, path, f| match this { PlayerCombatRule::AttackRestriction(member) => member.rewrite(path, f), PlayerCombatRule::AttackRequirement(member) => member.rewrite(path, f), PlayerCombatRule::BlockLimit(member) => member.rewrite(path, f), PlayerCombatRule::AttackLimit(member) => member.rewrite(path, f), } }
-rewrite! { Effect, |this, path, f| match this { Effect::SkipTime(member) => member.rewrite(path, f), Effect::AddTurns(member) => member.rewrite(path, f), Effect::AddSteps(member) => member.rewrite(path, f), Effect::AddPhases(member) => member.rewrite(path, f), Effect::Variant4(member) => member.rewrite(path, f), Effect::ForEach(member) => member.rewrite(path, f), Effect::RollDice(member) => member.rewrite(path, f), Effect::RollAgain(member) => member.rewrite(path, f), Effect::FlipCoin(member) => member.rewrite(path, f), Effect::ChooseRandom(member) => member.rewrite(path, f), Effect::Draw(member) => member.rewrite(path, f), Effect::GetCounters(member) => member.rewrite(path, f), Effect::LoseCounters(member) => member.rewrite(path, f), Effect::GetEmblem(member) => member.rewrite(path, f), Effect::DeclareTarget(member) => member.rewrite(path, f), Effect::ChooseObject(member) => member.rewrite(path, f), Effect::ChooseFriendOrFoe(member) => member.rewrite(path, f), Effect::Color(member) => member.rewrite(path, f), Effect::CardType(member) => member.rewrite(path, f), Effect::CreatureType(member) => member.rewrite(path, f), Effect::Variant20(member) => member.rewrite(path, f), Effect::Number(member) => member.rewrite(path, f), Effect::Parity(member) => member.rewrite(path, f), Effect::CardName(member) => member.rewrite(path, f), Effect::Type(member) => member.rewrite(path, f), Effect::Variant25(member) => member.rewrite(path, f), Effect::Flip(member) => member.rewrite(path, f), Effect::Variant27(member) => member.rewrite(path, f), Effect::ManifestDread(member) => member.rewrite(path, f), Effect::TurnFace(member) => member.rewrite(path, f), Effect::Detain(member) => member.rewrite(path, f), Effect::Variant31(member) => member.rewrite(path, f), Effect::Variant32(member) => member.rewrite(path, f), Effect::BecomeStatus(member) => member.rewrite(path, f), Effect::SetDayNight(member) => member.rewrite(path, f), Effect::Attach(member) => member.rewrite(path, f), Effect::Unattach(member) => member.rewrite(path, f), Effect::Variant37(member) => member.rewrite(path, f), Effect::CreateDelayedTrigger(member) => member.rewrite(path, f), Effect::CreateReflexiveTrigger(member) => member.rewrite(path, f), Effect::CreateReplacement(member) => member.rewrite(path, f), Effect::SelfReplacement(member) => member.rewrite(path, f), Effect::OptionalGroup(member) => member.rewrite(path, f), Effect::RepeatProcess(member) => member.rewrite(path, f), Effect::Choice(member) => member.rewrite(path, f), Effect::VillainousChoice(member) => member.rewrite(path, f), Effect::Simultaneous(member) => member.rewrite(path, f), Effect::PayCost(member) => member.rewrite(path, f), Effect::PlayCard(member) => member.rewrite(path, f), Effect::GrantPlayPermission(member) => member.rewrite(path, f), Effect::GrantLookPermission(member) => member.rewrite(path, f), Effect::AdditionalLandPlays(member) => member.rewrite(path, f), Effect::Variant52(member) => member.rewrite(path, f), Effect::Variant53(member) => member.rewrite(path, f), Effect::TimeTravel(member) => member.rewrite(path, f), Effect::AssembleContraption(member) => member.rewrite(path, f), Effect::ChaosEnsues(member) => member.rewrite(path, f), Effect::Behold(member) => member.rewrite(path, f), Effect::CollectEvidence(member) => member.rewrite(path, f), Effect::Venture(member) => member.rewrite(path, f), Effect::Incubate(member) => member.rewrite(path, f), Effect::Earthbend(member) => member.rewrite(path, f), Effect::Airbend(member) => member.rewrite(path, f), Effect::Goad(member) => member.rewrite(path, f), Effect::UnlockDoor(member) => member.rewrite(path, f), Effect::LockOrUnlockDoor(member) => member.rewrite(path, f), Effect::Endure(member) => member.rewrite(path, f), Effect::EmpowerJace(member) => member.rewrite(path, f), Effect::Clash(member) => member.rewrite(path, f), Effect::Vote(member) => member.rewrite(path, f), Effect::SecretChoiceDamage(member) => member.rewrite(path, f), Effect::CreateRole(member) => member.rewrite(path, f), Effect::Recruit(member) => member.rewrite(path, f), Effect::Blight(member) => member.rewrite(path, f), Effect::Discover(member) => member.rewrite(path, f), Effect::Amass(member) => member.rewrite(path, f), Effect::Variant76(member) => member.rewrite(path, f), Effect::Explore(member) => member.rewrite(path, f), Effect::Connive(member) => member.rewrite(path, f), Effect::Damage(member) => member.rewrite(path, f), Effect::Destroy(member) => member.rewrite(path, f), Effect::Exile(member) => member.rewrite(path, f), Effect::ShufflePile(member) => member.rewrite(path, f), Effect::SeparatePiles(member) => member.rewrite(path, f), Effect::ChoosePile(member) => member.rewrite(path, f), Effect::ExileUntil(member) => member.rewrite(path, f), Effect::Counter(member) => member.rewrite(path, f), Effect::MoveZone(member) => member.rewrite(path, f), Effect::ReturnToHand(member) => member.rewrite(path, f), Effect::CreateToken(member) => member.rewrite(path, f), Effect::Pump(member) => member.rewrite(path, f), Effect::MultiplyPt(member) => member.rewrite(path, f), Effect::SwitchPt(member) => member.rewrite(path, f), Effect::SetPt(member) => member.rewrite(path, f), Effect::LoseAbilities(member) => member.rewrite(path, f), Effect::CantHaveAbilities(member) => member.rewrite(path, f), Effect::GainAbilities(member) => member.rewrite(path, f), Effect::GrantCastKeyword(member) => member.rewrite(path, f), Effect::PlayerGainAbilities(member) => member.rewrite(path, f), Effect::Variant99(member) => member.rewrite(path, f), Effect::LoseUnspentMana(member) => member.rewrite(path, f), Effect::SetLifeTotal(member) => member.rewrite(path, f), Effect::DoubleLifeTotal(member) => member.rewrite(path, f), Effect::DoubleManaPool(member) => member.rewrite(path, f), Effect::Variant104(member) => member.rewrite(path, f), Effect::Variant105(member) => member.rewrite(path, f), Effect::RemoveFromCombat(member) => member.rewrite(path, f), Effect::UntapStepSuppression(member) => member.rewrite(path, f), Effect::Sacrifice(member) => member.rewrite(path, f), Effect::Discard(member) => member.rewrite(path, f), Effect::Mill(member) => member.rewrite(path, f), Effect::Variant111(member) => member.rewrite(path, f), Effect::Fateseal(member) => member.rewrite(path, f), Effect::PutCounters(member) => member.rewrite(path, f), Effect::PutSticker(member) => member.rewrite(path, f), Effect::RemoveCounters(member) => member.rewrite(path, f), Effect::DoubleCounters(member) => member.rewrite(path, f), Effect::PutCountersOf(member) => member.rewrite(path, f), Effect::MoveCounters(member) => member.rewrite(path, f), Effect::DistributeCounters(member) => member.rewrite(path, f), Effect::AddMana(member) => member.rewrite(path, f), Effect::Search(member) => member.rewrite(path, f), Effect::Shuffle(member) => member.rewrite(path, f), Effect::ShuffleIntoLibrary(member) => member.rewrite(path, f), Effect::GainControl(member) => member.rewrite(path, f), Effect::ExchangeControl(member) => member.rewrite(path, f), Effect::ExchangeLifeTotals(member) => member.rewrite(path, f), Effect::ExchangeValues(member) => member.rewrite(path, f), Effect::ExchangeZones(member) => member.rewrite(path, f), Effect::Reveal(member) => member.rewrite(path, f), Effect::ScanLibrary(member) => member.rewrite(path, f), Effect::LookAt(member) => member.rewrite(path, f), Effect::LookTopMayRevealForMana(member) => member.rewrite(path, f), Effect::Fight(member) => member.rewrite(path, f), Effect::FightEachOther(member) => member.rewrite(path, f), Effect::Modal(member) => member.rewrite(path, f), Effect::CopyStackObject(member) => member.rewrite(path, f), Effect::CopyCard(member) => member.rewrite(path, f), Effect::ChooseNewTargets(member) => member.rewrite(path, f), Effect::ChangeTargets(member) => member.rewrite(path, f), Effect::ChangeText(member) => member.rewrite(path, f), Effect::Regenerate(member) => member.rewrite(path, f), Effect::PreventDamage(member) => member.rewrite(path, f), Effect::RedirectDamage(member) => member.rewrite(path, f), Effect::Prohibit(member) => member.rewrite(path, f), Effect::CastLimit(member) => member.rewrite(path, f), Effect::TargetingAsThough(member) => member.rewrite(path, f), Effect::LoyaltyActivationLimit(member) => member.rewrite(path, f), Effect::EndEffectAction(member) => member.rewrite(path, f), Effect::PlayerRule(member) => member.rewrite(path, f), Effect::ControlPlayer(member) => member.rewrite(path, f), Effect::LegendRuleExemption(member) => member.rewrite(path, f), Effect::CostModification(member) => member.rewrite(path, f), Effect::ModifySpellsCast(member) => member.rewrite(path, f), Effect::Become(member) => member.rewrite(path, f), Effect::ModifyCharacteristics(member) => member.rewrite(path, f), Effect::Cant(member) => member.rewrite(path, f), Effect::BecomeBlocked(member) => member.rewrite(path, f), Effect::CombatRule(member) => member.rewrite(path, f), Effect::PlayerCombatRule(member) => member.rewrite(path, f), Effect::ChooseOption(member) => member.rewrite(path, f), } }
+rewrite! { PlayerCombatRule, |this, path, f| match this { PlayerCombatRule::AttackRestriction(member) => member.rewrite(path, f), PlayerCombatRule::AttackRequirement(member) => member.rewrite(path, f), PlayerCombatRule::BlockLimit(member) => member.rewrite(path, f), PlayerCombatRule::AttackLimit(member) => member.rewrite(path, f), PlayerCombatRule::AttackOnly(member) => member.rewrite(path, f), } }
+rewrite! { Effect, |this, path, f| match this { Effect::SkipTime(member) => member.rewrite(path, f), Effect::AddTurns(member) => member.rewrite(path, f), Effect::AddSteps(member) => member.rewrite(path, f), Effect::AddPhases(member) => member.rewrite(path, f), Effect::Variant4(member) => member.rewrite(path, f), Effect::ForEach(member) => member.rewrite(path, f), Effect::RollDice(member) => member.rewrite(path, f), Effect::RollAgain(member) => member.rewrite(path, f), Effect::FlipCoin(member) => member.rewrite(path, f), Effect::ChooseRandom(member) => member.rewrite(path, f), Effect::Draw(member) => member.rewrite(path, f), Effect::GetCounters(member) => member.rewrite(path, f), Effect::LoseCounters(member) => member.rewrite(path, f), Effect::GetEmblem(member) => member.rewrite(path, f), Effect::DeclareTarget(member) => member.rewrite(path, f), Effect::ChooseObject(member) => member.rewrite(path, f), Effect::ChooseFriendOrFoe(member) => member.rewrite(path, f), Effect::Color(member) => member.rewrite(path, f), Effect::CardType(member) => member.rewrite(path, f), Effect::CreatureType(member) => member.rewrite(path, f), Effect::Variant20(member) => member.rewrite(path, f), Effect::Number(member) => member.rewrite(path, f), Effect::Parity(member) => member.rewrite(path, f), Effect::CardName(member) => member.rewrite(path, f), Effect::Type(member) => member.rewrite(path, f), Effect::Variant25(member) => member.rewrite(path, f), Effect::Flip(member) => member.rewrite(path, f), Effect::Variant27(member) => member.rewrite(path, f), Effect::ManifestDread(member) => member.rewrite(path, f), Effect::TurnFace(member) => member.rewrite(path, f), Effect::Detain(member) => member.rewrite(path, f), Effect::Variant31(member) => member.rewrite(path, f), Effect::Variant32(member) => member.rewrite(path, f), Effect::BecomeStatus(member) => member.rewrite(path, f), Effect::SetDayNight(member) => member.rewrite(path, f), Effect::Attach(member) => member.rewrite(path, f), Effect::Unattach(member) => member.rewrite(path, f), Effect::Variant37(member) => member.rewrite(path, f), Effect::CreateDelayedTrigger(member) => member.rewrite(path, f), Effect::CreateReflexiveTrigger(member) => member.rewrite(path, f), Effect::CreateReplacement(member) => member.rewrite(path, f), Effect::SelfReplacement(member) => member.rewrite(path, f), Effect::OptionalGroup(member) => member.rewrite(path, f), Effect::RepeatProcess(member) => member.rewrite(path, f), Effect::Choice(member) => member.rewrite(path, f), Effect::VillainousChoice(member) => member.rewrite(path, f), Effect::Simultaneous(member) => member.rewrite(path, f), Effect::PayCost(member) => member.rewrite(path, f), Effect::PlayCard(member) => member.rewrite(path, f), Effect::GrantPlayPermission(member) => member.rewrite(path, f), Effect::GrantLookPermission(member) => member.rewrite(path, f), Effect::AdditionalLandPlays(member) => member.rewrite(path, f), Effect::Variant52(member) => member.rewrite(path, f), Effect::Variant53(member) => member.rewrite(path, f), Effect::TimeTravel(member) => member.rewrite(path, f), Effect::AssembleContraption(member) => member.rewrite(path, f), Effect::ChaosEnsues(member) => member.rewrite(path, f), Effect::Behold(member) => member.rewrite(path, f), Effect::CollectEvidence(member) => member.rewrite(path, f), Effect::Venture(member) => member.rewrite(path, f), Effect::Incubate(member) => member.rewrite(path, f), Effect::Earthbend(member) => member.rewrite(path, f), Effect::Airbend(member) => member.rewrite(path, f), Effect::Goad(member) => member.rewrite(path, f), Effect::UnlockDoor(member) => member.rewrite(path, f), Effect::LockOrUnlockDoor(member) => member.rewrite(path, f), Effect::Endure(member) => member.rewrite(path, f), Effect::EmpowerJace(member) => member.rewrite(path, f), Effect::Clash(member) => member.rewrite(path, f), Effect::Vote(member) => member.rewrite(path, f), Effect::SecretChoiceDamage(member) => member.rewrite(path, f), Effect::CreateRole(member) => member.rewrite(path, f), Effect::Recruit(member) => member.rewrite(path, f), Effect::Blight(member) => member.rewrite(path, f), Effect::Discover(member) => member.rewrite(path, f), Effect::Amass(member) => member.rewrite(path, f), Effect::Variant76(member) => member.rewrite(path, f), Effect::Explore(member) => member.rewrite(path, f), Effect::Connive(member) => member.rewrite(path, f), Effect::Damage(member) => member.rewrite(path, f), Effect::Destroy(member) => member.rewrite(path, f), Effect::Exile(member) => member.rewrite(path, f), Effect::ShufflePile(member) => member.rewrite(path, f), Effect::SeparatePiles(member) => member.rewrite(path, f), Effect::ChoosePile(member) => member.rewrite(path, f), Effect::ExileUntil(member) => member.rewrite(path, f), Effect::Counter(member) => member.rewrite(path, f), Effect::MoveZone(member) => member.rewrite(path, f), Effect::ReturnToHand(member) => member.rewrite(path, f), Effect::CreateToken(member) => member.rewrite(path, f), Effect::Pump(member) => member.rewrite(path, f), Effect::MultiplyPt(member) => member.rewrite(path, f), Effect::SwitchPt(member) => member.rewrite(path, f), Effect::SetPt(member) => member.rewrite(path, f), Effect::LoseAbilities(member) => member.rewrite(path, f), Effect::CantHaveAbilities(member) => member.rewrite(path, f), Effect::GainAbilities(member) => member.rewrite(path, f), Effect::GrantCastKeyword(member) => member.rewrite(path, f), Effect::PlayerGainAbilities(member) => member.rewrite(path, f), Effect::Variant99(member) => member.rewrite(path, f), Effect::LoseUnspentMana(member) => member.rewrite(path, f), Effect::SetLifeTotal(member) => member.rewrite(path, f), Effect::DoubleLifeTotal(member) => member.rewrite(path, f), Effect::DoubleManaPool(member) => member.rewrite(path, f), Effect::Variant104(member) => member.rewrite(path, f), Effect::Variant105(member) => member.rewrite(path, f), Effect::RemoveFromCombat(member) => member.rewrite(path, f), Effect::UntapStepSuppression(member) => member.rewrite(path, f), Effect::Sacrifice(member) => member.rewrite(path, f), Effect::Discard(member) => member.rewrite(path, f), Effect::Mill(member) => member.rewrite(path, f), Effect::Variant111(member) => member.rewrite(path, f), Effect::Fateseal(member) => member.rewrite(path, f), Effect::PutCounters(member) => member.rewrite(path, f), Effect::PutSticker(member) => member.rewrite(path, f), Effect::RemoveCounters(member) => member.rewrite(path, f), Effect::DoubleCounters(member) => member.rewrite(path, f), Effect::PutCountersOf(member) => member.rewrite(path, f), Effect::MoveCounters(member) => member.rewrite(path, f), Effect::DistributeCounters(member) => member.rewrite(path, f), Effect::AddMana(member) => member.rewrite(path, f), Effect::Search(member) => member.rewrite(path, f), Effect::Shuffle(member) => member.rewrite(path, f), Effect::ShuffleIntoLibrary(member) => member.rewrite(path, f), Effect::GainControl(member) => member.rewrite(path, f), Effect::ExchangeControl(member) => member.rewrite(path, f), Effect::ExchangeLifeTotals(member) => member.rewrite(path, f), Effect::ExchangeValues(member) => member.rewrite(path, f), Effect::ExchangeZones(member) => member.rewrite(path, f), Effect::Reveal(member) => member.rewrite(path, f), Effect::ScanLibrary(member) => member.rewrite(path, f), Effect::LookAt(member) => member.rewrite(path, f), Effect::LookTopMayRevealForMana(member) => member.rewrite(path, f), Effect::Fight(member) => member.rewrite(path, f), Effect::FightEachOther(member) => member.rewrite(path, f), Effect::Modal(member) => member.rewrite(path, f), Effect::CopyStackObject(member) => member.rewrite(path, f), Effect::CopyCard(member) => member.rewrite(path, f), Effect::ChooseNewTargets(member) => member.rewrite(path, f), Effect::ChangeTargets(member) => member.rewrite(path, f), Effect::ChangeText(member) => member.rewrite(path, f), Effect::Regenerate(member) => member.rewrite(path, f), Effect::PreventDamage(member) => member.rewrite(path, f), Effect::RedirectDamage(member) => member.rewrite(path, f), Effect::Prohibit(member) => member.rewrite(path, f), Effect::CastLimit(member) => member.rewrite(path, f), Effect::TargetingAsThough(member) => member.rewrite(path, f), Effect::LoyaltyActivationLimit(member) => member.rewrite(path, f), Effect::EndEffectAction(member) => member.rewrite(path, f), Effect::PlayerRule(member) => member.rewrite(path, f), Effect::ControlPlayer(member) => member.rewrite(path, f), Effect::LegendRuleExemption(member) => member.rewrite(path, f), Effect::CostModification(member) => member.rewrite(path, f), Effect::ModifySpellsCast(member) => member.rewrite(path, f), Effect::Become(member) => member.rewrite(path, f), Effect::ModifyCharacteristics(member) => member.rewrite(path, f), Effect::Cant(member) => member.rewrite(path, f), Effect::BecomeBlocked(member) => member.rewrite(path, f), Effect::CombatRule(member) => member.rewrite(path, f), Effect::PlayerCombatRule(member) => member.rewrite(path, f), Effect::ChooseOption(member) => member.rewrite(path, f), Effect::ChooseDirection(member) => member.rewrite(path, f), } }
 rewrite! { PaymentRestrictionMana, |this, path, f| match this { PaymentRestrictionMana::ProducedBy(member) => member.rewrite(path, f), _ => Ok(()), } }
 rewrite! { StaticEffectEntryCopyModel, |this, path, f| match this { StaticEffectEntryCopyModel::Choose(member) => member.rewrite(path, f), StaticEffectEntryCopyModel::Reference(member) => member.rewrite(path, f), } }
 rewrite! { StaticEffectPlayPermissionChoiceUseLimitVariant, |this, path, f| match this { StaticEffectPlayPermissionChoiceUseLimitVariant::Variant1(member) => member.rewrite(path, f), _ => Ok(()), } }
@@ -3150,6 +3157,14 @@ impl Visit for ObjectRefFortified {
     }
 }
 
+impl Visit for ObjectRefExtremum {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "tieChooser", |path| self.tie_chooser.visit(path, walk));
+    }
+}
+
 impl Visit for PlayerFilterDamageHistory {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -3342,6 +3357,7 @@ impl Visit for PlayerRefDefinite {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "filter", |path| self.filter.visit(path, walk));
+        at(path, "tieChooser", |path| self.tie_chooser.visit(path, walk));
     }
 }
 
@@ -3380,6 +3396,14 @@ impl Visit for PlayerRefOwner {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         at(path, "of", |path| self.of.visit(path, walk));
+    }
+}
+
+impl Visit for PlayerRefInDirection {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if !walk.operands { return; }
+        if let Some(value) = self.seat.spelling() { at(path, "seat", |path| walk.scalar(path, value)); }
+        if let Some(value) = self.direction.spelling() { at(path, "direction", |path| walk.scalar(path, value)); }
     }
 }
 
@@ -3916,6 +3940,15 @@ impl Visit for AmountThird {
         if walk.steps_only { return; }
         at(path, "of", |path| self.of.visit(path, walk));
         if let Some(value) = self.round.spelling() { at(path, "round", |path| walk.scalar(path, value)); }
+    }
+}
+
+impl Visit for AmountReferencedExtremum {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if let Some(value) = self.extremum.spelling() { at(path, "extremum", |path| walk.scalar(path, value)); }
+        if let Some(value) = self.attribute.spelling() { at(path, "attribute", |path| walk.scalar(path, value)); }
+        at(path, "among", |path| self.among.visit(path, walk));
     }
 }
 
@@ -9771,11 +9804,17 @@ impl Visit for EffectPutCountersOfCountersVariant0 {
     }
 }
 
-impl Visit for EffectPutCountersOfCountersRef {
+impl Visit for EffectPutCountersOfCountersThoseCounters {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if !walk.operands { return; }
         walk.node(path, AbilityNode::CountersRef(self));
-        if let Some(value) = self.r#ref.spelling() { at(path, "ref", |path| walk.scalar(path, value)); }
+        if let Some(value) = self.scope.spelling() { at(path, "scope", |path| walk.scalar(path, value)); }
+    }
+}
+
+impl Visit for EffectPutCountersOfCountersSameNumberAndKind {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if !walk.operands { return; }
         if let Some(value) = self.scope.spelling() { at(path, "scope", |path| walk.scalar(path, value)); }
     }
 }
@@ -9802,6 +9841,7 @@ impl Visit for EffectPutCountersOf {
         at(path, "duration", |path| self.duration.visit(path, walk));
         at(path, "counters", |path| self.counters.visit(path, walk));
         at(path, "on", |path| self.on.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
     }
 }
 
@@ -11556,6 +11596,13 @@ impl Visit for PlayerCombatRuleAttackLimit {
     }
 }
 
+impl Visit for PlayerCombatRuleAttackOnly {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        at(path, "defenders", |path| self.defenders.visit(path, walk));
+    }
+}
+
 impl Visit for EffectPlayerCombatRule {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
@@ -11576,6 +11623,20 @@ impl Visit for EffectChooseOption {
         if walk.steps_only { return; }
         if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
         walk.member(path, "options", PrintedCarrier::Options(2));
+        at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
+        at(path, "startingWith", |path| self.starting_with.visit(path, walk));
+        at(path, "forEach", |path| self.for_each.visit(path, walk));
+        if walk.printed.is_some() { at(path, "forEachBeyond", |path| self.for_each_beyond.visit(path, walk)); }
+        at(path, "forEachVote", |path| self.for_each_vote.visit(path, walk));
+        at(path, "duration", |path| self.duration.visit(path, walk));
+        at(path, "who", |path| self.who.visit(path, walk));
+    }
+}
+
+impl Visit for EffectChooseDirection {
+    fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
+        if walk.steps_only { return; }
+        if walk.printed.is_some() && self.optional.is_some() { walk.clause(path, "optional", PrintedClause::May); }
         at(path, "decidedBy", |path| self.decided_by.visit(path, walk));
         at(path, "startingWith", |path| self.starting_with.visit(path, walk));
         at(path, "forEach", |path| self.for_each.visit(path, walk));
@@ -13403,6 +13464,7 @@ impl Visit for ObjectRef {
             Self::Filter(_) => { at(path, "ref", |path| walk.scalar(path, "filter")); }
             Self::HauntedCreature(_) => { at(path, "ref", |path| walk.scalar(path, "haunted-creature")); }
             Self::Fortified(_) => { at(path, "ref", |path| walk.scalar(path, "fortified")); }
+            Self::Extremum(_) => { at(path, "ref", |path| walk.scalar(path, "extremum")); }
             _ => {}
         }
         match self {
@@ -13432,6 +13494,7 @@ impl Visit for ObjectRef {
             Self::Filter(member) => member.visit(path, walk),
             Self::Variant29(member) => member.visit(path, walk),
             Self::Fortified(member) => member.visit(path, walk),
+            Self::Extremum(member) => member.visit(path, walk),
             _ => {}
         }
     }
@@ -13486,6 +13549,7 @@ impl Visit for PlayerRef {
             Self::Owner(_) => { at(path, "player", |path| walk.scalar(path, "owner")); }
             Self::DefendingPlayer(_) => { at(path, "player", |path| walk.scalar(path, "defending-player")); }
             Self::AttackingPlayer(_) => { at(path, "player", |path| walk.scalar(path, "attacking-player")); }
+            Self::InDirection(_) => { at(path, "player", |path| walk.scalar(path, "in-direction")); }
         }
         match self {
             Self::PreventionEventPlayer(member) => member.visit(path, walk),
@@ -13502,6 +13566,7 @@ impl Visit for PlayerRef {
             Self::Group(member) => member.visit(path, walk),
             Self::Controller(member) => member.visit(path, walk),
             Self::Owner(member) => member.visit(path, walk),
+            Self::InDirection(member) => member.visit(path, walk),
             _ => {}
         }
     }
@@ -13696,6 +13761,7 @@ impl Visit for Amount {
             Self::ChosenNumber(_) => { at(path, "amount", |path| walk.scalar(path, "chosen-number")); }
             Self::ThatMuch(_) => { at(path, "amount", |path| walk.scalar(path, "that-much")); }
             Self::Third(_) => { at(path, "amount", |path| walk.scalar(path, "third")); }
+            Self::ReferencedExtremum(_) => { at(path, "amount", |path| walk.scalar(path, "referenced-extremum")); }
             _ => {}
         }
         match self {
@@ -13748,6 +13814,7 @@ impl Visit for Amount {
             Self::Minus(member) => member.visit(path, walk),
             Self::ChosenNumber(member) => member.visit(path, walk),
             Self::Third(member) => member.visit(path, walk),
+            Self::ReferencedExtremum(member) => member.visit(path, walk),
             _ => {}
         }
     }
@@ -13804,6 +13871,7 @@ impl Visit for Cost {
             Self::Behold(_) => { at(path, "cost", |path| walk.scalar(path, "behold")); }
             Self::Blight(_) => { at(path, "cost", |path| walk.scalar(path, "blight")); }
             Self::GetCounters(_) => { at(path, "cost", |path| walk.scalar(path, "get-counters")); }
+            Self::RevealChosenPlayer(_) => { at(path, "cost", |path| walk.scalar(path, "reveal-chosen-player")); }
         }
         match self {
             Self::Mana(member) => member.visit(path, walk),
@@ -15087,8 +15155,14 @@ impl Visit for EffectPutCountersOfCounters {
     fn visit<'a>(&'a self, path: &mut String, walk: &mut Walk<'_, 'a>) {
         if walk.steps_only { return; }
         match self {
+            Self::ThoseCounters(_) => { at(path, "ref", |path| walk.scalar(path, "those-counters")); }
+            Self::SameNumberAndKind(_) => { at(path, "ref", |path| walk.scalar(path, "same-number-and-kind")); }
+            _ => {}
+        }
+        match self {
             Self::Variant0(member) => member.visit(path, walk),
-            Self::Ref(member) => member.visit(path, walk),
+            Self::ThoseCounters(member) => member.visit(path, walk),
+            Self::SameNumberAndKind(member) => member.visit(path, walk),
             Self::Select(member) => member.visit(path, walk),
         }
     }
@@ -15512,12 +15586,14 @@ impl Visit for PlayerCombatRule {
             Self::AttackRequirement(_) => { at(path, "rule", |path| walk.scalar(path, "attack-requirement")); }
             Self::BlockLimit(_) => { at(path, "rule", |path| walk.scalar(path, "block-limit")); }
             Self::AttackLimit(_) => { at(path, "rule", |path| walk.scalar(path, "attack-limit")); }
+            Self::AttackOnly(_) => { at(path, "rule", |path| walk.scalar(path, "attack-only")); }
         }
         match self {
             Self::AttackRestriction(member) => member.visit(path, walk),
             Self::AttackRequirement(member) => member.visit(path, walk),
             Self::BlockLimit(member) => member.visit(path, walk),
             Self::AttackLimit(member) => member.visit(path, walk),
+            Self::AttackOnly(member) => member.visit(path, walk),
         }
     }
 }
@@ -15673,6 +15749,7 @@ impl Visit for Effect {
             Self::CombatRule(_) => { at(path, "effect", |path| walk.scalar(path, "combat-rule")); }
             Self::PlayerCombatRule(_) => { at(path, "effect", |path| walk.scalar(path, "player-combat-rule")); }
             Self::ChooseOption(_) => { at(path, "effect", |path| walk.scalar(path, "choose-option")); }
+            Self::ChooseDirection(_) => { at(path, "effect", |path| walk.scalar(path, "choose-direction")); }
             _ => {}
         }
         match self {
@@ -15837,6 +15914,7 @@ impl Visit for Effect {
             Self::CombatRule(member) => member.visit(path, walk),
             Self::PlayerCombatRule(member) => member.visit(path, walk),
             Self::ChooseOption(member) => member.visit(path, walk),
+            Self::ChooseDirection(member) => member.visit(path, walk),
         }
     }
 }

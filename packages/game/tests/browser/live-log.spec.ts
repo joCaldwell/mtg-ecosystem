@@ -11,7 +11,7 @@ import opening from '../current-opening.ts';
 // would publish this game.
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
-const deck = { commander: catalog.definitions[0].oracle_id, cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
+const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const presentation = readFileSync(new URL('../../fixtures/foundations-opening/presentation.json', import.meta.url));
 const presentationSha = createHash('sha256').update(presentation).digest('hex');
 // LOG_SHOTS=<dir> saves review screenshots (and lets card art load).
@@ -106,7 +106,7 @@ async function host(page: Page) {
 test('the Log tab reads the game from its committed views, by turn and seat', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const { publish, last } = await host(page);
-  await expect(page.getByText('Turn 5', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('Round 3', { exact: false }).first()).toBeVisible();
   // Log sits before Effects in the bar's end group.
   const log = page.getByRole('button', { name: 'Log', exact: true });
   const effects = page.getByRole('button', { name: /^Effects: / });

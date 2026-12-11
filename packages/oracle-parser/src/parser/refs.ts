@@ -3,7 +3,7 @@
 // backtracking — a function either returns a complete node or null.
 
 import { parseLabeledPlayers } from "./friend-or-foe.ts";
-import { parseDefiniteDescription } from "./definite-refs.ts";
+import { parseDefiniteDescription, parseDefiniteExtremum } from "./definite-refs.ts";
 import { parseIndependentFilterList } from "./filter-lists.ts";
 import type {
   Amount, Color, CombatDefender, Comparison, Condition, CounterSpec, Duration, GroupConstraint, ObjectFilter,
@@ -180,7 +180,7 @@ function parseAmountTerm(c: Cursor): Amount | null {
     if (quantity) return quantity;
     const attr = c.attempt(parseAttributeAmount);
     if (attr) return attr;
-    const extremum = parseAttributeExtremum(c);
+    const extremum = parseAttributeExtremum(c) ?? parseReferencedExtremum(c);
     if (extremum) return extremum;
     const opponentCount = parseOpponentCountAmount(c, { parsePlayerRef, isPluralPlayerRef, parsePlayerQualifiers });
     if (opponentCount) return opponentCount;
@@ -273,6 +273,11 @@ function parseAttributeExtremum(c: Cursor): Extract<Amount, { amount: "attribute
     if (!adjective) return null;
     const attribute = c.words("mana", "value") ? "mana-value" : c.word("power", "toughness");
     if (attribute !== "mana-value" && attribute !== "power" && attribute !== "toughness") return null;
+    // "has the least power or is tied for least power among …": the value
+    // comparison already admits every tied object.
+    const stat = attribute === "mana-value" ? ["mana", "value"] : [attribute];
+    c.attempt(c => c.words("or", "is", "tied", "for", "the", adjective, ...stat)
+      || c.words("or", "is", "tied", "for", adjective, ...stat) || null);
     // "The greatest mana value of a commander you own" is the extremum over the
     // objects that description matches, like "among commanders you own".
     const viaAmong = c.word("among") !== null;
@@ -287,6 +292,20 @@ function parseAttributeExtremum(c: Cursor): Extract<Amount, { amount: "attribute
     const first = parseFilter(c);
     const among = first && viaAmong ? (parsePooledFilter(c, first, parseFilter, false) ?? first) : first;
     return among && { amount: "attribute-extremum", extremum: adjective === "greatest" || adjective === "highest" ? "maximum" : "minimum", attribute, among };
+  });
+}
+
+/** "the greatest power among them / those creatures": the extremum over
+ * objects an earlier clause identified (CR 107.2). */
+function parseReferencedExtremum(c: Cursor): Amount | null {
+  return c.attempt((c): Amount | null => {
+    c.word("the");
+    const adjective = c.word("greatest", "highest", "least", "lowest");
+    const attribute = adjective && (c.words("mana", "value") ? "mana-value" : c.word("power", "toughness"));
+    if (!adjective || (attribute !== "mana-value" && attribute !== "power" && attribute !== "toughness") || !c.word("among")) return null;
+    const among = c.word("them") !== null ? { ref: "them" as const } : c.isWord("those") ? parseObjectRef(c) : null;
+    if (!among || (among.ref !== "them" && !(among.ref === "that" && among.plural))) return null;
+    return { amount: "referenced-extremum", extremum: adjective === "greatest" || adjective === "highest" ? "maximum" : "minimum", attribute, among };
   });
 }
 
@@ -1671,6 +1690,15 @@ function parseFilterQualifier(c: Cursor, head: ObjectFilter): ObjectFilter | nul
       return who;
     });
     if (controlledBy) return { controlledBy };
+    // "controlled by the chosen player" is the passive of "<player> controls".
+    const passive = c.attempt((c): ObjectFilter | null => {
+      if (!c.words("controlled", "by") || c.isWord("players")) return null;
+      if (c.words("you")) return { control: "you" };
+      if (c.words("an", "opponent") || c.words("your", "opponents")) return { control: "opponent" };
+      const who = parsePlayerRef(c);
+      return who && { controlledBy: who };
+    });
+    if (passive) return passive;
     // CR 108.3: the owner is fixed, whoever controls the object and whatever
     // zone it is in. "An opponent" / "your opponents" is any opponent of yours.
     if (c.words("an", "opponent", "owns") || c.words("your", "opponents", "own")) return { own: "opponent" };
@@ -1894,24 +1922,25 @@ function parseAbilityConstraint(c: Cursor): ObjectFilter | null {
  * is a member of that pool, unlike "power less than the greatest power". */
 const poolMembers = new WeakSet<PropertyConstraint>();
 
-/** "the creature with the greatest power or tied for the greatest power":
- * every creature whose power equals the greatest power among all creatures
- * (CR 107.2; the tie clause admits each tied creature, which the plain
- * value comparison already does). Only the bare creature head names the
- * compared set unambiguously. */
+/** "the creature with the least power", "target creature you control with
+ * the greatest power", "each creature with the greatest mana value": with no
+ * printed "among", the compared objects are the ones the head describes (CR
+ * 107.2); every tied object matches, which an optional "or tied for the
+ * greatest power" restates. Power and toughness only compare creatures (CR
+ * 208.1); mana value is defined for every object (CR 202.3). A later
+ * qualifier would narrow the object but not the compared set, so the
+ * extremum must close the description. */
 function parseTiedExtremum(c: Cursor, head: ObjectFilter): ObjectFilter | null {
   return c.attempt((c): ObjectFilter | null => {
-    if (Object.keys(head).length !== 1 || head.types?.length !== 1) return null;
-    const [type] = head.types;
+    if (!head.types?.length && !head.cls) return null;
     if (!c.words("with", "the")) return null;
-    const adjective = c.word("greatest", "least");
-    // CR 202.3: mana value is defined for every card and permanent; power
-    // and toughness only compare creatures (CR 208.1).
-    const attribute = adjective && (c.words("mana", "value") ? "mana-value" : type === "creature" ? c.word("power", "toughness") : null);
+    const adjective = c.word("greatest", "least", "highest", "lowest");
+    const attribute = adjective && (c.words("mana", "value") ? "mana-value" : head.types?.includes("creature") ? c.word("power", "toughness") : null);
     if (!adjective || (attribute !== "power" && attribute !== "toughness" && attribute !== "mana-value")) return null;
-    if (attribute === "mana-value" && !["artifact", "creature", "enchantment", "planeswalker"].includes(type)) return null;
-    if (!c.words("or", "tied", "for", "the", adjective, ...(attribute === "mana-value" ? ["mana", "value"] : [attribute]))) return null;
-    const value: Amount = { amount: "attribute-extremum", extremum: adjective === "greatest" ? "maximum" : "minimum", attribute, among: { types: [type] } };
+    const stat = attribute === "mana-value" ? ["mana", "value"] : [attribute];
+    c.attempt(c => c.words("or", "tied", "for", "the", adjective, ...stat) || c.words("or", "tied", "for", adjective, ...stat) || null);
+    if (c.isWord("among", "of", "you", "your", "that", "in", "on", "an", "a", "they", "controlled", "from", "other", "and", "or", "with", "without", "named")) return null;
+    const value: Amount = { amount: "attribute-extremum", extremum: adjective === "greatest" || adjective === "highest" ? "maximum" : "minimum", attribute, among: structuredClone(head) };
     return { properties: [{ property: attribute, comparison: { op: "eq", value } }] };
   });
 }
@@ -2149,6 +2178,16 @@ function parsePlayerBase(c: Cursor): PlayerRef | null {
     const target = c.peek();
     const chosen = parseChosenPlayer(c);
     if (chosen) return chosen;
+    // CR 101.4: "the next player in the chosen direction", "the nearest
+    // opponent in the last chosen direction".
+    const inDirection = c.attempt((c): PlayerRef | null => {
+      if (c.word("the") === null) return null;
+      const seat = c.words("next", "player") ? "next-player" : c.words("nearest", "opponent") ? "nearest-opponent" : null;
+      if (!seat || !c.words("in", "the")) return null;
+      const direction = c.word("last") !== null ? "last-chosen" : "chosen";
+      return c.words("chosen", "direction") ? { player: "in-direction", seat, direction } : null;
+    });
+    if (inDirection) return inDirection;
     if (c.words("a", "player")) return { player: "a-player" };
     if (c.words("your", "team")) return { player: "your-team" };
     if (c.words("each", "player")) return { player: "each-player" };
@@ -2661,7 +2700,8 @@ function parseObjectRefInternal(c: Cursor, groups: boolean): ObjectRef | null {
     });
     if (countedRef) return countedRef;
 
-    const definite = parseDefiniteDescription(c, { parseFilter, number: relatedNumber });
+    const definite = parseDefiniteDescription(c, { parseFilter, number: relatedNumber })
+      ?? parseDefiniteExtremum(c, { parseFilter, number: relatedNumber });
     if (definite) return definite;
 
     // Bare plural filter: "creatures you control" — semantically "each".

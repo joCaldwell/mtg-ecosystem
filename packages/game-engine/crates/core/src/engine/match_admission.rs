@@ -158,10 +158,9 @@ fn validate_deck_colors(
     player: PlayerId,
     id: &str,
     card: &Characteristics,
-    commander: &Characteristics,
+    commander_colors: &[Color],
 ) -> Result<(), MatchAdmissionError> {
-    let (outside_identity, outside_land_colors) =
-        deck_color_violations(card, &commander.color_identity);
+    let (outside_identity, outside_land_colors) = deck_color_violations(card, commander_colors);
     if outside_identity {
         return Err(MatchAdmissionError::ColorIdentity {
             player,
@@ -263,28 +262,56 @@ pub fn validate_pod(
     let mut normalized = config.clone();
     for (seat, deck) in config.decks.iter().enumerate() {
         let player = PlayerId(seat as u8);
-        rules.ban(player, &deck.commander)?;
-        if let PodRules::Profile(profile) = rules
-            && !profile.commanders.contains(&deck.commander)
+        let designated = &deck.commanders;
+        // CR 903.3, 702.124: a reviewed profile designates one commander; a
+        // dynamic deck one, or two joined by a partner ability.
+        let most = match rules {
+            PodRules::Profile(_) => 1,
+            PodRules::Dynamic(_) => 2,
+        };
+        if designated.is_empty()
+            || designated.len() > most
+            || designated.len() == 2 && designated[0] == designated[1]
         {
-            // A commander outside the profile is unsupported here, not illegal.
-            return Err(MatchAdmissionError::UnsupportedCommander {
+            return Err(MatchAdmissionError::CommanderCount {
                 player,
-                oracle_id: deck.commander.clone(),
+                count: designated.len() as u32,
             });
         }
-        let commander = definitions.get(deck.commander.as_str()).ok_or_else(|| {
-            MatchAdmissionError::UnsupportedCommander {
-                player,
-                oracle_id: deck.commander.clone(),
+        let mut identity = BTreeSet::new();
+        let mut cards = Vec::with_capacity(designated.len());
+        for id in designated {
+            rules.ban(player, id)?;
+            if let PodRules::Profile(profile) = rules
+                && !profile.commanders.contains(id)
+            {
+                // A commander outside the profile is unsupported here, not illegal.
+                return Err(MatchAdmissionError::UnsupportedCommander {
+                    player,
+                    oracle_id: id.clone(),
+                });
             }
-        })?;
-        if !commander_eligible(&commander.characteristics) {
+            let d = definitions.get(id.as_str()).ok_or_else(|| {
+                MatchAdmissionError::UnsupportedCommander {
+                    player,
+                    oracle_id: id.clone(),
+                }
+            })?;
+            // CR 903.4, 702.124c: the commanders' combined colour identity.
+            identity.extend(d.characteristics.color_identity.iter().copied());
+            cards.push(*d);
+        }
+        let eligible = match rules {
+            PodRules::Profile(_) => commander_eligible(&cards[0].characteristics),
+            PodRules::Dynamic(_) => super::dynamic_admission::designation_admitted(&cards),
+        };
+        if !eligible {
             return Err(MatchAdmissionError::UnsupportedCommander {
                 player,
-                oracle_id: deck.commander.clone(),
+                oracle_id: designated[0].clone(),
             });
         }
+        let identity = identity.into_iter().collect::<Vec<_>>();
         let mut total = 0u64;
         let mut counts = BTreeMap::<String, u32>::new();
         for row in &deck.cards {
@@ -313,12 +340,11 @@ pub fn validate_pod(
         if total != 100 {
             return Err(MatchAdmissionError::InvalidDeckSize { player, total });
         }
-        let commander_count = counts.get(&deck.commander).copied().unwrap_or(0);
-        if commander_count != 1 {
-            return Err(MatchAdmissionError::CommanderCount {
-                player,
-                count: commander_count,
-            });
+        for id in designated {
+            let count = counts.get(id).copied().unwrap_or(0);
+            if count != 1 {
+                return Err(MatchAdmissionError::CommanderCount { player, count });
+            }
         }
         let mut names = BTreeSet::new();
         for (id, count) in &counts {
@@ -335,7 +361,7 @@ pub fn validate_pod(
                 });
             }
             // Both profile kinds apply CR 903.4 (`ColorIdentityPolicy::CommanderSubset`).
-            validate_deck_colors(player, id, &d.characteristics, &commander.characteristics)?;
+            validate_deck_colors(player, id, &d.characteristics, &identity)?;
         }
         normalized.decks[seat].cards = counts
             .into_iter()
@@ -351,15 +377,10 @@ pub fn validate_pod(
 pub(super) fn physical_match_config(profile: &str, decks: &[Decklist; 4]) -> ScenarioConfig {
     let physical = decks
         .each_ref()
-        .map(|deck| physical_order(std::slice::from_ref(&deck.commander), &deck.cards));
+        .map(|deck| physical_order(&deck.commanders, &deck.cards));
     physical_match_rosters(
         profile,
-        std::array::from_fn(|i| {
-            (
-                std::slice::from_ref(&decks[i].commander),
-                physical[i].as_slice(),
-            )
-        }),
+        std::array::from_fn(|i| (decks[i].commanders.as_slice(), physical[i].as_slice())),
     )
 }
 
@@ -523,7 +544,7 @@ mod tests {
                 |e| matches!(e, E::UnsupportedCard { .. }),
             ),
             (
-                |x| x.decks[0].commander = BEARS.into(),
+                |x| x.decks[0].commanders = vec![BEARS.into()],
                 |e| matches!(e, E::UnsupportedCommander { .. }),
             ),
             (

@@ -6,6 +6,7 @@ import { cardHistory, getLogEntry, markReviewed, unreviewedCount } from "../src/
 import { applyChanges, undo } from "../src/deck/membership.ts";
 import { acceptItems, applyReview, createProposal, undoReview, getProposal, listProposals, pendingItemIds, rejectItems } from "../src/deck/proposals.ts";
 import { ingestCards, toRow } from "../src/ingest.ts";
+import { commanderPair } from "../src/deck/roles.ts";
 import { createSlot, createTag, deleteSlot, getDeck, organizeCard, setDeckCategory } from "../src/deck/service.ts";
 import { OWNER } from "./actors.ts";
 import { tokenPrintings } from "../src/deck/tokens.ts";
@@ -166,6 +167,19 @@ test("commander eligibility admits legendary Vehicles and Spacecraft with a powe
     card("The Eternity Elevator", "Legendary Artifact — Spacecraft"),
     card("The One Ring", "Legendary Artifact"),
   ], [1, 1, 0, 0]);
+});
+
+// CR 702.124: the deck check's pairing matches engine admission.
+test("commander pairs need a shared partner ability, each other's name, a Background, or a Doctor", () => {
+  const c = (name: string, oracle_text: string, type_line = "Legendary Creature — Human") => ({ name, oracle_text, type_line });
+  const survivor = c("A", "Partner—Survivors (You can have two commanders if both have this ability.)");
+  assert.deepEqual([
+    commanderPair(survivor, c("B", "Partner—Survivors")), commanderPair(survivor, c("B", "Partner")),
+    commanderPair(c("Okaun", "Partner with Zndrsplt"), c("Zndrsplt", "Partner with Okaun")),
+    commanderPair(c("Okaun", "Partner with Zndrsplt"), c("Krark", "Partner with Sakashima")),
+    commanderPair(c("A", "Choose a Background"), c("B", "", "Legendary Enchantment — Background")),
+    commanderPair(c("A", "Doctor’s companion"), c("B", "", "Legendary Creature — Time Lord Doctor")),
+  ], ["partner", null, "partner_with", null, "background", "doctors_companion"]);
 });
 
 test("a review applies kept and skipped changes across proposals in one act, and one undo puts them all back", () => {

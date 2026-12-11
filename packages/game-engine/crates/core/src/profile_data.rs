@@ -52,8 +52,9 @@ pub struct DeckEntry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Decklist {
-    /// This physical designation is included in the hundred cards below.
-    pub commander: String,
+    /// CR 903.3, 702.124: one commander, or two joined by a partner ability.
+    /// Each designation is also one of the hundred cards below.
+    pub commanders: Vec<String>,
     pub cards: Vec<DeckEntry>,
 }
 

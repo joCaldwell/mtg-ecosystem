@@ -1897,7 +1897,8 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::CostModification(_)
         | E::BecomeBlocked(_)
         | E::PlayerCombatRule(_)
-        | E::ChooseOption(_) => Err(unlowered(s)),
+        | E::ChooseOption(_)
+        | E::ChooseDirection(_) => Err(unlowered(s)),
     }
 }
 

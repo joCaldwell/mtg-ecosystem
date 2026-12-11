@@ -31,7 +31,7 @@ impl SearchWorldWitness {
                     *cards.entry(card.oracle_id.clone()).or_default() += 1;
                 }
                 Decklist {
-                    commander: String::new(),
+                    commanders: Vec::new(),
                     cards: cards
                         .into_iter()
                         .map(|(oracle_id, count)| DeckEntry { oracle_id, count })

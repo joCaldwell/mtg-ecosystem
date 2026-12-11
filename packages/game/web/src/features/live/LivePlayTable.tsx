@@ -360,15 +360,16 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   };
   // The menu closes once its object has left the stack.
   if (stackMenu && !stackEntry(stackMenu.id)) setStackMenu(null);
-  // Paying a spell's cost: offered mana abilities light their objects and a
+  // Paying a cost: offered mana abilities light their objects and a
   // click activates one. Core's advice previews an auto-pay; confirming it
   // asks the host to pay by that advice, in one round trip.
   // The prompt keeps showing the payment while an answer is in flight; only
   // its actions and lighting need the decision to be current.
   const sources = useMemo(() => asked ? paymentSources(asked, labels, explanation) : null, [asked, labels, explanation]);
   const payStack = asked ? paymentStack(asked, view) : null;
+  const payResolving = !!payStack && !!view.stack.at(-1)?.cast_complete;
   const [run, setRun] = useState<AutoPayRun | null>(null);
-  const [note, setNote] = useState<{ readonly stack: string; readonly text: string } | null>(null);
+  const [note, setNote] = useState<{ readonly stack: string; readonly resolving: boolean; readonly text: string } | null>(null);
   const [adviceRead, setAdviceRead] = useState<AdviceRead | null>(null);
   // The revision of the latest decision's own context.
   const revision = draft && request && draft.request.token === request.token ? draft.context.revision : null;
@@ -387,7 +388,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     hostSent.current = hostKey;
     pilot({ stops: hostStops }).catch(() => undefined);
   }, [hostKey, !!running]);
-  const stopRun = (from: AutoPayRun, text: string) => { setRun((now) => now === from ? null : now); setNote({ stack: from.stack, text }); };
+  const stopRun = (from: AutoPayRun, text: string) => { setRun((now) => now === from ? null : now); setNote({ stack: from.stack, resolving: from.resolving, text }); };
   useEffect(() => {
     if (run && runState === 'stopped') stopRun(run, 'Auto-pay stopped: pay the rest yourself.');
     else if (run && runState === 'done') setRun(null);
@@ -731,7 +732,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       : offeredAdvice?.kind === 'answer' ? answerText(offeredAdvice.answer) : null;
     const auto: RowAction[] = pilot && offeredAdvice && offeredAdvice.kind !== 'none' ? [{ id: 'auto', label: 'Auto-pay', disabled: !current,
       ...(preview ? { title: `Auto-pay: ${preview}` } : {}), onSelect: autoPay }] : [];
-    const stopped = note && note.stack === payStack ? note.text : null;
+    const stopped = note && note.stack === payStack && note.resolving === payResolving ? note.text : null;
     const line = `${costText(shape.cost)}; pool ${poolText(shape.pool)}`;
     // A Spend with one possible answer is one press, Space included.
     const only = onlySpend(shape);
@@ -959,7 +960,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         {...overlay} />
     </div>
     {keysOpen && <LiveKeysDialog onClose={() => setKeysOpen(false)} />}
-    <TableMenu label="Stack object" open={stackMenu !== null} anchor={stackMenu?.anchor ?? null} enter={stackEnter} align="start"
+    <TableMenu label="Stack object" open={stackMenu !== null} anchor={stackMenu?.anchor ?? null} enter={stackEnter} align="start" manual
       onClose={() => setStackMenu(null)} items={stackItems()} />
   </div>;
 }
