@@ -522,7 +522,7 @@ fn player_targetable_by(
     controller: PlayerId,
 ) -> Result<bool, String> {
     // CR 702.11c: in Commander every other player is an opponent.
-    let keywords = txn.player_keywords(player)?;
+    let keywords = txn.player_keywords(player, None)?;
     Ok(!keywords.contains(&KeywordAbility::Shroud)
         && (player == controller || !keywords.contains(&KeywordAbility::Hexproof)))
 }

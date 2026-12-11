@@ -38205,6 +38205,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "keywords": {
+            "description": "CR 702.11c, 702.18a: this player's current keyword abilities, sorted\nwithout duplicates. Absent means the player has none.",
+            "items": {
+              "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
+          },
           "library_count": {
             "format": "uint32",
             "maximum": 9007199254740991,
@@ -56531,6 +56538,13 @@
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
+          },
+          "keywords": {
+            "description": "CR 702.11c, 702.18a: this player's current keyword abilities, sorted\nwithout duplicates. Absent means the player has none.",
+            "items": {
+              "$ref": "#/definitions/KeywordAbility"
+            },
+            "type": "array"
           },
           "library_count": {
             "format": "uint32",

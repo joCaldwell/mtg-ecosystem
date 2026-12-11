@@ -1230,6 +1230,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
     };
     let checked_count =
         |count| u32::try_from(count).map_err(|_| "zone count resource limit".to_string());
+    let sources = index.map(|index| index.static_sources.as_slice());
     Ok(VisiblePlayer {
         monarch: txn.state.rules.monarch == Some(player),
         poison_counters: p.poison_counters.clone(),
@@ -1255,10 +1256,8 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
         restricted_mana: p.restricted_mana.clone(),
         hand_count: checked_count(hand_count)?,
         library_count: checked_count(library_count)?,
-        restrictions: txn.player_restrictions_with_sources(
-            player,
-            index.map(|index| index.static_sources.as_slice()),
-        )?,
+        restrictions: txn.player_restrictions_with_sources(player, sources)?,
+        keywords: txn.player_keywords(player, sources)?,
     })
 }
 fn object_handle_id(
