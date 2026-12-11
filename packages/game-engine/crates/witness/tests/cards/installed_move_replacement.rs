@@ -163,13 +163,13 @@ fn move_filters_and_private_library_top_permissions() {
             "private 0=1; can_cast 2=n; zone 1=B",
         ),
         (
-            "CR 601.2g: paying with the grantor ends the look without undoing the cast",
+            "CR 601.2e-g: sacrificing the grantor ends look but preserves its chosen type for this cast",
             &[
-                record!("994bc16d-fdc6-475c-96df-beeb4d5aa03e"),
-                record!("68e1f7e0-a9b3-437f-8086-0c0cb85f2880"),
+                record!("b81eaa2f-0554-41c6-bdf6-d1cb73b8f56f"),
+                record!("4d18bcba-a346-445e-a182-6cc30b7e066d"),
             ],
-            "any; 0B Mystic Forge; 0L Sol Ring; 0L Island; 0B Krark-Clan Ironworks",
-            "cast 1; mana 3; pickc 0; req; restore; finish; settle",
+            "any; 0H Realmwalker; 0L Grizzly Bears; 0L Island; 0B Ashnod's Altar; 0B Forest*4",
+            "play 0 pay=4..=6 prio; choice; ctype Bear; settle; cast 1; mana 3; pickc 0; req; restore; pay 7; restore; settle",
             "zone 0=G0; zone 1=B; private 0=0",
         ),
         (
@@ -178,6 +178,17 @@ fn move_filters_and_private_library_top_permissions() {
             "any; 0B Radha, Heart of Keld; 0L Forest; 0L Island",
             "chk can_land 1=y; chk can_land 2=n; land 1; req",
             "zone 1=B; private 0=1; can_land 2=n",
+        ),
+        (
+            "CR 702.37c, 708.4: evaluate the colorless face-down spell for the top-card permission",
+            &[
+                record!("994bc16d-fdc6-475c-96df-beeb4d5aa03e"),
+                record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894"),
+                record!("95e66851-7aff-4559-91b4-6b8a95c6e1f8"),
+            ],
+            "any; profile=face-down; 0B Mystic Forge; 0L Thelonite Hermit; 0L Island; 0B Forest*3; 0B Vega, the Watcher; 0L Forest",
+            "chk can_cast 1=n; chk can_cast_down 1=y; cast_down 1; req; restore; chk private 0=0; pay 3..=5; restore; settle",
+            "zone 1=B; face_down 1=y; pt 1=2/2; zone 2=H0; private 0=1",
         ),
     ]);
 }

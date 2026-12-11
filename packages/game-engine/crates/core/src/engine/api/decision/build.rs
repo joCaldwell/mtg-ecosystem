@@ -480,7 +480,7 @@ fn beginning_candidates(
                 }
             }
             // CR 702.37a: a card with morph may also be cast face down.
-            if (hand || command)
+            if (hand || command || library_top)
                 && txn.can_propose_priority_spell(player, id.card, CardFace::Front, true)?
             {
                 actions.push(Action::CastFaceDown { card: id });

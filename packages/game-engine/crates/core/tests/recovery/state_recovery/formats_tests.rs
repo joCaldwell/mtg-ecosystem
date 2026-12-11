@@ -1618,8 +1618,11 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
     let hist_s = r#"[{"id":{"actual":{"occurrence":{"batch":0,"path":[]},"member":0}},"turn":1,"combat":null,"player":0,"fact":{"fact":"life","gain":true,"amount":"2"}},{"id":{"actual":{"occurrence":{"batch":1,"path":[]},"member":0}},"turn":1,"combat":null,"player":0,"fact":{"fact":"created_token"}}]"#;
     ex["trace"]["records"] = json!([j::<TraceRecord>(rec_s)]);
     ex["state"]["history"]["records"] = j(hist_s);
-    ex["state"]["play_permission_uses"] =
-        json!([[{"permission": {"static": obj}, "count": 1}], [], [], []]);
+    let grant = json!({"static": {"source": obj, "key": {"card": obj.card}}});
+    ex["state"]["play_permission_uses"] = json!([[{"permission": grant, "count": 1}], [], [], []]);
+    ex["state"]["stack"][0]["play_permission"] = grant;
+    ex["state"]["stack"][0]["play_permission"]["static"]["selection"] =
+        json!({"chosen": "creature_type", "kind": "Bear"});
     (ex["state"]["monarch"], ex["state"]["stack"][0]["copy_of"]) = (json!(0), json!(0));
     let ce = |p, v: &str| json!({"passed": p, "observed": [{"read": "value", "value": v}]});
     ex["state"]["frames"][0]["frame"]["condition_check"] = ce(true, "2");

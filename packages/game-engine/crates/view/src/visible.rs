@@ -12,7 +12,9 @@ pub struct VisibleCounter {
 }
 
 /// A CR 614.1c choice attached to one public battlefield incarnation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(tag = "chosen", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EntrySelection {
     Color {
