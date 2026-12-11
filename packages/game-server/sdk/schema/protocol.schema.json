@@ -595,23 +595,29 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2h: the greatest `stat` among the objects of a set as the verb\nis performed; zero when the set is empty.",
+            "description": "CR 608.2h: the greatest value of `of` over the members of `over`,\neach bound in turn as `BoundVar { id: var }`; zero when `over` is\nempty. \"The greatest power among creatures you control\" reads a\nstat of each object; \"the greatest number of cards a player\ndiscarded this way\" counts per player.",
             "properties": {
               "amount": {
                 "const": "greatest",
                 "type": "string"
               },
-              "set": {
-                "$ref": "#/definitions/SetExpr"
+              "of": {
+                "$ref": "#/definitions/Amount"
               },
-              "stat": {
-                "$ref": "#/definitions/Stat"
+              "over": {
+                "$ref": "#/definitions/Domain"
+              },
+              "var": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
               }
             },
             "required": [
               "amount",
-              "set",
-              "stat"
+              "var",
+              "over",
+              "of"
             ],
             "type": "object"
           },
@@ -2161,6 +2167,44 @@
         ],
         "type": "string"
       },
+      "Domain": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "over": {
+                "const": "players",
+                "type": "string"
+              },
+              "players": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "over",
+              "players"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "over": {
+                "const": "objects",
+                "type": "string"
+              },
+              "set": {
+                "$ref": "#/definitions/SetExpr"
+              }
+            },
+            "required": [
+              "over",
+              "set"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "EventObjectRole": {
         "description": "The object an event reference names (CR 603.2, 603.10).",
         "oneOf": [
@@ -2954,24 +2998,6 @@
       "Measure": {
         "description": "A measurement read only as an activation begins (CR 602.5); its\nfilters contain only the atoms [`super::check_cond`] admits for it.",
         "oneOf": [
-          {
-            "additionalProperties": false,
-            "description": "CR 102.2-102.3, 109.5: the most phased-in permanents satisfying\n`filter` that any one opponent of the activator controls.",
-            "properties": {
-              "filter": {
-                "$ref": "#/definitions/Pred"
-              },
-              "measure": {
-                "const": "opponent_controls",
-                "type": "string"
-              }
-            },
-            "required": [
-              "measure",
-              "filter"
-            ],
-            "type": "object"
-          },
           {
             "additionalProperties": false,
             "description": "CR 201.2: the most phased-in permanents the activator controls\nsatisfying `filter` that share one name.",
@@ -4531,23 +4557,29 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2h: the greatest `stat` among the objects of a set as the verb\nis performed; zero when the set is empty.",
+            "description": "CR 608.2h: the greatest value of `of` over the members of `over`,\neach bound in turn as `BoundVar { id: var }`; zero when `over` is\nempty. \"The greatest power among creatures you control\" reads a\nstat of each object; \"the greatest number of cards a player\ndiscarded this way\" counts per player.",
             "properties": {
               "amount": {
                 "const": "greatest",
                 "type": "string"
               },
-              "set": {
-                "$ref": "#/definitions/SetExpr"
+              "of": {
+                "$ref": "#/definitions/Amount"
               },
-              "stat": {
-                "$ref": "#/definitions/Stat"
+              "over": {
+                "$ref": "#/definitions/Domain"
+              },
+              "var": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
               }
             },
             "required": [
               "amount",
-              "set",
-              "stat"
+              "var",
+              "over",
+              "of"
             ],
             "type": "object"
           },
@@ -6761,11 +6793,12 @@
         "type": "string"
       },
       "ChosenCostAction": {
-        "description": "CR 118.1, 701.9, 701.13, 701.21, 701.26. Discard takes an owned hand\ncard and exile an owned card from its named zone. Return, tap and\nsacrifice take a controlled battlefield permanent; return puts it into\nits owner's hand (CR 400.3). Written tap also requires it untapped.",
+        "description": "CR 118.1, 701.9, 701.13, 701.20, 701.21, 701.26. Discard and reveal take\nan owned hand card and exile an owned card from its named zone. Return,\ntap and sacrifice take a controlled battlefield permanent; return puts it\ninto its owner's hand (CR 400.3). Written tap also requires it untapped.\nA revealed card stays in its zone (CR 701.20b) and stays revealed until\nthe spell or ability leaves the stack (CR 701.20a).",
         "oneOf": [
           {
             "enum": [
               "discard",
+              "reveal",
               "return_to_hand",
               "sacrifice",
               "tap"
@@ -11282,24 +11315,6 @@
       "Measure": {
         "description": "A measurement read only as an activation begins (CR 602.5); its\nfilters contain only the atoms [`super::check_cond`] admits for it.",
         "oneOf": [
-          {
-            "additionalProperties": false,
-            "description": "CR 102.2-102.3, 109.5: the most phased-in permanents satisfying\n`filter` that any one opponent of the activator controls.",
-            "properties": {
-              "filter": {
-                "$ref": "#/definitions/Pred"
-              },
-              "measure": {
-                "const": "opponent_controls",
-                "type": "string"
-              }
-            },
-            "required": [
-              "measure",
-              "filter"
-            ],
-            "type": "object"
-          },
           {
             "additionalProperties": false,
             "description": "CR 201.2: the most phased-in permanents the activator controls\nsatisfying `filter` that share one name.",
@@ -16814,23 +16829,30 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2h: the greatest `stat` among the objects of a set as the verb\nis performed; zero when the set is empty.",
+            "description": "CR 608.2h: the greatest value of `of` over the members of `over`,\neach bound in turn as `BoundVar { id: var }`; zero when `over` is\nempty. \"The greatest power among creatures you control\" reads a\nstat of each object; \"the greatest number of cards a player\ndiscarded this way\" counts per player.",
             "properties": {
               "amount": {
                 "const": "greatest",
                 "type": "string"
               },
-              "set": {
-                "$ref": "#/definitions/SetExpr"
+              "of": {
+                "$ref": "#/definitions/Amount"
               },
-              "stat": {
-                "$ref": "#/definitions/Stat"
+              "over": {
+                "$ref": "#/definitions/Domain"
+              },
+              "var": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
               }
             },
             "required": [
               "amount",
-              "set",
-              "stat"
+              "var",
+              "over",
+              "of"
             ],
             "type": "object"
           },
@@ -18354,6 +18376,44 @@
         ],
         "type": "string"
       },
+      "Domain": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "over": {
+                "const": "players",
+                "type": "string"
+              },
+              "players": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "over",
+              "players"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "over": {
+                "const": "objects",
+                "type": "string"
+              },
+              "set": {
+                "$ref": "#/definitions/SetExpr"
+              }
+            },
+            "required": [
+              "over",
+              "set"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "EventObjectRole": {
         "description": "The object an event reference names (CR 603.2, 603.10).",
         "oneOf": [
@@ -19317,24 +19377,6 @@
       "Measure": {
         "description": "A measurement read only as an activation begins (CR 602.5); its\nfilters contain only the atoms [`super::check_cond`] admits for it.",
         "oneOf": [
-          {
-            "additionalProperties": false,
-            "description": "CR 102.2-102.3, 109.5: the most phased-in permanents satisfying\n`filter` that any one opponent of the activator controls.",
-            "properties": {
-              "filter": {
-                "$ref": "#/definitions/Pred"
-              },
-              "measure": {
-                "const": "opponent_controls",
-                "type": "string"
-              }
-            },
-            "required": [
-              "measure",
-              "filter"
-            ],
-            "type": "object"
-          },
           {
             "additionalProperties": false,
             "description": "CR 201.2: the most phased-in permanents the activator controls\nsatisfying `filter` that share one name.",
@@ -21213,23 +21255,30 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2h: the greatest `stat` among the objects of a set as the verb\nis performed; zero when the set is empty.",
+            "description": "CR 608.2h: the greatest value of `of` over the members of `over`,\neach bound in turn as `BoundVar { id: var }`; zero when `over` is\nempty. \"The greatest power among creatures you control\" reads a\nstat of each object; \"the greatest number of cards a player\ndiscarded this way\" counts per player.",
             "properties": {
               "amount": {
                 "const": "greatest",
                 "type": "string"
               },
-              "set": {
-                "$ref": "#/definitions/SetExpr"
+              "of": {
+                "$ref": "#/definitions/Amount"
               },
-              "stat": {
-                "$ref": "#/definitions/Stat"
+              "over": {
+                "$ref": "#/definitions/Domain"
+              },
+              "var": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
               }
             },
             "required": [
               "amount",
-              "set",
-              "stat"
+              "var",
+              "over",
+              "of"
             ],
             "type": "object"
           },
@@ -23394,11 +23443,12 @@
         "type": "string"
       },
       "ChosenCostAction": {
-        "description": "CR 118.1, 701.9, 701.13, 701.21, 701.26. Discard takes an owned hand\ncard and exile an owned card from its named zone. Return, tap and\nsacrifice take a controlled battlefield permanent; return puts it into\nits owner's hand (CR 400.3). Written tap also requires it untapped.",
+        "description": "CR 118.1, 701.9, 701.13, 701.20, 701.21, 701.26. Discard and reveal take\nan owned hand card and exile an owned card from its named zone. Return,\ntap and sacrifice take a controlled battlefield permanent; return puts it\ninto its owner's hand (CR 400.3). Written tap also requires it untapped.\nA revealed card stays in its zone (CR 701.20b) and stays revealed until\nthe spell or ability leaves the stack (CR 701.20a).",
         "oneOf": [
           {
             "enum": [
               "discard",
+              "reveal",
               "return_to_hand",
               "sacrifice",
               "tap"
@@ -24141,6 +24191,7 @@
           {
             "enum": [
               "discard",
+              "reveal",
               "return_to_hand",
               "sacrifice",
               "tap"
@@ -28417,24 +28468,6 @@
       "Measure": {
         "description": "A measurement read only as an activation begins (CR 602.5); its\nfilters contain only the atoms [`super::check_cond`] admits for it.",
         "oneOf": [
-          {
-            "additionalProperties": false,
-            "description": "CR 102.2-102.3, 109.5: the most phased-in permanents satisfying\n`filter` that any one opponent of the activator controls.",
-            "properties": {
-              "filter": {
-                "$ref": "#/definitions/Pred"
-              },
-              "measure": {
-                "const": "opponent_controls",
-                "type": "string"
-              }
-            },
-            "required": [
-              "measure",
-              "filter"
-            ],
-            "type": "object"
-          },
           {
             "additionalProperties": false,
             "description": "CR 201.2: the most phased-in permanents the activator controls\nsatisfying `filter` that share one name.",
@@ -37175,23 +37208,30 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2h: the greatest `stat` among the objects of a set as the verb\nis performed; zero when the set is empty.",
+            "description": "CR 608.2h: the greatest value of `of` over the members of `over`,\neach bound in turn as `BoundVar { id: var }`; zero when `over` is\nempty. \"The greatest power among creatures you control\" reads a\nstat of each object; \"the greatest number of cards a player\ndiscarded this way\" counts per player.",
             "properties": {
               "amount": {
                 "const": "greatest",
                 "type": "string"
               },
-              "set": {
-                "$ref": "#/definitions/SetExpr"
+              "of": {
+                "$ref": "#/definitions/Amount"
               },
-              "stat": {
-                "$ref": "#/definitions/Stat"
+              "over": {
+                "$ref": "#/definitions/Domain"
+              },
+              "var": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
               }
             },
             "required": [
               "amount",
-              "set",
-              "stat"
+              "var",
+              "over",
+              "of"
             ],
             "type": "object"
           },
@@ -39356,11 +39396,12 @@
         "type": "string"
       },
       "ChosenCostAction": {
-        "description": "CR 118.1, 701.9, 701.13, 701.21, 701.26. Discard takes an owned hand\ncard and exile an owned card from its named zone. Return, tap and\nsacrifice take a controlled battlefield permanent; return puts it into\nits owner's hand (CR 400.3). Written tap also requires it untapped.",
+        "description": "CR 118.1, 701.9, 701.13, 701.20, 701.21, 701.26. Discard and reveal take\nan owned hand card and exile an owned card from its named zone. Return,\ntap and sacrifice take a controlled battlefield permanent; return puts it\ninto its owner's hand (CR 400.3). Written tap also requires it untapped.\nA revealed card stays in its zone (CR 701.20b) and stays revealed until\nthe spell or ability leaves the stack (CR 701.20a).",
         "oneOf": [
           {
             "enum": [
               "discard",
+              "reveal",
               "return_to_hand",
               "sacrifice",
               "tap"
@@ -40103,6 +40144,7 @@
           {
             "enum": [
               "discard",
+              "reveal",
               "return_to_hand",
               "sacrifice",
               "tap"
@@ -44379,24 +44421,6 @@
       "Measure": {
         "description": "A measurement read only as an activation begins (CR 602.5); its\nfilters contain only the atoms [`super::check_cond`] admits for it.",
         "oneOf": [
-          {
-            "additionalProperties": false,
-            "description": "CR 102.2-102.3, 109.5: the most phased-in permanents satisfying\n`filter` that any one opponent of the activator controls.",
-            "properties": {
-              "filter": {
-                "$ref": "#/definitions/Pred"
-              },
-              "measure": {
-                "const": "opponent_controls",
-                "type": "string"
-              }
-            },
-            "required": [
-              "measure",
-              "filter"
-            ],
-            "type": "object"
-          },
           {
             "additionalProperties": false,
             "description": "CR 201.2: the most phased-in permanents the activator controls\nsatisfying `filter` that share one name.",

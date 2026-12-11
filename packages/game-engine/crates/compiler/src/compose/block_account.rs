@@ -185,14 +185,13 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
     }
     let permanent = permanent(&source.type_line);
     let entry_choices = entry_choices(&typed);
-    let cost_sacrifice = cost_sacrifice(&typed);
+    let cost_object = cost_object(&typed);
     // CR 107.3a: X is announced for the mana cost or a required "pay X life".
     let x_cost = source.mana_cost.contains("{X}")
         || typed.iter().any(|ability| {
             matches!(ability, ast::Ability::AdditionalCost(cost)
                 if cost.optional.is_none() && cost.costs.iter().any(crate::rules::pays_x_life))
         });
-    let linked_exile = linked_exile::pair(&typed);
     let linked_reads: Vec<_> = (0..typed.len())
         .map(|block| linked_exile::read_operands(&typed, block))
         .collect();
@@ -218,9 +217,6 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
         let mut whole = attached_attack.clone();
         whole.extend(omit.map(str::to_owned));
         whole.extend(crate::rules::cast_keyword_operands(typed));
-        if linked_exile.is_some_and(|(_, leave)| leave == block) {
-            whole.extend(linked_exile::RETURN_OPERANDS.map(str::to_owned));
-        }
         whole.extend(linked_reads[block].iter().cloned());
         for operand in &whole {
             paths.omit_subtree(operand);
@@ -241,7 +237,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             permanent,
             x_cost,
             &linked,
-            cost_sacrifice.as_ref(),
+            cost_object.as_ref(),
         ) {
             Ok(refs) => refs,
             Err(decline) => return Ok(Err(decline)),
@@ -330,11 +326,16 @@ fn entry_choices(abilities: &[ast::Ability]) -> Vec<Choice> {
     choices
 }
 
+/// The one object a spell's additional cost records and the event that
+/// acted on it.
+type CostObject = (Choice, ast::ObjectRelationEventResultEvent);
+
 /// CR 601.2b, 601.2h, 118.8: the one object a spell's additional cost
 /// records, when the face's additional costs are exactly one mandatory term
-/// and it sacrifices one selected permanent. Any other term, or more than
-/// one, records no single object "the sacrificed creature" can name.
-fn cost_sacrifice(abilities: &[ast::Ability]) -> Option<Choice> {
+/// and it acts on one selected object. Any other term, or more than one,
+/// records no single object "the sacrificed creature" or "the revealed
+/// card" can name.
+fn cost_object(abilities: &[ast::Ability]) -> Option<CostObject> {
     let mut terms = abilities.iter().enumerate().flat_map(|(block, ability)| {
         let (costs, optional) = match ability {
             ast::Ability::AdditionalCost(cost) => (cost.costs.as_slice(), cost.optional.is_some()),
@@ -346,14 +347,25 @@ fn cost_sacrifice(abilities: &[ast::Ability]) -> Option<Choice> {
             .map(move |(index, cost)| (block, index, cost, optional))
     });
     let (block, index, cost, optional) = terms.next()?;
-    if terms.next().is_some() || optional || !object_evidence::selects_sacrifice(Some(cost), None) {
+    let event = match cost {
+        ast::Cost::Sacrifice(_) | ast::Cost::Reveal(_) => {
+            object_evidence::selected_event(Some(cost), None)?
+        }
+        _ => return None,
+    };
+    if terms.next().is_some() || optional {
         return None;
     }
-    Some(Choice {
-        block,
-        step: format!("/costs/{index}/what"),
-        category: "sacrifice".into(),
-    })
+    let step = format!("/costs/{index}/what");
+    let category = "cost".into();
+    Some((
+        Choice {
+            block,
+            step,
+            category,
+        },
+        event,
+    ))
 }
 
 /// "The chosen" value a carrier names (CR 607.2d).
@@ -1237,6 +1249,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::ManaSymbols(_)
             | A::Minus(_)
             | A::OpponentCount(_)
+            | A::PerPlayerExtremum(_)
             | A::PlayerCount(_)
             | A::Plus(_)
             | A::Product(_)
@@ -1554,7 +1567,7 @@ struct Walker<'a> {
     /// The face's entry choices other blocks make.
     linked: &'a [Choice],
     /// The one object the face's spell additional cost records.
-    cost_sacrifice: Option<&'a Choice>,
+    cost_object: Option<&'a CostObject>,
     /// The choices this block's instructions made so far.
     choices: Vec<Choice>,
     /// The block's typed choices, chosen-value carriers and `{X}` symbols.
@@ -1581,8 +1594,9 @@ struct Walker<'a> {
     left: bool,
     named: Vec<(Named, String)>,
     event_objects: Vec<(String, EventObjectRole)>,
-    /// The selections the block's sacrifices choose (CR 701.21a).
-    sacrificed: Vec<String>,
+    /// The selections the block's sacrifices and single-object costs
+    /// choose, with their event (CR 701.21a, 118.8).
+    selections: Vec<(String, ast::ObjectRelationEventResultEvent)>,
     /// The instructions that moved an object they named, in order.
     moves: Vec<String>,
     /// The objects instructions moved into a library, and those
@@ -1974,7 +1988,7 @@ fn refs(
     permanent: bool,
     x_cost: bool,
     linked: &[Choice],
-    cost_sacrifice: Option<&Choice>,
+    cost_object: Option<&CostObject>,
 ) -> Proof<Vec<RefEntry>> {
     let typed = paths.ability("").ok_or_else(|| no("block:kind"))?;
     let kind = typed.tag();
@@ -2095,7 +2109,7 @@ fn refs(
         copies: vec![],
         delayed: vec![],
         linked,
-        cost_sacrifice,
+        cost_object,
         choices: vec![],
         evidence: &evidence,
         permanent,
@@ -2109,7 +2123,7 @@ fn refs(
         left: trigger.is_some_and(object_evidence::departure),
         named,
         event_objects,
-        sacrificed: vec![],
+        selections: vec![],
         moves: vec![],
         hidden: vec![],
         introduced: vec![],
@@ -3047,8 +3061,8 @@ impl<'a> Walker<'a> {
         }
         let cost = self.paths.cost(path);
         let effect = self.paths.effect(path);
-        if evidence::selects_sacrifice(cost, effect) {
-            self.sacrificed.push(format!("{path}/what"));
+        if let Some(event) = evidence::selected_event(cost, effect) {
+            self.selections.push((format!("{path}/what"), event));
         }
         if !path.is_empty() {
             // CR 113.10: an ability a static grants in quotes is accounted
@@ -3459,14 +3473,30 @@ impl<'a> Walker<'a> {
                     );
                 }
                 // CR 701.21a: "the sacrificed creature" is the one object
-                // the block's sacrifice selected. CR 601.2b, 601.2h: in a
-                // spell, it may instead be the one object the spell's
-                // additional cost recorded, an earlier block of the face.
+                // the block's sacrifice selected; CR 118.8: "the exiled
+                // card" or "the revealed card" the one its cost selected.
+                // CR 601.2b, 601.2h, 701.20a: in a spell, it may instead be
+                // the one object the spell's additional cost recorded, an
+                // earlier block of the face.
                 Reference::Object(ObjectRef::Related(related))
-                    if resolution::contextual_sacrifice(related) =>
+                    if let Some(event) = resolution::contextual_result(related)
+                        && (event == ast::ObjectRelationEventResultEvent::Sacrifice
+                            || self.selections.iter().any(|(step, selected)| {
+                                *selected == event && step.starts_with("/costs/")
+                            })
+                            || self.cost_object.is_some_and(|(_, cost)| *cost == event)) =>
                 {
-                    let cost = self.cost_sacrifice.filter(|_| self.kind == "spell");
-                    let reference = match (self.sacrificed.as_slice(), cost) {
+                    let cost = self
+                        .cost_object
+                        .filter(|(_, cost)| self.kind == "spell" && *cost == event)
+                        .map(|(choice, _)| choice);
+                    let selected: Vec<_> = self
+                        .selections
+                        .iter()
+                        .filter(|(_, selected)| *selected == event)
+                        .map(|(step, _)| step)
+                        .collect();
+                    let reference = match (selected.as_slice(), cost) {
                         ([step], None) => {
                             if !step.starts_with("/costs/")
                                 && !step_of(step).is_some_and(|s| {
@@ -3475,7 +3505,7 @@ impl<'a> Walker<'a> {
                             {
                                 return Err(no("related:sacrificed"));
                             }
-                            step_result(step, StepResultRole::Selection)
+                            step_result(step.as_str(), StepResultRole::Selection)
                         }
                         ([], Some(cost)) => {
                             ResolvedRef::LinkedResult(Box::new(ResolvedRefLinkedResult {
@@ -3557,8 +3587,26 @@ impl<'a> Walker<'a> {
                 // CR 707.12: "the copy" / "the copies" are the objects of
                 // the one earlier copy-card step of this mode.
                 Reference::Object(ObjectRef::CopyResult(_)) => {
-                    let copy = self.copy_card_step(path)?;
+                    let copy = self.earlier_step(path, "ref:copy-result", |effect| {
+                        matches!(effect, ast::Effect::CopyCard(_))
+                    })?;
                     self.refer(path.to_owned(), step_result(&copy, StepResultRole::Objects));
+                }
+                // CR 406.2, 608.2c: "the cards exiled this way" and "the
+                // exiled card" are the objects of the one earlier exile of
+                // this mode.
+                Reference::Object(ObjectRef::Related(related))
+                    if resolution::exile_event_result(related) =>
+                {
+                    let exile = self.earlier_step(path, "ref:related", |effect| match effect {
+                        ast::Effect::Exile(_) => true,
+                        ast::Effect::MoveZone(effect) => effect.to.zone == ast::Zone::Exile,
+                        _ => false,
+                    })?;
+                    self.refer(
+                        path.to_owned(),
+                        step_result(&exile, StepResultRole::Objects),
+                    );
                 }
                 _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
             }
@@ -4055,7 +4103,14 @@ impl<'a> Walker<'a> {
     /// exile it instead." right after a sentence that casts a card while
     /// resolving, "that spell" is the spell that cast made.
     /// The one copy-card step of `path`'s mode before `path`.
-    fn copy_card_step(&self, path: &str) -> Proof<String> {
+    /// The one top-level step of `path`'s mode before it whose effect
+    /// `matches`.
+    fn earlier_step(
+        &self,
+        path: &str,
+        reason: &str,
+        matches: impl Fn(&ast::Effect) -> bool,
+    ) -> Proof<String> {
         let (mode, _) = mode_split(path);
         let mut copies = vec![];
         for sentence in (0..)
@@ -4066,7 +4121,7 @@ impl<'a> Walker<'a> {
                 .map(|k| format!("{sentence}/steps/{k}"))
                 .take_while(|step| self.paths.effect(step).is_some())
             {
-                if matches!(self.paths.effect(&step), Some(ast::Effect::CopyCard(_)))
+                if self.paths.effect(&step).is_some_and(&matches)
                     && after(&step, path)
                     && !path.starts_with(&format!("{step}/"))
                 {
@@ -4074,8 +4129,8 @@ impl<'a> Walker<'a> {
                 }
             }
         }
-        let [copy] = <[String; 1]>::try_from(copies).map_err(|_| no("ref:copy-result"))?;
-        Ok(copy)
+        let [step] = <[String; 1]>::try_from(copies).map_err(|_| no(reason))?;
+        Ok(step)
     }
 
     fn cast_spell(&self, path: &str) -> Option<String> {

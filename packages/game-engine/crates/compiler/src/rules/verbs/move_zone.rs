@@ -78,15 +78,16 @@ pub(super) fn lower(
             return Err(step("move-zone", "battlefield_entry_modifier"));
         }
         // CR 607.2a, 110.2a: the cards linked to the source enter under
-        // your control.
+        // your control, or each under its owner's control.
         if crate::compose::linked_exile::read(what) {
             // A tapped entry from exile is not executed (exec/library.rs).
-            if matches!(controller, Some(ast::EffectMoveZoneController::Owner))
-                || *tapped == Some(true)
-            {
+            if *tapped == Some(true) {
                 return Err(step("move-zone", "battlefield_entry_modifier"));
             }
             uncountered()?;
+            if matches!(controller, Some(ast::EffectMoveZoneController::Owner)) {
+                return Ok(cx.act(Verb::ReturnFromLinkedExile));
+            }
             return Ok(cx.act(Verb::Move {
                 what: SetExpr::LinkedExile {},
                 to: Destination::Battlefield {
