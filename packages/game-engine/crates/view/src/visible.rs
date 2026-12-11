@@ -142,6 +142,11 @@ pub enum VisibleTriggerAbility<O = ObjectHandle, E = EffectHandle> {
     Rule {
         label: String,
     },
+    /// CR 114.4: an emblem's triggered ability, labelled by the line that
+    /// created the emblem.
+    Emblem {
+        label: String,
+    },
 }
 impl<O, E> VisibleTriggerAbility<O, E> {
     pub fn map_handles<T, F>(
@@ -173,6 +178,7 @@ impl<O, E> VisibleTriggerAbility<O, E> {
             },
             Self::Followup {} => VisibleTriggerAbility::Followup {},
             Self::Rule { label } => VisibleTriggerAbility::Rule { label },
+            Self::Emblem { label } => VisibleTriggerAbility::Emblem { label },
         }
     }
 }
@@ -260,6 +266,10 @@ pub struct VisiblePlayer<O = ObjectHandle> {
     /// Absent means the server proved no such rule applies.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restrictions: Vec<mtg_contracts::kir::PlayerAction>,
+    /// CR 702.11c, 702.18a: this player's current keyword abilities, sorted
+    /// without duplicates. Absent means the player has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<KeywordAbility>,
 }
 impl<O> VisiblePlayer<O> {
     /// The whole visible pool by color, restricted units included.
@@ -286,6 +296,7 @@ impl<O> VisiblePlayer<O> {
             hand_count: self.hand_count,
             library_count: self.library_count,
             restrictions: self.restrictions,
+            keywords: self.keywords,
         }
     }
 }
@@ -472,6 +483,15 @@ impl<H, E> VisibleObject<H, E> {
             tapped: self.tapped,
         }
     }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleEmblem {
+    pub owner: PlayerId,
+    /// Oracle identity of the face that created the emblem.
+    pub creator: String,
+    /// Printed text of the creating ability, including the emblem's quotes.
+    pub abilities: Vec<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -704,6 +724,9 @@ pub struct PermittedView<O = ObjectHandle> {
     /// first, for every seat alike; each shows its ballots as they are cast.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub votes: Vec<Vote>,
+    /// CR 114.2, 400.2: public command-zone emblems in creation order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub emblems: Vec<VisibleEmblem>,
     pub combat: Vec<VisibleAttacker<O>>,
     pub viewer: PlayerId,
     pub active: Option<PlayerId>,

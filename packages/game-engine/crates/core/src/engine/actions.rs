@@ -555,12 +555,12 @@ fn announced_target_legality(txn: &RulesTxn, entry: &StackInstance) -> Result<Ve
             })
             .collect())
     } else if !entry.player_targets.is_empty() {
-        Ok(entry
+        entry
             .player_targets
             .iter()
             .enumerate()
             .map(|(slot, p)| txn.player_target_legal(entry, slot, *p))
-            .collect())
+            .collect()
     } else {
         entry
             .targets
@@ -618,7 +618,10 @@ fn validate_activation(
             }
             FunctioningZone::Hand => !txn.hand_activation_source_payable(player, object),
             FunctioningZone::Graveyard => !txn.graveyard_activation_source_payable(player, object),
-            FunctioningZone::Stack | FunctioningZone::Any => true,
+            FunctioningZone::Stack
+            | FunctioningZone::Exile
+            | FunctioningZone::Any
+            | FunctioningZone::Command => true,
         }
     {
         return Err("invalid activated ability source/permission".into());

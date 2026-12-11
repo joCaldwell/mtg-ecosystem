@@ -69,7 +69,7 @@ export function presetName(stops: PriorityStops): string {
 
 /** A trigger rule's key: what identifies one triggered ability across its
  * appearances (CR 603), from the stack entry's public `triggered` origin.
- * Follow-up triggers carry no index, so they get no key. */
+ * Follow-up and emblem triggers carry no index, so they get no key. */
 export type TriggerKey =
   | { readonly origin: 'intrinsic'; readonly oracle: string; readonly index: number }
   | { readonly origin: 'granted'; readonly oracle: string; readonly static: number; readonly change: number }

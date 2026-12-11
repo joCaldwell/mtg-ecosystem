@@ -447,7 +447,13 @@ fn current_keywords_with_sources(
     } else {
         txn.copiable_keywords(object)?
     };
-    if !present {
+    // CR 400.7a, 611.2c: a captured spell already has its grant on
+    // the stack. CR 122.1b: keyword counters also work on exiled cards.
+    if !present
+        && !txn
+            .current(object)
+            .is_ok_and(|o| matches!(o.zone, Zone::Stack | Zone::Exile))
+    {
         return Ok(keywords);
     }
     let (rows, forbidden) = txn.ability_rows(object, sources)?;
@@ -522,7 +528,7 @@ fn player_targetable_by(
     controller: PlayerId,
 ) -> Result<bool, String> {
     // CR 702.11c: in Commander every other player is an opponent.
-    let keywords = txn.player_keywords(player)?;
+    let keywords = txn.player_keywords(player, None)?;
     Ok(!keywords.contains(&KeywordAbility::Shroud)
         && (player == controller || !keywords.contains(&KeywordAbility::Hexproof)))
 }
@@ -548,7 +554,7 @@ fn entity_target_legal(
         .is_ok_and(|p| p.uses_mixed_entity_targets())
     {
         return match target {
-            TargetEntity::Player { player } => Ok(txn.player_target_legal(entry, slot, player)),
+            TargetEntity::Player { player } => txn.player_target_legal(entry, slot, player),
             TargetEntity::Object { object } => txn.object_target_legal(entry, slot, object),
         };
     }

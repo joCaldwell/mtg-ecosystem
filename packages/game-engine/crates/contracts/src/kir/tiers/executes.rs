@@ -368,7 +368,7 @@ fn validate_program(
                 [Instruction::Kernel {
                     node: kir::Node::Do(kir::Verb::Move {
                         what: kir::SetExpr::Captured {},
-                        to: kir::Destination::Exile,
+                        to: kir::Destination::Exile { .. },
                     }),
                     ..
                 }]
@@ -533,7 +533,7 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
         }
         Verb::Move {
             what: SetExpr::One { object },
-            to: Destination::OwnerHand | Destination::Exile,
+            to: Destination::OwnerHand | Destination::Exile { .. },
         } => object,
         _ => return None,
     };
@@ -776,7 +776,7 @@ fn validate_target_bindings(
             Some(verb) if verb.temporary_modification().is_some() => battlefield,
             Some(kir::Verb::Damage { .. }) => battlefield && context == Some(Context::Spell),
             Some(kir::Verb::Move {
-                to: kir::Destination::OwnerHand | kir::Destination::Exile,
+                to: kir::Destination::OwnerHand | kir::Destination::Exile { .. },
                 ..
             }) => graveyard,
             _ => false,
@@ -1377,19 +1377,31 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     }
     // CR 113.6m: the event names the zone, unless the effect moves the
     // card out of its graveyard.
+    // CR 702.62a: an exile ability observes a game event from exile.
     let zone = if a.moves_own_graveyard_card() {
         FunctioningZone::Graveyard
+    } else if a.functioning_zone == FunctioningZone::Exile
+        && pattern.functioning_zone() == Some(FunctioningZone::Battlefield)
+        && !pattern.looks_back()
+    {
+        FunctioningZone::Exile
     } else {
         pattern.functioning_zone().expect("checked event zone")
     };
     let source_kind = match zone {
         // CR 702.85a, 305.9: any spell, never a land.
         FunctioningZone::Stack => kind != CardKind::Land,
-        FunctioningZone::Battlefield | FunctioningZone::Graveyard => !matches!(
+        // CR 113.6k/m, 702.29c: self-discard and own-graveyard moves
+        // also function on instant and sorcery cards.
+        FunctioningZone::Graveyard => kind != CardKind::Planeswalker,
+        FunctioningZone::Battlefield => !matches!(
             kind,
             CardKind::Instant | CardKind::Sorcery | CardKind::Planeswalker
         ),
-        FunctioningZone::Hand | FunctioningZone::Any => false,
+        // CR 702.62a: a card in exile, of any kind.
+        FunctioningZone::Exile => true,
+        // CR 114.4: only an emblem's ability functions in the command zone.
+        FunctioningZone::Hand | FunctioningZone::Any | FunctioningZone::Command => false,
     };
     if a.functioning_zone != zone || !source_kind {
         return cell("trigger", format!("{key}:source"));
@@ -1441,6 +1453,19 @@ fn keyword(d: &Definition, k: KeywordAbility) -> bool {
     // an instant or another noncreature object that can deal damage.
     if matches!(k, K::Wither | K::Infect) {
         return true;
+    }
+    // CR 702.62a-b: suspend marks the card its time-counter exile action
+    // made suspended; every card type with a spell has one.
+    if k == K::Suspend {
+        return d.hand_exile.as_ref().is_some_and(|a| {
+            matches!(
+                a.exiled,
+                crate::HandExiled::WithCounters {
+                    counter: crate::kir::CounterKind::Time,
+                    ..
+                }
+            )
+        });
     }
     let kind = if d.characteristics.subtypes == ["Vehicle"] {
         CardKind::Creature
@@ -2082,9 +2107,6 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                         FunctioningZone::Hand | FunctioningZone::Graveyard
                     )
                 })
-                && d.triggered
-                    .iter()
-                    .all(|ability| ability.condition.pattern().casts_source())
                 && d.mana_abilities.is_empty()
                 && d.spell.as_ref().is_some_and(|p| p.timing == cast_timing)
         }
@@ -2195,21 +2217,29 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     {
         return cell("keyword", "morph");
     }
-    // CR 702.143a, 118.9: a one-face spell card foretold for fixed mana and
-    // cast from exile for fixed mana in place of a cost with no X or hybrid
-    // choice, and no other alternative cost to announce with it.
+    // CR 702.143a, 118.9, 702.62a: a one-face spell card exiled from hand
+    // for fixed mana, foretold to be cast from exile for fixed mana or
+    // exiled with time counters, with no X or hybrid choice and no other
+    // alternative cost to announce with it.
     if let Some(action) = &d.hand_exile
         && (d.spell.is_none()
             || d.back_face.is_some()
             || d.cost_announces_x()
             || !c.hybrid_mana.is_empty()
             || d.alternative_cost.is_some()
-            || action.designation != ExileDesignation::Foretold
-            || [&action.cost, &action.cast_cost]
-                .into_iter()
+            || matches!(&action.exiled, HandExiled::WithCounters { counter, amount }
+                if *counter != kir::CounterKind::Time || *amount == 0)
+            || std::iter::once(&action.cost)
+                .chain(action.cast_cost())
                 .any(|cost| cost.generic.is_negative() || cost.colored.contains(&Color::C)))
     {
-        return cell("keyword", "foretell");
+        return cell(
+            "keyword",
+            match action.exiled {
+                HandExiled::Foretold { .. } => "foretell",
+                HandExiled::WithCounters { .. } => "hand_exile:counters",
+            },
+        );
     }
     // CR 702.81a: retrace is a graveyard permission of an instant or sorcery
     // without another graveyard route; its cast announces no X.
@@ -2462,6 +2492,15 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     }
     for a in &d.static_abilities {
         a.validate_static(d)?;
+    }
+    // CR 114.4: an emblem's static is checked as the same static of its
+    // creator on the battlefield would be.
+    for a in d.emblem_statics() {
+        crate::StaticAbility {
+            functioning_zone: FunctioningZone::Battlefield,
+            effect: a.effect.clone(),
+        }
+        .validate_static(d)?;
     }
     activation_surfaces(d)?;
     u32::try_from(d.triggered.len()).map_err(|_| "trigger ability index limit")?;

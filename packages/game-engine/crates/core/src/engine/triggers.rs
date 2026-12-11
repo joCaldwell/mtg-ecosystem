@@ -1143,7 +1143,7 @@ struct ActualTriggerContext<'a> {
     all: &'a [Vec<Actual>],
     public_order: &'a [ObjectId],
     member: Option<WitnessMember>,
-    seen: &'a mut BTreeSet<(WitnessMember, ObjectId, EffectiveTriggerAbility)>,
+    seen: &'a mut BTreeSet<(WitnessMember, Option<ObjectId>, EffectiveTriggerAbility)>,
 }
 
 impl TriggerEventWitness {
@@ -1781,6 +1781,14 @@ fn counter_pattern_holds(
     you: PlayerId,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
+    // CR 109.2, 702.62a: a permanent filter never sees an exiled
+    // card. A threshold on the source observes its own incarnation.
+    if facts.facts.zone != Zone::Battlefield
+        && !matches!(pattern,
+        EventPattern::CounterThreshold { object, .. } if *object == Pred::source())
+    {
+        return false;
+    }
     let (pred, counter) = match pattern {
         EventPattern::CounterThreshold {
             object,
@@ -2090,13 +2098,22 @@ pub enum EffectiveTriggerAbility {
         grant: ability_layers::GrantKey,
         key: copiable_identity::ValuesKey,
     },
+    /// CR 114.4, 113.8: the `index`th triggered ability of the emblem its
+    /// timestamp names, controlled by the emblem's owner (CR 109.4c).
+    Emblem {
+        emblem: u64,
+        index: u32,
+    },
 }
 impl EffectiveTriggerAbility {
     /// The grant a granted trigger names (CR 113.10a).
     pub(in crate::engine) fn granted(self) -> Option<ability_layers::GrantKey> {
         match self {
             Self::Granted { grant, .. } => Some(grant),
-            Self::Intrinsic { .. } | Self::Followup { .. } | Self::Rule { .. } => None,
+            Self::Intrinsic { .. }
+            | Self::Followup { .. }
+            | Self::Rule { .. }
+            | Self::Emblem { .. } => None,
         }
     }
 

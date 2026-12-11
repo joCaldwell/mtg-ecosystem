@@ -423,6 +423,10 @@ fn stable_production(
     offered: &BTreeSet<&String>,
     work: &mut Work,
 ) -> Option<bool> {
+    // CR 114.4: card rows alone cannot prove that production is stable.
+    if !view.emblems.is_empty() {
+        return None;
+    }
     for object in &view.objects {
         work.charge(1)?;
         if !relevant_zone(&object.zone)
@@ -551,7 +555,10 @@ fn functions_in(functioning: FunctioningZone, zone: &Zone) -> bool {
         FunctioningZone::Graveyard => matches!(zone, Zone::Graveyard { .. }),
         FunctioningZone::Stack => *zone == Zone::Stack,
         FunctioningZone::Hand => matches!(zone, Zone::Hand { .. }),
+        FunctioningZone::Exile => *zone == Zone::Exile,
         FunctioningZone::Any => true,
+        // CR 114.4: only an emblem's abilities, never an object's.
+        FunctioningZone::Command => false,
     }
 }
 

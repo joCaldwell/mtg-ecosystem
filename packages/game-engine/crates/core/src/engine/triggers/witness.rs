@@ -128,54 +128,105 @@ fn collect_pass(
     // Visit the newly disclosed group as a block. Substituting its members
     // into the object table's slots would expose their former private IDs
     // through the positions of already public observers.
-    for object in observers
+    let turned_face_up = matches!(&witness, TriggerEventWitness::TurnedFaceUp { .. });
+    enum Holder<'a> {
+        Card(&'a Object),
+        Emblem(&'a emblems::Emblem),
+    }
+    let objects = observers
         .state
         .rules
         .objects
         .values()
         .filter(|object| !public_order.contains(&object.id))
         .chain(wave)
-        .filter(|o| {
-            !matches!(&witness, TriggerEventWitness::TurnedFaceUp { .. }) || Some(o.id) == subject
-        })
-    {
-        // CR 113.6m, 702.29c: a card in a graveyard observes through its
-        // graveyard abilities (a discarded card's among them), under its
-        // owner's control (CR 108.4a, 603.3a).
-        let you = match object.zone {
-            Zone::Graveyard { owner }
-                if observers
-                    .copiable_definition(object.id)?
-                    .triggered
-                    .iter()
-                    .any(|ability| ability.functioning_zone == FunctioningZone::Graveyard) =>
-            {
-                owner
+        .filter(|o| !turned_face_up || Some(o.id) == subject)
+        .map(Holder::Card);
+    // CR 114.4: each emblem observes from the command zone.
+    let emblems = observers
+        .state
+        .rules
+        .emblems
+        .iter()
+        .filter(|_| !turned_face_up)
+        .map(Holder::Emblem);
+    for holder in objects.chain(emblems) {
+        let (object, you, abilities) = match holder {
+            // CR 113.6m, 702.29c: a card in a graveyard observes through its
+            // graveyard abilities (a discarded card's among them), under its
+            // owner's control (CR 108.4a, 603.3a).
+            Holder::Card(object) => {
+                let you = match object.zone {
+                    Zone::Graveyard { owner }
+                        if observers
+                            .copiable_definition(object.id)?
+                            .triggered
+                            .iter()
+                            .any(|ability| {
+                                ability.functioning_zone == FunctioningZone::Graveyard
+                            }) =>
+                    {
+                        owner
+                    }
+                    // CR 702.62a, 108.4a: a face-up exiled card observes
+                    // through its exile abilities under its owner.
+                    Zone::Exile
+                        if object.exiled_face_down.is_none()
+                            && observers
+                                .copiable_definition(object.id)?
+                                .triggered
+                                .iter()
+                                .any(|ability| {
+                                    ability.functioning_zone == FunctioningZone::Exile
+                                }) =>
+                    {
+                        observers
+                            .state
+                            .rules
+                            .cards
+                            .get(&object.id.card)
+                            .ok_or("missing exiled card")?
+                            .owner
+                    }
+                    _ if object.present_on_battlefield() || Some(object.id) == cast_source => {
+                        object.controller
+                    }
+                    _ => continue,
+                };
+                // CR 113.10, 603.10: the abilities the object has when the
+                // observers read it, printed and granted.
+                (
+                    Some(object),
+                    you,
+                    observers.object_triggered_abilities(object.id)?,
+                )
             }
-            _ if object.present_on_battlefield() || Some(object.id) == cast_source => {
-                object.controller
-            }
-            _ => continue,
+            // CR 109.4c: an emblem's owner controls its abilities.
+            Holder::Emblem(emblem) => (
+                None,
+                emblem.owner,
+                observers.emblem_triggered_abilities(emblem)?,
+            ),
         };
-        let attached_player = match object.attached_to {
+        let attached_player = match object.and_then(|object| object.attached_to) {
             Some(AttachmentHost::Player { player }) => Some(player),
             _ => None,
         };
         let identity = |r: &Ref| match r {
-            Ref::Source => Some(object.id),
-            Ref::AttachedTo => object.attached_to.and_then(AttachmentHost::object),
+            Ref::Source => object.map(|object| object.id),
+            Ref::AttachedTo => object
+                .and_then(|object| object.attached_to)
+                .and_then(AttachmentHost::object),
             _ => None,
         };
-        // CR 113.10, 603.10: the abilities the object has when the
-        // observers read it, printed and granted.
         // CR 607.2d: the observer's linked chosen type. With none, the
         // unsubstituted term reads Unknown and matches nothing.
         let chosen = object
-            .entry_selection
+            .and_then(|object| object.entry_selection)
             .and_then(|selection| selection.chosen_type());
-        for (ability, definition) in observers.object_triggered_abilities(object.id)? {
+        for (ability, definition) in abilities {
             for pattern in definition.condition.pattern().alternatives() {
-                if pattern.casts_source() != (object.zone == Zone::Stack)
+                if pattern.casts_source() != object.is_some_and(|object| object.zone == Zone::Stack)
                     || split.is_some_and(|back| pattern.looks_back() != back)
                 {
                     continue;
@@ -206,12 +257,14 @@ fn collect_pass(
                 let use_key = definition
                     .condition
                     .once_each_turn()
-                    .then(|| match ability {
-                        EffectiveTriggerAbility::Intrinsic { index } => Ok(TriggerUse {
-                            source: object.id,
-                            key: observers.values_key(object.id)?,
-                            ability: index,
-                        }),
+                    .then(|| match (ability, object) {
+                        (EffectiveTriggerAbility::Intrinsic { index }, Some(object)) => {
+                            Ok(TriggerUse {
+                                source: object.id,
+                                key: observers.values_key(object.id)?,
+                                ability: index,
+                            })
+                        }
                         _ => Err("trigger limit outside a printed ability".to_string()),
                     })
                     .transpose()?;
@@ -219,12 +272,16 @@ fn collect_pass(
                     && use_key.is_none_or(|key| !txn.state.rules.trigger_uses.contains(&key))
                     // CR 102.1, 500.1: "during your turn".
                     && (!definition.condition.your_turn() || txn.state.rules.active == Some(you))
-                    && matches!(
-                        (definition.functioning_zone, object.zone),
-                        (FunctioningZone::Battlefield, Zone::Battlefield)
-                            | (FunctioningZone::Stack, Zone::Stack)
-                            | (FunctioningZone::Graveyard, Zone::Graveyard { .. })
-                    )
+                    && match object {
+                        Some(object) => matches!(
+                            (definition.functioning_zone, object.zone),
+                            (FunctioningZone::Battlefield, Zone::Battlefield)
+                                | (FunctioningZone::Stack, Zone::Stack)
+                                | (FunctioningZone::Exile, Zone::Exile)
+                                | (FunctioningZone::Graveyard, Zone::Graveyard { .. })
+                        ),
+                        None => definition.functioning_zone == FunctioningZone::Command,
+                    }
                     && observers.is_live(you)
                 {
                     let mut matched_witness = entry_witness.unwrap_or_else(|| witness.clone());
@@ -369,12 +426,17 @@ fn collect_pass(
                             _ => {}
                         }
                     }
-                    let source_facts = observers.object_before(object.id)?;
+                    let source_facts = object
+                        .map(|object| observers.object_before(object.id))
+                        .transpose()?;
                     let member_key = before.as_deref().and_then(|context| {
-                        context
-                            .member
-                            .as_ref()
-                            .map(|member| (member.clone(), source_facts.object, ability))
+                        context.member.as_ref().map(|member| {
+                            (
+                                member.clone(),
+                                source_facts.as_ref().map(|facts| facts.object),
+                                ability,
+                            )
+                        })
                     });
                     if let (Some(context), Some(key)) = (&before, &member_key)
                         && context.seen.contains(key)
@@ -396,7 +458,7 @@ fn collect_pass(
                         ..
                     } = pattern
                         && let Some(change) = matched_witness.shared_counter_change()
-                        && let CounterHolder::Permanent { object: holder, .. } = change.holder
+                        && let CounterHolder::Object { object: holder, .. } = change.holder
                     {
                         let occurrence = before
                             .as_deref()
@@ -436,10 +498,13 @@ fn collect_pass(
                                 condition,
                                 &TriggerInstance {
                                     ability,
-                                    source: Some(object.id),
-                                    key: observers.fact_key(&source_facts)?,
+                                    source: object.map(|object| object.id),
+                                    key: match &source_facts {
+                                        Some(facts) => observers.fact_key(facts)?,
+                                        None => None,
+                                    },
                                     controller: you,
-                                    source_facts: Some(&source_facts),
+                                    source_facts: source_facts.as_ref(),
                                     witness: &matched_witness,
                                     binding: &binding,
                                 },
@@ -458,8 +523,11 @@ fn collect_pass(
                     };
                     if let Some(check) = &match_condition {
                         txn.record_event(Event::TriggerConditionChecked {
-                            source: source_facts.object,
-                            controller: source_facts.controller,
+                            source: source_facts
+                                .as_ref()
+                                .ok_or("trigger match condition needs a card source")?
+                                .object,
+                            controller: you,
                             ability,
                             stage: InterveningStage::Match {
                                 occurrence: event.clone(),
@@ -489,9 +557,11 @@ fn collect_pass(
                     // additional-triggers static. "Triggers only once each
                     // turn" caps that count at one (CR 101.2: the "can't"
                     // beats the extra triggers).
-                    let times = match use_key {
-                        Some(_) => 1,
-                        None => {
+                    // CR 603.2d: an emblem is no permanent, so no
+                    // additional-triggers static reaches it.
+                    let times = match (use_key, object) {
+                        (Some(_), _) | (None, None) => 1,
+                        (None, Some(object)) => {
                             1 + additional_triggers(
                                 after,
                                 &mut additional,
@@ -552,7 +622,7 @@ fn collect_pass(
                         txn.enqueue_trigger(
                             ability,
                             you,
-                            Some(source_facts),
+                            source_facts,
                             grantor,
                             death_controller,
                             match_condition,
@@ -591,7 +661,8 @@ struct EventReads {
 
 /// The permanent or card a pattern is tested for, and its controller.
 struct Observer<'a> {
-    object: &'a Object,
+    /// `None` for an emblem (CR 114.5).
+    object: Option<&'a Object>,
     you: PlayerId,
     attached_player: Option<PlayerId>,
     /// The pattern's ability binds the entering object (CR 603.6a).
@@ -746,7 +817,7 @@ fn pattern_holds(
             matches!(&witness, TriggerEventWitness::SpellCast { cast }
                 if player_in(caster, Some(cast.caster), you)
                     && cast_zone_holds(*from, *not_from, cast.cast_from, you)
-                    && (!*targets_source || cast.targets.contains(&object.id))
+                    && (!*targets_source || object.is_some_and(|object| cast.targets.contains(&object.id)))
                     // CR 601.2c, 115.9b: a targeted permanent as
                     // cast; a card in another zone, or a target
                     // that left while costs were paid, is none.
@@ -1060,7 +1131,7 @@ fn additional_triggers<'a>(
             continue;
         }
         let observer = Observer {
-            object: source,
+            object: Some(source),
             you: source.controller,
             attached_player: None,
             entered_role: false,

@@ -6,7 +6,7 @@ use mtg_contracts::kir::{
 impl RulesTxn {
     /// CR 613.7m: the APNAP rank a static source's timestamp was given.
     #[inline]
-    pub(super) fn source_rank(&self, source: ObjectId) -> u8 {
+    pub(in crate::engine) fn source_rank(&self, source: ability_layers::StaticSource) -> u8 {
         source_rank(self, source)
     }
 
@@ -354,7 +354,7 @@ impl RulesTxn {
         target: ObjectId,
         layer: Layer,
         sources: Option<&'a [CardId]>,
-    ) -> Result<Vec<StaticChange<'a, ObjectId>>, String> {
+    ) -> Result<Vec<StaticChange<'a, ability_layers::StaticSource>>, String> {
         static_changes_by_source(self, target, layer, sources)
     }
 
@@ -473,8 +473,9 @@ impl RulesTxn {
     pub(in crate::engine) fn player_keywords(
         &self,
         player: PlayerId,
+        sources: Option<&[CardId]>,
     ) -> Result<Vec<KeywordAbility>, String> {
-        player_keywords(self, player)
+        player_keywords(self, player, sources)
     }
 
     /// CR 101.2: whether `player` can't take `action` now. Every place the
@@ -573,8 +574,13 @@ fn resolved_changes(
     resolved_effect_changes(txn, object).map(|(effect, _, change)| (effect.timestamp, change))
 }
 
-fn source_rank(txn: &RulesTxn, source: ObjectId) -> u8 {
-    txn.current(source).map_or(0, |o| o.keyword_rank)
+fn source_rank(txn: &RulesTxn, source: ability_layers::StaticSource) -> u8 {
+    // An emblem's timestamp is its own (CR 613.7a), so it ties nothing.
+    source
+        .object()
+        .ok()
+        .and_then(|source| txn.current(source).ok())
+        .map_or(0, |o| o.keyword_rank)
 }
 
 fn resolved_effect_changes(
@@ -1362,7 +1368,7 @@ fn static_changes_by_source<'a>(
     target: ObjectId,
     layer: Layer,
     sources: Option<&'a [CardId]>,
-) -> Result<Vec<StaticChange<'a, ObjectId>>, String> {
+) -> Result<Vec<StaticChange<'a, ability_layers::StaticSource>>, String> {
     Ok(txn
         .static_changes_bound(target, layer, sources)?
         .into_iter()
@@ -1463,6 +1469,52 @@ fn static_changes_bound<'a>(
                             change,
                             affects.member(),
                         )
+                    }),
+            );
+        }
+    }
+    // CR 114.4: an emblem's static applies to battlefield permanents with
+    // no condition, and nothing removes it (`kir::emblem_static_supported`).
+    for (emblem, key, effect) in txn.emblem_statics()? {
+        // Player rules are read by player_keywords, outside the layers.
+        if matches!(effect, StaticEffect::Rule { .. }) {
+            continue;
+        }
+        let StaticEffect::Continuous {
+            affects:
+                affects @ Scope::Matching {
+                    filter,
+                    zone: ZoneExpr::Battlefield,
+                    ..
+                },
+            changes,
+            condition: None,
+        } = effect
+        else {
+            return Err("emblem static outside its admitted form".into());
+        };
+        // Its membership is read on layers 1-5 (CR 613.6), so it changes
+        // nothing before layer 6.
+        if changes.iter().any(|c| c.layer() < Layer::Ability) {
+            return Err("emblem static outside its admitted form".into());
+        }
+        if !target.present_on_battlefield() || !changes.iter().any(|c| c.layer() == layer) {
+            continue;
+        }
+        let facts = txn.color_layer_with_sources(target.id, sources)?;
+        if txn.static_predicate(
+            filter,
+            Holder::resolved(emblem.owner),
+            target,
+            facts.as_ref(),
+            target.controller,
+        )? {
+            matching.extend(
+                (0u32..)
+                    .zip(changes)
+                    .filter(|(_, c)| c.layer() == layer)
+                    .map(|(index, change)| {
+                        (emblem.timestamp, (key, index), change, affects.member())
                     }),
             );
         }
@@ -1666,21 +1718,40 @@ fn player_restrictions(
     Ok(actions)
 }
 
-fn player_keywords(txn: &RulesTxn, player: PlayerId) -> Result<Vec<KeywordAbility>, String> {
-    Ok(txn
-        .live_static_rules(txn.battlefield_statics(None)?, |r| {
+fn player_keywords(
+    txn: &RulesTxn,
+    player: PlayerId,
+    sources: Option<&[CardId]>,
+) -> Result<Vec<KeywordAbility>, String> {
+    let objects = txn
+        .live_static_rules(txn.battlefield_statics(sources)?, |r| {
             matches!(r, StaticRule::PlayerKeywords { .. })
         })?
         .into_iter()
-        .filter_map(|(source, rule)| match rule {
-            StaticRule::PlayerKeywords {
-                player: who,
-                keywords,
-            } if txn.static_player(who, source.controller, player) => Some(keywords.clone()),
-            _ => None,
-        })
-        .flatten()
-        .collect())
+        .map(|(source, rule)| (source.controller, rule));
+    // CR 114.4: an emblem's rule applies with no condition
+    // (`kir::emblem_static_supported`); its owner is "you".
+    let emblems =
+        txn.emblem_statics()?
+            .into_iter()
+            .filter_map(|(emblem, _, effect)| match effect {
+                StaticEffect::Rule { rule, .. } => Some((emblem.owner, rule)),
+                _ => None,
+            });
+    let mut abilities = Vec::new();
+    for (you, rule) in objects.chain(emblems) {
+        if let StaticRule::PlayerKeywords {
+            player: who,
+            keywords,
+        } = rule
+            && txn.static_player(who, you, player)
+        {
+            abilities.extend_from_slice(keywords);
+        }
+    }
+    abilities.sort_unstable();
+    abilities.dedup();
+    Ok(abilities)
 }
 
 fn player_restricted(

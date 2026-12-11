@@ -16,7 +16,8 @@ const HERD_HEIRLOOM: &str = record!("78b6dd40-c182-4037-a4d3-9fd012b2c584");
 const LIGHTNING_VOLLEY: &str = record!("93b6083b-f49a-4641-b76f-8ccbec22f91d");
 const TURN_TO_FROG: &str = record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
 
-fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg_core::EffectKey> {
+/// Identify the first quoted ability granted by a static on this card.
+pub(super) fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg_core::EffectKey> {
     let (s, c) = g
         .definition(CardId(grantor))
         .unwrap()
@@ -134,6 +135,27 @@ fn aura_granted_activated_abilities_and_last_known_grantor_state() {
     exec(
         &mut g,
         "recover; settle_stack; chk stack=0; chk dmg 3=2; recover",
+    );
+}
+
+// CR 113.7, 608.2h: "other" excludes the holder. Its power is read on resolution.
+#[test]
+fn other_permanents_exclude_the_ability_holder() {
+    let mut g = setup(
+        &[record!("93e40d56-18fd-42e1-a598-636aab79b836")],
+        "any; 0B Dragon Throne of Tarkir; 0B Grizzly Bears*2; 0B Forest*6; 0H Giant Growth",
+    );
+    exec(&mut g, "use 0 t=1 pay=3,4,5");
+    let activation = act_grant(g.obj(1), grant_of(&g, 0));
+    Driver::action(&mut g, activation);
+    exec(&mut g, "pay 6,7; cast 9; t 1; pay 8; recover; settle_stack");
+    check(&g, "pt 1=5/5; no_kw 1=Trample; pt 2=7/7; has_kw 2=Trample");
+
+    mtg_witness::run(
+        &[record!("69b52907-8aff-4f2a-a391-7d1ab2669b5c")],
+        "any; 0H End-Raze Forerunners; 0B Grizzly Bears; 0B Forest*8",
+        "play 0 pay=2..=9; settle_stack",
+        "pt 0=7/7; pt 1=4/4; has_kw 1=Trample",
     );
 }
 

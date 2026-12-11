@@ -73,7 +73,7 @@ pub use engine::{
     TriggerPlacementFailure, TriggerSourceRef, TurnBefore, TurnState, TurnStep, ValidatedPod,
     ValidatedResponse, Viewer, VisibleAbility, VisibleAttacker, VisibleCommander,
     VisibleCommanderReturnChoice, VisibleDamageEffectCandidate, VisibleDuration, VisibleEffect,
-    VisibleEffectSource, VisibleEntityTarget, VisibleGrantedAbility, VisibleObject,
+    VisibleEffectSource, VisibleEmblem, VisibleEntityTarget, VisibleGrantedAbility, VisibleObject,
     VisiblePendingTrigger, VisiblePlayer, VisibleSetup, VisibleSetupPhase, VisibleSetupPlayer,
     VisibleStackEntry, VisibleStackTarget, VisibleTarget, VisibleToken, VisibleTriggerAbility,
     VisibleTriggered, Vote, Work, WorldProposal, Zone, ZoneAction, ZoneRedirect, admit_dynamic_pod,

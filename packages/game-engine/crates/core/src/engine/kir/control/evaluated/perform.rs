@@ -637,7 +637,7 @@ pub(super) fn perform_card_copies(
     }
     txn.check_token_capacity(total)?;
     let BatchCause::Instruction {
-        source,
+        source: Some(source),
         stack_id,
         cursor,
         player: controller,
@@ -1395,7 +1395,7 @@ fn finish_kernel_counters<'a>(
             result.events.push(actual.id.occurrence.clone());
         }
         let (object, controller) = match change.holder {
-            CounterHolder::Permanent { object, controller } => (object, controller),
+            CounterHolder::Object { object, controller } => (object, controller),
             // CR 122.1, 701.34a: only existing counters reach a player
             // (`validate_kernel_counters`).
             CounterHolder::Player { player } => {

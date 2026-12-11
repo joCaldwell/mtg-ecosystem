@@ -6,6 +6,7 @@ $.profile_digest: string
 $.snapshot_version: number
 $.state {active,blocking_creatures,cards,cleanup_repeat,combat,combat_declared,combat_defenders,commanders,damage_choices,external_inputs,frame,graveyards,history,journal,libraries,losing_players,next_batch_id,next_damage_transaction_id,next_event_sequence,next_stack_id,next_trigger_id,objects,original_seating,passes,pending,pending_concessions,play_permission_uses,players,priority,resolution_triggers,retained_auxiliary_charge,revision,rule_steps,simultaneous_losses,stack,timestamps,turn,turn_owner,visibility}
 $.state {active,cards,cleanup_repeat,combat,combat_declared,commanders,damage_choices,effects,external_inputs,frame,graveyards,history,journal,libraries,losing_players,next_batch_id,next_effect_id,next_event_sequence,next_stack_id,objects,original_seating,passes,pending,pending_concessions,play_permission_uses,players,priority,resolution_triggers,retained_auxiliary_charge,revision,rule_steps,simultaneous_losses,stack,timestamps,turn,turn_owner,visibility}
+$.state {active,cards,cleanup_repeat,combat,combat_declared,commanders,damage_choices,emblems,external_inputs,frame,graveyards,history,journal,libraries,losing_players,next_batch_id,next_event_sequence,next_stack_id,next_trigger_id,objects,original_seating,passes,pending,pending_concessions,play_permission_uses,players,priority,resolution_triggers,retained_auxiliary_charge,revision,rule_steps,simultaneous_losses,stack,timestamps,turn,turn_owner,visibility}
 $.state {active,cards,cleanup_repeat,combat,combat_declared,commanders,damage_choices,external_inputs,frame,frames,graveyards,history,journal,libraries,linked_exile,losing_players,next_batch_id,next_event_sequence,next_stack_id,objects,original_seating,passes,pending,pending_concessions,play_permission_uses,players,priority,resolution_triggers,retained_auxiliary_charge,revision,rule_steps,simultaneous_losses,stack,timestamps,turn,turn_owner,visibility}
 $.state {active,cards,cleanup_repeat,combat,combat_declared,commanders,damage_choices,external_inputs,frame,frames,graveyards,history,journal,libraries,linked_returns,losing_players,next_batch_id,next_event_sequence,next_stack_id,objects,original_seating,passes,pending,pending_concessions,play_permission_uses,players,priority,resolution_triggers,retained_auxiliary_charge,revision,rule_steps,simultaneous_losses,stack,timestamps,turn,turn_owner,visibility}
 $.state {active,cards,cleanup_repeat,combat,combat_declared,commanders,damage_choices,external_inputs,frame,frames,graveyards,history,journal,libraries,losing_players,monarch,next_batch_id,next_event_sequence,next_stack_id,objects,original_seating,passes,pending,pending_concessions,play_permission_uses,players,priority,resolution_triggers,retained_auxiliary_charge,revision,rule_steps,simultaneous_losses,stack,timestamps,turn,turn_owner,visibility}
@@ -76,6 +77,12 @@ $.state.effects[].origin.source_key.card: number
 $.state.effects[].origin.stack_id: number
 $.state.effects[].target_handles[]: string
 $.state.effects[].timestamp: number
+$.state.emblems[] {face,owner,step,timestamp}
+$.state.emblems[].face {card}
+$.state.emblems[].face.card: number
+$.state.emblems[].owner: number
+$.state.emblems[].step: number
+$.state.emblems[].timestamp: number
 $.state.external_inputs: []
 $.state.external_inputs[] {after_decisions,boundary,player}
 $.state.external_inputs[].after_decisions: number
@@ -2829,6 +2836,7 @@ $.state.stack[] {announced_targets,cast_from,controller,cost_lock,id,kind,paid,s
 $.state.stack[] {announced_targets,cast_from,controller,counter_removal,id,kind,paid,source,source_facts,source_key,targets,total_cost}
 $.state.stack[] {announced_targets,cast_from,controller,effect_source_handles,id,paid,source,source_facts,targets,total_cost}
 $.state.stack[] {announced_targets,cast_from,controller,id,kind,paid,source,source_facts,source_key,targets,total_cost}
+$.state.stack[] {announced_targets,cast_from,controller,id,kind,paid,targets,total_cost}
 $.state.stack[].alternative_condition {observed,passed}
 $.state.stack[].alternative_condition.observed[] {read,value}
 $.state.stack[].alternative_condition.observed[].read: string
@@ -2939,12 +2947,15 @@ $.state.stack[].kind {ability,binding,entry,event,source_handles,trigger_id,witn
 $.state.stack[].kind {ability,condition,entry,source_handles}
 $.state.stack[].kind {ability,entry,source_handles}
 $.state.stack[].kind.ability {ability,index}
+$.state.stack[].kind.ability {emblem,index,origin}
 $.state.stack[].kind.ability {index,origin}
 $.state.stack[].kind.ability.ability: string
+$.state.stack[].kind.ability.emblem: number
 $.state.stack[].kind.ability.index: number
 $.state.stack[].kind.ability.origin: string
 $.state.stack[].kind.binding {amounts,players}
 $.state.stack[].kind.binding {objects,players}
+$.state.stack[].kind.binding {players}
 $.state.stack[].kind.binding.amounts {occurrence}
 $.state.stack[].kind.binding.amounts.occurrence: string
 $.state.stack[].kind.binding.objects {cast_spell}
@@ -2975,8 +2986,10 @@ $.state.stack[].kind.binding.objects.cast_spell.facts.zone {zone}
 $.state.stack[].kind.binding.objects.cast_spell.facts.zone.zone: string
 $.state.stack[].kind.binding.players {caster,controller_of_event_object}
 $.state.stack[].kind.binding.players {controller_of_event_object}
+$.state.stack[].kind.binding.players {drawing_player}
 $.state.stack[].kind.binding.players.caster: number
 $.state.stack[].kind.binding.players.controller_of_event_object: number
+$.state.stack[].kind.binding.players.drawing_player: number
 $.state.stack[].kind.condition {observed,passed}
 $.state.stack[].kind.condition.observed[] {read,value}
 $.state.stack[].kind.condition.observed[].read: string
@@ -2988,10 +3001,12 @@ $.state.stack[].kind.event {cast}
 $.state.stack[].kind.event.batch: number
 $.state.stack[].kind.event.cast: number
 $.state.stack[].kind.event.path: []
+$.state.stack[].kind.source_handles: []
 $.state.stack[].kind.source_handles[]: string
 $.state.stack[].kind.trigger_id: number
 $.state.stack[].kind.witness {cast,event}
 $.state.stack[].kind.witness {change,event,holder,member}
+$.state.stack[].kind.witness {controller_at_match,event,member,player}
 $.state.stack[].kind.witness.cast {announcement,cast_from,caster,spell,stack_id,x}
 $.state.stack[].kind.witness.cast.announcement {costs,hybrid,mode_mask,targets,x}
 $.state.stack[].kind.witness.cast.announcement.costs: null
@@ -3052,6 +3067,7 @@ $.state.stack[].kind.witness.change.with_entry.member: number
 $.state.stack[].kind.witness.change.with_entry.occurrence {batch,path}
 $.state.stack[].kind.witness.change.with_entry.occurrence.batch: number
 $.state.stack[].kind.witness.change.with_entry.occurrence.path: []
+$.state.stack[].kind.witness.controller_at_match: number
 $.state.stack[].kind.witness.event: string
 $.state.stack[].kind.witness.holder {attack_ready,battlefield_entry_timestamp,battlefield_entry_turn,characteristics,control_upkeeps,controller,counters,default_controller,keyword_timestamp,marked_damage,object,owner,tapped,zone}
 $.state.stack[].kind.witness.holder.attack_ready: bool
@@ -3091,6 +3107,7 @@ $.state.stack[].kind.witness.member.member: number
 $.state.stack[].kind.witness.member.occurrence {batch,path}
 $.state.stack[].kind.witness.member.occurrence.batch: number
 $.state.stack[].kind.witness.member.occurrence.path: []
+$.state.stack[].kind.witness.player: number
 $.state.stack[].mode_condition {observed,passed}
 $.state.stack[].mode_condition.observed[] {read,value}
 $.state.stack[].mode_condition.observed[].read: string
@@ -3665,6 +3682,7 @@ $.state.visibility[].handles.v3-o9.incarnation: number
 $.state.visibility[].history_digest: string
 $.state.visibility[].history_len: number
 $.state.visibility[].last_view {active,combat,commanders,effects,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
+$.state.visibility[].last_view {active,combat,commanders,emblems,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
 $.state.visibility[].last_view {active,combat,commanders,live_turn_order,objects,players,priority,setup,stack,turn,turn_owner,viewer}
 $.state.visibility[].last_view {active,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer,votes}
 $.state.visibility[].last_view {active,combat,commanders,live_turn_order,objects,players,priority,stack,turn,turn_owner,viewer}
@@ -3702,6 +3720,10 @@ $.state.visibility[].last_view.effects[].target.announced: string
 $.state.visibility[].last_view.effects[].target.current: string
 $.state.visibility[].last_view.effects[].to {zone}
 $.state.visibility[].last_view.effects[].to.zone: string
+$.state.visibility[].last_view.emblems[] {abilities,creator,owner}
+$.state.visibility[].last_view.emblems[].abilities[]: string
+$.state.visibility[].last_view.emblems[].creator: string
+$.state.visibility[].last_view.emblems[].owner: number
 $.state.visibility[].last_view.live_turn_order[]: number
 $.state.visibility[].last_view.objects: []
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,copied_oracle_id,entered_this_turn,handle,marked_damage,names,oracle_id,owner,tapped,token,zone}
@@ -3781,6 +3803,7 @@ $.state.visibility[].last_view.objects[].zone.owner: number
 $.state.visibility[].last_view.objects[].zone.zone: string
 $.state.visibility[].last_view.players[] {energy_counters,graveyard,hand_count,library_count,life,mana,player,status}
 $.state.visibility[].last_view.players[] {exile,graveyard,hand_count,library_count,life,mana,player,status}
+$.state.visibility[].last_view.players[] {graveyard,hand_count,keywords,library_count,life,mana,player,status}
 $.state.visibility[].last_view.players[] {graveyard,hand_count,library_count,library_shuffles,life,mana,player,status}
 $.state.visibility[].last_view.players[] {graveyard,hand_count,library_count,life,mana,player,restricted_mana,status}
 $.state.visibility[].last_view.players[] {graveyard,hand_count,library_count,life,mana,player,status}
@@ -3789,6 +3812,7 @@ $.state.visibility[].last_view.players[].exile[]: string
 $.state.visibility[].last_view.players[].graveyard: []
 $.state.visibility[].last_view.players[].graveyard[]: string
 $.state.visibility[].last_view.players[].hand_count: number
+$.state.visibility[].last_view.players[].keywords[]: string
 $.state.visibility[].last_view.players[].library_count: number
 $.state.visibility[].last_view.players[].library_shuffles: number
 $.state.visibility[].last_view.players[].life: string
@@ -3883,8 +3907,11 @@ $.state.visibility[].last_view.stack[].targets[].announced: string
 $.state.visibility[].last_view.stack[].targets[].current: string
 $.state.visibility[].last_view.stack[].triggered {ability,handle,oracle_id,source,text}
 $.state.visibility[].last_view.stack[].triggered {ability,handle,oracle_id,source}
+$.state.visibility[].last_view.stack[].triggered {ability,handle,text}
 $.state.visibility[].last_view.stack[].triggered.ability {index,origin}
+$.state.visibility[].last_view.stack[].triggered.ability {label,origin}
 $.state.visibility[].last_view.stack[].triggered.ability.index: number
+$.state.visibility[].last_view.stack[].triggered.ability.label: string
 $.state.visibility[].last_view.stack[].triggered.ability.origin: string
 $.state.visibility[].last_view.stack[].triggered.handle: string
 $.state.visibility[].last_view.stack[].triggered.oracle_id: string
@@ -5431,6 +5458,7 @@ $.trace.records[].record.batch.occurrences[].quantities[].player: number
 $.trace.records[].record.batch.rules: []
 $.trace.records[].record.batch.rules[]: string
 $.trace.records[].record.event {ability,event,occurrence,player,source,source_facts,trigger_id,witness}
+$.trace.records[].record.event {ability,event,occurrence,player,trigger_id,witness}
 $.trace.records[].record.event {ability,event,player,source,stack_id}
 $.trace.records[].record.event {card,event,stack_id}
 $.trace.records[].record.event {event,player,stack_id,trigger_id}
@@ -5439,8 +5467,10 @@ $.trace.records[].record.event {event,reason,stack_id,trigger_id}
 $.trace.records[].record.event {event,resolved,stack_id}
 $.trace.records[].record.event {event,stack_id}
 $.trace.records[].record.event.ability {ability,index}
+$.trace.records[].record.event.ability {emblem,index,origin}
 $.trace.records[].record.event.ability {index,origin}
 $.trace.records[].record.event.ability.ability: string
+$.trace.records[].record.event.ability.emblem: number
 $.trace.records[].record.event.ability.index: number
 $.trace.records[].record.event.ability.origin: string
 $.trace.records[].record.event.card: number
@@ -5506,6 +5536,7 @@ $.trace.records[].record.event.witness {cast,event}
 $.trace.records[].record.event.witness {change,event,holder,member,ordinal}
 $.trace.records[].record.event.witness {change,event,holder,member}
 $.trace.records[].record.event.witness {change,event,member}
+$.trace.records[].record.event.witness {controller_at_match,event,member,player}
 $.trace.records[].record.event.witness {damage,event,kind,match_recipient,match_source,transaction}
 $.trace.records[].record.event.witness {event,member,production,recipient}
 $.trace.records[].record.event.witness {event,members,player}
@@ -5582,6 +5613,7 @@ $.trace.records[].record.event.witness.change.with_entry.member: number
 $.trace.records[].record.event.witness.change.with_entry.occurrence {batch,path}
 $.trace.records[].record.event.witness.change.with_entry.occurrence.batch: number
 $.trace.records[].record.event.witness.change.with_entry.occurrence.path: []
+$.trace.records[].record.event.witness.controller_at_match: number
 $.trace.records[].record.event.witness.damage {amount,controller,id,recipient,source}
 $.trace.records[].record.event.witness.damage.amount: string
 $.trace.records[].record.event.witness.damage.controller: number
@@ -5787,6 +5819,7 @@ $.trace.records[].record.event.witness.members[].witness.match_source.zone.zone:
 $.trace.records[].record.event.witness.members[].witness.transaction: number
 $.trace.records[].record.event.witness.ordinal: number
 $.trace.records[].record.event.witness.player: null
+$.trace.records[].record.event.witness.player: number
 $.trace.records[].record.event.witness.production {activation,buckets,producer_at_tap,source}
 $.trace.records[].record.event.witness.production.activation {ability,activator,source,tap}
 $.trace.records[].record.event.witness.production.activation.ability {ability,color}

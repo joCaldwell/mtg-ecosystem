@@ -1119,7 +1119,7 @@ fn commit_batch_inner(
                 }
                 _ => txn.active_kernel_node()?,
             };
-            let BatchCause::Instruction { player, source, .. } = cause else {
+            let BatchCause::Instruction { player, source: Some(source), .. } = cause else {
                 return Err("departed mana producer requires an instruction cause".into());
             };
             if !matches!(node, mtg_contracts::kir::Node::Do(mtg_contracts::kir::Verb::AddMana { .. }))

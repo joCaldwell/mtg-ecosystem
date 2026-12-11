@@ -1,4 +1,4 @@
-import { blockingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats } from "@multiverse/game-ui/badges";
+import { blockingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, playerKeywordBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats } from "@multiverse/game-ui/badges";
 import type { PlayBadge, PlayCard, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
@@ -157,11 +157,11 @@ export function playerState(view: PlaytestView, seat: number) {
   const f = view.session.frame;
   if (seat === 0) {
     const p = f.player ?? { counters: {}, monarch: false, initiative: false, top_revealed: false, commander_damage: {} };
-    return { name: "You", life: f.life, counters: p.counters, mana: p.mana ?? {}, monarch: p.monarch, initiative: p.initiative,
+    return { name: "You", life: f.life, counters: p.counters, keywords: p.keywords ?? [], mana: p.mana ?? {}, monarch: p.monarch, initiative: p.initiative,
       top_revealed: p.top_revealed, commander_damage: p.commander_damage ?? {}, defeated_turn: null as number | null };
   }
   const o = opponentsOf(view)[seat - 1]!;
-  return { name: o.name, life: o.life, counters: o.counters, mana: o.mana ?? {}, monarch: o.monarch, initiative: o.initiative,
+  return { name: o.name, life: o.life, counters: o.counters, keywords: o.keywords ?? [], mana: o.mana ?? {}, monarch: o.monarch, initiative: o.initiative,
     top_revealed: o.top_revealed, commander_damage: o.commander_damage, defeated_turn: o.defeated_turn };
 }
 
@@ -414,7 +414,15 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
   // The companion zone stays a destination once the deck has a companion.
   const smallZones = (seat: number, suffix: string): PlayZone[] => (["command", "companion"] as const)
     .filter((zone) => zone === "command" || hasCompanion(view, seat))
-    .map((zone) => ({ id: `${zone}${suffix}`, label: zone === "command" ? "Command" : "Companion", cards: ownedIds(view, zone, seat).map(card) }));
+    .map((zone) => {
+      const cards: PlayCard[] = [], emblems = [];
+      for (const id of ownedIds(view, zone, seat)) {
+        const printed = view.session.cards[f.objects[id].oracle_id];
+        if (printed.emblem) emblems.push({ id, name: printed.name, text: printed.oracle_text ?? "" });
+        else cards.push(card(id));
+      }
+      return { id: `${zone}${suffix}`, label: zone === "command" ? "Command" : "Companion", cards, ...(emblems.length ? { emblems } : {}) };
+    });
   const attackersOn = (seat: number) => f.zones.battlefield.filter((id) => f.objects[id].attacking === seat).length;
   // Every other player, you among them while another seat's side shows.
   const others = [0, ...opponentsOf(view).map((_, i) => i + 1)].filter((seat) => seat !== side);
@@ -427,6 +435,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       tone: seat,
       life: p.life,
       counters: counters(seat, live),
+      keywords: p.keywords.map(playerKeywordBadge),
       pool: { mana: p.mana },
       damage: damageOn(seat, live),
       designations: designations(seat),
@@ -463,6 +472,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       ...commanderOf(side),
       life: me.life,
       counters: counters(side, options.playing),
+      keywords: me.keywords.map(playerKeywordBadge),
       // Kept by hand: the playtester never empties a pool (CR 106.4 is the player's to apply).
       pool: { mana: me.mana },
       designations: designations(side),

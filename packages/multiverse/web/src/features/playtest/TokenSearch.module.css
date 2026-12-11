@@ -16,9 +16,9 @@
 .input {
   block-size: 2rem;
   padding: 0 var(--s-3);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-line);
   border-radius: var(--r-md);
-  background: var(--raised);
+  background: var(--field-bg);
   color: var(--text);
   font: inherit; font-variant-numeric: tabular-nums;
   font-size: var(--text-sm);

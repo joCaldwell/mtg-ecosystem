@@ -559,6 +559,19 @@ test("control and tokens for opponents: owners never change, and tokens leaving 
   assert.equal(reload(t).frame.objects[mine], undefined);
 });
 
+test("player keywords are independent saved edits for you and a board-only seat", () => {
+  const t = table([], 1);
+  t.act({ type: "toggle-keyword", name: "hexproof", seat: 0 });
+  t.act({ type: "toggle-keyword", name: "hexproof", seat: 1 });
+  t.act({ type: "toggle-keyword", name: "shroud", seat: 1 });
+  t.act({ type: "toggle-keyword", name: "hexproof", seat: 1 });
+  t.act({ type: "undo" });
+  assert.deepEqual(seat(t, 1).keywords, ["hexproof", "shroud"]);
+  t.act({ type: "redo" });
+  const f = getPlaytest(t.db, OWNER, t.deck)!.session.frame;
+  assert.deepEqual([f.player.keywords, f.opponents[0].keywords], [["hexproof"], ["shroud"]]);
+});
+
 test("monarch and initiative move by hand between any players, one holder each (CR 726.3, 727.3)", () => {
   const t = table([], 3);
   t.act({ type: "designation", name: "monarch", value: true });

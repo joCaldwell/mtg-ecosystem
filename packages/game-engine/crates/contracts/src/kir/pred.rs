@@ -391,6 +391,8 @@ impl ZoneExpr {
 pub enum ResultZone {
     Battlefield,
     Exile,
+    /// CR 400.7h: the spell a casting effect put onto the stack.
+    Stack,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]

@@ -18,6 +18,15 @@
   background: var(--button-bg-hover);
 }
 
+.button[aria-haspopup="menu"] {
+  --button-bg: var(--field-bg);
+  --button-bg-hover: var(--field-focus-bg);
+}
+
+.button[aria-haspopup="menu"]:is(:focus-visible, [aria-expanded="true"]) {
+  --button-bg: var(--field-focus-bg);
+}
+
 .button:active:not(:disabled, [aria-disabled="true"]) {
   transform: var(--press);
 }

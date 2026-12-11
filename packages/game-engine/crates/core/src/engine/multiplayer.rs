@@ -407,6 +407,10 @@ fn begin_departure(
     txn.rules_mut().players[player.0 as usize].last_known = Some(last);
     txn.rules_mut().players[player.0 as usize].status = PlayerStatus::Left;
     txn.transfer_departing_designation(player)?;
+    // CR 800.4a: the leaving player's emblems leave the game too.
+    txn.rules_mut()
+        .emblems
+        .retain(|emblem| emblem.owner != player);
     txn.record_event(Event::PlayerDeparted { player })?;
     // Owned objects leave, not a graveyard move and not an SBA (800.4a).
     let removed = txn

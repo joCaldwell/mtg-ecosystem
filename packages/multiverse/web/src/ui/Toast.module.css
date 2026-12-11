@@ -18,7 +18,7 @@
   gap: var(--s-3) var(--s-5);
   max-width: calc(100vw - var(--s-8));
   padding: var(--s-4) var(--s-5) var(--s-4) var(--s-4);
-  border: 1px solid var(--overlay-border);
+  border: 1px solid var(--control-line);
   border-radius: var(--r-toast);
   background: var(--overlay);
   box-shadow: var(--elevation-1);
@@ -31,6 +31,9 @@
   height: var(--toast-mark);
   border-radius: var(--r-pill);
   background: var(--raised) var(--toast-mark-neutral) center / cover;
+}
+
+.mark[data-art] {
   box-shadow: var(--toast-mark-ring);
 }
 
@@ -39,7 +42,6 @@
   display: grid;
   place-items: center;
   background: var(--cut-hover-bg);
-  box-shadow: none;
   color: var(--cut);
 }
 

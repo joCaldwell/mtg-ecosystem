@@ -38,12 +38,11 @@
 }
 .action small { font: 500 .75rem/1 var(--game-sans); font-variant-numeric: tabular-nums; opacity: .7; }
 .action[data-tone="quiet"] {
-  background: rgb(0 0 0 / .28);
+  background: var(--game-control-bg);
   color: var(--game-soft);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14);
   font-weight: 500;
 }
-.action[data-tone="quiet"]:hover:not(:disabled) { background: rgb(255 255 255 / .06); }
+.action[data-tone="quiet"]:hover:not(:disabled, [aria-pressed="true"]) { background: var(--game-control-hover); }
 /* A choice drafted into the answer, such as one of several targets. */
 .action[data-tone="quiet"][aria-pressed="true"] {
   background: color-mix(in srgb, var(--game-action-go) 55%, transparent);
@@ -53,7 +52,7 @@
 .action[data-tone="go"] {
   background: var(--game-action-go);
   color: var(--game-action-go-ink);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .12), inset 0 0 0 1px var(--game-action-go-line), 0 2px 8px rgb(0 0 0 / .4);
+  box-shadow: 0 2px 8px rgb(0 0 0 / .4);
 }
 .action[data-tone="go"]:hover:not(:disabled) { background: var(--game-action-go-hover); }
 .action[data-tone="plain"] {
@@ -65,7 +64,7 @@
 .action[data-tone]:disabled {
   background: rgb(255 255 255 / .05);
   color: var(--game-disabled);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .08);
+  box-shadow: none;
   cursor: default;
 }
 /* The key that performs it, after the label. */
@@ -117,8 +116,7 @@
   block-size: 2rem;
   padding-inline: 10px;
   border-radius: .5625rem;
-  background: rgb(0 0 0 / .28);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14);
+  background: var(--game-control-bg);
   color: var(--game-faint);
   font: 500 .8125rem/1 var(--game-sans);
 }

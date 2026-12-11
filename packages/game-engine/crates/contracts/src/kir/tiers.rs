@@ -160,6 +160,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::ActivationProhibitionV1
         | C::PlayerRestrictionV1
         | C::PlayerKeywordsV1
+        | C::EmblemsV1
         | C::RetargetStackObjectV1
         | C::CharacteristicPowerToughnessV1
         | C::MinusOneCountersV1
@@ -298,7 +299,9 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::TriggerEventConditionV1
         | C::SacrificeSourceV1
         | C::OpeningHandActionV1
-        | C::HandExileV1 => Tiers::EXECUTES,
+        | C::HandExileV1
+        | C::SuspendV1
+        | C::TimeCountersV1 => Tiers::EXECUTES,
     }
 }
 

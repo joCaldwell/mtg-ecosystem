@@ -103,7 +103,9 @@ impl OrderReads {
             Ok(())
         };
         match ability {
-            EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
+            EffectiveTriggerAbility::Intrinsic { .. }
+            | EffectiveTriggerAbility::Granted { .. }
+            | EffectiveTriggerAbility::Emblem { .. } => {
                 let definition = txn.effective_trigger(key, ability)?;
                 for program in definition.programs() {
                     add(program)?;

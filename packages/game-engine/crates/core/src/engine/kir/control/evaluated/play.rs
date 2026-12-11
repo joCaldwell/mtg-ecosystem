@@ -303,8 +303,34 @@ fn step_plays(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
         },
     )
 }
+/// CR 400.7h: a later part of the effect finds the spells the cast cards
+/// became, each still on the stack.
 fn finish_plays(txn: &mut RulesTxn, task: &Task) -> Result<(), String> {
-    txn.complete_evaluated(task, None, [InstructionOutcome::Effect { actual: None }])
+    let Stage::Step(StepProgress::Plays { play }) = &task.stage else {
+        return Err("missing resolution play progress".into());
+    };
+    let mut result = StepResult {
+        amount: Some(Quantity::from(play.cast.len() as i64)),
+        ..StepResult::default()
+    };
+    for spell in &play.cast {
+        // This is the live spell itself, not a Move result with a
+        // second incarnation (CR 400.7h).
+        let object = txn.entry(*spell)?.source_id()?;
+        result.objects.push(ResultObject {
+            prior: object,
+            successor: None,
+            controller_before: play.chooser,
+            destination: None,
+            public_card: None,
+            last_known: None,
+        });
+    }
+    txn.complete_evaluated(
+        task,
+        Some(result),
+        [InstructionOutcome::Effect { actual: None }],
+    )
 }
 fn resume_resolution_cast(
     txn: &mut RulesTxn,

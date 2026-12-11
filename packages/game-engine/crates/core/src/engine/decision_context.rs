@@ -106,6 +106,10 @@ fn trigger_order_source_label(
     let source = trigger_candidate_source(txn, viewer, trigger);
     let fallback = match trigger.ability {
         EffectiveTriggerAbility::Rule { ability } => ability.label(),
+        EffectiveTriggerAbility::Emblem { emblem, .. } => txn
+            .emblem(emblem)
+            .and_then(|row| txn.emblem_line(row))
+            .unwrap_or("Emblem"),
         _ => "Triggered ability",
     };
     CandidateLabel {
@@ -123,6 +127,12 @@ fn trigger_source_label(
     use std::borrow::Cow;
     let (key, index, is_static) = match ability {
         EffectiveTriggerAbility::Rule { ability } => return Some(Cow::Borrowed(ability.label())),
+        EffectiveTriggerAbility::Emblem { emblem, .. } => {
+            return txn
+                .emblem_line(txn.emblem(emblem).ok()?)
+                .ok()
+                .map(Cow::Borrowed);
+        }
         EffectiveTriggerAbility::Intrinsic { index } => (key?, index, false),
         // CR 113.7a: a granted trigger is labelled by its granting line,
         // read from the grantor values its identity names.
@@ -797,10 +807,21 @@ fn candidate_label(
                 source = describe(object, DecisionSourceKind::Spell, None);
                 "Turn face up".into()
             }
-            // CR 702.143a: the only exile-from-hand action is foretell.
+            // CR 702.62a, 702.143a: only the acting seat sees the hand action.
             Action::ExileFromHand { card } => {
                 source = describe(card, DecisionSourceKind::Spell, None);
-                "Foretell".into()
+                match txn
+                    .resolve_handle(viewer, card)
+                    .ok()
+                    .and_then(|id| txn.physical_definition(id.card).ok())
+                    .and_then(|definition| definition.hand_exile.as_ref())
+                    .map(|action| &action.exiled)
+                {
+                    Some(HandExiled::Foretold { .. }) => "Foretell",
+                    Some(HandExiled::WithCounters { .. }) => "Suspend",
+                    None => "Exile from hand",
+                }
+                .into()
             }
             Action::ActivateMana { object } => {
                 // A source with granted abilities is described whole.

@@ -415,6 +415,8 @@ function abilities(lines: Lines, before: View, view: View, was: ReadonlyMap<stri
       const object = source(entry.ability.source.current ?? entry.ability.source.announced);
       const oracle_id = entry.ability.oracle_id;
       lines.add(entry.controller, object ? ['Activated ', { object }] : oracle_id ? ['Activated ', { oracle_id }] : ['Activated an ability']);
+    } else if (entry.triggered?.ability.origin === 'emblem') {
+      lines.add(entry.controller, [`Emblem triggered — ${entry.triggered.ability.label}`]);
     } else if (entry.triggered && entry.triggered.ability.origin !== 'rule') {
       const object = source(entry.triggered.source?.current ?? entry.triggered.source?.announced);
       const oracle_id = entry.triggered.oracle_id;

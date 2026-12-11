@@ -1072,7 +1072,7 @@ fn visible_trigger_ability<
     O: for<'a> From<&'a publish::StoredObjectHandle>,
     E: for<'a> From<&'a HandleId<b'e'>>,
 >(
-    _txn: &RulesTxn,
+    txn: &RulesTxn,
     ability: EffectiveTriggerAbility,
     grantor: Option<&actions::GrantorFacts>,
     viewer: PlayerId,
@@ -1101,6 +1101,9 @@ fn visible_trigger_ability<
         EffectiveTriggerAbility::Followup { .. } => VisibleTriggerAbility::Followup {},
         EffectiveTriggerAbility::Rule { ability } => VisibleTriggerAbility::Rule {
             label: ability.label().into(),
+        },
+        EffectiveTriggerAbility::Emblem { emblem, .. } => VisibleTriggerAbility::Emblem {
+            label: txn.emblem_line(txn.emblem(emblem)?)?.into(),
         },
     })
 }
@@ -1227,6 +1230,7 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
     };
     let checked_count =
         |count| u32::try_from(count).map_err(|_| "zone count resource limit".to_string());
+    let sources = index.map(|index| index.static_sources.as_slice());
     Ok(VisiblePlayer {
         monarch: txn.state.rules.monarch == Some(player),
         poison_counters: p.poison_counters.clone(),
@@ -1252,10 +1256,8 @@ fn project_player<O: for<'a> From<&'a HandleId<b'o'>>>(
         restricted_mana: p.restricted_mana.clone(),
         hand_count: checked_count(hand_count)?,
         library_count: checked_count(library_count)?,
-        restrictions: txn.player_restrictions_with_sources(
-            player,
-            index.map(|index| index.static_sources.as_slice()),
-        )?,
+        restrictions: txn.player_restrictions_with_sources(player, sources)?,
+        keywords: txn.player_keywords(player, sources)?,
     })
 }
 fn object_handle_id(
@@ -2029,6 +2031,19 @@ fn view_header<O: for<'a> From<&'a HandleId<b'o'>>>(
         effects: vec![],
         random_outcomes: txn.random_outcomes(viewer)?,
         votes: txn.votes(viewer),
+        emblems: txn
+            .state
+            .rules
+            .emblems
+            .iter()
+            .map(|emblem| {
+                Ok(VisibleEmblem {
+                    owner: emblem.owner,
+                    creator: txn.face_definition(emblem.face)?.oracle_id.clone(),
+                    abilities: vec![txn.emblem_line(emblem)?.into()],
+                })
+            })
+            .collect::<Result<_, String>>()?,
         combat: txn
             .state
             .rules
@@ -2253,12 +2268,13 @@ fn publish_full(
         .as_ref()
         .filter(|old| {
             same_definitions
+                && rules.emblems == old.rules.emblems
                 && Shared::same(&rules.effects, &old.rules.effects)
                 && Shared::same(&rules.stack, &old.rules.stack)
                 && rules.turn.number == old.rules.turn.number
                 && rules.active == old.rules.active
                 && rules.monarch == old.rules.monarch
-                && (old.cache.index.static_sources.is_empty()
+                && ((old.cache.index.static_sources.is_empty() && rules.emblems.is_empty())
                     || rules
                         .players
                         .iter()
@@ -2269,6 +2285,7 @@ fn publish_full(
                 && (dirty.as_ref().is_some_and(BTreeSet::is_empty)
                     || (old.cache.index.static_sources.is_empty()
                         && projection.static_sources.is_empty()
+                        && rules.emblems.is_empty()
                         && rules.effects.is_empty()))
         })
         .and(dirty.as_ref());

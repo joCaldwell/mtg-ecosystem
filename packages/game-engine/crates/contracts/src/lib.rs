@@ -400,9 +400,13 @@ pub enum Capability {
     FaceDownCastV1,
     /// CR 103.6: an action taken from the opening hand before the first turn.
     OpeningHandActionV1,
-    /// CR 116.2h, 702.143a: a special action exiling this card from its
-    /// owner's hand, to be cast from exile on a later turn.
+    /// CR 116.2f-h, 702.143a, 702.62a: a special action exiling this card
+    /// from its owner's hand, foretold or with counters.
     HandExileV1,
+    /// CR 702.62: suspend's marker; its abilities need their own.
+    SuspendV1,
+    /// CR 702.62a, 701.56a: time counters.
+    TimeCountersV1,
     /// CR 707.5, 614.1c: a permanent may enter as a copy of one on the
     /// battlefield.
     EnterAsCopyV1,
@@ -439,6 +443,9 @@ pub enum Capability {
     /// CR 702.11c, 702.18a: a static rule that the affected players have
     /// hexproof or shroud.
     PlayerKeywordsV1,
+    /// CR 114: a player gets an emblem whose abilities function in the
+    /// command zone.
+    EmblemsV1,
     /// CR 604.3, 613.4a: a characteristic-defining ability that defines the
     /// source's power and/or toughness in every zone.
     CharacteristicPowerToughnessV1,
@@ -646,6 +653,12 @@ pub enum FunctioningZone {
     Graveyard,
     Battlefield,
     Stack,
+    /// CR 702.62a: the abilities of a card in exile, such as suspend's
+    /// triggered abilities.
+    Exile,
+    /// CR 114.4: an emblem's abilities, admitted only inside
+    /// `Verb::CreateEmblem`.
+    Command,
     /// Reserved for the source card's own graveyard-move replacement and
     /// characteristic-defining abilities (CR 604.3).
     Any,
@@ -1086,7 +1099,7 @@ impl Instruction {
                 kir::SetExpr::One {
                     object: kir::Ref::Target { slot },
                 },
-            to: kir::Destination::Exile,
+            to: kir::Destination::Exile { .. },
         } = self.verb()?
         else {
             return None;
@@ -2050,11 +2063,13 @@ impl TriggeredAbility {
 pub enum StepAbility<'a> {
     Granted(&'a kir::GrantedAbility),
     SpellTrigger(&'a TriggeredAbility),
+    /// CR 114.4: a triggered ability of an emblem `Verb::CreateEmblem` makes.
+    EmblemTrigger(&'a TriggeredAbility),
 }
 /// The abilities the instruction `verb` grants, in change order: none
 /// unless it is a grant step (`Definition::grant_steps`).
 pub fn grant_step_abilities(verb: &kir::Verb) -> impl Iterator<Item = StepAbility<'_>> {
-    let trigger = match verb {
+    let triggers = match verb {
         kir::Verb::InstallRule {
             rule:
                 kir::InstallableRule::SpellRule(kir::SpellRule {
@@ -2062,10 +2077,18 @@ pub fn grant_step_abilities(verb: &kir::Verb) -> impl Iterator<Item = StepAbilit
                     ..
                 }),
             ..
-        } => Some(StepAbility::SpellTrigger(ability)),
-        _ => None,
+        } => vec![StepAbility::SpellTrigger(ability)],
+        kir::Verb::CreateEmblem { triggered, .. } => {
+            triggered.iter().map(StepAbility::EmblemTrigger).collect()
+        }
+        _ => vec![],
     };
-    step_grants(verb).map(StepAbility::Granted).chain(trigger)
+    step_grants(verb).map(StepAbility::Granted).chain(triggers)
+}
+/// Whether `verb` is a grant step (`Definition::grant_steps`): it grants
+/// an ability or makes an emblem, whose abilities a step index names.
+fn is_grant_step(verb: &kir::Verb) -> bool {
+    grant_step_abilities(verb).next().is_some() || matches!(verb, kir::Verb::CreateEmblem { .. })
 }
 /// CR 113.10a: the quoted abilities one resolving grant step gives, in
 /// change order.
@@ -2163,6 +2186,10 @@ pub enum KeywordAbility {
     // creature without flanking" reads. Each printed instance is its own
     // trigger, and nothing grants or removes the marker alone.
     Flanking,
+    // CR 702.62a-b: suspend's hand action and two exile triggers are
+    // compiled abilities; this marker is what "suspended" and "has suspend"
+    // read. A grant of suspend carries the triggers with it.
+    Suspend,
 }
 impl<'de> Deserialize<'de> for KeywordAbility {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -2204,6 +2231,7 @@ impl<'de> Deserialize<'de> for KeywordAbility {
             "fear" => Ok(Self::Fear),
             "skulk" => Ok(Self::Skulk),
             "flanking" => Ok(Self::Flanking),
+            "suspend" => Ok(Self::Suspend),
 
             other => Err(de::Error::unknown_variant(
                 other,
@@ -2243,6 +2271,7 @@ impl<'de> Deserialize<'de> for KeywordAbility {
                     "fear",
                     "skulk",
                     "flanking",
+                    "suspend",
                 ],
             )),
         }
@@ -2328,16 +2357,55 @@ pub enum ExileDesignation {
     Foretold,
 }
 
-/// CR 116.2h, 702.143a: "Foretell [cost]": while this card is in its
-/// owner's hand, they may pay `cost` during their turn any time they have
-/// priority to exile it face down (CR 406.3). On a later turn they may cast
-/// it from exile for `cast_cost` rather than its mana cost (CR 118.9).
+/// CR 116.2f-h: a special action exiling this card from its owner's hand
+/// for `cost`, taken any time they have priority and `timing` allows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HandExileAction {
     pub cost: ManaCost,
-    pub designation: ExileDesignation,
-    pub cast_cost: ManaCost,
+    pub timing: HandExileTiming,
+    pub exiled: HandExiled,
+}
+
+/// When the owner may take a [`HandExileAction`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HandExileTiming {
+    /// CR 702.143a: during their own turn.
+    OwnersTurn,
+    /// CR 702.62a, c: only if they could begin to cast this card by
+    /// putting it onto the stack from their hand.
+    CouldBeginToCast,
+}
+
+/// How the card is exiled by a [`HandExileAction`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "exiled", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HandExiled {
+    /// CR 702.143a, c-d, 406.3: face down and foretold; on a later turn its
+    /// owner may cast it from exile for `cast_cost` rather than its mana
+    /// cost (CR 118.9).
+    Foretold { cast_cost: ManaCost },
+    /// CR 702.62a: face up, with `amount` counters of `counter` on it.
+    WithCounters {
+        counter: kir::CounterKind,
+        amount: u32,
+    },
+}
+
+impl HandExileAction {
+    /// The designation the exiled card carries, if any.
+    pub fn designation(&self) -> Option<ExileDesignation> {
+        matches!(self.exiled, HandExiled::Foretold { .. }).then_some(ExileDesignation::Foretold)
+    }
+
+    /// The cost to cast the card from exile under its designation.
+    pub fn cast_cost(&self) -> Option<&ManaCost> {
+        match &self.exiled {
+            HandExiled::Foretold { cast_cost } => Some(cast_cost),
+            HandExiled::WithCounters { .. } => None,
+        }
+    }
 }
 
 /// CR 702.37a-b, e: "[Morph] [cost]": the card may be cast as a 2/2
@@ -2606,7 +2674,7 @@ impl Definition {
             for Instruction::Kernel { node, source_block } in &program.instructions {
                 node.each_node(&mut |node| {
                     if let kir::Node::Do(verb) = node
-                        && grant_step_abilities(verb).next().is_some()
+                        && is_grant_step(verb)
                     {
                         found.push((*source_block, verb));
                     }
@@ -2620,13 +2688,25 @@ impl Definition {
                             programs.extend(a.programs())
                         }
                         StepAbility::Granted(kir::GrantedAbility::Triggered(a))
-                        | StepAbility::SpellTrigger(a) => programs.extend(a.programs()),
+                        | StepAbility::SpellTrigger(a)
+                        | StepAbility::EmblemTrigger(a) => programs.extend(a.programs()),
                         StepAbility::Granted(kir::GrantedAbility::Mana(_)) => {}
                     }
                 }
             }
         }
         steps
+    }
+
+    /// CR 114.4: the static abilities this face's emblem steps give, in
+    /// grant-step order.
+    pub fn emblem_statics(&self) -> impl Iterator<Item = &StaticAbility> {
+        self.grant_steps()
+            .into_iter()
+            .flat_map(|(_, verb)| match verb {
+                kir::Verb::CreateEmblem { statics, .. } => statics.as_slice(),
+                _ => &[],
+            })
     }
 
     /// CR 113.10a: the quoted abilities this face's statics grant, in
@@ -2680,7 +2760,8 @@ impl Definition {
                 .flat_map(|(_, verb)| grant_step_abilities(verb))
                 .filter_map(|ability| match ability {
                     StepAbility::Granted(kir::GrantedAbility::Triggered(a))
-                    | StepAbility::SpellTrigger(a) => Some(a),
+                    | StepAbility::SpellTrigger(a)
+                    | StepAbility::EmblemTrigger(a) => Some(a),
                     _ => None,
                 }),
         );
@@ -2923,7 +3004,7 @@ impl Definition {
         for keyword in &self.keywords {
             set.extend(intrinsic_keyword_capability(*keyword));
         }
-        for ability in &self.static_abilities {
+        for ability in self.static_abilities.iter().chain(self.emblem_statics()) {
             set.insert(ability.effect.capability(self.characteristics.kind));
         }
         for ability in self.granted_activated() {
@@ -2942,8 +3023,11 @@ impl Definition {
         if self.face_down.is_some() {
             set.insert(Capability::FaceDownCastV1);
         }
-        if self.hand_exile.is_some() {
+        if let Some(action) = &self.hand_exile {
             set.insert(Capability::HandExileV1);
+            if let HandExiled::WithCounters { counter, .. } = &action.exiled {
+                kir::counter_capabilities(counter, &mut set);
+            }
         }
         if let Some(action) = &self.opening_hand_action {
             set.insert(Capability::OpeningHandActionV1);
@@ -3313,6 +3397,7 @@ pub(crate) fn intrinsic_keyword_capability(keyword: KeywordAbility) -> Option<Ca
         | KeywordAbility::Fear
         | KeywordAbility::Skulk => Capability::EvasionKeywordsV1,
         KeywordAbility::Flanking => Capability::FlankingV1,
+        KeywordAbility::Suspend => Capability::SuspendV1,
         KeywordAbility::Hexproof | KeywordAbility::Shroud => Capability::AttachmentsV1,
     })
 }

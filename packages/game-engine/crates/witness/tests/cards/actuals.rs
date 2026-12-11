@@ -384,7 +384,7 @@ fn counters_from_proliferate_share_membership_pause_resume_and_hide_draw() {
         let (loy, lc) = changes[0];
         assert!(
             lc.holder
-                == CounterHolder::Permanent {
+                == CounterHolder::Object {
                     object: jace,
                     controller: PlayerId(1)
                 }
@@ -404,7 +404,7 @@ fn counters_from_proliferate_share_membership_pause_resume_and_hide_draw() {
             let (lore, sc) = changes[1];
             assert!(
                 sc.holder
-                    == CounterHolder::Permanent {
+                    == CounterHolder::Object {
                         object: saga,
                         controller: PlayerId(0)
                     }

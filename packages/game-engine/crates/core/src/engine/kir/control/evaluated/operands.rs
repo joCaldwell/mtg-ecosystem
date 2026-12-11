@@ -204,6 +204,15 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn nested_create_emblems(
+        &mut self,
+        task: Task,
+        verb: &mtg_contracts::kir::Verb,
+    ) -> Result<(), String> {
+        nested_create_emblems(self, task, verb)
+    }
+
+    #[inline]
     pub(in crate::engine) fn nested_attach(
         &mut self,
         task: Task,
@@ -355,7 +364,7 @@ fn collect_reflexive_step(txn: &mut RulesTxn, task: &Task, step: u32) -> Result<
         .and_then(|node| kir::performed_producer(node).map_err(|rejection| rejection.detail()))?;
     let to = match verb {
         Verb::Move {
-            to: kir::Destination::Exile,
+            to: kir::Destination::Exile { .. },
             ..
         } => Some(Zone::Exile),
         Verb::Move {
@@ -408,6 +417,7 @@ fn result_zone(zone: ResultZone) -> Zone {
     match zone {
         ResultZone::Battlefield => Zone::Battlefield,
         ResultZone::Exile => Zone::Exile,
+        ResultZone::Stack => Zone::Stack,
     }
 }
 
@@ -1060,9 +1070,17 @@ fn nested_continuous_kind(
     // captured. The set is fixed whatever the members are now: a
     // creature-type addition applies to a member only while it is a
     // creature (CR 205.3d, `layers/types.rs`).
+    // CR 400.7a, 400.7h: the spells an earlier cast step's cards became.
+    let stack_result = matches!(
+        what,
+        SetExpr::LiveResult {
+            zone: ResultZone::Stack,
+            ..
+        }
+    );
     targets.retain(|target| {
         txn.current(*target)
-            .is_ok_and(|o| o.present_on_battlefield())
+            .is_ok_and(|o| o.present_on_battlefield() || (stack_result && o.zone == Zone::Stack))
             || spell.is_some_and(|spell| spell.source == Some(*target))
     });
     // CR 701.47a: "If it isn't a [subtype], it becomes a [subtype]". The
@@ -1245,6 +1263,20 @@ fn nested_add_phases(
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }
 
+/// CR 114.2: an enclosed emblem creation, read in the root frame.
+fn nested_create_emblems(
+    txn: &mut RulesTxn,
+    task: Task,
+    verb: &mtg_contracts::kir::Verb,
+) -> Result<(), String> {
+    let mtg_contracts::kir::Verb::CreateEmblem { player, .. } = verb else {
+        return Err("nested emblem requires an emblem step".into());
+    };
+    let frame = txn.kernel_root()?.clone();
+    txn.create_emblems(&frame, player, verb)?;
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
+}
+
 /// CR 701.3a-b: attach the source to the object an enclosing choice
 /// named. A source or host that is gone or can no longer legally be
 /// attached stays where it is (`resolution_attachment_legal`).
@@ -1295,6 +1327,8 @@ fn live_result(
                         && match zone {
                             ResultZone::Battlefield => object.present_on_battlefield(),
                             ResultZone::Exile => !txn.state.rules.tokens.contains_key(&id.card),
+                            // CR 400.7h: the spell the cast card became.
+                            ResultZone::Stack => true,
                         }
                         && (filter.is_empty()
                             || crate::query::matches_pred(&txn.object_facts(object), you, &filter)

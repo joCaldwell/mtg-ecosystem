@@ -20,6 +20,7 @@ mod play;
 mod player;
 mod tap;
 mod tokens;
+pub(crate) use counters::counter_capabilities;
 pub(crate) use mana::{
     check_printed_mana, immediate_mana_program, immediate_trigger_mana_output,
     mana_production_supported,
@@ -503,6 +504,20 @@ fn counts_distinct(amount: &Amount) -> bool {
         } => counts_distinct(minuend) || counts_distinct(subtrahend),
         _ => false,
     }
+}
+
+/// Whether a filter reads its source object: names it, or reads the
+/// choice it made on entry. Emblems and resolved rules without a card
+/// source cannot evaluate these atoms, even inside alternatives.
+pub(super) fn names_object(filter: &Pred) -> bool {
+    filter.0.iter().any(|atom| match atom {
+        Atom::Is { .. }
+        | Atom::IsNot { .. }
+        | Atom::SourceChosenColor {}
+        | Atom::SourceChosenCreatureType {} => true,
+        Atom::AnyOf { alternatives } => alternatives.iter().any(names_object),
+        _ => false,
+    })
 }
 
 /// Whether a program can distinguish the subjects of a grouped trigger

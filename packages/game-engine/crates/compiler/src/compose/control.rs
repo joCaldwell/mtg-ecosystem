@@ -1575,7 +1575,7 @@ impl Site<'_> {
             )) => slot.is_none() && one(amount),
             Some((
                 kir::Verb::Move {
-                    to: kir::Destination::Exile,
+                    to: kir::Destination::Exile { .. },
                     what,
                 },
                 None,
@@ -2540,6 +2540,9 @@ fn may_move(node: &Node) -> bool {
             V::GameResult { .. } => true,
             // CR 707.12: a card copy is a new object; no object moves.
             V::CopyCard { .. } => false,
+            // CR 114.1: an emblem is created in the command zone; no object
+            // moves.
+            V::CreateEmblem { .. } => false,
             // CR 704.3: damage is acted on by state-based actions, which
             // are not checked while a spell or ability resolves.
             V::RetargetStackObject { .. }
