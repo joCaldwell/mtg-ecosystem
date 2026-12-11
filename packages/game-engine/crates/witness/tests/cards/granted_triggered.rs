@@ -313,7 +313,6 @@ fn granted_trigger_reads_departed_grantor_last_known_and_costed_wards() {
 /// CR 603.3d, 601.2c: the commander announces zero or one tapped creature.
 #[test]
 fn develop_answers_granted_end_step_targets() {
-    use mtg_server::policy::{PolicyInput, fallback};
     use mtg_sim::policy::{Policy, Strategy};
     const TRAVELER: &str = record!("b9432430-df01-497d-b025-7576dce830e4");
     for (actions, result) in [("to_choice", "inc 2=0"), ("mana 2; to_choice", "inc 2=2")] {
@@ -325,14 +324,6 @@ fn develop_answers_granted_end_step_targets() {
         let answer = Strategy::new(&g.prepared.catalog, Policy::Develop, [0; 4])
             .choose_with_game(observation, &g)
             .unwrap();
-        let input = PolicyInput {
-            seat: 0,
-            observation,
-            seed: 0,
-            deadline: std::time::Instant::now(),
-        };
-        let picks = vec![vec![]];
-        assert_eq!(fallback(&input).unwrap(), Answer::Pick { picks });
         g.reply(&d, answer);
         exec(&mut g, "settle; chk stack=0; chk zone 2=B");
         mtg_witness::check(&g, result);

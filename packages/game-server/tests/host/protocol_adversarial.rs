@@ -281,3 +281,38 @@ fn five_shape_answers_and_permitted_decisions_decode_strictly() {
     stream["entries"][0]["publication"]["observation"]["decision"] = decision;
     assert!(!validate.is_valid(&stream));
 }
+
+/// CR 603.3d, 601.2c: a triggered ability can offer a target slot with no candidates.
+#[test]
+fn fallback_declines_an_empty_optional_target() {
+    use mtg_contracts::{TargetDomain, TargetSpec};
+    use mtg_core::{Answer, Reason, Shape, SlotRole};
+    use mtg_server::{
+        policy::{PolicyInput, fallback},
+        protocol::Publication,
+    };
+    let mut stream = page(1, 1);
+    let Publication::ViewReplaced { observation } = &mut stream.entries[0].publication else {
+        unreachable!()
+    };
+    let d = observation.decision.as_mut().unwrap();
+    let mut spec = TargetSpec::new(0, "target", TargetDomain::ControlledBattlefieldPermanent);
+    spec.announcement.optional = true;
+    d.reason = Reason::Targets { specs: vec![spec] };
+    d.candidates.clear();
+    let Shape::Pick { slots, .. } = &mut d.shape else {
+        unreachable!()
+    };
+    slots[0].role = SlotRole::Target { spec: 0 };
+    slots[0].allowed.clear();
+    slots[0].min = 0;
+    slots[0].max = 0;
+    let input = PolicyInput {
+        seat: 0,
+        observation,
+        seed: 0,
+        deadline: std::time::Instant::now(),
+    };
+    let picks = vec![vec![]];
+    assert_eq!(fallback(&input).unwrap(), Answer::Pick { picks });
+}
