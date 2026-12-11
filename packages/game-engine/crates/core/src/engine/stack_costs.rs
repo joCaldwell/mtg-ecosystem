@@ -669,6 +669,7 @@ fn announce_ability(
         stack_targets: vec![],
         announced_stack_targets: vec![],
         player_targets: vec![],
+        target_players: vec![],
         id,
         source: Some(object),
         controller: player,

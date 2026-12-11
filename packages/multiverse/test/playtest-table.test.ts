@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { PlaytestAction, PlaytestView, TableCard, TableObject } from "../web/src/api/client.ts";
-import { playtestActions } from "../web/src/features/playtest/playAdapter.ts";
+import { playtestActions, type TableHost } from "../web/src/features/playtest/playAdapter.ts";
 import { buildModel, cardMaker, liveStats, publicNames, type ModelOptions } from "../web/src/features/playtest/playModel.ts";
 import { describe, lineText, logTurns, publicEntry, type LogEntry } from "../web/src/features/playtest/playLog.ts";
 import { drawOffer } from "../web/src/features/playtest/drawOffer.ts";
@@ -46,7 +46,7 @@ function table(objects: TableObject[], zones: Partial<Frame["zones"]>, opponents
   } as PlaytestView;
 }
 
-function recorder(view: PlaytestView, shown = 0, side = 0) {
+function recorder(view: PlaytestView, shown = 0, side = 0, host: Partial<TableHost> = {}) {
   const sent: PlaytestAction[] = [], opened: string[] = [];
   const play = playtestActions(view, (action) => {
     const resolved = typeof action === "function" ? action(view) : action;
@@ -57,6 +57,7 @@ function recorder(view: PlaytestView, shown = 0, side = 0) {
     openToken: (seat) => opened.push(`token ${seat}`),
     askAttack: (ids, seat) => opened.push(`attack ${seat}: ${ids.join(" ")}`),
     chooseDeck: (seat) => opened.push(`deck ${seat}`),
+    ...host,
   }, shown, side);
   return { play, sent, opened };
 }
@@ -424,6 +425,14 @@ test("a seat playing a deck shows its own side: hand, piles, panel and library a
   assert.equal(yours.player.active, undefined);
   assert.equal(yours.opponents![0]!.active, true);
   assert.ok(!yours.opponents![0]!.damage.some((badge) => badge.key === "damage:c1"), "never its own commander under its own control");
+  // A deck seat's chip names its commander and counts its hand; a board-only seat has neither.
+  const chip = (i: number) => [yours.opponents![i]!.commander, yours.opponents![i]!.counters.find((b) => b.key === "hand")?.value];
+  assert.deepEqual([chip(0), chip(1)], [["Test Walker", 1], [undefined, undefined]]);
+  // A card's menu makes its own tokens, for the player who holds it.
+  const treasure = { oracle_id: "treasure", name: "Treasure", type_line: "Token Artifact — Treasure", oracle_text: "", power: null, toughness: null, colors: "", image_normal: null };
+  const maker = recorder(view, 1, 1, { tokensOf: (id) => id === "instant" ? [treasure] : undefined });
+  maker.play.adapter.menu({ id: "h1", ids: ["h1"], group: ["h1"], zone: "hand" }).find((item) => item.id === "tokens")!.items![0]!.onSelect!();
+  assert.deepEqual(maker.sent, [{ type: "token", oracle_id: "treasure", for: 1 }]);
 
   const { play, sent } = recorder(view, 1, 1);
   play.libraryActions().find((item) => item.id === "draw-bottom")!.onSelect();
@@ -528,4 +537,13 @@ test("the bar's phase track: Space steps, drawing into Draw and untapping on Unt
   assert.deepEqual(decodeToggles(null), on);
   assert.deepEqual(decodeToggles("{"), on);
   assert.deepEqual(decodeToggles('{"draw":false,"skip":true}'), { untap: true, draw: false, skip: true });
+});
+
+test("a recorded effect reaches the shared Effects panel and marks, lit from its source card", () => {
+  const view = table([object("bear", "creature"), object("bolt", "instant")], { battlefield: ["bear"], stack: ["bolt"] }, [opponent(1)]);
+  view.session.frame.effects = [{ id: "e", text: "+3/+3", source: { oracle_id: "instant", id: "bolt" }, controller: 0, cards: ["bear"], seats: [1],
+    ends: "turn", tone: "good" }];
+  const [effect] = buildModel(view, options).effects!;
+  assert.deepEqual([effect!.source.name, effect!.source.id, effect!.affects, effect!.cards, effect!.seats, effect!.mark],
+    ["Test Instant", "bolt", "Test Creature, Opponent 1", ["bear"], ["opponent:1"], { icon: "up", tone: "good" }]);
 });

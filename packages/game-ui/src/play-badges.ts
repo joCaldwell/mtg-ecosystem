@@ -30,6 +30,11 @@ export function commanderDamageBadge(key: string, name: string, value: PlayAmoun
     tone: Number(value) >= 15 ? 'bad' : 'accent' };
 }
 
+/** How many cards a player holds: public (CR 402.3), never stepped by hand. */
+export function handBadge(value: PlayAmount): PlayBadge {
+  return { key: 'hand', short: 'Hand', label: 'Cards in hand', value, adjustable: false };
+}
+
 /** Printed power/toughness, or loyalty when the face has none. */
 export function printedStats(face: { readonly power?: string | null; readonly toughness?: string | null; readonly loyalty?: string | null }): string | null {
   return face.power != null && face.toughness != null ? `${face.power}/${face.toughness}` : face.loyalty ?? null;

@@ -221,6 +221,7 @@ pub(super) fn audit_target_predicate(
     filter: &Pred,
     graveyard: bool,
     event: Option<&TriggerCondition>,
+    per_player: bool,
 ) -> Result<(), KirError> {
     if filter.0.is_empty() {
         return unaudited("empty target predicate");
@@ -233,10 +234,16 @@ pub(super) fn audit_target_predicate(
         }
         return Ok(());
     }
-    filter
-        .0
-        .iter()
-        .try_for_each(|atom| battlefield_target_atom(atom, true, event))
+    filter.0.iter().try_for_each(|atom| match atom {
+        // CR 601.2c: a per-player pick's slot names the player it is for;
+        // the program's per-player count binds it.
+        Atom::ControlledBy {
+            player: PlayerExpr::Is {
+                who: Ref::PickPlayer,
+            },
+        } if per_player => Ok(()),
+        _ => battlefield_target_atom(atom, true, event),
+    })
 }
 
 /// The evergreen keywords a battlefield target filter may test.
@@ -1019,6 +1026,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ref::Grantor => return scope("grantor outside a granted ability"),
             // Read only through `Amount::is_recipient_signed_stat`.
             Ref::Recipient => return scope("recipient outside a P/T change's own delta"),
+            // Read only through a per-player slot's filter (`audit_target_predicate`).
+            Ref::PickPlayer => return scope("pick player outside a per-player target filter"),
             Ref::ActivePlayer => RefKind::Player,
             Ref::Controller { role } => {
                 if *role != self.env.context.controller_role() {

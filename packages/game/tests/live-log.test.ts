@@ -1,8 +1,9 @@
+import { seatHandle } from '../web/src/presentation/live-play.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PlayLogPart } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../generated/presentation.d.ts';
-import { liveLogPanel, observeLog, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
+import { liveLogPanel, observeLog, voteProgress, type LiveLog, type LogStep } from '../web/src/presentation/live-log.ts';
 import type { View } from '../web/src/presentation/live-play.ts';
 import opening from './current-opening.ts';
 
@@ -46,6 +47,14 @@ function lines(log: LiveLog, v: View = log.view!): string[] {
   return liveLogPanel(log, v, metadata).turns.flatMap((row) => row.turns ?? [row]).flatMap((turn) => turn.runs().flatMap((run) =>
     run.lines.map((line) => `${run.seat ? run.name : 'You'}: ${line.parts.map(text).join('')}`)));
 }
+
+test('public ballots are visible on resume and logged once as a vote progresses', () => {
+  const vote = { id: 0, turn: 3, source: { kind: 'spell' as const, oracle_id: 'bolt' }, options: ['death', 'torture'] };
+  const first = { voter: 1, choice: 0 }, next = { voter: 0, choice: 1 };
+  const a = view({ votes: [{ ...vote, ballots: [first] }] }), b = view({ votes: [{ ...vote, ballots: [first, next] }] });
+  assert.equal(voteProgress(b, new Map([[seatHandle(0), 'You']])), 'Seat 2 → death · You → torture');
+  assert.deepEqual(lines(read(view(), a, a, b)), ['Seat 2: Voted for death on [Zap]', 'You: Voted for torture on [Zap]']);
+});
 
 test('the opening replays from its tally: mulligans, keeps and the kept hand', () => {
   const setup = (players: [number, boolean, number][], phase: 'declare' | 'bottom' = 'declare') =>
