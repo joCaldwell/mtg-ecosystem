@@ -231,7 +231,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             .filter(|c| c.block != block)
             .cloned()
             .collect();
-        let earlier = spell_targets(&typed_blocks, block);
+        let earlier = spell_targets(typed_blocks, block);
         let mut refs = match refs(
             &paths,
             &tree,
