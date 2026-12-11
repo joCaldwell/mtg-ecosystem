@@ -21,30 +21,48 @@ fn gain(w: &TriggerEventWitness) -> (Quantity, &mtg_core::EventId) {
 
 #[test]
 fn simultaneous_occurrences_lifelink_damage_groups_and_entry_placement() {
-    for (second, pwr) in [("Vampire Nighthawk", 2i64)] {
+    for (second, pwr) in [("Vampire Nighthawk", 2i64), ("Speaker of the Heavens", 1)] {
         let b = format!(
             "step=BeginCombat; 0B Speaker of the Heavens; 0B {second}; 0B Vito, Thorn of the Dusk Rose; libs Island*6"
         );
         let mut g = setup(&[VITO, SPEAKER], &b);
         exec(&mut g, "atk 0->1,1->1; blk -");
         drive(&mut g, &[], |g| {
-            matches!(g.state.rules.frame, Frame::TriggerOrder { .. })
+            matches!(
+                g.state.rules.frame,
+                Frame::TriggerOrder { .. } | Frame::TriggerTargets { .. }
+            )
         });
+        // Equal gains read the same amount: no order to choose (CR 603.3b).
         let ord = g.req();
-        assert!(ord.reason == Reason::OrderTriggers && ord.candidates.len() == 2);
-        let [t0, t1] = g.state.rules.pending_triggers.as_slice() else {
+        assert_eq!(ord.reason == Reason::OrderTriggers, pwr != 1);
+        let ordered: Vec<_> = (g.state.rules.stack.iter())
+            .filter_map(|e| match &e.kind {
+                StackKind::Triggered { witness, .. } => Some(witness),
+                _ => None,
+            })
+            .chain(g.state.rules.pending_triggers.iter().map(|t| &t.witness))
+            .map(gain)
+            .collect();
+        let [(g0, m0), (g1, m1)] = ordered.as_slice() else {
             panic!()
         };
-        let ((g0, m0), (g1, m1)) = (gain(&t0.witness), gain(&t1.witness));
         assert!(m0.occurrence == m1.occurrence && m0 != m1);
-        let ordered = [m0.clone(), m1.clone()];
-        let mut gs = [g0, g1];
+        let mut gs = [g0.clone(), g1.clone()];
         gs.sort();
         assert_eq!(gs, [1.into(), pwr.into()]);
+        let ordered = [(*m0).clone(), (*m1).clone()];
         assert_recoverable_pending(&g);
         let dmg = 1 + pwr;
         check(&g, &format!("life 0={}; life 1={}", 40 + dmg, 40 - dmg));
-        exec(&mut g, "order 0,1; t p1; t p1");
+        exec(
+            &mut g,
+            if pwr == 1 {
+                "t p1; t p1"
+            } else {
+                "order 0,1; t p1; t p1"
+            },
+        );
         assert_eq!(g.req().reason, Reason::Priority);
         for (e, want) in g.state.rules.stack.iter().zip(&ordered) {
             assert!(

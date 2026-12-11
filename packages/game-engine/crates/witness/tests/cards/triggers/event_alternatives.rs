@@ -84,7 +84,7 @@ fn event_alternatives_and_blocking_or_targeting_pairs() {
             ..
         }
     ));
-    exec(&mut g, "atk 0->1; blk 1->0,2->0; req");
+    exec(&mut g, "atk 0->1; blk 1->0,2->0; req; restore");
     assert_eq!(collected(&g, tiger), 2);
     exec(&mut g, "settle");
 
