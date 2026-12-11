@@ -83,14 +83,18 @@ try {
     await heading(page, 'New game');
     assert.ok((await page.getByRole('button', { name: /^Your deck:/ }).innerText()).includes(deck.name));
     await page.goto('/decks'); await heading(page, 'My decks');
+    await page.getByRole('button', { name: 'Compact', exact: true }).click();
     await page.reload(); await heading(page, 'My decks');
+    await page.getByRole('button', { name: 'Compact', pressed: true }).waitFor();
+    await page.goto('/browse');
+    await page.getByRole('button', { name: 'Gallery', pressed: true }).waitFor();
     await page.goto(`/play?deck=${deck.id}`); await heading(page, 'New game');
     assert.ok((await page.getByRole('button', { name: /^Your deck:/ }).innerText()).includes(deck.name));
     await page.goto('/'); await heading(page, 'Home');
     if (out) await page.screenshot({ path: join(out, 'home-1440.png'), fullPage: true });
   });
 
-  await check('Changing layouts keeps the chosen opponent deck', async () => {
+  await check('Changing layouts and visiting Servers keeps the selected decks', async () => {
     const second = decks.find(value => value.id !== deck.id && value.category !== 'archived');
     await page.goto(`/play?deck=${deck.id}`);
     const bot = page.getByRole('button', { name: /^Bot 1:/ });
@@ -99,7 +103,10 @@ try {
     await page.getByRole('dialog').getByText(second.name, { exact: true }).first().click();
     await page.getByRole('button', { name: 'Use this deck' }).click();
     await page.getByRole('button', { name: 'List', exact: true }).click();
+    await page.getByRole('link', { name: 'Manage servers' }).click();
+    await page.getByRole('link', { name: 'Back to Play' }).click();
     assert.ok((await bot.innerText()).includes(second.name));
+    assert.equal(new URL(page.url()).searchParams.get('deck'), String(deck.id));
   });
 
   await check('Empty account and unreadable selected deck never leak another owner', async () => {

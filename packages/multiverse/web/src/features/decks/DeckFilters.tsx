@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useDeckView } from "../../mtg/index.ts";
+import { useMemo, useState, type ReactNode } from "react";
 import { api, type DeckSummary } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
@@ -7,6 +8,7 @@ import { Button, Icon, Select, Text, TextField } from "../../ui/index.ts";
 import styles from "./DeckFilters.module.css";
 
 interface DeckFiltersProps {
+  switcher: ReactNode;
   search: string; category: string; shown: number; total: number;
   /** null when the site has no playable list: no control. */
   playableOnly: boolean | null;
@@ -15,6 +17,7 @@ interface DeckFiltersProps {
 
 /** The roster's filters and the rows they leave, for the desktop and phone rosters. */
 export function useRosterFilters(decks: DeckSummary[] | null) {
+  const { view, switcher } = useDeckView("decks");
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
   const [playableOnly, setPlayableOnly] = useState(false);
@@ -25,13 +28,13 @@ export function useRosterFilters(decks: DeckSummary[] | null) {
   const shown = rows.filter(({ deck }) => (category === "all" || deck.category === category)
     && (!playableOnly || !playable || playable.has(deck.id))
     && (!query || [deck.name, ...deck.commanders].some(name => name.toLocaleLowerCase().includes(query))));
-  const filters: DeckFiltersProps = { search, category, shown: shown.length, total: rows.length, playableOnly: playable && playableOnly,
+  const filters: DeckFiltersProps = { switcher, search, category, shown: shown.length, total: rows.length, playableOnly: playable && playableOnly,
     onSearch: setSearch, onCategory: setCategory, onPlayableOnly: setPlayableOnly };
-  return { rows, shown, playable, filters };
+  return { view, rows, shown, playable, filters };
 }
 
 /** The roster's controls keep their names without a second label row. */
-export function DeckFilters({ search, category, shown, total, playableOnly, onSearch, onCategory, onPlayableOnly }: DeckFiltersProps) {
+export function DeckFilters({ switcher, search, category, shown, total, playableOnly, onSearch, onCategory, onPlayableOnly }: DeckFiltersProps) {
   const filtered = search.trim() !== "" || category !== "all" || !!playableOnly;
   return <div className={styles.toolbar} role="group" aria-label="Deck filters">
     <div className={styles.search}>
@@ -44,5 +47,6 @@ export function DeckFilters({ search, category, shown, total, playableOnly, onSe
       value={playableOnly ? "playable" : "all"} onChange={value => onPlayableOnly(value === "playable")} />}
     <Text className={styles.count} size="sm" tone="muted" role="status">{filtered ? `${shown} of ${total} decks` : `${total} decks`}</Text>
     {filtered && <Button variant="ghost" onClick={() => { onSearch(""); onCategory("all"); onPlayableOnly(false); }}>Clear filters</Button>}
+    {switcher}
   </div>;
 }

@@ -1,4 +1,4 @@
-// One Public deck as Browse and Home show it, and the listing they read.
+import type { ComponentProps } from "react";
 
 import { request } from "../../api/transport.ts";
 import type { Currency, PublicDeckQuery, PublicDeckTile } from "../../api/client.ts";
@@ -24,14 +24,14 @@ export const publicDecks = (q: PublicDeckQuery) => request<PublicDeckListing>("G
 export const amount = (cents: number, currency: Currency) => `${currency === "EUR" ? "€" : "$"}${Math.round(cents / 100).toLocaleString("en-US")}`;
 
 /** Public deck tiles for Browse. */
-export function DeckTiles({ decks }: { decks: readonly PublicDeckTile[] }) {
-  return <DeckGrid>{decks.map(d => <DeckTile key={d.slug} deck={d} />)}</DeckGrid>;
+export function DeckTiles({ decks, view }: { decks: readonly PublicDeckTile[]; view: ComponentProps<typeof DeckGrid>["view"] }) {
+  return <DeckGrid view={view}>{decks.map(d => <DeckTile key={d.slug} deck={d} />)}</DeckGrid>;
 }
 
 function DeckTile({ deck }: { deck: PublicDeckTile }) {
   return <DeckCard name={deck.name} href={href({ page: "shared", slug: deck.slug })} art={deck.commander_art}
     identity={deck.color_identity} commanders={deck.commanders.join(" + ") || <Text tone="faint">No commander yet</Text>}>
-    <a data-wide href={href({ page: "user", handle: deck.owner_handle })}>{deck.owner_handle}</a>
+    <a data-wide href={href({ page: "user", handle: deck.owner_handle })}>@{deck.owner_handle}</a>
     <span data-end title={`Every card at its cheapest printing${deck.price.unpriced ? `; ${deck.price.unpriced} unpriced` : ""}${deck.bracket ? `. Bracket ${deck.bracket.number}, ${deck.bracket.name}` : ""}`}>{amount(deck.price.cents, deck.price.currency as Currency)}</span>
   </DeckCard>;
 }
