@@ -46,18 +46,28 @@ pub(super) fn resolution_count_bound(amount: &Amount) -> Option<Quantity> {
 /// CR 608.2c: a filter reading "the chosen" value is evaluated only after
 /// its enclosing choice's binding is substituted. A reader without that
 /// binding is an error, never a set that silently matches nothing.
+/// A kernel reader evaluates a filter without its task, so the filter must
+/// already hold every value a resolution reads: no chosen value outside its
+/// binding, and no comparison `measured_filter` has not fixed (CR 608.2h).
 pub(super) fn unbound_values(filter: &Pred) -> Result<(), String> {
-    fn reads(pred: &Pred) -> bool {
-        pred.0.iter().any(|atom| match atom {
-            Atom::ChosenValue { .. } => true,
-            Atom::AnyOf { alternatives } => alternatives.iter().any(reads),
-            _ => false,
+    fn reads(pred: &Pred) -> Option<&'static str> {
+        pred.0.iter().find_map(|atom| match atom {
+            Atom::ChosenValue { .. } => Some("chosen value read without its binding"),
+            Atom::Power { value, .. }
+            | Atom::Toughness { value, .. }
+            | Atom::ManaValue { value, .. }
+                if value.as_fixed().is_none() =>
+            {
+                Some("set comparison read without its measure")
+            }
+            Atom::AnyOf { alternatives } => alternatives.iter().find_map(reads),
+            _ => None,
         })
     }
-    if reads(filter) {
-        return Err("chosen value read without its binding".into());
+    match reads(filter) {
+        Some(error) => Err(error.into()),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 impl RulesTxn {
@@ -304,33 +314,12 @@ fn kernel_set(
     unbound_values(filter)?;
     let entry = txn.entry(frame.stack_id)?;
     let you = entry.controller;
-    fn bind_bounds(pred: &mut Pred, x: Option<&Quantity>) -> Result<(), String> {
-        for atom in &mut pred.0 {
-            if mtg_contracts::kir::mana_value_compares_to_announced_x(atom)
-                && let Atom::ManaValue { value, .. } = atom
-            {
-                *value = Amount::fixed(x.ok_or("missing announced set bound")?.clone());
-            }
-            if let Atom::AnyOf { alternatives } = atom {
-                for alternative in alternatives {
-                    bind_bounds(alternative, x)?;
-                }
-            }
-        }
-        Ok(())
-    }
     // CR 109.1: a top-level "other" excludes the exact source; the rest
     // of the filter is read as performed.
     let other = mtg_contracts::kir::Atom::IsNot {
         object: Ref::Source,
     };
     let excluded = entry.source.filter(|_| filter.0.contains(&other));
-    fn has_bound(pred: &Pred) -> bool {
-        pred.0.iter().any(|atom| {
-                mtg_contracts::kir::mana_value_compares_to_announced_x(atom)
-                    || matches!(atom, Atom::AnyOf { alternatives } if alternatives.iter().any(has_bound))
-            })
-    }
     let histories: Vec<_> = filter
         .0
         .iter()
@@ -340,12 +329,11 @@ fn kernel_set(
         })
         .collect();
     let bound;
-    let filter = if !histories.is_empty() || excluded.is_some() || has_bound(filter) {
+    let filter = if !histories.is_empty() || excluded.is_some() {
         let mut resolved = filter.clone();
         resolved
             .0
             .retain(|a| *a != other && !matches!(a, Atom::History { .. }));
-        bind_bounds(&mut resolved, txn.announced_x(entry)?.as_ref())?;
         bound = resolved;
         &bound
     } else {

@@ -1158,23 +1158,10 @@ pub(crate) fn lower_filter_for(
     }
     for property in listed(&filter.properties, "properties")? {
         atoms.push(lower_fixed_property(property).or_else(|error| {
-            // CR 107.3, 202.3, 608.2h: compare public permanents against
-            // the value of X announced for this invocation.
-            if announced_bound
-                && property.property == ast::PropertyConstraintProperty::ManaValue
-                && matches!(
-                    property.comparison.op,
-                    ast::ComparisonOp::Le | ast::ComparisonOp::Eq
-                )
-                && matches!(&*property.comparison.value, ast::Amount::X(_))
-            {
-                Ok(Atom::ManaValue {
-                    cmp: match property.comparison.op {
-                        ast::ComparisonOp::Eq => Cmp::Exactly,
-                        _ => Cmp::AtMost,
-                    },
-                    value: Amount::announced_x(),
-                })
+            // CR 107.3, 608.2h: compare public permanents against the value
+            // of X announced for this invocation.
+            if announced_bound && matches!(&*property.comparison.value, ast::Amount::X(_)) {
+                measured_property(property, Amount::announced_x())
             } else {
                 Err(error)
             }
@@ -1313,7 +1300,42 @@ fn color_alternatives(all_of: &[ast::ObjectFilter]) -> Option<Atom> {
 /// CR 208.1, 202.3: a fixed comparison of power, toughness or mana value.
 pub(crate) fn lower_fixed_property(property: &ast::PropertyConstraint) -> Result<Atom, Failure> {
     let (cmp, bound) = fixed_comparison(&property.comparison, "filter", "properties")?;
-    let value = Amount::fixed(bound);
+    property_atom(property, cmp, Amount::fixed(bound))
+}
+
+/// CR 208.1, 202.3, 608.2h: power, toughness or mana value compared with
+/// a number read as the filter is applied. Integers: "greater than N" is
+/// "at least N+1" and "less than N" is "at most N-1" (CR 107.1).
+pub(crate) fn measured_property(
+    property: &ast::PropertyConstraint,
+    value: Amount,
+) -> Result<Atom, Failure> {
+    let (cmp, value) = match property.comparison.op {
+        ast::ComparisonOp::Ge => (Cmp::AtLeast, value),
+        ast::ComparisonOp::Gt => (
+            Cmp::AtLeast,
+            Amount::Sum {
+                terms: vec![value, Amount::fixed(1)],
+            },
+        ),
+        ast::ComparisonOp::Le => (Cmp::AtMost, value),
+        ast::ComparisonOp::Lt => (
+            Cmp::AtMost,
+            Amount::Difference {
+                minuend: Box::new(value),
+                subtrahend: Box::new(Amount::fixed(1)),
+            },
+        ),
+        ast::ComparisonOp::Eq => (Cmp::Exactly, value),
+    };
+    property_atom(property, cmp, value)
+}
+
+fn property_atom(
+    property: &ast::PropertyConstraint,
+    cmp: Cmp,
+    value: Amount,
+) -> Result<Atom, Failure> {
     Ok(match property.property {
         ast::PropertyConstraintProperty::Power => Atom::Power { cmp, value },
         ast::PropertyConstraintProperty::Toughness => Atom::Toughness { cmp, value },

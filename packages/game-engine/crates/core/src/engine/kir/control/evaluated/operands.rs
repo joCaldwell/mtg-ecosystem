@@ -1268,6 +1268,11 @@ fn live_result(
     ))
 }
 
+/// CR 608.2h: the filter with each computed comparison read now: X, or
+/// an object's current value in its expected public zone, else as it last
+/// existed there. An illegal target supplies nothing (CR 608.2b). CR 107.1b:
+/// "If a calculation or comparison needs to use a negative value, it does
+/// so", so the read stays signed.
 fn measured_filter(txn: &RulesTxn, task: &Task, filter: &Pred) -> Result<Resolved<Pred>, String> {
     let mut measured = filter.clone();
     for atom in &mut measured.0 {
@@ -1280,6 +1285,14 @@ fn measured_filter(txn: &RulesTxn, task: &Task, filter: &Pred) -> Result<Resolve
                 match txn.evaluated_amount(task, value)? {
                     Resolved::Present(bound) => *value = Amount::fixed(bound),
                     Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+                }
+            }
+            Atom::AnyOf { alternatives } => {
+                for alternative in alternatives {
+                    match measured_filter(txn, task, alternative)? {
+                        Resolved::Present(fixed) => *alternative = fixed,
+                        Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+                    }
                 }
             }
             _ => {}
@@ -1297,7 +1310,10 @@ fn evaluated_set(
     let mut controllers: Option<Vec<PlayerId>> = None;
     let mut hosts = Vec::new();
     let mut rest = Vec::new();
-    let mut filter = super::bound_values(task, filter)?;
+    let mut filter = match txn.measured_filter(task, &super::bound_values(task, filter)?)? {
+        Resolved::Present(filter) => filter,
+        Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+    };
     let excluded = super::pool_exclusions(task, &mut filter)?;
     for atom in &filter.0 {
         match atom {
