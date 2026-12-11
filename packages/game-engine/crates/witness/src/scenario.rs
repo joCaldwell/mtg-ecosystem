@@ -8,7 +8,7 @@
 //! Script commands (`;` separated):
 //!   One-shot: `play <c> [x=N] [t=...] [pay=...] [prio|check]`, `use <c>[.<idx>] [...]`
 //!   Actions:  `cast <c>`, `cast_back <c>`, `cast_down <c>`, `cast_grant <c>[.back][@<src>]`,
-//!             `face_up <c>`, `foretell <c>`, `land <c>`, `land_back <c>`, `act <c>[.<idx>]`, `mana <c>`
+//!             `face_up <c>`, `exile_hand <c>`, `land <c>`, `land_back <c>`, `act <c>[.<idx>]`, `mana <c>`
 //!   Answers:  `x <N>`, `num <N>`, `t <p0|c|s0|->,...`, `pay [c1,c2,...]`, `finish`, `finish_undo`,
 //!             `opt <y|n>`, `flag <accept|decline|keep|mulligan|cmd|dest>`,
 //!             `hyb <W|U|B|R|G|life|2>,...`, `col <W|U|B|R|G>`, `cols <W,U,...>`,
@@ -27,7 +27,7 @@
 //!   `col <c>=<W,U,...|->`, `mana <s>=<R:2,G:1|->`, `mana_abils <c>=<W,U|->`, `subtypes <c>=<s1,s2|->`,
 //!   `has_type <c>=<Kind>`, `kind <c>=<Kind>`, `no_pt <c>=y`, `monarch=<s|->`,
 //!   `can_cast <c>=<y|n>`, `can_cast_back <c>=<y|n>`, `can_cast_down <c>=<y|n>`, `can_cast_grant <c>=<y|n>`,
-//!   `can_face_up <c>=<y|n>`, `can_foretell <c>=<y|n>`, `can_land <c>=<y|n>`, `can_act <c>[.<i>]=<y|n>`, `can_mana <c>=<y|n>`,
+//!   `can_face_up <c>=<y|n>`, `can_exile_hand <c>=<y|n>`, `can_land <c>=<y|n>`, `can_act <c>[.<i>]=<y|n>`, `can_mana <c>=<y|n>`,
 //!   `live <s>=<y|n>`, `step=<Step>`, `turn=<N>`, `face_down <c>=<y|n>`, `transforms <c>=<N>`,
 //!   `cost=<G>[+<C,C>]`, `paid=<G>[+<C,C>|-]`, `reason=[<s>:]<Reason>`, `offer_objs=<c1,c2|->`,
 //!   `offer_count=<N>`, `offer_cost=<id>[=<G>[+<C,C>]]`, `offer_slot <i>=<min>..<max>`,
@@ -344,6 +344,7 @@ fn parse_counter(s: &str) -> CounterKind {
         "loyalty" => CounterKind::Loyalty,
         "stun" => CounterKind::Stun,
         "lore" => CounterKind::Lore,
+        "time" => CounterKind::Time,
         other => {
             if let Some(kw) = other.strip_prefix("kw:") {
                 CounterKind::Keyword {
@@ -624,7 +625,7 @@ fn run_cmd(g: &mut Game, raw: &str) {
                 object: resolve_obj(g, rest),
             },
         ),
-        "foretell" => Driver::action(
+        "exile_hand" => Driver::action(
             g,
             Action::ExileFromHand {
                 card: resolve_obj(g, rest),
@@ -1314,33 +1315,17 @@ fn check_one(g: &Game, raw: &str) {
             let want = (rhs != "-").then(|| PlayerId(parse_u8(rhs)));
             assert_eq!(g.state.rules.monarch, want, "{raw}");
         }
-        "can_cast" => {
+        "can_cast" | "can_cast_back" | "can_cast_down" | "can_exile_hand" => {
             let card = resolve_obj(g, arg);
+            let action = match key {
+                "can_cast_back" => Action::CastBackFace { card },
+                "can_cast_down" => Action::CastFaceDown { card },
+                "can_exile_hand" => Action::ExileFromHand { card },
+                _ => Action::Cast { card },
+            };
             let offered = g
                 .next_test_decision()
-                .index(&Candidate::Action {
-                    action: Action::Cast { card },
-                })
-                .is_some();
-            assert_eq!(offered, parse_bool(rhs), "{raw}");
-        }
-        "can_cast_back" => {
-            let card = resolve_obj(g, arg);
-            let offered = g
-                .next_test_decision()
-                .index(&Candidate::Action {
-                    action: Action::CastBackFace { card },
-                })
-                .is_some();
-            assert_eq!(offered, parse_bool(rhs), "{raw}");
-        }
-        "can_cast_down" => {
-            let card = resolve_obj(g, arg);
-            let offered = g
-                .next_test_decision()
-                .index(&Candidate::Action {
-                    action: Action::CastFaceDown { card },
-                })
+                .index(&Candidate::Action { action })
                 .is_some();
             assert_eq!(offered, parse_bool(rhs), "{raw}");
         }
@@ -1368,16 +1353,6 @@ fn check_one(g: &Game, raw: &str) {
                 .next_test_decision()
                 .index(&Candidate::Action {
                     action: Action::TurnFaceUp { object },
-                })
-                .is_some();
-            assert_eq!(offered, parse_bool(rhs), "{raw}");
-        }
-        "can_foretell" => {
-            let card = resolve_obj(g, arg);
-            let offered = g
-                .next_test_decision()
-                .index(&Candidate::Action {
-                    action: Action::ExileFromHand { card },
                 })
                 .is_some();
             assert_eq!(offered, parse_bool(rhs), "{raw}");

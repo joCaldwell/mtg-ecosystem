@@ -611,13 +611,28 @@ fn apply_entry_replacements(
         token,
         &mut counters,
     )?;
+    if !counters.is_empty() {
+        let timestamp = entrant.keyword_timestamp.ok_or("missing entry timestamp")?;
+        applied.extend(place_entry_counters(
+            txn, previous, entrant, token, counters, timestamp,
+        )?);
+    }
+    Ok(applied)
+}
+
+/// CR 122.1, 400.7: a move gives its successor one placement per kind.
+pub(super) fn place_entry_counters(
+    txn: &RulesTxn,
+    previous: ObjectId,
+    entrant: &mut Object,
+    token: Option<&tokens::TokenIdentity>,
+    counters: BTreeMap<mtg_contracts::kir::CounterKind, Quantity>,
+    timestamp: u64,
+) -> Result<Vec<replacement::QuantityApplication>, RuleError> {
+    let mut applied = Vec::with_capacity(counters.len());
     for (kind, count) in counters {
         let placed = txn.entry_counters(previous, entrant, token, &kind, &count)?;
-        entrant.add_counters(
-            &kind,
-            &placed.amount,
-            entrant.keyword_timestamp.ok_or("missing entry timestamp")?,
-        );
+        entrant.add_counters(&kind, &placed.amount, timestamp);
         applied.push(placed);
     }
     Ok(applied)
@@ -756,7 +771,8 @@ fn entry_counters(
     amount: &Quantity,
 ) -> Result<replacement::QuantityApplication, RuleError> {
     // `creature` answers the printed recipient noun (replacement::applies).
-    let creature = txn.has_quantity_rules()?
+    let creature = entrant.zone == Zone::Battlefield
+        && txn.has_quantity_rules()?
         && txn
             .prospective_entry(entrant, token)?
             .characteristics
@@ -769,7 +785,7 @@ fn entry_counters(
     txn.replace_quantity(
         replacement::QuantityMember::Counters {
             holder: entrant.id,
-            controller: entrant.controller,
+            controller: (entrant.zone == Zone::Battlefield).then_some(entrant.controller),
             creature,
             counter,
             shown: shown.map(|o| o.id),

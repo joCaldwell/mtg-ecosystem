@@ -343,6 +343,104 @@ impl TriggeredAbility {
             program,
         }
     }
+
+    /// CR 702.62a: "At the beginning of your upkeep, if this card is
+    /// suspended, remove a time counter from it." It functions in exile;
+    /// "your" is its owner's. The keyword line `block` prints it.
+    pub fn suspend_upkeep(block: u32) -> Self {
+        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        program.instructions.push(Instruction::act(
+            kir::Verb::RemoveCounters {
+                from: kir::Ref::Source,
+                counter: kir::CounterKind::Time,
+                amount: Quantity::from(1),
+            },
+            block,
+        ));
+        Self::exiled_trigger(
+            kir::EventPattern::your_upkeep(),
+            Some(kir::Cond::Satisfies {
+                object: kir::Ref::Source,
+                filter: kir::Pred::suspended(),
+            }),
+            program,
+        )
+    }
+
+    /// CR 702.62a: "When the last time counter is removed from this card,
+    /// if it's exiled, you may play it without paying its mana cost if able.
+    /// ... If you cast a creature spell this way, it gains haste until you
+    /// lose control of the spell or the permanent it becomes." The exiled source is absent once it leaves
+    /// exile (CR 400.7). Haste goes to the spell it became (CR 400.7h) and
+    /// follows it onto the battlefield (CR 400.7a).
+    pub fn suspend_last_counter(block: u32) -> Self {
+        let you = kir::PlayerExpr::you(Context::Triggered);
+        let mut program = SpellProgram::instructions(SpellTiming::Instant);
+        program.instructions.push(Instruction::Kernel {
+            source_block: block,
+            node: kir::Node::Seq(vec![
+                kir::Node::Do(kir::Verb::Play {
+                    what: kir::SetExpr::source(),
+                    action: kir::PlayAction::Play,
+                    without_mana_cost: true,
+                    any_number: false,
+                    graveyard_exile: false,
+                }),
+                kir::Node::Do(kir::Verb::Continuous {
+                    what: kir::SetExpr::LiveResult {
+                        step: 0,
+                        zone: kir::ResultZone::Stack,
+                        filter: kir::Pred(vec![kir::Atom::Type {
+                            kind: CardKind::Creature,
+                        }]),
+                    },
+                    changes: vec![kir::Change::AddKeywords {
+                        keywords: vec![KeywordAbility::Haste],
+                    }],
+                    until: kir::Until::AsLongAs {
+                        cond: kir::Cond::Satisfies {
+                            object: kir::Ref::Recipient,
+                            filter: kir::Pred(vec![kir::Atom::ControlledBy { player: you }]),
+                        },
+                    },
+                }),
+            ]),
+        });
+        Self::exiled_trigger(
+            kir::EventPattern::CounterThreshold {
+                object: kir::Pred::source(),
+                counter: kir::CounterKind::Time,
+                threshold: 1,
+                increasing: false,
+            },
+            // CR 400.7, 603.4: the source incarnation exists only while
+            // still in the zone in which the ability triggered.
+            Some(kir::Cond::Exists {
+                set: kir::SetExpr::source(),
+            }),
+            program,
+        )
+    }
+
+    fn exiled_trigger(
+        pattern: kir::EventPattern,
+        intervening_if: Option<kir::Cond>,
+        program: SpellProgram,
+    ) -> Self {
+        Self {
+            chapter: None,
+            modal: None,
+            functioning_zone: FunctioningZone::Exile,
+            condition: TriggerCondition::Event {
+                pattern,
+                intervening_if,
+                match_if: None,
+                once_each_turn: false,
+                your_turn: false,
+            },
+            program,
+        }
+    }
 }
 
 impl ActivatedAbility {
@@ -359,7 +457,7 @@ impl ActivatedAbility {
                 kir::PlayerExpr::EachPlayer,
                 false,
             ),
-            kir::Destination::Exile,
+            kir::Destination::Exile { counters: vec![] },
         );
         let kir::Node::Delayed { capture_from, .. } = &mut delayed else {
             unreachable!();

@@ -207,6 +207,25 @@ fn player_life_win_and_loss_restrictions() {
     check(&g, "live 1=n");
 }
 
+/// CR 702.11c: every seat sees the controller's hexproof until its last source leaves.
+#[test]
+fn player_keywords_are_public() {
+    const LEYLINE: &str = record!("492e0e6c-8c27-4376-938b-f8a8b6205810");
+    const DISENCHANT: &str = record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a");
+    let mut g = setup(
+        &[LEYLINE, DISENCHANT],
+        "any; 1B Leyline of Sanctity*2; 0H Disenchant*2; 0B Plains*4; libs Forest*4",
+    );
+    for seat in 0..4 {
+        let players = serde_json::to_value(g.observe_seat(seat).view.players).unwrap();
+        assert_eq!(players[1]["keywords"], serde_json::json!(["hexproof"]));
+        assert!(players[0].get("keywords").is_none());
+    }
+    exec(&mut g, "play 2 t=0 pay=4,5; play 3 t=1 pay=6,7; restore");
+    let players = serde_json::to_value(g.observe_seat(0).view.players).unwrap();
+    assert!(players[1].get("keywords").is_none());
+}
+
 /// CR 702.11c: Sigarda's controller has hexproof, so their own spell can
 /// target them and an opponent's can't.
 #[test]

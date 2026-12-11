@@ -606,11 +606,9 @@ fn collect_triggers(
                 });
             }
             if let Some(change) = member.counters()
-                && let CounterHolder::Permanent { object, .. } = change.holder
+                && let CounterHolder::Object { object, .. } = change.holder
                 && change.current != change.previous
-                && txn
-                    .current(object)
-                    .is_ok_and(Object::present_on_battlefield)
+                && txn.current(object).is_ok_and(Object::holds_counters)
             {
                 witnesses.push(TriggerEventWitness::CounterChanged {
                     member: member.id.clone(),

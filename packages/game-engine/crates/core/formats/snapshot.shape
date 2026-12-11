@@ -3803,6 +3803,7 @@ $.state.visibility[].last_view.objects[].zone.owner: number
 $.state.visibility[].last_view.objects[].zone.zone: string
 $.state.visibility[].last_view.players[] {energy_counters,graveyard,hand_count,library_count,life,mana,player,status}
 $.state.visibility[].last_view.players[] {exile,graveyard,hand_count,library_count,life,mana,player,status}
+$.state.visibility[].last_view.players[] {graveyard,hand_count,keywords,library_count,life,mana,player,status}
 $.state.visibility[].last_view.players[] {graveyard,hand_count,library_count,library_shuffles,life,mana,player,status}
 $.state.visibility[].last_view.players[] {graveyard,hand_count,library_count,life,mana,player,restricted_mana,status}
 $.state.visibility[].last_view.players[] {graveyard,hand_count,library_count,life,mana,player,status}
@@ -3811,6 +3812,7 @@ $.state.visibility[].last_view.players[].exile[]: string
 $.state.visibility[].last_view.players[].graveyard: []
 $.state.visibility[].last_view.players[].graveyard[]: string
 $.state.visibility[].last_view.players[].hand_count: number
+$.state.visibility[].last_view.players[].keywords[]: string
 $.state.visibility[].last_view.players[].library_count: number
 $.state.visibility[].last_view.players[].library_shuffles: number
 $.state.visibility[].last_view.players[].life: string

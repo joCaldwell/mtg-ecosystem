@@ -618,7 +618,10 @@ fn validate_activation(
             }
             FunctioningZone::Hand => !txn.hand_activation_source_payable(player, object),
             FunctioningZone::Graveyard => !txn.graveyard_activation_source_payable(player, object),
-            FunctioningZone::Stack | FunctioningZone::Any | FunctioningZone::Command => true,
+            FunctioningZone::Stack
+            | FunctioningZone::Exile
+            | FunctioningZone::Any
+            | FunctioningZone::Command => true,
         }
     {
         return Err("invalid activated ability source/permission".into());

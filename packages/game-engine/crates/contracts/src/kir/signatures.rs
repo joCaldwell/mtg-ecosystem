@@ -476,11 +476,13 @@ const EXILE_LIBRARY_TOP: VerbSignature = VerbSignature {
     ..MILL
 };
 /// CR 608.2g, 400.7: the live cards the controller may cast or play now.
+/// CR 702.62a: the source is the exiled card itself while it stays exiled.
 const PLAY: VerbSignature = VerbSignature {
     verb: EvaluatedVerb::Play,
     slots: &[OperandSlot {
         field: "what",
         accepts: &[
+            OperandClass::Source,
             OperandClass::StepResult,
             OperandClass::Target,
             OperandClass::Measure,
@@ -491,7 +493,7 @@ const PLAY: VerbSignature = VerbSignature {
     }],
     distribution: Distribution::Single,
     object_result_read: ObjectUse::ActOnLiveIncarnation,
-    projections: &[],
+    projections: &[StepRole::Objects],
 };
 /// CR 611.2a-b, 400.7: the exact live exiled successors a prior step of the
 /// same instruction sequence produced. The controller is the permitted player.
@@ -921,7 +923,7 @@ impl Verb {
                 what: SetExpr::One {
                     object: Ref::Source,
                 },
-                to: to @ (Destination::OwnerLibraryShuffled | Destination::Exile),
+                to: to @ (Destination::OwnerLibraryShuffled | Destination::Exile { .. }),
             } => Some(to),
             _ => None,
         }
@@ -1329,7 +1331,7 @@ pub fn performed_producer(node: &Node) -> Result<&Verb, PerformedRejection> {
         Verb::Mill { player, .. } | Verb::Sacrifice { player, .. } => player.is_you(),
         // CR 608.2c: the resolving ability's controller moves it.
         Verb::Move {
-            to: Destination::Exile | Destination::Battlefield { .. },
+            to: Destination::Exile { .. } | Destination::Battlefield { .. },
             ..
         } => true,
         _ => return Err(PerformedRejection::Verb),

@@ -197,7 +197,7 @@ fn removal_target(i: &I) -> Option<u32> {
     match i {
         kernel!(Move {
             what: target_object!(slot),
-            to: kir::Destination::Exile
+            to: kir::Destination::Exile { .. }
         }) => Some(*slot),
         i => i.target_destroy().map(|(slot, ..)| slot),
     }

@@ -400,9 +400,13 @@ pub enum Capability {
     FaceDownCastV1,
     /// CR 103.6: an action taken from the opening hand before the first turn.
     OpeningHandActionV1,
-    /// CR 116.2h, 702.143a: a special action exiling this card from its
-    /// owner's hand, to be cast from exile on a later turn.
+    /// CR 116.2f-h, 702.143a, 702.62a: a special action exiling this card
+    /// from its owner's hand, foretold or with counters.
     HandExileV1,
+    /// CR 702.62: suspend's marker; its abilities need their own.
+    SuspendV1,
+    /// CR 702.62a, 701.56a: time counters.
+    TimeCountersV1,
     /// CR 707.5, 614.1c: a permanent may enter as a copy of one on the
     /// battlefield.
     EnterAsCopyV1,
@@ -649,6 +653,9 @@ pub enum FunctioningZone {
     Graveyard,
     Battlefield,
     Stack,
+    /// CR 702.62a: the abilities of a card in exile, such as suspend's
+    /// triggered abilities.
+    Exile,
     /// CR 114.4: an emblem's abilities, admitted only inside
     /// `Verb::CreateEmblem`.
     Command,
@@ -1092,7 +1099,7 @@ impl Instruction {
                 kir::SetExpr::One {
                     object: kir::Ref::Target { slot },
                 },
-            to: kir::Destination::Exile,
+            to: kir::Destination::Exile { .. },
         } = self.verb()?
         else {
             return None;
@@ -2179,6 +2186,10 @@ pub enum KeywordAbility {
     // creature without flanking" reads. Each printed instance is its own
     // trigger, and nothing grants or removes the marker alone.
     Flanking,
+    // CR 702.62a-b: suspend's hand action and two exile triggers are
+    // compiled abilities; this marker is what "suspended" and "has suspend"
+    // read. A grant of suspend carries the triggers with it.
+    Suspend,
 }
 impl<'de> Deserialize<'de> for KeywordAbility {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -2220,6 +2231,7 @@ impl<'de> Deserialize<'de> for KeywordAbility {
             "fear" => Ok(Self::Fear),
             "skulk" => Ok(Self::Skulk),
             "flanking" => Ok(Self::Flanking),
+            "suspend" => Ok(Self::Suspend),
 
             other => Err(de::Error::unknown_variant(
                 other,
@@ -2259,6 +2271,7 @@ impl<'de> Deserialize<'de> for KeywordAbility {
                     "fear",
                     "skulk",
                     "flanking",
+                    "suspend",
                 ],
             )),
         }
@@ -2344,16 +2357,55 @@ pub enum ExileDesignation {
     Foretold,
 }
 
-/// CR 116.2h, 702.143a: "Foretell [cost]": while this card is in its
-/// owner's hand, they may pay `cost` during their turn any time they have
-/// priority to exile it face down (CR 406.3). On a later turn they may cast
-/// it from exile for `cast_cost` rather than its mana cost (CR 118.9).
+/// CR 116.2f-h: a special action exiling this card from its owner's hand
+/// for `cost`, taken any time they have priority and `timing` allows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HandExileAction {
     pub cost: ManaCost,
-    pub designation: ExileDesignation,
-    pub cast_cost: ManaCost,
+    pub timing: HandExileTiming,
+    pub exiled: HandExiled,
+}
+
+/// When the owner may take a [`HandExileAction`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HandExileTiming {
+    /// CR 702.143a: during their own turn.
+    OwnersTurn,
+    /// CR 702.62a, c: only if they could begin to cast this card by
+    /// putting it onto the stack from their hand.
+    CouldBeginToCast,
+}
+
+/// How the card is exiled by a [`HandExileAction`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "exiled", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HandExiled {
+    /// CR 702.143a, c-d, 406.3: face down and foretold; on a later turn its
+    /// owner may cast it from exile for `cast_cost` rather than its mana
+    /// cost (CR 118.9).
+    Foretold { cast_cost: ManaCost },
+    /// CR 702.62a: face up, with `amount` counters of `counter` on it.
+    WithCounters {
+        counter: kir::CounterKind,
+        amount: u32,
+    },
+}
+
+impl HandExileAction {
+    /// The designation the exiled card carries, if any.
+    pub fn designation(&self) -> Option<ExileDesignation> {
+        matches!(self.exiled, HandExiled::Foretold { .. }).then_some(ExileDesignation::Foretold)
+    }
+
+    /// The cost to cast the card from exile under its designation.
+    pub fn cast_cost(&self) -> Option<&ManaCost> {
+        match &self.exiled {
+            HandExiled::Foretold { cast_cost } => Some(cast_cost),
+            HandExiled::WithCounters { .. } => None,
+        }
+    }
 }
 
 /// CR 702.37a-b, e: "[Morph] [cost]": the card may be cast as a 2/2
@@ -2982,8 +3034,11 @@ impl Definition {
         if self.face_down.is_some() {
             set.insert(Capability::FaceDownCastV1);
         }
-        if self.hand_exile.is_some() {
+        if let Some(action) = &self.hand_exile {
             set.insert(Capability::HandExileV1);
+            if let HandExiled::WithCounters { counter, .. } = &action.exiled {
+                kir::counter_capabilities(counter, &mut set);
+            }
         }
         if let Some(action) = &self.opening_hand_action {
             set.insert(Capability::OpeningHandActionV1);
@@ -3353,6 +3408,7 @@ pub(crate) fn intrinsic_keyword_capability(keyword: KeywordAbility) -> Option<Ca
         | KeywordAbility::Fear
         | KeywordAbility::Skulk => Capability::EvasionKeywordsV1,
         KeywordAbility::Flanking => Capability::FlankingV1,
+        KeywordAbility::Suspend => Capability::SuspendV1,
         KeywordAbility::Hexproof | KeywordAbility::Shroud => Capability::AttachmentsV1,
     })
 }

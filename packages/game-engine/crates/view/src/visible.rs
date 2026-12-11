@@ -266,6 +266,10 @@ pub struct VisiblePlayer<O = ObjectHandle> {
     /// Absent means the server proved no such rule applies.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub restrictions: Vec<mtg_contracts::kir::PlayerAction>,
+    /// CR 702.11c, 702.18a: this player's current keyword abilities, sorted
+    /// without duplicates. Absent means the player has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<KeywordAbility>,
 }
 impl<O> VisiblePlayer<O> {
     /// The whole visible pool by color, restricted units included.
@@ -292,6 +296,7 @@ impl<O> VisiblePlayer<O> {
             hand_count: self.hand_count,
             library_count: self.library_count,
             restrictions: self.restrictions,
+            keywords: self.keywords,
         }
     }
 }

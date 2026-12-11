@@ -60,8 +60,8 @@
 //! keyword cost of a static keyword; a payer chosen at resolution ("unless
 //! any player pays"); intrinsic payment choices; an entry, alternative-cost
 //! or permission static that names its player. "Other" excludes the source
-//! only in a permanent's ability (CR 110.4), before any instruction or other
-//! named object, while the source has not left (CR 400.7); in a cost, only
+//! only in a permanent's ability (CR 110.4), including repeated recipient
+//! sets with no competing antecedent (CR 113.7, 608.2c); in a cost, only
 //! as a sacrifice cost's own exclusion. A pronoun with no antecedent above,
 //! or more than one, rejects, as does one named in its own instruction's
 //! amount; the account names none once an instruction has moved an object
@@ -1533,7 +1533,10 @@ fn keyword_cost(keyword: &str) -> KeywordCost {
         }
         // CR 116.2c, 702.37c: turning a face-down permanent up is the
         // special-action player's.
-        "megamorph" | "morph" => KeywordCost::Payer(ControllerRole::SpecialActionPlayer),
+        // CR 702.62a: suspend's exile cost too.
+        "megamorph" | "morph" | "suspend" => {
+            KeywordCost::Payer(ControllerRole::SpecialActionPlayer)
+        }
         // CR 702.21a: ward's cost is paid by the player whose spell or
         // ability targets the permanent.
         "ward" => KeywordCost::Ward,
@@ -2551,8 +2554,12 @@ impl<'a> Walker<'a> {
             Some(ast::AbilityNode::Object(ast::ObjectRef::This(_))) => Some(false),
             _ => None,
         };
-        // CR 107.5, 107.6: {T} and {Q} name the object that has the ability.
-        let cost_source = |at: &str| {
+        // CR 107.5, 107.6, 113.7: {T}, {Q} and a source exclusion
+        // identify the holder even when the quote names the grantor.
+        let holder = |at: &str| {
+            if at.ends_with("/filter/other") {
+                return Some(false);
+            }
             at.strip_suffix("/source")
                 .and_then(|cost| cost.strip_prefix("/costs/"))
                 .is_some_and(|index| index.bytes().all(|b| b.is_ascii_digit()))
@@ -2581,7 +2588,7 @@ impl<'a> Walker<'a> {
                     reroot(&mut row.r#ref, path);
                     match &*row.r#ref {
                         ResolvedRef::Source(_) => match mentioned(&row.path)
-                            .or_else(|| cost_source(&row.path))
+                            .or_else(|| holder(&row.path))
                             .or(pronoun)
                         {
                             Some(true) => None,
