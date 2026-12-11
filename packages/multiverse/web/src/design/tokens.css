@@ -242,6 +242,9 @@
   --drawer-w: 320px;
   --sheet-content-h: 68dvh;
   --sidebar-w: 216px;
+  --sidebar-brand-h: 66px;
+  --sidebar-nav-h: 36px;
+  --sidebar-thumb-h: 21px;
   --sidebar-rail-w: 64px;
   --panel-w: 392px;
   /* Card details: the picture's cap, and the form's one label column. */
