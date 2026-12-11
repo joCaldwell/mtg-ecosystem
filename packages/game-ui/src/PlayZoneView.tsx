@@ -56,7 +56,7 @@ export function PlayZoneView({ label, cards, zone, pile, search, caption, footer
     onKeyDown={(e) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       e.preventDefault();
-      if (e.target instanceof HTMLInputElement && query) setQuery('');
+      if (query && e.target === e.currentTarget.querySelector('header input')) setQuery('');
       else onClose();
     }}>
     <header className={styles.head}>

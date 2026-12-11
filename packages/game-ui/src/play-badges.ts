@@ -42,3 +42,20 @@ export function facePair(faces: readonly PlayFace[], shown: number): Pick<PlayCa
   const face = faces[shown] ?? faces[0]!;
   return { face, otherFace: faces.length > 1 ? faces[shown === 0 ? 1 : 0] ?? null : null };
 }
+
+/** What every player sees of a card in exile face down: a card back with no
+ * characteristics (CR 406.3a). */
+export const EXILED_FACE_DOWN: PlayFace = { name: 'Face-down card' };
+
+/** A card exiled face down (CR 406.3): its face is no one's to see but a
+ * viewer who may look at it, and then only in the hover preview. */
+export function exiledFaceDown(card: PlayCard, look: boolean): PlayCard {
+  return { ...card, face: EXILED_FACE_DOWN, otherFace: null, faceDown: true, hiddenFace: look ? card.face : null,
+    manualStats: null, liveStats: null, stackKey: null };
+}
+
+/** The foretold designation (CR 702.143c): a card foretold on `turn` may be
+ * cast from the next turn on (CR 702.143a), when `ready` lights it. */
+export function foretoldMark(turn: number, ready: boolean): PlayBadge {
+  return { key: 'foretold', short: 'Foretold', label: `Foretold on turn ${turn}`, tone: ready ? 'accent' : 'neutral' };
+}

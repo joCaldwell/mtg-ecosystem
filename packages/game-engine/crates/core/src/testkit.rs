@@ -657,7 +657,7 @@ impl GameTestkit for Game {
             from,
             None,
             false,
-            false,
+            None,
         )
     }
     fn check_history_capacity(&mut self) -> Result<(), String> {

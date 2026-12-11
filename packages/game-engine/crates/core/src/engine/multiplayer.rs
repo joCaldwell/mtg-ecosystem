@@ -170,12 +170,11 @@ impl RulesTxn {
     }
 }
 
+/// Deck construction (CR 903.3, 702.124) is admission's: a planeswalker or a
+/// Background may be a commander here.
 fn initialize_commanders(txn: &mut RulesTxn) -> Result<(), String> {
     for card in txn.prepared.config.commanders.clone() {
         let d = txn.card_definition(card)?;
-        if !super::match_admission::commander_eligible(&d.characteristics) {
-            return Err("unsupported commander eligibility".into());
-        }
         let history = CommanderHistory {
             owner: txn.state.rules.cards[&card].owner,
             color_identity: d.characteristics.color_identity.clone(),
@@ -662,7 +661,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
     txn.revalidate_sacrifice_departure()?;
     txn.revalidate_chosen_cost_departure()?;
     txn.revalidate_payment_order_departure()?;
-    txn.revalidate_face_up_departure()?;
+    txn.revalidate_special_action_departure()?;
     txn.revalidate_attack_payment_departure()?;
     // A departure can invalidate a pending mode, priority cast or mana
     // activation before its rule step. Keep the input journal, discard
@@ -671,7 +670,7 @@ fn finish_departure(txn: &mut RulesTxn, player: PlayerId) -> Result<(), String> 
         txn.state.rules.frame,
         Frame::Priority
             | Frame::ResolutionPayment { .. }
-            | Frame::TurnFaceUp { .. }
+            | Frame::SpecialAction { .. }
             | Frame::AttackPayment { .. }
             | Frame::Mana { .. }
             | Frame::SacrificeCost { .. }

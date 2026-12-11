@@ -139,7 +139,7 @@ pub fn rows(deck: &Decklist) -> Vec<DynamicDeckEntry> {
         .map(|row| DynamicDeckEntry {
             oracle_id: row.oracle_id.clone(),
             quantity: row.count,
-            role: if row.oracle_id == deck.commander {
+            role: if deck.commanders.contains(&row.oracle_id) {
                 DeckRole::Commander
             } else {
                 DeckRole::Main

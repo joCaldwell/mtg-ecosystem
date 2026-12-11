@@ -55,8 +55,8 @@ export function playableList(asset: PlayableAsset | null, fetchBytes: (url: stri
   };
 }
 
-/** The actor's decks that live games admit now, by the list: one commander,
- * no companion, 100 cards, every one playable. Launch admission decides. */
+/** The actor's decks that live games admit now, by the list: one or two
+ * commanders (admission checks the pair), no companion, 100 cards, every one playable. Launch admission decides. */
 export async function playableDecks(ports: ApplicationPorts, actor: Actor, list: PlayableList): Promise<number[]> {
   const rows = await ports.sql(() => ports.ownedDeckCards(actor));
   const decks = new Map<number, { commanders: number; cards: number; blocked: boolean }>();
@@ -67,5 +67,5 @@ export async function playableDecks(ports: ApplicationPorts, actor: Actor, list:
     deck.blocked ||= row.role === "companion" || !list.ids.has(row.oracle_id);
     decks.set(row.deck_id, deck);
   }
-  return [...decks].filter(([, d]) => !d.blocked && d.commanders === 1 && d.cards === 100).map(([id]) => id).sort((a, b) => a - b);
+  return [...decks].filter(([, d]) => !d.blocked && [1, 2].includes(d.commanders) && d.cards === 100).map(([id]) => id).sort((a, b) => a - b);
 }

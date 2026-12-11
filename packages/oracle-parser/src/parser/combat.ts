@@ -406,7 +406,13 @@ function parsePlayerCombatRule(c: Cursor): { who: PlayerRef; rule: PlayerCombatR
       return c.word("creatures") !== null && (c.done() || c.isPunct(".")) ? c.mark({ amount: "fixed" as const, value: 0 }, at) : null;
     });
     if (none) rule = { rule: "attack-limit", maximum: none };
-    else if (c.words("can't", "attack")) {
+    else if (c.words("may", "attack", "only")) {
+      // CR 508.1c: "may attack only X and Y" restricts every other defender.
+      const first = parseDefender(c);
+      const second = first && c.attempt(c => c.word("and") !== null ? parseDefender(c) : null);
+      if (!first) return null;
+      rule = { rule: "attack-only", defenders: second ? [first, second] : [first] };
+    } else if (c.words("can't", "attack")) {
       const list = defenders();
       if (!list) return null;
       rule = { rule: "attack-restriction", defenders: list };
@@ -547,10 +553,12 @@ export function parseAttackedRecipient(c: Cursor): Extract<DamageTarget, { to: "
 
 /** Continuous rules created during resolution; a following duration belongs
  * to the outer effect grammar. Condition fields on the rule remain dynamic. */
-export function parseCombatEffect(c: Cursor, previousSubject?: ObjectRef): Effect[] | null {
+export function parseCombatEffect(c: Cursor, previousSubject?: ObjectRef, leadingDuration = false): Effect[] | null {
   return c.attempt(c => {
     const player = parsePlayerCombatRule(c);
-    if (player) return player.duration ? [{ effect: "player-combat-rule", who: player.who, rule: player.rule, duration: player.duration }] : null;
+    // A leading "Until your next turn," is set on the rule by the sentence.
+    if (player && !player.duration && leadingDuration) return [{ effect: "player-combat-rule", who: player.who, rule: player.rule }];
+    if (player) return player.duration && !leadingDuration ? [{ effect: "player-combat-rule", who: player.who, rule: player.rule, duration: player.duration }] : null;
     const clause = parseClause(c, previousSubject);
     if (clause) return [{ effect: "combat-rule", what: clause.what, rule: clause.rule, ...(clause.duration ? { duration: clause.duration } : {}) }];
     const oneShot = parseCombatAction(c);

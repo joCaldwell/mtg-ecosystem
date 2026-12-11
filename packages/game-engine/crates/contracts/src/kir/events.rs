@@ -1163,6 +1163,13 @@ fn check_event_branches(
                 ))
             };
         }
+        // CR 607.2d: the becomes-target matcher reads no linked answer, so
+        // a chosen type there would match nothing.
+        EventPattern::BecomesTarget { object, .. } if links_chosen_type(object) => {
+            return Err(KirError::Unaudited(
+                "linked chosen type in a becomes-target pattern".into(),
+            ));
+        }
         EventPattern::DealsDamage {
             recipient: Some(_),
             permanent_recipient: Some(_),
@@ -1516,6 +1523,14 @@ pub(super) fn any_atom(pred: &Pred, test: &impl Fn(&Atom) -> bool) -> bool {
         test(atom)
             || matches!(atom, Atom::AnyOf { alternatives }
                 if alternatives.iter().any(|p| any_atom(p, test)))
+    })
+}
+
+fn links_chosen_type(pred: &Pred) -> bool {
+    pred.0.iter().any(|atom| match atom {
+        Atom::SourceChosenCreatureType {} => true,
+        Atom::AnyOf { alternatives } => alternatives.iter().any(links_chosen_type),
+        _ => false,
     })
 }
 

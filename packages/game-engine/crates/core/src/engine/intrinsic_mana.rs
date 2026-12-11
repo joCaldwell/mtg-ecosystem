@@ -126,8 +126,8 @@ fn mana_resume_player(txn: &RulesTxn, resume: &Frame, player: PlayerId) -> bool 
         Frame::ResolutionPayment { payment, .. } => {
             payment.stage == ResolutionPaymentStage::Mana && payment.payer == player
         }
-        Frame::TurnFaceUp { payment } => {
-            payment.stage == face_down::FaceUpStage::Mana && payment.player == player
+        Frame::SpecialAction { payment } => {
+            payment.stage == face_down::SpecialStage::Mana && payment.player == player
         }
         Frame::AttackPayment { payment } => {
             payment.stage == attack_cost::AttackPaymentStage::Mana && payment.player == player

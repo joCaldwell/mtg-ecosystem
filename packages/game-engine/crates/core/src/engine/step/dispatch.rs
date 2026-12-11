@@ -54,7 +54,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
         Frame::ResolutionPayment { frame, payment } => {
             txn.resolution_payment_step(frame, payment)?
         }
-        Frame::TurnFaceUp { payment } => txn.face_up_step(payment)?,
+        Frame::SpecialAction { payment } => txn.special_action_step(payment)?,
         Frame::AttackPayment { payment } => txn.attack_payment_step(payment)?,
         frame @ Frame::LegendRule { .. } => txn.legend_step(frame)?,
         Frame::UntapStep { choice } => txn.untap_step_answer(choice)?,
@@ -119,7 +119,18 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                     txn.announce_face_down_spell(input.player, card.card)?;
                 }
                 Action::TurnFaceUp { object } => {
-                    txn.begin_turn_face_up(input.player, object)?;
+                    txn.begin_special_action(
+                        face_down::SpecialActionKind::TurnFaceUp,
+                        input.player,
+                        object,
+                    )?;
+                }
+                Action::ExileFromHand { card } => {
+                    txn.begin_special_action(
+                        face_down::SpecialActionKind::ExileFromHand,
+                        input.player,
+                        card,
+                    )?;
                 }
                 Action::Pass => {
                     txn.record_event(Event::PriorityPassed {

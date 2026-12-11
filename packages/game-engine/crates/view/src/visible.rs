@@ -301,9 +301,18 @@ pub struct VisibleFaces {
     /// The selected face. A split card off the stack has both printed
     /// names and no single active half (CR 709.3b–4, 712.6, 716.3b).
     pub active_face: Option<CardFace>,
-    /// CR 716.3d: exiled as a resolving Adventure; its controller may play it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub on_adventure: bool,
+}
+
+/// CR 702.143a, 716.3d: the designation an exiled card carries and the
+/// player it lets play the card; public to every seat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleExilePermission {
+    pub player: PlayerId,
+    pub designation: mtg_contracts::ExileDesignation,
+    /// CR 702.143a: playable only on a turn after this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_turn: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -319,6 +328,8 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     /// card. Face-down and unidentified rows never carry it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exiled_by: Option<H>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exile_permission: Option<VisibleExilePermission>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub phased_out: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -424,6 +435,7 @@ impl<H, E> VisibleObject<H, E> {
             faces: self.faces,
             face_down: self.face_down,
             exiled_by: self.exiled_by.map(&mut convert),
+            exile_permission: self.exile_permission,
             phased_out: self.phased_out,
             entry_selection: self.entry_selection,
             entered_this_turn: self.entered_this_turn,

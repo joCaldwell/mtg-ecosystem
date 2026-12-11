@@ -223,7 +223,28 @@ fn apply_move(
                 .any(|key| matches!(key, MoveReplacementKey::Adventure { .. }))
         })
     {
-        entering.adventure_player = Some(o.controller);
+        entering.exile_permission = Some(ExilePermission {
+            player: o.controller,
+            designation: ExileDesignation::Adventure,
+            action: mtg_contracts::kir::PlayAction::Play,
+            after_turn: None,
+        });
+    }
+    // CR 406.3, 702.143a: a card exiled from hand by its owner's special
+    // action is face down; its owner may look at it and cast it on a later
+    // turn by its exile-from-hand designation.
+    if let Some(player) = movement.hand_exile
+        && *destination == Zone::Exile
+        && o.zone == (Zone::Hand { owner: player })
+        && let Some(action) = txn.physical_definition(object.card)?.hand_exile.clone()
+    {
+        entering.exiled_face_down = Some(FaceDownExile::seen_by(player));
+        entering.exile_permission = Some(ExilePermission {
+            player,
+            designation: action.designation,
+            action: mtg_contracts::kir::PlayAction::Cast,
+            after_turn: Some(txn.state.rules.turn.number),
+        });
     }
     if *destination == Zone::Battlefield {
         let timestamp = txn.allocate_timestamp(movement.prior)?;

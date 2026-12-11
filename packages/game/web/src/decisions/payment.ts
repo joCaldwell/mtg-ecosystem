@@ -21,16 +21,15 @@ interface ManaPool {
 type ManaCost = PayShape['cost'];
 type Candidate = Decision['candidates'][number];
 
-/** The stack handle of the spell whose cost the viewer is paying now, when
- * core's advice can address it: the viewer's own outer payment, producing
- * or spending, for the top stack entry that is still being cast. */
+/** The stack entry the decision's payment belongs to, when core's advice
+ * can address it: the viewer's own producing or spending step, for the top
+ * entry (a spell or ability being put on the stack, or one resolving). */
 export function paymentStack(decision: Decision | null | undefined, view: View): string | null {
   if (!decision || decision.player !== view.viewer || decision.shape.shape !== 'pay') return null;
   const { reason } = decision, step = decision.shape.step.step;
-  const outer = (reason.reason === 'mana' && reason.source === null && step === 'produce')
+  const own = (reason.reason === 'mana' && reason.source === null && step === 'produce')
     || (reason.reason === 'spend_mana' && reason.source === null && step === 'spend');
-  const entry = view.stack.at(-1);
-  return outer && entry && !entry.cast_complete && entry.handle ? entry.handle : null;
+  return own ? view.stack.at(-1)?.handle ?? null : null;
 }
 
 /** One offered payment source: a mana ability of `handle` the table lights,
@@ -153,6 +152,8 @@ export type Pilot = (request: { readonly stops: PassStops | null; readonly pay?:
  * the plan core advised, shown on the table while the host pays. */
 export interface AutoPayRun {
   readonly stack: string;
+  /** The entry was resolving, not being put on the stack, when the run began. */
+  readonly resolving: boolean;
   readonly token: string;
   readonly plan: readonly PaymentActivation[];
 }
@@ -162,14 +163,18 @@ export interface AutoPayRun {
 export function startAutoPay(advice: PaymentAdviceResponse | 'failed' | null, decision: Decision | null | undefined, view: View, revision: string | null): AutoPayRun | null {
   if (!advice || advice === 'failed' || advice.kind === 'none' || !decision || revision === null || advice.token !== decision.token
     || advice.revision !== revision || decision.shape.shape !== 'pay' || paymentStack(decision, view) !== advice.stack) return null;
-  return { stack: advice.stack, token: decision.token, plan: advice.kind === 'plan' ? advice.activations : [] };
+  return { stack: advice.stack, resolving: !!view.stack.at(-1)?.cast_complete, token: decision.token, plan: advice.kind === 'plan' ? advice.activations : [] };
 }
 
-/** A run on the latest observation: running while its decision is open,
- * done once the spell is cast, stopped when the host handed a payment
- * decision back. */
+const MANA_REASONS = new Set(['mana', 'spend_mana', 'mana_ability', 'mana_color']);
+
+/** A run on the latest observation: running while its decision is open.
+ * A cast or activation run is done once its entry is on the stack; a
+ * resolution run is stopped while the host hands back a mana step for the
+ * still-resolving entry, else done. */
 export function autoPayState(run: AutoPayRun, decision: Decision | null | undefined, view: View): 'running' | 'done' | 'stopped' {
   if (decision?.token === run.token) return 'running';
   const entry = view.stack.find((row) => row.handle === run.stack);
-  return !entry || entry.cast_complete ? 'done' : 'stopped';
+  if (!run.resolving) return !entry || entry.cast_complete ? 'done' : 'stopped';
+  return entry && decision?.player === view.viewer && MANA_REASONS.has(decision.reason.reason) ? 'stopped' : 'done';
 }

@@ -1659,6 +1659,14 @@ fn compose_face(
                             definition.flashback = Some(mana);
                             definition.graveyard_costs.extend(payment);
                         }
+                        // CR 702.143a: foretell exiles this card from its
+                        // owner's hand as a special action, to be cast later.
+                        [one] if one.keyword == "foretell" => {
+                            if definition.spell.is_none() || definition.hand_exile.is_some() {
+                                return Err(unsupported("keyword", "keyword:foretell:source"));
+                            }
+                            definition.hand_exile = Some(keywords::foretell(one, text)?);
+                        }
                         // CR 702.37a-b: morph and megamorph let this
                         // permanent card be cast face down (CR 708.2a).
                         [one] if matches!(one.keyword.as_str(), "morph" | "megamorph") => {

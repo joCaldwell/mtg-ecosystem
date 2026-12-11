@@ -2662,6 +2662,24 @@
               "object"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.25c-d: the player completed the keyword action.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/KeywordAction"
+              },
+              "event": {
+                "const": "keyword_action",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "action"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -2841,6 +2859,16 @@
           "flanking"
         ],
         "type": "string"
+      },
+      "KeywordAction": {
+        "description": "A keyword action a player performs (CR 701.1). Scry is CAP-102.",
+        "oneOf": [
+          {
+            "const": "surveil",
+            "description": "CR 701.25a.",
+            "type": "string"
+          }
+        ]
       },
       "ManaOrigin": {
         "additionalProperties": false,
@@ -5923,6 +5951,11 @@
             "type": "string"
           },
           {
+            "const": "hand_exile_v1",
+            "description": "CR 116.2h, 702.143a: a special action exiling this card from its\nowner's hand, to be cast from exile on a later turn.",
+            "type": "string"
+          },
+          {
             "const": "enter_as_copy_v1",
             "description": "CR 707.5, 614.1c: a permanent may enter as a copy of one on the\nbattlefield.",
             "type": "string"
@@ -8311,13 +8344,16 @@
             },
             "type": "array"
           },
-          "commander": {
-            "description": "This physical designation is included in the hundred cards below.",
-            "type": "string"
+          "commanders": {
+            "description": "CR 903.3, 702.124: one commander, or two joined by a partner ability.\nEach designation is also one of the hundred cards below.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
-          "commander",
+          "commanders",
           "cards"
         ],
         "type": "object"
@@ -8427,6 +8463,17 @@
               "$ref": "#/definitions/CostTerm"
             },
             "type": "array"
+          },
+          "hand_exile": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/HandExileAction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 116.2h: the special action exiling this card from its owner's hand."
           },
           "improvise": {
             "type": "boolean"
@@ -9067,7 +9114,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 701.26a: a permanent actually changes from untapped to tapped.",
+            "description": "CR 701.26a-b: a permanent actually changes from untapped to tapped,\nor, when `untapped`, from tapped to untapped. Entering the\nbattlefield in either status is no change (CR 603.2e).",
             "properties": {
               "activator": {
                 "anyOf": [
@@ -9078,7 +9125,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "CR 106.12, 106.12a: qualify the tap by the mana it produced\nas its own ability's cost. Match at production, after the tap."
+                "description": "CR 106.12, 106.12a: qualify the tap by the mana it produced\nas its own ability's cost. Match at production, after the tap.\nNever set together with `untapped`."
               },
               "event": {
                 "const": "becomes_tapped",
@@ -9086,6 +9133,9 @@
               },
               "object": {
                 "$ref": "#/definitions/Pred"
+              },
+              "untapped": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -9517,6 +9567,49 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 701.17a, 603.2c: a player mills one or more cards; each player's\nmill action is one occurrence, and one that moved no card is none.\nIt matches when any milled card matches `card`, read where it was\nput (CR 701.17c). (D) \"Mills a card\" per card has no lowering.",
+            "properties": {
+              "card": {
+                "$ref": "#/definitions/Pred"
+              },
+              "event": {
+                "const": "mills",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "event",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.25c-d: a player completes a keyword action, once the process\ncompletes even if some or all of it was impossible. An instruction\nof 0 is no event.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/KeywordAction"
+              },
+              "event": {
+                "const": "player_keyword_action",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "event",
+              "player",
+              "action"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 603.6c, 603.2: a card moves between zones other than the\nbattlefield: \"a card leaves your graveyard\", \"a card is put into a\ngraveyard from anywhere other than the battlefield\". Each moved card\nis one occurrence (CR 603.2c). A move from a graveyard looks back\n(CR 603.10a) and `object` is matched on the card in that graveyard;\notherwise on the card in its public destination (CR 400.7e). Both read\nprinted characteristics only (CR 109.4). (D) The battlefield is never\n`from` or `to`, and without `from`, `not_from` is the battlefield:\n[`Self::Enters`], [`Self::Dies`] and [`Self::LeavesBattlefield`] own\nbattlefield moves. Without `from` a graveyard, `to` is a graveyard.",
             "properties": {
               "event": {
@@ -9834,6 +9927,21 @@
         "pattern": "^(0|[1-9][0-9]*|-[1-9][0-9]*)$",
         "type": "string"
       },
+      "ExileDesignation": {
+        "description": "CR 702.143c, 716.3d: the designation of a card exiled with a permission\nto play it, which effects and players refer to. It names the permission's\norigin; what the permission allows comes from the card's definition.",
+        "oneOf": [
+          {
+            "const": "adventure",
+            "description": "CR 716.3d: on an adventure; its owner may cast the creature or play\nthe card, never as the Adventure.",
+            "type": "string"
+          },
+          {
+            "const": "foretold",
+            "description": "CR 702.143c-d: foretold; its owner may cast it for its foretell cost\non a later turn.",
+            "type": "string"
+          }
+        ]
+      },
       "FaceChange": {
         "oneOf": [
           {
@@ -9986,6 +10094,27 @@
             "type": "object"
           }
         ]
+      },
+      "HandExileAction": {
+        "additionalProperties": false,
+        "description": "CR 116.2h, 702.143a: \"Foretell [cost]\": while this card is in its\nowner's hand, they may pay `cost` during their turn any time they have\npriority to exile it face down (CR 406.3). On a later turn they may cast\nit from exile for `cast_cost` rather than its mana cost (CR 118.9).",
+        "properties": {
+          "cast_cost": {
+            "$ref": "#/definitions/ManaCost"
+          },
+          "cost": {
+            "$ref": "#/definitions/ManaCost"
+          },
+          "designation": {
+            "$ref": "#/definitions/ExileDesignation"
+          }
+        },
+        "required": [
+          "cost",
+          "designation",
+          "cast_cost"
+        ],
+        "type": "object"
       },
       "HandSizeChange": {
         "oneOf": [
@@ -10406,6 +10535,24 @@
             "required": [
               "event",
               "object"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.25c-d: the player completed the keyword action.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/KeywordAction"
+              },
+              "event": {
+                "const": "keyword_action",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "action"
             ],
             "type": "object"
           }
@@ -10852,6 +10999,16 @@
           "flanking"
         ],
         "type": "string"
+      },
+      "KeywordAction": {
+        "description": "A keyword action a player performs (CR 701.1). Scry is CAP-102.",
+        "oneOf": [
+          {
+            "const": "surveil",
+            "description": "CR 701.25a.",
+            "type": "string"
+          }
+        ]
       },
       "LibraryPartitionDestination": {
         "enum": [
@@ -19027,6 +19184,24 @@
               "object"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.25c-d: the player completed the keyword action.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/KeywordAction"
+              },
+              "event": {
+                "const": "keyword_action",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "action"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -19206,6 +19381,16 @@
           "flanking"
         ],
         "type": "string"
+      },
+      "KeywordAction": {
+        "description": "A keyword action a player performs (CR 701.1). Scry is CAP-102.",
+        "oneOf": [
+          {
+            "const": "surveil",
+            "description": "CR 701.25a.",
+            "type": "string"
+          }
+        ]
       },
       "ManaAbilityIdentity": {
         "description": "The intrinsic ability for a basic land type, an index into this source's\nprinted mana abilities, or a mana ability a battlefield static grants it\nnow, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a).",
@@ -20891,6 +21076,24 @@
             "required": [
               "action",
               "object"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 116.2b, 702.143a: exile this card from hand face down (foretell).",
+            "properties": {
+              "action": {
+                "const": "exile_from_hand",
+                "type": "string"
+              },
+              "card": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "card"
             ],
             "type": "object"
           },
@@ -25838,7 +26041,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 701.26a: a permanent actually changes from untapped to tapped.",
+            "description": "CR 701.26a-b: a permanent actually changes from untapped to tapped,\nor, when `untapped`, from tapped to untapped. Entering the\nbattlefield in either status is no change (CR 603.2e).",
             "properties": {
               "activator": {
                 "anyOf": [
@@ -25849,7 +26052,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "CR 106.12, 106.12a: qualify the tap by the mana it produced\nas its own ability's cost. Match at production, after the tap."
+                "description": "CR 106.12, 106.12a: qualify the tap by the mana it produced\nas its own ability's cost. Match at production, after the tap.\nNever set together with `untapped`."
               },
               "event": {
                 "const": "becomes_tapped",
@@ -25857,6 +26060,9 @@
               },
               "object": {
                 "$ref": "#/definitions/Pred"
+              },
+              "untapped": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -26284,6 +26490,49 @@
             "required": [
               "event",
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.17a, 603.2c: a player mills one or more cards; each player's\nmill action is one occurrence, and one that moved no card is none.\nIt matches when any milled card matches `card`, read where it was\nput (CR 701.17c). (D) \"Mills a card\" per card has no lowering.",
+            "properties": {
+              "card": {
+                "$ref": "#/definitions/Pred"
+              },
+              "event": {
+                "const": "mills",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "event",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.25c-d: a player completes a keyword action, once the process\ncompletes even if some or all of it was impossible. An instruction\nof 0 is no event.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/KeywordAction"
+              },
+              "event": {
+                "const": "player_keyword_action",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "event",
+              "player",
+              "action"
             ],
             "type": "object"
           },
@@ -26724,6 +26973,21 @@
               "status"
             ],
             "type": "object"
+          }
+        ]
+      },
+      "ExileDesignation": {
+        "description": "CR 702.143c, 716.3d: the designation of a card exiled with a permission\nto play it, which effects and players refer to. It names the permission's\norigin; what the permission allows comes from the card's definition.",
+        "oneOf": [
+          {
+            "const": "adventure",
+            "description": "CR 716.3d: on an adventure; its owner may cast the creature or play\nthe card, never as the Adventure.",
+            "type": "string"
+          },
+          {
+            "const": "foretold",
+            "description": "CR 702.143c-d: foretold; its owner may cast it for its foretell cost\non a later turn.",
+            "type": "string"
           }
         ]
       },
@@ -27363,6 +27627,24 @@
               "object"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.25c-d: the player completed the keyword action.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/KeywordAction"
+              },
+              "event": {
+                "const": "keyword_action",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "action"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -27963,6 +28245,16 @@
           "flanking"
         ],
         "type": "string"
+      },
+      "KeywordAction": {
+        "description": "A keyword action a player performs (CR 701.1). Scry is CAP-102.",
+        "oneOf": [
+          {
+            "const": "surveil",
+            "description": "CR 701.25a.",
+            "type": "string"
+          }
+        ]
       },
       "KnownLibraryPosition": {
         "additionalProperties": false,
@@ -35486,6 +35778,36 @@
           }
         ]
       },
+      "VisibleExilePermission": {
+        "additionalProperties": false,
+        "description": "CR 702.143a, 716.3d: the designation an exiled card carries and the\nplayer it lets play the card; public to every seat.",
+        "properties": {
+          "after_turn": {
+            "description": "CR 702.143a: playable only on a turn after this one.",
+            "format": "uint64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "designation": {
+            "$ref": "#/definitions/ExileDesignation"
+          },
+          "player": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "player",
+          "designation"
+        ],
+        "type": "object"
+      },
       "VisibleFaces": {
         "additionalProperties": false,
         "description": "The printed parts of a double-faced, adventurer or split card. Available\nonly when the viewer can identify the card (CR 712.4-5).",
@@ -35510,10 +35832,6 @@
           },
           "layout": {
             "$ref": "#/definitions/FaceLayout"
-          },
-          "on_adventure": {
-            "description": "CR 716.3d: exiled as a resolving Adventure; its controller may play it.",
-            "type": "boolean"
           }
         },
         "required": [
@@ -35653,6 +35971,16 @@
             "anyOf": [
               {
                 "$ref": "#/definitions/EntrySelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exile_permission": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleExilePermission"
               },
               {
                 "type": "null"
@@ -36927,6 +37255,24 @@
             "required": [
               "action",
               "object"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 116.2b, 702.143a: exile this card from hand face down (foretell).",
+            "properties": {
+              "action": {
+                "const": "exile_from_hand",
+                "type": "string"
+              },
+              "card": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "card"
             ],
             "type": "object"
           },
@@ -41874,7 +42220,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 701.26a: a permanent actually changes from untapped to tapped.",
+            "description": "CR 701.26a-b: a permanent actually changes from untapped to tapped,\nor, when `untapped`, from tapped to untapped. Entering the\nbattlefield in either status is no change (CR 603.2e).",
             "properties": {
               "activator": {
                 "anyOf": [
@@ -41885,7 +42231,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "CR 106.12, 106.12a: qualify the tap by the mana it produced\nas its own ability's cost. Match at production, after the tap."
+                "description": "CR 106.12, 106.12a: qualify the tap by the mana it produced\nas its own ability's cost. Match at production, after the tap.\nNever set together with `untapped`."
               },
               "event": {
                 "const": "becomes_tapped",
@@ -41893,6 +42239,9 @@
               },
               "object": {
                 "$ref": "#/definitions/Pred"
+              },
+              "untapped": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -42320,6 +42669,49 @@
             "required": [
               "event",
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.17a, 603.2c: a player mills one or more cards; each player's\nmill action is one occurrence, and one that moved no card is none.\nIt matches when any milled card matches `card`, read where it was\nput (CR 701.17c). (D) \"Mills a card\" per card has no lowering.",
+            "properties": {
+              "card": {
+                "$ref": "#/definitions/Pred"
+              },
+              "event": {
+                "const": "mills",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "event",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.25c-d: a player completes a keyword action, once the process\ncompletes even if some or all of it was impossible. An instruction\nof 0 is no event.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/KeywordAction"
+              },
+              "event": {
+                "const": "player_keyword_action",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "event",
+              "player",
+              "action"
             ],
             "type": "object"
           },
@@ -42760,6 +43152,21 @@
               "status"
             ],
             "type": "object"
+          }
+        ]
+      },
+      "ExileDesignation": {
+        "description": "CR 702.143c, 716.3d: the designation of a card exiled with a permission\nto play it, which effects and players refer to. It names the permission's\norigin; what the permission allows comes from the card's definition.",
+        "oneOf": [
+          {
+            "const": "adventure",
+            "description": "CR 716.3d: on an adventure; its owner may cast the creature or play\nthe card, never as the Adventure.",
+            "type": "string"
+          },
+          {
+            "const": "foretold",
+            "description": "CR 702.143c-d: foretold; its owner may cast it for its foretell cost\non a later turn.",
+            "type": "string"
           }
         ]
       },
@@ -43399,6 +43806,24 @@
               "object"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.25c-d: the player completed the keyword action.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/KeywordAction"
+              },
+              "event": {
+                "const": "keyword_action",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "action"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -43999,6 +44424,16 @@
           "flanking"
         ],
         "type": "string"
+      },
+      "KeywordAction": {
+        "description": "A keyword action a player performs (CR 701.1). Scry is CAP-102.",
+        "oneOf": [
+          {
+            "const": "surveil",
+            "description": "CR 701.25a.",
+            "type": "string"
+          }
+        ]
       },
       "KnownLibraryPosition": {
         "additionalProperties": false,
@@ -51839,6 +52274,36 @@
           }
         ]
       },
+      "VisibleExilePermission": {
+        "additionalProperties": false,
+        "description": "CR 702.143a, 716.3d: the designation an exiled card carries and the\nplayer it lets play the card; public to every seat.",
+        "properties": {
+          "after_turn": {
+            "description": "CR 702.143a: playable only on a turn after this one.",
+            "format": "uint64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "designation": {
+            "$ref": "#/definitions/ExileDesignation"
+          },
+          "player": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "player",
+          "designation"
+        ],
+        "type": "object"
+      },
       "VisibleFaces": {
         "additionalProperties": false,
         "description": "The printed parts of a double-faced, adventurer or split card. Available\nonly when the viewer can identify the card (CR 712.4-5).",
@@ -51863,10 +52328,6 @@
           },
           "layout": {
             "$ref": "#/definitions/FaceLayout"
-          },
-          "on_adventure": {
-            "description": "CR 716.3d: exiled as a resolving Adventure; its controller may play it.",
-            "type": "boolean"
           }
         },
         "required": [
@@ -52006,6 +52467,16 @@
             "anyOf": [
               {
                 "$ref": "#/definitions/EntrySelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exile_permission": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleExilePermission"
               },
               {
                 "type": "null"

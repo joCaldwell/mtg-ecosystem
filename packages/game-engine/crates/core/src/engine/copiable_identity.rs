@@ -812,7 +812,7 @@ fn copiable_definition(
 ///
 /// https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 fn object_names<'txn>(txn: &'txn RulesTxn, object: &Object) -> Result<Vec<&'txn str>, String> {
-    if object.face_down || object.hideaway.is_some() {
+    if object.face_down || object.exiled_face_down.is_some() {
         return Ok(vec![]);
     }
     let card = definition(txn, object.id.card)?;

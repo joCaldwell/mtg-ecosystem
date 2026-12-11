@@ -1,5 +1,5 @@
 import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
-import { commanderDamageBadge, commanderTaxMark, counterBadge, facePair } from '@multiverse/game-ui/badges';
+import { commanderDamageBadge, commanderTaxMark, counterBadge, EXILED_FACE_DOWN, facePair, foretoldMark } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { liveEffects, type EffectNames } from './live-effects.ts';
@@ -161,10 +161,12 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const faces = object.faces;
     const isCommander = commanderOf(object);
     const tax = isCommander ? commanderTaxMark(isCommander.history.command_casts[String(object.owner)] ?? '0') : null;
+    // A foretold card may be cast from the turn after (CR 702.143a); every seat sees the mark.
+    const foretold = object.exile_permission?.designation === 'foretold' ? object.exile_permission.after_turn ?? null : null;
     const facts = [
       isCommander ? 'Commander' : null,
       faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
-      faces?.on_adventure ? 'On an adventure' : null,
+      object.exile_permission?.designation === 'adventure' ? 'On an adventure' : null,
       c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
         ? `Now: ${[c.kind, ...(c.additional_types ?? [])].join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null,
       c?.all_creature_types ? 'All creature types' : null,
@@ -196,6 +198,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       counters: counters(object),
       marks: [
         ...(tax ? [tax] : []),
+        ...(foretold !== null ? [foretoldMark(foretold, view.turn.number > foretold)] : []),
         ...(object.marked_damage !== '0' ? [{ key: 'damage', short: 'Dmg', label: 'Damage marked', value: object.marked_damage, tone: 'bad' as const }] : []),
         ...(blocking.has(object.handle) ? [{ key: 'blocking', short: 'Blk', tone: 'accent' as const,
           label: `Blocking ${blocking.get(object.handle)!.map((h) => faceOf(byHandle.get(h), printed, images).name).join(', ')}` }] : []),
@@ -411,11 +414,13 @@ export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<
     c.subtypes?.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null;
   const stats = c && c.power !== null && c.toughness !== null ? `${c.power}/${c.toughness}` : c?.loyalty ?? null;
   if (object.face_down) {
-    // An opponent's row carries no identity; the controller's does. Its
+    // An opponent's row carries no identity; the controller's does, and in
+    // exile the player core lets look (CR 406.3). On the battlefield its
     // characteristics are the face-down 2/2's, so the real face shows only
-    // printed facts.
+    // printed facts; in exile it has none (CR 406.3a).
     const hidden = object.oracle_id ? facesOf({ ...object, face_down: false, characteristics: null }, printed, images).face : null;
-    return { face: { name: 'Face-down', typeLine, stats }, ...(hidden ? { hiddenFace: hidden } : {}) };
+    const face = object.zone.zone === 'exile' ? EXILED_FACE_DOWN : { name: 'Face-down', typeLine, stats };
+    return { face, ...(hidden ? { hiddenFace: hidden } : {}) };
   }
   const copied = object.copied_oracle_id;
   // A recipe token shows its creator's printing of that name, if exactly one.

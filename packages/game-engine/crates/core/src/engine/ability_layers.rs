@@ -817,7 +817,10 @@ fn granted_abilities<'a>(
     object: ObjectId,
     sources: Option<&'a [CardId]>,
 ) -> Result<Vec<(GrantKey, &'a GrantedAbility)>, String> {
-    if txn.current(object).is_ok_and(|o| o.hideaway.is_some()) {
+    if txn
+        .current(object)
+        .is_ok_and(|o| o.exiled_face_down.is_some())
+    {
         return Ok(vec![]);
     }
     // CR 613.7: a later removal of every ability, static or resolved,
