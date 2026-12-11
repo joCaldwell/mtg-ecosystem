@@ -79,7 +79,9 @@ export function PlaySeatView({ seat, width, lit = false, self = false, shown: sh
   const choices = onShow && !showing ? candidateCount(seat.cards, host) : 0;
   // A narrow seat gives its life steps' room to choices and keywords.
   // The total still edits on click.
-  const tight = width !== undefined && width < FIT.seatSteps && (candidate !== null || choices > 0 || keywords.length > 0);
+  const keywordRoom = keywords.length > 1 ? FIT.seatTwoKeywords : FIT.seatOneKeyword;
+  const tight = width !== undefined && ((width < FIT.seatSteps && (candidate !== null || choices > 0))
+    || (keywords.length > 0 && width < keywordRoom));
   const add = adapter.addToSeat && (() => adapter.addToSeat!(seat.id));
   // The seat menu (such as attacking this player) is the host's, read-only or not.
   const seatItems = host.seatMenu?.(seat.id) ?? [];
