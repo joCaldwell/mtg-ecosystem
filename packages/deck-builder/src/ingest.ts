@@ -136,13 +136,15 @@ export function toRow(card: ScryfallCard): CardRow | null {
     [...new Set(faces.flatMap((f) => f.colors ?? []))];
 
   // CR 903.3: a legendary creature, Vehicle, or Spacecraft with a power/toughness
-  // box, read from the front face; or explicit "can be your commander" text.
+  // box, read from the front face; a legendary card that is a creature card
+  // off the battlefield (Grist); or explicit "can be your commander" text.
   const frontFace = front ?? card;
   const frontTypeLine = frontFace.type_line ?? card.type_line ?? "";
   const isCommander =
     (/\bLegendary\b/.test(frontTypeLine) &&
       (/\b(?:Creature|Vehicle)\b/.test(frontTypeLine) ||
-        (/\bSpacecraft\b/.test(frontTypeLine) && frontFace.power != null && frontFace.toughness != null))) ||
+        (/\bSpacecraft\b/.test(frontTypeLine) && frontFace.power != null && frontFace.toughness != null) ||
+        /^As long as .+ isn't on the battlefield, it's a .+ creature in addition to its other types\.$/m.test(searchText))) ||
     searchText.toLowerCase().includes("can be your commander");
 
   return {

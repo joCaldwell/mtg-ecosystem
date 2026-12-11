@@ -37,7 +37,7 @@ export type GameAdmission =
   | { state: "not_checked" | "checking" }
   | { state: "stale_revision"; current_revision: number }
   | { state: "unavailable"; reason: "native_unconfigured" | "native_unavailable" | "identity_mismatch" | "session_incomplete" }
-  | { state: "unsupported"; code: "deck" | "multiple_commanders" | "companion" | "catalog"; seat: 0 | 1 | 2 | 3; unplayable?: UnplayableCard[]; deck_issues?: string[] }
+  | { state: "unsupported"; code: "deck" | "companion" | "catalog"; seat: 0 | 1 | 2 | 3; unplayable?: UnplayableCard[]; deck_issues?: string[] }
   | { state: "supported"; identity: GameIdentity; launch_ready: boolean };
 export type GameOutcome = { kind: "win"; winner: 0 | 1 | 2 | 3 } | { kind: "draw" };
 /** `owner_paused`: the owner paused the games on a self-hosted server; like

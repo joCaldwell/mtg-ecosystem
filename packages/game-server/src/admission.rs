@@ -25,7 +25,7 @@ pub struct AdmissionRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SeatDeck {
-    pub commander: String,
+    pub commanders: Vec<String>,
     pub cards: Vec<DeckEntry>,
     pub fill: bool,
 }
@@ -73,13 +73,22 @@ fn seat_rejected(detail: &'static str) -> SeatAnswer {
         inspection: None,
     }
 }
+/// Unique rows, and one or two distinct commanders each among them.
 fn unique_rows(deck: &Decklist) -> bool {
     let unique = deck
         .cards
         .iter()
         .map(|row| &row.oracle_id)
         .collect::<std::collections::BTreeSet<_>>();
-    deck.cards.len() <= 100 && unique.len() == deck.cards.len()
+    let commanders = deck
+        .commanders
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    deck.cards.len() <= 100
+        && unique.len() == deck.cards.len()
+        && (1..=2).contains(&deck.commanders.len())
+        && commanders.len() == deck.commanders.len()
+        && commanders.is_subset(&unique)
 }
 fn answered(request: AdmissionRequest, seats: Vec<SeatAnswer>) -> AdmissionResponse {
     AdmissionResponse::Answered {
@@ -121,14 +130,16 @@ pub fn admit(request: AdmissionRequest) -> AdmissionResponse {
         .iter()
         .map(|seat| {
             let deck = Decklist {
-                commander: seat.commander.clone(),
+                commanders: seat.commanders.clone(),
                 cards: seat.cards.clone(),
             };
             if seat.fill {
                 return seat_rejected("only the dynamic profile fills a deck");
             }
             if !unique_rows(&deck) {
-                return seat_rejected("deck entries must use unique Oracle IDs");
+                return seat_rejected(
+                    "deck entries must use unique Oracle IDs and hold their commanders",
+                );
             }
             let mut config = MatchConfig::for_profile(&request.profile, [0; 32], PlayerId(0))
                 .expect("looked-up profile");
@@ -165,11 +176,13 @@ fn admit_dynamic(request: AdmissionRequest) -> AdmissionResponse {
     let mut seats = Vec::new();
     for seat in &request.decks {
         let mut deck = Decklist {
-            commander: seat.commander.clone(),
+            commanders: seat.commanders.clone(),
             cards: seat.cards.clone(),
         };
         if !unique_rows(&deck) {
-            seats.push(seat_rejected("deck entries must use unique Oracle IDs"));
+            seats.push(seat_rejected(
+                "deck entries must use unique Oracle IDs and hold their commanders",
+            ));
             continue;
         }
         if seat.fill && crate::bulk::fill(&artifact, &mut deck).is_err() {
@@ -239,7 +252,7 @@ mod tests {
             server_build_id: crate::SERVER_BUILD_ID.clone(),
             catalog_sha256: p.catalog_sha256.clone(),
             decks: p.decks.clone().map(|deck| SeatDeck {
-                commander: deck.commander,
+                commanders: deck.commanders,
                 cards: deck.cards,
                 fill: false,
             }),
@@ -265,7 +278,7 @@ mod tests {
         assert_eq!(verdicts(admit(changed)), None);
         let mut changed = request(profile);
         changed.decks[1].cards[0].count = 0;
-        changed.decks[2].commander = "unknown".into();
+        changed.decks[2].commanders = vec!["unknown".into()];
         assert_eq!(
             verdicts(admit(changed)),
             Some(vec![true, false, false, true])

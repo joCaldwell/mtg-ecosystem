@@ -2,8 +2,11 @@
 use super::*;
 
 fn facts(types: &str, text: &str, kws: &[&str]) -> BulkCardFacts {
+    named("Fixture", types, text, kws)
+}
+fn named(name: &str, types: &str, text: &str, kws: &[&str]) -> BulkCardFacts {
     let j = serde_json::json!({
-        "name": "Fixture", "layout": "normal", "type_line": types, "oracle_text": text,
+        "name": name, "layout": "normal", "type_line": types, "oracle_text": text,
         "keywords": kws, "color_identity": ["W"], "legalities": {"commander": "legal"},
     });
     BulkCardFacts::from_source(&j).unwrap()
@@ -71,7 +74,7 @@ fn mixed_roster() -> DynamicPodTemplate<'static> {
     let second = prof
         .commanders
         .iter()
-        .find(|id| id.as_str() != cfg.decks[0].commander)
+        .find(|id| !cfg.decks[0].commanders.contains(id))
         .unwrap();
     rows[0]
         .iter_mut()
@@ -113,6 +116,12 @@ fn dynamic_pairing_and_headless_tier_policy() {
         commander_pair(&p, &veh),
         Ok(Some(CommanderPairing::Partner))
     );
+    // CR 702.124f/i: abilities never combine; any "partner—[text]" pairs by text.
+    let survivors = facts(cr, "Partner—Survivors (You can have two commanders.)", &[]);
+    assert_eq!(
+        pairing(&survivors, &facts(cr, "Partner—Survivors", &[])),
+        Some(CommanderPairing::Partner)
+    );
     for t in [
         "Partner with Fixture",
         "Partner—Friends forever",
@@ -120,7 +129,30 @@ fn dynamic_pairing_and_headless_tier_policy() {
         "Create a token with partner.",
     ] {
         assert_eq!(pairing(&p, &facts(cr, t, &["Partner"])), None);
+        assert_eq!(pairing(&survivors, &facts(cr, t, &[])), None);
     }
+    // CR 702.124j/k, 903.3a: named partners, a Background, a permitted planeswalker.
+    let okaun = named("Okaun", cr, "Partner with Zndrsplt", &[]);
+    for (other, paired) in [("Zndrsplt", true), ("Krark", false)] {
+        let them = named(other, cr, "Partner with Okaun (When this enters.)", &[]);
+        assert_eq!(
+            commander_pair(&okaun, &them).is_ok_and(|p| p.is_some()),
+            paired
+        );
+    }
+    let background = facts("Legendary Enchantment — Background", "", &[]);
+    assert_eq!(
+        commander_pair(&facts(cr, "Choose a Background", &[]), &background),
+        Ok(Some(CommanderPairing::Background))
+    );
+    assert!(
+        facts(
+            "Legendary Planeswalker — Ashiok",
+            "Ashiok can be your commander.",
+            &[]
+        )
+        .commander
+    );
     let comp = facts(
         cr,
         "Doctor's companion (You can have two commanders if the other is the Doctor.)",
@@ -128,12 +160,8 @@ fn dynamic_pairing_and_headless_tier_policy() {
     );
     let doc = facts("Legendary Creature — Time Lord Doctor", "Flying", &[]);
     assert_eq!(
-        pairing(&comp, &doc),
-        Some(CommanderPairing::DoctorsCompanion)
-    );
-    assert_eq!(
-        pairing(&doc, &comp),
-        Some(CommanderPairing::DoctorsCompanion)
+        commander_pair(&doc, &comp),
+        Ok(Some(CommanderPairing::DoctorsCompanion))
     );
     let bad = [
         comp.clone(),
@@ -170,15 +198,13 @@ fn dynamic_pairing_and_headless_tier_policy() {
         let tiers = mtg_contracts::kir::definition_tiers(def).unwrap();
         assert!(tiers.admits(HEADLESS_TIER));
         below += usize::from(!tiers.admits(mtg_contracts::kir::ExecutionTier::HeadlessQualified));
-        for role in [DeckRole::Main, DeckRole::Companion] {
-            let mut issues = vec![];
-            inspect_definition(def, None, role, 1, &names, &mut issues);
-            assert!(
-                issues
-                    .iter()
-                    .all(|i| i.code == CardGapCode::CopyCapacityUnreviewed)
-            );
-        }
+        let mut issues = vec![];
+        inspect_definition(def, None, 1, &names, &mut issues);
+        assert!(
+            issues
+                .iter()
+                .all(|i| i.code == CardGapCode::CopyCapacityUnreviewed)
+        );
     }
     assert!(below > 0);
 }
@@ -391,4 +417,55 @@ fn dynamic_pair_runtime_order_invariance_and_substitution() {
         }
         assert_eq!(changes, 1);
     }
+}
+
+/// CR 702.124b-c: a hosted pod seats two partners; without the ability, no pair.
+#[test]
+fn hosted_pod_seats_a_partner_pair() {
+    let prof = match_profile("commander-foundations-v1").unwrap();
+    let mut cfg = MatchConfig::for_profile(&prof.name, [3; 32], PlayerId(0)).unwrap();
+    cfg.profile = HOSTED_DYNAMIC_PROFILE.into();
+    let deck = &mut cfg.decks[0];
+    let second = prof
+        .commanders
+        .iter()
+        .find(|id| !deck.commanders.contains(id))
+        .unwrap();
+    deck.cards.iter_mut().find(|r| r.count > 1).unwrap().count -= 1;
+    deck.cards.push(DeckEntry {
+        oracle_id: second.clone(),
+        count: 1,
+    });
+    deck.commanders.push(second.clone());
+    let pair = deck.commanders.clone();
+    let mut cat = prof.catalog().clone();
+    let held = |id: &String| {
+        cfg.decks
+            .iter()
+            .flat_map(|d| &d.cards)
+            .any(|r| r.oracle_id == *id)
+    };
+    cat.definitions.retain(|d| held(&d.oracle_id));
+    let unpaired = validate_pod(&cat, &cfg);
+    for d in cat
+        .definitions
+        .iter_mut()
+        .filter(|d| pair.contains(&d.oracle_id))
+    {
+        let mut source: serde_json::Value =
+            serde_json::from_str(&d.provenance.source_json).unwrap();
+        let text = format!("{}\nPartner", source["oracle_text"].as_str().unwrap());
+        source["oracle_text"] = text.clone().into();
+        d.provenance.source_json = source.to_string();
+        if let Some(labels) = &mut d.source_labels {
+            labels.text = text;
+        }
+        d.provenance.source_sha256 = sha256(d.provenance.source_json.as_bytes());
+    }
+    let pod = validate_pod(&cat, &cfg).unwrap();
+    assert!(matches!(
+        unpaired,
+        Err(MatchAdmissionError::UnsupportedCommander { .. })
+    ));
+    assert_eq!(pod.physical_config().commanders.len(), 5);
 }

@@ -290,7 +290,7 @@ export async function startHostedFixture(options: { directory: string; dist?: st
       const profile = JSON.parse(execFileSync(join(options.inputs.nativeRoot, "mtg-server"), ["lifecycle-profile", "commander-foundations-v1"], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] }));
       identity = { profile: profile.profile, catalog_sha256: profile.catalog_sha256, engine_build_id: profile.engine_build_id, server_build_id: profile.server_build_id };
       check(identity.profile === "commander-foundations-v1" && identity.engine_build_id === pins.engine_build_id && identity.server_build_id === pins.server_build_id, "profile_pin");
-      const selected = profile.decks[0] as { commander: string; cards: { oracle_id: string; count: number }[] };
+      const selected = profile.decks[0] as { commanders: string[]; cards: { oracle_id: string; count: number }[] };
       check(selected.cards.reduce((sum, card) => sum + card.count, 0) === 100, "immutable_default_deck");
       // Accept the existing archive object or its JSONL representation. Ingest
       // exact records.source, never reconstructed card facts from compiled IR.
@@ -310,7 +310,7 @@ export async function startHostedFixture(options: { directory: string; dist?: st
       check(ingestCards(db, sources).inserted === sources.length, "fixture_ingestion");
       const actor = { user_id: owner.user_id, via: "ui" as const, label: "ui" };
       deckId = createDeck(db, actor, "Native foundations default");
-      applyChanges(db, actor, deckId, selected.cards.map(card => ({ action: "add", oracle_id: card.oracle_id, quantity: card.count, role: card.oracle_id === selected.commander ? "commander" : "card" })), { kind: "import" });
+      applyChanges(db, actor, deckId, selected.cards.map(card => ({ action: "add", oracle_id: card.oracle_id, quantity: card.count, role: selected.commanders.includes(card.oracle_id) ? "commander" : "card" })), { kind: "import" });
       const { createNativeLifecycle } = await import("../../server/native-lifecycle.ts");
       native = createNativeLifecycle({ executable: join(options.inputs.nativeRoot, "mtg-server"), directory: options.directory, identity, humanOrigin: origin, diagnostic: diagnostics.diagnostic });
     }
