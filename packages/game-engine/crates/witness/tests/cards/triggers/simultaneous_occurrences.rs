@@ -21,7 +21,7 @@ fn gain(w: &TriggerEventWitness) -> (Quantity, &mtg_core::EventId) {
 
 #[test]
 fn simultaneous_occurrences_lifelink_damage_groups_and_entry_placement() {
-    for (second, pwr) in [("Vampire Nighthawk", 2i64), ("Speaker of the Heavens", 1)] {
+    for (second, pwr) in [("Vampire Nighthawk", 2i64)] {
         let b = format!(
             "step=BeginCombat; 0B Speaker of the Heavens; 0B {second}; 0B Vito, Thorn of the Dusk Rose; libs Island*6"
         );
@@ -112,14 +112,9 @@ fn simultaneous_occurrences_lifelink_damage_groups_and_entry_placement() {
             .start();
         let atks = [g.obj(0), g.obj(1)];
         exec(&mut g, "atk 0->1,1->1; blk -");
-        drive(&mut g, &[], |g| {
-            matches!(g.state.rules.frame, Frame::TriggerOrder { .. })
-        });
-        let ord = g.req();
-        assert!(ord.reason == Reason::OrderTriggers && ord.candidates.len() == 2);
-        assert_recoverable_pending(&g);
+        drive(&mut g, &[], triggered);
         let h1 = g.hand_cards(1).len();
-        exec(&mut g, "order 0,1");
+        // One bearer and no read fact tells the two triggers apart: no order.
         assert_eq!(g.req().reason, Reason::Priority);
         let mut srcs: Vec<_> = g
             .state

@@ -107,7 +107,7 @@ fn trigger_turn_history_ordinals_once_per_turn_draws_and_sacrifices() {
     );
     exec(
         &mut g,
-        "play 3 pay=4 prio; choice; pickc 1; choice; pickc 2; order 0,1; req",
+        "play 3 pay=4 prio; choice; pickc 1; choice; pickc 2; req",
     );
     check(&g, "stack=2");
     exec(&mut g, "restore; settle");

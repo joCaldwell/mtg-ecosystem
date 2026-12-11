@@ -159,16 +159,27 @@ fn trigger_order_player(txn: &RulesTxn) -> Option<PlayerId> {
     if !placement.order.is_empty() {
         return None;
     }
-    txn.state
-        .rules
-        .pending_triggers
-        .iter()
-        .filter(|t| t.id.0 < placement.before && t.controller == player)
-        .nth(1)
-        .map(|_| player)
+    // CR 603.3b: an order among triggers its controller cannot tell apart
+    // (same ability, source and read facts) is no choice; they go in id order.
+    let options = trigger_order_labels(txn, player);
+    options
+        .windows(2)
+        .any(|pair| pair[0].0 != pair[1].0)
+        .then_some(player)
 }
 
 fn trigger_order_options(txn: &RulesTxn, player: PlayerId) -> Vec<TriggerId> {
+    trigger_order_labels(txn, player)
+        .into_iter()
+        .map(|(_, id)| id)
+        .collect()
+}
+
+/// A trigger's label as its controller sees it, with any grant's place.
+type OrderLabel = (CandidateLabel, Option<(u8, u32, u32)>);
+
+/// The player's pending triggers by their order label, sorted.
+fn trigger_order_labels(txn: &RulesTxn, player: PlayerId) -> Vec<(OrderLabel, TriggerId)> {
     let Frame::TriggerOrder { placement } = &txn.state.rules.frame else {
         return Vec::new();
     };
@@ -201,7 +212,7 @@ fn trigger_order_options(txn: &RulesTxn, player: PlayerId) -> Vec<TriggerId> {
         })
         .collect::<Vec<_>>();
     options.sort_by(|(a, _), (b, _)| a.cmp(b));
-    options.into_iter().map(|(_, id)| id).collect()
+    options
 }
 
 fn trigger_use(trigger: &PendingTrigger) -> Option<TriggerUse> {
