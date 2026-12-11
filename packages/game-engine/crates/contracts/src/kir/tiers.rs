@@ -296,7 +296,8 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::TriggerTurnHistoryV1
         | C::TriggerEventConditionV1
         | C::SacrificeSourceV1
-        | C::OpeningHandActionV1 => Tiers::EXECUTES,
+        | C::OpeningHandActionV1
+        | C::HandExileV1 => Tiers::EXECUTES,
     }
 }
 

@@ -424,6 +424,7 @@ impl SampleBuildWork {
                 Object {
                     entry_selection: row.visible.as_ref().and_then(|v| v.entry_selection),
                     hideaway: None,
+                    exiled_face_down: None,
                     phased_out: None,
                     attached_to,
                     attachment_timestamp: history.attachment_timestamp,
@@ -437,7 +438,7 @@ impl SampleBuildWork {
                     loyalty_used_turn: history.loyalty_used_turn,
                     counters: history.counters,
                     transforms: 0,
-                    adventure_player: None,
+                    exile_permission: None,
                     face_down: false,
                     copy: None,
                     copy_ends: None,
@@ -631,6 +632,9 @@ impl RootHandleMap {
                 },
                 Action::TurnFaceUp { object: id } => Action::TurnFaceUp {
                     object: object(id)?,
+                },
+                Action::ExileFromHand { card } => Action::ExileFromHand {
+                    card: object(card)?,
                 },
                 Action::PlayLandBackFace { object: id } => Action::PlayLandBackFace {
                     object: object(id)?,

@@ -407,7 +407,8 @@ fn frozen_damage_source_matches(
         attachment_timestamp: frozen.attachment_timestamp,
         phased_out: frozen.phased_out,
         hideaway: frozen.hideaway.clone(),
-        adventure_player: frozen.adventure_player,
+        exiled_face_down: frozen.exiled_face_down,
+        exile_permission: frozen.exile_permission,
         ..current
     } == *frozen
 }
@@ -446,7 +447,8 @@ fn validate_source_appearance(
             attachment_timestamp: fact.attachment_timestamp,
             phased_out: fact.phased_out,
             hideaway: fact.hideaway.clone(),
-            adventure_player: fact.adventure_player,
+            exiled_face_down: fact.exiled_face_down,
+            exile_permission: fact.exile_permission,
             ..damage.source.clone()
         }) != *fact
     {

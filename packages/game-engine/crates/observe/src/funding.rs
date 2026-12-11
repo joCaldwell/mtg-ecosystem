@@ -81,8 +81,10 @@ pub(super) fn funding(
                 // exact rules decision.
                 Action::ActivateAbility { .. } => return 2,
                 // The exact rules decision prices a face-down cast and the
-                // turn-face-up special action (CR 702.37a, e).
-                Action::CastFaceDown { .. } | Action::TurnFaceUp { .. } => return 2,
+                // special actions (CR 116.2b, 702.37a, e, 702.143a).
+                Action::CastFaceDown { .. }
+                | Action::TurnFaceUp { .. }
+                | Action::ExileFromHand { .. } => return 2,
                 _ => return 1,
             };
             let Some(obj) = v.objects.iter().find(|obj| &obj.handle == h) else {

@@ -1,7 +1,5 @@
-import { commanderDamageBadge, commanderTaxMark, counterBadge as sharedCounterBadge, facePair, printedStats } from "@multiverse/game-ui/badges";
+import { commanderDamageBadge, commanderTaxMark, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats } from "@multiverse/game-ui/badges";
 import type { PlayBadge, PlayCard, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from "@multiverse/game-ui";
-// The pure model entry: Node loads this module in tests, without game-ui's components.
-import { exiledFaceDown, foretoldMark } from "@multiverse/game-ui/model";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
 

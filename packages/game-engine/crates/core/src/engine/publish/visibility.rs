@@ -1320,8 +1320,9 @@ fn visible_object_indexed(
         .map(Some)
 }
 fn object_identity_visible(txn: &RulesTxn, viewer: PlayerId, object: &Object) -> bool {
-    if let Some(link) = &object.hideaway {
-        return txn.is_live(viewer) && link.may_look(viewer);
+    // CR 406.3: only its lookers may look at a card exiled face down.
+    if let Some(face_down) = &object.exiled_face_down {
+        return txn.is_live(viewer) && face_down.may_look(viewer);
     }
     // CR 708.5, 708.9: only the controller may look at a face-down spell
     // or permanent during the game. All face-down cards are revealed at its end.
@@ -1449,7 +1450,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         .cards
         .get(&object.id.card)
         .ok_or("missing object definition")?;
-    if let Some(link) = &object.hideaway {
+    if object.exiled_face_down.is_some() {
         let identified = txn.object_identity_visible(viewer, object);
         return Ok(VisibleObject {
             entry_selection: None,
@@ -1460,7 +1461,11 @@ fn project_visible_object<H: Clone + Ord, E>(
                 None
             },
             face_down: true,
-            exiled_by: Some(prior_handle(link.source_handle(viewer))),
+            exile_permission: visible_exile_permission(object),
+            exiled_by: object
+                .hideaway
+                .as_ref()
+                .map(|link| prior_handle(link.source_handle(viewer))),
             oracle_id: if identified {
                 physical.oracle_id.clone()
             } else {
@@ -1472,7 +1477,8 @@ fn project_visible_object<H: Clone + Ord, E>(
             controller: object.controller,
             zone: object.zone,
             characteristics: None,
-            // CR 406.3a, 702.75a: a card exiled face down has no name.
+            // CR 406.3a, 702.75a, 702.143a: a card exiled face down has no
+            // name.
             names: Some(vec![]),
             mana_ability_used: None,
             token: None,
@@ -1577,6 +1583,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         faces: faces.filter(|_| identified),
         face_down: object.face_down,
         exiled_by,
+        exile_permission: visible_exile_permission(object),
         phased_out: object.phased_out.is_some(),
         entered_this_turn: object.battlefield_entry_turn == Some(txn.state.rules.turn.number),
         attached_to,
@@ -1634,6 +1641,15 @@ fn project_visible_object<H: Clone + Ord, E>(
         tapped: object.tapped,
     })
 }
+fn visible_exile_permission(object: &Object) -> Option<mtg_view::VisibleExilePermission> {
+    object
+        .exile_permission
+        .map(|grant| mtg_view::VisibleExilePermission {
+            player: grant.player,
+            designation: grant.designation,
+            after_turn: grant.after_turn,
+        })
+}
 fn visible_faces(txn: &RulesTxn, object: &Object) -> Result<Option<VisibleFaces>, String> {
     // CR 707.8: an entry copy has one face, which `names` and
     // `copied_oracle_id` identify; the physical card's faces stay its own.
@@ -1644,7 +1660,6 @@ fn visible_faces(txn: &RulesTxn, object: &Object) -> Result<Option<VisibleFaces>
         back_name: back.name.clone(),
         active_face: (definition.layout != FaceLayout::Split || object.zone == Zone::Stack)
             .then(|| object.face()),
-        on_adventure: object.adventure_player.is_some(),
     }))
 }
 fn object_core(
@@ -2152,7 +2167,7 @@ fn stored_view(
                     && object.attached_to.is_none()
                     && row.attachments.is_empty()
                     && !index.attachments.contains_key(id)
-                    && object.hideaway.is_none() =>
+                    && object.exiled_face_down.is_none() =>
             {
                 row.clone()
             }

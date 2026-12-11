@@ -120,8 +120,8 @@ pub enum Frame {
         payment: ResolutionPayment,
     },
     /// CR 116.2b, 702.37e: paying a morph cost to turn a permanent face up.
-    TurnFaceUp {
-        payment: face_down::FaceUpPayment,
+    SpecialAction {
+        payment: face_down::SpecialPayment,
     },
     /// CR 508.1h-j: paying a declaration's locked-in cost to attack.
     AttackPayment {
