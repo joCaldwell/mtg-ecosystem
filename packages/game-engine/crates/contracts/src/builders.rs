@@ -457,7 +457,7 @@ impl ActivatedAbility {
                 kir::PlayerExpr::EachPlayer,
                 false,
             ),
-            kir::Destination::exile(),
+            kir::Destination::Exile { counters: vec![] },
         );
         let kir::Node::Delayed { capture_from, .. } = &mut delayed else {
             unreachable!();

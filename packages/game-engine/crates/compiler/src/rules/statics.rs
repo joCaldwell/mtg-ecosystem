@@ -3980,7 +3980,7 @@ fn move_replacement(
                 affects,
                 from: origin,
                 to: ZoneExpr::Graveyards,
-                instead: kir::Destination::exile(),
+                instead: kir::Destination::Exile { counters: vec![] },
             },
         },
         None,

@@ -179,11 +179,6 @@ pub enum Destination {
 }
 
 impl Destination {
-    /// Exile with no counters.
-    pub fn exile() -> Self {
-        Self::Exile { counters: vec![] }
-    }
-
     /// Counters the moved object enters its new zone with (CR 122.6).
     pub fn entry_counters(&self) -> &[EntryCounter] {
         match self {

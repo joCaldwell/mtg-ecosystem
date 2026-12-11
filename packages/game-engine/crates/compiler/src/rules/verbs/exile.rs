@@ -96,7 +96,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
                 group: None,
                 filter: chosen.filter,
                 maximum: Amount::fixed(i64::from(chosen.count)),
-                to: Destination::exile(),
+                to: Destination::Exile { counters: vec![] },
                 reveal: false,
                 from: kir::SelectionZone::Hand,
                 optional: chosen.up_to || optional.is_some(),
@@ -154,7 +154,7 @@ fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instructio
     {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::source(),
-            to: Destination::exile(),
+            to: Destination::Exile { counters: vec![] },
         }));
     }
     if let Some((owner, count)) = library_prefix(what)? {
@@ -199,7 +199,7 @@ fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instructio
                 zone,
                 filter: Pred::default(),
             },
-            to: Destination::exile(),
+            to: Destination::Exile { counters: vec![] },
         }));
     }
     if is_set(what) {
@@ -209,25 +209,25 @@ fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instructio
         };
         return Ok(cx.act(Verb::Move {
             what,
-            to: Destination::exile(),
+            to: Destination::Exile { counters: vec![] },
         }));
     }
-    if let Some(object) = referent::successor(cx, what, &Destination::exile())? {
+    if let Some(object) = referent::successor(cx, what, &Destination::Exile { counters: vec![] })? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },
-            to: Destination::exile(),
+            to: Destination::Exile { counters: vec![] },
         }));
     }
     if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },
-            to: Destination::exile(),
+            to: Destination::Exile { counters: vec![] },
         }));
     }
     if let Some(what) = referent::pronoun(cx, what)? {
         return Ok(cx.act(Verb::Move {
             what,
-            to: Destination::exile(),
+            to: Destination::Exile { counters: vec![] },
         }));
     }
     let slot = if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.is_some()) {
@@ -237,7 +237,7 @@ fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instructio
     };
     Ok(Instruction::move_target(
         slot,
-        kir::Destination::exile(),
+        kir::Destination::Exile { counters: vec![] },
         cx.source_block,
     ))
 }

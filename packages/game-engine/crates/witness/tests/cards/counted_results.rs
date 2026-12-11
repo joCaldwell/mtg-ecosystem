@@ -189,7 +189,7 @@ fn vito_awaken_dark_deal_and_plaguecrafter_group_results() {
                     affects: Scope::Source,
                     from: Some(ZoneExpr::Battlefield),
                     to: ZoneExpr::Graveyards,
-                    instead: Destination::exile(),
+                    instead: Destination::Exile { counters: vec![] },
                 },
             },
             condition: None,

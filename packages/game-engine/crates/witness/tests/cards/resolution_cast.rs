@@ -227,7 +227,9 @@ fn suspend_from_hand_and_resolving_spell() {
                 .view
                 .objects
                 .iter()
-                .any(|o| o.zone == Zone::Exile && !o.oracle_id.is_empty() && !o.face_down)
+                .any(|o| o.zone == Zone::Exile
+                    && o.oracle_id == g.state.rules.cards[&CardId(0)].oracle_id
+                    && !o.face_down)
         );
         exec(&mut g, upkeeps);
         exec(&mut g, "to_choice; chk step=Upkeep; chk ctr 0:time=0");
