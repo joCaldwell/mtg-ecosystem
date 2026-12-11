@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, type TokenPrinting } from "./client.ts";
+import type { TokenPrinting } from "./client.ts";
+import { request } from "./transport.ts";
 
 /** The deck-builder's per-read cap (`TOKEN_PRINTINGS_LIMIT`). */
 const PER_READ = 100;
@@ -21,7 +22,7 @@ export function useTokenPrintings(creators: readonly string[]): Printings {
     const missing = wanted.filter((id) => !reads.has(id));
     for (let at = 0; at < missing.length; at += PER_READ) {
       const ids = missing.slice(at, at + PER_READ);
-      const read = api.tokenPrintings(ids).then((body) => {
+      const read = request<{ creators: Record<string, TokenPrinting[]> }>("GET", `/api/token-printings?made_by=${ids.join(",")}`).then((body) => {
         for (const id of ids) known.set(id, body.creators[id] ?? []);
       }, () => { for (const id of ids) reads.delete(id); });
       for (const id of ids) reads.set(id, read);
