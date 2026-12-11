@@ -2205,6 +2205,7 @@ fn bind_trigger_object_targets(
         .ok_or("missing creature-trigger targets")?;
 
     let objects = input.objects()?;
+    let pick_players = input.pick_players()?;
     let announced = (0..4)
         .map(|v| {
             objects
@@ -2225,6 +2226,7 @@ fn bind_trigger_object_targets(
         return Err("wrong creature trigger kind".into());
     };
     top.targets = objects;
+    top.target_players = pick_players;
     top.announced_targets = announced;
     top.paid = Some(top.total_cost.clone());
     let player = top.controller;

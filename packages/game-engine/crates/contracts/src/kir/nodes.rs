@@ -1009,9 +1009,15 @@ impl Node {
 /// at least none ("any number", "up to X"); a required `Any` slot at least
 /// one ("one or more"), a required `X` slot exactly X. Read through
 /// `SpellProgram::target_count_bounds`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum VariableTargetCount {
     Any,
     X,
+    /// CR 601.2c: one optional pick per player of a set fixed at
+    /// announcement, in turn order from the controller; each pick's filter
+    /// reads its own player as [`Ref::PickPlayer`].
+    PerPlayer {
+        players: PlayerExpr,
+    },
 }
