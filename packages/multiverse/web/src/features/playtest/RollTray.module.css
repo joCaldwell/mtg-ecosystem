@@ -115,7 +115,7 @@
   text-align: center;
 }
 .bound:hover { border-color: var(--line-hover); }
-.bound:focus-visible { outline: var(--focus-width) solid var(--sel); outline-offset: 1px; }
+.bound:focus-visible { outline: var(--focus-width) solid var(--field-focus-line); outline-offset: 1px; }
 .dash { color: var(--muted); font-size: 1.5rem; }
 .error {
   grid-column: 1 / -1;
