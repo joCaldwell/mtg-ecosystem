@@ -68,7 +68,8 @@ fn ledger_facts(delta: &LedgerDelta, p: PlayerId) -> Vec<&HistoryFact> {
         .collect()
 }
 
-fn created(j: &ActualJournal) -> Vec<&Actual> {
+/// Token creations in committed event order.
+pub(super) fn created(j: &ActualJournal) -> Vec<&Actual> {
     j.actuals
         .iter()
         .filter(|a| a.facet(FacetKind::Created).is_some())

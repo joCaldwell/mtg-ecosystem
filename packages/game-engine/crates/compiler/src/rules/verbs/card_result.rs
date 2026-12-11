@@ -582,15 +582,63 @@ pub(crate) fn producer<'a>(
     for (index, node) in nodes.into_iter().enumerate() {
         let mut count = 0;
         kir::visit_verbs(node, &mut |verb| count += usize::from(is_family(verb)));
+        // CR 608.2d: declining a direct destruction leaves no result.
+        let action = match (family, node) {
+            (ResultFamily::Destroy, kir::Node::Optional { node, .. }) => node.as_ref(),
+            _ => node,
+        };
         if count > 0
             && (count != 1
-                || !node.verb().is_some_and(is_family)
+                || !action.verb().is_some_and(is_family)
                 || producer.replace(index).is_some())
         {
             return Err(operand("result", "ambiguous_event_result"));
         }
     }
     producer.ok_or_else(|| operand("result", "unbound_event_result"))
+}
+
+/// CR 701.8, 614.6: a destroyed permanent need not have reached a
+/// graveyard. Only an explicit arrival clause tests the final destination.
+pub(super) fn destroyed_by_controller(
+    cx: &mut StepCx<'_>,
+    filter: &ast::ObjectFilter,
+    player: PlayerExpr,
+) -> Result<Amount, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner::Any;
+    let (mut filter, destination) = match filter.relation.as_deref() {
+        Some(ast::ObjectRelation::ZoneChange(change))
+            if change.scope.is_some()
+                && change.period.is_none()
+                && change.who.is_none()
+                && change.from.is_none()
+                && change.to.zone == ast::Zone::Graveyard
+                && matches!(change.to.owner.as_deref(), Some(Any))
+                && change.to.depth.is_none()
+                && change.to.position.is_none() =>
+        {
+            let mut subject = filter.clone();
+            subject.relation = None;
+            let pred =
+                crate::operands::lower_permanent_filter(&subject, &PlayerExpr::you(cx.context))?;
+            (pred, Some(kir::ZoneExpr::Graveyards))
+        }
+        _ => {
+            let Some((ResultFamily::Destroy, pred)) = card_result(filter, cx.context)? else {
+                return Err(operand("result", "destruction"));
+            };
+            (pred, None)
+        }
+    };
+    filter.0.push(Atom::ControlledBy { player });
+    link(cx, ResultFamily::Destroy)?;
+    Ok(Amount::Count {
+        set: SetExpr::Result {
+            step: 0,
+            filter,
+            destination,
+        },
+    })
 }
 
 pub(super) fn linked_count(
