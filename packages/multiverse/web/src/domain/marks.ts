@@ -1,4 +1,5 @@
 import type { DeckListState, Memory } from "../api/client.ts";
+import { pendingOf } from "./grouping.ts";
 
 export interface CardMark {
   memories: number;
@@ -13,7 +14,9 @@ export interface CardMark {
  */
 export function cardMarks(state: DeckListState, memories: Memory[], playable: ReadonlySet<string> | null = null): Map<string, CardMark> {
   const marks = new Map<string, CardMark>();
-  if (playable) for (const c of state.cards) if (!playable.has(c.oracle_id)) marks.set(c.oracle_id, { memories: 0, unplayable: true });
+  // List cards and proposed adds alike: the filter keeps both.
+  if (playable) for (const { oracle_id } of [...state.cards, ...pendingOf(state)])
+    if (!playable.has(oracle_id)) marks.set(oracle_id, { memories: 0, unplayable: true });
   for (const m of memories) {
     if (m.status !== "active") continue;
     if (m.scope === "deck" && m.deck_id !== state.deck.id) continue;
