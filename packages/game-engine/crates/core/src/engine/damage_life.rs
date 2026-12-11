@@ -119,7 +119,7 @@ impl RulesTxn {
         &self,
         domain: &TargetDomain,
         controller: PlayerId,
-    ) -> Vec<PlayerId> {
+    ) -> Result<Vec<PlayerId>, String> {
         eligible_players(self, domain, controller)
     }
 
@@ -329,11 +329,14 @@ fn source_host(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<ObjectId>
         .attached_to
         .and_then(AttachmentHost::object))
 }
-fn eligible_players(txn: &RulesTxn, domain: &TargetDomain, controller: PlayerId) -> Vec<PlayerId> {
-    txn.live_players()
-        .into_iter()
-        .filter(|p| domain == &TargetDomain::AnyPlayer || *p != controller)
-        .collect()
+fn eligible_players(
+    txn: &RulesTxn,
+    domain: &TargetDomain,
+    controller: PlayerId,
+) -> Result<Vec<PlayerId>, String> {
+    let mut players = txn.targetable_players(controller)?;
+    players.retain(|p| domain == &TargetDomain::AnyPlayer || *p != controller);
+    Ok(players)
 }
 fn player_target_legal(
     txn: &RulesTxn,
@@ -348,7 +351,7 @@ fn player_target_legal(
                 TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
             ) && txn
                 .eligible_players(&spec.domain, entry.controller)
-                .contains(&player)
+                .is_ok_and(|players| players.contains(&player))
         })
     })
 }
@@ -384,8 +387,11 @@ fn entity_legal(txn: &RulesTxn, target: TargetEntity) -> Result<bool, String> {
     }
 }
 fn eligible_entities(txn: &RulesTxn, slot: usize) -> Result<Vec<TargetEntity>, String> {
-    let mut out: Vec<TargetEntity> = txn
-        .live_players()
+    let players = match txn.top() {
+        Ok(entry) => txn.targetable_players(entry.controller)?,
+        Err(_) => txn.live_players(),
+    };
+    let mut out: Vec<TargetEntity> = players
         .into_iter()
         .map(|player| TargetEntity::Player { player })
         .collect();

@@ -30,6 +30,21 @@ export function commanderDamageBadge(key: string, name: string, value: PlayAmoun
     tone: Number(value) >= 15 ? 'bad' : 'accent' };
 }
 
+/** Damage marked on a permanent (CR 120.6). */
+export function damageBadge(value: PlayAmount, adjustable = false): PlayBadge {
+  return { key: 'damage', short: 'Dmg', label: 'Damage marked', value, adjustable, tone: 'bad' };
+}
+
+/** The attackers a permanent blocks, by name (CR 509.1a). */
+export function blockingBadge(names: readonly string[]): PlayBadge {
+  return { key: 'blocking', short: 'Blk', label: `Blocking ${names.join(', ')}`, tone: 'accent' };
+}
+
+/** How many cards a player holds: public (CR 402.3), never stepped by hand. */
+export function handBadge(value: PlayAmount): PlayBadge {
+  return { key: 'hand', short: 'Hand', label: 'Cards in hand', value, adjustable: false };
+}
+
 /** Printed power/toughness, or loyalty when the face has none. */
 export function printedStats(face: { readonly power?: string | null; readonly toughness?: string | null; readonly loyalty?: string | null }): string | null {
   return face.power != null && face.toughness != null ? `${face.power}/${face.toughness}` : face.loyalty ?? null;
@@ -58,4 +73,22 @@ export function exiledFaceDown(card: PlayCard, look: boolean): PlayCard {
  * cast from the next turn on (CR 702.143a), when `ready` lights it. */
 export function foretoldMark(turn: number, ready: boolean): PlayBadge {
   return { key: 'foretold', short: 'Foretold', label: `Foretold on turn ${turn}`, tone: ready ? 'accent' : 'neutral' };
+}
+
+/** A coin flip, dice roll or random number, as both logs word it (CR 705, 706). */
+export type RollRecord =
+  | { readonly kind: 'coin'; readonly coins: readonly { readonly heads: boolean; readonly won?: boolean | null }[] }
+  | { readonly kind: 'dice'; readonly dice: readonly { readonly sides: number; readonly value: number }[] }
+  | { readonly kind: 'number'; readonly min: number; readonly max: number; readonly value: number };
+
+export function rollLine(roll: RollRecord): string {
+  if (roll.kind === 'number') return `Rolled a number from ${roll.min} to ${roll.max}: ${roll.value}`;
+  if (roll.kind === 'coin') {
+    const n = roll.coins.length;
+    const faces = roll.coins.map((c) => `${c.heads ? 'heads' : 'tails'}${c.won == null ? '' : c.won ? ' (won)' : ' (lost)'}`).join(', ');
+    return `Flipped ${n === 1 ? 'a coin' : `${n} coins`}: ${faces}`;
+  }
+  const n = roll.dice.length, sides = new Set(roll.dice.map((d) => d.sides));
+  const dice = sides.size === 1 ? `${n === 1 ? 'a ' : n}d${roll.dice[0]!.sides}` : roll.dice.map((d) => `d${d.sides}`).join(', ');
+  return `Rolled ${dice}: ${roll.dice.map((d) => d.value).join(', ')}`;
 }

@@ -672,6 +672,7 @@ fn static_interference(
             | StaticRule::RedirectDamage { .. }
             | StaticRule::ModifyDamage { .. }
             | StaticRule::DamageCantBePrevented { .. }
+            | StaticRule::PlayerKeywords { .. }
             | StaticRule::SpellAbility(_) => false,
             // CR 502.3: read only as the untap step builds its set, never
             // while a mana sequence is open.

@@ -18,10 +18,10 @@
   gap: var(--s-3) var(--s-5);
   max-width: calc(100vw - var(--s-8));
   padding: var(--s-4) var(--s-5) var(--s-4) var(--s-4);
-  border: 1px solid transparent;
+  border: 1px solid var(--overlay-border);
   border-radius: var(--r-toast);
-  background: var(--toast-bg);
-  box-shadow: var(--edge), var(--elevation-1);
+  background: var(--overlay);
+  box-shadow: var(--elevation-1);
   pointer-events: auto;
 }
 

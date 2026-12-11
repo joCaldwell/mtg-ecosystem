@@ -898,7 +898,7 @@ impl GameTestkit for Game {
         RulesTxn::effect_limit(self)
     }
     fn eligible_players(&self, domain: TargetDomain, controller: PlayerId) -> Vec<PlayerId> {
-        RulesTxn::eligible_players(self, &domain, controller)
+        RulesTxn::eligible_players(self, &domain, controller).unwrap()
     }
     fn eligible_stack_targets_for(
         &self,
@@ -1077,7 +1077,15 @@ impl GameTestkit for Game {
         controller: PlayerId,
         spec: &TargetSpec,
     ) -> bool {
-        RulesTxn::permanent_target_legal(self, object, controller, None, spec, None).unwrap()
+        RulesTxn::permanent_target_legal(
+            self,
+            object,
+            controller,
+            None,
+            spec,
+            crate::engine::removal::TargetBinding::default(),
+        )
+        .unwrap()
     }
     fn permitted_decision_context(
         &self,

@@ -172,6 +172,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 return Ok(());
             }
             let objects = input.objects()?;
+            let pick_players = input.pick_players()?;
             let announced = (0..4)
                 .map(|v| {
                     objects
@@ -182,6 +183,7 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                 .collect::<Result<Vec<_>, _>>()?;
             let top = txn.rules_mut().stack.last_mut().ok_or("missing stack")?;
             top.targets.extend(objects);
+            top.target_players.extend(pick_players);
             if top.announced_targets.is_empty() {
                 top.announced_targets = announced;
             } else {

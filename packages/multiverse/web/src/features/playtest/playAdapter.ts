@@ -1,6 +1,7 @@
 import type { PlayAdapter, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
-import type { PlaytestAction, PlaytestView, TableCard, TableRow, Zone } from "../../api/client.ts";
+import type { PlaytestAction, PlaytestView, TableCard, TableRow, TokenPrinting, Zone } from "../../api/client.ts";
 import type { LibraryAction } from "./LibraryPanel.tsx";
+import { damageBadge } from "@multiverse/game-ui/badges";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
 import {
   COUNTER_LABELS, DAMAGE_KEY, SHARED_ZONES, allKept, counterBadge, counterLabel, hasCompanion, isPlaneswalker, openingOf, openingStateOf, opponentsOf,
@@ -10,8 +11,21 @@ import {
 
 /** Counter rows every card's panel offers; other known kinds are suggested by name. */
 const COMMON_COUNTERS: readonly string[] = ["p1p1", "m1m1", "loyalty", "generic"];
+/** The counter panel's marked-damage row: counter names are trimmed, so no counter has this key. */
+const MARKED_DAMAGE = " damage";
 /** A printed foretell keyword line (CR 702.143a), on the card or any face. */
 const FORETELL = /^Foretell\b/m;
+/** A face's printed abilities by kind: a line with a cost and colon is
+ * activated (CR 602.1), one starting When, Whenever or At is triggered
+ * (CR 603.1). Reminder text and an ability word (CR 207.2c) are dropped. */
+export function printedAbilities(text: string | null | undefined): { activated: string[]; triggered: string[] } {
+  const lines = (text ?? "").split("\n").map((line) => line.replace(/\s*\([^)]*\)/g, "").trim()).filter(Boolean);
+  const body = (line: string) => line.replace(/^[A-Z][\w' ,-]* — /, "");
+  return {
+    activated: lines.filter((line) => /^[^"]*?:/.test(body(line))),
+    triggered: lines.filter((line) => /^(When|Whenever|At)\b/.test(body(line))),
+  };
+}
 const oracleText = (card: TableCard | undefined) => [card?.oracle_text, ...(card?.faces ?? []).map((face) => face.oracle_text)].join("\n");
 
 export type Destination = Zone | "library-bottom";
@@ -60,6 +74,11 @@ export interface TableHost {
   askAttack?(ids: readonly string[], seat: number): void;
   /** Opens the choice of deck a seat plays. */
   chooseDeck?(seat: number): void;
+  /** The tokens a card makes, by its oracle id, once read (Scryfall's
+   * related cards, deck-builder `tokenPrintings`). */
+  tokensOf?(oracleId: string): readonly TokenPrinting[] | undefined;
+  /** Opens the dialog that records an effect on these permanents and players. */
+  addEffect?(cards: readonly string[], seats: readonly number[]): void;
 }
 
 /** `shown` is the seat whose board the table shows (0, yours): its seat menu
@@ -95,6 +114,12 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   const players = [{ seat: 0, name: seatName(view, 0) }, ...seats];
   const inGame = (seat: number) => seat === 0 || live(seat);
   const onBattlefield = (id: string) => f.zones.battlefield.includes(id);
+  /** A block mark is the player's to place, like an attack mark: permanents
+   * not attacking, on an attacker another player controls. */
+  const canBlock = (ids: readonly string[], attacker: string) => playing && onBattlefield(attacker) && f.objects[attacker].attacking !== null
+    && ids.every((id) => onBattlefield(id) && f.objects[id].attacking === null && f.objects[id].controller !== f.objects[attacker].controller);
+  const block = (ids: readonly string[], attackers: readonly string[] | null) =>
+    act({ type: "block", ids: inTableOrder(ids), attackers: attackers?.length ? inTableOrder(attackers) : null });
   /** An attack mark is the player's to place: any permanent on the
    * battlefield, whoever controls it (the playtest plays every seat). Which
    * may really attack is the engine's to judge. */
@@ -107,11 +132,32 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     const obj = f.objects[id]!;
     return !obj.tapped && (obj.face_down || obj.row === "creatures" || /\bCreature\b/.test(faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? ""));
   };
-  /** Declares attackers against a seat, or removes them from combat (null). */
-  function attack(ids: readonly string[], seat: number | null) {
+  /** Whether it attacks this seat, or that seat's planeswalker or battle. */
+  const attacksAt = (id: string, seat: number, permanent?: string) => {
+    const obj = f.objects[id]!;
+    return obj.attacking === seat && (permanent === undefined ? !obj.attacking_permanent : obj.attacking_permanent?.id === permanent);
+  };
+  /** The planeswalkers and battles a stack may attack, each with the seat it
+   * defends for: a planeswalker's controller, and for a battle each player but
+   * the attackers' controller, since the player picks its protector (CR 310.8). */
+  const defended = (ids: readonly string[]) => f.zones.battlefield.flatMap((id) => {
+    const obj = f.objects[id]!, type = faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? "";
+    if (obj.face_down || ids.includes(id)) return [];
+    if (isPlaneswalker(s.cards[obj.oracle_id], obj.face)) return ids.every((a) => canAttackSeat(a, obj.controller)) ? [{ id, seat: obj.controller, battle: false }] : [];
+    if (!/\bBattle\b/.test(type)) return [];
+    return players.filter(({ seat }) => ids.every((a) => canAttackSeat(a, seat))).map(({ seat }) => ({ id, seat, battle: true }));
+  });
+  /** The planeswalker a drop on `card` attacks, if the stack may attack it. */
+  const walkerAt = (ids: readonly string[], card: string) => {
+    const at = defended(ids).find((d) => d.id === card && !d.battle);
+    return at && ids.some((id) => !attacksAt(id, at.seat, at.id)) ? at : null;
+  };
+  /** Declares attackers against a seat or one of its planeswalkers or
+   * battles, or removes them from combat (null). */
+  function attack(ids: readonly string[], seat: number | null, permanent?: string) {
     if (!playing) return;
-    const field = inTableOrder(ids).filter((id) => seat === null ? f.objects[id].attacking !== null : canAttackSeat(id, seat) && f.objects[id].attacking !== seat);
-    if (field.length) act({ type: "attack", ids: field, defender: seat });
+    const field = inTableOrder(ids).filter((id) => seat === null ? f.objects[id].attacking !== null : canAttackSeat(id, seat) && !attacksAt(id, seat, permanent));
+    if (field.length) act({ type: "attack", ids: field, defender: seat, ...(permanent ? { permanent } : {}) });
   }
   /** Each attacker deals its current power to the player it attacks. */
   function combatDamage() {
@@ -174,7 +220,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   function resolve(ids: readonly string[]) {
     if (!playing) return;
     routed(ids, (id) => zoneOf(id) !== "stack" ? null
-      : { zone: kindOf(id) === "spell" ? "graveyard" : "battlefield", intent: "resolve" });
+      : { zone: f.objects[id].ability || kindOf(id) === "spell" ? "graveyard" : "battlefield", intent: "resolve" });
   }
   /** What a drag means: a permanent spell off the stack onto the
    * battlefield is a resolve (one dragged to the graveyard may have been
@@ -293,6 +339,13 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (flipping) items.push(flipping);
       return items;
     }
+    // An ability on the stack resolves, is copied or leaves; it is no card.
+    const ability = single?.ability;
+    if (single && ability) return [
+      { id: "resolve", label: "Resolve", onSelect: () => resolve(ids) },
+      { id: "copy-ability", label: "Copy", onSelect: () => act({ type: "ability", source: single.id, ...ability }) },
+      { id: "remove-ability", label: "Remove from the stack", tone: "cut", separated: true, onSelect: () => moveTo(ids, "graveyard") },
+    ];
     const zones = new Set(ids.map(zoneOf));
     const onField = zones.size === 1 && zones.has("battlefield");
     if (onField) {
@@ -347,9 +400,21 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const targets = players.filter(({ seat }) => objs.some((o) => o.controller !== seat));
       if (ids.every(canAttack) || attacking) items.push({ id: "attack", label: "Attack", items: [
         ...targets.map(({ seat, name: who }): PlayMenuItem => ({ id: `attack-${seat}`, label: who,
-          detail: objs.every((o) => o.attacking === seat) ? "Attacking" : undefined,
-          disabled: !ids.every((id) => canAttackSeat(id, seat)) || objs.every((o) => o.attacking === seat), onSelect: () => attack(ids, seat) })),
+          detail: ids.every((id) => attacksAt(id, seat)) ? "Attacking" : undefined,
+          disabled: !ids.every((id) => canAttackSeat(id, seat)) || ids.every((id) => attacksAt(id, seat)), onSelect: () => attack(ids, seat) })),
+        ...defended(ids).map(({ id, seat, battle }, i): PlayMenuItem => ({ id: `attack-${id}-${seat}`, separated: i === 0,
+          label: battle ? `${name(id)} — ${seatName(view, seat)} protects` : `${name(id)} (${seatName(view, seat)})`,
+          detail: ids.every((a) => attacksAt(a, seat, id)) ? "Attacking" : undefined,
+          disabled: ids.every((a) => attacksAt(a, seat, id)), onSelect: () => attack(ids, seat, id) })),
         ...(attacking ? [{ id: "attack-none", label: "Remove from combat", separated: true, onSelect: () => attack(ids, null) }] : []),
+      ] });
+      // Blocks are marked per attacker: each toggles in or out of the first card's blocks.
+      const attackers = f.zones.battlefield.filter((id) => canBlock(ids, id));
+      const blocks = objs[0]!.blocking ?? [];
+      if (attackers.length) items.push({ id: "block", label: "Block", items: [
+        ...attackers.map((id): PlayMenuItem => ({ id: `block-${id}`, label: name(id), detail: blocks.includes(id) ? "Blocking" : undefined,
+          onSelect: () => block(ids, blocks.includes(id) ? blocks.filter((a) => a !== id) : [...blocks, id]) })),
+        ...(objs.some((o) => o.blocking) ? [{ id: "block-none", label: "Stop blocking", separated: true, onSelect: () => block(ids, null) }] : []),
       ] });
       const others = players.filter(({ seat }) => seat !== side && objs.some((o) => o.controller !== seat));
       if (others.length) items.push({ id: "control", label: "Give control to", items: others.map(({ seat, name: who }) => ({
@@ -386,9 +451,31 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       items.push({ id: "lane", label: "Lane", items: (Object.keys(ROW_LABELS) as TableRow[])
         .filter((row) => rows.size !== 1 || !rows.has(row))
         .map((row) => ({ id: `lane-${row}`, label: ROW_LABELS[row], onSelect: () => moveTo(ids, "battlefield", row) })) });
+      if (playing && host.addEffect) items.push({ id: "effect", label: "Add effect…", onSelect: () => host.addEffect!(ids, []) });
+    }
+    // Any ability onto the stack: its printed lines, or the player's own words.
+    if (single && card && zone !== "library" && !single.face_down) {
+      const printed = printedAbilities(faceOf(card, single.face).oracle_text);
+      for (const kind of ["activated", "triggered"] as const) items.push({ id: kind, label: kind === "activated" ? "Activate" : "Trigger",
+        separated: kind === "activated", items: [
+          ...printed[kind].map((text, i) => ({ id: `${kind}-${i}`, label: text.length > 60 ? `${text.slice(0, 59)}…` : text,
+            onSelect: () => act({ type: "ability", source: single.id, kind, text }) })),
+          { id: `${kind}-other`, label: printed[kind].length ? "Other…" : "Ability…", separated: printed[kind].length > 0,
+            input: { placeholder: "Its text", submitLabel: "Put on stack", onSubmit: (value) => {
+              if (value.trim()) act({ type: "ability", source: single.id, kind, text: value.trim().slice(0, 500) });
+            } } },
+        ] });
     }
     if (single && onField) items.push({ id: "copy", label: "Create token copy", hint: "X", separated: true, onSelect: () => tokenCopy([single.id]) });
-    if (objs.every((o) => o.token)) items.push({ id: "remove-token", label: "Remove token", tone: "cut", separated: !(single && onField),
+    // The tokens its card makes, for the player who has it (CR 111.2): a
+    // face-down permanent's are its controller's secret.
+    const made = single && !single.token && !(onField && single.face_down) ? host.tokensOf?.(single.oracle_id) ?? [] : [];
+    const maker = single ? (onField || zone === "stack" ? single.controller : single.owner) : 0;
+    if (made.length && inGame(maker)) items.push({ id: "tokens", label: "Create token", separated: !(single && onField),
+      items: made.map((t) => ({ id: `token-${t.oracle_id}`, label: t.name,
+        detail: t.power != null && t.toughness != null ? `${t.power}/${t.toughness}` : undefined,
+        onSelect: () => act({ type: "token", oracle_id: t.oracle_id, ...(maker ? { for: maker } : {}) }) })) });
+    if (objs.every((o) => o.token)) items.push({ id: "remove-token", label: "Remove token", tone: "cut", separated: !(single && onField) && !made.length,
       onSelect: () => act({ type: "remove-token", ids }) });
     return items;
   }
@@ -429,16 +516,19 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (ids.length === 1 && group.length > 1) items.push({ id: "all", label: `All ${group.length}`, separated: true, items: actionsFor(group, zone) });
       return items;
     },
+    cardDrops: playing,
     canDrag(id, zone) {
       return playing || (zone === "hand" && own("hand").includes(id));
     },
     canDrop(ids, place) {
       const moving = dropping(ids, place);
       if (!moving.length) return false;
+      // A drop on an attacker blocks it; one on a planeswalker otherwise attacks it.
+      if (place.card) return canBlock(moving, place.card) || walkerAt(moving, place.card) !== null;
       if (!playing) return place.zone === "hand" && moving.every((id) => own("hand").includes(id));
       // A drag onto a player's seat declares those creatures as its attackers.
       const seat = seatOf(place.zone);
-      if (seat !== null) return moving.every((id) => canAttackSeat(id, seat)) && moving.some((id) => f.objects[id].attacking !== seat);
+      if (seat !== null) return moving.every((id) => canAttackSeat(id, seat)) && moving.some((id) => !attacksAt(id, seat));
       // Another player's board takes cards only while they are in the game.
       const board = place.seat === undefined ? side : seatOf(place.seat);
       if (place.zone === "battlefield" && (board === null || !inGame(board))) return false;
@@ -455,11 +545,12 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         // The creatures of the player whose board is shown attack; never that player.
         if (seat !== shown) {
           const ready = f.zones.battlefield.filter((id) => f.objects[id].controller === shown && canAttackSeat(id, seat)
-            && looksReady(id) && f.objects[id].attacking !== seat);
+            && looksReady(id) && !attacksAt(id, seat));
           items.push({ id: "attack-all", label: "Attack with all untapped creatures", disabled: !ready.length, onSelect: () => attack(ready, seat) });
         }
         const on = f.zones.battlefield.filter((id) => f.objects[id].attacking === seat);
         if (on.length) items.push({ id: "attack-clear", label: "Remove its attackers from combat", onSelect: () => attack(on, null) });
+        if (host.addEffect) items.push({ id: "effect", label: "Add effect…", onSelect: () => host.addEffect!([], [seat]) });
       }
       // Any opponent may play one of the player's decks, or go back to a board.
       const deck = seat ? opponentsOf(view)[seat - 1]?.deck ?? null : null;
@@ -480,10 +571,16 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     move(ids, place: PlayPlace) {
       if (!adapter.canDrop!(ids, place)) return;
       const moving = dropping(ids, place);
+      if (place.card) {
+        const walker = !canBlock(moving, place.card) && walkerAt(moving, place.card);
+        if (walker) attack(moving, walker.seat, walker.id);
+        else if (moving.some((id) => (f.objects[id].blocking ?? []).join() !== place.card)) block(moving, [place.card]);
+        return;
+      }
       const seat = seatOf(place.zone);
       if (seat !== null) {
         // A whole stack may split between seats: the host asks how many.
-        const ready = inTableOrder(moving).filter((id) => canAttackSeat(id, seat) && f.objects[id].attacking !== seat);
+        const ready = inTableOrder(moving).filter((id) => canAttackSeat(id, seat) && !attacksAt(id, seat));
         if (place.stack && ready.length > 1 && host.askAttack) host.askAttack(ready, seat);
         else attack(moving, seat);
         return;
@@ -538,11 +635,18 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         const counters = f.objects[id]?.counters ?? {};
         const own = Object.keys(counters).filter((key) => counters[key] !== 0);
         const keys = [...own, ...COMMON_COUNTERS.filter((key) => !own.includes(key))];
-        return keys.map((key) => ({ ...counterBadge(key, counters[key] ?? 0, true), short: counterLabel(key) }));
+        // Marked damage steps beside the counters, on the battlefield only.
+        return [...(onBattlefield(id) ? [{ ...damageBadge(f.objects[id].damage ?? 0, true), key: MARKED_DAMAGE }] : []),
+          ...keys.map((key) => ({ ...counterBadge(key, counters[key] ?? 0, true), short: counterLabel(key) }))];
       },
       otherCounters: (Object.keys(COUNTER_LABELS) as CounterKind[]).filter((key) => !COMMON_COUNTERS.includes(key))
         .map((key) => ({ key, label: COUNTER_LABELS[key] })),
       adjustCounter(ids: readonly string[], key: string, delta: number) {
+        if (key === MARKED_DAMAGE) {
+          const marked = ids.filter((id) => exists(id) && onBattlefield(id) && (delta > 0 || f.objects[id].damage));
+          if (marked.length) act({ type: "damage", ids: marked, delta });
+          return;
+        }
         const live = ids.filter((id) => exists(id) && (delta > 0 || Object.hasOwn(f.objects[id].counters, key)));
         if (live.length) act({ type: "counter", ids: live, name: key, delta });
       },

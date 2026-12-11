@@ -1171,6 +1171,7 @@ fn admitted_static(effect: &ast::StaticEffect) -> bool {
             | S::Group(_)
             | S::Modify(_)
             | S::PlayPermission(_)
+            | S::PlayerAbilities(_)
             | S::PlayerCombatRule(_)
             | S::PlayerRule(_)
             | S::PreventDamage(_)

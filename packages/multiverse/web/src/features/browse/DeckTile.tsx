@@ -11,12 +11,19 @@ export interface PublicDeckListing {
   commander: { oracle_id: string; name: string } | null;
 }
 // GET /api/public/decks (§18.6). The query string is also Browse's own.
-export const search = (q: PublicDeckQuery) => new URLSearchParams(Object.entries(q).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)]));
+export function search(query: PublicDeckQuery) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value == null) continue;
+    for (const part of Array.isArray(value) ? value : [value]) params.append(key, String(part));
+  }
+  return params;
+}
 export const publicDecks = (q: PublicDeckQuery) => request<PublicDeckListing>("GET", `/api/public/decks?${search(q)}`);
 // Budgets and tile prices are whole amounts in the viewer's currency.
 export const amount = (cents: number, currency: Currency) => `${currency === "EUR" ? "€" : "$"}${Math.round(cents / 100).toLocaleString("en-US")}`;
 
-/** Tiles in Browse's grid and Home's recently shared. */
+/** Public deck tiles for Browse. */
 export function DeckTiles({ decks }: { decks: readonly PublicDeckTile[] }) {
   return <DeckGrid>{decks.map(d => <DeckTile key={d.slug} deck={d} />)}</DeckGrid>;
 }

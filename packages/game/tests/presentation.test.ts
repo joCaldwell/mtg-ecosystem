@@ -105,7 +105,12 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const legend = metadata.cards.find(c => c.faces.length === 1 && c.faces[0]!.type_line?.startsWith('Legendary Creature — '))!;
   Object.assign(obj, { face_down: false, copied_oracle_id: legend.oracle_id, copy_exceptions: [
     { exception: 'types', add: ['artifact'], remove_supertypes: ['legendary'] }, { exception: 'keywords', keywords: ['haste'] }] });
-  const copy = findCard(livePlayModel(fd, metadata, route)!).face;
+  obj.gained_abilities = [{ oracle_id: obj.oracle_id, index: 0 }];
+  fd.state.observation.view.objects.push({ ...obj, handle: 'linked', zone: { zone: 'exile' }, exiled_by: obj.handle, face_down: true, gained_abilities: [] });
+  const linked = livePlayModel(fd, metadata, route)!, source = findCard(linked), copy = source.face;
+  assert.ok(source.facts?.includes(`Gained an activated ability from ${printed.get(obj.oracle_id)?.name}`));
+  assert.ok(source.facts?.includes('Exiled: Face-down card'));
+  assert.ok(linked.objects.get('linked')?.facts?.includes(`Exiled by ${copy.name}`));
   assert.equal(copy.typeLine, legend.faces[0]!.type_line!.replace('Legendary Creature', 'Artifact Creature'));
   assert.ok(copy.text?.endsWith('Haste'));
   // A token from a recipe reads its keywords as text; a phased-out one is a ghost (CR 702.26b).
@@ -133,7 +138,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   const spell = structuredClone(cmd); spell.handle = 'spell-1'; spell.zone = { zone: 'stack' };
   v.objects.push(spell);
   v.stack = [
-    { spell: spell.handle, controller: 0, cast_complete: true, targets: [{ announced: cmd.handle, current: cmd.handle }, { announced: 'gone-1', current: null }], player_targets: [2], x: '9007199254740993', mode_mask: 5, chosen_modes: [0, 0, 2], flashback: true, cant_be_countered: true, handle: 's1' },
+    { spell: spell.handle, controller: 0, cast_complete: true, targets: [{ announced: cmd.handle, current: cmd.handle }, { announced: 'gone-1', current: null }], player_targets: [2], x: '9007199254740993',
+      mana_value: '9007199254740995', selected_additional_costs: ['kicker', 'kicker'], hybrid_colors: ['U', 'pay_two_life'], mode_mask: 5, chosen_modes: [0, 0, 2], flashback: true, cant_be_countered: true, handle: 's1' },
     { spell: null, controller: 0, cast_complete: true, targets: [], triggered: { handle: 'trigger-1', ability: { origin: 'rule', label: 'The monarch draws a card' } } },
   ];
   const stTable = livePlayModel(st, metadata)!;
@@ -141,6 +147,8 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.equal(stackSpell.id, 's1'); assert.equal(stackSpell.face.name, 'Back Name');
   assert.ok(stackSpell.facts!.includes('Targets: Back Name, a target that is gone, Seat 3'));
   assert.ok(stackSpell.facts!.includes('X = 9007199254740993'));
+  assert.ok(stackSpell.facts!.includes('Mana value: 9007199254740995') && stackSpell.facts!.includes('Kicker ×2'));
+  assert.ok(stackSpell.facts!.includes('Payment choices: Blue, 2 life'));
   assert.ok(stackSpell.facts!.includes('Chosen modes: Mode 1, Mode 1, Mode 3'));
   assert.ok(stackSpell.facts!.includes('Cast for its flashback cost'));
   assert.ok(stackSpell.facts!.includes("Can't be countered"));

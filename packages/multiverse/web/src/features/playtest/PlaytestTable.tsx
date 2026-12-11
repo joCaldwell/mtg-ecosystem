@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { GameSurface, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableKeep, TableMulligan, TableSetAside } from "@multiverse/game-ui";
+import { CountPrompt, effectBoard, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableKeep, TableMulligan, TableSetAside } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
+import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
 import { faceOf } from "../../domain/table.ts";
-import { pressesFocusedControl, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
-import { CountPrompt } from "./CountPrompt.tsx";
-import { HotkeySheet } from "./HotkeySheet.tsx";
+import { Dialog, pressesFocusedControl, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
+import { EffectDialog } from "./EffectDialog.tsx";
+import { PLAYTEST_HOTKEYS } from "./playtestHotkeys.ts";
 import { LibraryLook, type LookPlaces } from "./LibraryLook.tsx";
 import { LIBRARY_VERBS, LibraryPanel, type LibraryVerb } from "./LibraryPanel.tsx";
 import { drawOffer, type DrawOfferDeps } from "./drawOffer.ts";
@@ -13,11 +14,11 @@ import { playtestActions, type Destination } from "./playAdapter.ts";
 import {
   PLAYER_SEAT, allKept, buildModel, cardMaker, openingOf, openingStateOf, opponentsOf, ownedIds, playsDeck, seatId, seatName, seatOf, type ModelOptions,
 } from "./playModel.ts";
-import { PlaytestBar, RuleMenu, type TableSettings } from "./PlaytestBar.tsx";
+import { PlaytestBar, RuleMenu, type TableDrawer, type TableSettings } from "./PlaytestBar.tsx";
 import { PlaytestLog } from "./PlaytestLog.tsx";
 import { PlaytestNotes } from "./PlaytestNotes.tsx";
 import { ProliferateDialog } from "./ProliferateDialog.tsx";
-import { RollDialog, type TableRoll } from "./RollDialog.tsx";
+import { RollTray, type TableRoll } from "./RollTray.tsx";
 import { SeatDeckDialog } from "./SeatDeckDialog.tsx";
 import { TokenSearch } from "./TokenSearch.tsx";
 import type { PlaytestController } from "./usePlaytest.ts";
@@ -28,15 +29,15 @@ import styles from "./PlaytestTable.module.css";
 const DRAWN_MARK_MS = 3000;
 /** How long a draw's toast offers Undo. */
 const DRAW_UNDO_MS = 3000;
-const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click", rows: "auto", cardMarks: true };
+const DEFAULT_SETTINGS: TableSettings = { textCards: false, activation: "click", rows: "auto", cardMarks: true, effectMarks: false };
 type Build = (latest: PlaytestView) => PlaytestAction | null;
-type Dialogs = "library" | "roll" | "proliferate" | "hotkeys" | null;
+type Dialogs = "library" | "roll" | "proliferate" | "hotkeys" | "effect" | null;
 
 function decodeSettings(raw: string | null): TableSettings {
   try {
     const value = raw ? JSON.parse(raw) as Partial<TableSettings> : {};
     return { textCards: value.textCards === true, activation: value.activation === "double" ? "double" : "click",
-      rows: value.rows === 2 || value.rows === 3 ? value.rows : "auto", cardMarks: value.cardMarks !== false };
+      rows: value.rows === 2 || value.rows === 3 ? value.rows : "auto", cardMarks: value.cardMarks !== false, effectMarks: value.effectMarks === true };
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -53,12 +54,17 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   // Only a change the table cannot show yet holds controls back: every
   // other change shows at once and queues in order behind the last.
   const busy = c.behind > 0;
+  const rollButton = useRef<HTMLButtonElement>(null);
+  const [throwState, setThrowState] = useState<"rolling" | "landed" | null>(null);
   const [dialog, setDialog] = useState<Dialogs>(null),
     [rolls, setRolls] = useState<TableRoll[]>([]),
     [alternate, setAlternate] = useState(false),
     [drawn, setDrawn] = useState<string[]>([]),
     // The side drawer: notes or the log, or closed.
-    [drawer, setDrawer] = useState<"notes" | "log" | null>(null),
+    [drawer, setDrawer] = useState<TableDrawer | null>(null),
+    // The Effects line the table lights, and the cards or seat an effect is being added to.
+    [lit, setLit] = useState<string | null>(null),
+    [effectFor, setEffectFor] = useState<{ cards: readonly string[]; seats: readonly number[] } | null>(null),
     // The cards out for a look at the top of the library, top first.
     [look, setLookState] = useState<string[] | null>(null),
     // The seat whose token search is open under its token button (0 is you).
@@ -116,6 +122,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     setDeckSeat(null);
     setDialog(null);
     setDrawn([]);
+    setThrowState(null);
   }
   const hovered = useRef<string | null>(null);
   const { toast, dismiss } = useToast();
@@ -247,7 +254,10 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   useEffect(() => { if (focus !== null && !focusValid) setFocus(null); }, [focus, focusValid]);
   // A seat that left the game (or an undo that removed it) makes no tokens.
   const token = tokenSeat !== null && playing && (tokenSeat === 0 || opponentsOf(v)[tokenSeat - 1]?.defeated_turn === null) ? tokenSeat : null;
-  const play = playtestActions(v, act, { viewing: viewer, openViewer, openLibrary, openToken, tokenFor: token, askAttack, chooseDeck }, boardShown ? focusSeat : side, side);
+  // Each card's own tokens, for its menu's Create token.
+  const printings = useTokenPrintings(useMemo(() => [...new Set(Object.values(f.objects).flatMap((o) => o.token ? [] : [o.oracle_id]))], [f.objects]));
+  const play = playtestActions(v, act, { viewing: viewer, openViewer, openLibrary, openToken, tokenFor: token, askAttack, chooseDeck,
+    tokensOf: (oracleId) => printings.get(oracleId), addEffect: (cards, seats) => setEffectFor({ cards, seats }) }, boardShown ? focusSeat : side, side);
   /** Shows a seat by its number, or yours with 0. */
   const showSeat = (seat: number) => () => {
     if (seat === 0) setFocus(null);
@@ -348,6 +358,13 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     5: showSeat(5),
   });
 
+  const current = rolls[0];
+  const rollNotice = current && throwState && current.kind !== "number" ? {
+    outcome: current.kind === "coin" ? current : { ...current, coins: [] },
+    early: false,
+    onLand: () => setThrowState("landed"),
+    onDone: () => setThrowState(null),
+  } : null;
   const required = openingState?.bottom_required ?? 0;
   // The mulligan rule is the table's (Settings); each deck has its own opening.
   const mode = f.opening.mode;
@@ -396,12 +413,13 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         side={side} live={live} busy={busy} status={c.status} error={c.error} failure={c.failure} landed={c.landed}
         onRetrySave={() => void c.retrySave()} onReload={() => void c.reload()} won={won}
         settings={settings} onSettings={setSettings} toggles={toggles} onToggles={setToggles}
-        drawer={drawer} onDrawer={setDrawer} act={act} onDialog={setDialog} onNewGame={newGame} gameMenuAt={gameMenuAt}
+        drawer={drawer} onDrawer={setDrawer} act={act} onDialog={setDialog} rollButton={rollButton} trayOpen={dialog === "roll"} onNewGame={newGame} gameMenuAt={gameMenuAt}
         onDrawSeveral={() => askCount("draw")} onCreateToken={() => openToken(side)}
         onOpponents={play.setOpponents} onDayNight={play.setDayNight} />
       <div className={styles.area}>
-        <PlayTable
+        <PlayTable key={game}
           label="Playtest table"
+          rollNotice={rollNotice}
           model={model}
           adapter={play.adapter}
           settings={settings}
@@ -418,7 +436,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onOverlayDismiss={viewer && !splitting && token === null && !counting && !look ? closeViewer : undefined}
           dockHeight={lookHeight}
           overlay={splitting ? (
-            <CountPrompt key={`attack ${splitting.seat}`} title={splitting.seat ? `Attack ${seatName(v, splitting.seat)}` : "Attack you"} verb="Attack"
+            <CountPrompt stepper key={`attack ${splitting.seat}`} title={splitting.seat ? `Attack ${seatName(v, splitting.seat)}` : "Attack you"} verb="Attack"
               field="Number of creatures that attack" max={splitting.ids.length} value={splitting.value} disabled={busy || !live}
               onChange={(value) => setSplitting({ ...splitting, value })}
               onSubmit={(n) => { setSplitting(null); play.attack(splitting.ids.slice(-n), splitting.seat); }}
@@ -449,26 +467,44 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
               playing={live} onSelect={setSelection} onMove={(ids, to, index) => play.moveTo(ids, to, undefined, index)}
               onClose={closeViewer} />
           )}
+          highlight={drawer === "effects" ? model.effects?.find((e) => e.id === lit) ?? null : null}
           drawer={{
             open: drawer !== null,
-            title: drawer === "log" ? "Log" : "Notes",
+            title: drawer === "log" ? "Log" : drawer === "effects" ? "Effects" : "Notes",
             fill: true,
-            // The bar's Notes and Log buttons switch and close it.
+            // The bar's Notes, Log and Effects buttons switch and close it.
             bare: true,
-            onClose: () => setDrawer(null),
+            onClose: () => { setDrawer(null); setLit(null); },
             content: drawer === "log" ? <PlaytestLog view={v} />
+              : drawer === "effects" ? <PlayEffects effects={model.effects ?? []} active={lit} seats={model.opponents}
+                onHover={(effect) => setLit(effect?.id ?? null)}
+                onShow={(effect) => { const board = effectBoard(model, effect); if (board !== undefined) setFocus(board); }}
+                onRemove={(effect) => act({ type: "effect-remove", ids: [effect.id] })} />
               : <PlaytestNotes controller={c} deck={deck} objectId={pinned} onDeckReload={onDeckReload} />,
           }}
         />
+        {dialog === "roll" && (
+          <RollTray anchor={rollButton.current} rolls={throwState === "rolling" ? rolls.slice(1) : rolls} onRoll={(roll) => {
+            setRolls((previous) => [roll, ...previous].slice(0, 12));
+            // The log records each result as it fell.
+            act({ type: "roll", ...mine, roll: roll.kind === "dice" ? { kind: "dice", dice: roll.dice }
+              : roll.kind === "coin" ? { kind: "coin", coins: roll.coins.map(({ heads, won }) => ({ heads, ...(won != null ? { won } : {}) })) }
+              : { kind: "number", min: roll.min, max: roll.max, value: roll.value } });
+            setThrowState(roll.kind === "number" ? null : "rolling");
+          }} onClose={() => setDialog(null)} />
+        )}
       </div>
-      {dialog === "roll" && (
-        <RollDialog rolls={rolls} onRoll={(roll) => setRolls((previous) => [roll, ...previous].slice(0, 12))}
-          onClose={() => setDialog(null)} />
-      )}
       {dialog === "proliferate" && (
         <ProliferateDialog view={v} side={side} onClose={() => setDialog(null)} onApply={(action) => { setDialog(null); act(action); }} />
       )}
-      {dialog === "hotkeys" && <HotkeySheet onClose={() => setDialog(null)} />}
+      {dialog === "hotkeys" && <HotkeySheet groups={PLAYTEST_HOTKEYS} renderDialog={(title, contents) => (
+        <Dialog title={title} width="lg" onClose={() => setDialog(null)}>{contents}</Dialog>
+      )} />}
+      {(dialog === "effect" || effectFor) && (
+        <EffectDialog view={v} side={side} cards={effectFor?.cards ?? selectedIds.filter((id) => f.zones.battlefield.includes(id))}
+          seats={effectFor?.seats} onClose={() => { setDialog(null); setEffectFor(null); }}
+          onApply={(action) => { setDialog(null); setEffectFor(null); act(action); }} />
+      )}
       {deckSeat !== null && (
         <SeatDeckDialog seatName={seatName(v, deckSeat)} current={{ id: s.deck_id, name: s.deck_name }}
           chosen={opponentsOf(v)[deckSeat - 1]?.deck?.id ?? null} busy={busy} onClose={() => setDeckSeat(null)}

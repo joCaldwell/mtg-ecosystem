@@ -73,13 +73,13 @@ export function DeckToolbar() {
         </div>
         <div className={styles.layout}>
           <label className={styles.choice}><Text size="sm" tone="muted">Group</Text>
-            <Select aria-label="Group the list" options={GROUP_OPTIONS} value={ui.groupBy} onChange={value => ui.setGroupBy(value as GroupBy)} />
+            <Select fitLabel aria-label="Group the list" options={GROUP_OPTIONS} value={ui.groupBy} onChange={value => ui.setGroupBy(value as GroupBy)} />
           </label>
           <label className={styles.choice}><Text size="sm" tone="muted">Sort</Text>
-            <Select aria-label="Sort cards in each group" options={SORT_OPTIONS} value={ui.sortBy} onChange={value => ui.setSortBy(value as SortBy)} />
+            <Select fitLabel aria-label="Sort cards in each group" options={SORT_OPTIONS} value={ui.sortBy} onChange={value => ui.setSortBy(value as SortBy)} />
           </label>
           {playable && live && <label className={styles.choice}><Text size="sm" tone="muted">Live games</Text>
-            <Select aria-label="Show cards by whether live games play them now" options={LIVE_OPTIONS} value={live.value} onChange={value => live.set(value as LiveFilter)} />
+            <Select fitLabel filterActive={live.value !== "all"} aria-label="Show cards by whether live games play them now" options={LIVE_OPTIONS} value={live.value} onChange={value => live.set(value as LiveFilter)} />
           </label>}
         </div>
       </div>

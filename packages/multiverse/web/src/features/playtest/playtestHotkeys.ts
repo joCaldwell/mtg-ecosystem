@@ -1,7 +1,4 @@
-import { Dialog, Kbd } from "../../ui/index.ts";
-import styles from "./PlaytestTable.module.css";
-
-const GROUPS: { title: string; keys: [string, string][] }[] = [
+export const PLAYTEST_HOTKEYS = [
   { title: "Hovered card, or the selection", keys: [
     ["T", "Tap or untap"], ["F", "Turn to the other face"], ["Shift F", "Turn face down or up"], ["+ / −", "+1/+1 counter, or loyalty"],
     ["H", "To hand"], ["B", "To battlefield"], ["G", "To graveyard"], ["E", "To exile"], ["C", "To command zone"],
@@ -25,21 +22,4 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
     ["T / B", "To the top or bottom"], ["H / G / E", "To hand, graveyard or exile"], ["← / →", "Earlier or later"],
     ["Esc", "Close without changes"],
   ] },
-];
-
-export function HotkeySheet({ onClose }: { onClose: () => void }) {
-  return (
-    <Dialog title="Keyboard shortcuts" width="lg" onClose={onClose}>
-      <div className={styles.sheet}>
-        {GROUPS.map(({ title, keys }) => (
-          <section key={title}>
-            <h3>{title}</h3>
-            <dl>
-              {keys.map(([key, label]) => <div key={key}><dt><Kbd>{key}</Kbd></dt><dd>{label}</dd></div>)}
-            </dl>
-          </section>
-        ))}
-      </div>
-    </Dialog>
-  );
-}
+] as const;

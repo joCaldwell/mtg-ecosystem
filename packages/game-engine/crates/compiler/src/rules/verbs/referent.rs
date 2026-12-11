@@ -80,13 +80,43 @@ pub(super) fn board_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Se
         }
         _ => vec![],
     };
+    let excluded = match (what, &mut plain) {
+        (ast::ObjectRef::All(printed), ast::ObjectRef::All(set)) => {
+            excluded_other(cx, &printed.filter, &mut set.filter)?
+        }
+        (ast::ObjectRef::Each(printed), ast::ObjectRef::Each(set)) => {
+            excluded_other(cx, &printed.filter, &mut set.filter)?
+        }
+        _ => None,
+    };
     Ok(match unmeasured_board_set(cx, what, &plain)? {
         SetExpr::Matching { zone, mut filter } => {
             filter.0.extend(measured);
+            filter
+                .0
+                .extend(excluded.map(|object| Atom::IsNot { object }));
             SetExpr::Matching { zone, filter }
         }
         set => set,
     })
+}
+
+/// The antecedent `printed`'s "other" excludes (the account is keyed by
+/// the printed node), taken out of the copy `plain` so its lowering does
+/// not read it as the source.
+pub(super) fn excluded_other(
+    cx: &mut StepCx<'_>,
+    printed: &ast::ObjectFilter,
+    plain: &mut ast::ObjectFilter,
+) -> Result<Option<Ref>, Failure> {
+    if printed.other != Some(true) {
+        return Ok(None);
+    }
+    let excluded = other_antecedent(cx, printed)?;
+    if excluded.is_some() {
+        plain.other = None;
+    }
+    Ok(excluded)
 }
 
 /// `printed` answers referent lookups (the account is keyed by the printed
@@ -483,6 +513,7 @@ fn related(cx: &StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
             role: accounted_event_object(cx, object)?,
         },
         ResolvedRef::StepResult(_) => return Err(operand("player", "related:step_result")),
+        ResolvedRef::BoundVar(bound) => bound_ref(cx, bound)?,
         _ => return Err(operand("player", "related:referent")),
     })
 }
@@ -524,13 +555,38 @@ fn convert(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref
             Ref::EventObject { role }
         }
         ResolvedRef::StepResult(_) => return Err(operand("object", "step_result")),
+        // CR 608.2h: the member its instruction is being performed for.
+        ResolvedRef::BoundVar(bound) => bound_ref(cx, bound)?,
         ResolvedRef::Controller(_)
         | ResolvedRef::EventMembers(_)
         | ResolvedRef::EventPlayer(_)
-        | ResolvedRef::BoundVar(_)
         | ResolvedRef::LinkedResult(_)
         | ResolvedRef::AnnouncedX(_) => return Err(operand("object", "referent")),
     })
+}
+
+/// CR 608.2c: what a set's printed "other" excludes when the block account
+/// proved an antecedent other than the source: an announced target or the
+/// objects the instruction just before recorded. `None` for the source
+/// (CR 109.1, 201.5), which the filter lowerers exclude themselves.
+pub(super) fn other_antecedent(
+    cx: &mut StepCx<'_>,
+    filter: &ast::ObjectFilter,
+) -> Result<Option<Ref>, Failure> {
+    let Some(resolved) = references::other(filter) else {
+        return Ok(None);
+    };
+    Ok(Some(match referent(&resolved)? {
+        ResolvedRef::Source(_) => return Ok(None),
+        ResolvedRef::Target(target) => Ref::Target {
+            slot: slot(cx, target.slot)?,
+        },
+        ResolvedRef::SpellTarget(target) => Ref::Target {
+            slot: spell_slot(cx, &target.selection)?,
+        },
+        ResolvedRef::StepResult(result) => super::card_result::excluded_result(cx, result)?,
+        _ => return Err(operand("filter", "other:referent")),
+    }))
 }
 
 fn referent(resolved: &Resolved) -> Result<&ResolvedRef, Failure> {

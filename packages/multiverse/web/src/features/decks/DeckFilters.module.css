@@ -1,7 +1,9 @@
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4) var(--s-5); }
-.search { flex: 1 1 var(--toolbar-search-min); max-width: var(--toolbar-search-max); min-width: 0; }
+.search { flex: 1 1 var(--toolbar-search-min); max-width: var(--toolbar-search-max); min-width: 0; position: relative; color: var(--muted); }
+.search > svg { position: absolute; top: 50%; left: var(--s-5); transform: translateY(-50%); pointer-events: none; }
+.search input { padding-left: var(--h-button); color: var(--text); }
 .count { white-space: nowrap; }
 @media (max-width: 719px) {
   .search { flex-basis: 100%; max-width: none; }
-  .lifecycle { flex: 1; }
+  .count { margin-inline-start: auto; }
 }

@@ -39,8 +39,17 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       (o.foretold !== undefined && (!o.face_down || !f.zones.exile.includes(id))) ||
       // Only a permanent phases out (CR 702.26b).
       (o.phased_out && !onField) ||
-      (o.owner !== 0 && (o.token ? !onField : !f.opponents[o.owner - 1]!.deck)) ||
+      (o.entered !== undefined && !onField) ||
+      (o.damage !== undefined && !onField) ||
+      // A blocker is on the battlefield, not attacking, and blocks attackers there.
+      (o.blocking !== undefined && (!onField || o.attacking !== null ||
+        o.blocking.some((a) => !f.zones.battlefield.includes(a) || f.objects[a]?.attacking == null))) ||
+      // An ability is on the stack, its controller's; any seat may have one.
+      (o.ability && (!f.zones.stack.includes(id) || o.token || o.controller !== o.owner || o.control.length > 0)) ||
+      (o.owner !== 0 && !o.ability && (o.token ? !onField : !f.opponents[o.owner - 1]!.deck)) ||
       (!onField && o.controller !== o.owner) ||
+      (o.attacking_permanent !== undefined && (o.attacking === null || !s.cards[o.attacking_permanent.oracle_id] ||
+        (o.attacking_permanent.id !== undefined && !f.zones.battlefield.includes(o.attacking_permanent.id)))) ||
       (o.attacking !== null &&
         (!onField || o.attacking === o.controller || o.attacking > seats ||
           (o.attacking > 0 && f.opponents[o.attacking - 1]!.defeated_turn !== null)))
@@ -50,6 +59,11 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
   for (const o of [f.player, ...f.opponents])
     for (const id of Object.keys(o.commander_damage))
       if (f.objects[id]?.role !== "commander") throw Error();
+  // An effect names seats and objects that exist; its source keeps a known card.
+  for (const e of f.effects ?? [])
+    if (e.controller > seats || e.seats.some((seat) => seat > seats) || e.cards.some((id) => !f.objects[id]) ||
+      (e.source && (!s.cards[e.source.oracle_id] || (e.source.id !== null && !f.objects[e.source.id]))))
+      throw Error();
 }
 
 function checkSession(s: PlaytestSession, deckId: number): void {
@@ -61,11 +75,20 @@ function checkSession(s: PlaytestSession, deckId: number): void {
 
 /** A saved table, read as each action reads it: the current frame checked
  * whole, the history steps by shape (undo and redo check each frame they
- * restore). Throws when it does not read. */
+ * restore), and a history that does not restore dropped. Throws when it does
+ * not read. */
 export function parseSession(json: string, deckId: number): PlaytestSession {
   const s = sessionSchema.parse(JSON.parse(json)) as PlaytestSession;
   checkSession(s, deckId);
   checkFrame(s, s.frame);
+  // A history naming a field the table no longer keeps cannot restore: undo
+  // starts afresh from the table as loaded.
+  try {
+    framesOf(s);
+  } catch {
+    s.past = [];
+    s.future = [];
+  }
   return s;
 }
 

@@ -4,12 +4,6 @@
   min-width: 0;
 }
 
-/* The chosen items are part of the field: its edge runs on around them. */
-.control:has(> .selected) > .trigger {
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-}
-
 .trigger {
   width: 100%;
 }
@@ -25,29 +19,11 @@
   white-space: nowrap;
 }
 
-/* A compact filter with a choice is "on", like a filter chip. */
-.trigger.active,
-.trigger.active:hover:not(:disabled) {
-  border-color: var(--on);
-  background: var(--on);
-  color: var(--on-ink);
-}
-
-/* Its border is already ivory, so focus keeps the outline. */
-.trigger.active:focus-visible {
-  outline: var(--focus-width) solid var(--sel);
-  outline-offset: var(--focus-width);
-}
-
 .selected {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-2);
   padding: var(--s-3);
-  border: 1px solid var(--line-strong);
-  border-top: 0;
-  border-radius: 0 0 var(--r-xl) var(--r-xl);
-  background: var(--surface);
 }
 
 .chip {
@@ -74,13 +50,4 @@
 
 .popover {
   width: min(var(--panel-w), calc(100vw - var(--s-8)));
-}
-
-/* Forced colours replace fills with Canvas; keep "on" visible. */
-@media (forced-colors: active) {
-  .trigger.active {
-    forced-color-adjust: none;
-    background: SelectedItem;
-    color: SelectedItemText;
-  }
 }

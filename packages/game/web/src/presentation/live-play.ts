@@ -1,5 +1,5 @@
 import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
-import { commanderDamageBadge, commanderTaxMark, counterBadge, EXILED_FACE_DOWN, facePair, foretoldMark } from '@multiverse/game-ui/badges';
+import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { liveEffects, type EffectNames } from './live-effects.ts';
@@ -131,6 +131,14 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const commanderOf = (object: VisibleObject) => object.token || object.copied_oracle_id ? undefined
     : view.commanders.find((c) => c.oracle_id === object.oracle_id && c.history.owner === object.owner);
   const byHandle = new Map(view.objects.map((object) => [object.handle, object]));
+  // CR 607.2a, 406.3: follow only links in this view. Even if the viewer
+  // can inspect a face-down card, its link shows the same back as the pile.
+  const exiles = new Map<string, string[]>();
+  for (const object of view.objects) if (object.exiled_by && byHandle.has(object.exiled_by)) {
+    const names = exiles.get(object.exiled_by) ?? [];
+    names.push(faceOf(object, printed, images).name);
+    exiles.set(object.exiled_by, names);
+  }
   const unlistedGraveyard = new Set(view.objects.filter((object) => object.zone.zone === 'graveyard').map((object) => object.handle));
   const graveyardJoinError = 'Graveyard handles do not match the visible objects in their owners’ piles';
   const graveyards = new Map(view.players.map((player) => [
@@ -163,10 +171,20 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const tax = isCommander ? commanderTaxMark(isCommander.history.command_casts[String(object.owner)] ?? '0') : null;
     // A foretold card may be cast from the turn after (CR 702.143a); every seat sees the mark.
     const foretold = object.exile_permission?.designation === 'foretold' ? object.exile_permission.after_turn ?? null : null;
+    const exiler = object.exiled_by ? byHandle.get(object.exiled_by) : undefined;
+    const linked = exiles.get(object.handle);
     const facts = [
       isCommander ? 'Commander' : null,
       faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
       object.exile_permission?.designation === 'adventure' ? 'On an adventure' : null,
+      exiler ? `Exiled by ${faceOf(exiler, printed, images).name}` : null,
+      linked ? `Exiled: ${linked.join(', ')}` : null,
+      // CR 707.9a: the index identifies an activated ability, not a line
+      // in Oracle text. Name its printed source without guessing its text.
+      ...(object.gained_abilities ?? []).map(({ oracle_id, face }) => {
+        const source = printed.get(oracle_id)?.faces.find((f) => f.face_index === (face === 'back' ? 1 : 0));
+        return source ? `Gained an activated ability from ${source.name}` : 'Gained an activated ability';
+      }),
       c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
         ? `Now: ${[c.kind, ...(c.additional_types ?? [])].join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null,
       c?.all_creature_types ? 'All creature types' : null,
@@ -199,9 +217,8 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       marks: [
         ...(tax ? [tax] : []),
         ...(foretold !== null ? [foretoldMark(foretold, view.turn.number > foretold)] : []),
-        ...(object.marked_damage !== '0' ? [{ key: 'damage', short: 'Dmg', label: 'Damage marked', value: object.marked_damage, tone: 'bad' as const }] : []),
-        ...(blocking.has(object.handle) ? [{ key: 'blocking', short: 'Blk', tone: 'accent' as const,
-          label: `Blocking ${blocking.get(object.handle)!.map((h) => faceOf(byHandle.get(h), printed, images).name).join(', ')}` }] : []),
+        ...(object.marked_damage !== '0' ? [damageBadge(object.marked_damage)] : []),
+        ...(blocking.has(object.handle) ? [blockingBadge(blocking.get(object.handle)!.map((h) => faceOf(byHandle.get(h), printed, images).name))] : []),
       ],
       ...(stats && object.zone.zone === 'battlefield' ? { liveStats: stats } : {}),
       ...(facts.length ? { facts } : {}),
@@ -228,7 +245,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   const badges = (player: View['players'][number]): PlayBadge[] => [
     ...(player.poison_counters && player.poison_counters !== '0' ? [{ key: 'poison', short: 'Poison', label: 'Poison counters', value: player.poison_counters, icon: 'poison' as const, tone: 'bad' as const }] : []),
     ...(player.energy_counters && player.energy_counters !== '0' ? [{ key: 'energy', short: 'Energy', label: 'Energy counters', value: player.energy_counters, icon: 'energy' as const }] : []),
-    { key: 'hand', short: 'Hand', label: 'Cards in hand', value: player.hand_count },
+    handBadge(player.hand_count),
   ];
   const designations = (player: View['players'][number]) => player.monarch ? [{ key: 'monarch', short: 'Monarch', label: 'The monarch', icon: 'monarch' as const, active: true }] : [];
   const seats: PlaySeat[] = ordered.map((player, i) => {
@@ -519,11 +536,23 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   // The earlier qualified client schema supplied only distinct-mode masks.
   const mask = entry.mode_mask;
   const modes = entry.chosen_modes ?? (mask == null ? null : [...Array(8).keys()].filter((bit) => mask & (1 << bit)));
+  // CR 601.2b: announced choices, including alternative costs, before
+  // payment. A repeatable cost can occur more than once.
+  const costs = new Map<string, number>();
+  for (const cost of entry.selected_additional_costs ?? []) {
+    const label = cost === 'printed' ? 'Printed alternative cost' : !cost || cost.startsWith('additional_cost:') ? 'Additional cost' : words(cost);
+    costs.set(label, (costs.get(label) ?? 0) + 1);
+  }
+  const payments = entry.hybrid_colors?.map((choice) => choice === 'pay_two_life' ? '2 life'
+    : choice === 'pay_two_generic' ? '2 generic mana' : COLOR_WORDS[choice]);
   const facts = [
     entry.spell_copy ? 'Copy' : null,
     entry.chosen_mode_labels?.length ? `Modes: ${entry.chosen_mode_labels.join('; ')}`
       : modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(', ') : 'None'}` : null,
     entry.x != null ? `X = ${entry.x}` : null,
+    entry.mana_value != null ? `Mana value: ${entry.mana_value}` : null,
+    ...[...costs].map(([cost, n]) => n > 1 ? `${cost} ×${n}` : cost),
+    payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
     entry.flashback ? 'Cast for its flashback cost' : null,
     entry.cant_be_countered ? "Can't be countered" : null,
     targetNames.length ? `Target${targetNames.length > 1 ? 's' : ''}: ${targetNames.join(', ')}` : null,

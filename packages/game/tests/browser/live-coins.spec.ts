@@ -93,7 +93,7 @@ test('a published lost call queues beside its source or under the seat strip', a
   await seat.click();
   await expect(panel).toHaveCount(0);
   publish([1]);
-  await expect(panel).toHaveAttribute('data-coin-placement', 'card');
+  await expect(panel).toHaveAttribute('data-roll-placement', 'card');
   await expect(panel.getByText('Tails', { exact: true })).toBeVisible();
   await expect(panel.getByText('called heads', { exact: true })).toBeVisible();
   await expect(panel.getByText('Lost', { exact: true })).toBeVisible();
@@ -111,7 +111,7 @@ test('a published lost call queues beside its source or under the seat strip', a
   await page.clock.fastForward(4500);
   await expect(panel).toBeVisible();
   await seat.click();
-  await expect(panel).toHaveAttribute('data-coin-placement', 'seat');
+  await expect(panel).toHaveAttribute('data-roll-placement', 'seat');
   await expect(panel.getByText('called tails', { exact: true })).toBeVisible();
   await expect(panel.getByText('Lost', { exact: true })).toBeVisible();
   const sourceSeat = page.locator('[data-play-seat="seat:1"]');
@@ -126,20 +126,21 @@ test('a published lost call queues beside its source or under the seat strip', a
 
   // A visible source leaving play moves the same notice under the flipper.
   await seat.click();
-  await expect(panel).toHaveAttribute('data-coin-placement', 'card');
+  await expect(panel).toHaveAttribute('data-roll-placement', 'card');
   publish([1, 2], (next) => {
     next.view.objects = next.view.objects.filter((object) => object.handle !== handle);
     for (const flip of next.view.random_outcomes ?? []) flip.source.gone = true;
   });
-  await expect(panel).toHaveAttribute('data-coin-placement', 'seat');
+  await expect(panel).toHaveAttribute('data-roll-placement', 'seat');
   await expect(panel.getByText('called tails', { exact: true })).toBeVisible();
   await expect(flipperSeat).toHaveAttribute('data-lit', 'true');
   await expect(sourceSeat).not.toHaveAttribute('data-lit', 'true');
   await expect(panel).toHaveCount(0, { timeout: 6500 });
 
   // A new human prompt expires the notice but leaves its toss time intact.
+  const toss = page.locator('[data-play-table] canvas[data-toss]');
   publish([1, 2, 3]);
-  await expect(panel.locator('[data-toss]')).toHaveCount(1);
+  await expect(toss).toHaveCount(1);
   publish([1, 2, 3], (next) => {
     // In Main 1, a Standard stop: priority waits for the player.
     next.view.turn.step = 'precombat_main';
@@ -150,7 +151,22 @@ test('a published lost call queues beside its source or under the seat strip', a
     };
   });
   await expect(page.getByRole('button', { name: 'Pass', exact: true })).toBeVisible();
-  await expect(panel.locator('[data-toss]')).toHaveCount(1);
+  await expect(toss).toHaveCount(1);
   await expect(page.getByRole('status').filter({ hasText: 'Mana Crypt, Seat 2, Tails, called heads, Lost' })).toHaveCount(1);
   await expect(panel).toHaveCount(0, { timeout: 2000 });
+
+  // A die uses the same non-interactive surface and the published natural result.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  publish([1, 2, 3], next => {
+    next.view.random_outcomes!.push({ kind: 'dice', id: 4, player: 0, turn: view.turn.number,
+      source: { kind: 'effect' }, dice: [{ sides: 20, natural: 14 }] });
+  });
+  await expect(page.getByRole('region', { name: 'Die roll' })).toContainText('14');
+  await expect(toss).toHaveCSS('pointer-events', 'none');
+  if (shots && info.project.name === 'chromium') await page.screenshot({ path: `${shots}/live-die.png` });
+  await page.clock.fastForward(5000);
+  await expect(page.getByRole('region', { name: 'Die roll' })).toHaveCount(0);
+  await expect(toss).toBeVisible();
+  await page.getByRole('button', { name: 'Clear dice' }).click();
+  await expect(toss).toHaveCount(0);
 });

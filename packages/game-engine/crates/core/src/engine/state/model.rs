@@ -413,6 +413,10 @@ pub struct StackInstance {
     pub source_transforms: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub player_targets: Vec<PlayerId>,
+    /// CR 601.2c: a per-player pick's player for each `targets` member, in
+    /// turn order from the controller; empty for every other program.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub target_players: Vec<PlayerId>,
     pub id: StackId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<ObjectId>,

@@ -24,6 +24,10 @@ export interface SelectProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   onChange: (value: string) => void;
   /** Shown while `value` matches no option. */
   placeholder?: string;
+  /** Fit the chosen label in compact filter bars. */
+  fitLabel?: boolean;
+  /** Highlight an applied filter, leaving sort and grouping choices neutral. */
+  filterActive?: boolean;
   invalid?: boolean;
   /** For the style guide: starts open without taking focus. */
   defaultOpen?: boolean;
@@ -35,7 +39,7 @@ const TYPEAHEAD_MS = 500;
 /** Picks one of a list, drawn like MultiSelect. This is the WAI-ARIA select-only
  *  combobox: focus stays on the trigger and the list follows through
  *  aria-activedescendant, so a surrounding Dialog keeps its focus trap. */
-export function Select({ options, value, onChange, placeholder, invalid = false, defaultOpen = false, className, onKeyDown, ...rest }: SelectProps) {
+export function Select({ options, value, onChange, placeholder, fitLabel = false, filterActive, invalid = false, defaultOpen = false, className, onKeyDown, ...rest }: SelectProps) {
   const [open, setOpen] = useState(defaultOpen);
   const [active, setActive] = useState(-1);
   // Pointer users get the hover look; the focus ring is for keyboard travel.
@@ -155,6 +159,7 @@ export function Select({ options, value, onChange, placeholder, invalid = false,
         aria-activedescendant={shown && active >= 0 ? optionId(active) : undefined}
         aria-invalid={invalid || undefined}
         data-value={value}
+        data-filter-active={filterActive}
         className={cx(listbox.trigger, styles.trigger, className)}
         onClick={() => (shown ? close() : show(selected, false))}
         onKeyDown={handleKey}
@@ -165,7 +170,7 @@ export function Select({ options, value, onChange, placeholder, invalid = false,
         <span className={styles.value}>
           {/* Every label is laid out unseen, so the trigger keeps one width
               whichever is chosen, as a native select does. */}
-          {[...options.map((option) => option.label), ...(placeholder ? [placeholder] : [])].map((label, index) => (
+          {!fitLabel && [...options.map((option) => option.label), ...(placeholder ? [placeholder] : [])].map((label, index) => (
             <span key={index} className={styles.sizer} aria-hidden="true">{label}</span>
           ))}
           <span className={styles.current}>{options[selected]?.marker && <span className={styles.marker}>{options[selected].marker}</span>}{options[selected]?.label ?? placeholder}</span>

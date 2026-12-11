@@ -542,13 +542,14 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
 }
 
 pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<(), String> {
-    if matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X))
-        || p.targets.iter().any(|t| {
-            t.chooser != Chooser::Controller
-                || t.stage != EvaluationStage::Announcement
-                || t.mana_value_at_most_announced_x()
-        })
-    {
+    if matches!(
+        p.variable_target_count(),
+        Some(kir::VariableTargetCount::X | kir::VariableTargetCount::PerPlayer { .. })
+    ) || p.targets.iter().any(|t| {
+        t.chooser != Chooser::Controller
+            || t.stage != EvaluationStage::Announcement
+            || t.mana_value_at_most_announced_x()
+    }) {
         return cell("target", "resolution_trigger_announcement");
     }
     validate_target_bindings(p, None, false, None)
@@ -672,6 +673,30 @@ fn validate_target_bindings(
             || targeted.next().is_some()
         {
             return cell("target", "variable_count_requires_one_batch_occurrence");
+        }
+        // CR 601.2c: one optional pick per player of an admitted set, each
+        // limited to the objects its player controls.
+        if let Some(players) = p.per_player_targets() {
+            let pick = kir::Atom::ControlledBy {
+                player: kir::PlayerExpr::Is {
+                    who: kir::Ref::PickPlayer,
+                },
+            };
+            let spec = &p.targets[0];
+            if !(matches!(players, kir::PlayerExpr::EachPlayer)
+                || matches!(players, kir::PlayerExpr::OpponentsOf { player } if player.is_you()))
+            {
+                return cell("target", "per_player_set");
+            }
+            if !spec.announcement.optional
+                || !spec
+                    .filter
+                    .as_ref()
+                    .and_then(|filter| filter.predicate.as_ref())
+                    .is_some_and(|predicate| predicate.0.contains(&pick))
+            {
+                return cell("target", "per_player_pick_unbound");
+            }
         }
     } else if let Some(count) = p.target_group() {
         // CR 115.3, 601.2c, 608.2b: one counted occurrence. Battlefield
@@ -922,6 +947,7 @@ fn validate_target_bindings(
                                     | TargetDomain::OwnGraveyardCreatureCard
                             ),
                             event,
+                            p.per_player_targets().is_some(),
                         )
                         .is_err()
                 })
@@ -1551,6 +1577,14 @@ pub(crate) fn validate_detached(d: &Definition) -> Result<(), String> {
 /// Every admission check after the source/AST pins, against the printed
 /// `source` when it is attached.
 fn admit(d: &Definition, source: Option<&serde_json::Value>) -> Result<(), String> {
+    admit_shape(d, source)?;
+    // The checker is the one authority on a definition's KIR: what
+    // [`kir::definition_tiers`] refuses is never admitted, so compile
+    // admission, catalog loading and the tier scan agree.
+    kir::definition_tiers(d).map(|_| ()).map_err(String::from)
+}
+
+fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(), String> {
     // Scryfall's layout names the printed relationship of the two parts
     // (https://scryfall.com/docs/api/layouts); every other layout rejects.
     let layout = match source.map(|source| source["layout"].as_str()) {
@@ -2868,6 +2902,14 @@ err|{"do":{"verb":"put_counters","parts":[{"on":{"set":"one","object":{"ref":"ta
             r#"{"verb":"destroy","what":{"set":"targets","slots":[0]}}"#,
         )];
         admit(&var, true).unwrap();
+        let mut unbound = var.clone();
+        unbound.targets[0].filter.as_mut().unwrap().predicate =
+            Some(kir::Pred(vec![kir::Atom::ControlledBy {
+                player: kir::PlayerExpr::Is {
+                    who: kir::Ref::PickPlayer,
+                },
+            }]));
+        assert!(admit(&unbound, true).is_err());
         var.targets.push(cr[1].clone());
         assert!(admit(&var, true).is_err());
     }

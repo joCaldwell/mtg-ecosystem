@@ -140,8 +140,17 @@ impl SpellProgram {
     }
 
     /// The variable bound for a single simultaneous target occurrence.
-    pub fn variable_target_count(&self) -> Option<kir::VariableTargetCount> {
-        self.variable_target_count
+    pub fn variable_target_count(&self) -> Option<&kir::VariableTargetCount> {
+        self.variable_target_count.as_ref()
+    }
+
+    /// CR 601.2c: the player set of a per-player occurrence, one optional
+    /// pick per member.
+    pub fn per_player_targets(&self) -> Option<&kir::PlayerExpr> {
+        match &self.variable_target_count {
+            Some(kir::VariableTargetCount::PerPlayer { players }) => Some(players),
+            _ => None,
+        }
     }
 
     /// CR 601.2c, 115.6: the fewest and most objects the program announces
@@ -162,10 +171,12 @@ impl SpellProgram {
             None if x.is_negative() => 0,
             None => u32::MAX,
         });
-        Some(match self.variable_target_count {
+        Some(match &self.variable_target_count {
             Some(kir::VariableTargetCount::Any) => (required, eligible),
             Some(kir::VariableTargetCount::X) if required == 0 => (0, x?.min(eligible)),
             Some(kir::VariableTargetCount::X) => (x?, x?),
+            // Each pick is optional; one per player is checked per pick.
+            Some(kir::VariableTargetCount::PerPlayer { .. }) => (0, eligible),
             None => (required, self.targets.len() as u32),
         })
     }

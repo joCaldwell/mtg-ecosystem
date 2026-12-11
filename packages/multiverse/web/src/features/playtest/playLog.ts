@@ -1,5 +1,6 @@
 import type { PlaytestView, Zone } from "../../api/client.ts";
 import { ZONE_LABELS } from "../../domain/table.ts";
+import { rollLine } from "@multiverse/game-ui/badges";
 import { COUNTER_LABELS, counterLabel, PLAYER_COUNTERS } from "./playModel.ts";
 
 type Session = PlaytestView["session"];
@@ -121,6 +122,8 @@ export function describe(session: Session, raw: LogEntry): LogPart[] {
   return by && !NAMED.has(raw.kind) && typeof first === "string" ? [`${by} ${first[0]!.toLowerCase()}${first.slice(1)}`, ...rest] : parts;
 }
 
+const ability = (kind: string | undefined) => kind === "triggered" ? "a trigger" : "an ability";
+
 function sentence(session: Session, raw: LogEntry): LogPart[] {
   const entry = publicEntry(raw);
   const who = entry.target ? seatName(session, entry.target) : null;
@@ -146,7 +149,9 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
     case "top-revealed": return [entry.on ? "Started playing with the top card revealed" : "Stopped revealing the top card"];
     case "land": return line("Played ");
     case "cast": return line("Cast ", entry.from && entry.from !== "hand" ? from : "");
-    case "resolve": return line("Resolved ", entry.to === "graveyard" ? " into the graveyard" : "");
+    case "resolve": return entry.name ? line(`Resolved ${ability(entry.name)} of `) : line("Resolved ", entry.to === "graveyard" ? " into the graveyard" : "");
+    case "ability": return entry.on ? (entry.from ? line(`Copied ${ability(entry.name)} of `) : entry.name === "triggered" ? line("", " triggered") : line("Activated an ability of "))
+      : line(`Removed ${ability(entry.name)} of `, " from the stack");
     case "move":
       if (entry.from === "library" && entry.to === "library") return line("Put ", ` ${into(entry, their)}`);
       if (entry.to === "exile") return line("Exiled ", from);
@@ -164,6 +169,13 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
       const label = Object.hasOwn(COUNTER_LABELS, key) ? counterLabel(key).toLowerCase() : key;
       return d >= 0 ? line(`Added ${plural(d, `${label} counter`)} to `) : line(`Removed ${plural(-d, `${label} counter`)} from `);
     }
+    case "roll": return entry.roll ? [rollLine(entry.roll)] : [];
+    case "damage": {
+      const d = entry.delta ?? 0;
+      if (entry.on === false) return [`Cleared damage from ${plural(n, "permanent")}`];
+      return d >= 0 ? line(`Marked ${d} damage on `) : line(`Removed ${-d} damage from `);
+    }
+    case "block": return entry.on === false ? line("Stopped blocking with ") : line("Blocked with ");
     case "proliferate":
       if (!entry.cards?.length && !entry.count) return [entry.on ? "Proliferated you" : "Proliferated nothing"];
       return line("Proliferated ", entry.on ? " and you" : "");
@@ -187,7 +199,7 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
     case "opponents": return [`Set the table to ${plural(entry.value ?? 0, "opponent")}`];
     // A dummy's own attack and combat damage lead with its name.
     case "attack": {
-      const text = entry.on === false ? "removed " : `attacked ${who ?? "you"} with `;
+      const text = entry.on === false ? "removed " : `attacked ${entry.name ?? who ?? "you"} with `;
       return [by ? `${by} ${text}` : text[0]!.toUpperCase() + text.slice(1), ...names(), ...(entry.on === false ? [" from combat"] : [])];
     }
     case "combat-damage": {
@@ -214,6 +226,7 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
     case "mulligan": return [entry.count ? `Mulliganed to ${entry.count}` : "Mulliganed"];
     case "keep": return entry.count ? line(`Kept ${entry.value}, bottomed `) : [`Kept ${entry.value}`];
     case "deck": return [entry.on ? `Dealt ${entry.name ?? "a deck"} to ${who}` : `Put ${who} back to board only`];
+    case "effect": return entry.on ? (entry.cards?.length || entry.labels?.length ? line(`Added "${entry.name}" from `) : [`Added "${entry.name}"`]) : [`Ended "${entry.name}"`];
   }
 }
 

@@ -77,11 +77,12 @@ export function DecksPage() {
       className={`${styles.page} ${scrolled ? styles.scrolled : ""}`}
       onScroll={event => setScrolled(event.currentTarget.scrollTop > 0)}
       header={
-        <PageHeader
+        <PageHeader hideTitle
           title="My decks"
+          meta={rows.length > 0 ? <DeckFilters {...filters} /> : undefined}
           actions={
-            <Row gap={4} wrap><Button onClick={() => setCreating(true)} aria-haspopup="dialog">New deck</Button>
-            <Button onClick={() => setImporting(true)} aria-haspopup="dialog">Import deck</Button></Row>
+            <Row gap={4} wrap><Button variant="primary" icon={<Icon name="plus" />} onClick={() => setCreating(true)} aria-haspopup="dialog">New deck</Button>
+            <Button icon={<Icon name="import" />} onClick={() => setImporting(true)} aria-haspopup="dialog">Import deck</Button></Row>
           }
         />
       }
@@ -92,14 +93,11 @@ export function DecksPage() {
         {decks.data &&
           (rows.length === 0 ? (
             <FirstRun onCreate={() => setCreating(true)} />
-          ) : (
-            <div className={styles.collection}>
-              <DeckFilters {...filters} />
-              {shown.length ? <DeckGrid>
-                {shown.map(({ deck, fork }) => <RosterCard key={deck.id} deck={deck} fork={fork} playable={!!playable?.has(deck.id)} onAction={action => setEditing({ deck, action })} />)}
-              </DeckGrid> : <EmptyState icon="search" title="No decks match" />}
-            </div>
-          ))}
+          ) : shown.length ? (
+            <DeckGrid>
+              {shown.map(({ deck, fork }) => <RosterCard key={deck.id} deck={deck} fork={fork} playable={!!playable?.has(deck.id)} onAction={action => setEditing({ deck, action })} />)}
+            </DeckGrid>
+          ) : <EmptyState icon="search" title="No decks match" />)}
       </div>
       {creating && <NewDeckDialog onClose={() => setCreating(false)} />}
       {importing && <ImportDialog onClose={() => setImporting(false)} />}

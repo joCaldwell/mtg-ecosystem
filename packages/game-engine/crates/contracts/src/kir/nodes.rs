@@ -843,8 +843,8 @@ impl Node {
     /// The node at `path` when every node above it performs its child at
     /// most once per performance of this root: a `Seq` member, an `If`
     /// branch, or the body of an optional or paid action. The root may
-    /// also be a player-distributing `ForEach`, which the kernel performs
-    /// as one action across its members (CR 608.2e), or a coin flip's,
+    /// also be a player- or object-distributing `ForEach`, which the kernel
+    /// performs as one action across its members (CR 608.2e, 608.2h), or a coin flip's,
     /// die roll's or decided value's body, performed once (CR 705.1, 706.1,
     /// 608.2d). Other iterating
     /// and choice bodies (`ForEach`, `Choose`, `Inspect`) bind per member
@@ -876,6 +876,11 @@ impl Node {
                     over: Domain::Players { .. },
                     body,
                 } => depth == 0 && distributes_player_actions(*var, body),
+                Self::ForEach {
+                    var,
+                    over: Domain::Objects { .. },
+                    body,
+                } => depth == 0 && distributes_object_actions(*var, body),
                 _ => false,
             };
             if !once {
@@ -1004,9 +1009,15 @@ impl Node {
 /// at least none ("any number", "up to X"); a required `Any` slot at least
 /// one ("one or more"), a required `X` slot exactly X. Read through
 /// `SpellProgram::target_count_bounds`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum VariableTargetCount {
     Any,
     X,
+    /// CR 601.2c: one optional pick per player of a set fixed at
+    /// announcement, in turn order from the controller; each pick's filter
+    /// reads its own player as [`Ref::PickPlayer`].
+    PerPlayer {
+        players: PlayerExpr,
+    },
 }

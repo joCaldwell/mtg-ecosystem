@@ -175,24 +175,7 @@ fn variable_batch(
     step: &ast::Effect,
 ) -> Result<Option<Vec<Instruction>>, Failure> {
     use kir::VariableTargetCount::*;
-    let simultaneous = matches!(
-        step,
-        ast::Effect::Variant105(_)
-            | ast::Effect::Destroy(_)
-            | ast::Effect::Exile(_)
-            | ast::Effect::ReturnToHand(_)
-    ) || matches!(step, ast::Effect::Variant37(phase)
-        if phase.effect == ast::EffectVariant37Effect::PhaseOut);
-    let lasting = matches!(
-        step,
-        ast::Effect::Pump(_)
-            | ast::Effect::GainAbilities(_)
-            | ast::Effect::Become(_)
-            | ast::Effect::ModifyCharacteristics(_)
-            | ast::Effect::GainControl(_)
-            | ast::Effect::Cant(_)
-    );
-    if !(simultaneous || lasting) {
+    if verb_kind(step).is_none() {
         return Ok(None);
     }
     let original = step;
@@ -228,23 +211,164 @@ fn variable_batch(
     )?;
     let step = crate::references::copied(original, step);
     let leaf = lower_step(cx, &step)?;
-    // CR 601.2c: only a battlefield occurrence takes a variable count.
-    let battlefield = matches!(
-        cx.program.targets.first().map(|target| &target.domain),
-        Some(TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent)
-    );
-    let instruction = if simultaneous {
-        battlefield.then(|| batch(cx, &[leaf])).flatten()
-    } else {
-        over_occurrence(leaf)
-    }
-    .ok_or_else(|| operand("target", "count"))?;
+    let instruction = occurrence(cx, original, leaf, false)?;
     let [slot] = cx.program.targets.as_mut_slice() else {
         return Err(operand("target", "count"));
     };
     slot.announcement.optional = optional;
     cx.program.variable_target_count = Some(variable);
     Ok(Some(vec![instruction]))
+}
+
+/// CR 601.2c: "for each opponent, [act on] up to one target [object]
+/// that player controls" announces one optional pick per member of
+/// `players` (opponents or each player), each pick's filter reading its
+/// own player ([`Ref::PickPlayer`]). The step is then performed once over
+/// the legal picks, as any variable occurrence is. `None` when the step's
+/// operand is not such a pick.
+pub(super) fn per_player(
+    cx: &mut StepCx<'_>,
+    path: &str,
+    players: &PlayerExpr,
+    step: &ast::Effect,
+) -> Result<Option<Instruction>, Failure> {
+    let mut probe = step.clone();
+    let slot = match &mut probe {
+        ast::Effect::ExileUntil(exile) => match exile.what.as_mut_slice() {
+            [what] => Some(what),
+            _ => None,
+        },
+        step => field(step),
+    };
+    let Some(ast::ObjectRef::Target(target)) = slot else {
+        return Ok(None);
+    };
+    if target.filter.control != Some(ast::ObjectFilterControl::ThatPlayer)
+        && target.filter.controlled_by.is_none()
+    {
+        return Ok(None);
+    }
+    match (&*target.count, target.up_to) {
+        (ast::Amount::Fixed(one), Some(true)) if one.value == 1 => {}
+        (ast::Amount::Fixed(one), None) if one.value == 1 => {
+            return Err(operand("target_count", "per_player:required"));
+        }
+        _ => return Err(operand("target_count", "per_player:count")),
+    }
+    if *players != PlayerExpr::opponents(cx.context) && *players != PlayerExpr::EachPlayer {
+        return Err(operand("target_count", "per_player:players"));
+    }
+    if !cx.program.targets.is_empty() {
+        return Err(operand("target_count", "per_player:shared_announcement"));
+    }
+    let member = cx.vars.bind_named(path);
+    let outer = cx.pick_player.replace(member.id());
+    let leaf = lower_step(cx, step);
+    cx.pick_player = outer;
+    drop(member);
+    let instruction = occurrence(cx, step, leaf?, true)?;
+    let pick = Atom::ControlledBy {
+        player: PlayerExpr::Is {
+            who: Ref::PickPlayer,
+        },
+    };
+    let [slot] = cx.program.targets.as_mut_slice() else {
+        return Err(operand("target_count", "per_player:slots"));
+    };
+    let picked = slot
+        .filter
+        .as_ref()
+        .and_then(|filter| filter.predicate.as_ref())
+        .is_some_and(|pred| pred.0.contains(&pick));
+    if !picked {
+        return Err(operand("target_count", "per_player:pick_unbound"));
+    }
+    slot.announcement.optional = true;
+    cx.program.variable_target_count = Some(kir::VariableTargetCount::PerPlayer {
+        players: players.clone(),
+    });
+    Ok(Some(instruction))
+}
+
+fn per_player_batch(cx: &StepCx<'_>, leaf: &Instruction) -> Option<Instruction> {
+    let one = kir::Ref::Target { slot: 0 };
+    let verb = match leaf.verb()? {
+        Verb::Move {
+            what,
+            to: to @ Destination::ExileUntilSourceLeaves,
+        } if *what == SetExpr::target(0) => Verb::Move {
+            what: SetExpr::Targets { slots: vec![0] },
+            to: to.clone(),
+        },
+        Verb::Damage { source, hits } => match hits.as_slice() {
+            [kir::DamageHit { to, amount }]
+                if to.as_slice() == [kir::DamageTo::Ref { who: one }] =>
+            {
+                Verb::Damage {
+                    source: *source,
+                    hits: vec![kir::DamageHit {
+                        to: vec![kir::DamageTo::Objects {
+                            set: SetExpr::Targets { slots: vec![0] },
+                        }],
+                        amount: amount.clone(),
+                    }],
+                }
+            }
+            _ => return None,
+        },
+        _ => return None,
+    };
+    verb.batches_targets(1).then(|| cx.act(verb))
+}
+
+/// Whether a variable occurrence's step acts on its members at once
+/// (`Some(true)`) or as one lasting change of each (`Some(false)`).
+fn verb_kind(step: &ast::Effect) -> Option<bool> {
+    let simultaneous = matches!(
+        step,
+        ast::Effect::Variant105(_)
+            | ast::Effect::Destroy(_)
+            | ast::Effect::Exile(_)
+            | ast::Effect::ReturnToHand(_)
+    ) || matches!(step, ast::Effect::Variant37(phase)
+        if phase.effect == ast::EffectVariant37Effect::PhaseOut);
+    let lasting = matches!(
+        step,
+        ast::Effect::Pump(_)
+            | ast::Effect::GainAbilities(_)
+            | ast::Effect::Become(_)
+            | ast::Effect::ModifyCharacteristics(_)
+            | ast::Effect::GainControl(_)
+            | ast::Effect::Cant(_)
+    );
+    (simultaneous || lasting).then_some(simultaneous)
+}
+
+/// The variable occurrence's one instruction over its legal members. A
+/// per-player occurrence also admits a linked exile (CR 610.3b, each
+/// member linked to the source) and damage, one event dealing the amount
+/// to each legal member (CR 120.3).
+fn occurrence(
+    cx: &StepCx<'_>,
+    step: &ast::Effect,
+    leaf: Instruction,
+    per_player: bool,
+) -> Result<Instruction, Failure> {
+    if per_player && let Some(instruction) = per_player_batch(cx, &leaf) {
+        return Ok(instruction);
+    }
+    let simultaneous = verb_kind(step).ok_or_else(|| operand("target", "count"))?;
+    // CR 601.2c: only a battlefield occurrence takes a variable count.
+    let battlefield = matches!(
+        cx.program.targets.first().map(|target| &target.domain),
+        Some(TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent)
+    );
+    if simultaneous {
+        battlefield.then(|| batch(cx, &[leaf])).flatten()
+    } else {
+        over_occurrence(leaf)
+    }
+    .ok_or_else(|| operand("target", "count"))
 }
 
 /// CR 608.2b, 611.2c: the single-target lasting change, read over every

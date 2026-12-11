@@ -32,6 +32,14 @@ fn single_record_cut_integrity_and_cast_filter_audit() {
             CompileResult::Lowered { .. }
         ));
     }
+    // KIR the checker refuses (a granted trigger's keyword grant on an
+    // unaudited object) never lowers.
+    let fist =
+        include_str!("../../../../tests/fixtures/cards/cdaefc96-4560-43bb-9514-bf87657bd481.json");
+    assert!(!matches!(
+        compile(CURRENT, fist),
+        CompileResult::Lowered { .. }
+    ));
     let bad_hdr = CURRENT.replace("\"schemaVersion\":5", "\"schemaVersion\":3");
     assert!(matches!(
         compile(&bad_hdr, raw),

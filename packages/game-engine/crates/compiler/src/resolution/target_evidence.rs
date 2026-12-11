@@ -523,8 +523,17 @@ pub(super) fn verify(
         let (mode, _) = mode_split(path);
         let modal_anaphor = !mode.is_empty() && paths.target_anaphor(path);
         let player_owner = count_owner || (modal_anaphor && paths.their_zone(path));
+        // CR 608.2c: an "all other" set excludes the occurrence the
+        // account resolved its "other" to.
+        let set_other = path.strip_suffix("/filter/other").is_some_and(|set| {
+            matches!(
+                paths.object(set),
+                Some(ast::ObjectRef::All(_) | ast::ObjectRef::Each(_))
+            )
+        });
         let occurrence = || {
-            (paths.indirect_object(path) || count_owner || modal_anaphor).then_some(())?;
+            (paths.indirect_object(path) || count_owner || modal_anaphor || set_other)
+                .then_some(())?;
             block.refs.iter().find_map(|entry| match entry {
                 RefEntry::Ref(occurrence)
                     if occurrence.scope == reference.scope
@@ -539,7 +548,7 @@ pub(super) fn verify(
                 _ => None,
             })
         };
-        let announced = if count_owner || modal_anaphor {
+        let announced = if count_owner || modal_anaphor || set_other {
             occurrence()
         } else {
             paths.announced(path, targets).or_else(occurrence)
