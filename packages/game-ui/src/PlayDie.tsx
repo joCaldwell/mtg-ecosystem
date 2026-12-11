@@ -54,14 +54,11 @@ const SHAPES: Record<PlayDieSides, { body: string; face: string; edges: string; 
   },
 };
 
-/** A die face-on. `value` is the number on its face; `null` leaves it blank,
- * and `blurred` dims it while the die tumbles. Decorative: the surrounding
- * control or result names it. */
-export function DieShape({ sides, value, variant = "solid", blurred = false, className }: {
+/** A decorative die in the tray. The button names it. */
+export function DieShape({ sides, value, variant = "solid", className }: {
   sides: number;
   value: number | null;
   variant?: "solid" | "outline";
-  blurred?: boolean;
   className?: string;
 }) {
   const shape = SHAPES[sides as PlayDieSides] ?? SHAPES[2];
@@ -73,7 +70,7 @@ export function DieShape({ sides, value, variant = "solid", blurred = false, cla
     : text.length > 2 ? (sides === 100 ? 22 : 26) : text.length > 1 ? 33 : 38;
   return (
     <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false"
-      className={`${styles.die} ${solid ? styles.solid : styles.outline} ${blurred ? styles.blurred : ""} ${className ?? ""}`}>
+      className={`${styles.die} ${solid ? styles.solid : styles.outline} ${className ?? ""}`}>
       {shape.back && (
         <mask id={`${light}-behind`}>
           <rect width="100" height="100" fill="white" /><path d={shape.body} fill="black" stroke="black" strokeWidth="4" />

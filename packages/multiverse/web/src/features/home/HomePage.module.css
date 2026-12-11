@@ -1,42 +1,7 @@
-/* Home: one plate beside the heading, then whole rows of plates. */
-.hero {
-  display: grid;
-  grid-template-columns: minmax(0, 440px) minmax(0, 1fr);
-  gap: var(--s-8) calc(var(--s-8) + var(--s-4));
-  align-items: center;
-  padding-block: var(--s-6) var(--s-4);
-}
-.hero.plain { grid-template-columns: minmax(0, 1fr); }
-.heroText { display: grid; justify-items: start; gap: var(--s-4); min-width: 0; }
-.title {
-  margin: 0;
-  max-inline-size: 22ch;
-  font-family: var(--font-heading);
-  font-size: var(--text-display);
-  font-weight: var(--weight-heading);
-  letter-spacing: var(--tracking-heading);
-  line-height: var(--leading-display);
-  overflow-wrap: anywhere;
-}
-.meta { margin: 0; color: var(--text-soft); font-size: var(--text-lg); font-variant-numeric: tabular-nums; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); margin-block-start: var(--s-4); }
-.gap { inline-size: var(--s-4); }
 /* The commander search and its results take the column, up to a reading measure. */
 .start { display: grid; gap: var(--s-3); inline-size: min(100%, 32rem); }
-.section { padding-block: var(--s-8) 0; }
-.heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--s-3); margin-block-end: var(--s-6); }
-.heading h2 { margin: 0; font-size: var(--text-xl); font-weight: 600; }
-.heading a { color: var(--muted); font-size: var(--text-sm); }
-.heading a:hover { color: var(--text); }
 
-@media (max-width: 959px) {
-  .hero { grid-template-columns: minmax(0, 1fr); gap: var(--s-6); }
-}
 @media (max-width: 719px) {
-  .hero { padding-block-start: var(--s-2); }
-  .title { font-size: var(--text-2xl); }
-  .meta { font-size: var(--text-md); }
-  .gap { flex-basis: 100%; inline-size: auto; block-size: 0; }
-  .actions a, .actions button, .heading a { min-block-size: var(--tap); }
-  .heading a { display: inline-flex; align-items: center; }
+  .actions a, .actions button { min-block-size: var(--tap); }
 }

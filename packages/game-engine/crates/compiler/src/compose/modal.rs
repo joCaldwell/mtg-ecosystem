@@ -306,11 +306,15 @@ fn declaration(
             } else {
                 let mut selection = SpellProgram::instructions(timing);
                 for mode in chosen() {
+                    // CR 601.2c: a per-player occurrence is not combined with modes.
+                    if mode.per_player_targets().is_some() {
+                        return Err(unsupported_modal("per_player_targets"));
+                    }
                     selection.targets.extend_from_slice(&mode.targets);
                     selection.instructions.extend_from_slice(&mode.instructions);
                     selection.variable_target_count = selection
                         .variable_target_count
-                        .or(mode.variable_target_count);
+                        .or_else(|| mode.variable_target_count.clone());
                 }
                 selection
             };

@@ -1,10 +1,9 @@
-/* Plate's rail: words, not icons, while it is open; the folded rail keeps
-   the icons. Current is a raised row with an ivory bar; counts are ivory. */
 .sidebar {
   display: flex;
   font-size: var(--text-sm);
   flex-direction: column;
   min-height: 0;
+  overflow-y: auto;
   border-right: 1px solid var(--sidebar-line);
   background: var(--sidebar-bg);
 }
@@ -12,29 +11,27 @@
 /* The drawer draws its own edge. */
 .inDrawer { border-right: 0; }
 
-/* The first track fits the rail in either state, keeping the toggle fixed. */
 .brand {
-  display: grid;
-  grid-template-columns: calc(var(--sidebar-rail-w) - 1px) minmax(0, 1fr);
+  display: flex;
   align-items: center;
-  min-height: var(--tablet-bar-h);
-  padding-block: var(--s-2);
+  justify-content: space-between;
+  min-height: var(--sidebar-brand-h);
+  padding-inline: calc(var(--s-5) + var(--s-4));
   color: var(--text);
-  font-size: var(--text-lg);
+  font-size: var(--text-xl);
   font-weight: 650;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.04em;
 }
 
+.collapsed .brand { justify-content: center; padding-inline: 0; }
 .brandName {
-  grid-column: 2;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: var(--s-3);
-  margin-inline-end: var(--s-5);
 }
 
 .brandName span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.toggle { grid-column: 1; justify-self: center; }
 .toggle[aria-disabled="true"] { color: var(--disabled-ink); cursor: default; }
 
 .nav,
@@ -47,22 +44,28 @@
 
 .decks {
   flex: 1;
-  min-height: 0;
+  min-height: var(--tap);
   overflow: auto;
 }
 
-.nav a,
+.nav :is(a, button),
 .decks a {
   display: flex;
   align-items: center;
-  gap: var(--s-4);
-  min-height: var(--h-lg);
+  gap: var(--s-5);
+  min-height: var(--h-button);
   padding: var(--s-3) var(--s-4);
   border-radius: var(--r-md);
   color: var(--muted);
 }
 
-.nav a:hover,
+.nav :is(a, button) {
+  min-height: var(--sidebar-nav-h);
+  font-size: var(--text-md);
+  color: var(--text-soft);
+}
+
+.nav :is(a, button):hover,
 .decks a:hover {
   background: var(--hover);
   color: var(--text);
@@ -74,17 +77,7 @@
   background: var(--raised);
   color: var(--text);
 }
-.nav a.current::before {
-  content: "";
-  position: absolute;
-  left: calc(-1 * var(--s-5));
-  top: var(--s-4);
-  bottom: var(--s-4);
-  width: 2px;
-  border-radius: 1px;
-  background: var(--sel);
-}
-.sidebar:not(.collapsed) .nav a > svg { display: none; }
+.nav a.current { font-weight: 600; }
 
 /* What waits on the owner: an ivory number at the row's end, like the Inbox's. */
 .count {
@@ -115,13 +108,6 @@
   padding-left: calc(var(--s-7) - var(--s-2));
 }
 
-/* Deck rows keep main's room for names: the thumbnail replaces the dot and
-   the gaps and padding give back what it takes. */
-.decks a {
-  gap: var(--s-3);
-  padding-inline: var(--s-4);
-}
-
 /* An archived deck stays in reach, quieter. */
 .decks a.archived:not(.current) .name { color: var(--faint); }
 
@@ -130,12 +116,12 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 16px;
+  width: var(--h-md);
+  height: var(--sidebar-thumb-h);
   flex: none;
 }
 
-.lead .thumb { width: 100%; height: 100%; border-radius: 2px; }
+.lead .thumb { width: 100%; height: 100%; border-radius: var(--r-sm); }
 
 /* Waiting on the owner: an ivory dot sits on the thumbnail's corner. */
 .thumb + .pending {
@@ -156,8 +142,9 @@
 
 @media (max-width: 959px) {
   .sidebar { width: 100%; flex: 1; }
-  .nav a, .decks a { min-height: var(--tap); }
 }
+
+.inDrawer .nav a, .inDrawer .decks a { min-height: var(--tap); }
 
 /* The desktop rail retains every navigation destination and accessible name. */
 .collapsed .nav a, .collapsed .decks a { justify-content: center; position: relative; padding-inline: 0; min-height: var(--tap); }
@@ -174,13 +161,12 @@
 .noMatches { display: grid; gap: var(--s-4); padding: var(--s-4); color: var(--muted); font-size: var(--text-sm); }
 .noMatches button { justify-self: start; color: var(--text); text-decoration: underline; text-underline-offset: var(--s-1); }
 @media not all and (max-width: 1099px) {
-  .sidebar:not(.collapsed) .decks a { position: relative; flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 var(--s-4); padding-block: var(--s-2); align-items: center; }
-  .sidebar:not(.collapsed) .count { grid-column: 3; grid-row: 1; margin-left: 0; }
+  .sidebar:not(.collapsed) .decks a { position: relative; flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 var(--s-5); padding-block: var(--s-2); align-items: center; }
+  .sidebar:not(.collapsed) .decks .count { grid-column: 3; grid-row: 1; margin-left: 0; }
   .sidebar:not(.collapsed) .lead { grid-column: 1; grid-row: 1; }
   .sidebar:not(.collapsed) .name { grid-column: 2; grid-row: 1; white-space: normal; overflow-wrap: anywhere; }
 }
 
-/* The account closes the rail: a plain row like the nav's. */
 .account {
   display: flex;
   flex: none;
@@ -188,11 +174,21 @@
   gap: var(--s-4);
   min-width: 0;
   min-height: var(--h-lg);
-  margin: var(--s-3) var(--s-5) var(--s-5);
-  margin-top: auto;
-  padding: var(--s-3) var(--s-4);
-  border-radius: var(--r-md);
-  color: var(--muted);
+  margin: auto var(--s-5) 0;
+  padding: var(--s-5) var(--s-4);
+  border-top: 1px solid var(--line);
+  color: var(--text);
+}
+.initial {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--h-md);
+  aspect-ratio: 1;
+  border-radius: var(--r-pill);
+  background: var(--action);
+  color: var(--action-ink);
+  font-weight: 600;
 }
 .account:hover { background: var(--hover); color: var(--text); }
 .account .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

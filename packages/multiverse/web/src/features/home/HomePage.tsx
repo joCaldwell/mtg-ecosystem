@@ -2,52 +2,39 @@ import { lazy, Suspense, useState, type ReactNode } from "react";
 import { api, errorWords, type DeckSummary } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { useSession } from "../../app/Session.tsx";
-import { href } from "../../app/routes.ts";
-import { ago, parseServerTime } from "../../domain/time.ts";
-import { DeckCard, DeckGrid } from "../../mtg/index.ts";
-import { Button, ButtonLink, ErrorPanel, Icon, Loading, Page, Text, useToast } from "../../ui/index.ts";
+import { waitingDeckChanges } from "../../domain/changeReview.ts";
+import { bracketLabel } from "../../domain/power.ts";
+import { wholePrice } from "../../domain/price.ts";
+import { parseServerTime } from "../../domain/time.ts";
+import { Button, ErrorPanel, Icon, Loading, Page, useToast } from "../../ui/index.ts";
 import { CommanderSearch, freeDeckName, NewDeckDialog, startDeck } from "../decks/index.ts";
 import { ImportDialog } from "../import/index.ts";
 import { HomeBanner } from "./HomeBanner.tsx";
+import { HomeShowcase } from "./HomeShowcase.tsx";
+import { RecentlyShared } from "./RecentlyShared.tsx";
 import styles from "./HomePage.module.css";
 
 const PlaygroupDialog = lazy(() => import("../playgroups/index.ts").then(m => ({ default: m.PlaygroupDialog })));
-const RecentlyShared = lazy(() => import("../browse/index.ts").then(m => ({ default: m.RecentlyShared })));
 
-/** The deck to pick up again: the newest edit among live decks. */
-function lastEdited(decks: readonly DeckSummary[]): DeckSummary | null {
-  const live = decks.filter(deck => deck.category !== "archived");
-  return live.reduce<DeckSummary | null>((best, deck) => !best || parseServerTime(deck.edited_at) > parseServerTime(best.edited_at) ? deck : best, null);
-}
+type HomeDialog = "new" | "import" | "playgroup";
 
 export function HomePage() {
   const decks = useQuery(() => api.listDecks(), [], "decks");
-  const [dialog, setDialog] = useState<"new" | "import" | "playgroup" | null>(null);
-  // Playgroups are for people with accounts; one local user has no one to invite.
+  const [dialog, setDialog] = useState<HomeDialog | null>(null);
+  const live = decks.data?.filter(deck => deck.category !== "archived")
+    .sort((a, b) => parseServerTime(b.edited_at) - parseServerTime(a.edited_at)).slice(0, 4);
   const hosted = useSession().session.mode === "hosted";
-  const create = <>
-    <Button onClick={() => setDialog("new")}>New deck</Button>
-    {hosted && <Button variant="ghost" onClick={() => setDialog("playgroup")}>New playgroup</Button>}
-  </>;
-  const recent = decks.data ? lastEdited(decks.data) : null;
-  return <Page>
-    {/* The page's title; the hero names a deck, not the page. */}
-    {recent && <h1 className="visually-hidden">Home</h1>}
+  const onImport = () => setDialog("import");
+  const onNew = () => setDialog("new");
+  const onPlaygroup = hosted ? () => setDialog("playgroup") : undefined;
+  return <Page width="full">
     {decks.error ? <ErrorPanel title="Couldn't load your decks" onRetry={decks.reload}>{decks.error}</ErrorPanel> : decks.loading || !decks.data ? <Loading />
-      : !recent ? <FirstDeck first={decks.data.length === 0} onImport={() => setDialog("import")} create={create} />
-      : <>
-        <HomeBanner art={recent.commander_art} identity={recent.color_identity} title={recent.name} heading="h2"
-          meta={<>Edited {ago(recent.edited_at)}{recent.card_count !== 100 && <>, {recent.card_count} of 100 cards</>}</>}>
-          <div className={styles.actions}>
-            <ButtonLink variant="primary" href={href({ page: "deck", deckId: recent.id })}>Open deck</ButtonLink>
-            <ButtonLink href={href({ page: "play", deckId: recent.id })}>Start a game</ButtonLink>
-            <span className={styles.gap} />
-            {create}
-          </div>
-        </HomeBanner>
-        <YourDecks decks={decks.data} skip={recent.id} />
-      </>}
-    {decks.data && <Suspense fallback={null}><RecentlyShared /></Suspense>}
+      : live?.length ? <MyDecks decks={live} onNew={onNew} onImport={onImport} onPlaygroup={onPlaygroup} />
+      : <FirstDeck first={decks.data.length === 0} onImport={onImport} create={<>
+        <Button onClick={onNew}>New deck</Button>
+        {onPlaygroup && <Button variant="ghost" onClick={onPlaygroup}>New playgroup</Button>}
+      </>} />}
+    {decks.data && <RecentlyShared />}
     {dialog === "new" && <NewDeckDialog onClose={() => setDialog(null)} />}
     {dialog === "import" && <ImportDialog onClose={() => setDialog(null)} />}
     {dialog === "playgroup" && <Suspense fallback={null}><PlaygroupDialog onClose={() => setDialog(null)} /></Suspense>}
@@ -73,19 +60,26 @@ function FirstDeck({ first, onImport, create }: { first: boolean; onImport: () =
   </HomeBanner>;
 }
 
-/** Up to six other live decks, newest edit first: whole rows in two or three columns. */
-function YourDecks({ decks, skip }: { decks: readonly DeckSummary[]; skip: number }) {
-  const live = [...decks].filter(deck => deck.category !== "archived" && deck.id !== skip)
-    .sort((a, b) => parseServerTime(b.edited_at) - parseServerTime(a.edited_at));
-  const shown = live.slice(0, 6);
-  if (!shown.length) return null;
-  return <section className={styles.section} aria-labelledby="home-decks-title">
-    <div className={styles.heading}><h2 id="home-decks-title">Your decks</h2><a href={href({ page: "decks" })}>All {decks.length} decks</a></div>
-    <DeckGrid>{shown.map(deck => <DeckCard key={deck.id} name={deck.name} href={href({ page: "deck", deckId: deck.id })}
-      art={deck.commander_art} identity={deck.color_identity}
-      commanders={deck.commanders.length ? deck.commanders.join(" + ") : <Text tone="faint">No commander yet</Text>}>
-      {deck.card_count !== 100 && <span>{deck.card_count} of 100</span>}
-      <span data-end data-wide>{ago(deck.edited_at)}</span>
-    </DeckCard>)}</DeckGrid>
-  </section>;
+function MyDecks({ decks, onNew, onImport, onPlaygroup }: {
+  decks: DeckSummary[];
+  onNew: () => void;
+  onImport: () => void;
+  onPlaygroup?: () => void;
+}) {
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const selected = decks.find(deck => deck.id === selectedId) ?? decks[0];
+  const deckId = selected.id;
+  const { data } = useQuery(() => api.getDeck(deckId), [deckId], { resources: ["deck"], deckId });
+  // useQuery retains the last response while the next deck loads.
+  const state = data?.state.deck.id === deckId ? data.state : null;
+  const assessment = state?.power.assessment;
+  const cost = state?.computed.cost;
+  return <HomeShowcase decks={decks} selected={selected} onSelect={setSelectedId}
+    onNew={onNew} onImport={onImport} onPlaygroup={onPlaygroup}
+    waiting={state ? waitingDeckChanges(state).length : 0}
+    stats={{
+      cards: selected.card_count,
+      power: assessment && !assessment.stale && assessment.mapping.bracket != null ? bracketLabel(assessment.mapping) : "—",
+      price: cost?.as_of ? wholePrice(cost.cents, cost.currency) : "—",
+    }} />;
 }

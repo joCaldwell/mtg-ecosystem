@@ -5,24 +5,6 @@
 }
 /* Wide, the page scrolls inside main; narrow, Page grows and the window scrolls. */
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-/* No collapse toggle before signing in, so the name starts where the nav does. */
-.brand { grid-template-columns: minmax(0, 1fr); padding-inline-start: calc(var(--s-5) + var(--s-4)); }
-.brand > a { grid-column: 1; }
-.nav button {
-  display: flex;
-  align-items: center;
-  gap: var(--s-4);
-  min-height: var(--h-lg);
-  padding: var(--s-3) var(--s-4);
-  border: 0;
-  border-radius: var(--r-md);
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-.nav button:hover { background: var(--hover); color: var(--text); }
 .foot { margin-block-start: auto; padding: var(--s-5); }
 .foot > button { inline-size: 100%; }
 
@@ -30,6 +12,8 @@
 @media (max-width: 1099px) {
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .side { flex-direction: row; align-items: center; border-right: 0; border-bottom: 1px solid var(--sidebar-line); }
+  .side .brand { min-height: var(--tablet-bar-h); padding-inline: var(--s-5) 0; font-size: var(--text-lg); }
+  .side .nav a > svg { display: none; }
   .nav { flex-direction: row; margin-inline-start: auto; padding: 0; }
   .nav > :not(.browse) { display: none; }
   .foot { margin-block-start: 0; padding: var(--s-2) var(--s-5) var(--s-2) var(--s-3); }

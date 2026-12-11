@@ -30,6 +30,8 @@ test('priority lights castable cards, keeps pass in bar, routes unreachable/ambi
     shape: { shape: 'pick', slots: [{ role: { role: 'choice' }, subject: null, allowed: [0, 1, 2, 3, 4], min: 1, max: 1, repeat: false }], rules: [] },
   };
   const pick = tablePick(request, labels, null)!;
+  const foretold = tablePick(request, [{ handle: 'h-a', name: 'Face-down card', castName: 'Card A' }], { candidates: [{ text: 'Pass' }, { text: 'Cast spell' }] })!;
+  assert.equal(foretold.options[1]!.label, 'Cast spell (Card A)');
   assert.equal(pick.single, true);
   assert.equal(pick.pass, 0);
   assert.deepEqual(pick.options.map(o => [o.index, o.handle, o.verb]), [
