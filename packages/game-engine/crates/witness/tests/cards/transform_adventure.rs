@@ -226,13 +226,15 @@ fn adventure_and_commander_adventure_lifecycle() {
 
     let ex = g.obj(0);
     assert!(
-        ex.face == CardFace::Front && g.current(ex).unwrap().adventure_player == Some(PlayerId(0))
+        ex.face == CardFace::Front
+            && g.current(ex).unwrap().exile_permission.map(|e| e.player) == Some(PlayerId(0))
     );
     for s in [0, 1] {
         let o = seen(&g, s, &p.oracle_id).unwrap();
         let f = o.faces.unwrap();
         assert!(
-            f.on_adventure
+            o.exile_permission.map(|e| e.designation)
+                == Some(mtg_contracts::ExileDesignation::Adventure)
                 && f.active_face == Some(CardFace::Front)
                 && o.names == Some(vec!["Brazen Borrower".into()])
         );
@@ -250,7 +252,7 @@ fn adventure_and_commander_adventure_lifecycle() {
             .is_none()
     );
     exec(&mut g, "play 0 pay=3,4,5; settle_stack; recover");
-    assert_eq!(g.current(g.obj(0)).unwrap().adventure_player, None);
+    assert_eq!(g.current(g.obj(0)).unwrap().exile_permission, None);
     check(&g, "zone 0=B; kind 0=Creature; pt 0=3/1; has_kw 0=flying");
 
     let sm = mtg_witness::lower(SMAUG);
@@ -278,7 +280,10 @@ fn adventure_and_commander_adventure_lifecycle() {
     );
     check(&g, "zone 6=G1; zone 0=E");
     assert_eq!(
-        g.current(g.obj(0)).unwrap().adventure_player,
+        g.current(g.obj(0))
+            .unwrap()
+            .exile_permission
+            .map(|e| e.player),
         Some(PlayerId(0))
     );
 }

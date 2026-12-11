@@ -1821,7 +1821,7 @@ fn publish_actuals(
                 object.zone,
                 Zone::Battlefield | Zone::Graveyard { .. } | Zone::Exile | Zone::Command { .. }
             ) && !object.face_down
-                && object.hideaway.is_none()
+                && object.exiled_face_down.is_none()
         });
     // Reserve at the settlement boundary, before a trigger can capture a
     // successor and before general visibility walks the physical table.

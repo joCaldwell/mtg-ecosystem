@@ -230,9 +230,12 @@ pub struct ObjectBefore {
     /// CR 702.75: `Object::hideaway` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hideaway: Option<Box<HideawayLink>>,
-    /// CR 716.3d: `Object::adventure_player` as last known.
+    /// CR 406.3: `Object::exiled_face_down` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub adventure_player: Option<PlayerId>,
+    pub exiled_face_down: Option<FaceDownExile>,
+    /// CR 716.3d, 702.143a: `Object::exile_permission` as last known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exile_permission: Option<ExilePermission>,
     pub object: ObjectId,
     pub owner: PlayerId,
     pub controller: PlayerId,
@@ -287,7 +290,8 @@ impl ObjectBefore {
             attachment_timestamp,
             phased_out,
             hideaway,
-            adventure_player,
+            exiled_face_down,
+            exile_permission,
             object,
             // The physical card's owner, stored on `Card`.
             owner: _,
@@ -302,6 +306,7 @@ impl ObjectBefore {
         Object {
             entry_selection,
             hideaway,
+            exiled_face_down,
             phased_out,
             attached_to,
             attachment_timestamp,
@@ -315,7 +320,7 @@ impl ObjectBefore {
             loyalty_used_turn,
             counters,
             transforms,
-            adventure_player,
+            exile_permission,
             face_down,
             copy,
             copy_ends,

@@ -174,7 +174,10 @@ fn described_face_source(
     kind: DecisionSourceKind,
     ability: Option<u32>,
 ) -> Option<DecisionSource> {
-    if txn.current(object).is_ok_and(|o| o.hideaway.is_some()) {
+    if txn
+        .current(object)
+        .is_ok_and(|o| o.exiled_face_down.is_some())
+    {
         return None;
     }
     let definition = match definition {
@@ -439,7 +442,7 @@ fn object_candidate_text(txn: &RulesTxn, viewer: PlayerId, handle: &ObjectHandle
         return "Card".into();
     };
     let definition = identified_candidate_object(txn, viewer, id).and_then(|object| {
-        if object.face_down || object.hideaway.is_some() {
+        if object.face_down || object.exiled_face_down.is_some() {
             txn.physical_definition(id.card)
                 .ok()
                 .and_then(|card| card.face(object.face()))
@@ -541,7 +544,7 @@ fn trigger_candidate_source(
     // CR 113.7a, 603.10a: a departed permanent's trigger can still name
     // the public occurrence that produced it.
     let public_permanent = |facts: &ObjectBefore| {
-        facts.zone == Zone::Battlefield && !facts.face_down && facts.hideaway.is_none()
+        facts.zone == Zone::Battlefield && !facts.face_down && facts.exiled_face_down.is_none()
     };
     let source = trigger.source?;
     let (oracle_id, object, ability) = match trigger.ability {
@@ -793,6 +796,11 @@ fn candidate_label(
             Action::TurnFaceUp { object } => {
                 source = describe(object, DecisionSourceKind::Spell, None);
                 "Turn face up".into()
+            }
+            // CR 702.143a: the only exile-from-hand action is foretell.
+            Action::ExileFromHand { card } => {
+                source = describe(card, DecisionSourceKind::Spell, None);
+                "Foretell".into()
             }
             Action::ActivateMana { object } => {
                 // A source with granted abilities is described whole.

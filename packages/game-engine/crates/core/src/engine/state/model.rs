@@ -72,6 +72,10 @@ pub struct Object {
     pub entry_selection: Option<EntrySelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hideaway: Option<Box<HideawayLink>>,
+    /// CR 406.3, 406.3a: this card is exiled face down; only `lookers` may
+    /// look at it. Leaving exile turns it face up (CR 400.7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exiled_face_down: Option<FaceDownExile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phased_out: Option<PhaseReturn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,10 +114,10 @@ pub struct Object {
     /// starts a new object at zero (CR 400.7).
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub transforms: u32,
-    /// CR 716.3d: the player who may play this exiled card because it was
-    /// exiled as a resolving Adventure. Leaving exile ends the permission.
+    /// CR 716.3d, 702.143a: who may play this exiled card, and from when,
+    /// because a rule exiled it so. Leaving exile ends the permission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub adventure_player: Option<PlayerId>,
+    pub exile_permission: Option<ExilePermission>,
     /// CR 708.2a, 702.37c: this spell or permanent is face down, a 2/2
     /// creature with no text, name, subtypes or mana cost. A zone change
     /// other than resolving onto the battlefield turns it face up (CR 708.9).
@@ -483,7 +487,7 @@ mod tests {
 
     #[test]
     fn captured_rows_restore_the_complete_object() {
-        let o: Object = serde_json::from_str(r#"{"id":{"card":0,"incarnation":4},"controller":1,"default_controller":3,"zone":{"zone":"battlefield"},"tapped":true,"marked_damage":"2","deathtouch_damage":true,"exile_on_leave":true,"entry_haste":true,"attack_ready":true,"plus_one_counters":"1","loyalty_counters":"4","loyalty_used_turn":3,"counters":[{"kind":{"counter":"minus_one_minus_one"},"count":"2","timestamp":4}],"transforms":3,"adventure_player":2,"face_down":true,"phased_out":{"Indirect":{"attached_to":{"card":7,"incarnation":2}}},"attached_to":{"card":7,"incarnation":2},"attachment_timestamp":9,"keyword_timestamp":5,"keyword_rank":1,"battlefield_entry_turn":1,"battlefield_entry_timestamp":2,"control_upkeeps":2}"#).unwrap();
+        let o: Object = serde_json::from_str(r#"{"id":{"card":0,"incarnation":4},"controller":1,"default_controller":3,"zone":{"zone":"battlefield"},"tapped":true,"marked_damage":"2","deathtouch_damage":true,"exile_on_leave":true,"entry_haste":true,"attack_ready":true,"plus_one_counters":"1","loyalty_counters":"4","loyalty_used_turn":3,"counters":[{"kind":{"counter":"minus_one_minus_one"},"count":"2","timestamp":4}],"transforms":3,"exile_permission":{"player":2,"designation":"adventure"},"face_down":true,"phased_out":{"Indirect":{"attached_to":{"card":7,"incarnation":2}}},"attached_to":{"card":7,"incarnation":2},"attachment_timestamp":9,"keyword_timestamp":5,"keyword_rank":1,"battlefield_entry_turn":1,"battlefield_entry_timestamp":2,"control_upkeeps":2}"#).unwrap();
         let mut v = serde_json::to_value(&o).unwrap();
         let m = v.as_object_mut().unwrap();
         let id = m.remove("id").unwrap();

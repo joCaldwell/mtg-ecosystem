@@ -223,7 +223,12 @@ fn apply_move(
                 .any(|key| matches!(key, MoveReplacementKey::Adventure { .. }))
         })
     {
-        entering.adventure_player = Some(o.controller);
+        entering.exile_permission = Some(ExilePermission {
+            player: o.controller,
+            designation: ExileDesignation::Adventure,
+            action: mtg_contracts::kir::PlayAction::Play,
+            after_turn: None,
+        });
     }
     if *destination == Zone::Battlefield {
         let timestamp = txn.allocate_timestamp(movement.prior)?;

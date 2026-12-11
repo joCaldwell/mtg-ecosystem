@@ -1347,7 +1347,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         .unwrap();
     assert_eq!(facts["loyalty_counters"], "3");
     assert!(!facts.contains_key("loyalty_used_turn"));
-    let extra_f = json!({"loyalty_used_turn": 1, "attached_to": w, "attachment_timestamp": 1, "phased_out": PhaseReturn::Indirect { attached_to: w }, "adventure_player": 0, "hideaway": {"card": w, "source": w, "source_block": 0, "source_handles": ["v0-o1", "v1-o1", "v2-o1", "v3-o1"], "lookers": [true, false, false, false]}});
+    let extra_f = json!({"loyalty_used_turn": 1, "attached_to": w, "attachment_timestamp": 1, "phased_out": PhaseReturn::Indirect { attached_to: w }, "exile_permission": {"player": 0, "designation": "adventure"}, "hideaway": {"card": w, "source": w, "source_block": 0, "source_handles": ["v0-o1", "v1-o1", "v2-o1", "v3-o1"]}, "exiled_face_down": {"lookers": [true, false, false, false]}});
     facts.extend(extra_f.as_object().unwrap().clone());
     out.push(jstr(&ls));
 

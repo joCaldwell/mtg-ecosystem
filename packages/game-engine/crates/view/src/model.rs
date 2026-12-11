@@ -197,6 +197,10 @@ pub enum Action<S: Space> {
     TurnFaceUp {
         object: S::Object,
     },
+    /// CR 116.2b, 702.143a: exile this card from hand face down (foretell).
+    ExileFromHand {
+        card: S::Object,
+    },
     ActivateMana {
         object: S::Object,
     },

@@ -494,6 +494,7 @@ pub fn encode(
                 ),
                 Action::CastFaceDown { card: h } => (11, object(h), -1, 2, 0),
                 Action::TurnFaceUp { object: h } => (16, object(h), -1, 0, 0),
+                Action::ExileFromHand { card: h } => (16, object(h), -1, 1, 0),
                 Action::ActivateMana { object: h } => (12, object(h), -1, 0, 0),
                 Action::ActivateAbility {
                     object: h,
