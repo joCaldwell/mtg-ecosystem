@@ -55,9 +55,8 @@
   .strip:is(:hover, :focus-within) .crop img { transform: scale(var(--art-gallery-zoom)); }
 }
 
-/* The editor's header: the commander's art at native size on the right,
-   fading left behind the title, over a dim blurred
-   wash of the same art. */
+/* The sharp crop stays at native size. Blur the complete image behind it
+   so wide headers pick up colours from the whole painting. */
 .editor {
   background: var(--bg);
   flex: none;
@@ -71,8 +70,18 @@
 .editor .crop img { object-position: center top; }
 .editor .visual::after { background: var(--art-editor-bottom); }
 .editor::after { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--deck-title-wash), var(--art-editor-scrim); pointer-events: none; }
-.atmosphere { position: absolute; inset: 0; z-index: -2; display: flex; overflow: hidden; opacity: var(--art-editor-wash-opacity); pointer-events: none; }
-.atmosphere img { width: 100%; min-width: 0; object-fit: cover; filter: blur(var(--art-editor-blur)); }
+/* Blur partners together and extend past the edges to avoid dark seams. */
+.atmosphere {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  display: flex;
+  filter: var(--art-editor-wash-filter);
+  opacity: var(--art-editor-wash-opacity);
+  transform: scaleY(1.4);
+  pointer-events: none;
+}
+.atmosphere img { width: 100%; min-width: 0; object-fit: fill; }
 .editor .credit { top: auto; bottom: var(--s-3); right: var(--s-4); transform: none; }
 
 .backdrop .visual { height: calc(var(--band) + var(--s-8)); }
