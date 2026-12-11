@@ -4,7 +4,7 @@
   text-align: left;
   font-weight: normal;
   padding-inline: var(--s-5);
-  background: var(--select-bg, transparent);
+  background: var(--field-bg);
   color: var(--text-soft);
 }
 

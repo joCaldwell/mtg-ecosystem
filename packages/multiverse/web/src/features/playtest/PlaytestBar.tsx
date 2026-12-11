@@ -282,7 +282,7 @@ export function RuleMenu({ view, busy, act, className }: {
   const mode = view.session.frame.opening.mode;
   const label = RULES.find((r) => r.value === mode)?.label ?? "Commander";
   return <>
-    <TableAction tone="plain" className={className} aria-label={`Mulligans: ${label}`} {...m.trigger}>{label}<Chevron /></TableAction>
+    <TableAction className={className} aria-label={`Mulligans: ${label}`} {...m.trigger}>{label}<Chevron /></TableAction>
     <TableMenu label="Mulligans" {...m.menu} align="start" placement="above" narrow
       items={RULES.map((r) => ({ kind: "choice", id: r.value, label: r.label, checked: r.value === mode,
         onSelect: () => chooseRule(view, busy, act, r.value) }))} />
