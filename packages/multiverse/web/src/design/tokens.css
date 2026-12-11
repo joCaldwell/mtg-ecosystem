@@ -104,9 +104,11 @@
   --indicator: var(--brand);
   --curve-bar: var(--brand);
   --type-bar: var(--brand-deep);
+  /* Keep the gold close to the title even on ultrawide displays. */
   --deck-title-wash: linear-gradient(111deg,
     color-mix(in srgb, var(--brand) 19%, transparent),
-    color-mix(in srgb, var(--brand-deep) 12%, transparent) 48%, transparent 78%);
+    color-mix(in srgb, var(--brand-deep) 12%, transparent) min(40%, 400px),
+    transparent min(70%, 960px));
 
   --action: var(--brand);
   --action-hover: color-mix(in srgb, var(--action) 68%, white);
@@ -388,13 +390,14 @@
   --art-editor-width: 626px;
   --art-editor-pair-width: 760px;
   --art-editor-blur: 34px;
-  --art-editor-wash-opacity: 0.2;
+  --art-editor-wash-filter: blur(72px) saturate(1.4);
+  --art-editor-wash-opacity: 0.32;
   --art-editor-mask: linear-gradient(90deg, transparent,
     rgb(0 0 0 / 0.15) 10%, rgb(0 0 0 / 0.5) 25%, black 47%);
   --art-editor-scrim: linear-gradient(90deg,
     color-mix(in srgb, var(--bg) 92%, transparent),
-    color-mix(in srgb, var(--bg) 88%, transparent) 37%,
-    color-mix(in srgb, var(--bg) 35%, transparent) 57%,
+    color-mix(in srgb, var(--bg) 88%, transparent) min(37%, 380px),
+    color-mix(in srgb, var(--bg) 35%, transparent) min(57%, 920px),
     transparent 75%);
   --art-editor-bottom: linear-gradient(to bottom,
     transparent 55%, color-mix(in srgb, var(--bg) 8%, transparent) 75%,
