@@ -8,8 +8,8 @@ use mtg_contracts::{
     kir::{self, SetExpr},
     source_object, target_object, target_player,
 };
-use mtg_core::ActivatedAbilityIdentity;
 use mtg_core::query::{self, Tri};
+use mtg_core::{ActivatedAbilityIdentity, VisibleTriggerAbility};
 use std::collections::BTreeSet;
 
 /// CR 613.4c: the kernel set and negative toughness of an end-of-turn set
@@ -348,15 +348,74 @@ impl Strategy<'_> {
     }
     fn entry_program<'a>(
         &'a self,
-        v: &PermittedView,
+        v: &'a PermittedView,
         s: &VisibleStackEntry,
+        announced_grantor: Option<&str>,
     ) -> Option<(&'a Definition, &'a SpellProgram)> {
+        let visible = |handle: &ObjectHandle| v.objects.iter().find(|o| &o.handle == handle);
+        let face = |o: &VisibleObject| {
+            let d = definition(self.catalog, o.values_oracle_id()).ok()?;
+            match &o.faces {
+                Some(faces) => d.face(faces.active_face?),
+                None => Some(d),
+            }
+        };
         let (d, p) = if let Some(t) = &s.triggered {
-            let d = definition(self.catalog, t.oracle_id.as_deref()?).ok()?;
-            let mtg_core::VisibleTriggerAbility::Intrinsic { index } = &t.ability else {
-                return None;
-            };
-            (d, &d.triggered.get(*index as usize)?.program)
+            match &t.ability {
+                VisibleTriggerAbility::Intrinsic { index } => {
+                    let d = definition(self.catalog, t.oracle_id.as_deref()?).ok()?;
+                    (d, &d.triggered.get(*index as usize)?.program)
+                }
+                VisibleTriggerAbility::Granted { grant, installer } => {
+                    // CR 113.7: the recipient is the ability's source, even
+                    // when we need the grantor to recover its program.
+                    let recipient = t.source.as_ref().and_then(|s| visible(s.current.as_ref()?));
+                    let source = recipient
+                        .and_then(face)
+                        .or_else(|| definition(self.catalog, t.oracle_id.as_deref()?).ok());
+                    // CR 611.2c: the published grant carries the exact program
+                    // even if a resolving spell has since left the stack.
+                    let live =
+                        recipient.and_then(|o| o.granted_abilities.iter().find(|a| a.id == *grant));
+                    if let Some(kir::GrantedAbility::Triggered(a)) = live.map(|g| &g.ability)
+                        && let Some(d) = source
+                    {
+                        return Some((d, &a.program));
+                    }
+                    // CR 113.7a: the grant can outlive either object. A departed
+                    // grantor's Oracle ID alone does not identify a face. Use
+                    // the indexed grant only if its program is unambiguous.
+                    let lookup = |d: &'a Definition| {
+                        mtg_core::granted_triggered(d, grant.clone())
+                            .ok()
+                            .map(|a| (d, &a.program))
+                    };
+                    let (grantor, program) = match grant
+                        .grantor()
+                        .or(installer.as_ref())
+                        .and_then(visible)
+                        .and_then(face)
+                    {
+                        Some(d) => lookup(d)?,
+                        None => {
+                            let root = definition(self.catalog, announced_grantor?).ok()?;
+                            let mut matches = std::iter::once(root)
+                                .chain(root.back_face.as_deref())
+                                .filter_map(lookup);
+                            let first = matches.next()?;
+                            if matches.any(|(_, program)| program != first.1) {
+                                return None;
+                            }
+                            first
+                        }
+                    };
+                    // A token recipient need not have a catalog identity.
+                    (source.unwrap_or(grantor), program)
+                }
+                VisibleTriggerAbility::Followup {} | VisibleTriggerAbility::Rule { .. } => {
+                    return None;
+                }
+            }
         } else if let Some(a) = &s.ability {
             let d = definition(self.catalog, &a.oracle_id).ok()?;
             let ActivatedAbilityIdentity::Printed { index } = a.ability else {
@@ -364,24 +423,30 @@ impl Strategy<'_> {
             };
             (d, &d.activated.get(index as usize)?.program)
         } else {
-            let o = v
-                .objects
-                .iter()
-                .find(|o| Some(&o.handle) == s.spell.as_ref())?;
-            let d = definition(self.catalog, o.values_oracle_id()).ok()?;
-            let d = match &o.faces {
-                Some(faces) => d.face(faces.active_face?)?,
-                None => d,
-            };
+            let d = face(visible(s.spell.as_ref()?)?)?;
             (d, d.spell.as_ref()?)
         };
         Some((d, p))
     }
+    /// CR 603.3d: only the top entry owns this target decision's source.
+    pub(super) fn target_program<'a>(
+        &'a self,
+        observation: &'a Observation,
+    ) -> Option<(&'a Definition, &'a SpellProgram)> {
+        let v = &observation.view;
+        let grantor = observation
+            .decision_context
+            .as_ref()
+            .and_then(|context| context.source.as_ref())
+            .filter(|source| source.kind == mtg_core::DecisionSourceKind::Triggered)
+            .map(|source| source.oracle_id.as_str());
+        self.entry_program(v, v.stack.last()?, grantor)
+    }
     pub(super) fn top_program<'a>(
         &'a self,
-        v: &PermittedView,
+        v: &'a PermittedView,
     ) -> Option<(&'a Definition, &'a SpellProgram)> {
-        self.entry_program(v, v.stack.last()?)
+        self.entry_program(v, v.stack.last()?, None)
     }
     /// CR 601.2c, 601.2f: a spell's total can count its targets. When the
     /// chosen targets leave the total the spell would lock at unfunded, try
@@ -658,9 +723,11 @@ impl Strategy<'_> {
             && threat.controller == v.viewer
             && threat.ability.is_none()
             && threat.triggered.is_none()
-            && self.entry_program(v, threat).is_some_and(|(top, program)| {
-                top.oracle_id == d.oracle_id && defensive_untap_spell(top, program)
-            })
+            && self
+                .entry_program(v, threat, None)
+                .is_some_and(|(top, program)| {
+                    top.oracle_id == d.oracle_id && defensive_untap_spell(top, program)
+                })
         {
             threat = entries.next()?;
         }
@@ -671,7 +738,7 @@ impl Strategy<'_> {
         {
             return None;
         }
-        let (source, incoming) = self.entry_program(v, threat)?;
+        let (source, incoming) = self.entry_program(v, threat, None)?;
         if !tapped_destroy_program(source, incoming) {
             return None;
         }
@@ -764,7 +831,7 @@ impl Strategy<'_> {
                 if s.spell.is_some() {
                     classes.contains(&StackTargetClass::Spell)
                         && predicate.is_none_or(|predicate| {
-                            self.entry_program(v, s).is_some_and(|(d, _)| {
+                            self.entry_program(v, s, None).is_some_and(|(d, _)| {
                                 // CR 611.2c: the published spell carries
                                 // changes to its characteristics.
                                 let characteristics = v
@@ -804,7 +871,7 @@ impl Strategy<'_> {
                     s.mana_value
                         .clone()
                         .or_else(|| {
-                            self.entry_program(v, s)
+                            self.entry_program(v, s, None)
                                 .map(|(d, _)| d.characteristics.printed_mana_value())
                         })
                         .unwrap_or_default(),
@@ -839,7 +906,7 @@ impl Strategy<'_> {
         let mut damage = Quantity::zero();
         // Public, announced targets only. Do not infer unannounced modes or LKI.
         for s in v.stack.iter().filter(|s| s.cast_complete) {
-            let Some((d, p)) = self.entry_program(v, s) else {
+            let Some((d, p)) = self.entry_program(v, s, None) else {
                 continue;
             };
             for hit in p.instructions.iter().flat_map(damage_hits) {
@@ -958,7 +1025,7 @@ impl Strategy<'_> {
             return true;
         }
         v.stack.iter().filter(|s| s.cast_complete).any(|s| {
-            self.entry_program(v, s).is_some_and(|(_, p)| {
+            self.entry_program(v, s, None).is_some_and(|(_, p)| {
                 p.instructions.iter().any(|i| match i {
                     i if let Some(target_slot) = removal_target(i) => s
                         .targets

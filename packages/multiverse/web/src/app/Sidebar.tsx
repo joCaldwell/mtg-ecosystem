@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { DeckThumbnail } from "../mtg/index.ts";
 import { BrandMark } from "./BrandMark.tsx";
 import { familyOrder } from "../domain/familyOrder.ts";
-// The left rail: where to go and which decks exist, as plain words. Decks are
+// The left rail: where to go and which decks exist, with icons and labels. Decks are
 // one click away from anywhere; what waits on the owner is an ivory count.
 
 import { api } from "../api/client.ts";
@@ -85,10 +85,10 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
   return (
     <aside className={`${styles.sidebar} ${collapsed ? styles.collapsed : ""} ${brand ? "" : styles.inDrawer}`} aria-label="Sidebar">
       {brand && <div className={styles.brand}>
+        {!collapsed && <a className={styles.brandName} href={href({ page: "home" })} aria-label="Multiverse home"><BrandMark /><span>Multiverse</span></a>}
         {onToggle && <IconButton label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={toggleDisabled ? undefined : onToggle} aria-disabled={toggleDisabled} className={styles.toggle}>
           <Icon name={collapsed ? "sidebarExpand" : "sidebarCollapse"} />
         </IconButton>}
-        {!collapsed && <a className={styles.brandName} href={href({ page: "home" })} aria-label="Multiverse home"><BrandMark /><span>Multiverse</span></a>}
       </div>}
 
       <nav className={styles.nav} aria-label="Sections">
@@ -154,10 +154,9 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
         </div>}
       </nav>
 
-      {/* The account closes the rail: the public profile once there is one. */}
       {user && <a href={publicPage ? href({ page: "user", handle: user.handle }) : href({ page: "settings" })} className={styles.account}
         aria-label={collapsed ? user.handle : undefined} title={publicPage ? "Your public profile" : "Settings"}>
-        <Icon name="profile" />
+        <span className={styles.initial} aria-hidden="true">{Array.from(user.handle)[0]?.toUpperCase()}</span>
         <span className={styles.label}>{user.handle}</span>
       </a>}
     </aside>

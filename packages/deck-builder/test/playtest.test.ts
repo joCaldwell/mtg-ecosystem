@@ -843,3 +843,17 @@ test("effects are recorded by hand: nothing ends one but the player, and a gone 
   assert.equal(reload(t).frame.effects, undefined);
   assert.deepEqual(shown(t).filter((e) => e.kind === "effect").map((e) => e.on), [true, true, false, false]);
 });
+
+test("an ability goes on the stack with its source's card, and is gone once it leaves", () => {
+  const t = table(["id-squadron-hawk"]);
+  const [hawk] = field(t, "id-squadron-hawk");
+  t.act({ type: "ability", source: hawk, kind: "triggered", text: "Search for a card." });
+  t.act({ type: "ability", source: ids(t).stack[0]!, kind: "triggered", text: "Search for a card." });
+  const copy = reload(t).frame.zones.stack[1]!;
+  assert.throws(() => t.act({ type: "token", copy_id: copy }), /onto the stack/);
+  t.act({ type: "move", ids: [copy], zone: "graveyard", intent: "resolve" });
+  t.act({ type: "move", ids: [ids(t).stack[0]!], zone: "battlefield" });
+  assert.deepEqual([ids(t).stack, ids(t).graveyard, ids(t).battlefield], [[], [], [hawk]]);
+  assert.deepEqual(shown(t).slice(-4).map((e) => [e.kind, e.on, e.from]),
+    [["ability", true, undefined], ["ability", true, "stack"], ["resolve", undefined, undefined], ["ability", false, undefined]]);
+});

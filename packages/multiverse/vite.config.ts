@@ -35,7 +35,12 @@ export default defineConfig({
     // These barrels contain re-exports only (enforced by architecture tests).
     // Discard unused exports before following the editor's dependency graph.
     treeshake: { moduleSideEffects: id => !/web\/src\/(features\/[^/]+|mtg|ui)\/index\.ts$/.test(id) },
-    output: { manualChunks: { react: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"] } } } },
+    output: { manualChunks: {
+      react: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+      // Shared reader primitives compress together instead of shipping a chunk per control.
+      "reader-ui": ["Text", "Stack", "Box", "Byline", "Eyebrow", "Chip", "Tabs", "Segmented"]
+        .map(name => resolve(here, "web/src/ui", name + ".tsx")),
+    } } } },
   server: {
     port: Number(process.env.DECKBUILDER_WEB_PORT ?? 5173),
     proxy: { "/api": `http://localhost:${apiPort}` },
