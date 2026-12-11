@@ -394,7 +394,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     // The tokens its card makes, for the player who has it (CR 111.2): a
     // face-down permanent's are its controller's secret.
     const made = single && !single.token && !(onField && single.face_down) ? host.tokensOf?.(single.oracle_id) ?? [] : [];
-    const maker = single ? (onField ? single.controller : single.owner) : 0;
+    const maker = single ? (onField || zone === "stack" ? single.controller : single.owner) : 0;
     if (made.length && inGame(maker)) items.push({ id: "tokens", label: "Create token", separated: !(single && onField),
       items: made.map((t) => ({ id: `token-${t.oracle_id}`, label: t.name,
         detail: t.power != null && t.toughness != null ? `${t.power}/${t.toughness}` : undefined,

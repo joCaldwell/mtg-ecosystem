@@ -32,7 +32,7 @@ export function commanderDamageBadge(key: string, name: string, value: PlayAmoun
 
 /** How many cards a player holds: public (CR 402.3), never stepped by hand. */
 export function handBadge(value: PlayAmount): PlayBadge {
-  return { key: 'hand', short: 'Hand', label: 'Cards in hand', value };
+  return { key: 'hand', short: 'Hand', label: 'Cards in hand', value, adjustable: false };
 }
 
 /** Printed power/toughness, or loyalty when the face has none. */
