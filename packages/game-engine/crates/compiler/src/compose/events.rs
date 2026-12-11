@@ -1045,20 +1045,7 @@ pub(super) fn pattern(
             let Some(mut source) = what.ability_source.as_deref().and_then(one).cloned() else {
                 return activate_reject("source");
             };
-            let typed = |f: &ast::ObjectFilter| f.types.is_some() || f.subtypes.is_some();
-            let permanent = match source.cls {
-                Some(ast::ObjectFilterCls::Permanent | ast::ObjectFilterCls::Token) => true,
-                None => {
-                    typed(&source)
-                        || source
-                            .any_of
-                            .iter()
-                            .chain(&source.all_of)
-                            .flatten()
-                            .any(typed)
-                }
-                Some(_) => false,
-            };
+            let permanent = names_permanent(&source);
             let from = match source.zone.take().as_deref() {
                 None if permanent => Some(kir::HistoryZone::Battlefield),
                 None => None,
@@ -1679,4 +1666,24 @@ pub(super) fn intervening(
         clause,
         kir::CondSite::Trigger { pattern },
     )
+}
+
+/// CR 109.2: a source description names a permanent when it names one
+/// ("permanent", "token") or a card type or subtype anywhere in its tree,
+/// and no part of it says "card", "spell", "source" or "ability".
+fn names_permanent(filter: &ast::ObjectFilter) -> bool {
+    use ast::ObjectFilterCls::{Permanent, Token};
+    fn nodes<'a>(filter: &'a ast::ObjectFilter, out: &mut Vec<&'a ast::ObjectFilter>) {
+        out.push(filter);
+        for child in filter.all_of.iter().chain(&filter.any_of).flatten() {
+            nodes(child, out);
+        }
+    }
+    let mut all = vec![];
+    nodes(filter, &mut all);
+    all.iter()
+        .all(|f| matches!(f.cls, None | Some(Permanent | Token)))
+        && all
+            .iter()
+            .any(|f| f.cls.is_some() || f.types.is_some() || f.subtypes.is_some())
 }

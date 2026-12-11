@@ -26,6 +26,8 @@ const WORTHY_KNIGHT: &str = record!("37733e29-3ade-4bfd-89c9-efd13b548a53");
 const STAFF: &str = record!("fc71710a-8294-4370-89da-7ab1c2b38d19");
 const LOYAL_WARHOUND: &str = record!("cc6a83c7-e645-4a53-9550-be79b42cd851");
 const SURRAK: &str = record!("fa56a5fa-ef96-404c-8fb6-d1f5fcebb52e");
+const RUNIC_ARMASAUR: &str = record!("48e8ae59-a234-498e-9dae-bac8d1424ea5");
+const FLOURISHING_FOX: &str = record!("44add927-4e6b-408e-907f-6a665add8b16");
 
 #[test]
 fn observed_events_warstorm_forgeries_draws_becoming_target_warhound_and_surrak() {
@@ -140,6 +142,14 @@ fn observed_events_warstorm_forgeries_draws_becoming_target_warhound_and_surrak(
         "0B Harsh Mentor; 1B Scavenging Ooze; 1B Forest; 0G Grizzly Bears; libs Island*6",
         "pass; act 1; t 3; pay 2; restore; settle",
         "life 1=39; life 0=40; zone 3=E",
+    );
+    // A typed source names a permanent (CR 109.2): cycling a creature card
+    // from hand is not an ability of a creature; the Ooze's is.
+    mtg_witness::run(
+        &[RUNIC_ARMASAUR, FLOURISHING_FOX, SCAVENGING_OOZE],
+        "0B Runic Armasaur; 1H Flourishing Fox; 1B Plains; 1B Scavenging Ooze; 1B Forest; 0G Grizzly Bears; libs Island*6",
+        "pass; use 1 pay=2 check; settle; pass; act 3; t 5; pay 4; to_choice; flag y; settle",
+        "hand 0=1; zone 5=E",
     );
     // Each permanent you control that untaps is its own event; one that
     // entered untapped never became untapped (CR 603.2e, 701.26b).
