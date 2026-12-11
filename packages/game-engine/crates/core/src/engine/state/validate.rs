@@ -278,7 +278,9 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                                 .physical_definition(object.id.card)?
                                 .hand_exile
                                 .as_ref()
-                                .is_some_and(|action| action.designation == grant.designation)
+                                .is_some_and(|action| {
+                                    action.designation() == Some(grant.designation)
+                                })
                     }
                 })
         {

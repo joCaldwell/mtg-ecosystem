@@ -511,18 +511,28 @@ impl Walk<'_, '_> {
             } => Some(*slot),
             _ => None,
         };
-        check_cond(CondSite::Duration { recipient }, cond)
+        check_cond(
+            CondSite::Duration {
+                recipient,
+                single: single_recipient(objects),
+            },
+            cond,
+        )
     }
 
-    /// CR 611.2b: a keyword grant's bound reads only the source or the
-    /// effect's controller. A bound that reads its recipient is refused by
-    /// name until a grant with one is proven to survive its source leaving.
+    /// CR 611.2b: a keyword grant's bound reads the source, the effect's
+    /// controller or its one captured recipient ([`single_recipient`]). A
+    /// bound reading any other recipient set is refused by name.
     fn audit_grant_bound(&self, cond: &Cond, what: &SetExpr) -> Result<(), KirError> {
         const WHAT: &str = "keyword grant duration";
         if self.env.context == Context::Spell {
             return unaudited(WHAT);
         }
-        match check_cond(CondSite::Duration { recipient: None }, cond) {
+        let site = CondSite::Duration {
+            recipient: None,
+            single: single_recipient(what),
+        };
+        match check_cond(site, cond) {
             Ok(()) => Ok(()),
             Err(err) => match self.audit_as_long_as(cond, what, WHAT) {
                 Ok(()) => unaudited("keyword grant bound reads its recipient"),
@@ -540,7 +550,11 @@ impl Walk<'_, '_> {
         if self.env.context == Context::Spell {
             return unaudited(WHAT);
         }
-        check_cond(CondSite::Duration { recipient: None }, cond).or_else(|_| unaudited(WHAT))
+        let site = CondSite::Duration {
+            recipient: None,
+            single: false,
+        };
+        check_cond(site, cond).or_else(|_| unaudited(WHAT))
     }
 
     fn audit_gain_control(
@@ -788,6 +802,13 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
+            // CR 400.7h, 400.7a: the spells an earlier resolution cast of
+            // this sequence put onto the stack, and the permanents each
+            // becomes.
+            SetExpr::LiveResult {
+                zone: ResultZone::Stack,
+                ..
+            } => Ok(Tiers::EXECUTES),
             _ => unaudited("keyword grant targets"),
         }
     }
@@ -1339,4 +1360,19 @@ fn prevention_capabilities(prevention: &ResolvedPrevention, out: &mut BTreeSet<C
         PreventionShield::All => Capability::DamagePreventionV1,
         PreventionShield::Next { .. } => Capability::DamageBudgetPreventionV1,
     });
+}
+
+/// CR 611.2c, 400.7a: an effect that captures at most one recipient: one
+/// announced target, or the one spell a single resolution cast put onto the
+/// stack (and the permanent it becomes).
+fn single_recipient(what: &SetExpr) -> bool {
+    matches!(
+        what,
+        SetExpr::One {
+            object: Ref::Target { .. }
+        } | SetExpr::LiveResult {
+            zone: ResultZone::Stack,
+            ..
+        }
+    )
 }

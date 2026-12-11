@@ -72,7 +72,8 @@ impl ObjectFacts for DerivedObject<'_> {
         Some(self.game.mana_value_of(self.object.id, &c))
     }
     fn counters(&self, kind: Option<&mtg_contracts::kir::CounterKind>) -> Option<Quantity> {
-        (self.object.zone == Zone::Battlefield).then(|| {
+        // CR 122.1, 702.62a: counters on permanents and on exiled cards.
+        self.object.holds_counters().then(|| {
             crate::query::counter_balance(
                 kind,
                 &self.object.plus_one_counters,

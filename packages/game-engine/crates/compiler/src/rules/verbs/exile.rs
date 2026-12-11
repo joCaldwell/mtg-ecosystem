@@ -70,9 +70,9 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     {
         return Err(step("exile", "qualified"));
     }
-    // CR 406.3, 708: a face-down or countered exile, a pile, another
+    // CR 406.3, 708: a face-down exile, a pile, another
     // exiling player or a printed origin zone has no reviewed lowering.
-    if face_down.is_some() || counters.is_some() || pile.is_some() {
+    if face_down.is_some() || pile.is_some() {
         return Err(step("exile", "exiled_state"));
     }
     if who.is_some() || decided_by.is_some() {
@@ -82,6 +82,9 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
         return Err(step("exile", "from"));
     }
     uncounted(cx)?;
+    if let Some(counters) = counters {
+        return spell_with_counters(cx, what, optional.is_some(), counters);
+    }
     // CR 608.2c-d: cards of your hand chosen as the step resolves; only a
     // linked producer's exile is admitted (CR 607.2a).
     if let Ok(Some(chosen)) = crate::operands::chosen_cards(what)
@@ -93,7 +96,7 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
                 group: None,
                 filter: chosen.filter,
                 maximum: Amount::fixed(i64::from(chosen.count)),
-                to: Destination::Exile,
+                to: Destination::Exile { counters: vec![] },
                 reveal: false,
                 from: kir::SelectionZone::Hand,
                 optional: chosen.up_to || optional.is_some(),
@@ -107,6 +110,42 @@ pub(super) fn lower(cx: &mut StepCx<'_>, exile: &ast::EffectExile) -> Result<Ins
     })
 }
 
+/// CR 608.2n, 122.6: "Exile [this spell] with N [kind] counters on it"
+/// moves the resolving spell itself, entering exile with the counters.
+fn spell_with_counters(
+    cx: &mut StepCx<'_>,
+    what: &ast::ObjectRef,
+    optional: bool,
+    counters: &[ast::EffectExileCountersItem],
+) -> Result<Instruction, Failure> {
+    // CR 608.2n: "exile [this spell] with N counters on it" moves the
+    // resolving spell itself.
+    if cx.context != Context::Spell
+        || optional
+        || counters.is_empty()
+        || !matches!(what, ast::ObjectRef::SelfObject(_))
+            && !matches!(what, ast::ObjectRef::This(this) if this.noun == "spell")
+    {
+        return Err(step("exile", "exiled_state"));
+    }
+    let counters = counters
+        .iter()
+        .map(|item| {
+            let count = crate::operands::fixed_count(&item.count)
+                .filter(|count| *count > 0)
+                .ok_or_else(|| step("exile", "counter_count"))?;
+            Ok(kir::EntryCounter {
+                counter: crate::operands::object_counter_kind(&item.counter.r#type)?,
+                amount: Amount::fixed(i64::from(count)),
+            })
+        })
+        .collect::<Result<_, Failure>>()?;
+    Ok(cx.act(Verb::Move {
+        what: SetExpr::source(),
+        to: Destination::Exile { counters },
+    }))
+}
+
 fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruction, Failure> {
     // CR 608.2n: "Exile [this spell]" moves the resolving spell itself; the
     // checker admits it only as the spell's final instruction.
@@ -115,7 +154,7 @@ fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instructio
     {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::source(),
-            to: Destination::Exile,
+            to: Destination::Exile { counters: vec![] },
         }));
     }
     if let Some((owner, count)) = library_prefix(what)? {
@@ -160,7 +199,7 @@ fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instructio
                 zone,
                 filter: Pred::default(),
             },
-            to: Destination::Exile,
+            to: Destination::Exile { counters: vec![] },
         }));
     }
     if is_set(what) {
@@ -170,25 +209,25 @@ fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instructio
         };
         return Ok(cx.act(Verb::Move {
             what,
-            to: Destination::Exile,
+            to: Destination::Exile { counters: vec![] },
         }));
     }
-    if let Some(object) = referent::successor(cx, what, &Destination::Exile)? {
+    if let Some(object) = referent::successor(cx, what, &Destination::Exile { counters: vec![] })? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },
-            to: Destination::Exile,
+            to: Destination::Exile { counters: vec![] },
         }));
     }
     if let Some(object) = attached_host(cx, what, TargetRequirement::Permanent)? {
         return Ok(cx.act(Verb::Move {
             what: SetExpr::One { object },
-            to: Destination::Exile,
+            to: Destination::Exile { counters: vec![] },
         }));
     }
     if let Some(what) = referent::pronoun(cx, what)? {
         return Ok(cx.act(Verb::Move {
             what,
-            to: Destination::Exile,
+            to: Destination::Exile { counters: vec![] },
         }));
     }
     let slot = if matches!(what, ast::ObjectRef::Target(t) if t.filter.zone.is_some()) {
@@ -198,7 +237,7 @@ fn exile_object(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instructio
     };
     Ok(Instruction::move_target(
         slot,
-        kir::Destination::Exile,
+        kir::Destination::Exile { counters: vec![] },
         cx.source_block,
     ))
 }

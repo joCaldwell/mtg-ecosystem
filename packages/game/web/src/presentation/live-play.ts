@@ -1,5 +1,5 @@
 import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
-import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge } from '@multiverse/game-ui/badges';
+import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge } from '@multiverse/game-ui/badges';
 import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { liveEffects, type EffectNames } from './live-effects.ts';
@@ -258,6 +258,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const rows = lanes(player.player);
     return {
       id: seatHandle(player.player), name: name(player.player), ...commander(player.player), life: player.life, counters: badges(player), damage: damage(player.player),
+      keywords: player.keywords?.map(playerKeywordBadge) ?? [],
       designations: designations(player), cards: rows.flat().flatMap((lane) => lane.cards), battlefield: rows,
       // A command zone is public (CR 408.2): shown in the rail with this seat's board.
       zones: [{ ...command(`command:${seatHandle(player.player)}`, player.player), seat: seatHandle(player.player) }],
@@ -335,6 +336,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   return {
     player: {
       id: seatHandle(view.viewer), name: name(view.viewer), ...commander(view.viewer), life: viewer?.life ?? '0', counters: viewer ? badges(viewer) : [],
+      keywords: viewer?.keywords?.map(playerKeywordBadge) ?? [],
       designations: viewer ? designations(viewer) : [], zones: [command('command', view.viewer)], damage: damage(view.viewer),
       attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer, hint: '0',
       ...(viewer ? { pool: livePool(viewer, names) } : {}),

@@ -2714,12 +2714,13 @@ impl crate::StaticAbility {
                             )
                         };
                         condition.is_none()
+                            && !matches!(effect, ReplacementRule::Move { instead, .. } if !instead.entry_counters().is_empty())
                             && match effect {
                                 ReplacementRule::Move {
                                     affects: Scope::Source,
                                     from,
                                     to,
-                                    instead: Destination::Exile,
+                                    instead: Destination::Exile { .. },
                                 } => {
                                     self.functioning_zone == crate::FunctioningZone::Any
                                         && from.as_ref().is_none_or(public)
@@ -2734,7 +2735,7 @@ impl crate::StaticAbility {
                                         },
                                     from: None | Some(ZoneExpr::Battlefield),
                                     to: ZoneExpr::Graveyards,
-                                    instead: Destination::Exile,
+                                    instead: Destination::Exile { .. },
                                 } => on_battlefield && move_subject(filter),
                                 _ => false,
                             }

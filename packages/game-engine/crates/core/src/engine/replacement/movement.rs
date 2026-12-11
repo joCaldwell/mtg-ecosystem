@@ -394,7 +394,7 @@ fn move_candidates(
             target,
             from,
             to,
-            instead: Destination::Exile,
+            instead: Destination::Exile { .. },
         } = &effect.kind
             && *target == subject.id
             && zone_matches(subject.zone, from)
@@ -476,7 +476,7 @@ fn printed_move(
                         affects,
                         from,
                         to,
-                        instead: Destination::Exile,
+                        instead: Destination::Exile { .. },
                     },
             },
         condition: None,
@@ -528,7 +528,7 @@ pub(in crate::engine) fn paid_move_destination(
                 && txn.state.rules.effects.iter().any(|row| {
                     row.id == *effect
                         && matches!(&row.kind, ResolvedEffectKind::MoveReplacement {
-                            target, from, to, instead: Destination::Exile,
+                            target, from, to, instead: Destination::Exile { .. },
                         } if *target == before.object && zone_matches(before.zone, from) && zone_matches(proposed, to))
                 }));
         }

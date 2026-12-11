@@ -1344,13 +1344,18 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
         let player = body["instructions"][0]["node"]["do"]["player"].clone();
         let trigger = json!({"functioning_zone":"command", "program":body,
             "condition":{"event":{"pattern":{"event":"draws","player":{"player":"each_player"}}}}});
+        let rule = mtg_contracts::kir::StaticRule::PlayerKeywords {
+            player: mtg_contracts::kir::PlayerExpr::static_controller(),
+            keywords: vec![mtg_contracts::KeywordAbility::Hexproof],
+        };
+        let grant = json!({"functioning_zone":"command","effect":{"rule":{"rule":rule}}});
         activation["program"]["instructions"]
             .as_array_mut()
             .unwrap()
             .insert(
                 0,
                 json!({"op":"kernel","source_block":0,"node":{"do":{"verb":"create_emblem",
-                "player":player,"triggered":[trigger],"statics":[]}}}),
+                "player":player,"triggered":[trigger],"statics":[grant]}}}),
             );
         w.activated.push(jval(activation));
     });

@@ -1596,7 +1596,7 @@ impl Site<'_> {
             )) => slot.is_none() && one(amount),
             Some((
                 kir::Verb::Move {
-                    to: kir::Destination::Exile,
+                    to: kir::Destination::Exile { .. },
                     what,
                 },
                 None,

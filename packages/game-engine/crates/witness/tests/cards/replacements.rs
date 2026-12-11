@@ -261,7 +261,7 @@ fn counter_token_replacements_ordering_origin_apnap_and_concession() {
             .filter_map(|a| {
                 let c = a.counters()?;
                 (c.holder
-                    == CounterHolder::Permanent {
+                    == CounterHolder::Object {
                         object: g.obj(2),
                         controller: PlayerId(0),
                     })

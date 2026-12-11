@@ -987,6 +987,10 @@ fn valid_continuous_capture(
             // names ("whenever a creature attacks, it gets ...").
             SetExpr::One {
                 object: Ref::Target { .. } | Ref::EventObject { .. } | Ref::AttachedTo,
+            }
+            | SetExpr::LiveResult {
+                zone: mtg_contracts::kir::ResultZone::Stack,
+                ..
             } => {
                 // CR 400.7a: a spell's change carried to its permanent.
                 targets.len() == 1

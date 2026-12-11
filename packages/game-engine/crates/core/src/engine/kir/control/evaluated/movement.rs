@@ -141,7 +141,7 @@ fn reads_filter(what: &SetExpr) -> bool {
 fn move_zone(txn: &RulesTxn, object: ObjectId, to: &Destination) -> Result<Zone, String> {
     let owner = txn.state.rules.cards[&object.card].owner;
     Ok(match to {
-        Destination::Exile
+        Destination::Exile { .. }
         | Destination::ExileUntilSourceLeaves
         | Destination::ExileLinkedToSource => Zone::Exile,
         Destination::OwnerHand => Zone::Hand { owner },
@@ -788,7 +788,12 @@ fn commit_moves(
                 };
             }
             group
-                .map(|group| txn.commit_batch(cause, group))
+                .map(|group| match &to {
+                    Destination::Exile { counters } => {
+                        crate::engine::kir::commit_exile_moves(txn, cause, group, &live, counters)
+                    }
+                    _ => txn.commit_batch(cause, group),
+                })
                 .transpose()
         }
     })?;
