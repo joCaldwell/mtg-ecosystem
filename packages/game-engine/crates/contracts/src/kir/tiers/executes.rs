@@ -241,6 +241,7 @@ fn program(
         false,
         false,
         in_combat,
+        false,
     )
 }
 
@@ -254,6 +255,7 @@ fn validate_program(
     single_cost_object: bool,
     chosen_counter_removal: bool,
     in_combat: bool,
+    linked_type: bool,
 ) -> Result<(), String> {
     if p.functioning_zone != FunctioningZone::Stack
         || p.resolution != SpellResolution::Instructions
@@ -316,6 +318,7 @@ fn validate_program(
     validate_target_bindings(p, Some(context), modal)?;
     let env = kir::Env {
         in_combat,
+        linked_type,
         granted: false,
         context,
         source_zone,
@@ -1218,6 +1221,7 @@ fn activated(d: &Definition, a: &ActivatedAbility) -> Result<(), String> {
                 super::activation_cost_object(a),
                 a.cost.chosen_counter_removal().is_some(),
                 a.only_in_combat(),
+                false,
             )?;
         }
     }
@@ -1281,8 +1285,12 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     let kind = d.characteristics.kind;
     let pattern = a.condition.pattern();
     let key = a.condition.reporting_key();
-    kir::check_event(pattern, d.characteristics.is_attachment())
-        .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
+    kir::check_event(
+        pattern,
+        d.characteristics.is_attachment(),
+        kir::statics::entry_choice(d, false),
+    )
+    .map_err(|e| format!("cell:trigger:{key}:{e}"))?;
     if pattern
         .alternatives()
         .filter_map(kir::EventPattern::attack_defender)
@@ -1398,12 +1406,17 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
             {
                 return cell("trigger", "attachment_choice_requires_equipment");
             }
-            program(
+            validate_program(
                 p,
                 Context::Triggered,
                 a.functioning_zone,
                 Some(&a.condition),
                 d.entry_trigger_reads_x(a),
+                false,
+                false,
+                false,
+                a.condition.only_in_combat(),
+                kir::statics::entry_choice(d, false),
             )?;
         }
     }
@@ -2390,6 +2403,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                     d.cost_announces_x(),
                     d.modal_spell.is_some(),
                     super::spell_cost_object(variant),
+                    false,
                     false,
                     false,
                 )?;

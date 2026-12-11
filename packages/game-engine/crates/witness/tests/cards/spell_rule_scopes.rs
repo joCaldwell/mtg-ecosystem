@@ -62,12 +62,10 @@ fn a_spell_rule_reads_the_spell_as_it_is_cast() {
         "any; seed=70; 0H Urza's Incubator; 0H Colossal Dreadmaw; 0H Grizzly Bears; \
          0B Forest*3; libs Island*8",
     );
-    exec(&mut g, "play 0 pay=3,4,5 prio; choice");
-    let d = g.req();
-    let dino = mtg_contracts::kir::CreatureType::from_name("Dinosaur").unwrap();
-    let ans = d.pick_one(&Candidate::CreatureType { kind: dino }).unwrap();
-    g.reply(&d, ans);
-    exec(&mut g, "settle");
+    exec(
+        &mut g,
+        "play 0 pay=3,4,5 prio; choice; ctype Dinosaur; settle",
+    );
     assert_eq!(quote(&g, 1), cost(2, &[G, G]));
     assert_eq!(quote(&g, 2), cost(1, &[G]));
     g.checked_recoverable();
