@@ -1557,6 +1557,14 @@ pub(crate) fn validate_detached(d: &Definition) -> Result<(), String> {
 /// Every admission check after the source/AST pins, against the printed
 /// `source` when it is attached.
 fn admit(d: &Definition, source: Option<&serde_json::Value>) -> Result<(), String> {
+    admit_shape(d, source)?;
+    // The checker is the one authority on a definition's KIR: what
+    // [`kir::definition_tiers`] refuses is never admitted, so compile
+    // admission, catalog loading and the tier scan agree.
+    kir::definition_tiers(d).map(|_| ()).map_err(String::from)
+}
+
+fn admit_shape(d: &Definition, source: Option<&serde_json::Value>) -> Result<(), String> {
     // Scryfall's layout names the printed relationship of the two parts
     // (https://scryfall.com/docs/api/layouts); every other layout rejects.
     let layout = match source.map(|source| source["layout"].as_str()) {

@@ -1,5 +1,5 @@
 import type { ThrowScene, Pose } from './table-throw.ts';
-import { add, cross, dot, mul, turn, unit, type Vec } from './throw-solids.ts';
+import { add, cross, dot, mul, spin, turn, unit, type Vec } from './throw-solids.ts';
 
 type Pen = CanvasRenderingContext2D;
 type Body = ThrowScene['bodies'][number];
@@ -186,14 +186,24 @@ function drawBody(ctx: Pen, body: Body, pose: Pose, gap: number) {
   ctx.restore();
 }
 
-export function drawThrow(ctx: Pen, scene: ThrowScene, frame: number) {
+export function drawThrow(ctx: Pen, scene: ThrowScene, frame: number, exit: number) {
   const { width, height } = ctx.canvas;
   const scale = Math.min(width / (scene.width + 1), height / (scene.height + 1.5));
   ctx.resetTransform();
   ctx.clearRect(0, 0, width, height);
   ctx.setTransform(scale, 0, 0, scale, width / 2, height / 2 + 0.4 * scale);
-  const bodies = scene.bodies.map((body) => {
-    const pose = body.frames[frame] ?? body.frames.at(-1)!;
+  const bodies = scene.bodies.map((body, i) => {
+    let pose = body.frames[frame] ?? body.frames.at(-1)!;
+    if (exit > 0) {
+      // Lift, then sweep over the far edge. Stagger the pickup across the pool.
+      const [x, y, z] = pose.position;
+      const t = Math.max(0, Math.min(1, (exit - 0.14 * (i % 5) / 4) / 0.86));
+      const sweep = t * t;
+      pose = {
+        position: [x + (scene.width * 0.3 - x) * sweep, y - (y + height / (2 * scale) + 3) * sweep, z + 3 * t],
+        rotation: spin(pose.rotation, [0.4, 1, i % 2 ? 0.6 : -0.6], t * 2.4),
+      };
+    }
     return { body, pose, gap: drawShadow(ctx, body, pose) };
   });
   bodies.sort((a, b) => a.pose.position[2] - b.pose.position[2]);

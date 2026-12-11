@@ -1,6 +1,7 @@
 import type { PlayAdapter, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
 import type { PlaytestAction, PlaytestView, TableCard, TableRow, TokenPrinting, Zone } from "../../api/client.ts";
 import type { LibraryAction } from "./LibraryPanel.tsx";
+import { damageBadge } from "@multiverse/game-ui/badges";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
 import {
   COUNTER_LABELS, DAMAGE_KEY, SHARED_ZONES, allKept, counterBadge, counterLabel, hasCompanion, isPlaneswalker, openingOf, openingStateOf, opponentsOf,
@@ -10,6 +11,8 @@ import {
 
 /** Counter rows every card's panel offers; other known kinds are suggested by name. */
 const COMMON_COUNTERS: readonly string[] = ["p1p1", "m1m1", "loyalty", "generic"];
+/** The counter panel's marked-damage row: counter names are trimmed, so no counter has this key. */
+const MARKED_DAMAGE = " damage";
 /** A printed foretell keyword line (CR 702.143a), on the card or any face. */
 const FORETELL = /^Foretell\b/m;
 /** A face's printed abilities by kind: a line with a cost and colon is
@@ -111,6 +114,12 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
   const players = [{ seat: 0, name: seatName(view, 0) }, ...seats];
   const inGame = (seat: number) => seat === 0 || live(seat);
   const onBattlefield = (id: string) => f.zones.battlefield.includes(id);
+  /** A block mark is the player's to place, like an attack mark: permanents
+   * not attacking, on an attacker another player controls. */
+  const canBlock = (ids: readonly string[], attacker: string) => playing && onBattlefield(attacker) && f.objects[attacker].attacking !== null
+    && ids.every((id) => onBattlefield(id) && f.objects[id].attacking === null && f.objects[id].controller !== f.objects[attacker].controller);
+  const block = (ids: readonly string[], attackers: readonly string[] | null) =>
+    act({ type: "block", ids: inTableOrder(ids), attackers: attackers?.length ? inTableOrder(attackers) : null });
   /** An attack mark is the player's to place: any permanent on the
    * battlefield, whoever controls it (the playtest plays every seat). Which
    * may really attack is the engine's to judge. */
@@ -376,6 +385,14 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
           disabled: !ids.every((id) => canAttackSeat(id, seat)) || objs.every((o) => o.attacking === seat), onSelect: () => attack(ids, seat) })),
         ...(attacking ? [{ id: "attack-none", label: "Remove from combat", separated: true, onSelect: () => attack(ids, null) }] : []),
       ] });
+      // Blocks are marked per attacker: each toggles in or out of the first card's blocks.
+      const attackers = f.zones.battlefield.filter((id) => canBlock(ids, id));
+      const blocks = objs[0]!.blocking ?? [];
+      if (attackers.length) items.push({ id: "block", label: "Block", items: [
+        ...attackers.map((id): PlayMenuItem => ({ id: `block-${id}`, label: name(id), detail: blocks.includes(id) ? "Blocking" : undefined,
+          onSelect: () => block(ids, blocks.includes(id) ? blocks.filter((a) => a !== id) : [...blocks, id]) })),
+        ...(objs.some((o) => o.blocking) ? [{ id: "block-none", label: "Stop blocking", separated: true, onSelect: () => block(ids, null) }] : []),
+      ] });
       const others = players.filter(({ seat }) => seat !== side && objs.some((o) => o.controller !== seat));
       if (others.length) items.push({ id: "control", label: "Give control to", items: others.map(({ seat, name: who }) => ({
         id: `control-${seat}`, label: who, onSelect: () => giveControl(ids, seat) })) });
@@ -476,12 +493,15 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (ids.length === 1 && group.length > 1) items.push({ id: "all", label: `All ${group.length}`, separated: true, items: actionsFor(group, zone) });
       return items;
     },
+    cardDrops: playing,
     canDrag(id, zone) {
       return playing || (zone === "hand" && own("hand").includes(id));
     },
     canDrop(ids, place) {
       const moving = dropping(ids, place);
       if (!moving.length) return false;
+      // A drop on an attacker blocks it.
+      if (place.card) return canBlock(moving, place.card);
       if (!playing) return place.zone === "hand" && moving.every((id) => own("hand").includes(id));
       // A drag onto a player's seat declares those creatures as its attackers.
       const seat = seatOf(place.zone);
@@ -528,6 +548,10 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     move(ids, place: PlayPlace) {
       if (!adapter.canDrop!(ids, place)) return;
       const moving = dropping(ids, place);
+      if (place.card) {
+        if (moving.some((id) => (f.objects[id].blocking ?? []).join() !== place.card)) block(moving, [place.card]);
+        return;
+      }
       const seat = seatOf(place.zone);
       if (seat !== null) {
         // A whole stack may split between seats: the host asks how many.
@@ -586,11 +610,18 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         const counters = f.objects[id]?.counters ?? {};
         const own = Object.keys(counters).filter((key) => counters[key] !== 0);
         const keys = [...own, ...COMMON_COUNTERS.filter((key) => !own.includes(key))];
-        return keys.map((key) => ({ ...counterBadge(key, counters[key] ?? 0, true), short: counterLabel(key) }));
+        // Marked damage steps beside the counters, on the battlefield only.
+        return [...(onBattlefield(id) ? [{ ...damageBadge(f.objects[id].damage ?? 0, true), key: MARKED_DAMAGE }] : []),
+          ...keys.map((key) => ({ ...counterBadge(key, counters[key] ?? 0, true), short: counterLabel(key) }))];
       },
       otherCounters: (Object.keys(COUNTER_LABELS) as CounterKind[]).filter((key) => !COMMON_COUNTERS.includes(key))
         .map((key) => ({ key, label: COUNTER_LABELS[key] })),
       adjustCounter(ids: readonly string[], key: string, delta: number) {
+        if (key === MARKED_DAMAGE) {
+          const marked = ids.filter((id) => exists(id) && onBattlefield(id) && (delta > 0 || f.objects[id].damage));
+          if (marked.length) act({ type: "damage", ids: marked, delta });
+          return;
+        }
         const live = ids.filter((id) => exists(id) && (delta > 0 || Object.hasOwn(f.objects[id].counters, key)));
         if (live.length) act({ type: "counter", ids: live, name: key, delta });
       },

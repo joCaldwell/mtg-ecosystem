@@ -3,6 +3,7 @@ import { PLAY_DRAG_TYPE, PlayContext, usePlay, type PlayContextValue, type PlayT
 import { useDrop } from './play-drop.tsx';
 import { attachmentTree, bandSeats, boardSeats, candidateSplit, decodeHandles, fitLane, groupCards, guardAdapter, tappedParts, liveSelection, markGroups, viewerModel, type PlayAdapter, type PlayCard, type PlayDrawer, type PlayEffect, type PlayFace, type PlayLane, type PlayMenuItem, type PlayMenuTarget, type PlayPile, type PlaySeat, type PlaySettings, type PlayTableModel, type PlayZone } from './play-model.ts';
 import { PlayRollNotice, type PlayRollOutcome } from './PlayRollNotice.tsx';
+import { TableDice } from './TableThrow.tsx';
 import { PlayCounterPanel } from './PlayCounters.tsx';
 import { PlayCardView, PlayFaceView, preloadFaces } from './PlayCard.tsx';
 import { PlaySeatView } from './PlaySeat.tsx';
@@ -354,6 +355,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const rollSeat = sourceBoard ?? rollNotice?.outcome.seat;
   const rollAnchor = sourceCard && !opening && (sourceBoard === rollBoard || model.stack?.cards.some((card) => card.id === sourceCard))
     ? sourceCard : null;
+  const [landedDiceId, setLandedDiceId] = useState<number | null>(null);
   const [rollAnnouncement, setRollAnnouncement] = useState<{ id: number; message: string } | null>(null);
   const announceRoll = useCallback((id: number, message: string) => {
     setRollAnnouncement((previous) => previous?.id === id ? previous : { id, message });
@@ -540,9 +542,15 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
           <div className={styles.piles} data-dim={board && !model.piles.every((pile) => pile.seat === board.id) ? '' : undefined}>{model.piles.map((pile) => <PileView key={pile.id} pile={pile}
             open={Boolean(overlay) && overlayPlacement !== 'dock' && overlayAnchor === pile.id} />)}</div>
         </aside>
+        {rollNotice !== undefined && <TableDice result={rollNotice?.outcome} landedId={landedDiceId}
+          onLand={(id) => {
+            setLandedDiceId(id);
+            if (rollNotice?.outcome.id === id) rollNotice.onLand?.(id);
+          }}
+          onClear={(id) => { if (rollNotice?.outcome.id === id) rollNotice.onDone(id); }} />}
         {rollNotice && <PlayRollNotice key={rollNotice.outcome.id} frame={layout} outcome={rollNotice.outcome}
           anchor={rollAnchor} dockSeat={rollSeat} early={rollNotice.early} announce={announceRoll}
-          onLand={rollNotice.onLand} onDone={rollNotice.onDone} />}
+          diceLanded={landedDiceId === rollNotice.outcome.id} onLand={rollNotice.onLand} onDone={rollNotice.onDone} />}
         {rollNotice !== undefined && <div className={styles.rollAnnouncement} role="status" aria-live="polite" aria-atomic="true">
           {rollAnnouncement && <span key={rollAnnouncement.id}>{rollAnnouncement.message}</span>}
         </div>}
