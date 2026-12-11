@@ -1727,7 +1727,11 @@ impl Site<'_> {
                 Cond::Exists {
                     set: SetExpr::Revealed {
                         var,
-                        filter: crate::operands::lower_card_filter(&is.filter)?,
+                        filter: if self.context == Context::Triggered {
+                            crate::operands::lower_linked_card_filter(&is.filter)?
+                        } else {
+                            crate::operands::lower_card_filter(&is.filter)?
+                        },
                         except: None,
                     },
                 }

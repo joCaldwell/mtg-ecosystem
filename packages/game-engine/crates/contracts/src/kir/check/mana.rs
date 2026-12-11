@@ -451,6 +451,7 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
         ManaProduction::Repeated { symbols, count } => {
             let env = Env {
                 in_combat: false,
+                linked_type: false,
                 granted: false,
                 context: Context::Activated,
                 source_zone: FunctioningZone::Battlefield,

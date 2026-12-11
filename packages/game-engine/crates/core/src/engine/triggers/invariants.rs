@@ -41,7 +41,11 @@ impl RulesTxn {
         ability: EffectiveTriggerAbility,
         controller: PlayerId,
         death_controller: Option<PlayerId>,
-        evidence: (&TriggerEventWitness, &BTreeSet<EventObjectRole>),
+        evidence: (
+            &TriggerEventWitness,
+            &BTreeSet<EventObjectRole>,
+            Option<&ObjectBefore>,
+        ),
     ) -> Result<(), String> {
         validate_trigger_witness(
             self,
@@ -402,8 +406,13 @@ fn validate_trigger_witness(
     ability: EffectiveTriggerAbility,
     controller: PlayerId,
     death_controller: Option<PlayerId>,
-    evidence: (&TriggerEventWitness, &BTreeSet<EventObjectRole>),
+    (witness, handle_roles, source_facts): (
+        &TriggerEventWitness,
+        &BTreeSet<EventObjectRole>,
+        Option<&ObjectBefore>,
+    ),
 ) -> Result<(), String> {
+    let evidence = (witness, handle_roles);
     let definition = txn.effective_trigger(key, ability)?;
     // CR 107.3m: a suspended entry trigger that may read the spell's X
     // keeps the exact entry row it reads; a token's entry has none.
@@ -419,7 +428,18 @@ fn validate_trigger_witness(
             _ => return Err("snapshot entry X trigger without its entry".into()),
         }
     }
-    let pattern = definition.condition.pattern();
+    // CR 607.2d: the source's linked chosen type as it was when the event
+    // triggered the ability.
+    let linked = source_facts
+        .and_then(|facts| facts.entry_selection)
+        .and_then(|selection| selection.chosen_type())
+        .map(|chosen| {
+            definition
+                .condition
+                .pattern()
+                .with_source_choice(Some(&chosen))
+        });
+    let pattern = linked.as_ref().unwrap_or(definition.condition.pattern());
     let mut alternatives = pattern.alternatives();
     let first = alternatives.next().ok_or("missing trigger event")?;
     let check = |pattern| {
@@ -1709,7 +1729,11 @@ fn check_trigger_entry(
             *ability,
             controller,
             entry.death_controller,
-            (witness, &binding.handle_roles()),
+            (
+                witness,
+                &binding.handle_roles(),
+                entry.source_facts.as_ref(),
+            ),
         )?;
     }
     let checked = check_trigger_occurrence(txn, event, witness, entry.source, *ability)
@@ -1853,7 +1877,11 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
                     trigger.ability,
                     trigger.controller,
                     trigger.death_controller,
-                    (&trigger.witness, &trigger.binding.handle_roles()),
+                    (
+                        &trigger.witness,
+                        &trigger.binding.handle_roles(),
+                        trigger.source_facts.as_ref(),
+                    ),
                 )?;
             }
             txn.validate_match_condition(&instance, trigger.match_condition.as_ref())?;

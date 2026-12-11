@@ -207,6 +207,7 @@ pub(super) fn kir_check(
     let (single_cost_object, chosen_counter_removal) = (false, false);
     let env = Env {
         in_combat,
+        linked_type: false,
         granted,
         context,
         source_zone,
