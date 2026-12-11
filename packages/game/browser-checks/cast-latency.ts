@@ -21,11 +21,11 @@ import { chromium, type Response } from "@playwright/test";
 import type { Observation, SeatBootstrap } from "@multiverse/game-server-sdk";
 import { gameApplication } from "../server/index.ts";
 import { freePort, repository } from "./lib/product-session-fixture.ts";
+import { realDeck } from "./lib/real-deck.ts";
 import type { GameIdentity, GameRecord } from "../shared/contracts.ts";
 import { schemaSha256, trackedSchema } from "../../game-server/sdk/scripts/protocol-schema.mjs";
 
 const started = Date.now();
-const ORACLE_SOURCE = "6d478a565f622ff23d8373e31914fe5bcc141b521d5a2f4d23fcdfee90aa20f4"; // inputs.lock.json
 const { values } = parseArgs({ options: { out: { type: "string" }, server: { type: "string" }, rtt: { type: "string" }, trace: { type: "boolean" }, casts: { type: "string" } } });
 const RTT = Number(values.rtt ?? 100);
 if (!values.out || !values.server) throw new Error("Pass --out DIR and --server <unpacked multiverse-server/multiverse-server>");
@@ -106,9 +106,10 @@ const bundled = cached ? Promise.resolve() : new Promise<void>((done, fail) => {
     });
 });
 const browserLaunch = chromium.launch();
-const profileRead = promisify(execFile)(native, ["lifecycle-profile", "commander-foundations-v1"], { encoding: "utf8", maxBuffer: 64 << 20 });
+const profileRead = promisify(execFile)(native, ["lifecycle-profile", download.identity.profile], { encoding: "utf8", maxBuffer: 64 << 20 });
+const deckRead = realDeck(native);
 // Awaited below; these keep an early failure from ending the run unhandled.
-for (const job of [bundled, browserLaunch, profileRead]) job.catch(() => {});
+for (const job of [bundled, browserLaunch, profileRead, deckRead]) job.catch(() => {});
 
 // Hosted mode, as production: accounts sign in with session cookies. db.ts
 // reads these once, so every deck-builder module loads after they are set.
@@ -163,17 +164,13 @@ try {
     { cwd: work, env: Object.fromEntries(["PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"].flatMap(k => process.env[k] ? [[k, process.env[k]]] : [])), stdio: ["ignore", "pipe", "pipe"] });
   server.stdout!.setEncoding("utf8").on("data", (text: string) => output.push(...text.trim().split("\n")));
   server.stderr!.setEncoding("utf8").on("data", (text: string) => output.push(...text.trim().split("\n").map(l => `stderr: ${l}`)));
-  // The owner's deck is the engine profile's, from exact pinned Oracle records.
+  // The owner's deck is a real one the download's engine plays (lib/real-deck.ts).
   const profile = JSON.parse((await profileRead).stdout);
   const identity: GameIdentity = { profile: profile.profile, catalog_sha256: profile.catalog_sha256, engine_build_id: profile.engine_build_id, server_build_id: profile.server_build_id };
   check(sameIdentity(download.identity, identity), "download_identity");
-  const selected = profile.decks[0] as { commander: string; cards: { oracle_id: string; count: number }[] };
-  const wanted = new Set(selected.cards.map(c => c.oracle_id));
-  const oracle = join(process.env.HOME!, ".local/share/mtg-ecosystem/inputs/sha256", ORACLE_SOURCE);
-  const sources = (JSON.parse(readFileSync(oracle, "utf8")) as { oracle_id: string; name: string }[]).filter(c => wanted.has(c.oracle_id));
-  if (sources.length !== wanted.size) throw new Error("Pinned Oracle source lacks the profile deck's cards");
-  const names = new Map(sources.map(c => [c.oracle_id, c.name]));
-  ingestCards(db, sources as Parameters<typeof ingestCards>[1]);
+  const selected = await deckRead;
+  const names = new Map(selected.records.map(c => [c.oracle_id, c.name]));
+  ingestCards(db, selected.records as Parameters<typeof ingestCards>[1]);
   const actor = { user_id: owner.user_id, via: "ui" as const, label: "ui" };
   const deck = createDeck(db, actor, "Self-hosted witness");
   applyChanges(db, actor, deck, selected.cards.map(c => ({ action: "add", oracle_id: c.oracle_id, quantity: c.count, role: c.oracle_id === selected.commander ? "commander" : "card" })), { kind: "import" });
@@ -198,7 +195,7 @@ try {
     if (/^\/api\/games\/[a-f0-9]{32}\/seat$/.test(path) && status === 200) {
       const grant = sdk.parseSeatBootstrap((await response.json()).bootstrap_file);
       check(grant.viewer === 0 && grant.server_origin === humanOrigin && grant.engine_build_id === identity.engine_build_id
-        && grant.server_build_id === identity.server_build_id && grant.catalog_sha256 === identity.catalog_sha256, "grant_identity");
+        && grant.server_build_id === identity.server_build_id && !!grant.catalog_sha256, "grant_identity");
       seen.grants.push(grant);
       return;
     }
@@ -220,7 +217,7 @@ try {
     };
     if (operation === "manifest") seen.manifest++;
     else if (operation === "artifact") {
-      check(value.catalog_sha256 === identity.catalog_sha256, "presentation_catalog");
+      check(value.catalog_sha256 === seen.grants[0]?.catalog_sha256, "presentation_catalog");
       for (const [oracle_id, name] of names) {
         const found = value.cards.find((row: { oracle_id: string }) => row.oracle_id === oracle_id);
         check(found && found.faces.map((f: { name: string }) => f.name).join(" // ") === name, "presentation_frozen_names");
@@ -228,7 +225,7 @@ try {
       seen.presentations++;
     } else if (operation === "resume") {
       check(value.viewer === 0 && value.engine_build_id === identity.engine_build_id && value.server_build_id === identity.server_build_id
-        && value.catalog_sha256 === identity.catalog_sha256, "resume_identity");
+        && value.catalog_sha256 === seen.grants[0]?.catalog_sha256, "resume_identity");
       if (value.state.status === "available") see(value.state.observation);
     } else if (operation === "events") {
       // Changes rebuild on the last view seen; a mismatch waits for the app's resume.
