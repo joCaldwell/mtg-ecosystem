@@ -44,3 +44,23 @@
 @media (prefers-reduced-motion: no-preference) {
   .throw, .panel { transition: opacity 180ms ease-out; }
 }
+
+.clear {
+  position: absolute;
+  grid-area: field;
+  inset-inline-end: 0;
+  inset-block-end: 0;
+  z-index: 29;
+  display: flex;
+  align-items: center;
+  gap: .375rem;
+  padding: .45rem .75rem;
+  background: var(--game-surface);
+  color: var(--game-soft);
+  border: 1px solid var(--game-control-line);
+  border-radius: 2rem;
+  box-shadow: 0 2px 8px rgb(0 0 0 / .4);
+  cursor: pointer;
+}
+.clear:hover { color: var(--game-text); background: var(--game-raised); }
+.throw[data-toss="dice"] ~ .panel[data-roll-placement="table"] { inset-block-end: 3.25rem; }
