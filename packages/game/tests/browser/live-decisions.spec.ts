@@ -7,7 +7,7 @@ import type { Decision, SeatResume } from '@multiverse/game-server-sdk';
 // App/SDK/journal composition, never native rules or source-backed reachability.
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
-const deck = { commander: catalog.definitions[0].oracle_id, cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
+const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
 async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { consume?: number; step?: string; aimed?: boolean; late?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;

@@ -11,7 +11,7 @@ import opening from '../current-opening.ts';
 // would publish this game.
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
-const deck = { commander: catalog.definitions[0].oracle_id, cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
+const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const presentation = readFileSync(new URL('../../fixtures/foundations-opening/presentation.json', import.meta.url));
 const presentationSha = createHash('sha256').update(presentation).digest('hex');
 // LOG_SHOTS=<dir> saves review screenshots (and lets card art load).

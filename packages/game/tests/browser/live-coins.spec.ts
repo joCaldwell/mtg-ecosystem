@@ -11,7 +11,7 @@ const frozen = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtu
 const card = frozen.source;
 const handle = 'v0-o150';
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
-const deck = { commander: catalog.definitions[0].oracle_id, cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
+const deck = { commanders: [catalog.definitions[0].oracle_id], cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const shots = process.env.COIN_SHOTS;
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' });
