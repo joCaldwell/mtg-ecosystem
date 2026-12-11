@@ -58,6 +58,7 @@ fn granted_hybrid_counted_and_conditional_mana_planning() {
     let granted = vec![VisibleGrantedAbility {
         id: grant.clone(),
         ability: ab,
+        text: None,
     }];
     let mut forest = land(&c, "Forest", 3);
     forest.granted_abilities = granted.clone();

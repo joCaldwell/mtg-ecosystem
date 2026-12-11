@@ -37,10 +37,10 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   };
   const { key, server } = pair();
   const calls: string[] = [], stops: string[] = [];
-  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, outcome: null };
+  let status: NativeGameStatus = { identity, consumers: ["running", "running", "running"], human_waiting_since: null, human_clock_expired: false, outcome: null, catalog_sha256: "c".repeat(64) };
   const local: NativeGameAdapter = {
     identity, lifecycle_qualified: true,
-    async admit(d) { calls.push("admit"); return { state: "supported", identity, deck_sha256: d.sha256, launch_ready: true }; },
+    async admit(d) { calls.push("admit"); return { state: "supported", identity, decks: d.map(deck => deck.cards) }; },
     async ensure(game) { calls.push(`ensure:${game.id}`); },
     async status() { return status; },
     async stop(_game, reason) { stops.push(reason); },
@@ -69,9 +69,10 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
   }
   const api = (path: string, init: RequestInit = {}) => fetch(base + path, { ...init, headers: { "Content-Type": "application/json", Origin: base, ...init.headers } });
   const revision = () => (db.prepare("SELECT revision FROM decks WHERE id=?").get(deck) as { revision: number }).revision;
+  const seats = () => Array.from({ length: 4 }, () => ({ deck_id: deck, expected_revision: revision() }));
   const record = (id: string) => JSON.parse((db.prepare("SELECT record_json FROM game_launches WHERE id=?").get(id) as { record_json: string }).record_json) as GameRecord;
   return {
-    db, deck, key, server, base, api, revision, record, calls, stops, logs, updates, connect, pair, local,
+    db, deck, key, server, base, api, revision, seats, record, calls, stops, logs, updates, connect, pair, local,
     /** Resolves once the server said hello and the site holds its adapter. */
     online: async (id: string) => { await until(() => (db.prepare("SELECT last_seen_at FROM game_servers WHERE id=?").get(id) as { last_seen_at: string | null }).last_seen_at !== null, "hello"); await new Promise(r => setTimeout(r, 50)); },
     setStatus: (s: Partial<NativeGameStatus>) => { status = { ...status, ...s }; },
@@ -86,10 +87,10 @@ async function fixture(limits: Partial<Record<keyof typeof RELAY_LIMITS, number>
 test("an owner's game runs on their server over the relay, pauses while it is away and resumes the same match", async () => {
   const f = await fixture();
   try {
-    const launch = () => f.api("/api/games", { method: "POST", body: JSON.stringify({ deck_id: f.deck, expected_revision: f.revision(), request_id: "self_hosted_launch_01", server_id: f.server.id }) });
+    const launch = () => f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_launch_01", server_id: f.server.id }) });
     // Away servers admit nothing; a foreign or malformed server is 404.
     assert.equal((await launch().then(r => r.json())).admission.reason, "native_unavailable");
-    assert.equal((await f.api("/api/games", { method: "POST", body: JSON.stringify({ deck_id: f.deck, expected_revision: f.revision(), request_id: "self_hosted_launch_02", server_id: "f".repeat(32) }) })).status, 404);
+    assert.equal((await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_launch_02", server_id: "f".repeat(32) }) })).status, 404);
     const bridge = f.connect();
     await until(async () => (await launch().then(r => r.json())).game?.state === "active", "launch");
     const game = (await f.api("/api/games").then(r => r.json())).games[0] as GameRecord;
@@ -160,7 +161,7 @@ test("think time runs on the site's clock, whatever the server's clock says", as
   try {
     f.connect();
     await f.online(f.server.id);
-    const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ deck_id: f.deck, expected_revision: f.revision(), request_id: "self_hosted_clock_01", server_id: f.server.id }) }).then(r => r.json());
+    const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_clock_01", server_id: f.server.id }) }).then(r => r.json());
     const id = launched.game.id as string;
     await until(() => f.record(id).state === "active", "active");
     // A server clock an hour ahead is neither invalid status nor a long wait.
@@ -199,7 +200,7 @@ test("the Servers view shows status and games; pause, restart and remove act on 
     assert.deepEqual(await f.api(`/api/games/servers/${f.server.id}/restart`, { method: "POST", body: "{}" }).then(r => r.json()), { restarted: false });
     f.connect();
     await f.online(f.server.id);
-    const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ deck_id: f.deck, expected_revision: f.revision(), request_id: "self_hosted_view_01", server_id: f.server.id }) }).then(r => r.json());
+    const launched = await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: "self_hosted_view_01", server_id: f.server.id }) }).then(r => r.json());
     const id = launched.game.id as string;
     await until(() => f.record(id).state === "active", "active");
     servers = (await view()).servers;
@@ -237,7 +238,7 @@ test("the owner ends a game with no result and removes it, an away server catchi
   const f = await fixture();
   try {
     const launch = async (request: string) => {
-      const id = (await f.api("/api/games", { method: "POST", body: JSON.stringify({ deck_id: f.deck, expected_revision: f.revision(), request_id: request, server_id: f.server.id }) }).then(r => r.json())).game.id as string;
+      const id = (await f.api("/api/games", { method: "POST", body: JSON.stringify({ seats: f.seats(), request_id: request, server_id: f.server.id }) }).then(r => r.json())).game.id as string;
       await until(() => f.record(id).state === "active", "active"); return id;
     };
     const end = (id: string) => f.api(`/api/games/${id}/end`, { method: "POST", body: "{}" });

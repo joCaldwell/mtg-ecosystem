@@ -1,13 +1,14 @@
 //! The bulk catalog shipped beside the server: the pool of the hosted dynamic
 //! profile (`mtg_core::HOSTED_DYNAMIC_PROFILE`). The SHA-256 of its
 //! `manifest.json` is that profile's `catalog_sha256`.
+use mtg_contracts::Color;
 use mtg_contracts::{
     Catalog,
     bulk_catalog::{BulkArtifact, MANIFEST_MAX_BYTES, read_bulk_file},
 };
-use mtg_core::{DeckRole, Decklist, DynamicDeckEntry, inspect_dynamic_deck};
+use mtg_core::{DeckEntry, DeckRole, Decklist, DynamicDeckEntry, inspect_dynamic_deck};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -55,11 +56,80 @@ fn admissible(artifact: &BulkArtifact, decks: &[Decklist; 4]) -> Result<(), Stri
 /// A dynamic match's catalog is exactly the shipped bulk catalog's projection
 /// of its admissible decks.
 pub fn verify(catalog: &Catalog, decks: &[Decklist; 4]) -> Result<(), String> {
-    let directory = directory()?;
-    let artifact = load(&directory, None)?;
-    if projection(&artifact, &directory, decks)? != *catalog {
+    if project(None, decks)? != *catalog {
         return Err("catalog is not the bulk projection of its decks".into());
     }
+    Ok(())
+}
+
+/// The projection of `decks` from the shipped bulk catalog whose manifest
+/// digest is `pin`, when given; one load.
+pub fn project(pin: Option<&str>, decks: &[Decklist; 4]) -> Result<Catalog, String> {
+    let directory = directory()?;
+    projection(&load(&directory, pin)?, &directory, decks)
+}
+
+/// A bot's precon: each main-deck card the engine cannot play becomes a basic
+/// land of the commander's colour identity, taking the colours in turn in
+/// WUBRG order, or Wastes for a colourless commander. A deck whose commander
+/// cannot be inspected is left for admission to refuse.
+pub fn fill(artifact: &BulkArtifact, deck: &mut Decklist) -> Result<(), String> {
+    let inspection = inspect_dynamic_deck(artifact, &rows(deck))?;
+    let Some(identity) = inspection.commander_color_identity else {
+        return Ok(());
+    };
+    let removed = inspection
+        .card_gaps
+        .iter()
+        .filter(|gap| gap.role == DeckRole::Main)
+        .map(|gap| gap.oracle_id.as_str())
+        .collect::<BTreeSet<_>>();
+    let mut count = 0;
+    let mut cards = BTreeMap::new();
+    for row in &deck.cards {
+        if removed.contains(row.oracle_id.as_str()) {
+            count += row.count;
+        } else {
+            *cards.entry(row.oracle_id.clone()).or_insert(0) += row.count;
+        }
+    }
+    let names = [
+        (Color::W, "Plains"),
+        (Color::U, "Island"),
+        (Color::B, "Swamp"),
+        (Color::R, "Mountain"),
+        (Color::G, "Forest"),
+    ]
+    .into_iter()
+    .filter(|(color, _)| identity.contains(color))
+    .map(|(_, name)| name)
+    .collect::<Vec<_>>();
+    let names = if names.is_empty() {
+        vec!["Wastes"]
+    } else {
+        names
+    };
+    let catalog = artifact.catalog().catalog();
+    let basics = names
+        .iter()
+        .map(|name| {
+            catalog
+                .definitions
+                .iter()
+                .find(|d| d.name == *name && d.characteristics.basic)
+                .map(|d| d.oracle_id.clone())
+                .ok_or_else(|| format!("{name} is not in the bulk catalog"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for slot in 0..count as usize {
+        *cards
+            .entry(basics[slot % basics.len()].clone())
+            .or_insert(0) += 1;
+    }
+    deck.cards = cards
+        .into_iter()
+        .map(|(oracle_id, count)| DeckEntry { oracle_id, count })
+        .collect();
     Ok(())
 }
 
