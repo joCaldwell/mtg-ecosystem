@@ -298,9 +298,13 @@ pub struct BulkCardFacts {
 pub enum PartnerAbility {
     Partner,
     /// "Partner—[text]": pairs only with the same text.
-    Variant { text: String },
+    Variant {
+        text: String,
+    },
     /// "Partner with [name]".
-    With { name: String },
+    With {
+        name: String,
+    },
     ChooseABackground,
     DoctorsCompanion,
 }

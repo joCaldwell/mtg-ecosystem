@@ -9,7 +9,7 @@ import type { Database } from "../sqlite.ts";
 import { getPower } from "./power.ts";
 import { getBrief } from "./brief.ts";
 import { getDeck } from "./service.ts";
-import { roleEligibility } from "./roles.ts";
+import { commanderPair, isBackground, roleEligibility } from "./roles.ts";
 
 export interface Finding {
   key: string;
@@ -18,25 +18,6 @@ export interface Finding {
   detail: string;
   oracle_id?: string;
   card_name?: string;
-}
-
-const PARTNER_MARKERS = [
-  "partner", // Partner, Partner with X, partner keyword text
-  "friends forever",
-  "choose a background",
-];
-
-// Doctor's companion needs the ability on only one commander. The other must
-// be a legendary creature with exactly the Time Lord and Doctor subtypes.
-// https://magic.wizards.com/en/news/feature/magic-the-gathering-doctor-who-release-notes
-export function isDoctorPair(cards: { type_line: string; oracle_text: string }[]): boolean {
-  const legendaryCreature = (c: (typeof cards)[0]) =>
-    /\bLegendary\b/.test(c.type_line.split(" — ")[0]) &&
-    /\bCreature\b/.test(c.type_line.split(" — ")[0]);
-  return cards.length === 2 && cards.every(legendaryCreature) && cards.some((c, i) =>
-    /^Doctor['’]s companion(?: \(|$)/mi.test(c.oracle_text) &&
-    cards[1 - i].type_line.split(" — ")[1]?.trim() === "Time Lord Doctor"
-  );
 }
 
 const cardCount = (n: number) => `${n} ${n === 1 ? "card" : "cards"}`;
@@ -77,8 +58,9 @@ function readChecks(db: Database, actor: Actor, deckId: number): Finding[] {
       detail: "The deck has no card in the command zone.",
     });
   }
+  const pair = commanders.length === 2 ? commanderPair(commanders[0], commanders[1]) : null;
   for (const c of commanders) {
-    if (!roleEligibility(c).can_be_commander) {
+    if (!roleEligibility(c).can_be_commander && !(pair === "background" && isBackground(c))) {
       findings.push({
         key: `commander_ineligible:${c.oracle_id}`,
         severity: "error",
@@ -89,16 +71,13 @@ function readChecks(db: Database, actor: Actor, deckId: number): Finding[] {
       });
     }
   }
-  if (commanders.length === 2) {
-    const text = (c: (typeof commanders)[0]) => c.oracle_text.toLowerCase();
-    if (!isDoctorPair(commanders) && !commanders.every((c) => PARTNER_MARKERS.some((m) => text(c).includes(m)))) {
-      findings.push({
-        key: "commander_pair",
-        severity: "warn",
-        title: "Commander pair may be illegal",
-        detail: `${commanders[0].name} + ${commanders[1].name}: this pairing was not recognized. Verify the exact pairing rule; this check does not cover every pairing ability.`,
-      });
-    }
+  if (commanders.length > 2 || commanders.length === 2 && !pair) {
+    findings.push({
+      key: "commander_pair",
+      severity: "error",
+      title: commanders.length > 2 ? "More than two commanders" : "These commanders can't be partners",
+      detail: `${commanders.map(c => c.name).join(" + ")}: two commanders need a shared partner ability, Partner with each other, a Background, or Doctor's companion with a Doctor.`,
+    });
   }
 
   for (const v of computed.identity_violations) {

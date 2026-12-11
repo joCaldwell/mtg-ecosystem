@@ -135,14 +135,24 @@ fn dynamic_pairing_and_headless_tier_policy() {
     let okaun = named("Okaun", cr, "Partner with Zndrsplt", &[]);
     for (other, paired) in [("Zndrsplt", true), ("Krark", false)] {
         let them = named(other, cr, "Partner with Okaun (When this enters.)", &[]);
-        assert_eq!(commander_pair(&okaun, &them).is_ok_and(|p| p.is_some()), paired);
+        assert_eq!(
+            commander_pair(&okaun, &them).is_ok_and(|p| p.is_some()),
+            paired
+        );
     }
     let background = facts("Legendary Enchantment — Background", "", &[]);
     assert_eq!(
         commander_pair(&facts(cr, "Choose a Background", &[]), &background),
         Ok(Some(CommanderPairing::Background))
     );
-    assert!(facts("Legendary Planeswalker — Ashiok", "Ashiok can be your commander.", &[]).commander);
+    assert!(
+        facts(
+            "Legendary Planeswalker — Ashiok",
+            "Ashiok can be your commander.",
+            &[]
+        )
+        .commander
+    );
     let comp = facts(
         cr,
         "Doctor's companion (You can have two commanders if the other is the Doctor.)",
@@ -416,7 +426,11 @@ fn hosted_pod_seats_a_partner_pair() {
     let mut cfg = MatchConfig::for_profile(&prof.name, [3; 32], PlayerId(0)).unwrap();
     cfg.profile = HOSTED_DYNAMIC_PROFILE.into();
     let deck = &mut cfg.decks[0];
-    let second = prof.commanders.iter().find(|id| !deck.commanders.contains(id)).unwrap();
+    let second = prof
+        .commanders
+        .iter()
+        .find(|id| !deck.commanders.contains(id))
+        .unwrap();
     deck.cards.iter_mut().find(|r| r.count > 1).unwrap().count -= 1;
     deck.cards.push(DeckEntry {
         oracle_id: second.clone(),
@@ -425,11 +439,21 @@ fn hosted_pod_seats_a_partner_pair() {
     deck.commanders.push(second.clone());
     let pair = deck.commanders.clone();
     let mut cat = prof.catalog().clone();
-    let held = |id: &String| cfg.decks.iter().flat_map(|d| &d.cards).any(|r| r.oracle_id == *id);
+    let held = |id: &String| {
+        cfg.decks
+            .iter()
+            .flat_map(|d| &d.cards)
+            .any(|r| r.oracle_id == *id)
+    };
     cat.definitions.retain(|d| held(&d.oracle_id));
     let unpaired = validate_pod(&cat, &cfg);
-    for d in cat.definitions.iter_mut().filter(|d| pair.contains(&d.oracle_id)) {
-        let mut source: serde_json::Value = serde_json::from_str(&d.provenance.source_json).unwrap();
+    for d in cat
+        .definitions
+        .iter_mut()
+        .filter(|d| pair.contains(&d.oracle_id))
+    {
+        let mut source: serde_json::Value =
+            serde_json::from_str(&d.provenance.source_json).unwrap();
         let text = format!("{}\nPartner", source["oracle_text"].as_str().unwrap());
         source["oracle_text"] = text.clone().into();
         d.provenance.source_json = source.to_string();
@@ -439,6 +463,9 @@ fn hosted_pod_seats_a_partner_pair() {
         d.provenance.source_sha256 = sha256(d.provenance.source_json.as_bytes());
     }
     let pod = validate_pod(&cat, &cfg).unwrap();
-    assert!(matches!(unpaired, Err(MatchAdmissionError::UnsupportedCommander { .. })));
+    assert!(matches!(
+        unpaired,
+        Err(MatchAdmissionError::UnsupportedCommander { .. })
+    ));
     assert_eq!(pod.physical_config().commanders.len(), 5);
 }

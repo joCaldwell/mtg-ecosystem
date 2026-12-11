@@ -20,7 +20,7 @@ function counterName(counter: Counter): string {
 
 function costTitle(action: CostAction): string {
   if (typeof action === 'string')
-    return { discard: 'Discard', return_to_hand: 'Return to hand', sacrifice: 'Sacrifice', tap: 'Tap' }[action] + ' to pay a cost';
+    return { discard: 'Discard', return_to_hand: 'Return to hand', reveal: 'Reveal', sacrifice: 'Sacrifice', tap: 'Tap' }[action] + ' to pay a cost';
   if ('exile' in action) return `Exile from your ${action.exile.from} to pay a cost`;
   const { amount, counter } = action.place_counters;
   return `Put ${amount} ${counterName(counter)} counter${amount === '1' ? '' : 's'} to pay a cost`;

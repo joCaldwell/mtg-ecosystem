@@ -80,7 +80,10 @@ fn unique_rows(deck: &Decklist) -> bool {
         .iter()
         .map(|row| &row.oracle_id)
         .collect::<std::collections::BTreeSet<_>>();
-    let commanders = deck.commanders.iter().collect::<std::collections::BTreeSet<_>>();
+    let commanders = deck
+        .commanders
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>();
     deck.cards.len() <= 100
         && unique.len() == deck.cards.len()
         && (1..=2).contains(&deck.commanders.len())
@@ -134,7 +137,9 @@ pub fn admit(request: AdmissionRequest) -> AdmissionResponse {
                 return seat_rejected("only the dynamic profile fills a deck");
             }
             if !unique_rows(&deck) {
-                return seat_rejected("deck entries must use unique Oracle IDs and hold their commanders");
+                return seat_rejected(
+                    "deck entries must use unique Oracle IDs and hold their commanders",
+                );
             }
             let mut config = MatchConfig::for_profile(&request.profile, [0; 32], PlayerId(0))
                 .expect("looked-up profile");
@@ -175,7 +180,9 @@ fn admit_dynamic(request: AdmissionRequest) -> AdmissionResponse {
             cards: seat.cards.clone(),
         };
         if !unique_rows(&deck) {
-            seats.push(seat_rejected("deck entries must use unique Oracle IDs and hold their commanders"));
+            seats.push(seat_rejected(
+                "deck entries must use unique Oracle IDs and hold their commanders",
+            ));
             continue;
         }
         if seat.fill && crate::bulk::fill(&artifact, &mut deck).is_err() {

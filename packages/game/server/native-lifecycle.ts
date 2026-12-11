@@ -94,11 +94,10 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
         const previous = running.get(game.id);
         if (previous) { if (previous.binding !== immutableBinding || previous.stopping) throw unavailable(); await previous.ready; signal.throwIfAborted(); return; }
         if (running.size >= 2) throw unavailable();
-        // One commander per deck until the native deck list holds a pair.
         const native = decks.map(deck => {
           const commanders = deck.cards.filter(c => c.role === "commander");
-          if (commanders.length !== 1 || deck.cards.some(c => c.role === "companion")) throw unavailable();
-          return { commander: commanders[0]!.oracle_id, cards: deck.cards.map(c => ({ oracle_id: c.oracle_id, count: c.quantity })) };
+          if (commanders.length < 1 || commanders.length > 2 || deck.cards.some(c => c.role === "companion")) throw unavailable();
+          return { commanders: commanders.map(c => c.oracle_id), cards: deck.cards.map(c => ({ oracle_id: c.oracle_id, count: c.quantity })) };
         });
         cause = "startup_failure";
         const child = spawn(options.executable, ["lifecycle", directory], { stdio: ["pipe", "pipe", "ignore"], env: nativeEnvironment() });
