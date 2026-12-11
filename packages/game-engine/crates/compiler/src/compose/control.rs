@@ -578,6 +578,17 @@ fn paid_sentence<'e>(
     Some((step, unless, who.is_some()))
 }
 
+/// CR 603.12, 701.21a: `sentence` is "[you] may sacrifice [an object]"
+/// whose payment the reflexive `next` reads; that body's "that [object]"
+/// is the sacrificed permanent (CR 608.2h).
+pub(crate) fn reflexive_sacrifice(sentence: &ast::Sentence, next: &ast::Sentence) -> bool {
+    reflexive_reader(next)
+        && matches!(
+            paid_sentence(sentence, Some(next)),
+            Some((PaymentStep::Sacrifice(_), false, _))
+        )
+}
+
 /// CR 107.3f: `sentence` is an optional mana payment printing {X} that
 /// the "If you do" sentence `next` reads.
 pub(super) fn pays_x(sentence: &ast::Sentence, next: Option<&ast::Sentence>) -> bool {

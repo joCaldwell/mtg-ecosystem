@@ -36,7 +36,7 @@
   color: var(--muted);
   font: 700 9.5px/1 var(--font-sans); font-variant-numeric: tabular-nums;
 }
-.you { background: var(--action); color: var(--action-ink); }
+.you { background: var(--sel); color: var(--fill-ink); }
 .gameText { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-3); min-inline-size: 0; margin-inline-end: auto; }
 .deck { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
 .state { color: var(--muted); font-size: var(--text-sm); }

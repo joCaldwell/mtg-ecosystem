@@ -186,8 +186,8 @@
   width: var(--h-md);
   aspect-ratio: 1;
   border-radius: var(--r-pill);
-  background: var(--action);
-  color: var(--action-ink);
+  background: var(--sel);
+  color: var(--fill-ink);
   font-weight: 600;
 }
 .account:hover { background: var(--hover); color: var(--text); }

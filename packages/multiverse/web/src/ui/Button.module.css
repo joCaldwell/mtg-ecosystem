@@ -83,8 +83,13 @@
   color: var(--tone);
 }
 
-/* The primary and a pressed toggle are ivory with black ink; a toned
-   primary is a solid meaning colour with black ink and a top highlight. */
+/* A pressed toggle represents selection, independent of the primary. */
+.button[aria-pressed="true"] {
+  --action: var(--on);
+  --action-hover: var(--on-hover);
+  --action-ink: var(--on-ink);
+}
+
 .primary,
 .button[aria-pressed="true"] {
   background: var(--action);

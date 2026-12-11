@@ -81,7 +81,7 @@ export function DecksPage() {
           title="My decks"
           meta={rows.length > 0 ? <DeckFilters {...filters} /> : undefined}
           actions={
-            <Row gap={4} wrap><Button variant="primary" icon={<Icon name="plus" />} onClick={() => setCreating(true)} aria-haspopup="dialog">New deck</Button>
+            <Row gap={4} wrap><Button variant={rows.length ? "primary" : "default"} icon={<Icon name="plus" />} onClick={() => setCreating(true)} aria-haspopup="dialog">New deck</Button>
             <Button icon={<Icon name="import" />} onClick={() => setImporting(true)} aria-haspopup="dialog">Import deck</Button></Row>
           }
         />

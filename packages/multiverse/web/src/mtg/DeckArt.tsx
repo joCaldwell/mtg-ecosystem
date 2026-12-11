@@ -20,7 +20,7 @@ export function DeckArt({ cards, identity, variant = "strip", load = true, prior
   const tint = colors.length ? `var(--identity-${colors[0]!.toLowerCase()})` : "var(--identity-grey)";
   return <div className={`${styles.surface} ${styles[variant]}`}
     data-art={art.length > 0 || undefined}
-    style={variant === "strip" || variant === "editor" || variant === "feature" ? { "--deck-tint": tint } as CSSProperties : undefined}>
+    style={variant === "strip" || variant === "feature" ? { "--deck-tint": tint } as CSSProperties : undefined}>
     {variant === "feature" && children ? <div className={styles.featureCaption}>{children}</div> : children}
     {load && art.length > 0 && variant === "editor" && <div className={styles.atmosphere} aria-hidden="true">{art.map(c => <img key={c.oracle_id} src={c.image_art_crop} alt="" decoding="async" onError={e => { e.currentTarget.hidden = true; }} />)}</div>}
     {art.length > 0 && <div className={styles.visual}>{art.map(c => <div className={styles.crop} key={c.oracle_id}>
