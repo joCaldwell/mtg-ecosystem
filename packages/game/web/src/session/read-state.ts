@@ -9,7 +9,7 @@ export class SessionFailure extends Error {
 }
 
 /** These are intentionally tested read/display capabilities, not gameplay coverage. */
-export const READ_PROFILES = ['commander-foundations-v1'] as const;
+export const READ_PROFILES = ['commander-foundations-v1', 'commander-dynamic'] as const;
 
 export function immutable<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {

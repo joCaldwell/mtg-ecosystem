@@ -70,6 +70,9 @@ export interface TableObject {
    * exiled face down from the hand, to be cast on a later turn (CR 702.143a).
    * Absent unless it is in exile so. */
   foretold?: { turn: number; seat: number };
+  /** Phased out by hand: treated as though it does not exist until phased
+   * back in (CR 702.26b). Absent unless phased out. */
+  phased_out?: true;
 }
 /** The most opponents a table seats. */
 export const MAX_OPPONENTS = 5;
@@ -238,7 +241,7 @@ const PUBLIC_ZONES: ReadonlySet<Zone> = new Set(["battlefield", "command", "comp
  * shown as each owner's pile, so their order is per owner too. */
 const SHARED_ZONES: ReadonlySet<Zone> = new Set(["battlefield", "stack"]);
 export const LOG_KINDS = [
-  "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up", "foretell",
+  "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up", "foretell", "phase-out", "phase-in",
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
   "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat", "deck",
 ] as const;
@@ -354,6 +357,9 @@ const moveAction = moveObject.refine(faceDownOnField, "Only the battlefield take
 const tapAction = z.object({ type: z.literal("tap"), ids, tapped: z.boolean() });
 /** Morph/manifest style: a battlefield permanent turned face down or up (CR 708). */
 const faceDownAction = z.object({ type: z.literal("face-down"), ids, face_down: z.boolean() });
+/** Battlefield permanents phase out or in by hand (CR 702.26); nothing phases
+ * them in on its own. */
+const phasingAction = z.object({ type: z.literal("phasing"), ids, phased_out: z.boolean() });
 const lookIds = z.array(z.string().min(1)).max(1000);
 /** The result of looking at the top cards of the library: every looked-at
  * card once, in the order it lands. `top` stays on top in that order; `bottom`
@@ -439,6 +445,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("top-revealed"), value: z.boolean(), seat: seat.optional() }),
   arrangeAction,
   faceDownAction,
+  phasingAction,
   z.object({ type: z.literal("day-night"), value: z.enum(DAY_NIGHT) }),
   z.object({ type: z.literal("shuffle"), seat: seat.optional() }),
   /** Untaps the new active seat's permanents unless `untap` is false. */
@@ -733,6 +740,7 @@ function move(
     if (source === "battlefield" && zone !== "battlefield") {
       // A face-down permanent leaving the battlefield is revealed (CR 708.9).
       obj.face_down = false;
+      delete obj.phased_out;
       obj.attached_to = null;
       // A new object in its owner's zone (CR 400.3, 400.7); its attack mark
       // clears.
@@ -1136,6 +1144,20 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       }
       break;
     }
+    case "phasing": {
+      for (const id of action.ids)
+        if (zoneOf(f, id) !== "battlefield")
+          throw new ServiceError("Only battlefield permanents phase out");
+      const changed = action.ids.filter((id) => !!object(f, id).phased_out !== action.phased_out);
+      for (const id of changed) {
+        const obj = object(f, id);
+        // CR 506.4: a permanent that phases out is removed from combat.
+        if (action.phased_out) Object.assign(obj, { phased_out: true, attacking: null });
+        else delete obj.phased_out;
+      }
+      if (changed.length) log.push(...byVisibility(f, changed, unknown, { kind: action.phased_out ? "phase-out" : "phase-in" }));
+      break;
+    }
     case "day-night":
       if (f.day_night !== action.value) log.push({ kind: "day-night", state: action.value });
       f.day_night = action.value;
@@ -1439,6 +1461,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           attacking: null,
           control: [],
         };
+        delete obj.phased_out;
         // A copy of a face-down permanent copies its face-down values: a
         // face-up nameless 2/2 that cannot be turned face up (CR 707.2, 708.2a).
         if (original.face_down) {
@@ -1567,6 +1590,7 @@ const objectSchema = z.object({
   face: z.number().int().min(0),
   face_down: z.boolean(),
   foretold: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0) }).optional(),
+  phased_out: z.literal(true).optional(),
   summoning_sick: z.boolean(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged

@@ -206,6 +206,9 @@ export interface PlaySeat {
    * Present, the seat's board can be shown at full size in place of the
    * viewer's; its lane drops carry `seat`. */
   readonly battlefield?: readonly (readonly PlayLane[])[];
+  /** Its command zone and similar small zones, by its own ids: they take the
+   * viewer's place in the rail while this seat's board is shown. */
+  readonly zones?: readonly PlayZone[];
   /** A key hint for showing this seat's board, such as "1". */
   readonly hint?: string;
   /** How many creatures attack this player now. */
@@ -579,6 +582,7 @@ export function viewerModel(adapter: PlayAdapter, model: PlayTableModel): {
     ...(model.stack ? { stack: zone(model.stack) } : {}),
     ...(model.opponents ? { opponents: model.opponents.map((seat) => ({
       ...seat, cards: seat.cards.map(see(seat.id)), ...(seat.battlefield ? { battlefield: rows(seat.battlefield, seat.id) } : {}),
+      ...(seat.zones ? { zones: seat.zones.map((z) => zone(z, seat.id)) } : {}),
     })) } : {}),
   };
   return { model: seen, actable: (id) => may(seats.get(id)), readOnly: (seat) => !canAct(seat) };
