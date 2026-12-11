@@ -76,6 +76,8 @@ export interface PlayCard {
   readonly setAside?: boolean;
   /** Shown as a card back on the table; `face` is what every player sees. */
   readonly faceDown?: boolean;
+  /** Treated as though it does not exist (CR 702.26b): drawn as a ghost. */
+  readonly phasedOut?: boolean;
   /** A face-down card's real face, when this viewer may see it. Only the
    * hover preview shows it. */
   readonly hiddenFace?: PlayFace | null;

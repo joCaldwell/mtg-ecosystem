@@ -483,6 +483,14 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
             } => {
                 scope.insert(*var, kir::RefKind::Players);
             }
+            // CR 107.3f: a paid body reads the X its payer chose.
+            Node::IfPays { x: Some(var), .. } => {
+                if !matches!(task.bindings.get(var), Some(Binding::Number(value)) if !value.is_negative())
+                {
+                    return Err("invalid payment X binding".into());
+                }
+                scope.insert(*var, kir::RefKind::Number);
+            }
             Node::Inspect { var, source, .. } => {
                 scope.insert(*var, kir::RefKind::Inspected);
                 if let kir::InspectSource::LibraryTop {
@@ -524,7 +532,9 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                     kir::RefKind::ChosenValue
                 }
             }
-            Some(Binding::Coin(_) | Binding::Die { .. }) => kind == kir::RefKind::Number,
+            Some(Binding::Coin(_) | Binding::Die { .. } | Binding::Number(_)) => {
+                kind == kir::RefKind::Number
+            }
             Some(Binding::Ballots { .. }) => kind == kir::RefKind::Votes,
             None => false,
         };

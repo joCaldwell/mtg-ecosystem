@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, firefox, type Page, type BrowserContext, type Request } from "playwright-core";
 import type { GameRecord } from "../shared/contracts.ts";
 import type { Action, Observation, Answer, SeatBootstrap, RulesResult } from "@multiverse/game-server-sdk";
-import { check, completeResponse, fileHash, repository, verifyInputs, OBSERVATION_VERSION, type Inputs } from "./lib/product-session-fixture.ts";
+import { check, completeResponse, fileHash, repository, verifyInputs, type Inputs } from "./lib/product-session-fixture.ts";
 import { ObserverAudit, SubmissionAudit, finishOwnedChild, waitForUiRead, readCooldownPending, boundedRetryAfter } from "./lib/product-session-safety.ts";
 
 const option = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? undefined : process.argv[i + 1]; };
@@ -267,7 +267,7 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
             check(value.command_id === id, "execution_command_identity");
             if (value.status.status === "consumed_by_rules") { submissions.consumed(id); consumed.add(id); }
           }
-          if (observation) check(observation.observation_version === OBSERVATION_VERSION && observation.view.viewer === 0, "qualified_observation");
+          if (observation) check(observation.view.viewer === 0, "qualified_observation");
         }
       });
       const id = submissionRequestIds.get(response.request());
@@ -623,7 +623,7 @@ async function run(name: "chromium" | "firefox", output: string, dist: string, i
       natural ? { recordState, recordedOutcome: recordOutcome as RecordedOutcome | null, observedOutcome: outcome as RulesResult | null,
         outcomeVisible: uiOutcomeMatches, journalUnresolved } : undefined);
     failure = final.failure;
-    const receipt = { browser: name, version: browser?.version() ?? "unavailable", source: pins, checker_sources: checkerSources, product_manifest_sha256: fileHash(join(dist, ".vite/manifest.json")), observation_version: OBSERVATION_VERSION,
+    const receipt = { browser: name, version: browser?.version() ?? "unavailable", source: pins, checker_sources: checkerSources, product_manifest_sha256: fileHash(join(dist, ".vite/manifest.json")),
       passed: final.passed, failure, page_errors: audit.pageErrors, protocol_failed: audit.protocolFailed, lazy_loaded: lazyLoaded, admission, launched,
       grants, recovered, unmounted, regranted, negative_checks: negatives, requests, native_requests: nativeReads, authenticated_posts: authenticatedPosts,
       human_commands: sent.size, journal_before_send: journalBeforeSend, original_contexts: originalContexts, complete_responses: completeResponses,

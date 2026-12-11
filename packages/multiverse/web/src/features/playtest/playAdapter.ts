@@ -176,13 +176,15 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     routed(ids, (id) => zoneOf(id) !== "stack" ? null
       : { zone: kindOf(id) === "spell" ? "graveyard" : "battlefield", intent: "resolve" });
   }
-  /** What a drag means: off the stack to where the spell resolves is a
-   * resolve; onto the stack a cast; a land or permanent from the hand onto
-   * the battlefield is played or cast. Any other drag only moves the card. */
+  /** What a drag means: a permanent spell off the stack onto the
+   * battlefield is a resolve (one dragged to the graveyard may have been
+   * countered, so it only moves; the menu says which); onto the stack a
+   * cast; a land or permanent from the hand onto the battlefield is played
+   * or cast. Any other drag only moves the card. */
   function dragIntent(id: string, to: Zone): MoveIntent | undefined {
     const from = zoneOf(id), kind = kindOf(id);
     if (from === to) return undefined;
-    if (from === "stack") return (to === "battlefield" && kind !== "spell") || (to === "graveyard" && kind === "spell") ? "resolve" : undefined;
+    if (from === "stack") return to === "battlefield" && kind !== "spell" ? "resolve" : undefined;
     // A land is played, never cast (CR 305.9): onto the stack it is only put.
     if (to === "stack") return kind === "land" ? undefined : "cast";
     if (from === "hand" && to === "battlefield") return kind === "land" ? "land" : kind === "permanent" ? "cast" : undefined;
@@ -312,6 +314,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     }
     if (zone === "stack") items.push({ id: "resolve", label: kinds.size === 1 && kinds.has("spell") ? "Resolve to graveyard" : kinds.has("spell") ? "Resolve" : "Resolve to battlefield",
       onSelect: () => resolve(ids) });
+    if (zone === "stack") items.push({ id: "counter", label: "Counter to graveyard", onSelect: () => moveTo(ids, "graveyard") });
     if (onField) {
       // One home for counter editing: the table's stepper panel.
       items.push({ id: "counters", label: "Counters…", opens: "counters" });
@@ -333,6 +336,11 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     if (flipping) items.push(flipping);
     if (onField) items.push({ id: "face-down", label: objs.every((o) => o.face_down) ? "Turn face up" : "Turn face down", hint: "Shift+F",
       onSelect: () => faceDown(ids) });
+    // CR 702.26: by hand only; nothing phases a permanent in on its own.
+    if (onField && playing) {
+      const out = objs.every((o) => o.phased_out);
+      items.push({ id: "phasing", label: out ? "Phase in" : "Phase out", onSelect: () => act({ type: "phasing", ids, phased_out: !out }) });
+    }
     if (onField && seats.length) {
       const attacking = objs.some((o) => o.attacking !== null);
       // Any player but a creature's own controller (CR 508.1b).

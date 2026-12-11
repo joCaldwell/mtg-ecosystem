@@ -25,8 +25,7 @@ const stages = pod.stages.map(({ stage, observation }) => {
   };
   if (!streamValidator(stream)) throw Error('Invalid native prefix observation');
   const { decision, view } = observation;
-  if (decision?.player !== view.viewer || observation.observation_version !== pins.observation_version)
-    throw Error('Prefix viewer/version mismatch');
+  if (decision?.player !== view.viewer) throw Error('Prefix viewer mismatch');
   return {
     stage,
     viewer: view.viewer,
