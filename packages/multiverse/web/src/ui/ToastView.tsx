@@ -39,7 +39,7 @@ export function ToastView({ id, message, opts, region, dismiss }: {
     <div className={styles.toast} aria-keyshortcuts={actions.length ? "Alt+T" : undefined}>
       {failed ? <span className={styles.mark} data-tone="error"><Icon name="alert" size={14} /></span>
         /* JSON quoting keeps the URL one CSS string. */
-        : <span className={styles.mark} aria-hidden="true" style={art && { backgroundImage: `url(${JSON.stringify(art.image_art_crop)})` }} />}
+        : <span className={styles.mark} aria-hidden="true" data-art={art && true} style={art && { backgroundImage: `url(${JSON.stringify(art.image_art_crop)})` }} />}
       {/* The credit is text, so a finger and a screen reader get it too. */}
       <span className={styles.message}>{message}{art && <small className={styles.credit}>Art by {art.artist}</small>}</span>
       {actions.length > 0 && <span className={styles.actions}>

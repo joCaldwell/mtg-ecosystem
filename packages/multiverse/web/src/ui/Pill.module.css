@@ -1,23 +1,22 @@
 .pill {
   height: var(--h-sm);
   padding: 0 var(--s-5);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-line);
   border-radius: var(--r-pill);
-  background: none;
+  background: var(--field-bg);
   color: var(--text-soft);
   font-size: var(--text-sm);
   cursor: pointer;
-  transition: background var(--fast), border-color var(--fast), color var(--fast);
+  transition: background var(--fast), color var(--fast);
 }
 
 .pill:hover {
-  border-color: var(--line-hover);
+  background: var(--control-active);
   color: var(--text);
 }
 
 .pillOn,
 .pillOn:hover {
-  border-color: var(--on);
   background: var(--on);
   color: var(--on-ink);
 }

@@ -205,9 +205,13 @@
 }
 
 .decide .skip[aria-pressed="true"] {
-  background: var(--raised);
+  background: var(--control-active);
   color: var(--text);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  font-weight: 600;
+}
+
+@media (forced-colors: active) {
+  .decide button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
 
 .change[data-verdict="skip"] .cardlet:not([data-out]) .name {
@@ -235,7 +239,7 @@
   border-radius: var(--r-xl);
   background: var(--glass-solid);
   backdrop-filter: var(--glass-filter);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  box-shadow: var(--elevation-1);
 }
 
 .count {

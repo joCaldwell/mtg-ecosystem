@@ -25,10 +25,9 @@
   padding: var(--game-space-1) var(--game-space-3);
   border: 1px solid transparent;
   border-radius: var(--game-radius);
-  background: rgb(255 255 255 / .04);
-  box-shadow: var(--game-edge);
+  background: var(--game-control-bg);
   color: var(--game-text);
   font-size: var(--game-text-small);
   cursor: pointer;
 }
-.release:hover { background: rgb(255 255 255 / .08); }
+.release:hover { background: var(--game-control-hover); }

@@ -7,7 +7,7 @@
   inline-size: max-content;
   max-inline-size: 100%;
   background: var(--overlay);
-  border: 1px solid var(--overlay-border);
+  border: 1px solid var(--control-line);
   border-radius: var(--r-lg);
   box-shadow: var(--elevation-1);
   user-select: none;
@@ -117,11 +117,12 @@
   place-items: center;
   inline-size: 1.75rem;
   block-size: 1.5rem;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-line);
+  background: var(--field-bg);
   border-radius: var(--r-sm);
   color: var(--text-soft);
 }
-.tool:hover:not(:disabled) { background: var(--hover); border-color: var(--line-hover); color: var(--text); }
+.tool:hover:not(:disabled) { background: var(--control-active); color: var(--text); }
 .tool:disabled { opacity: .35; }
 .flip { transform: scaleX(-1); }
 .menu {
