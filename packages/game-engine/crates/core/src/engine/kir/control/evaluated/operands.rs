@@ -77,14 +77,15 @@ impl RulesTxn {
         read_step_result(self, task, step)
     }
 
-    /// The step's recorded result with the verb that produced it.
+    /// A result set's recorded result with the verb that produced it, which
+    /// a per-player `ForEach` body member also reads.
     #[inline]
-    pub(super) fn read_step_result_by(
+    pub(super) fn read_result_set_by(
         &self,
         task: &Task,
         step: u32,
     ) -> Result<(Option<&StepResult>, EvaluatedVerb), String> {
-        read_step_result_by(self, task, step)
+        read_result_set_by(self, task, step)
     }
 
     #[inline]
@@ -471,6 +472,30 @@ fn enclosing_seq(txn: &RulesTxn, task: &Task) -> Option<(Task, u32)> {
     }
 }
 
+/// CR 608.2c, 608.2h: [`enclosing_seq`], also from a per-player `ForEach`
+/// body: each member reads the step's result as it settled when that step
+/// ended, under the sequence's own iterations.
+fn result_seq(txn: &RulesTxn, task: &Task) -> Option<(Task, u32)> {
+    let mut parent = task.clone();
+    loop {
+        let current = parent.path.pop()?;
+        match txn.node_at(&parent).ok()?.0 {
+            Node::Seq(_) => return Some((parent, current)),
+            Node::If { .. }
+            | Node::Optional { .. }
+            | Node::IfPays { .. }
+            | Node::UnlessPays { .. } => {}
+            Node::ForEach {
+                over: Domain::Players { .. },
+                ..
+            } => {
+                parent.iterations.pop()?;
+            }
+            _ => return None,
+        }
+    }
+}
+
 fn read_step_result<'txn>(
     txn: &'txn RulesTxn,
     task: &Task,
@@ -484,9 +509,24 @@ fn read_step_result_by<'txn>(
     task: &Task,
     step: u32,
 ) -> Result<(Option<&'txn StepResult>, EvaluatedVerb), String> {
-    let (mut parent, current) = txn
-        .enclosing_seq(task)
-        .ok_or("step result outside sequence")?;
+    let found = txn.enclosing_seq(task);
+    read_in_seq(txn, found, step)
+}
+
+fn read_result_set_by<'txn>(
+    txn: &'txn RulesTxn,
+    task: &Task,
+    step: u32,
+) -> Result<(Option<&'txn StepResult>, EvaluatedVerb), String> {
+    read_in_seq(txn, result_seq(txn, task), step)
+}
+
+fn read_in_seq(
+    txn: &RulesTxn,
+    found: Option<(Task, u32)>,
+    step: u32,
+) -> Result<(Option<&StepResult>, EvaluatedVerb), String> {
+    let (mut parent, current) = found.ok_or("step result outside sequence")?;
     let (Node::Seq(nodes), _) = txn.node_at(&parent)? else {
         return Err("step result outside sequence".into());
     };
