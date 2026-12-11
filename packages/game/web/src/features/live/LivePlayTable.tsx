@@ -960,7 +960,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
         {...overlay} />
     </div>
     {keysOpen && <LiveKeysDialog onClose={() => setKeysOpen(false)} />}
-    <TableMenu label="Stack object" open={stackMenu !== null} anchor={stackMenu?.anchor ?? null} enter={stackEnter} align="start"
+    <TableMenu label="Stack object" open={stackMenu !== null} anchor={stackMenu?.anchor ?? null} enter={stackEnter} align="start" manual
       onClose={() => setStackMenu(null)} items={stackItems()} />
   </div>;
 }
