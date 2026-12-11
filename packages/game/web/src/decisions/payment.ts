@@ -1,6 +1,5 @@
-import type { Answer, Decision, Observation, PaymentActivation, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
+import type { Answer, Decision, Observation, PaymentActivation, PassStops, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
 import { candidateOption, type DecisionContext, type Label } from './controls.ts';
-import type { PriorityStops } from './priority-stops.ts';
 
 export type { PaymentActivation, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
 
@@ -70,6 +69,31 @@ export function finishAnswer(undo: boolean): Answer {
   return { answer: 'pay', pay: { step: 'finish', undo_on_failure: undo } };
 }
 
+/** The Spend answer when the pool allows exactly one (CR 601.2h): each
+ * coloured symbol takes its colour, and the generic part takes either the
+ * whole remainder or the only colour left. Null with restricted mana, when
+ * the pool cannot pay, or when the generic part has a choice of colours. */
+export function onlySpend(shape: PayShape): Answer | null {
+  if (shape.step.step !== 'spend' || shape.pool.restricted?.length) return null;
+  const left = new Map(Object.entries(shape.pool.unrestricted).map(([color, amount]) => [color, BigInt(amount ?? '0')]));
+  const spent = new Map<string, bigint>();
+  for (const color of shape.cost.colored) {
+    const have = left.get(color) ?? 0n;
+    if (have < 1n) return null;
+    left.set(color, have - 1n);
+    spent.set(color, (spent.get(color) ?? 0n) + 1n);
+  }
+  const generic = BigInt(shape.cost.generic);
+  const rest = [...left].filter(([, amount]) => amount > 0n);
+  const total = rest.reduce((n, [, amount]) => n + amount, 0n);
+  if (total < generic || (generic > 0n && total !== generic && rest.length > 1)) return null;
+  for (const [color, amount] of rest) {
+    const take = total === generic ? amount : generic;
+    if (take > 0n) spent.set(color, (spent.get(color) ?? 0n) + take);
+  }
+  return { answer: 'pay', pay: { step: 'spend', unrestricted: Object.fromEntries([...spent].map(([color, amount]) => [color, String(amount)])) } };
+}
+
 /** What an advised answer does, in words. */
 export function answerText(answer: Answer): string {
   if (answer.answer !== 'pay') return 'answer';
@@ -123,7 +147,7 @@ export function adviceAt(read: AdviceRead | null, revision: string | null, token
  * finishes the open payment by core's advice inside the host, so the whole
  * payment costs one round trip. True when the host started paying and the
  * payment moved past that decision; null without a session. */
-export type Pilot = (request: { readonly stops: PriorityStops | null; readonly pay?: { readonly revision: string; readonly token: string } }) => Promise<boolean | null>;
+export type Pilot = (request: { readonly stops: PassStops | null; readonly pay?: { readonly revision: string; readonly token: string } }) => Promise<boolean | null>;
 
 /** A confirmed auto-pay: spell `stack`, the decision it started from and
  * the plan core advised, shown on the table while the host pays. */

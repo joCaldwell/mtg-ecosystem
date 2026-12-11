@@ -9,7 +9,7 @@ test.use({ trace: 'off', screenshot: 'off', video: 'off' });
 const catalog = JSON.parse(readFileSync(new URL('../../../game-engine/tests/fixtures/expected-match-ir.json', import.meta.url), 'utf8'));
 const deck = { commander: catalog.definitions[0].oracle_id, cards: [{ oracle_id: catalog.definitions[0].oracle_id, count: 99 }] };
 const identity = { protocol_version: 2, match_id: opening.resume.match_id, engine_build_id: opening.resume.engine_build_id, server_build_id: opening.resume.server_build_id, catalog_sha256: opening.resume.catalog_sha256 };
-async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block', options: { consume?: number; step?: string; aimed?: boolean; late?: boolean } = {}) {
+async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land' | 'number' | 'priority' | 'trigger' | 'glow' | 'attack' | 'block' | 'search' | 'type', options: { consume?: number; step?: string; aimed?: boolean; late?: boolean } = {}) {
   let read = structuredClone(opening.resume) as SeatResume;
   if (read.state.status !== 'available') throw Error('fixture');
   const hand = read.state.observation.view.objects.filter(object => object.zone.zone === 'hand' && object.owner === 0);
@@ -33,7 +33,12 @@ async function host(page: Page, mode: 'discard' | 'payment' | 'produce' | 'land'
       shape:{shape:'pick',slots:[{role:{role:'attack_with'},subject:0,allowed:[2,3],min:0,max:1,repeat:false},{role:{role:'attack_with'},subject:1,allowed:[3],min:0,max:1,repeat:false}],rules:[]}}
     : mode === 'block' ? {...base,reason:{reason:'blockers'},candidates:[{candidate:'object',object:hand[0]!.handle},{candidate:'object',object:hand[1]!.handle},{candidate:'object',object:hand[2]!.handle}],
       shape:{shape:'pick',slots:[{role:{role:'block_with'},subject:0,allowed:[1,2],min:0,max:2,repeat:false}],rules:[]}}
+    // Up to two of six library cards; one creature type of twelve.
+    : mode === 'search' ? {...base,reason:{reason:'search_library'},candidates:hand.slice(1).map(object=>({candidate:'object' as const,object:object.handle})),shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4,5],min:0,max:2}]}}
+    : mode === 'type' ? {...base,reason:{reason:'choose_value',kind:'creature_type'},candidates:['Elf','Goblin','Human','Merfolk','Zombie','Angel','Dragon','Faerie','Giant','Knight','Soldier','Wizard'].map(kind=>({candidate:'creature_type' as const,kind})),
+      shape:{...pick,slots:[{...pick.slots[0]!,allowed:[0,1,2,3,4,5,6,7,8,9,10,11]}]}}
     : {...base,reason:{reason:'announce_x'},candidates:[],shape:{shape:'number',min:'1',max:'3'}};
+  if (mode === 'search') for (const object of hand.slice(1)) object.zone = { zone: 'library', owner: 0 } as never;
   // Past the opening, so stops and yields read a turn step.
   // Priority waits in Main 1, a Standard stop on the viewer's own turn.
   if (mode === 'priority' || mode === 'land' || mode === 'trigger' || mode === 'glow' || mode === 'attack' || mode === 'block') {
@@ -293,4 +298,19 @@ test('a blocker with room for more blocks several attackers before confirming', 
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect.poll(() => proof.commands.length).toBe(1);
   expect(proof.commands[0]).toEqual({answer:'pick',picks:[[1,2]]});
+});
+
+test('a library search opens its cards in a grid', async ({ page }) => {
+  const proof = await host(page, 'search');
+  const grid = page.getByRole('region', { name: 'Search your library, 6 cards' });
+  await grid.getByRole('button', { name: /^Choosable: Choose\b/ }).nth(1).click();
+  await grid.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect.poll(() => proof.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
+});
+
+test('a long list of values finds by name', async ({ page }) => {
+  const types = await host(page, 'type');
+  await page.getByRole('searchbox', { name: 'Find: Choose a creature type' }).fill('gob');
+  await page.getByRole('button', { name: 'Goblin', exact: true }).click();
+  await expect.poll(() => types.commands).toEqual([{ answer: 'pick', picks: [[1]] }]);
 });

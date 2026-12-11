@@ -159,16 +159,41 @@ fn trigger_order_player(txn: &RulesTxn) -> Option<PlayerId> {
     if !placement.order.is_empty() {
         return None;
     }
-    txn.state
-        .rules
-        .pending_triggers
-        .iter()
+    // CR 603.3b: an order among copies of one printed or granted ability
+    // whose labels (source, read facts) its controller cannot tell apart is
+    // no choice; they go in id order. A delayed, reflexive or rule trigger
+    // carries facts its label omits, so its order is always asked.
+    let group: Vec<_> = (txn.state.rules.pending_triggers.iter())
         .filter(|t| t.id.0 < placement.before && t.controller == player)
-        .nth(1)
-        .map(|_| player)
+        .collect();
+    let (first, rest) = group.split_first()?;
+    if rest.is_empty() {
+        return None;
+    }
+    let alike = matches!(
+        first.ability,
+        EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. }
+    ) && rest
+        .iter()
+        .all(|t| t.ability == first.ability && t.source_key == first.source_key)
+        && trigger_order_labels(txn, player)
+            .windows(2)
+            .all(|pair| pair[0].0 == pair[1].0);
+    (!alike).then_some(player)
 }
 
 fn trigger_order_options(txn: &RulesTxn, player: PlayerId) -> Vec<TriggerId> {
+    trigger_order_labels(txn, player)
+        .into_iter()
+        .map(|(_, id)| id)
+        .collect()
+}
+
+/// A trigger's label as its controller sees it, with any grant's place.
+type OrderLabel = (CandidateLabel, Option<(u8, u32, u32)>);
+
+/// The player's pending triggers by their order label, sorted.
+fn trigger_order_labels(txn: &RulesTxn, player: PlayerId) -> Vec<(OrderLabel, TriggerId)> {
     let Frame::TriggerOrder { placement } = &txn.state.rules.frame else {
         return Vec::new();
     };
@@ -201,7 +226,7 @@ fn trigger_order_options(txn: &RulesTxn, player: PlayerId) -> Vec<TriggerId> {
         })
         .collect::<Vec<_>>();
     options.sort_by(|(a, _), (b, _)| a.cmp(b));
-    options.into_iter().map(|(_, id)| id).collect()
+    options
 }
 
 fn trigger_use(trigger: &PendingTrigger) -> Option<TriggerUse> {

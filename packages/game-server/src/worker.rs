@@ -1395,6 +1395,7 @@ impl Worker {
             let Ok(observation) = observe(&self.game, seat) else {
                 continue;
             };
+            self.autopilot[index].expire(&observation.view);
             let Some(token) = observation.decision.as_ref().map(|d| d.id.clone()) else {
                 continue;
             };
@@ -2367,6 +2368,8 @@ mod tests {
                     stack: StackRule::Always,
                     attacked: false,
                     idle: false,
+                    yields: vec![],
+                    rules: vec![],
                 }),
                 pay,
             };
