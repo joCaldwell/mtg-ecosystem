@@ -470,11 +470,11 @@ fn removal_applies(txn: &RulesTxn, r: &Removal<'_>, target: &Object) -> Result<b
         Layer::Type => txn.type_layer(target.id)?.applied.contains(&r.key),
         Layer::Color => {
             let facts = txn.structural_characteristics(target.id)?;
-            txn.static_matches(r.affects, r.source, target, &facts, target.controller)
+            txn.static_matches(r.affects, r.source, target, &facts, target.controller)?
         }
         _ => {
             let facts = txn.color_layer(target.id)?;
-            txn.static_matches(r.affects, r.source, target, &facts, target.controller)
+            txn.static_matches(r.affects, r.source, target, &facts, target.controller)?
         }
     })
 }

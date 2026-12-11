@@ -420,6 +420,9 @@ pub(crate) fn lower_static(
                     },
                 )]);
             }
+            if let ast::Condition::IsFilter(is) = x.condition.as_ref() {
+                return host_filter_fold(is, &x.effect, site);
+            }
             let guard = condition(&x.condition)?;
             let mut abilities = lower_static(&x.effect, site)?;
             for a in &mut abilities {
@@ -1078,8 +1081,61 @@ fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {
         // names a fortified land.
         R::Variant29(_) => Err(gap("scope:attached:spell")),
         R::Fortified(_) => Err(gap("scope:fortified")),
+        // CR 301.5, 303.4: a node the block account resolved to the host,
+        // such as "it" after "equipped creature".
+        other if !spell && crate::references::names_attached_host(other) => {
+            Ok(Scope::attached(Pred(vec![])))
+        }
         other => Err(gap(&format!("scope:{}", variant(other)))),
     }
+}
+
+/// CR 604.1, 611.3a, 613.8: "as long as equipped creature is legendary, it
+/// has hexproof" applies to the host only while the host has the
+/// characteristic, so the condition joins the effect's affected set and the
+/// scope reads it wherever it reads the host. Any other subject is refused.
+fn host_filter_fold(
+    is: &ast::ConditionIsFilter,
+    effect: &ast::StaticEffect,
+    site: &StaticSite<'_>,
+) -> Result<Vec<StaticAbility>, Failure> {
+    use ast::ObjectRef as R;
+    let ast::ConditionIsFilter { what, filter, time } = is;
+    if time.is_some() {
+        return Err(gap("conditional:is_filter:time"));
+    }
+    let host = match what.as_ref() {
+        R::Variant29(_) => scope(what, false)?,
+        other if crate::references::names_attached_host(other) => Scope::attached(Pred(vec![])),
+        R::This(_) | R::SelfObject(_) => return Err(gap("conditional:is_filter:source")),
+        other if crate::references::names_source(other) => {
+            return Err(gap("conditional:is_filter:source"));
+        }
+        _ => return Err(gap("conditional:is_filter:subject")),
+    };
+    let Some(host) = host.attachment() else {
+        return Err(gap("conditional:is_filter:subject"));
+    };
+    let mut held = host.to_vec();
+    held.extend(static_filter(filter)?.0);
+    let mut abilities = lower_static(effect, site)?;
+    for a in &mut abilities {
+        let StaticEffect::Continuous {
+            affects,
+            condition: None,
+            ..
+        } = &mut a.effect
+        else {
+            return Err(gap("conditional:is_filter:effect"));
+        };
+        let Some(rest) = affects.attachment() else {
+            return Err(gap("conditional:is_filter:effect"));
+        };
+        let mut atoms = held.clone();
+        atoms.extend(rest.iter().filter(|atom| !held.contains(atom)).cloned());
+        *affects = Scope::attached(Pred(atoms));
+    }
+    Ok(abilities)
 }
 
 fn matching(filter: &ast::ObjectFilter, spell: bool) -> Result<Scope, Failure> {

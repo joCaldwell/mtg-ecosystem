@@ -490,14 +490,6 @@ impl Pred {
             _ => false,
         })
     }
-    /// Whether a member is read against its own history (CR 400.7).
-    pub fn binds_candidate_history(&self) -> bool {
-        self.0.iter().any(|atom| match atom {
-            Atom::History { query, .. } => query.event.binds_candidate(),
-            Atom::AnyOf { alternatives } => alternatives.iter().any(Self::binds_candidate_history),
-            _ => false,
-        })
-    }
     /// "Nonland permanent" (CR 110.1, 205.2a).
     pub fn nonland_permanents() -> Self {
         Self(vec![Atom::NotType {

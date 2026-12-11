@@ -13,6 +13,7 @@ const UNLIVING_PSYCHOPATH: &str = record!("038463c8-d2e1-4e7b-829d-67a744ae2660"
 const NOVIJEN: &str = record!("b3b5137d-0225-4dba-9231-d235ab0f137c");
 const CHISHIRO: &str = record!("c98a4af3-3e58-4927-9a60-d2664cf0b139");
 const BOOTS: &str = record!("c8b143ad-43ec-4e0d-a440-e348daa31391");
+const HELM: &str = record!("c01aafb8-3da5-4eb1-8731-2a223e747d63");
 const FAITHS_REWARD: &str = record!("2fbb6703-3517-4117-9ca4-45e90a6216ce");
 const SMALLPOX: &str = record!("7bd22c98-0782-447f-a5fa-4281585a3eab");
 
@@ -136,6 +137,14 @@ fn entered_this_turn_and_modified() {
         "use 1 t=2 check; to End; settle; chk pt 2=3/3; chk pt 3=2/2; to_turn 0; to Main; \
          use 1 t=3 check; to End; settle",
         "pt 2=4/4; pt 3=3/3",
+    );
+    // CR 613.8: the host's characteristic joins the affected set.
+    mtg_witness::run(
+        &[HELM, CHISHIRO],
+        "profile=attachment-witness; 0B Champion's Helm; 0B Chishiro, the Shattered Blade; 0B Grizzly Bears; \
+         0B Forest*2",
+        "use 0 t=1 check; chk has_kw 1=hexproof; use 0 t=2 check",
+        "pt 2=4/4; no_kw 2=hexproof; no_kw 1=hexproof",
     );
 }
 
