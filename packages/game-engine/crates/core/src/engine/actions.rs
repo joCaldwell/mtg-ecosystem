@@ -376,13 +376,7 @@ fn top_has_target_domain(txn: &RulesTxn) -> Result<bool, String> {
         );
     }
     let program = txn.program_for(top)?;
-    let source = txn.targeting_source(
-        top,
-        program
-            .targets
-            .iter()
-            .any(mtg_contracts::TargetSpec::requires_source_power),
-    )?;
+    let source = txn.targeting_characteristics(top)?;
     txn.has_target_domain(program, top.controller, &source, Some(top.source_id()?))
 }
 fn has_target_domain(

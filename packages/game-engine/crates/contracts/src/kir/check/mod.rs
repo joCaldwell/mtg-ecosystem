@@ -189,6 +189,34 @@ fn measured_value(value: &Amount) -> bool {
     }
 }
 
+/// CR 601.2c, 608.2b: a battlefield target's stat bound, measured when the
+/// target is chosen and again as the ability resolves: fixed, or a stat of
+/// the source, current or last known (CR 113.7a), combined by sums and
+/// differences.
+fn target_bound(value: &Amount) -> bool {
+    match value {
+        Amount::Fixed { .. } => true,
+        Amount::StatOf {
+            object: Ref::Source,
+            ..
+        } => true,
+        Amount::Sum { terms } => terms.iter().all(target_bound),
+        Amount::Difference {
+            minuend,
+            subtrahend,
+        } => target_bound(minuend) && target_bound(subtrahend),
+        _ => false,
+    }
+}
+
+fn target_stat_bound(atom: &Atom) -> bool {
+    matches!(
+        atom,
+        Atom::Power { value, .. } | Atom::Toughness { value, .. } | Atom::ManaValue { value, .. }
+            if target_bound(value)
+    )
+}
+
 pub(super) fn audit_target_predicate(filter: &Pred, graveyard: bool) -> Result<(), KirError> {
     if filter.0.is_empty() {
         return unaudited("empty target predicate");
@@ -236,7 +264,7 @@ pub fn target_filter_keyword(keyword: KeywordAbility) -> bool {
 /// CR 601.2c, 608.2b: a battlefield target's characteristic, status and
 /// keyword terms, evaluated on the permanent's current derived facts at
 /// announcement and again at resolution (CR 110.5, 506.4, 509.1g,
-/// 613.1d-f). Stat bounds are fixed. "Another" (`IsNot` the source) is a
+/// 613.1d-f). Stat bounds are [`target_bound`]s. "Another" (`IsNot` the source) is a
 /// top-level conjunct; controller terms use the target domain instead.
 fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
     match atom {
@@ -265,12 +293,11 @@ fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
         {
             Ok(())
         }
-        Atom::Power { value, .. }
-        | Atom::Toughness { value, .. }
-        | Atom::ManaValue { value, .. }
-            if value.as_fixed().is_some() =>
-        {
-            Ok(())
+        atom if target_stat_bound(atom) => Ok(()),
+        // CR 601.2c: another object's stat (a target, a step's result or
+        // an event's object) is not read when targets are chosen.
+        Atom::Power { .. } | Atom::Toughness { .. } | Atom::ManaValue { .. } => {
+            unaudited("target compared object")
         }
         Atom::IsNot {
             object: Ref::Source,

@@ -3032,11 +3032,22 @@ pub(super) fn triggered(
                 TargetSpec::new(0, "mentor-creature", TargetDomain::BattlefieldPermanent)
                     .with_filter(
                         PermanentFilter {
-                            predicate: Some(Pred(vec![Atom::Attacking])),
+                            predicate: Some(Pred(vec![
+                                Atom::Attacking,
+                                Atom::Power {
+                                    cmp: kir::Cmp::AtMost,
+                                    value: kir::Amount::Difference {
+                                        minuend: Box::new(kir::Amount::StatOf {
+                                            object: kir::Ref::Source,
+                                            stat: kir::Stat::Power,
+                                        }),
+                                        subtrahend: Box::new(kir::Amount::fixed(1)),
+                                    },
+                                },
+                            ])),
                             ..PermanentFilter::any()
                         }
-                        .with_types([CardKind::Creature])
-                        .with_power(CreaturePowerFilter::LessThanSource {}),
+                        .with_types([CardKind::Creature]),
                     ),
             );
             program.instructions.push(kernel(

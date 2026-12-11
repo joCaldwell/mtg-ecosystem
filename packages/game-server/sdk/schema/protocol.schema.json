@@ -5869,7 +5869,6 @@
               "menace_v1",
               "fight_v1",
               "populate_v1",
-              "player_counters_v1",
               "proliferate_v1",
               "creature_tokens_v1",
               "multi_type_creature_tokens_v1",
@@ -6038,7 +6037,7 @@
             "type": "string"
           },
           {
-            "const": "source_relative_power_target_v1",
+            "const": "player_counters_v1",
             "description": "CR 702.134a, 608.2b: a target whose power must be less than the\ntriggering source's, current or last known.",
             "type": "string"
           },
@@ -8022,20 +8021,6 @@
             "required": [
               "comparison",
               "value"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "CR 702.134a, 608.2b: power less than the targeting ability's source's\npower, read from its current derived power at announcement and again\nat resolution, or from its last known information once it has left\nthe battlefield. Admitted only for a triggered ability's one target.",
-            "properties": {
-              "comparison": {
-                "const": "less_than_source",
-                "type": "string"
-              }
-            },
-            "required": [
-              "comparison"
             ],
             "type": "object"
           }
@@ -24952,20 +24937,6 @@
               "value"
             ],
             "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "CR 702.134a, 608.2b: power less than the targeting ability's source's\npower, read from its current derived power at announcement and again\nat resolution, or from its last known information once it has left\nthe battlefield. Admitted only for a triggered ability's one target.",
-            "properties": {
-              "comparison": {
-                "const": "less_than_source",
-                "type": "string"
-              }
-            },
-            "required": [
-              "comparison"
-            ],
-            "type": "object"
           }
         ]
       },
@@ -40955,20 +40926,6 @@
             "required": [
               "comparison",
               "value"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "CR 702.134a, 608.2b: power less than the targeting ability's source's\npower, read from its current derived power at announcement and again\nat resolution, or from its last known information once it has left\nthe battlefield. Admitted only for a triggered ability's one target.",
-            "properties": {
-              "comparison": {
-                "const": "less_than_source",
-                "type": "string"
-              }
-            },
-            "required": [
-              "comparison"
             ],
             "type": "object"
           }

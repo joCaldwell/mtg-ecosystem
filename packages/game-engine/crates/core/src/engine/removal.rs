@@ -97,18 +97,16 @@ impl RulesTxn {
 
     /// CR 109.2, 201.5, 601.2c, 608.2b: a battlefield target's criteria for
     /// `controller`. "Another" (`IsNot` the source) excludes `source`, the
-    /// targeting object's own identity; `source_power` is its power, current
-    /// or last known (CR 702.134a).
+    /// targeting object's own identity.
     #[inline]
     pub(crate) fn permanent_target_legal(
         &self,
         object: ObjectId,
         controller: PlayerId,
         source: Option<ObjectId>,
-        source_power: Option<&Quantity>,
         spec: &TargetSpec,
     ) -> Result<bool, String> {
-        permanent_target_legal(self, object, controller, source, source_power, spec)
+        permanent_target_legal(self, object, controller, source, spec)
     }
 
     /// CR 115.1, 303.4a/c, 601.2c, 608.2b: whether `object` meets the
@@ -121,10 +119,9 @@ impl RulesTxn {
         object: ObjectId,
         controller: PlayerId,
         source: Option<ObjectId>,
-        source_power: Option<&Quantity>,
         spec: &TargetSpec,
     ) -> Result<crate::query::Tri, String> {
-        permanent_spec_matches(self, object, controller, source, source_power, spec)
+        permanent_spec_matches(self, object, controller, source, spec)
     }
 
     #[inline]
@@ -268,12 +265,11 @@ fn permanent_target_legal(
     object: ObjectId,
     controller: PlayerId,
     source: Option<ObjectId>,
-    source_power: Option<&Quantity>,
     spec: &TargetSpec,
 ) -> Result<bool, String> {
     Ok(txn.targetable_by(object, controller)?
         && txn
-            .permanent_spec_matches(object, controller, source, source_power, spec)?
+            .permanent_spec_matches(object, controller, source, spec)?
             .is_yes())
 }
 fn permanent_spec_matches(
@@ -281,7 +277,6 @@ fn permanent_spec_matches(
     object: ObjectId,
     controller: PlayerId,
     source: Option<ObjectId>,
-    source_power: Option<&Quantity>,
     spec: &TargetSpec,
 ) -> Result<crate::query::Tri, String> {
     use crate::query::Tri;
@@ -297,10 +292,7 @@ fn permanent_spec_matches(
         &txn.object_facts(current),
         controller,
         filter,
-        Some(crate::query::TargetSource {
-            is_source: source == Some(object),
-            power: source_power,
-        }),
+        Some(source == Some(object)),
         |query, cmp, value| {
             let observed = txn.read_history(
                 query,

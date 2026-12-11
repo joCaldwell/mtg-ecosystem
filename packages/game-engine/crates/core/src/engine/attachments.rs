@@ -283,7 +283,7 @@ fn enchant_allows(
     if !spec.is_enchant_restriction() {
         return Err("unadmitted enchant restriction".into());
     }
-    match txn.permanent_spec_matches(candidate, you, None, None, spec)? {
+    match txn.permanent_spec_matches(candidate, you, None, spec)? {
         crate::query::Tri::Yes => Ok(true),
         crate::query::Tri::No => Ok(false),
         crate::query::Tri::Unknown => Err("undecided enchant restriction".into()),
