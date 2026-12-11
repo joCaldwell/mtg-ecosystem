@@ -335,6 +335,18 @@ impl Walk<'_, '_> {
         filter.0.iter().try_for_each(Self::library_card_atom)
     }
 
+    /// A graveyard card's printed characteristics (as a library card's),
+    /// or its own departure from the battlefield this turn (CR 400.7).
+    pub(super) fn graveyard_card_filter(filter: &Pred) -> Result<(), KirError> {
+        filter.0.iter().try_for_each(|atom| {
+            if super::candidate_move(atom, CandidateRoute::Departure) {
+                super::candidate_move_check(atom)
+            } else {
+                Self::library_card_atom(atom)
+            }
+        })
+    }
+
     pub(super) fn library_card_atom(atom: &Atom) -> Result<(), KirError> {
         match atom {
             Atom::Type { .. }
