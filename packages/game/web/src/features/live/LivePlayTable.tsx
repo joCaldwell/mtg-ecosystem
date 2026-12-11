@@ -12,7 +12,7 @@ import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing
 import type { CommandSnapshot, DecisionIntent } from '../../session/command.ts';
 import { liveDecisionBinding, originalDecisionIntent, type LiveDecisionDraft } from '../../session/live-decision.ts';
 import { effectsPanel, effectsPanelAfter } from './effects-panel.ts';
-import type { LiveLogPanel } from '../../presentation/live-log.ts';
+import { voteProgress, type LiveLogPanel } from '../../presentation/live-log.ts';
 import { decisionImage, stackAliases, type LiveTableModel, type PrintedSource, type View } from '../../presentation/live-play.ts';
 import { LiveCountPrompt, LiveKeysDialog } from './LiveTableParts.tsx';
 import { LiveDecision } from './LiveDecision.tsx';
@@ -130,7 +130,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const chipNames = useMemo(() => new Map([[model.player.id ?? own, model.player.name], ...(model.opponents ?? []).map((seat) => [seat.id, seat.name] as const)]),
     [model.player, model.opponents, own]);
   const labels = useMemo<Label[]>(() => [
-    ...[...cards.values()].map((card) => ({ handle: card.id, name: card.face.name })),
+    ...[...cards.values()].map((card) => ({ handle: card.id, name: card.face.name, castName: card.hiddenFace?.name })),
     ...[...aliases].flatMap(([object, id]) => { const card = cards.get(id); return card ? [{ handle: object, name: card.face.name }] : []; }),
     ...[...printed.values()].map(({ oracle_id, name }) => ({ oracle_id, name })),
     // A player candidate reads as its seat chip does, not as core words it.
@@ -596,6 +596,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (!request || !asked || !draft || !binding || passing || forcing || catching) return setupRow();
     const title = decisionTitle(asked);
     const instruction = explanation?.instruction?.text ?? null;
+    const ballots = asked.reason.reason === 'choose_value' && asked.reason.kind === 'vote' ? voteProgress(view, chipNames) : null;
     if (running) return runRow(running);
     if (pairing) return pairRow();
     if (sources || payStack || asked.shape.shape === 'pay') return payRow(title, instruction);
@@ -640,9 +641,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
       ];
     const chosen = state.picks.reduce((n, slot) => n + slot.length, 0);
     const bottom = bottoming && asked.shape.shape === 'order' ? asked.shape.min : 0;
-    const progress = focused?.length ? cards.get(state.focus!)?.face.name ?? null
+    const progress = ballots ?? (focused?.length ? cards.get(state.focus!)?.face.name ?? null
       : bottom ? `Bottom ${chosen} of ${bottom}`
-      : targets && targets.total > 1 ? targets.progress : !pick.single && chosen > 0 ? `${chosen} chosen` : null;
+      : targets && targets.total > 1 ? targets.progress : !pick.single && chosen > 0 ? `${chosen} chosen` : null);
     // A priority decision answered from the table and the bar needs no row.
     if (barPass && !actions.length && !stepNote) return null;
     const primary = focused?.length ? null : pick.single ? (pick.pass !== null && !barPass ? String(pick.pass) : null) : error === null ? 'confirm' : null;
