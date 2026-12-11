@@ -412,7 +412,9 @@ fn validate_trigger_witness(
         .entry_trigger_reads_x(&definition)
     {
         match evidence.0 {
-            TriggerEventWitness::ZoneChange { member, change } if change.successor == source => {
+            TriggerEventWitness::ZoneChange { member, change, .. }
+                if change.successor == source =>
+            {
                 txn.state.rules.history.entry_x(member, change)?;
             }
             TriggerEventWitness::TokenEntered { object } if *object == source => {}
@@ -1196,7 +1198,14 @@ fn validate_trigger_branch(
                             && holds(pred, Some(&frozen(entrant)), controller, entrant.object,
                                 &identity(entrant.object)))
         }
-        TriggerEventWitness::ZoneChange { member, change: m } => {
+        TriggerEventWitness::ZoneChange {
+            member,
+            change: m,
+            card,
+        } => {
+            if let Some(facts) = card {
+                txn.validate_fact_identity(facts)?;
+            }
             let subject = if witness.enters() {
                 m.successor
             } else {
@@ -1227,6 +1236,42 @@ fn validate_trigger_branch(
                         witness.leaves()
                             && !(*without_dying && witness.dies())
                             && identity_holds(pred, subject, &identity(subject))
+                    }
+                    // CR 603.10a, 400.7e: replay proves the move; the
+                    // card's facts are retained when the pattern read them.
+                    EventPattern::Moves {
+                        object: pred,
+                        from,
+                        not_from,
+                        to,
+                    } => {
+                        let moved = if pattern.looks_back() {
+                            m.previous
+                        } else {
+                            m.successor
+                        };
+                        witness.moves_off_battlefield()
+                            && cast_zone_holds(*from, *not_from, m.from, controller)
+                            && to.is_none_or(|to| {
+                                history_query::zone_matches(to, Some(m.destination), controller)
+                            })
+                            && match card {
+                                Some(facts) => {
+                                    pred.reads_characteristics()
+                                        && facts.object == moved
+                                        && holds(
+                                            pred,
+                                            Some(&frozen(facts)),
+                                            controller,
+                                            moved,
+                                            &identity(moved),
+                                        )
+                                }
+                                None => {
+                                    !pred.reads_characteristics()
+                                        && identity_holds(pred, moved, &identity(moved))
+                                }
+                            }
                     }
                     // An entry whose pattern read characteristics
                     // retains them as `Entered`.

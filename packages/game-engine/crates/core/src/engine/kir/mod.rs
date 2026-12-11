@@ -457,7 +457,7 @@ fn greatest_stat(
 fn announced_x(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quantity>, String> {
     match &entry.kind {
         StackKind::Triggered {
-            witness: TriggerEventWitness::ZoneChange { member, change },
+            witness: TriggerEventWitness::ZoneChange { member, change, .. },
             ..
         } if entry.source == Some(change.successor) => {
             txn.state.rules.history.entry_x(member, change).map(Some)

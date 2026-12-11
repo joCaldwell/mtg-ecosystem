@@ -216,6 +216,26 @@ pub enum EventPattern {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         cycled: bool,
     },
+    /// CR 603.6c, 603.2: a card moves between zones other than the
+    /// battlefield: "a card leaves your graveyard", "a card is put into a
+    /// graveyard from anywhere other than the battlefield". Each moved card
+    /// is one occurrence (CR 603.2c). A move from a graveyard looks back
+    /// (CR 603.10a) and `object` is matched on the card in that graveyard;
+    /// otherwise on the card in its public destination (CR 400.7e). Both read
+    /// printed characteristics only (CR 109.4). (D) The battlefield is never
+    /// `from` or `to`, and without `from`, `not_from` is the battlefield:
+    /// [`Self::Enters`], [`Self::Dies`] and [`Self::LeavesBattlefield`] own
+    /// battlefield moves. Without `from` a graveyard, `to` is a graveyard.
+    Moves {
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        object: Pred,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<HistoryZone>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        not_from: Option<HistoryZone>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<HistoryZone>,
+    },
     /// CR 603.6c, 603.10a: a permanent moves from the battlefield to another
     /// zone, matched on the battlefield immediately before the move.
     LeavesBattlefield {
@@ -296,6 +316,7 @@ impl EventPattern {
     pub fn looks_back(&self) -> bool {
         self.alternatives().any(|event| match event {
             Self::Grouped { pattern, .. } => pattern.looks_back(),
+            Self::Moves { from, .. } => from.is_some_and(HistoryZone::is_graveyard),
             event => matches!(
                 event,
                 Self::Dies { .. } | Self::Sacrifices { .. } | Self::LeavesBattlefield { .. }
@@ -357,6 +378,7 @@ impl EventPattern {
             | Self::Sacrifices { .. }
             | Self::Discards { .. }
             | Self::LandPlayed { .. }
+            | Self::Moves { .. }
             | Self::LeavesBattlefield { .. } => false,
         }
     }
@@ -400,6 +422,7 @@ impl EventPattern {
             Self::Sacrifices { .. } => "sacrifices",
             Self::Discards { .. } => "discards",
             Self::LandPlayed { .. } => "land_played",
+            Self::Moves { .. } => "moves",
             Self::LeavesBattlefield { .. } => "leaves_battlefield",
             Self::Blocks { .. } => "blocks",
             Self::BecomesBlocked { .. } => "becomes_blocked",
@@ -678,6 +701,7 @@ impl EventPattern {
             | Self::Sacrifices { object, .. }
             | Self::Discards { card: object, .. }
             | Self::LandPlayed { land: object, .. }
+            | Self::Moves { object, .. }
             | Self::LeavesBattlefield { object, .. }
             | Self::IsDealtDamage { object, .. } => Some(object),
             Self::Blocks { blocker }
@@ -1021,8 +1045,25 @@ fn check_event_branches(
             from: Some(_),
             not_from: Some(_),
             ..
+        }
+        | EventPattern::Moves {
+            from: Some(_),
+            not_from: Some(_),
+            ..
         } => {
             return Err(KirError::Scope("competing cast-origin zones".into()));
+        }
+        // Battlefield moves are Enters, Dies and LeavesBattlefield; a move
+        // seen in a hidden destination would leak the card (CR 400.2).
+        EventPattern::Moves {
+            from, not_from, to, ..
+        } if *from == Some(HistoryZone::Battlefield)
+            || (from.is_none() && *not_from != Some(HistoryZone::Battlefield))
+            || !from.is_some_and(HistoryZone::is_graveyard)
+                && !to.is_some_and(HistoryZone::is_graveyard)
+            || to.is_some_and(|to| !to.is_graveyard()) =>
+        {
+            return Err(KirError::Unaudited("moves zones".into()));
         }
         EventPattern::DealsDamage {
             permanent_recipient: Some(_),
@@ -1255,8 +1296,8 @@ fn check_event_branches(
         // facts. It is this object only for "when you discard this card",
         // which functions from the graveyard (CR 702.29c); otherwise only
         // "another" names the source.
-        if matches!(pattern, EventPattern::Discards { .. })
-            && *object != Pred::source()
+        if (matches!(pattern, EventPattern::Discards { .. }) && *object != Pred::source()
+            || matches!(pattern, EventPattern::Moves { .. }))
             && any_atom(object, &|a| {
                 !matches!(
                     a,
@@ -1279,7 +1320,15 @@ fn check_event_branches(
                 )
             })
         {
-            return Err(KirError::Unaudited("discarded card atom".into()));
+            // A moved card is never "this card" (only "another" names it).
+            return Err(KirError::Unaudited(
+                if matches!(pattern, EventPattern::Moves { .. }) {
+                    "moved card atom"
+                } else {
+                    "discarded card atom"
+                }
+                .into(),
+            ));
         }
         // CR 701.26a: the collector observes only the source's own tap.
         if matches!(
