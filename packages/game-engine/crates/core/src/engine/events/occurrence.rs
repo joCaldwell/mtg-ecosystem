@@ -98,6 +98,7 @@ fn apply_move(
         .ok_or("missing movement card")?
         .owner;
     let prior = movement.prior.unwrap_or(txn);
+    let intended_exile = destination == Zone::Exile;
     let mut draft = (destination == Zone::Battlefield)
         .then(|| move_draft(prior, &o, owner, destination, intent, &modifiers))
         .transpose()?;
@@ -230,21 +231,51 @@ fn apply_move(
             after_turn: None,
         });
     }
-    // CR 406.3, 702.143a: a card exiled from hand by its owner's special
-    // action is face down; its owner may look at it and cast it on a later
-    // turn by its exile-from-hand designation.
+    let mut exile_counters = BTreeMap::<mtg_contracts::kir::CounterKind, Quantity>::new();
+    if intended_exile && *destination == Zone::Exile {
+        for (kind, count) in modifiers.counters {
+            exile_counters.entry(kind.clone()).or_default().add(count);
+        }
+    }
+    // CR 406.3, 702.143a: a foretold card is face down; its owner may look
+    // at it and cast it on a later turn by its designation. CR 702.62a: a
+    // suspended card is exiled face up with its counters.
     if let Some(player) = movement.hand_exile
         && *destination == Zone::Exile
         && o.zone == (Zone::Hand { owner: player })
         && let Some(action) = txn.physical_definition(object.card)?.hand_exile.clone()
     {
-        entering.exiled_face_down = Some(FaceDownExile::seen_by(player));
-        entering.exile_permission = Some(ExilePermission {
-            player,
-            designation: action.designation,
-            action: mtg_contracts::kir::PlayAction::Cast,
-            after_turn: Some(txn.state.rules.turn.number),
-        });
+        match action.exiled {
+            HandExiled::Foretold { .. } => {
+                entering.exiled_face_down = Some(FaceDownExile::seen_by(player));
+                entering.exile_permission = Some(ExilePermission {
+                    player,
+                    designation: ExileDesignation::Foretold,
+                    action: mtg_contracts::kir::PlayAction::Cast,
+                    after_turn: Some(txn.state.rules.turn.number),
+                });
+            }
+            HandExiled::WithCounters { counter, amount } => {
+                exile_counters
+                    .entry(counter)
+                    .or_default()
+                    .add(&Quantity::from(i64::from(amount)));
+            }
+        }
+    }
+    if *destination == Zone::Exile && !exile_counters.is_empty() {
+        let timestamp = txn.allocate_timestamp(movement.prior)?;
+        let placements = battlefield_entry::place_entry_counters(
+            movement.prior.unwrap_or(txn),
+            *object,
+            &mut entering,
+            None,
+            exile_counters,
+            timestamp,
+        );
+        for placed in txn.defer_replacement(placements)? {
+            txn.record_quantity(placed);
+        }
     }
     if *destination == Zone::Battlefield {
         let timestamp = txn.allocate_timestamp(movement.prior)?;
@@ -816,7 +847,7 @@ fn apply_occurrence_leaf(
                 let result = _txn.replace_quantity(
                     replacement::QuantityMember::Counters {
                         holder: *object,
-                        controller: *player,
+                        controller: Some(*player),
                         creature: true,
                         counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
                         shown: Some(*object),
@@ -1351,7 +1382,7 @@ fn apply_occurrence_leaf(
                 let application = _txn.replace_quantity(
                     replacement::QuantityMember::Counters {
                         holder: *object,
-                        controller,
+                        controller: Some(controller),
                         // `creature` answers the printed recipient noun (replacement::applies).
                         creature: face_up.is_battlefield_creature(*object)?,
                         counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
@@ -1544,7 +1575,7 @@ fn apply_occurrence_leaf(
                 } if source == *object && *destination == Zone::Battlefield => Some((player, face)),
                 _ => None,
             };
-            let entry = if *destination == Zone::Battlefield {
+            let entry = if matches!(destination, Zone::Battlefield | Zone::Exile) {
                 entry_override(authority.entry_overrides(), *object)
             } else {
                 EntryOverride::default()

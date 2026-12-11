@@ -447,7 +447,13 @@ fn current_keywords_with_sources(
     } else {
         txn.copiable_keywords(object)?
     };
-    if !present {
+    // CR 400.7a, 611.2c: a captured spell already has its grant on
+    // the stack. CR 122.1b: keyword counters also work on exiled cards.
+    if !present
+        && !txn
+            .current(object)
+            .is_ok_and(|o| matches!(o.zone, Zone::Stack | Zone::Exile))
+    {
         return Ok(keywords);
     }
     let (rows, forbidden) = txn.ability_rows(object, sources)?;

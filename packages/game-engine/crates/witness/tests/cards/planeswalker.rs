@@ -96,7 +96,7 @@ fn planeswalker_combat_damage_death_and_trample_excess() {
                 .then(|| {
                     occ.counter_changes.iter().find(|c| {
                         c.holder
-                            == CounterHolder::Permanent {
+                            == CounterHolder::Object {
                                 object: jace,
                                 controller: PlayerId(1),
                             }

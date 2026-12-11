@@ -1781,6 +1781,14 @@ fn counter_pattern_holds(
     you: PlayerId,
     identity: &impl Fn(&Ref) -> Option<ObjectId>,
 ) -> bool {
+    // CR 109.2, 702.62a: a permanent filter never sees an exiled
+    // card. A threshold on the source observes its own incarnation.
+    if facts.facts.zone != Zone::Battlefield
+        && !matches!(pattern,
+        EventPattern::CounterThreshold { object, .. } if *object == Pred::source())
+    {
+        return false;
+    }
     let (pred, counter) = match pattern {
         EventPattern::CounterThreshold {
             object,

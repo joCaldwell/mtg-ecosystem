@@ -72,7 +72,7 @@ export function candidateHandle(c: Candidate | undefined, context?: DecisionCont
 
 /** The verb on a lit object. Exhaustive over actions so a new wire action
  * fails typechecking instead of showing a guessed verb. */
-function verbFor(c: Candidate, target: boolean): string {
+function verbFor(c: Candidate, target: boolean, actionLabel?: string): string {
   if (c.candidate !== 'action') return target ? 'Target' : 'Choose';
   switch (c.action.action) {
     case 'pass': return 'Pass';
@@ -83,7 +83,7 @@ function verbFor(c: Candidate, target: boolean): string {
     case 'cast_granted': return 'Cast';
     case 'cast_face_down': return 'Cast face down';
     case 'turn_face_up': return 'Turn face up';
-    case 'exile_from_hand': return 'Foretell';
+    case 'exile_from_hand': return actionLabel || 'Exile from hand';
     case 'activate_mana': return 'Activate mana ability';
     case 'activate_ability': return 'Activate';
   }
@@ -104,7 +104,7 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     const c = request.candidates[index];
     const option = candidateOption(request, labels, context, index);
     // Several target slots: each names its spec (CR 601.2c), "Creature you control".
-    const verb = ordered ? 'Order' : slot.role.role === 'target' && targets > 1 ? targetName(request, slot.role.spec) : c ? verbFor(c, slot.role.role === 'target') : 'Choose';
+    const verb = ordered ? 'Order' : slot.role.role === 'target' && targets > 1 ? targetName(request, slot.role.spec) : c ? verbFor(c, slot.role.role === 'target', context?.candidates?.[index]?.text) : 'Choose';
     const backed = option.oracle !== undefined;
     // An ability names what it does: core's line for it, such as "{T}: Draw a card."
     // Not a mana source: core offers one candidate per object and describes

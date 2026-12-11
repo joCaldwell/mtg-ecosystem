@@ -617,6 +617,19 @@ impl Walk<'_, '_, '_> {
     fn read_leaf(&self, cond: &Cond) -> Result<Option<bool>, String> {
         let txn = self.txn;
         Ok(match (self.ctx, cond) {
+            // CR 400.7, 603.4, 702.26b: no LKI for existence.
+            (
+                CondCtx::Trigger(read),
+                Cond::Exists {
+                    set:
+                        SetExpr::One {
+                            object: Ref::Source,
+                        },
+                },
+            ) => Some(
+                txn.current(read.source)
+                    .is_ok_and(|o| o.phased_out.is_none()),
+            ),
             (CondCtx::Static { source, types }, Cond::Exists { set }) => {
                 Some(txn.static_count(source, set, *types)? > 0)
             }
@@ -692,7 +705,9 @@ impl Walk<'_, '_, '_> {
                     filter,
                 },
             ) => match txn.current(read.source) {
-                Ok(o) if o.present_on_battlefield() => Some(
+                // CR 702.62a: an ability that functions in exile reads its
+                // card there, the same object while it stays exiled.
+                Ok(o) if o.present_on_battlefield() || o.zone == Zone::Exile => Some(
                     query::matches_pred(&txn.object_facts(o), read.controller, filter) == Tri::Yes,
                 ),
                 _ if read.stage == TriggerStage::Resolution
@@ -724,6 +739,31 @@ impl Walk<'_, '_, '_> {
                     query::matches_pred(&txn.object_facts(o), *controller, filter) == Tri::Yes
                 })
             }),
+            // CR 611.2b, 400.7a: "until you lose control of it" reads the
+            // one captured recipient still the same object: the spell, then
+            // the permanent it became. None remains once it is gone (a
+            // countered spell), and the effect ends.
+            (
+                CondCtx::Effect {
+                    controller,
+                    recipients,
+                    ..
+                },
+                Cond::Satisfies {
+                    object: Ref::Recipient,
+                    filter,
+                },
+            ) => {
+                let mut live = recipients.iter().filter_map(|id| txn.current(*id).ok());
+                Some(match (live.next(), live.next()) {
+                    // CR 702.26f: phasing preserves the incarnation but
+                    // ends a duration tracking the absent permanent.
+                    (Some(o), None) if o.zone == Zone::Stack || txn.duration_battlefield(o.id) => {
+                        query::matches_pred(&txn.object_facts(o), *controller, filter) == Tri::Yes
+                    }
+                    _ => false,
+                })
+            }
             // CR 506.4, 208.1: the source's own current facts.
             (
                 CondCtx::Activation {
