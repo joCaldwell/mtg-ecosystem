@@ -482,7 +482,7 @@ export function nounPhrase(pred: Pred, base: 'sources' | 'creatures' | 'spells' 
       case 'not_type': before.push(`non${atom.kind}`); break;
       case 'subtype': subtypes.push(atom.subtype); break;
       case 'not_subtype': before.push(`non-${atom.subtype}`); break;
-      case 'legendary': case 'basic': case 'tapped': case 'untapped': case 'attacking': case 'blocking': before.push(atom.atom); break;
+      case 'legendary': case 'basic': case 'tapped': case 'untapped': case 'attacking': case 'blocking': case 'modified': before.push(atom.atom); break;
       case 'not_legendary': before.push('nonlegendary'); break;
       case 'not_basic': before.push('nonbasic'); break;
       case 'color': before.push(color(atom.color)); break;

@@ -192,7 +192,7 @@ impl EntryProposal<'_> {
                         lookahead.insert((preview, characteristics, controller))
                     }
                 };
-                if preview.static_matches(affects, source, draft, characteristics, *controller)
+                if preview.static_matches(affects, source, draft, characteristics, *controller)?
                     && !preview.printed_abilities_lost(source.id)?
                     && match condition {
                         Some(condition) => txn.entry_condition(draft, condition)?,

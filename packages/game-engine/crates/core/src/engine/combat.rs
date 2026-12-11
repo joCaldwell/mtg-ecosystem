@@ -478,7 +478,7 @@ fn combat_requirements(
                         txn.current(object)?,
                         characteristics,
                         keywords,
-                    )
+                    )?
                 }
             }
         {
