@@ -78,6 +78,8 @@ impl RulesTxn {
         collect_copy_triggers(self, copy)
     }
 
+    /// CR 602.2, 603.2: one non-mana activation was put onto the stack.
+    #[inline]
     pub(crate) fn collect_activation_triggers(
         &mut self,
         activation: StackId,
