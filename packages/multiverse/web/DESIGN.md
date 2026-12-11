@@ -18,7 +18,7 @@ Kind: Architecture.
 - True black surfaces; text tiers meet ≥4.5:1 contrast.
 - Semantic palette: green (`--add`) = add, red (`--cut`) = cut, amber (`--warn`) = warn. Agents have no colour.
 - Nothing interactive is blue (`--mana-u` is a mana colour only). The primary, focus, selection, pressed toggles and filters that are on are ivory (`--action`, `--sel`) with black ink.
-- Edges: panels use `--overlay` with a solid 1px `--overlay-border`. Floating panels add `--elevation-*`. Controls keep a hairline ring (`--edge`) over a transparent border for forced colours. Text fields use a faint border. Glass has none. Focus is an outline (fields: ivory border, `--focus-halo`).
+- Edges: panels use `--overlay` with a solid 1px `--overlay-border`. Floating panels add `--elevation-*`. Fields and secondary buttons use borderless fills. Selects show a label and chevron, with ivory for active filters. Keep transparent borders for forced colours. Focus is an outline (fields: ivory border, `--focus-halo`).
 - Type: the system sans everywhere, numbers in tabular figures. One serif, `--font-heading` (self-hosted EB Garamond 600), sets page-sized headings only: a deck's name, the Home hero, a profile's name; pointing the token at `--font-sans` removes it. Scale `--text-sm` to `--text-3xl` (13, 14, 15, 18, 24, 36).
 - No template chrome: section heads are sentence case at 15–18px with any count beside them; no uppercase eyebrows, no middle dots in meta lines (commas), no zero counts, no boxes inside boxes.
 - Motion: dialogs fade and rise (`--enter`); art settles in; the primary never animates; reduced motion removes all of it.

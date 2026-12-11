@@ -27,6 +27,9 @@ const before = (await api(`/api/decks/${deckId}`)).state, settings = await api('
 async function open(width) {
   const vp = VIEWPORTS[width], context = await newContext(browser, { origin, vp, user: 1, frozenNow: '2026-10-20T17:00:00Z', notes: { blocked: new Set(), imageFailures: new Set() } });
   const page = await context.newPage(), watch = watchPage(page); page.setDefaultTimeout(12000);
+  // The standalone deck fixture has no game service. Supply empty playability lists.
+  await page.route('**/api/games/playable', route => route.fulfill({ json: { sha256: '0'.repeat(64), oracle_ids: [] } }));
+  await page.route('**/api/games/playable/decks', route => route.fulfill({ json: { sha256: '0'.repeat(64), deck_ids: [] } }));
   return { vp, context, page, watch };
 }
 const value = control => control.getAttribute('data-value');
@@ -34,7 +37,7 @@ const focused = control => control.evaluate(el => el === document.activeElement)
 const expanded = async control => (await control.getAttribute('aria-expanded')) === 'true';
 const activeText = page => page.evaluate(() => {
   const id = document.activeElement?.getAttribute('aria-activedescendant');
-  return id ? document.getElementById(id)?.textContent.slice(1) : null;
+  return id ? document.getElementById(id)?.textContent : null;
 });
 
 /** Opens a control and walks to `wanted` with physical keys, then Enter. */
