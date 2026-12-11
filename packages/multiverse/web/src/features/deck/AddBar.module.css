@@ -61,10 +61,10 @@
   max-inline-size: calc(100vw - 2 * var(--s-4));
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid transparent;
+  border: 1px solid var(--overlay-border);
   border-radius: var(--r-lg);
-  background: var(--raised);
-  box-shadow: var(--edge), var(--elevation-1);
+  background: var(--overlay);
+  box-shadow: var(--elevation-1);
 }
 
 .drop[popover]:not(:popover-open) { display: none; }

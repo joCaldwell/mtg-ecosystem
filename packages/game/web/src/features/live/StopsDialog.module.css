@@ -1,14 +1,14 @@
-/* Every stop, black like the settings menu: presets, the step grid, the
+/* Every stop: presets, the step grid, the
    stop rules and the Always pass list. */
 .dialog {
   inline-size: min(55rem, calc(100vw - 2rem));
   max-block-size: calc(100dvh - 2rem);
   padding: 1.125rem 1.375rem 1.125rem;
   overflow: auto;
-  border: 1px solid transparent;
+  border: 1px solid var(--game-dialog-border);
   border-radius: 12px;
   background: var(--game-dialog);
-  box-shadow: var(--game-edge), 0 16px 40px rgb(0 0 0 / .65);
+  box-shadow: 0 16px 40px rgb(0 0 0 / .65);
   color: var(--game-text);
   font: 13px/1.4 var(--game-sans);
 }

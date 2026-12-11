@@ -9,9 +9,9 @@
   display: grid;
   gap: .6rem;
   padding: .75rem;
-  background: color-mix(in srgb, var(--game-surface) 94%, transparent);
+  background: var(--game-dialog);
   color: var(--game-text);
-  border: 1px solid var(--game-control-line);
+  border: 1px solid var(--game-dialog-border);
   border-radius: .875rem;
   box-shadow: 0 14px 40px rgb(0 0 0 / .6);
 }

@@ -199,7 +199,7 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
     case "opponents": return [`Set the table to ${plural(entry.value ?? 0, "opponent")}`];
     // A dummy's own attack and combat damage lead with its name.
     case "attack": {
-      const text = entry.on === false ? "removed " : `attacked ${who ?? "you"} with `;
+      const text = entry.on === false ? "removed " : `attacked ${entry.name ?? who ?? "you"} with `;
       return [by ? `${by} ${text}` : text[0]!.toUpperCase() + text.slice(1), ...names(), ...(entry.on === false ? [" from combat"] : [])];
     }
     case "combat-damage": {
