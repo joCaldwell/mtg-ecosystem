@@ -17,6 +17,7 @@ static FACE_DOWN: LazyLock<Definition> = LazyLock::new(|| Definition {
     alternative_cost: None,
     alternative_spell: None,
     opening_hand_action: None,
+    hand_exile: None,
     face_down: None,
     // CR 708.2a: no text, so no delve, convoke or improvise.
     delve: false,
@@ -92,162 +93,212 @@ fn is_face_down(txn: &RulesTxn, id: ObjectId) -> bool {
 /// CR 702.37e: the stage of paying a morph cost to turn a permanent face up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum FaceUpStage {
+pub enum SpecialStage {
     /// Mana abilities may be activated (CR 605.3a).
     Mana,
     Spend,
 }
 
-/// CR 116.2b, 702.37e: a player's special action turning `object` face up by
-/// paying `cost`, the morph cost it would have face up. It uses no stack; the
+/// CR 116.2b: a special action that costs mana. It uses no stack; the
 /// player receives priority afterwards (CR 117.3c).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpecialActionKind {
+    /// CR 702.37e: turning a face-down permanent face up for its morph cost.
+    TurnFaceUp,
+    /// CR 702.143a: exiling a card from hand face down during its owner's
+    /// turn (foretell).
+    ExileFromHand,
+}
+
+/// CR 116.2b: `player` paying `cost` for the special action `kind` on
+/// `object`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct FaceUpPayment {
+pub struct SpecialPayment {
     pub player: PlayerId,
+    pub kind: SpecialActionKind,
     pub object: ObjectId,
     pub cost: ManaCost,
-    pub stage: FaceUpStage,
+    pub stage: SpecialStage,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) receipts: Vec<ManaActivationReceipt>,
 }
 
-/// CR 106.6, 702.37e: a morph cost is paid by neither a spell nor an
-/// ability, so it spends mana as a resolution payment does.
-const FACE_UP_USE: payments::ManaUse = payments::ManaUse::Resolution;
+/// CR 106.6, 702.37e, 702.143a: a special action's cost is paid by neither
+/// a spell nor an ability, so it spends mana as a resolution payment does.
+const SPECIAL_ACTION_USE: payments::ManaUse = payments::ManaUse::Resolution;
 
 impl RulesTxn {
-    /// CR 702.37e: the morph cost `player` pays to turn `object` face up at
-    /// priority: a face-down permanent they control whose face-up card has
-    /// a morph or megamorph ability.
+    /// The mana cost `player` pays for the special action `kind` on `object`.
     #[inline]
-    fn face_up_cost(&self, player: PlayerId, object: ObjectId) -> Result<ManaCost, String> {
-        face_up_cost(self, player, object)
+    fn special_action_cost(
+        &self,
+        kind: SpecialActionKind,
+        player: PlayerId,
+        object: ObjectId,
+    ) -> Result<ManaCost, String> {
+        special_action_cost(self, kind, player, object)
     }
 
     /// CR 116.2b: any time the player has priority.
     #[inline]
-    pub(super) fn validate_turn_face_up(
+    pub(super) fn validate_special_action(
         &self,
+        kind: SpecialActionKind,
         player: PlayerId,
         object: ObjectId,
     ) -> Result<(), String> {
-        validate_turn_face_up(self, player, object)
+        validate_special_action(self, kind, player, object)
     }
 
     #[inline]
-    pub(crate) fn begin_turn_face_up(
+    pub(crate) fn begin_special_action(
         &mut self,
+        kind: SpecialActionKind,
         player: PlayerId,
         object: ObjectId,
     ) -> Result<(), String> {
-        begin_turn_face_up(self, player, object)
+        begin_special_action(self, kind, player, object)
     }
 
     #[inline]
-    pub(super) fn face_up_request(
+    pub(super) fn special_action_request(
         &self,
-        payment: &FaceUpPayment,
+        payment: &SpecialPayment,
     ) -> Result<Decision<Rules>, String> {
-        face_up_request(self, payment)
+        special_action_request(self, payment)
     }
 
     /// CR 734.1: an abandoned special action reverses its mana activations
     /// where they can be reversed, and the player keeps priority.
     #[inline]
-    fn abandon_turn_face_up(&mut self, payment: &FaceUpPayment) -> Result<(), String> {
-        abandon_turn_face_up(self, payment)
+    fn abandon_special_action(&mut self, payment: &SpecialPayment) -> Result<(), String> {
+        abandon_special_action(self, payment)
     }
 
     #[inline]
-    pub(super) fn face_up_step(&mut self, payment: FaceUpPayment) -> Result<(), String> {
-        face_up_step(self, payment)
+    pub(super) fn special_action_step(&mut self, payment: SpecialPayment) -> Result<(), String> {
+        special_action_step(self, payment)
     }
 
     /// Snapshot invariant: the payment names a legal special action.
     #[inline]
-    pub(crate) fn validate_face_up_payment(&self, payment: &FaceUpPayment) -> Result<(), String> {
-        validate_face_up_payment(self, payment)
+    pub(crate) fn validate_special_payment(&self, payment: &SpecialPayment) -> Result<(), String> {
+        validate_special_payment(self, payment)
     }
 
     /// A departure during the payment (a concession) abandons the action.
     #[inline]
-    pub(super) fn revalidate_face_up_departure(&mut self) -> Result<(), String> {
-        revalidate_face_up_departure(self)
+    pub(super) fn revalidate_special_action_departure(&mut self) -> Result<(), String> {
+        revalidate_special_action_departure(self)
     }
 }
 
-fn face_up_cost(txn: &RulesTxn, player: PlayerId, object: ObjectId) -> Result<ManaCost, String> {
+fn special_action_cost(
+    txn: &RulesTxn,
+    kind: SpecialActionKind,
+    player: PlayerId,
+    object: ObjectId,
+) -> Result<ManaCost, String> {
     let o = txn.current(object)?;
-    if !o.present_on_battlefield() || !o.face_down || o.controller != player {
-        return Err("turning face up needs a face-down permanent you control".into());
+    let definition = txn.physical_definition(object.card)?;
+    match kind {
+        // CR 702.37e: a face-down permanent they control whose face-up card
+        // has a morph or megamorph ability.
+        SpecialActionKind::TurnFaceUp => {
+            if !o.present_on_battlefield() || !o.face_down || o.controller != player {
+                return Err("turning face up needs a face-down permanent you control".into());
+            }
+            Ok(definition
+                .face_down
+                .as_ref()
+                .ok_or("a face-down permanent without a morph cost cannot turn face up")?
+                .cost
+                .clone())
+        }
+        // CR 702.143a: a card in its owner's hand, during their turn.
+        SpecialActionKind::ExileFromHand => {
+            if o.zone != (Zone::Hand { owner: player }) || txn.active_player() != Some(player) {
+                return Err("exiling from hand needs a card in your hand during your turn".into());
+            }
+            Ok(definition
+                .hand_exile
+                .as_ref()
+                .ok_or("this card has no exile-from-hand action")?
+                .cost
+                .clone())
+        }
     }
-    Ok(txn
-        .physical_definition(object.card)?
-        .face_down
-        .as_ref()
-        .ok_or("a face-down permanent without a morph cost cannot turn face up")?
-        .cost
-        .clone())
 }
-fn validate_turn_face_up(txn: &RulesTxn, player: PlayerId, object: ObjectId) -> Result<(), String> {
-    if !matches!(txn.state.rules.frame, Frame::Priority) || txn.state.rules.priority != player {
-        return Err("turning face up requires priority".into());
-    }
-    txn.face_up_cost(player, object).map(|_| ())
-}
-fn begin_turn_face_up(
-    txn: &mut RulesTxn,
+fn validate_special_action(
+    txn: &RulesTxn,
+    kind: SpecialActionKind,
     player: PlayerId,
     object: ObjectId,
 ) -> Result<(), String> {
-    txn.validate_turn_face_up(player, object)?;
-    let cost = txn.face_up_cost(player, object)?;
-    txn.rules_mut().frame = Frame::TurnFaceUp {
-        payment: FaceUpPayment {
+    if !matches!(txn.state.rules.frame, Frame::Priority) || txn.state.rules.priority != player {
+        return Err("a special action requires priority".into());
+    }
+    txn.special_action_cost(kind, player, object).map(|_| ())
+}
+fn begin_special_action(
+    txn: &mut RulesTxn,
+    kind: SpecialActionKind,
+    player: PlayerId,
+    object: ObjectId,
+) -> Result<(), String> {
+    txn.validate_special_action(kind, player, object)?;
+    let cost = txn.special_action_cost(kind, player, object)?;
+    txn.rules_mut().frame = Frame::SpecialAction {
+        payment: SpecialPayment {
             player,
+            kind,
             object,
             cost,
-            stage: FaceUpStage::Mana,
+            stage: SpecialStage::Mana,
             receipts: vec![],
         },
     };
     Ok(())
 }
-fn face_up_request(txn: &RulesTxn, payment: &FaceUpPayment) -> Result<Decision<Rules>, String> {
+fn special_action_request(
+    txn: &RulesTxn,
+    payment: &SpecialPayment,
+) -> Result<Decision<Rules>, String> {
     txn.payment_decision(
         payment.player,
         payment.cost.clone(),
         None,
-        payment.stage == FaceUpStage::Mana,
-        FACE_UP_USE,
+        payment.stage == SpecialStage::Mana,
+        SPECIAL_ACTION_USE,
     )
 }
-fn abandon_turn_face_up(txn: &mut RulesTxn, payment: &FaceUpPayment) -> Result<(), String> {
+fn abandon_special_action(txn: &mut RulesTxn, payment: &SpecialPayment) -> Result<(), String> {
     if txn.is_live(payment.player) {
         txn.undo_mana_receipts(payment.player, &payment.receipts)?;
     }
     txn.rules_mut().frame = Frame::Priority;
     Ok(txn.stabilize()?)
 }
-fn face_up_step(txn: &mut RulesTxn, mut payment: FaceUpPayment) -> Result<(), String> {
+fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Result<(), String> {
     let input = txn
         .rules_mut()
         .pending
         .take()
-        .ok_or("missing turn face up input")?;
+        .ok_or("missing special action input")?;
     if input.player != payment.player {
-        return Err("turn face up input from another player".into());
+        return Err("special action input from another player".into());
     }
     match (&input.answer, payment.stage) {
         (
             Answer::Pay {
                 pay: PayAnswer::Activate { source },
             },
-            FaceUpStage::Mana,
+            SpecialStage::Mana,
         ) => {
             let object = input.mana_source(*source)?;
-            return txn.begin_payment_mana(&input, object, Frame::TurnFaceUp { payment });
+            return txn.begin_payment_mana(&input, object, Frame::SpecialAction { payment });
         }
         (
             Answer::Pay {
@@ -256,27 +307,31 @@ fn face_up_step(txn: &mut RulesTxn, mut payment: FaceUpPayment) -> Result<(), St
                         undo_on_failure: undo_mana,
                     },
             },
-            FaceUpStage::Mana,
+            SpecialStage::Mana,
         ) => {
-            if !txn.can_pay_for(payment.player, &payment.cost, FACE_UP_USE)? {
+            if !txn.can_pay_for(payment.player, &payment.cost, SPECIAL_ACTION_USE)? {
                 if *undo_mana {
-                    return txn.abandon_turn_face_up(&payment);
+                    return txn.abandon_special_action(&payment);
                 }
                 txn.rules_mut().frame = Frame::Priority;
                 return Ok(txn.stabilize()?);
             }
-            payment.stage = FaceUpStage::Spend;
+            payment.stage = SpecialStage::Spend;
         }
-        (Answer::Pay { pay }, FaceUpStage::Spend) => {
+        (Answer::Pay { pay }, SpecialStage::Spend) => {
             // A mana ability's cost can have removed the permanent.
-            if txn.face_up_cost(payment.player, payment.object).as_ref() != Ok(&payment.cost) {
-                return txn.abandon_turn_face_up(&payment);
+            if txn
+                .special_action_cost(payment.kind, payment.player, payment.object)
+                .as_ref()
+                != Ok(&payment.cost)
+            {
+                return txn.abandon_special_action(&payment);
             }
             let (unrestricted, restricted) = pay.spending().ok_or("expected mana allocation")?;
             txn.validate_spending(
                 payment.player,
                 &payment.cost,
-                FACE_UP_USE,
+                SPECIAL_ACTION_USE,
                 unrestricted,
                 restricted,
             )?;
@@ -284,6 +339,7 @@ fn face_up_step(txn: &mut RulesTxn, mut payment: FaceUpPayment) -> Result<(), St
                 BatchCause::SpecialAction {
                     player: payment.player,
                     object: payment.object,
+                    kind: payment.kind,
                 },
                 EventGroup::Ordered {
                     children: vec![
@@ -296,9 +352,15 @@ fn face_up_step(txn: &mut RulesTxn, mut payment: FaceUpPayment) -> Result<(), St
                             },
                         },
                         EventGroup::Occurrence {
-                            proposed: ProposedEvent::ChangeFace {
-                                object: payment.object,
-                                change: mtg_contracts::kir::FaceChange::RevealFront,
+                            proposed: match payment.kind {
+                                SpecialActionKind::TurnFaceUp => ProposedEvent::ChangeFace {
+                                    object: payment.object,
+                                    change: mtg_contracts::kir::FaceChange::RevealFront,
+                                },
+                                SpecialActionKind::ExileFromHand => ProposedEvent::Move {
+                                    object: payment.object,
+                                    destination: Zone::Exile,
+                                },
                             },
                         },
                     ],
@@ -310,39 +372,42 @@ fn face_up_step(txn: &mut RulesTxn, mut payment: FaceUpPayment) -> Result<(), St
             txn.rules_mut().frame = Frame::Priority;
             return Ok(txn.stabilize()?);
         }
-        _ => return Err("turn face up input invariant".into()),
+        _ => return Err("special action input invariant".into()),
     }
-    txn.rules_mut().frame = Frame::TurnFaceUp { payment };
+    txn.rules_mut().frame = Frame::SpecialAction { payment };
     Ok(())
 }
-fn validate_face_up_payment(txn: &RulesTxn, payment: &FaceUpPayment) -> Result<(), String> {
+fn validate_special_payment(txn: &RulesTxn, payment: &SpecialPayment) -> Result<(), String> {
     if payment.player.0 >= 4
         || payment.cost.generic.is_negative()
         || payment.receipts.iter().any(|r| r.player != payment.player)
-        || (payment.stage == FaceUpStage::Spend
-            && !txn.can_pay_for(payment.player, &payment.cost, FACE_UP_USE)?)
+        || (payment.stage == SpecialStage::Spend
+            && !txn.can_pay_for(payment.player, &payment.cost, SPECIAL_ACTION_USE)?)
     {
-        return Err("turn face up payment invariant".into());
+        return Err("special action payment invariant".into());
     }
     txn.validate_mana_receipt_conditions(&payment.receipts)?;
-    if matches!(txn.state.rules.frame, Frame::TurnFaceUp { .. })
-        && payment.stage == FaceUpStage::Mana
-        && txn.face_up_cost(payment.player, payment.object)? != payment.cost
+    if matches!(txn.state.rules.frame, Frame::SpecialAction { .. })
+        && payment.stage == SpecialStage::Mana
+        && txn.special_action_cost(payment.kind, payment.player, payment.object)? != payment.cost
     {
-        return Err("turn face up payment names no legal special action".into());
+        return Err("special action payment names no legal special action".into());
     }
     Ok(())
 }
-fn revalidate_face_up_departure(txn: &mut RulesTxn) -> Result<(), String> {
-    let Frame::TurnFaceUp { payment } = &txn.state.rules.frame else {
+fn revalidate_special_action_departure(txn: &mut RulesTxn) -> Result<(), String> {
+    let Frame::SpecialAction { payment } = &txn.state.rules.frame else {
         return Ok(());
     };
     if txn.is_live(payment.player)
-        && txn.face_up_cost(payment.player, payment.object).as_ref() == Ok(&payment.cost)
+        && txn
+            .special_action_cost(payment.kind, payment.player, payment.object)
+            .as_ref()
+            == Ok(&payment.cost)
     {
         return Ok(());
     }
     let payment = payment.clone();
     txn.rules_mut().pending = None;
-    txn.abandon_turn_face_up(&payment)
+    txn.abandon_special_action(&payment)
 }

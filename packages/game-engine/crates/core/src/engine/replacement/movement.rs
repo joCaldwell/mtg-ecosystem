@@ -442,7 +442,7 @@ fn printed_moves(
                     zone: ZoneExpr::Battlefield,
                 } if source.present_on_battlefield() && (token.is_none() || is_token) => {
                     matches_subject(filter, is_token, &|kind| {
-                        Ok(subject.hideaway.is_none()
+                        Ok(subject.exiled_face_down.is_none()
                             && txn.characteristics(subject.id)?.has_type(kind))
                     })?
                 }

@@ -73,7 +73,7 @@ impl Frame {
                     frame: _,
                     payment: _,
                 }
-                | Frame::TurnFaceUp { payment: _ }
+                | Frame::SpecialAction { payment: _ }
                 | Frame::AttackPayment { payment: _ }
                 | Frame::ManaAbility { activation: _ }
                 | Frame::ManaTrigger { mana: _ }

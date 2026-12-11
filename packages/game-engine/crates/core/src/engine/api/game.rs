@@ -121,6 +121,7 @@ impl RulesTxn {
                     Object {
                         entry_selection: None,
                         hideaway: None,
+                        exiled_face_down: None,
                         phased_out: None,
                         attached_to: None,
                         attachment_timestamp: None,
@@ -144,7 +145,7 @@ impl RulesTxn {
                         loyalty_used_turn: None,
                         counters: vec![],
                         transforms: 0,
-                        adventure_player: None,
+                        exile_permission: None,
                         face_down: false,
                         copy: None,
                         copy_ends: None,
@@ -364,7 +365,7 @@ impl RulesTxn {
         object: ObjectId,
         sources: Option<&[CardId]>,
     ) -> Result<Characteristics, String> {
-        if self.current(object)?.hideaway.is_some() {
+        if self.current(object)?.exiled_face_down.is_some() {
             return Err("face-down exiled card has no characteristics".into());
         }
         self.derived_characteristics_with_sources(object, sources)

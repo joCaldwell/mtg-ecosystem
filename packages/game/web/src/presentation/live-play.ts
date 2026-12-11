@@ -164,7 +164,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const facts = [
       isCommander ? 'Commander' : null,
       faces?.active_face === 'back' ? `Active face: Back, ${faces.back_name}` : null,
-      faces?.on_adventure ? 'On an adventure' : null,
+      object.exile_permission?.designation === 'adventure' ? 'On an adventure' : null,
       c && (object.zone.zone === 'battlefield' || object.zone.zone === 'stack')
         ? `Now: ${[c.kind, ...(c.additional_types ?? [])].join(' ')}${c.subtypes.length ? ` — ${c.subtypes.join(' ')}` : ''}` : null,
       c?.all_creature_types ? 'All creature types' : null,

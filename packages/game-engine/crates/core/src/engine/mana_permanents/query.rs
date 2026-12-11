@@ -484,8 +484,8 @@ pub(super) fn validate_mana_member(
     if row.object != object
         || row.zone != Zone::Battlefield
         || row.phased_out.is_some()
-        || row.hideaway.is_some()
-        || row.adventure_player.is_some()
+        || row.exiled_face_down.is_some()
+        || row.exile_permission.is_some()
         || row
             .loyalty_used_turn
             .is_some_and(|turn| turn == 0 || turn > txn.state.rules.turn.number)
@@ -974,7 +974,7 @@ fn mana_continuation_charge(txn: &RulesTxn) -> Result<usize, String> {
                         },
                     ));
             }
-            Frame::Mana { .. } | Frame::AttackPayment { .. } | Frame::TurnFaceUp { .. } => {
+            Frame::Mana { .. } | Frame::AttackPayment { .. } | Frame::SpecialAction { .. } => {
                 charge = charge.saturating_add(stored_history::payload_charge(frame));
                 break;
             }

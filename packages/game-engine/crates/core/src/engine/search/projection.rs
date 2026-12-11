@@ -361,7 +361,7 @@ fn project_sampled_world(
         if row.phased_out
             || row.token.is_some()
             || object.transforms != 0
-            || object.adventure_player.is_some()
+            || object.exile_permission.is_some()
             || object.id.face != CardFace::Front
             || object.exile_on_leave
             || object.entry_haste

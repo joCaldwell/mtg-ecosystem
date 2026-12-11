@@ -428,7 +428,7 @@ fn forget_departed_hand_cards(txn: &mut RulesTxn, before: Vec<ObjectId>) -> Resu
             .ok_or("missing hand card")?;
         let public = current.is_some_and(|o| {
             !matches!(o.zone, Zone::Hand { .. } | Zone::Library { .. })
-                && o.hideaway.is_none()
+                && o.exiled_face_down.is_none()
                 && !o.face_down
         });
         departures.push((card.owner, public.then(|| card.oracle_id.clone())));

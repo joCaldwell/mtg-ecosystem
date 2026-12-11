@@ -110,7 +110,7 @@ fn linked_card_present(txn: &RulesTxn, exiled: ObjectId) -> bool {
     txn.current(exiled).is_ok_and(|o| {
         o.zone == Zone::Exile
             && txn.is_live(o.controller)
-            && o.hideaway.is_none()
+            && o.exiled_face_down.is_none()
             && !txn
                 .state
                 .rules
