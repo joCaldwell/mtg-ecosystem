@@ -185,11 +185,10 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
   const nameOf = publicNames(view);
   /** Whom an attacker attacks: a player, or a planeswalker or battle named
    * even after it has left the battlefield. */
-  const attackLabel = (seat: number, at?: { id: string; oracle_id: string }) => {
+  const attackLabel = (seat: number, at?: { id?: string; oracle_id: string }) => {
     const who = seat ? seatName(view, seat) : "you";
     if (!at) return `Attacking ${who}`;
-    const gone = !f.zones.battlefield.includes(at.id);
-    return `Attacking ${gone ? view.session.cards[at.oracle_id]?.name ?? "a permanent" : nameOf(at.id)} (${who})${gone ? ", which has left" : ""}`;
+    return at.id ? `Attacking ${nameOf(at.id)} (${who})` : `Attacking ${s.cards[at.oracle_id]?.name ?? "a permanent"} (${who}), which has left`;
   };
   const attachments = new Map<string, string[]>();
   for (const id of f.zones.battlefield) {
@@ -252,13 +251,13 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       ...(onField && obj.phased_out ? { phasedOut: true } : {}),
       // Identical permanents group, tapped or not (the tapped ones lie turned
       // over the rest, game-ui tappedParts), attackers apart from the rest whichever
-      // seat each attacks (the stack's badge counts each); anything attached, a commander, a card
+      // seat each attacks (the stack's badge counts each) but apart by planeswalker or battle; anything attached, a commander, a card
       // with set power/toughness or a face-down card (a group would tell the
       // cards are the same) stays on its own. The key is a structured tuple,
       // so no free-text name can collide with another field.
       stackKey: onField && !host && !tucked.length && obj.role === "card" && !manual && !down
         ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, entered, obj.attacking !== null,
-          obj.damage ?? 0, obj.blocking ?? null, Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
+          obj.attacking_permanent?.id ?? !!obj.attacking_permanent, obj.damage ?? 0, obj.blocking ?? null, Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       attachments: tucked.map(card),
     };

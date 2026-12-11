@@ -133,8 +133,10 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     return !obj.tapped && (obj.face_down || obj.row === "creatures" || /\bCreature\b/.test(faceOf(s.cards[obj.oracle_id], obj.face).type_line ?? ""));
   };
   /** Whether it attacks this seat, or that seat's planeswalker or battle. */
-  const attacksAt = (id: string, seat: number, permanent?: string) =>
-    f.objects[id].attacking === seat && f.objects[id].attacking_permanent?.id === permanent;
+  const attacksAt = (id: string, seat: number, permanent?: string) => {
+    const obj = f.objects[id]!;
+    return obj.attacking === seat && (permanent === undefined ? !obj.attacking_permanent : obj.attacking_permanent?.id === permanent);
+  };
   /** The planeswalkers and battles a stack may attack, each with the seat it
    * defends for: a planeswalker's controller, and for a battle each player but
    * the attackers' controller, since the player picks its protector (CR 310.8). */
@@ -521,7 +523,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     canDrop(ids, place) {
       const moving = dropping(ids, place);
       if (!moving.length) return false;
-      // A drop on an attacker blocks it; one on a planeswalker attacks it.
+      // A drop on an attacker blocks it; one on a planeswalker otherwise attacks it.
       if (place.card) return canBlock(moving, place.card) || walkerAt(moving, place.card) !== null;
       if (!playing) return place.zone === "hand" && moving.every((id) => own("hand").includes(id));
       // A drag onto a player's seat declares those creatures as its attackers.
@@ -570,7 +572,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (!adapter.canDrop!(ids, place)) return;
       const moving = dropping(ids, place);
       if (place.card) {
-        const walker = walkerAt(moving, place.card);
+        const walker = !canBlock(moving, place.card) && walkerAt(moving, place.card);
         if (walker) attack(moving, walker.seat, walker.id);
         else if (moving.some((id) => (f.objects[id].blocking ?? []).join() !== place.card)) block(moving, [place.card]);
         return;

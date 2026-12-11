@@ -566,7 +566,7 @@ test("a drop on an attacker blocks it, the blocker names it, and marked damage s
 });
 test("creatures attack a planeswalker by menu or drop, a battle for the protector the player picks, and name one that has left", () => {
   const view = table([object("bear", "creature"), object("w", "walker", { controller: 1 }), object("bt", "battle", { controller: 1 }),
-    object("z", "creature", { attacking: 1, attacking_permanent: { id: "gone", oracle_id: "walker" } })], { battlefield: ["bear", "w", "bt", "z"] }, [opponent(1)]);
+    object("z", "creature", { attacking: 1, attacking_permanent: { oracle_id: "walker" } })], { battlefield: ["bear", "w", "bt", "z"] }, [opponent(1)]);
   const { play, sent } = recorder(view);
   const attack = play.adapter.menu({ id: "bear", ids: ["bear"], group: ["bear"], zone: "battlefield" }).find((item) => item.id === "attack")!;
   assert.deepEqual(attack.items!.map((item) => item.label), ["Opponent 1", "Test Walker (Opponent 1)", "Test Battle — Opponent 1 protects"]);

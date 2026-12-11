@@ -60,9 +60,10 @@ export interface TableObject {
   cast_count: number;
   /** The player this creature attacks, 0 for you, or null (CR 508.1b). */
   attacking: number | null;
-  /** The planeswalker or battle it attacks, that player's (CR 506.1); kept
-   * once that permanent leaves, to name it. Absent when it attacks a player. */
-  attacking_permanent?: { id: string; oracle_id: string };
+  /** The planeswalker or battle it attacks, that player's (CR 506.1). Once
+   * that permanent leaves only its card stays, to name it: one that returns
+   * is a new object (CR 400.7). Absent when it attacks a player. */
+  attacking_permanent?: { id?: string; oracle_id: string };
   /** The seats that control effects still in force gave this permanent,
    * oldest first, each seat once at its latest timestamp (CR 613.7). The
    * controller is the last, or the owner when none is left; a seat leaving
@@ -901,6 +902,7 @@ function tidyCombat(f: Frame) {
       delete obj.blocking;
     }
     if (obj.attacking === null) delete obj.attacking_permanent;
+    else if (obj.attacking_permanent?.id && !field.has(obj.attacking_permanent.id)) delete obj.attacking_permanent.id;
     if (field.has(obj.id) && obj.blocking) {
       const left = obj.attacking === null ? obj.blocking.filter((id) => field.has(id) && f.objects[id]!.attacking !== null) : [];
       if (left.length) obj.blocking = left;
@@ -1451,13 +1453,13 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           continue;
         }
         if (obj.controller === action.defender) throw new ServiceError("A permanent cannot attack its own controller");
-        if (obj.attacking !== action.defender || obj.attacking_permanent?.id !== target?.id) changed.push(id);
+        if (obj.attacking !== action.defender || !obj.attacking_permanent !== !target || obj.attacking_permanent?.id !== target?.id) changed.push(id);
       }
       // Marking an attacker taps it, as a player would; vigilance is untapped by hand.
       for (const id of changed) {
         const obj = object(f, id);
         Object.assign(obj, action.defender === null ? { attacking: null } : { attacking: action.defender, tapped: true });
-        if (target) obj.attacking_permanent = target;
+        if (target) obj.attacking_permanent = { ...target };
         else delete obj.attacking_permanent;
       }
       // Each attacking player's declaration is logged as theirs.
@@ -1828,7 +1830,7 @@ const objectSchema = z.object({
   attached_to: z.string().nullable(),
   cast_count: z.number().int().min(0),
   attacking: z.number().int().min(0).max(MAX_OPPONENTS).nullable(),
-  attacking_permanent: z.object({ id: z.string(), oracle_id: z.string() }).optional(),
+  attacking_permanent: z.object({ id: z.string().optional(), oracle_id: z.string() }).optional(),
   control: z.array(z.number().int().min(0).max(MAX_OPPONENTS)).max(MAX_OPPONENTS + 1),
 });
 const openingObject = z.object({
