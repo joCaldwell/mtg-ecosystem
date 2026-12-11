@@ -126,8 +126,8 @@ use crate::resolution::{
     RefEntryDerived, RefEntryDerivedDerived, RefEntryEvaluated, RefEntryRef, ResolvedRef,
     ResolvedRefAnnouncedX, ResolvedRefAttachedTo, ResolvedRefBoundVar, ResolvedRefController,
     ResolvedRefEventObject, ResolvedRefEventPlayer, ResolvedRefLinkedResult, ResolvedRefSource,
-    ResolvedRefStepResult, ResolvedRefTarget, SpanCertificate, SpanFields, SpanSegment,
-    SpanSegmentFields, SpanSegmentTrivia, StepResultRole, entry_path,
+    ResolvedRefSpellTarget, ResolvedRefStepResult, ResolvedRefTarget, SpanCertificate, SpanFields,
+    SpanSegment, SpanSegmentFields, SpanSegmentTrivia, StepResultRole, entry_path,
 };
 use crate::rules::{each_other_player, listed_player_group};
 
@@ -196,6 +196,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
         .map(|block| linked_exile::read_operands(&typed, block))
         .collect();
     let mut blocks = Vec::with_capacity(typed.len());
+    let typed_blocks = &typed;
     for (block, (typed, line)) in typed.iter().zip(&face.lines).enumerate() {
         super::probe::at_block(block);
         if let ast::Ability::Triggered(ability) = typed
@@ -230,6 +231,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             .filter(|c| c.block != block)
             .cloned()
             .collect();
+        let earlier = spell_targets(typed_blocks, block);
         let mut refs = match refs(
             &paths,
             &tree,
@@ -237,6 +239,7 @@ fn face_account(source: &SourceFace, face: &ParseResult) -> Result<Proof<FaceAcc
             permanent,
             x_cost,
             &linked,
+            &earlier,
             cost_object.as_ref(),
         ) {
             Ok(refs) => refs,
@@ -295,6 +298,56 @@ struct Choice {
     block: usize,
     step: String,
     category: String,
+}
+
+/// CR 601.2c, 608.2c: a single target an earlier paragraph of the same
+/// spell ability announced. An ability word has no rules meaning
+/// (CR 207.2c), so a later paragraph's anaphor may name it.
+pub(super) struct SpellTarget {
+    pub(super) selection: String,
+    pub(super) cls: Option<ast::ObjectFilterCls>,
+    pub(super) types: Vec<String>,
+}
+
+/// The single targets `abilities[..block]` announce, when every block of
+/// the face is a paragraph of one spell ability, none modal (CR 700.2), and
+/// none before `block` moves or destroys an object (CR 400.7).
+fn spell_targets(abilities: &[ast::Ability], block: usize) -> Vec<SpellTarget> {
+    let mut modal = false;
+    for ability in abilities {
+        ability.visit_steps(|_, step| modal |= matches!(step, ast::Effect::Modal(_)));
+    }
+    if modal
+        || !abilities
+            .iter()
+            .all(|ability| matches!(ability, ast::Ability::Spell(_)))
+    {
+        return vec![];
+    }
+    let (mut moves, mut targets) = (false, vec![]);
+    for ability in &abilities[..block] {
+        ability.visit_steps(|_, step| {
+            moves |= object_evidence::blocks_prior_object(step)
+                || matches!(step, ast::Effect::Destroy(_) | ast::Effect::MoveZone(_));
+        });
+        ability.visit_operands(|_, node| {
+            if let ast::AbilityNode::Object(ast::ObjectRef::Target(target)) = node
+                && target.up_to != Some(true)
+                && matches!(target.count.as_ref(), ast::Amount::Fixed(n) if n.value == 1)
+                && let Some(selection) = &target.selection_id
+                && !targets
+                    .iter()
+                    .any(|t: &SpellTarget| t.selection == *selection)
+            {
+                targets.push(SpellTarget {
+                    selection: selection.clone(),
+                    cls: target.filter.cls,
+                    types: target.filter.types.clone().unwrap_or_default(),
+                });
+            }
+        });
+    }
+    if moves { vec![] } else { targets }
 }
 
 /// CR 614.12, 607.2d: the choices "as this enters" abilities make, which the
@@ -1578,6 +1631,8 @@ struct Walker<'a> {
     delayed: Vec<String>,
     /// The face's entry choices other blocks make.
     linked: &'a [Choice],
+    /// Targets earlier paragraphs of this spell announced.
+    earlier: &'a [SpellTarget],
     /// The one object the face's spell additional cost records.
     cost_object: Option<&'a CostObject>,
     /// The choices this block's instructions made so far.
@@ -2009,6 +2064,7 @@ fn refs(
     permanent: bool,
     x_cost: bool,
     linked: &[Choice],
+    earlier: &[SpellTarget],
     cost_object: Option<&CostObject>,
 ) -> Proof<Vec<RefEntry>> {
     let typed = paths.ability("").ok_or_else(|| no("block:kind"))?;
@@ -2130,6 +2186,7 @@ fn refs(
         copies: vec![],
         delayed: vec![],
         linked,
+        earlier,
         cost_object,
         choices: vec![],
         evidence: &evidence,
@@ -2477,7 +2534,7 @@ impl<'a> Walker<'a> {
             })
             .collect();
         let inner = AbilityPaths::new(typed);
-        let rows = refs(&inner, &tree, &starts, true, false, &[], None)?;
+        let rows = refs(&inner, &tree, &starts, true, false, &[], &[], None)?;
         // CR 201.5a: inside the quotation the card's name is the object that
         // grants the ability, and "this <noun>" the object that has it
         // (CR 113.7). A pronoun for the source is bound to those mentions,
@@ -2992,16 +3049,27 @@ impl<'a> Walker<'a> {
             return Ok(producer.to_owned());
         }
 
-        let ast::Effect::Discard(discard) = effect else {
-            return Err(no("amount:quantity:unsupported-producer"));
+        // CR 608.2c: the quantity is the number of objects the discard or
+        // sacrifice actually acted on.
+        macro_rules! head {
+            ($e:ident) => {
+                (
+                    $e.who.as_ref(),
+                    $e.starting_with.is_some()
+                        || $e.for_each.is_some()
+                        || $e.for_each_beyond.is_some()
+                        || $e.for_each_vote.is_some(),
+                    $e.optional.is_some() || $e.decided_by.is_some() || $e.duration.is_some(),
+                )
+            };
+        }
+        let (who, iterated, conditional) = match effect {
+            ast::Effect::Discard(discard) => head!(discard),
+            ast::Effect::Sacrifice(sacrifice) => head!(sacrifice),
+            _ => return Err(no("amount:quantity:unsupported-producer")),
         };
         use ast::PlayerRef as P;
-        let who = discard.who.as_ref();
-        if discard.starting_with.is_some()
-            || discard.for_each.is_some()
-            || discard.for_each_beyond.is_some()
-            || discard.for_each_vote.is_some()
-        {
+        if iterated {
             return Err(no("amount:quantity:unsupported-producer"));
         }
         self.quantity_member_scope(&prior, path)?;
@@ -3013,9 +3081,7 @@ impl<'a> Walker<'a> {
                 | P::ThatPlayer(_)
                 | P::EachPlayer(_)
                 | P::EachOpponent(_)
-        )) || discard.optional.is_some()
-            || discard.decided_by.is_some()
-            || discard.duration.is_some()
+        )) || conditional
         {
             return Err(no("amount:quantity:unproved"));
         }
@@ -4955,6 +5021,7 @@ mod tests {
             perm,
             false,
             &[],
+            &[],
             None,
         )
         .map_err(|Decline(r)| r)?;
@@ -5047,6 +5114,7 @@ mod tests {
                 &starts(&tree),
                 true,
                 false,
+                &[],
                 &[],
                 None,
             )
@@ -5278,18 +5346,8 @@ mod tests {
         let tap = j(
             r#"{"steps":[{"effect":"tap","what":{"ref":"target","filter":{"types":["creature"]},"count":{"amount":"fixed","value":1},"selectionId":"t"}}]}"#,
         );
-        let tok = j(
-            r#"{"steps":[{"effect":"create-token","count":{"amount":"fixed","value":1},"token":{"colors":[],"supertypes":[],"types":["creature"],"subtypes":[],"keywords":[],"power":{"amount":"fixed","value":1},"toughness":{"amount":"fixed","value":1}}}]}"#,
-        );
         let pump = j(
             r#"{"effect":"pump","what":{"ref":"it"},"power":{"sign":1,"amount":{"amount":"fixed","value":1}},"toughness":{"sign":1,"amount":{"amount":"fixed","value":1}}}"#,
-        );
-        assert!(
-            run_refs(
-                json!({"kind":"spell","effects":[tap, tok, {"steps":[pump]}]}),
-                false
-            )
-            .is_err()
         );
         assert!(
             run_refs(

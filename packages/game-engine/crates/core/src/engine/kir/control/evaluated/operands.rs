@@ -77,14 +77,15 @@ impl RulesTxn {
         read_step_result(self, task, step)
     }
 
-    /// The step's recorded result with the verb that produced it.
+    /// A result set's recorded result with the verb that produced it, which
+    /// a per-player `ForEach` body member also reads.
     #[inline]
-    pub(super) fn read_step_result_by(
+    pub(super) fn read_result_set_by(
         &self,
         task: &Task,
         step: u32,
     ) -> Result<(Option<&StepResult>, EvaluatedVerb), String> {
-        read_step_result_by(self, task, step)
+        read_result_set_by(self, task, step)
     }
 
     #[inline]
@@ -471,6 +472,30 @@ fn enclosing_seq(txn: &RulesTxn, task: &Task) -> Option<(Task, u32)> {
     }
 }
 
+/// CR 608.2c, 608.2h: [`enclosing_seq`], also from a per-player `ForEach`
+/// body: each member reads the step's result as it settled when that step
+/// ended, under the sequence's own iterations.
+fn result_seq(txn: &RulesTxn, task: &Task) -> Option<(Task, u32)> {
+    let mut parent = task.clone();
+    loop {
+        let current = parent.path.pop()?;
+        match txn.node_at(&parent).ok()?.0 {
+            Node::Seq(_) => return Some((parent, current)),
+            Node::If { .. }
+            | Node::Optional { .. }
+            | Node::IfPays { .. }
+            | Node::UnlessPays { .. } => {}
+            Node::ForEach {
+                over: Domain::Players { .. },
+                ..
+            } => {
+                parent.iterations.pop()?;
+            }
+            _ => return None,
+        }
+    }
+}
+
 fn read_step_result<'txn>(
     txn: &'txn RulesTxn,
     task: &Task,
@@ -484,9 +509,24 @@ fn read_step_result_by<'txn>(
     task: &Task,
     step: u32,
 ) -> Result<(Option<&'txn StepResult>, EvaluatedVerb), String> {
-    let (mut parent, current) = txn
-        .enclosing_seq(task)
-        .ok_or("step result outside sequence")?;
+    let found = txn.enclosing_seq(task);
+    read_in_seq(txn, found, step)
+}
+
+fn read_result_set_by<'txn>(
+    txn: &'txn RulesTxn,
+    task: &Task,
+    step: u32,
+) -> Result<(Option<&'txn StepResult>, EvaluatedVerb), String> {
+    read_in_seq(txn, result_seq(txn, task), step)
+}
+
+fn read_in_seq(
+    txn: &RulesTxn,
+    found: Option<(Task, u32)>,
+    step: u32,
+) -> Result<(Option<&StepResult>, EvaluatedVerb), String> {
+    let (mut parent, current) = found.ok_or("step result outside sequence")?;
     let (Node::Seq(nodes), _) = txn.node_at(&parent)? else {
         return Err("step result outside sequence".into());
     };
@@ -1271,31 +1311,7 @@ fn live_result(
 /// "If a calculation or comparison needs to use a negative value, it does
 /// so", so the read stays signed.
 fn measured_filter(txn: &RulesTxn, task: &Task, filter: &Pred) -> Result<Resolved<Pred>, String> {
-    let mut measured = filter.clone();
-    for atom in &mut measured.0 {
-        match atom {
-            Atom::Power { value, .. }
-            | Atom::Toughness { value, .. }
-            | Atom::ManaValue { value, .. }
-                if value.as_fixed().is_none() =>
-            {
-                match txn.evaluated_amount(task, value)? {
-                    Resolved::Present(bound) => *value = Amount::fixed(bound),
-                    Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
-                }
-            }
-            Atom::AnyOf { alternatives } => {
-                for alternative in alternatives {
-                    match measured_filter(txn, task, alternative)? {
-                        Resolved::Present(fixed) => *alternative = fixed,
-                        Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(Resolved::Present(measured))
+    filter.measured(&mut |value| txn.evaluated_amount(task, value).map(Some))
 }
 
 fn evaluated_set(
@@ -1525,11 +1541,12 @@ fn evaluated_amount(
         // CR 107.1b: arithmetic stays signed until the verb reads it.
         Amount::Sum { terms } => {
             let mut sum = Quantity::zero();
+            // A term's absence (an illegal target's stat) is the sum's.
             for term in terms {
-                let Resolved::Present(value) = txn.evaluated_amount(task, term)? else {
-                    return Ok(Resolved::Absent(AbsentReason::NotPerformed));
-                };
-                sum.add(&value);
+                match txn.evaluated_amount(task, term)? {
+                    Resolved::Present(value) => sum.add(&value),
+                    absent @ Resolved::Absent(_) => return Ok(absent),
+                }
             }
             sum
         }
@@ -1537,14 +1554,18 @@ fn evaluated_amount(
             minuend,
             subtrahend,
         } => {
-            let (Resolved::Present(mut left), Resolved::Present(right)) = (
+            match (
                 txn.evaluated_amount(task, minuend)?,
                 txn.evaluated_amount(task, subtrahend)?,
-            ) else {
-                return Ok(Resolved::Absent(AbsentReason::NotPerformed));
-            };
-            left.subtract(&right);
-            left
+            ) {
+                (Resolved::Present(mut left), Resolved::Present(right)) => {
+                    left.subtract(&right);
+                    left
+                }
+                (absent @ Resolved::Absent(_), _) | (_, absent @ Resolved::Absent(_)) => {
+                    return Ok(absent);
+                }
+            }
         }
         Amount::Times { factor, of } => {
             let Resolved::Present(mut value) = txn.evaluated_amount(task, of)? else {
