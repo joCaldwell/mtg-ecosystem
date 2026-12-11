@@ -67,7 +67,7 @@ format-1 sessions migrate or restart explicitly, never misread).
    (no triggers) and *cast* (through stack); edits only at priority boundaries;
    manual-only facts (free P/T, custom counters) reject on import, never guessed.
    Keep playtest objects engine-shaped: zone, owner, controller, tapped, face,
-   face-down, entered turn, counter kinds, attachments, commander.
+   face-down, entered turn, attack target, counter kinds, attachments, commander.
 
 ## Working method
 
