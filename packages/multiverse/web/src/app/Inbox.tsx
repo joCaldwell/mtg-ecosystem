@@ -5,11 +5,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type Inbox } from "../api/client.ts";
 import { useQuery } from "../api/useQuery.ts";
+import { Dot } from "../ui/index.ts";
+import styles from "./Inbox.module.css";
 import { waitingByDeck, waitingCount } from "../domain/inbox.ts";
 
 interface InboxStore {
   inbox: Inbox | null;
-  /** Proposals with something pending, plus proposed document edits. */
+  /** All open decisions, invitations and unread notices. */
   waiting: number;
   /** Playgroups shows in the nav once someone is in one or invited (DESIGN.md). */
   inPlaygroups: boolean;
@@ -34,6 +36,17 @@ export function InboxProvider({ children }: { children: ReactNode }) {
       {children}
     </InboxContext.Provider>
   );
+}
+
+/** Only unread comments and mentions get a dot. The total includes open decisions. */
+export function InboxCount({ className }: { className?: string }) {
+  const { waiting, inbox } = useInbox();
+  if (!waiting || !inbox) return null;
+  const unread = inbox.comments.length + inbox.playgroups.mentions.length;
+  return <span className={`${styles.count} ${className ?? ""}`}>
+    {unread > 0 && <Dot className={styles.unread} aria-hidden="true" />}
+    {waiting}<span className="visually-hidden"> waiting{unread > 0 && `, ${unread} unread`}</span>
+  </span>;
 }
 
 export function useInbox(): InboxStore {

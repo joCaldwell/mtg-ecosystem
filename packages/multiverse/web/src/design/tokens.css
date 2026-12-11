@@ -105,6 +105,11 @@
   --field-focus-line: color-mix(in srgb, var(--brand) 60%, var(--surface));
   --field-focus-halo: 0 0 0 2px color-mix(in srgb, var(--brand) 8%, transparent);
   --field-focus-ring: inset 0 0 0 1px var(--field-focus-line), var(--field-focus-halo);
+  /* Smaller accents keep a little distance from the primary button. */
+  --accent-ink: color-mix(in srgb, var(--brand) 75%, var(--brand-deep));
+  --featured-outline: color-mix(in srgb, var(--brand) 72%, var(--surface));
+  --suggestion-bg: color-mix(in srgb, var(--brand) 9%, transparent);
+  --progress-fill: var(--brand-deep);
   --indicator: var(--brand);
   --curve-bar: var(--brand);
   --type-bar: var(--brand-deep);

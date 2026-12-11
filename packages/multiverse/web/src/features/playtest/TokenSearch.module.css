@@ -26,6 +26,7 @@
 .input::placeholder { color: var(--faint); }
 .input:focus-visible { outline: var(--focus-width) solid var(--field-focus-line); outline-offset: 1px; }
 .results {
+  --result-highlight: var(--suggestion-bg);
   min-block-size: 0;
   max-block-size: 24rem;
   margin-block-start: var(--s-2);

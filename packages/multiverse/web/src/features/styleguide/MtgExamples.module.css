@@ -32,6 +32,7 @@
 }
 
 .labelled {
+  --result-highlight: var(--suggestion-bg);
   display: grid;
   justify-items: start;
   gap: var(--s-3);

@@ -31,9 +31,8 @@
 
 .title { flex: 1; min-width: 0; overflow: hidden; font-size: var(--text-lg); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 
-.inbox { display: inline-flex; align-items: center; min-height: var(--tap); color: var(--muted); font-size: var(--text-sm); }
+.inbox { display: inline-flex; gap: var(--s-2); align-items: center; min-height: var(--tap); color: var(--muted); font-size: var(--text-sm); }
 .inbox[aria-current="page"] { color: var(--text); font-size: var(--text-lg); font-weight: 600; }
-.count { margin-left: var(--s-2); color: var(--sel); font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .main {
   flex: 1;

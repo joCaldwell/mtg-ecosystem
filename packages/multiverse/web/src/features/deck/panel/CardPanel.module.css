@@ -1,7 +1,7 @@
 .header { display: flex; align-items: center; gap: var(--s-3); min-height: var(--h-md); }
 .header > button, .cost { flex: none; }
 .cost { display: inline-flex; }
-.name { flex: 1; margin: 0; min-width: 0; font-size: var(--text-lg); font-weight: 650; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.name { color: var(--accent-ink); flex: 1; margin: 0; min-width: 0; font-size: var(--text-lg); font-weight: 650; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .status {
   flex: none;
   display: flex;

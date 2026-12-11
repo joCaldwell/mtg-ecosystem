@@ -11,10 +11,10 @@
   background: var(--hover);
 }
 
-/* The keyboard's position in the list is the owner's focus, so it is blue. */
+/* Card and token searches opt in. Commander pickers retain their neutral selection. */
 .highlighted,
 .highlighted:hover {
-  background: var(--sel-bg);
+  background: var(--result-highlight, var(--sel-bg));
 }
 
 .head {
