@@ -240,7 +240,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const flipPrinted = source?.oracle_id ? coinSources?.get(source.oracle_id) : undefined;
   const flipSeat = flip ? seatHandle(flip.player) : '';
   const flipPlayer = flipSeat === own ? model.player.name : model.opponents?.find((seat) => seat.id === flipSeat)?.name;
-  const coinNotice = coin && flip && onCoinDone ? {
+  const rollNotice = coin && flip && onCoinDone ? {
     outcome: { id: flip.id, coins: flip.kind === 'coin' ? flip.coins : [],
       dice: flip.kind === 'dice' ? flip.dice.map((die) => ({ sides: die.sides, value: die.natural })) : undefined, seat: flipSeat, player: flipPlayer ?? `Seat ${flip.player + 1}`,
       source: { card: flipCard?.id ?? null, name: flipCard?.face.name ?? flipPrinted?.name ?? null,
@@ -956,7 +956,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     <div className={styles.field}>
       <PlayTable model={table} adapter={adapter} settings={settings} label="Live table" prompt={band}
         selected={NONE} onSelectionChange={() => {}} drawer={drawer} highlight={effectsOpen ? lit : null}
-        focus={focus} onFocusChange={setFocus} coinNotice={coinNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={alternate}
+        focus={focus} onFocusChange={setFocus} rollNotice={rollNotice} onTableMenu={(x, y) => menuAt.current?.(x, y)} alternate={alternate}
         {...overlay} />
     </div>
     {keysOpen && <LiveKeysDialog onClose={() => setKeysOpen(false)} />}
