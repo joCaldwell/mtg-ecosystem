@@ -1858,18 +1858,6 @@ impl<'a, 'e> Walk<'a, 'e> {
             return Ok(());
         }
         match set {
-            // CR 701.56a: one public choice may span different zones.
-            SetExpr::Union { parts } => parts.iter().try_for_each(|part| match part {
-                SetExpr::Matching {
-                    zone: ZoneExpr::Battlefield | ZoneExpr::Exile,
-                    ..
-                } => self.audit_control_set(part),
-                _ => unaudited("control union needs public object sets"),
-            }),
-            SetExpr::Matching {
-                zone: zone @ ZoneExpr::Exile,
-                filter,
-            } => Self::audited_filter(zone, filter),
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
@@ -2977,11 +2965,36 @@ impl<'a, 'e> Walk<'a, 'e> {
                     {
                         return unaudited("live result choice");
                     }
+                } else if let SetExpr::Union { parts } = from {
+                    // CR 701.56a, 406.3: one selection across different
+                    // public zones. Only its own size supplies the bound.
+                    self.set(from)?;
+                    if !self.scan {
+                        for part in parts {
+                            match part {
+                                SetExpr::Matching {
+                                    zone: ZoneExpr::Battlefield,
+                                    ..
+                                } => self.audit_control_set(part)?,
+                                SetExpr::Matching {
+                                    zone: zone @ ZoneExpr::Exile,
+                                    filter,
+                                } => Self::audited_filter(zone, filter)?,
+                                _ => return unaudited("choice union needs public object sets"),
+                            }
+                        }
+                    }
                 } else {
                     self.control_set(from)?;
                 }
                 self.nonnegative_control_amount(minimum)?;
-                self.nonnegative_control_amount(maximum)?;
+                if matches!(from, SetExpr::Union { .. })
+                    && matches!(maximum, Amount::Count { set } if set == from)
+                {
+                    self.amount(maximum)?;
+                } else {
+                    self.nonnegative_control_amount(maximum)?;
+                }
                 let revealed = matches!(from, SetExpr::Revealed { .. });
                 if !self.scan {
                     if revealed && !chooser.is_you() {
@@ -3606,7 +3619,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         if matches!(
             from,
             SetExpr::Matching {
-                zone: ZoneExpr::Battlefield | ZoneExpr::Exile,
+                zone: ZoneExpr::Battlefield,
                 ..
             } | SetExpr::Union { .. }
         ) && minimum.as_fixed() == Some(&Quantity::zero())
