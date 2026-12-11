@@ -546,11 +546,10 @@ pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<()
         p.variable_target_count(),
         Some(kir::VariableTargetCount::X | kir::VariableTargetCount::PerPlayer { .. })
     ) || p.targets.iter().any(|t| {
-            t.chooser != Chooser::Controller
-                || t.stage != EvaluationStage::Announcement
-                || t.mana_value_at_most_announced_x()
-        })
-    {
+        t.chooser != Chooser::Controller
+            || t.stage != EvaluationStage::Announcement
+            || t.mana_value_at_most_announced_x()
+    }) {
         return cell("target", "resolution_trigger_announcement");
     }
     validate_target_bindings(p, None, false, None)

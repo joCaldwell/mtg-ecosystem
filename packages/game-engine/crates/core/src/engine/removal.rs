@@ -346,7 +346,9 @@ fn permanent_spec_matches(
                         who: mtg_contracts::kir::Ref::PickPlayer,
                     },
             } => {
-                let player = binding.pick.ok_or("pick player outside a per-player pick")?;
+                let player = binding
+                    .pick
+                    .ok_or("pick player outside a per-player pick")?;
                 Ok(Some(
                     (current.controller == player && txn.is_live(player)).into(),
                 ))

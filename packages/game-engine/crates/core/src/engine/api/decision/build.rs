@@ -637,7 +637,10 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     // live player of its set, in turn order from the controller, of the
     // objects that player controls.
     if let Some(players) = program.per_player_targets() {
-        let spec = program.targets.first().ok_or("per-player pick without a spec")?;
+        let spec = program
+            .targets
+            .first()
+            .ok_or("per-player pick without a spec")?;
         let mut ranked = vec![];
         for player in txn.live_players() {
             if let Some(rank) = staples::per_player_rank(entry.controller, players, player)? {
@@ -697,7 +700,7 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
                 })
                 .collect(),
             TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => txn
-                .eligible_players(&spec.domain, entry.controller)
+                .eligible_players(&spec.domain, entry.controller)?
                 .into_iter()
                 .map(|player| candidate_index(&mut candidates, Candidate::Player { player }))
                 .collect(),

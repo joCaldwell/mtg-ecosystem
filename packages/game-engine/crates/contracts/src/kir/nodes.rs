@@ -1012,5 +1012,7 @@ pub enum VariableTargetCount {
     /// CR 601.2c: one optional pick per player of a set fixed at
     /// announcement, in turn order from the controller; each pick's filter
     /// reads its own player as [`Ref::PickPlayer`].
-    PerPlayer { players: PlayerExpr },
+    PerPlayer {
+        players: PlayerExpr,
+    },
 }

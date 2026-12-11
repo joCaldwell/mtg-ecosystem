@@ -103,11 +103,16 @@ fn object_target_legal(
     // a per-player member also reads the player it was picked for.
     let (spec, pick) = match program.variable_target_count() {
         None => (slot, None),
-        Some(mtg_contracts::kir::VariableTargetCount::Any | mtg_contracts::kir::VariableTargetCount::X) => (0, None),
-        Some(mtg_contracts::kir::VariableTargetCount::PerPlayer { .. }) => match entry.target_players.get(slot) {
-            Some(&player) => (0, Some(player)),
-            None => return Ok(false),
-        },
+        Some(
+            mtg_contracts::kir::VariableTargetCount::Any
+            | mtg_contracts::kir::VariableTargetCount::X,
+        ) => (0, None),
+        Some(mtg_contracts::kir::VariableTargetCount::PerPlayer { .. }) => {
+            match entry.target_players.get(slot) {
+                Some(&player) => (0, Some(player)),
+                None => return Ok(false),
+            }
+        }
     };
     match program.targets.get(spec) {
         Some(spec) => txn.object_target_legal_for(entry, object, spec, pick),

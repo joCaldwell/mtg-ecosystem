@@ -503,8 +503,16 @@ fn valid_target_tuple(
         .is_some_and(|(min, max)| (min as usize..=max as usize).contains(&count));
     let picks_valid = if program.per_player_targets().is_some() {
         announcement.target_players.len() == count
-            && announcement.target_players.iter().collect::<BTreeSet<_>>().len() == count
-            && announcement.target_players.iter().all(|player| player.0 < 4)
+            && announcement
+                .target_players
+                .iter()
+                .collect::<BTreeSet<_>>()
+                .len()
+                == count
+            && announcement
+                .target_players
+                .iter()
+                .all(|player| player.0 < 4)
     } else {
         announcement.target_players.is_empty()
     };
@@ -865,14 +873,14 @@ fn target_alternatives(
     match spec.domain {
         TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => {
             candidates.extend(
-                txn.eligible_players(&spec.domain, controller)
+                txn.eligible_players(&spec.domain, controller)?
                     .into_iter()
                     .map(|player| Candidate::Player { player }),
             );
         }
         TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
             candidates.extend(
-                txn.live_players()
+                txn.targetable_players(controller)?
                     .into_iter()
                     .map(|player| Candidate::Player { player }),
             );

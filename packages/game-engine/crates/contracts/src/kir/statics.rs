@@ -309,6 +309,11 @@ pub enum StaticRule {
     },
     /// CR 101.2: the affected players can't take an action.
     PlayerRestriction(PlayerRestriction),
+    /// CR 702.11c, 702.18a: the affected players have hexproof or shroud.
+    PlayerKeywords {
+        player: PlayerExpr,
+        keywords: Vec<KeywordAbility>,
+    },
     /// CR 113.10, 601.2i: matching spells have a cast-trigger ability.
     SpellAbility(SpellAbilityGrant),
     /// CR 502.3: a rule the untap step reads as the active player
@@ -1091,6 +1096,7 @@ impl StaticRule {
             | Self::AdditionalLandPlays { .. }
             | Self::ModifyQuantity { .. }
             | Self::PlayerRestriction(_)
+            | Self::PlayerKeywords { .. }
             | Self::SpellAbility(_) => vec![],
         }
     }
@@ -1209,6 +1215,10 @@ impl StaticEffect {
                 rule: StaticRule::PlayerRestriction(_),
                 ..
             } => Capability::PlayerRestrictionV1,
+            Self::Rule {
+                rule: StaticRule::PlayerKeywords { .. },
+                ..
+            } => Capability::PlayerKeywordsV1,
             Self::Rule {
                 rule: StaticRule::ModifyQuantity { .. },
                 ..
@@ -2881,6 +2891,14 @@ impl crate::StaticAbility {
                     StaticRule::ActivationCost { .. } => false,
                     StaticRule::PlayerRestriction(PlayerRestriction { player, action }) => {
                         on_battlefield && player_is_bound(player) && action.admitted()
+                    }
+                    StaticRule::PlayerKeywords { player, keywords } => {
+                        on_battlefield
+                            && player_is_bound(player)
+                            && !keywords.is_empty()
+                            && keywords.iter().all(|keyword| {
+                                matches!(keyword, KeywordAbility::Hexproof | KeywordAbility::Shroud)
+                            })
                     }
                     StaticRule::SpellAbility(grant) => {
                         on_battlefield && condition.is_none() && grant.admitted()

@@ -158,14 +158,13 @@ fn retarget_request(
     let mut options = Vec::with_capacity(original.len());
     for (slot, target) in original.iter().enumerate() {
         let spec = target_spec_at(program, slot).ok_or("missing retarget specification")?;
-        let alternatives =
-            target_alternatives(
-                txn,
-                spec,
-                target.candidate(),
-                TargetingSpell::Live(entry),
-                entry.target_players.get(slot).copied(),
-            )?;
+        let alternatives = target_alternatives(
+            txn,
+            spec,
+            target.candidate(),
+            TargetingSpell::Live(entry),
+            entry.target_players.get(slot).copied(),
+        )?;
         options.push(alternatives);
     }
     if !can_change_target_tuple(program, &original, &options) {
@@ -216,7 +215,10 @@ fn can_change_target_tuple(
     // A per-player pick keeps its player, so its members never exchange
     // slots; the tuple search below decides it.
     let shared_spec = match program.variable_target_count() {
-        Some(mtg_contracts::kir::VariableTargetCount::Any | mtg_contracts::kir::VariableTargetCount::X) => true,
+        Some(
+            mtg_contracts::kir::VariableTargetCount::Any
+            | mtg_contracts::kir::VariableTargetCount::X,
+        ) => true,
         Some(mtg_contracts::kir::VariableTargetCount::PerPlayer { .. }) => false,
         None => program.target_group().is_some(),
     };
