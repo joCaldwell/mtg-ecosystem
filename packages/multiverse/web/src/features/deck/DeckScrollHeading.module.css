@@ -9,7 +9,7 @@
   height: var(--deck-scroll-heading-h);
   padding: 0 var(--s-5);
   border-bottom: 1px solid var(--line);
-  background: var(--bg);
+  background: var(--deck-title-wash), var(--bg);
 }
 .heading[hidden] { display: none; }
 .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }

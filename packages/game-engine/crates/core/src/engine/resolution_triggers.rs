@@ -831,7 +831,7 @@ fn execute_delayed_trigger(
             .entry(frame.stack_id)?
             .kind
             .event_binding()?
-            .battlefield_object_at_match(role)
+            .captured_object_at_match(role)
             .ok_or("missing delayed capture event object")?;
         txn.register_resolution_trigger(&frame, Some(Capture::EventObject { event_object }))?;
     } else if let Some(producer) = capture_from {
@@ -1108,7 +1108,10 @@ fn collect_reflexive_payment(
         player: controller,
         payment: paid,
     };
-    let binding = txn.followup_event_binding(&witness)?;
+    // CR 603.12, 608.2h: the body reads a sacrificed permanent as it last
+    // existed on the battlefield.
+    let binding =
+        triggers::EventBinding::from_witness(&witness, None, txn, txn, &batch.before.objects)?;
     txn.fire_resolution_trigger(
         frame.stack_id,
         TriggerOccurrenceId::Batch(occurrence.id.clone()),
@@ -1166,7 +1169,7 @@ fn collect_delayed_triggers(
         return Ok(());
     }
     txn.preflight_trigger_emission(ready.len())?;
-    let binding = triggers::EventBinding::from_witness(witness, None, before, txn)?;
+    let binding = triggers::EventBinding::from_witness(witness, None, before, txn, &[])?;
     for creator in ready {
         txn.fire_resolution_trigger(
             creator,
@@ -1267,6 +1270,11 @@ fn resolution_capture_members(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<O
             let current = txn.state.rules.objects.get(&member.card)?;
             let present = match capture {
                 Capture::Exiled { .. } => current.zone == Zone::Exile,
+                // CR 400.7e, 603.7c: the captured successor card, still the
+                // graveyard incarnation the trigger saw.
+                Capture::EventObject { .. } if matches!(current.zone, Zone::Graveyard { .. }) => {
+                    true
+                }
                 _ => current.present_on_battlefield(),
             };
             (current.id.incarnation == member.incarnation && present).then_some(current.id)
@@ -1468,7 +1476,7 @@ fn validate_event_capture(
                 .kind
                 .event_binding()
                 .ok()
-                .and_then(|binding| binding.battlefield_object_at_match(role))
+                .and_then(|binding| binding.captured_object_at_match(role))
                 != Some(event_object)
         })
     {

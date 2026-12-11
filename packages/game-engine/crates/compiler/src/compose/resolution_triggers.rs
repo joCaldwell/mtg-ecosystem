@@ -134,6 +134,26 @@ fn delayed_on(
         }
         scope.captured_event_object = Some(role);
     }
+    // CR 400.7e, 603.7c: "return it to its owner's hand" after a death
+    // names the card the permanent became, in the zone the trigger saw.
+    if !event.this_turn
+        && let ast::Effect::ReturnToHand(step) = child
+        && step.from.is_none()
+        && match step.what.as_ref() {
+            ast::ObjectRef::It(_) => true,
+            ast::ObjectRef::That(that) => that.filter.cls == Some(ast::ObjectFilterCls::Card),
+            _ => false,
+        }
+        && crate::references::object(&step.what).and_then(|entry| entry.event_object_role())
+            == Some(kir::EventObjectRole::Died)
+    {
+        if context != Context::Triggered
+            || !enclosing_roles.supplies_object(kir::EventObjectRole::ZoneChangeSuccessor)
+        {
+            return Err(reject("unproved_event_capture"));
+        }
+        scope.captured_event_object = Some(kir::EventObjectRole::ZoneChangeSuccessor);
+    }
     let capture_event_object = scope.captured_event_object;
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     direct_sentence(sentence)?;
@@ -311,12 +331,22 @@ pub(crate) fn reflexive(
         direct_sentence(sentence)?;
     }
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    // CR 603.12, 608.2h: a paid sacrifice is the body's event; the block
+    // account names its permanent only after one, and the checker binds it
+    // only under that payment.
+    let mut scope = Scope::default();
+    if when == kir::ReflexiveWhen::Paid {
+        scope.event = crate::operands::EventRoles::of(&kir::EventPattern::Sacrifices {
+            player: PlayerExpr::you(cx.context),
+            object: kir::Pred::default(),
+        });
+    }
     append_spell_effects(
         &mut program,
         &trigger.effects,
         cx.source_block as usize,
         &mut BTreeMap::new(),
-        Scope::default(),
+        scope,
         Context::Triggered,
         // CR 603.7, 603.12: the created trigger is its own ability.
         &VarIds::default(),

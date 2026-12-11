@@ -196,13 +196,13 @@
 }
 
 .decide .keep[aria-pressed="true"] {
-  background: var(--sel);
-  color: var(--action-ink);
+  background: var(--on);
+  color: var(--on-ink);
   font-weight: 600;
 }
 
 .decide .keep[aria-pressed="true"]:hover:not(:disabled) {
-  background: var(--action-hover);
+  background: var(--on-hover);
 }
 
 .decide .skip[aria-pressed="true"] {

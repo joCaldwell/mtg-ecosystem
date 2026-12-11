@@ -20,13 +20,13 @@
   transition: background var(--fast), color var(--fast);
 }
 
-.tab:hover {
+.tab:hover:not(.on) {
   color: var(--text);
 }
 
 .on {
   background: var(--tab-on-bg);
-  color: var(--text);
+  color: var(--indicator);
 }
 
 .agent {

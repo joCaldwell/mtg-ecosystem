@@ -1,6 +1,7 @@
 /* The phone deck's head (DESIGN.md, Plate): the commander plate beside the
-   name, then one line of facts. True black; nothing sits on the art. */
+   name, then one line of facts. The plate keeps its own colours. */
 .head {
+  background: var(--deck-title-wash), var(--bg);
   display: grid;
   gap: var(--s-4);
   padding: var(--s-3) var(--s-5) var(--s-6);

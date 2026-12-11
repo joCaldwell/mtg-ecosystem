@@ -7,7 +7,8 @@
      add    (green)  — a card coming in; a rule that passes; an accept
      cut    (red)    — a card going out; a rule that fails; a reject
      warn   (amber)  — off target, missing, draft
-     sel    (ivory)  — the primary action, selection, focus and what waits
+     brand  (gold)   — primary actions, current location and deck statistics
+     sel    (ivory)  — selection, focus and what waits
    No colour means "agent": agents are named in words beside a square glyph
    (ui/Byline). Nothing interactive is blue; --mana-u is a mana colour only. */
 
@@ -96,9 +97,19 @@
   /* A focused input's soft ring outside its ivory border. */
   --focus-halo: rgba(242, 239, 230, 0.14);
 
-  /* The one primary action: ivory, black ink 18.26:1 at rest, 20.63:1 on hover. */
-  --action: var(--sel);
-  --action-hover: #fffdf6;
+  /* Gold leaf. Keep colour on the action, the current location and the
+     data itself. Only a deck title gets a wash, fading out before the art. */
+  --brand: #ffd474;
+  --brand-deep: #cc8936;
+  --indicator: var(--brand);
+  --curve-bar: var(--brand);
+  --type-bar: var(--brand-deep);
+  --deck-title-wash: linear-gradient(111deg,
+    color-mix(in srgb, var(--brand) 19%, transparent),
+    color-mix(in srgb, var(--brand-deep) 12%, transparent) 48%, transparent 78%);
+
+  --action: var(--brand);
+  --action-hover: color-mix(in srgb, var(--action) 68%, white);
   --action-ink: var(--bg);
   /* Meaning never outlines a control. A solid meaning fill (an accept in a
      dialog, a destructive confirm) takes black ink and a top highlight:
@@ -112,13 +123,14 @@
   --add-hover-bg: rgba(87, 199, 133, 0.18);
   --cut-hover-bg: rgba(242, 125, 120, 0.16);
   /* "On" for chips, filter pills, Segmented and pressed toggles. */
-  --on: var(--action);
-  --on-ink: var(--action-ink);
+  --on: var(--sel);
+  --on-hover: #fffdf6;
+  --on-ink: var(--bg);
   /* A secondary button: a faint white fill (text 14.39:1 at worst on
      --raised), brighter on hover (12.75:1). */
   --button-bg: rgba(255, 255, 255, 0.04);
   --button-bg-hover: rgba(255, 255, 255, 0.08);
-  /* The selected tab: a soft filled pill (text 12.75:1 over --raised). */
+  /* The selected tab keeps a neutral fill under the current location colour. */
   --tab-on-bg: rgba(255, 255, 255, 0.08);
 
   /* Mana: the pip chart, and the plain disc a symbol shows until Scryfall's
@@ -377,7 +389,6 @@
   --art-editor-pair-width: 760px;
   --art-editor-blur: 34px;
   --art-editor-wash-opacity: 0.2;
-  --art-editor-tint: 12%;
   --art-editor-mask: linear-gradient(90deg, transparent,
     rgb(0 0 0 / 0.15) 10%, rgb(0 0 0 / 0.5) 25%, black 47%);
   --art-editor-scrim: linear-gradient(90deg,

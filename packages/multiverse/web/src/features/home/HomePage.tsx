@@ -31,7 +31,7 @@ export function HomePage() {
     {decks.error ? <ErrorPanel title="Couldn't load your decks" onRetry={decks.reload}>{decks.error}</ErrorPanel> : decks.loading || !decks.data ? <Loading />
       : live?.length ? <MyDecks decks={live} onNew={onNew} onImport={onImport} onPlaygroup={onPlaygroup} />
       : <FirstDeck first={decks.data.length === 0} onImport={onImport} create={<>
-        <Button onClick={onNew}>New deck</Button>
+        <Button variant="primary" onClick={onNew}>New deck</Button>
         {onPlaygroup && <Button variant="ghost" onClick={onPlaygroup}>New playgroup</Button>}
       </>} />}
     {decks.data && <RecentlyShared />}

@@ -2684,6 +2684,25 @@ impl<'a> Walker<'a> {
                 matches!(named, Named::TriggerRole { .. })
                     || (matches!(named, Named::Source) && at == "/trigger/what")
             });
+            // CR 603.12, 608.2h: after "you may sacrifice [an object]",
+            // the payment is the body's event, and its sacrificed
+            // permanent is that event's object.
+            if let Some(index) = sentence {
+                let paid = format!("/effects/{}", index - 1);
+                if let (Some(payment), Some(reader)) = (
+                    self.paths.sentence(&paid),
+                    self.paths.sentence(&format!("/effects/{index}")),
+                ) && super::control::reflexive_sacrifice(payment, reader)
+                {
+                    body.named.push((
+                        Named::TriggerRole {
+                            role: EventObjectRole::Sacrificed,
+                            alias: false,
+                        },
+                        format!("{paid}/steps/0/what"),
+                    ));
+                }
+            }
             let before = body.out.len();
             body.object(index, you)?;
             body.resolve_players()?;
@@ -2785,7 +2804,9 @@ impl<'a> Walker<'a> {
     }
 
     /// CR 110.2a, 400.7j, 603.7c: a return may read the owner of the
-    /// very object result it moves. Other derived reads stay unproved.
+    /// very object it moves: a step result put onto the battlefield, or
+    /// the event object returned to its owner's hand (CR 400.3, 400.7e).
+    /// Other derived reads stay unproved.
     fn delayed_result_owner(
         &self,
         path: &str,
@@ -2796,18 +2817,28 @@ impl<'a> Walker<'a> {
         let [sentence] = delayed.effects.as_slice() else {
             return false;
         };
-        let [ast::Effect::MoveZone(movement)] = sentence.steps.as_slice() else {
-            return false;
-        };
         let step = format!("{path}/effects/0/steps/0");
-        if movement.to.zone != ast::Zone::Battlefield || owner.path != format!("{step}/controller")
-        {
-            return false;
-        }
+        let hand = match sentence.steps.as_slice() {
+            [ast::Effect::MoveZone(movement)]
+                if movement.to.zone == ast::Zone::Battlefield
+                    && owner.path == format!("{step}/controller") =>
+            {
+                false
+            }
+            [ast::Effect::ReturnToHand(_)] if owner.path == format!("{step}/to") => true,
+            _ => return false,
+        };
         let what = format!("{step}/what");
-        self.out[before..]
-            .iter()
-            .any(|object| entry_path(object) == what && owner.owns_objects_result(object))
+        self.out[before..].iter().any(|object| {
+            entry_path(object) == what
+                && (owner.owns_objects_result(object)
+                    || hand
+                        && owner.scope.is_none()
+                        && owner.derived.relation == PlayerRelation::Owner
+                        && matches!(object, RefEntry::Ref(row)
+                            if row.scope.is_none() && row.r#ref == owner.derived.of
+                                && matches!(row.r#ref.as_ref(), ResolvedRef::EventObject(_))))
+        })
     }
 
     /// CR 608.2c: the order the walk reads an object's members in, so that
