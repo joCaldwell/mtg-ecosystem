@@ -16,6 +16,32 @@ const DUALCASTER: &str = record!("8eb7c0a5-6190-40de-b473-2d1daa3bbe28");
 const CHAIN: &str = record!("ea14c26b-bf2f-48b4-b879-6e63069ded1f");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
 
+// CR 601.2i, 603.3, 608.2h, 707.10c: keep the cast's X and latest
+// targets after the original leaves. Each copy may change its own target.
+#[test]
+fn counted_spell_copies() {
+    run_cases(&[
+        (
+            "commander casts from the command zone",
+            &[record!("0af5f9f4-04d6-4701-be1f-65d4a0940737")],
+            "any; 0C! Isamaru, Hound of Konda; 0H Empyrial Storm*2; 0B Plains*7",
+            "play 1 pay=3..=8 check; chk tok 0:Angel Token=1; play 0 pay=9 check; to_turn 0; to_main 0; play 2 pay=3..=8 check",
+            "tok 0:Angel Token=3",
+        ),
+        (
+            "two copies after Redirect and Counterspell",
+            &[
+                record!("a5424e33-ff4e-4c82-8aa9-9d25ced7830a"),
+                record!("74a7d880-5a49-412b-af4d-0b4cdb8453ee"),
+                COUNTER,
+            ],
+            "any; 0H Photon Blast Barrage; 0H Redirect; 0H Counterspell; 1B Grizzly Bears*3; 0B Mountain*4; 0B Island*4",
+            "play 0 x=2 t=3 pay=6..=9 prio; chk stack=2; cast 1; t s0; pay 10,11; choice; t 4; req; cast 2; t s0; pay 12,13; pass 4; req; chk zone 0=G0; restore; choice; pick -; choice; pickc 5; settle",
+            "dmg 3=0; dmg 4=1; dmg 5=1",
+        ),
+    ]);
+}
+
 #[test]
 fn storm_disturb_chain_of_smog_and_dualcaster_scenarios() {
     run_cases(&[

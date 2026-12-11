@@ -282,7 +282,7 @@ fn step_order(txn: &RulesTxn, task: &Task) -> Result<Vec<(u32, u32)>, String> {
     let mut member = None;
     for &index in &task.path {
         let iteration = match txn.node_at(&prefix)?.0 {
-            Node::ForEach { .. } if distributed && prefix.path.is_empty() => {
+            Node::ForEach { .. } if distributed => {
                 member = iterations.next();
                 if players
                     && member.is_some_and(|ordinal| {
