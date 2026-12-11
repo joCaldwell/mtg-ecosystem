@@ -202,6 +202,11 @@ pub enum Ref {
     /// whose owner gains control of it (CR 108.3).
     #[serde(deserialize_with = "no_operands")]
     Recipient,
+    /// CR 601.2c: inside a per-player target slot's filter, the player
+    /// this pick was announced for ("for each opponent, ... target
+    /// creature that player controls").
+    #[serde(deserialize_with = "no_operands")]
+    PickPlayer,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]

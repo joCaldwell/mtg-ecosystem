@@ -1,5 +1,6 @@
-//! Per-player "they" control/sacrifice and opponent-controlled damage.
-//! CR 101.4, 108.3, 120.3c, 120.4, 608.2c, 613.1b/4c/7, 701.21a.
+//! Per-player "they" control/sacrifice, opponent-controlled damage and
+//! per-player target picks.
+//! CR 101.4, 108.3, 120.3c, 120.4, 601.2c, 608.2b-c, 610.3, 613.1b/4c/7, 701.21a.
 use mtg_contracts::Instruction;
 use mtg_contracts::kir::{Node, PlayerExpr, Tiers, Verb, definition_tiers};
 use mtg_core::testkit::*;
@@ -11,6 +12,7 @@ const TROSTANI: &str = record!("9a2fdc0e-e0de-47fc-95e4-04e725ddf060");
 const DEATH_PIT_OFFERING: &str = record!("d445032b-b243-4203-9c88-a0ac357fb9b5");
 const HELIOD: &str = record!("4ea488b2-5ba0-4565-b928-570c8e03b926");
 const AKROMA: &str = record!("107f204c-9fd3-490d-8887-be63d14fc6a4");
+const GRASP_OF_FATE: &str = record!("1b26a54f-6c27-4940-b77e-2a66175c5eff");
 
 /// CR 108.3, 608.2c/f, 611.2c, 613.1b/4c/7b: Homeward Path and Trostani Discordant return each
 /// creature to its owner in one effect (leaving noncreatures and already-owned creatures unchanged,
@@ -91,4 +93,28 @@ fn each_player_sacrifices_all_and_chainwhirler_hits_current_opponents() {
             .count(),
         1
     );
+}
+
+/// CR 601.2c, 608.2b, 610.3: "for each opponent, exile up to one target
+/// ... that player controls" offers one optional pick per opponent. A
+/// picked creature stolen by another opponent before resolution is no
+/// longer controlled by its pick's player, so only the other pick is exiled.
+#[test]
+fn each_opponent_picks_one_target_that_player_controls() {
+    use crate::token_controllers::{ACT_OF_AGGRESSION, aggression};
+    let mut g = setup(
+        &[GRASP_OF_FATE, ACT_OF_AGGRESSION],
+        "any; 0H Grasp of Fate; 0B Plains*3; 1B Grizzly Bears; 2B Sol Ring; \
+         3B Grizzly Bears; 2H Act of Aggression; 2B Mountain*5; libs Island*8",
+    );
+    exec(&mut g, "play 0 pay=1,2,3 prio; to_choice; t 4|5|-; pass 2");
+    mtg_witness::reject_forged(
+        &g,
+        |s| s["stack"][0]["target_players"][0] = u8::MAX.into(),
+        "target",
+    );
+    let stolen = g.obj(4);
+    aggression(&mut g, 7, stolen, &[8, 9, 10, 11, 12]);
+    exec(&mut g, "settle");
+    check(&g, "ctrl 4=2; zone 4=B; zone 5=E; zone 6=B");
 }
