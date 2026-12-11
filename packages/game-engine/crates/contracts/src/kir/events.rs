@@ -328,6 +328,7 @@ impl EventPattern {
             | Self::Sacrifices { object, .. }
             | Self::LandPlayed { land: object, .. }
             | Self::Discards { card: object, .. }
+            | Self::Moves { object, .. }
             | Self::LeavesBattlefield { object, .. }
             | Self::Blocks { blocker: object }
             | Self::BecomesBlocked { attacker: object }
