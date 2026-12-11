@@ -398,7 +398,7 @@ test("with no opponents the table is the solo table: no seats, attack actions, a
   const menu = play.adapter.menu({ id: "bear", ids: ["bear"], group: ["bear"], zone: "battlefield" });
   assert.ok(!menu.some((item) => item.id === "attack" || item.id === "control" || item.id === "take-control"));
   assert.equal(play.adapter.canDrop!(["bear"], { zone: "opponent:1" }), false);
-  assert.equal(play.adapter.seatMenu, undefined);
+  assert.deepEqual(play.adapter.seatMenu!("opponent:1"), []);
   assert.equal(play.adapter.addToSeat, undefined);
 });
 test("a seat playing a deck shows its own side: hand, piles, panel and library actions are its own", () => {
@@ -447,7 +447,7 @@ test("a seat playing a deck shows its own side: hand, piles, panel and library a
     { type: "token", copy_id: "bear", for: 1 },
   ]);
   // Any opponent may take a deck or go back to its board.
-  assert.deepEqual(recorder(view).play.adapter.seatMenu!("opponent:1").map((item) => item.id), ["attack-all", "deck", "board-only", "out"]);
+  assert.deepEqual(recorder(view).play.adapter.seatMenu!("opponent:1").map((item) => item.id), ["attack-all", "hexproof", "shroud", "deck", "board-only", "out"]);
   const line = (entry: Partial<LogEntry>) => lineText(describe(view.session, { step: 1, turn: 3, seat: 0, ...entry } as LogEntry));
   assert.equal(line({ kind: "deck", target: 1, on: true, name: "Other" }), "Dealt Other to Opponent 1");
   assert.equal(line({ kind: "deck", target: 1, on: false }), "Put Opponent 1 back to board only");
