@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Decision, Observation } from '@multiverse/game-server-sdk';
 import { adviceAt, autoPayState, costText, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type PaymentAdviceResponse } from '../web/src/decisions/payment.ts';
-import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPass, autoPassStep, declareNothing, dropRule, expireYields, migrateStops, parseRules, parseStops, presetName, priorityMoment, putRule, stopPreset, toggleStop, yieldHolds, type PassRule, type PriorityMoment, type PriorityYield, type StackItem, type StackTop } from '../web/src/decisions/priority-stops.ts';
+import { DEFAULT_STOPS, STOP_PRESETS, addYield, autoPass, autoPassStep, declareNothing, dropRule, expireYields, hostPassStops, migrateStops, parseRules, parseStops, presetName, priorityMoment, putRule, stopPreset, toggleStop, triggerRun, yieldHolds, type PassRule, type PriorityMoment, type PriorityYield, type StackItem, type StackTop } from '../web/src/decisions/priority-stops.ts';
 import { markTitle, moveTitle, passLabel, unmarkTitle } from '../web/src/presentation/your-move.ts';
 import { admitsTablePick, cardOffers, chooseTablePick, draftedTablePicks, emptyTableDraft, offeredPass, onTableHandles, optionText, playOffers, promptTableOptions, removeTablePick, seatHandle, tableAnswer, tableDraftError, tablePick, targetPrompt, type TableDraft } from '../web/src/decisions/table-choice.ts';
 import { draftedPairs, dropTablePairs, pairTablePick, subjectSlots, tablePairing } from '../web/src/decisions/table-pairing.ts';
 import { seatHandle as tableSeat } from '../web/src/presentation/live-play.ts';
+import opening from './current-opening.ts';
+import moments from '../fixtures/pass-moments.json' with { type: 'json' };
 import { loadRules, loadStops, rulesKey, saveRules, saveStops, stopsKey } from '../web/src/session/effects/priority-stops.ts';
 
 const labels = [{ handle: 'h-a', name: 'Card A' }, { handle: 'h-b', name: 'Card B' }, { handle: 'b-c', name: 'Card C' }];
@@ -319,6 +321,20 @@ test('yields, Always pass rules, the safety valve and its opt-out', () => {
 
   assert.deepEqual(putRule(putRule([], rule('anyone')), rule('mine')), [rule('mine')]);
   assert.deepEqual(dropRule([rule('anyone')], key), []);
+});
+
+test('the client passes the shared moments as the host does, and sends it what it holds', () => {
+  // The same moments as autopilot.rs `host_passes_match_the_client_moments`.
+  const observation = opening.resume.state.observation as unknown as Observation;
+  for (const c of moments.cases) {
+    const view = { ...observation.view, turn: { ...observation.view.turn, step: 'end' }, turn_owner: 1, stack: c.stack } as Observation['view'];
+    const moment = priorityMoment(view, observation.decision);
+    const yields = ('yields' in c ? c.yields : []).map(({ until, at }) => ({ ...until, name: 'Impact Tremors', at }) as PriorityYield);
+    const rules = ('rules' in c ? c.rules : []).map((r) => ({ key: r.key, whose: r.whose, stopIfTargeted: r.stop_if_targeted, name: 'Impact Tremors' }) as PassRule);
+    assert.equal(autoPass(moment, moments.stops as never, yields, rules).pass, c.pass, c.name);
+    assert.deepEqual(hostPassStops(moments.stops as never, yields, rules), { ...moments.stops, yields: 'yields' in c ? c.yields : [], rules: 'rules' in c ? c.rules : [] });
+    if (c.name.startsWith('Pass all')) assert.deepEqual(triggerRun(moment), { key: moments.key, covers: ['s0', 's1', 's2'], count: 2 });
+  }
 });
 
 test('a yield taken at a forced stop survives that stop; later forced stops end it', () => {

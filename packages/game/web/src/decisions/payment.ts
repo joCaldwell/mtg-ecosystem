@@ -1,6 +1,5 @@
-import type { Answer, Decision, Observation, PaymentActivation, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
+import type { Answer, Decision, Observation, PaymentActivation, PassStops, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
 import { candidateOption, type DecisionContext, type Label } from './controls.ts';
-import type { PriorityStops } from './priority-stops.ts';
 
 export type { PaymentActivation, PaymentAdviceResponse } from '@multiverse/game-server-sdk';
 
@@ -123,7 +122,7 @@ export function adviceAt(read: AdviceRead | null, revision: string | null, token
  * finishes the open payment by core's advice inside the host, so the whole
  * payment costs one round trip. True when the host started paying and the
  * payment moved past that decision; null without a session. */
-export type Pilot = (request: { readonly stops: PriorityStops | null; readonly pay?: { readonly revision: string; readonly token: string } }) => Promise<boolean | null>;
+export type Pilot = (request: { readonly stops: PassStops | null; readonly pay?: { readonly revision: string; readonly token: string } }) => Promise<boolean | null>;
 
 /** A confirmed auto-pay: spell `stack`, the decision it started from and
  * the plan core advised, shown on the table while the host pays. */

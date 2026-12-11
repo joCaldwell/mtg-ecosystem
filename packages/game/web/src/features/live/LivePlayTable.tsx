@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { effectBoard, panelNames, PlayEffects, PlayLog, PlayManaSymbol, PlayTable, PlayZoneView, TableAction, TableActionChip, TableActionNote, TableActions, TableKeep, TableMenu, TableMulligan, TableSetAside, useSpaceAction, type PlayAdapter, type PlayBadge, type PlayCard, type PlayEffect, type PlayMenuItem, type PlayPlace, type PlayMenuTarget, type PlayRows, type PlaySettings, type PlayTableModel, type TableMenuItem } from '@multiverse/game-ui';
 import { bindingKey, type DecisionCompletion, type DecisionRequest, type Label, type Option } from '../../decisions/controls.ts';
 import { activateAnswer, adviceAt, answerText, autoPayState, costText, finishAnswer, loadAdvice, paymentSources, paymentStack, poolText, startAutoPay, type AdviceRead, type Advise, type AutoPayRun, type PaymentSource, type Pilot } from '../../decisions/payment.ts';
-import { addYield, autoPass, autoPassStep, declareNothing, DECLARE_LABELS, dropRule, expireYields, priorityMoment, putRule, sameKey, stepName, toggleStop, yieldHolds, yieldLabel, type PassRule, type PassWhy, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
+import { addYield, autoPass, autoPassStep, declareNothing, DECLARE_LABELS, dropRule, expireYields, hostPassStops, priorityMoment, putRule, sameKey, stepName, toggleStop, triggerRun, yieldHolds, yieldLabel, type PassRule, type PassWhy, type PriorityStops, type PriorityYield, type RuleWhose, type StopStep, type TriggerKey } from '../../decisions/priority-stops.ts';
 import { passLabel } from '../../presentation/your-move.ts';
 import { decisionTitle } from '../../decisions/titles.ts';
 import { useCtrlHeld, useMoveTitle, useMoveTone } from './your-move.ts';
@@ -188,9 +188,9 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   // a run of passes costs no round trip each; the client answers the rest.
   // Full control sends none. The host never answers the decision open when
   // they arrive, and forgets them on restart (the client still passes then).
-  const hostStops = full ? null : stops;
+  const hostStops = full ? null : hostPassStops(stops, yields, ruleList);
   const hostKey = pilot ? JSON.stringify(hostStops) : '';
-  useEffect(() => { if (pilot) pilot({ stops: hostStops }).catch(() => undefined); }, [hostKey]);
+  const hostSent = useRef('');
   const requestKey = request ? `${request.player}:${request.token}` : '';
   const latched = useRef(new Set<string>());
   if (full && requestKey) latched.current.add(requestKey);
@@ -296,12 +296,15 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   };
   const covers = moment?.stack.map((item) => item.id) ?? [];
   const topName = sourceName(topCard?.face.name) ?? 'This object';
+  const triggers = moment ? triggerRun(moment) : null;
   // What Pass ▾ offers the open priority decision: yields (taking one passes
   // now and keeps passing), Always pass for a trigger on top, Full control.
   const offers: PassOffer[] = passIndex === null || !moment || passing ? [] : [
     ...(moment.stack.length ? [{ id: 'stack', group: 'yield', label: 'The stack is empty', key: 'S', onSelect: () => takeYield({ kind: 'stack', covers }) } as const] : []),
     ...(top?.id ? [{ id: 'object', group: 'yield', label: `${topName} leaves the stack`, key: 'O',
       onSelect: () => takeYield({ kind: 'object', id: top.id!, name: topName, covers }) } as const] : []),
+    ...(triggers ? [{ id: 'run', group: 'yield', label: `Pass all of these (${triggers.count})`, key: 'R',
+      onSelect: () => takeYield({ kind: 'run', ...triggers, name: topName }) } as const] : []),
     { id: 'turn', group: 'yield', label: 'End of turn', key: 'T', onSelect: () => takeYield({ kind: 'turn', turn: moment.turn }) },
     { id: 'next', group: 'yield', label: 'My next turn', key: 'N', onSelect: () => takeYield({ kind: 'next', turn: moment.turn }) },
     ...(top?.key && onRulesChange ? [{ id: 'rule', group: 'rule', label: `Always pass ${ruleName(top.key, topCard)}`, key: 'A',
@@ -374,6 +377,12 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
   const offeredAdvice = adviceNow === 'failed' ? null : adviceNow;
   const runState = run ? autoPayState(run, request, view) : null;
   const running = runState === 'running' ? run : null;
+  // New stops replace the host's auto-pay, so they wait for it to end.
+  useEffect(() => {
+    if (!pilot || running || hostSent.current === hostKey) return;
+    hostSent.current = hostKey;
+    pilot({ stops: hostStops }).catch(() => undefined);
+  }, [hostKey, !!running]);
   const stopRun = (from: AutoPayRun, text: string) => { setRun((now) => now === from ? null : now); setNote({ stack: from.stack, text }); };
   useEffect(() => {
     if (run && runState === 'stopped') stopRun(run, 'Auto-pay stopped: pay the rest yourself.');
@@ -384,6 +393,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (!next || !pilot || revision === null) return;
     setNote(null);
     setRun(next);
+    hostSent.current = hostKey;
     pilot({ stops: hostStops, pay: { revision, token: next.token } }).then(
       (paying) => { if (!paying) stopRun(next, 'Auto-pay stopped: pay the rest yourself.'); },
       () => stopRun(next, 'Auto-pay stopped: the host could not be reached.'));
