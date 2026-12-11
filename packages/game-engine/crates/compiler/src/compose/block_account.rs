@@ -868,7 +868,15 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
         N::Effect(effect) => {
             instruction_position(tree, path)?;
             if !admitted_effect(effect) && !hand_choice(tree, path, effect) {
-                return Err(tag("effect"));
+                return Err(match effect {
+                    // A secret choice is hidden until revealed; the public
+                    // choice never stands in for it.
+                    ast::Effect::ChooseObject(choice) if choice.secret.is_some() => {
+                        no("hidden-choice")
+                    }
+                    ast::Effect::ChooseDirection(_) => no("seat-direction"),
+                    _ => tag("effect"),
+                });
             }
         }
         N::StaticEffect(effect) if !admitted_static(effect) => return Err(tag("static")),
@@ -891,6 +899,7 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
         N::Condition(condition) if !admitted_condition(condition) => {
             return Err(tag("condition"));
         }
+        N::Cost(ast::Cost::RevealChosenPlayer(_)) => return Err(no("hidden-choice")),
         N::Cost(cost) if !admitted_cost(cost) => return Err(tag("cost")),
         N::Amount(amount) if !admitted_amount(amount) => return Err(tag("amount")),
         N::Duration(duration) if !admitted_duration(duration) => {
@@ -3600,6 +3609,9 @@ impl<'a> Walker<'a> {
                     })?;
                     self.refer(path.to_owned(), step_result(&copy, StepResultRole::Objects));
                 }
+                // "If two or more are tied, <player> chooses one": no
+                // compiled choice picks one of the tied objects.
+                Reference::Object(ObjectRef::Extremum(_)) => return Err(no("extremum:tie-choice")),
                 // CR 406.2, 608.2c: "the cards exiled this way" and "the
                 // exiled card" are the objects of the one earlier exile of
                 // this mode.
@@ -3818,7 +3830,12 @@ impl<'a> Walker<'a> {
                 | P::YourTeam(_)
                 | P::ThatPlayerOrController(_)
                 | P::ActivePlayer(_)
-                | P::Definite(_) => return Err(Decline(format!("player:{printed}"))),
+                | P::InDirection(_) => return Err(Decline(format!("player:{printed}"))),
+                // A definite player whose tie a player breaks by choice.
+                P::Definite(definite) if definite.tie_chooser.is_some() => {
+                    return Err(no("extremum:tie-choice"));
+                }
+                P::Definite(_) => return Err(Decline(format!("player:{printed}"))),
             }
         } else if field == Some("to")
             && let Some(to) = tree.nodes(path).find_map(|node| match node {
