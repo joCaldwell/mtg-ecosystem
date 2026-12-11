@@ -10,6 +10,7 @@ const SECRET_RENDEZVOUS: &str = record!("34b90d3e-f48c-41ff-b3e4-5cab7a9cd597");
 const FARSIGHT_ADEPT: &str = record!("72b10cba-0f46-4b99-9634-e7173ac4c259");
 const OATH_OF_THE_GREY_HOST: &str = record!("228fe7f0-54ad-411b-bedb-65a1bc2a099b");
 const KNOWLEDGE_IS_POWER: &str = record!("8806ee05-10d5-4492-b672-2f6bcab94be0");
+const EYEKITE: &str = record!("fb3f2677-a31d-49ad-a9d1-7324733938d6");
 const SMUGGLERS_SHARE: &str = record!("17b29350-4f37-4552-8192-4856b15345f9");
 const FURIOUS_SPINESPLITTER: &str = record!("f4964f74-07c0-4edc-984d-57722fb16961");
 
@@ -48,11 +49,11 @@ fn player_counts_linked_draws_apnap_order_and_simultaneous_tokens() {
             "hand 0=2; hand 1=1; hand 2=1; hand 3=0",
         ),
         (
-            "Knowledge Is Power reads this turn's draws and resets next turn",
-            &[KNOWLEDGE_IS_POWER],
-            "0B Knowledge Is Power; 0B Grizzly Bears; 0H Sign in Blood; 0B Swamp*2; libs Island*4",
-            "chk pt 1=2/2; play 2 t=p0 pay=3,4 check; chk pt 1=4/4; next_turn",
-            "pt 1=2/2",
+            "Static amount and condition read this turn's draws and reset next turn",
+            &[KNOWLEDGE_IS_POWER, EYEKITE],
+            "0B Knowledge Is Power; 0B Eyekite; 0H Sign in Blood; 0B Swamp*2; libs Island*4",
+            "chk pt 1=1/2; play 2 t=p0 pay=3,4 check; chk pt 1=5/4; next_turn",
+            "pt 1=1/2",
         ),
         (
             "Smuggler's Share counts only opponents who drew two or more",
