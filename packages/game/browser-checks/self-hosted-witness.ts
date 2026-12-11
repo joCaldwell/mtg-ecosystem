@@ -21,7 +21,7 @@ import { chromium, type Response } from "@playwright/test";
 import type { Observation, SeatBootstrap } from "@multiverse/game-server-sdk";
 import { gameApplication } from "../server/index.ts";
 import { freePort, repository } from "./lib/product-session-fixture.ts";
-import { ORACLE_SOURCE, realDeck } from "./lib/real-deck.ts";
+import { ORACLE_SOURCE, INSTALL_ENV, realDeck } from "./lib/real-deck.ts";
 import type { GameIdentity, GameRecord } from "../shared/contracts.ts";
 import { schemaSha256, trackedSchema } from "../../game-server/sdk/scripts/protocol-schema.mjs";
 
@@ -105,7 +105,7 @@ const bundled = cached ? Promise.resolve() : new Promise<void>((done, fail) => {
     });
 });
 const browserLaunch = chromium.launch();
-const profileRead = promisify(execFile)(native, ["lifecycle-profile", download.identity.profile], { encoding: "utf8", maxBuffer: 64 << 20 });
+const profileRead = promisify(execFile)(native, ["lifecycle-profile", download.identity.profile], { encoding: "utf8", maxBuffer: 64 << 20, env: INSTALL_ENV });
 const deckRead = realDeck(native);
 // Awaited below; these keep an early failure from ending the run unhandled.
 for (const job of [bundled, browserLaunch, profileRead, deckRead]) job.catch(() => {});

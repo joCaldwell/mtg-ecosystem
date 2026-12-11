@@ -99,12 +99,17 @@ const moveDir = (src, dst) => {
 };
 // The protocol a commit's site speaks: the hash of its tracked schema blob (raw bytes).
 const protocolAt = rev => schemaSha256(execFileSync('git', ['-C', repo, 'show', `${rev}:${SCHEMA}`], { maxBuffer: 64 << 20 }));
-/** release.json for a build: the archive, and the playable list the site reads, by URL, SHA-256 and size. */
+/** release.json for a build: the archive, and the playable list (for the deck builder), by URL, SHA-256 and size. */
 const releaseOf = (build, time, archive, playable) => {
   const download = name => `https://github.com/${REPOSITORY}/releases/download/server-${build.slice(0, 12)}/${name}`;
   return { build, release: time, url: download(ASSET), sha256: sha256(archive), bytes: archive.length, playable: { url: download(PLAYABLE), sha256: sha256(playable), bytes: playable.length } };
 };
 const sumsOf = release => `${release.sha256}  ${ASSET}\n${release.playable.sha256}  ${PLAYABLE}\n`;
+/** An existing GitHub release holds every asset: an upload cut short leaves some out. */
+const releaseAssets = async tag => {
+  const names = new Set(JSON.parse(await textAsync('gh', ['release', 'view', tag, '--repo', REPOSITORY, '--json', 'assets'])).assets.map(asset => asset.name));
+  if (![ASSET, PLAYABLE, 'SHA256SUMS'].every(name => names.has(name))) throw new Error(`GitHub release ${tag} is missing assets; delete it and ship again`);
+};
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   commit: { type: 'string' }, out: { type: 'string' }, 'unpack-to': { type: 'string' },
@@ -363,15 +368,19 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
   await timed('build_catalog', async () => {
     const cacheDir = join(BUILD_ROOT, 'catalog-cache', engineKey);
     if (!existsSync(join(cacheDir, 'manifest.json'))) {
-      const manifest = JSON.parse(readFileSync(await textAsync('python3', ['-B', 'scripts/inputs.py', 'current-compile-inputs'], { cwd: source }), 'utf8'));
-      const archive = await textAsync('python3', ['-B', 'scripts/inputs.py', 'path', manifest.archive.file], { cwd: source });
-      const tmp = join(BUILD_ROOT, 'catalog-cache', `.tmp-${engineKey}-${process.pid}`);
-      rmSync(tmp, { recursive: true, force: true });
-      mkdirSync(dirname(tmp), { recursive: true });
-      await loggedRun(logFile, join(BUILD_ROOT, 'bin-cache', engineKey, 'mtg-sim'), ['catalog', 'build-ir', archive, '--out', tmp]);
-      try { renameSync(tmp, cacheDir); } catch { rmSync(tmp, { recursive: true, force: true }); }
-      pruneCache(join(BUILD_ROOT, 'catalog-cache'), 3);
+      const archive = await textAsync('python3', ['-B', 'scripts/inputs.py', 'current-archive'], { cwd: source });
+      // Staging lives outside the cache, so a failed compile leaves nothing there.
+      const staging = join(BUILD_ROOT, 'catalog-staging');
+      rmSync(staging, { recursive: true, force: true });
+      mkdirSync(staging, { recursive: true });
+      try {
+        await loggedRun(logFile, join(BUILD_ROOT, 'bin-cache', engineKey, 'mtg-sim'), ['catalog', 'build-ir', archive, '--out', join(staging, 'catalog')]);
+        mkdirSync(dirname(cacheDir), { recursive: true });
+        renameSync(join(staging, 'catalog'), cacheDir);
+      } finally { rmSync(staging, { recursive: true, force: true }); }
     }
+    try { const now = new Date(); utimesSync(cacheDir, now, now); } catch { /* best effort LRU */ }
+    pruneCache(join(BUILD_ROOT, 'catalog-cache'), 3);
     cpSync(cacheDir, join(root, 'catalog'), { recursive: true });
   });
   // The shipped engine reads its own catalog: no override from this shell.
@@ -477,6 +486,7 @@ async function publishFrom(root, out) {
   const existing = spawnSync('gh', ['release', 'download', tag, '--repo', REPOSITORY, '--pattern', 'SHA256SUMS', '--output', '-'], { encoding: 'utf8' });
   if (existing.status === 0) {
     if (existing.stdout !== sums) throw new Error(`GitHub release ${tag} exists with other bytes; delete it or ship another commit`);
+    await releaseAssets(tag);
     console.log(`GitHub release ${tag} already holds this archive.`);
   } else {
     run('gh', ['release', 'create', tag, '--repo', REPOSITORY, '--target', release.build, '--title', `Multiverse Server ${release.build.slice(0, 12)}`,
@@ -583,6 +593,7 @@ async function ship() {
         built = JSON.parse(readFileSync(join(out, 'build.json'), 'utf8'));
         release = JSON.parse(readFileSync(join(out, 'release.json'), 'utf8'));
         if (built.build !== commit) throw new Error(`${out} holds build ${built.build}, not ${commit}`);
+        if (sha256(readFileSync(join(out, PLAYABLE))) !== release.playable?.sha256) throw new Error(`${out}/${PLAYABLE} does not match release.json; delete ${out} and ship again`);
         if (!existsSync(join(unpacked, 'multiverse-server/multiverse-server'))) {
           rmSync(unpacked, { recursive: true, force: true }); mkdirSync(unpacked, { recursive: true });
           await runAsync('tar', ['-xzf', archive, '-C', unpacked]);
@@ -668,6 +679,7 @@ async function ship() {
       if (existingSums + '\n' !== sums && existingSums !== sums) {
         throw new Error(`GitHub release ${tag} exists with other bytes; delete it or ship another commit`);
       }
+      await releaseAssets(tag);
       const view = JSON.parse(await textAsync('gh', ['release', 'view', tag, '--repo', REPOSITORY, '--json', 'isDraft']));
       publishDraft = !!view.isDraft;
       return;

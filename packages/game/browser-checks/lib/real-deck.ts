@@ -14,10 +14,12 @@ export interface OracleRecord { oracle_id: string; name: string; color_identity?
 export interface RealDeck { precon: string; commander: string; cards: { oracle_id: string; count: number }[]; records: OracleRecord[] }
 interface PoolDeck { id: number; name: string; cards: { oracle_id: string; quantity: number; is_commander: boolean }[] }
 
-/** The deck `native` admits, reading its catalog as the server does
- * (MULTIVERSE_CATALOG_DIR, else `catalog/` in the install). */
+/** Environment for an installed binary: no MULTIVERSE_CATALOG_DIR, so it reads the download's own `catalog/`. */
+export const INSTALL_ENV = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "MULTIVERSE_CATALOG_DIR"));
+
+/** The deck the installed `native` admits, from the download's own catalog. */
 export async function realDeck(native: string): Promise<RealDeck> {
-  const listed = await promisify(execFile)(native, ["playable"], { encoding: "utf8", maxBuffer: 64 << 20 });
+  const listed = await promisify(execFile)(native, ["playable"], { encoding: "utf8", maxBuffer: 64 << 20, env: INSTALL_ENV });
   const playable = new Set((JSON.parse(listed.stdout) as { oracle_ids: string[] }).oracle_ids);
   const kept = (deck: PoolDeck) => deck.cards.filter(card => !card.is_commander && playable.has(card.oracle_id));
   const count = (deck: PoolDeck) => kept(deck).reduce((total, card) => total + card.quantity, 0);
