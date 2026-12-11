@@ -49,7 +49,7 @@ mod sagas;
 #[cfg(test)]
 mod tests;
 mod turn_facts;
-pub(crate) use turn_facts::history_amount;
+pub(crate) use turn_facts::{history_amount, player_history, reads_player_history};
 pub(crate) mod vars;
 #[cfg(test)]
 mod vote_tests;

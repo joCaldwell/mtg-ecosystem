@@ -810,7 +810,10 @@ fn turn_history_condition_sites_and_resolving_life_gain() {
             read_rest(Some(json!({"restriction":"condition","condition":c})), true).is_ok() == sh
         );
         assert!(!ok(anim, "0|/effects/0/steps/0/duration/condition", &c));
-        assert!(!ok(REGENT, "1|/effect/condition", &c) && !ok(fort, "0|/effect/condition", &c));
+        // CR 611.3a: a static reads your sampled turn counts on each check.
+        assert!(
+            ok(REGENT, "1|/effect/condition", &c) == sh && !ok(fort, "0|/effect/condition", &c)
+        );
     }
 
     let gained = |minimum: i64| {

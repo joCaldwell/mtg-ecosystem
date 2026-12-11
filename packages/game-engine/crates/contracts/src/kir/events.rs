@@ -1018,6 +1018,7 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         | Atom::Attacking
         | Atom::Blocking
         | Atom::Counters { .. }
+        | Atom::Modified
         | Atom::SourceChosenColor {}
         | Atom::ChosenValue { .. }
         | Atom::AttachedTo { .. }
