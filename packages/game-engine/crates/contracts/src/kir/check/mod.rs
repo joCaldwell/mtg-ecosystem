@@ -2613,6 +2613,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                         distributable = false;
                         self.nested(body, true)
                     }
+                    // CR 120.3, 608.2h: every member deals its damage in the
+                    // one simultaneous event.
+                    (Domain::Objects { .. }, body)
+                        if !in_control && signatures::distributes_object_actions(*var, body) =>
+                    {
+                        self.nested(body, false)
+                    }
                     (Domain::Objects { .. }, _) => self.nested(body, true),
                 };
                 self.bound.pop();
@@ -3861,6 +3868,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                     object: Ref::BoundVar { id },
                 } if *zone == ZoneExpr::Battlefield
                     && bound.iter().any(|(var, kind)| var == id && *kind == RefKind::Pool) => {}
+                // CR 608.2c: "all other" excludes the antecedent a spell
+                // names: an announced target (core `kernel_set`) or an
+                // earlier step's recorded objects (core `pool_exclusions`).
+                Atom::IsNot {
+                    object: Ref::Target { .. } | Ref::StepResult { role: StepRole::Objects, .. },
+                } if *zone == ZoneExpr::Battlefield => {}
                 Atom::AnyOf { alternatives } => {
                     if alternatives.iter().any(|alternative| {
                         alternative

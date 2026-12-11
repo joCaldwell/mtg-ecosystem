@@ -428,6 +428,7 @@ fn pilot_filter_relative(
                 .transpose()?
         }
     };
+    let excluded = referent::excluded_other(cx, printed, &mut filter)?;
     let other = match filter.other.take() {
         Some(false) => return Err(operand("filter", "other:false")),
         Some(true) => true,
@@ -451,6 +452,9 @@ fn pilot_filter_relative(
             object: Ref::Source,
         });
     }
+    result
+        .0
+        .extend(excluded.map(|object| Atom::IsNot { object }));
     Ok(result)
 }
 

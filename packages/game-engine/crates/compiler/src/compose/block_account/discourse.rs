@@ -863,6 +863,19 @@ impl Walker<'_> {
                         if each.filter.cls == Some(ast::ObjectFilterCls::Spell)
                 );
         }
+        // CR 120.3, 608.2h: an instruction whose damage source is "each"
+        // object is dealt by every member, each with its own amount and
+        // recipients, so its other operands read the member dealing it.
+        if let Some(step) = at.strip_suffix("/source") {
+            return matches!(self.paths.object(at), Some(ast::ObjectRef::Each(_)))
+                && matches!(self.paths.effect(step), Some(ast::Effect::Damage(_)))
+                && path
+                    .strip_prefix(step)
+                    .is_some_and(|rest| rest.starts_with('/') && !within("/source", rest))
+                && !(step.len() + 1..path.len())
+                    .filter(|&end| path.as_bytes()[end] == b'/')
+                    .any(|end| self.paths.ability(&path[..end]).is_some());
+        }
         let Some(effect) = at.strip_suffix("/what") else {
             return false;
         };
@@ -1331,15 +1344,18 @@ impl Walker<'_> {
         // "This creature deals damage equal to its power": an amount may
         // read the object its own instruction names; "it deals damage equal
         // to its power" reads the damage source both pronouns name.
+        // "Each creature deals damage to itself equal to its power" reads
+        // the member dealing it (CR 608.2h).
         let step = step_of(path);
-        let subject = step.and_then(|step| {
-            let source = format!("{step}/source");
+        let source = step.map(|step| format!("{step}/source"));
+        let member = source.as_deref().map(super::bound_var);
+        let subject = source.as_deref().and_then(|source| {
             self.out
                 .iter()
                 .find(|entry| entry_path(entry) == source)
                 .and_then(|entry| match entry {
                     RefEntry::Ref(row) => Some(row.r#ref.as_ref()),
-                    _ => None,
+                    _ => member.as_ref(),
                 })
         });
         // A player recipient cannot compete with the dying permanent in a
@@ -1499,6 +1515,40 @@ impl Walker<'_> {
             || self.unordered > 0
             || ((self.moved || self.left) && !path.starts_with("/trigger"))
         {
+            // CR 608.2c: in a spell, which has no permanent source for
+            // "other" to exclude (CR 109.1, 201.5), "destroy all other
+            // creatures" after an instruction that acted on objects
+            // excludes what the existing reference proof finds that
+            // instruction named. An elided repeat of the instruction's own
+            // set ("other creatures gain trample and get +1/+1") names no
+            // antecedent.
+            if self.kind == "spell"
+                && let Some(object) = parent.strip_suffix("/filter")
+                && let Some(filter) = match self.paths.object(object) {
+                    Some(ast::ObjectRef::All(set)) => Some(&set.filter),
+                    Some(ast::ObjectRef::Each(set)) => Some(&set.filter),
+                    _ => None,
+                }
+                && let Ok(named) = self.antecedent(&Anaphor {
+                    path,
+                    it: false,
+                    one: false,
+                    cls: filter.cls,
+                    types: filter.types.as_deref().unwrap_or_default(),
+                    described: false,
+                })
+                && match &named {
+                    ResolvedRef::Target(_) | ResolvedRef::SpellTarget(_) => true,
+                    ResolvedRef::StepResult(result) => {
+                        self.paths.object(&format!("{}/what", result.step))
+                            != self.paths.object(object)
+                    }
+                    _ => false,
+                }
+            {
+                self.refer(path.to_owned(), named);
+                return Ok(());
+            }
             return Err(no("other:context"));
         }
         if let Some((sentence, rest)) = path

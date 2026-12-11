@@ -1327,7 +1327,7 @@ fn evaluated_set(
         Resolved::Present(filter) => filter,
         Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
     };
-    let excluded = super::pool_exclusions(task, &mut filter)?;
+    let excluded = super::pool_exclusions(txn, task, &mut filter)?;
     for atom in &filter.0 {
         match atom {
             // CR 301.5, 303.4, 608.2c: "attached to it" reads the one
@@ -1699,6 +1699,34 @@ fn evaluated_amount(
     Ok(Resolved::Present(value))
 }
 
+/// CR 120.4: the step deals damage when every hit's amount is present
+/// and some hit has a positive amount and a live recipient.
+fn damage_performable(
+    txn: &RulesTxn,
+    task: &Task,
+    source: &Ref,
+    hits: &[DamageHit],
+) -> Result<bool, String> {
+    let mut positive = vec![];
+    for hit in hits {
+        let Resolved::Present(n) = txn.evaluated_amount(task, &hit.amount)? else {
+            return Ok(false);
+        };
+        if n > Quantity::zero() {
+            positive.push(hit);
+        }
+    }
+    if txn.damage_source_facts(task, source)?.is_none() {
+        return Ok(false);
+    }
+    for hit in positive {
+        if !txn.evaluated_recipients(task, &hit.to)?.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Whether the step can be performed, answered before any choice. An absent
 /// amount in any damage hit or counter part makes the whole step not
 /// performable; that reading holds because the KIR checker refuses a part
@@ -1711,27 +1739,18 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
     if let Evaluated::Move { what, to } = operands {
         return txn.move_performable(task, what, to);
     }
-    // CR 120.4: the step deals damage when every hit's amount is present
-    // and some hit has a positive amount and a live recipient.
+    // CR 120.3: an object-distributed step deals damage when some member
+    // would deal its own.
     if let Evaluated::Damage { source, hits } = operands {
-        let mut positive = vec![];
-        for hit in hits {
-            let Resolved::Present(n) = txn.evaluated_amount(task, &hit.amount)? else {
-                return Ok(false);
-            };
-            if n > Quantity::zero() {
-                positive.push(hit);
+        if let Some(members) = txn.object_action_members(task)? {
+            for (_, member) in &members {
+                if damage_performable(txn, member, source, hits)? {
+                    return Ok(true);
+                }
             }
-        }
-        if txn.damage_source_facts(task, source)?.is_none() {
             return Ok(false);
         }
-        for hit in positive {
-            if !txn.evaluated_recipients(task, &hit.to)?.is_empty() {
-                return Ok(true);
-            }
-        }
-        return Ok(false);
+        return damage_performable(txn, task, source, hits);
     }
     // CR 122.6, 608.2c: the step places counters when every part's amount
     // is present and some part has a positive amount and a recipient.

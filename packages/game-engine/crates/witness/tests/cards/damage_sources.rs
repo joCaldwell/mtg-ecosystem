@@ -1,12 +1,15 @@
 //! CR 120.1–2b, 608.2b/h: damage source object operands (target, pronoun, last-known destroyed artifact).
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record as r7, setup};
+use mtg_witness::{check, exec, record as r7, run_cases, setup};
 use serde_json::{Value, json};
 
 const RABID_BITE: &str = r7!("6d5dc34b-3eea-4b77-8db7-94bc30b14c4c");
 const BACKLASH: &str = r7!("3db9bf7b-da4e-428f-aa5d-a0cd1afeb16c");
 const GOBLIN_TINKERER: &str = r7!("0afc2d2f-4fdb-440f-9c35-45bf103c0437");
 const VAULT_SKIRGE: &str = r7!("64cf5d59-7bcd-4b0b-a160-c8468d4c0f60");
+const WAVE_OF_RECKONING: &str = r7!("24f7143c-d43a-4120-baa0-0235b15d8186");
+const ORNITHOPTER: &str = r7!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
+const RAKDOS_CHARM: &str = r7!("5e62b51d-faec-4aa0-9504-cf2c282d08ea");
 
 fn steps(raw: &str, path: &[&str]) -> (Value, Vec<Value>) {
     let mut v = serde_json::to_value(mtg_witness::lower(raw)).unwrap();
@@ -123,4 +126,29 @@ fn damage_source_operands_and_goblin_tinkerer_last_known_or_gone_target() {
         g.validate_state().unwrap();
         exec(&mut g, "recover");
     }
+}
+
+#[test]
+fn each_creature_deals_its_own_damage_in_one_event() {
+    run_cases(&[
+        (
+            // CR 120.3, 608.2h: each member is a source with its own power,
+            // deathtouch and lifelink; a 0-power member deals nothing.
+            "wave of reckoning",
+            &[WAVE_OF_RECKONING, ORNITHOPTER],
+            "any; 0H Wave of Reckoning; 0B Plains*5; 0B Vampire Nighthawk; 1B Grizzly Bears; \
+             1B Ornithopter; life 0=20; libs Plains*4",
+            "cast 0; pay 1,2,3,4,5; settle",
+            "zone 6=G0; zone 7=G1; zone 8=B; life 0=22",
+        ),
+        (
+            // CR 608.2h: each member's recipient is its own controller.
+            "rakdos charm",
+            &[RAKDOS_CHARM],
+            "any; 0H Rakdos Charm; 0B Swamp; 0B Mountain; 0B Grizzly Bears*2; \
+             1B Vampire Nighthawk; life 0=20; life 1=20; libs Plains*4",
+            "cast 0; mode 2; pay 1,2; settle",
+            "life 0=18; life 1=20",
+        ),
+    ]);
 }

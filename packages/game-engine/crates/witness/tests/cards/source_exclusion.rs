@@ -9,6 +9,9 @@ const PILEDRIVER: &str = record!("4d74d12b-1ffb-482f-8bac-635a8d4d32e9");
 const TORCH_COURIER: &str = record!("34e2d6eb-aad4-4776-872e-cebab3938aa0");
 const MANIFOLD_KEY: &str = record!("370c37f7-2484-40e8-8fd9-c10cf6f5d5f2");
 const GRAVITY_NEGATOR: &str = record!("18dcf3db-d6c6-4780-a931-546e71a3ae3f");
+const PHALANX_TACTICS: &str = record!("9962a9cc-6e9f-461e-a9d3-8c28ec34caf1");
+const IN_OKETRAS_NAME: &str = record!("f4a8756d-94df-40bc-a363-2938ada0a808");
+const GRAVECRAWLER: &str = record!("09ff28b1-b6c9-48e6-b12e-2f0e644f709f");
 
 /// CR 109.1, 201.5, 608.2d/h: Torch Courier, Manifold Key, Gravity Negator (target before optional
 /// payment), Shrieking Mogg (simultaneous tap group), Yarok's Wavecrasher, and Goblin Piledriver.
@@ -122,6 +125,30 @@ fn source_exclusion_in_targets_choices_sets_and_counts() {
             "empty; 0B Goblin Piledriver*2",
             "atk 0->1; settle",
             "pt 0=1/2",
+        ),
+    ]);
+}
+
+/// CR 608.2c: a spell's "other" set excludes the antecedent the reference
+/// proof finds: its target, or the objects the instruction before acted on.
+#[test]
+fn spell_other_excludes_its_antecedent() {
+    run_cases(&[
+        (
+            "phalanx tactics",
+            &[PHALANX_TACTICS],
+            "any; 0H Phalanx Tactics; 0B Plains*2; 0B Grizzly Bears*2; 1B Grizzly Bears; \
+             libs Plains*4",
+            "cast 0; t 3; pay 1,2; settle",
+            "pt 3=4/3; pt 4=3/3; pt 5=2/2",
+        ),
+        (
+            "in oketra's name",
+            &[IN_OKETRAS_NAME, GRAVECRAWLER],
+            "any; 0H In Oketra's Name; 0B Plains*2; 0B Gravecrawler; 0B Grizzly Bears; \
+             1B Grizzly Bears; libs Plains*4",
+            "cast 0; pay 1,2; settle",
+            "pt 3=4/2; pt 4=3/3; pt 5=2/2",
         ),
     ]);
 }
