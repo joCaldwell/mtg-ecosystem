@@ -40,6 +40,10 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       // Only a permanent phases out (CR 702.26b).
       (o.phased_out && !onField) ||
       (o.entered !== undefined && !onField) ||
+      (o.damage !== undefined && !onField) ||
+      // A blocker is on the battlefield, not attacking, and blocks attackers there.
+      (o.blocking !== undefined && (!onField || o.attacking !== null ||
+        o.blocking.some((a) => !f.zones.battlefield.includes(a) || f.objects[a]?.attacking == null))) ||
       // An ability is on the stack, its controller's; any seat may have one.
       (o.ability && (!f.zones.stack.includes(id) || o.token || o.controller !== o.owner || o.control.length > 0)) ||
       (o.owner !== 0 && !o.ability && (o.token ? !onField : !f.opponents[o.owner - 1]!.deck)) ||

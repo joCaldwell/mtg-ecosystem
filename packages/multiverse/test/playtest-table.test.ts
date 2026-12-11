@@ -554,6 +554,15 @@ test("a permanent that entered this turn says so, and a roll reads as the live l
   const roll = { step: 1, turn: 1, seat: 1, kind: "roll", roll: { kind: "coin", coins: [{ heads: true, won: true }] } } as LogEntry;
   assert.equal(lineText(describe(view.session, roll)), "Opponent 1 flipped a coin: heads (won)");
 });
+test("a drop on an attacker blocks it, the blocker names it, and marked damage steps on the counter panel", () => {
+  const view = table([object("x", "creature", { owner: 1, controller: 1, attacking: 0 }), object("b", "walker"), object("c", "walker", { blocking: ["x"], damage: 2 })],
+    { battlefield: ["x", "b", "c"] }, [opponent(1)]);
+  const { play, sent } = recorder(view);
+  play.adapter.move(["b"], { zone: "battlefield", card: "x" });
+  play.adapter.adjustCounter!(["b"], play.adapter.counterKinds!("b")[0]!.key, 1);
+  assert.deepEqual(sent, [{ type: "block", ids: ["b"], attackers: ["x"] }, { type: "damage", ids: ["b"], delta: 1 }]);
+  assert.deepEqual(cardMaker(view, options)("c").marks!.map((m) => m.label), ["Damage marked", "Blocking Test Creature"]);
+});
 test("a card's printed abilities go on the stack, where one shows its source and copies or resolves as an ability", () => {
   const elf = { oracle_id: "elf", name: "Test Elf", faces: [], oracle_text: "Landfall — Whenever a land enters, draw a card.\n{T}: Add {G}. (Reminder.)" };
   const view = table([object("e", "elf"), object("a", "elf", { ability: { kind: "activated", text: "{T}: Add {G}." } })], { battlefield: ["e"], stack: ["a"] });

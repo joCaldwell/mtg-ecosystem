@@ -1,4 +1,4 @@
-import { commanderDamageBadge, commanderTaxMark, handBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats } from "@multiverse/game-ui/badges";
+import { blockingBadge, commanderDamageBadge, commanderTaxMark, damageBadge, handBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats } from "@multiverse/game-ui/badges";
 import type { PlayBadge, PlayCard, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
@@ -201,6 +201,8 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
     if (options.drawn.includes(id)) marks.push({ key: "new", short: "New", label: "Just drawn", tone: "good" });
     // A foretold card may be cast from the next turn on, any seat's (CR 702.143a).
     if (obj.foretold) marks.push(foretoldMark(obj.foretold.turn, f.turn !== obj.foretold.turn || f.active !== obj.foretold.seat));
+    if (onField && obj.damage) marks.push(damageBadge(obj.damage));
+    if (onField && obj.blocking) marks.push(blockingBadge(obj.blocking.map(nameOf)));
     const down = onField && obj.face_down;
     const faces = down ? null : facePair(playFaces(tc), obj.face);
     const host = obj.attached_to && zoneOf.get(obj.attached_to) === "battlefield" ? obj.attached_to : null;
@@ -248,7 +250,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // so no free-text name can collide with another field.
       stackKey: onField && !host && !tucked.length && obj.role === "card" && !manual && !down
         ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, entered, obj.attacking !== null,
-          Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
+          obj.damage ?? 0, obj.blocking ?? null, Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       attachments: tucked.map(card),
     };
