@@ -6,9 +6,11 @@ const PER_READ = 100;
 const NONE: TokenPrintings = new Map();
 
 /** The token printings of every creator the view's tokens name, read once
- * each from the host's same-origin route as tokens appear. A failed read
- * leaves those tokens bare; the table never waits for it. */
-export function useTokenPrintings(route: string | undefined, view: View | undefined): TokenPrintings {
+ * each from the host's same-origin route, through the host's request budget,
+ * as tokens appear. A failed read leaves those tokens bare until the next new
+ * creator asks again; the table never waits for it. */
+export function useTokenPrintings(route: string | undefined, view: View | undefined,
+  requestFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = fetch): TokenPrintings {
   const [printings, setPrintings] = useState<TokenPrintings>(NONE);
   const asked = useRef(new Set<string>());
   const creators = useMemo(() => [...new Set((view?.objects ?? []).flatMap((o) => o.token?.creator_oracle_id ? [o.token.creator_oracle_id] : []))]
@@ -19,17 +21,18 @@ export function useTokenPrintings(route: string | undefined, view: View | undefi
     for (const id of missing) asked.current.add(id);
     for (let at = 0; at < missing.length; at += PER_READ) {
       const ids = missing.slice(at, at + PER_READ);
-      void fetch(`${route}?made_by=${ids.join(',')}`, { credentials: 'same-origin' })
+      const retry = () => { for (const id of ids) asked.current.delete(id); };
+      void requestFetch(`${route}?made_by=${ids.join(',')}`, { credentials: 'same-origin' })
         .then((res) => res.ok ? res.json() as Promise<{ creators: Record<string, TokenPrinting[]> }> : null)
         .then((body) => {
-          if (!body) return;
+          if (!body) return retry();
           setPrintings((was) => {
             const next = new Map(was);
             for (const id of ids) next.set(id, body.creators[id] ?? []);
             return next;
           });
-        }, () => undefined);
+        }, retry);
     }
-  }, [route, creators]);
+  }, [route, creators, requestFetch]);
   return printings;
 }

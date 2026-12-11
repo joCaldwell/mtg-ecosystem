@@ -31,7 +31,7 @@ function OwnedGameSession({ gameId, bootstrapFile, headingLevel = 2, stopped, re
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const images = useMemo(() => cardImages ? ownOriginImages(cardImages) : undefined, [cardImages]);
   useEffect(() => { void session.join(bootstrapFile); return () => session.stop(); }, [session, bootstrapFile]);
-  return <LiveSessionTable session={session} snapshot={snapshot} headingLevel={headingLevel} stopped={stopped} {...(images ? { images } : {})} {...(tokenPrintings ? { tokenPrintings } : {})} {...(account ? { account } : {})} back={back} />;
+  return <LiveSessionTable session={session} snapshot={snapshot} headingLevel={headingLevel} stopped={stopped} {...(images ? { images } : {})} {...(tokenPrintings ? { tokenPrintings } : {})} {...(requestFetch ? { requestFetch } : {})} {...(account ? { account } : {})} back={back} />;
 }
 /** Router-free real session, separate from the harness fixtures. An imported
  * bootstrap never selects a proxy target; the host explicitly selects gameId. */

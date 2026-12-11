@@ -20,7 +20,7 @@ import styles from './LiveSessionTable.module.css';
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
-export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, images = publicZoneImages, tokenPrintings, account, back }: {
+export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, images = publicZoneImages, tokenPrintings, requestFetch, account, back }: {
   readonly session: ReadSession<File>; readonly snapshot: ReadSnapshot;
   readonly headingLevel?: 1 | 2; readonly emptyActions?: ReactNode; readonly diagnostics?: boolean;
   /** The host's word for a game that is not live ("Paused", "Seat 4 wins"):
@@ -30,6 +30,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   readonly images?: CardImages;
   /** Same-origin token printings route; without it tokens stay bare. */
   readonly tokenPrintings?: string | undefined;
+  /** The host's budgeted same-origin transport for those reads. */
+  readonly requestFetch?: ((input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) | undefined;
   /** The product account whose phase stops and table settings are kept;
    * without one, every stop holds, Effects opens by itself, marks start off
    * and changes last for this page only. */
@@ -55,7 +57,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [log, setLog] = useState<LiveLog | null>(null);
   useEffect(() => { if (coinScope) setLog((was) => observeLog(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
   const view = observation?.view;
-  const tokens = useTokenPrintings(tokenPrintings, view);
+  const tokens = useTokenPrintings(tokenPrintings, view, requestFetch);
   const logPanel = useMemo(() => view ? liveLogPanel(log?.scope === coinScope ? log : null, view, snapshot.metadata, images, tokens) : null,
     [log, coinScope, view, snapshot.metadata, images, tokens]);
   function dismissCoin(id: number) {
