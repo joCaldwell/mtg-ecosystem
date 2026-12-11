@@ -76,6 +76,11 @@ export interface TableObject {
   /** An ability the player put on the stack, with its source's card and
    * face: only ever on the stack, and gone once it leaves (CR 113.7, 405.1). */
   ability?: { kind: "activated" | "triggered"; text: string };
+  /** The attackers this permanent is marked blocking (CR 509.1a); absent
+   * unless it blocks. Gone once it or every attacker leaves combat. */
+  blocking?: string[];
+  /** Damage marked on it (CR 120.6), until the player clears it; absent is none. */
+  damage?: number;
 }
 /** The most opponents a table seats. */
 export const MAX_OPPONENTS = 5;
@@ -263,6 +268,7 @@ export const LOG_KINDS = [
   "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up", "foretell", "phase-out", "phase-in",
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
   "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat", "deck", "effect", "ability",
+  "block", "damage",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -358,7 +364,8 @@ const COUNTER_LIMIT = 1000000;
 const PAST_BOUND = "That would take a value past what the table can track";
 export const UNREADABLE = "The saved playtest cannot be read. It was preserved; explicitly start a new session to replace it.";
 // "__proto__" is the one name a JSON object cannot keep as a plain key.
-const counterName = z.string().trim().min(1).max(60).refine((name) => name !== "__proto__", "Choose another counter name");
+// "damage" is marked damage, stepped beside the counters.
+const counterName = z.string().trim().min(1).max(60).refine((name) => name !== "__proto__" && name.toLowerCase() !== "damage", "Choose another counter name");
 const moveObject = z.object({
   type: z.literal("move"),
   ids,
@@ -518,6 +525,9 @@ export const actionSchema = z.discriminatedUnion("type", [
   // CR 508.1b: each attacker attacks one player; null removes it from combat.
   z.object({ type: z.literal("attack"), ids, defender: seat.nullable() }),
   z.object({ type: z.literal("combat-damage") }),
+  z.object({ type: z.literal("block"), ids, attackers: ids.nullable() }),
+  z.object({ type: z.literal("damage"), ids, delta: integer }),
+  z.object({ type: z.literal("clear-damage") }),
   z.object({ type: z.literal("commander-damage"), seat, id: z.string().min(1), delta: integer }),
   // Marks a seat out of the game by hand: the table enforces no losses.
   z.object({ type: z.literal("out"), seat: opponentSeat }),
@@ -858,6 +868,22 @@ function leave(frame: Frame, seat: number) {
     if (obj.attacking === seat) obj.attacking = null;
   }
 }
+/** Block marks and marked damage live on the battlefield: a permanent that
+ * leaves loses both (CR 400.7), a block on an attacker that left or stopped
+ * attacking goes, and an attacker blocks nothing. */
+function tidyCombat(f: Frame) {
+  const field = new Set(f.zones.battlefield);
+  for (const obj of Object.values(f.objects)) {
+    if (!field.has(obj.id)) {
+      delete obj.damage;
+      delete obj.blocking;
+    } else if (obj.blocking) {
+      const left = obj.attacking === null ? obj.blocking.filter((id) => field.has(id) && f.objects[id]!.attacking !== null) : [];
+      if (left.length) obj.blocking = left;
+      else delete obj.blocking;
+    }
+  }
+}
 /** An attacker's current power, as the table shows it: a set value, or the
  * printed one with +1/+1 and -1/-1 counters (CR 122.1a). */
 function combatPower(session: PlaytestSession, obj: TableObject): number {
@@ -911,6 +937,7 @@ export function applyAction(
   if (action.type === "batch")
     for (const one of action.actions) perform(session, one, undefined, entries);
   else perform(session, action, tokenCard, entries, deck, next);
+  tidyCombat(session.frame);
   if (action.type !== "reveal") session.frame.revealed = null;
   const stats = session.frame.stats;
   for (const entry of entries) {
@@ -1433,6 +1460,45 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       for (const id of attackers) f.objects[id].attacking = null;
       break;
     }
+    case "block": {
+      // A block mark is the player's, like an attack mark: any permanent on
+      // the battlefield not itself attacking, on any attackers. Which may
+      // block is the engine's to judge (CR 509.1a).
+      for (const id of action.ids)
+        if (zoneOf(f, id) !== "battlefield" || object(f, id).attacking !== null) throw new ServiceError("Only a permanent on the battlefield that is not attacking blocks");
+      for (const id of action.attackers ?? [])
+        if (zoneOf(f, id) !== "battlefield" || object(f, id).attacking === null) throw new ServiceError("Only an attacking creature is blocked");
+      const changed = action.ids.filter((id) => (object(f, id).blocking ?? []).join() !== (action.attackers ?? []).join());
+      for (const id of changed) {
+        if (action.attackers) object(f, id).blocking = [...action.attackers];
+        else delete object(f, id).blocking;
+      }
+      const entry: LogDraft = action.attackers ? { kind: "block" } : { kind: "block", on: false };
+      for (const by of controllers(f, changed))
+        log.push(...byVisibility(f, changed.filter((id) => object(f, id).controller === by), unknown, { ...entry, ...(by ? { seat: by } : {}) }));
+      break;
+    }
+    case "damage": {
+      // Marked damage stays until the player clears it (CR 120.6, 514.2).
+      const changes = new Map<number, string[]>();
+      for (const id of action.ids) {
+        if (zoneOf(f, id) !== "battlefield") throw new ServiceError("Damage is marked on permanents on the battlefield");
+        const obj = object(f, id), was = obj.damage ?? 0, now = Math.min(COUNTER_LIMIT, Math.max(0, was + action.delta));
+        if (now) obj.damage = now;
+        else delete obj.damage;
+        if (now !== was) changes.set(now - was, [...(changes.get(now - was) ?? []), id]);
+      }
+      for (const [delta, ids] of changes) log.push(...byVisibility(f, ids, unknown, { kind: "damage", delta }));
+      break;
+    }
+    case "clear-damage": {
+      // Cleanup removes all marked damage at once (CR 514.2); the player presses it.
+      const marked = f.zones.battlefield.filter((id) => f.objects[id]!.damage);
+      if (!marked.length) throw new ServiceError("No permanent has damage marked");
+      for (const id of marked) delete f.objects[id]!.damage;
+      log.push({ kind: "damage", on: false, count: marked.length });
+      break;
+    }
     case "commander-damage": {
       const o = livePlayer(f, action.seat), obj = object(f, action.id);
       if (obj.role !== "commander") throw new ServiceError("Commander damage comes from a commander");
@@ -1694,6 +1760,8 @@ const objectSchema = z.object({
   foretold: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0) }).optional(),
   phased_out: z.literal(true).optional(),
   ability: z.object({ kind: z.enum(["activated", "triggered"]), text: z.string().min(1).max(500) }).optional(),
+  blocking: z.array(z.string()).min(1).max(1000).optional(),
+  damage: z.number().int().min(1).max(COUNTER_LIMIT).optional(),
   summoning_sick: z.boolean(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged
