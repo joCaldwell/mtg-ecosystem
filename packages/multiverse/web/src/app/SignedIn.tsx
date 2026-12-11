@@ -1,3 +1,4 @@
+import { PlaySetup } from "./PlaySetup.tsx";
 import { lazy, type ReactNode } from "react";
 import { ButtonLink, EmptyState, Page } from "../ui/index.ts";
 import { AppShell } from "./AppShell.tsx";
@@ -115,7 +116,8 @@ export function SignedIn({ route }: { route: Route }) {
   const phone = useIsPhone();
   // Connecting a server is a standalone step, like sign-in, on any screen.
   if (route.page === "server-connect") return screen(route);
-  return phone ? <PhoneApp route={route} /> : <AppShell route={route}>{screen(route)}</AppShell>;
+  const shell = phone ? <PhoneApp route={route} /> : <AppShell route={route}>{screen(route)}</AppShell>;
+  return route.page === "play" ? <PlaySetup>{shell}</PlaySetup> : shell;
 }
 
 function DesktopPlaytest({ deckId }: { deckId: number }) {
