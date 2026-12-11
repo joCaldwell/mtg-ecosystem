@@ -4,6 +4,7 @@ import { livePlayModel, printedSources, publicZoneImages, type CardImages } from
 import { SessionStatus } from '../features/table/SessionStatus.tsx';
 import { GameSurface, TableActionNote, TableBar } from '@multiverse/game-ui';
 import { LivePlayTable } from '../features/live/LivePlayTable.tsx';
+import { useTokenPrintings } from './use-token-printings.ts';
 import { LiveBackControl, type LiveBack } from '../features/live/LiveBar.tsx';
 import { connectionLabel, waitingTitle } from '../session/status.ts';
 import type { LiveDecisionDraft } from '../session/live-decision.ts';
@@ -19,7 +20,7 @@ import styles from './LiveSessionTable.module.css';
 
 /** Shared standalone/product composition. Host owns routing; one session owns
  * all authorization, reads, discovery, journal and command effects. */
-export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, images = publicZoneImages, account, back }: {
+export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyActions, diagnostics = false, stopped, images = publicZoneImages, tokenPrintings, account, back }: {
   readonly session: ReadSession<File>; readonly snapshot: ReadSnapshot;
   readonly headingLevel?: 1 | 2; readonly emptyActions?: ReactNode; readonly diagnostics?: boolean;
   /** The host's word for a game that is not live ("Paused", "Seat 4 wins"):
@@ -27,6 +28,8 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   readonly stopped?: string | undefined;
   /** Where card images come from: the product's own origin, or public zones only. */
   readonly images?: CardImages;
+  /** Same-origin token printings route; without it tokens stay bare. */
+  readonly tokenPrintings?: string | undefined;
   /** The product account whose phase stops and table settings are kept;
    * without one, every stop holds, Effects opens by itself, marks start off
    * and changes last for this page only. */
@@ -52,8 +55,9 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
   const [log, setLog] = useState<LiveLog | null>(null);
   useEffect(() => { if (coinScope) setLog((was) => observeLog(was, coinScope, snapshot.trail)); }, [snapshot.trail, coinScope]);
   const view = observation?.view;
-  const logPanel = useMemo(() => view ? liveLogPanel(log?.scope === coinScope ? log : null, view, snapshot.metadata, images) : null,
-    [log, coinScope, view, snapshot.metadata, images]);
+  const tokens = useTokenPrintings(tokenPrintings, view);
+  const logPanel = useMemo(() => view ? liveLogPanel(log?.scope === coinScope ? log : null, view, snapshot.metadata, images, tokens) : null,
+    [log, coinScope, view, snapshot.metadata, images, tokens]);
   function dismissCoin(id: number) {
     setCoinFeed((feed) => feed?.queue[0]?.outcome.id === id ? { ...feed, queue: feed.queue.slice(1) } : feed);
   }
@@ -81,7 +85,7 @@ export function LiveSessionTable({ session, snapshot, headingLevel = 1, emptyAct
     draft = { context: currentContext, request, explanation: observation?.decision_context ?? null }; setCaptured(draft);
   }
   const openingEnabled = interactive && currentContext !== null && JSON.stringify(currentContext) === JSON.stringify(draft?.context);
-  const model = useMemo(() => snapshot.read ? livePlayModel(snapshot.read, snapshot.metadata, images) : null, [snapshot.read, snapshot.metadata, images]);
+  const model = useMemo(() => snapshot.read ? livePlayModel(snapshot.read, snapshot.metadata, images, tokens) : null, [snapshot.read, snapshot.metadata, images, tokens]);
   const printed = useMemo(() => printedSources(snapshot.metadata, images), [snapshot.metadata, images]);
   const coinSources = useMemo(() => coin ? printedSources(snapshot.metadata, images, 'battlefield') : undefined,
     [coin, snapshot.metadata, images]);

@@ -101,6 +101,13 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   Object.assign(obj, { oracle_id: '', copied_oracle_id: null, token: { name: 'Spirit', keywords: ['flying', 'first_strike'] }, keywords: ['flying', 'first_strike', 'haste'], phased_out: true });
   const spirit = findCard(livePlayModel(fd, metadata, route)!);
   assert.deepEqual([spirit.face.name, spirit.face.text, spirit.phasedOut], ['Spirit', 'Flying, first strike', true]);
+  // Its creator's one Spirit printing gives art and text; two different Spirits leave it bare.
+  const creator = metadata.cards[0]!.oracle_id, art = 'https://cards.scryfall.io/normal/front/a/b/abcdef01-2345-6789-abcd-ef0123456789.jpg';
+  const sprite = { oracle_id: 's1', name: 'Spirit', type_line: 'Token Creature — Spirit', oracle_text: 'Flying', power: '1', toughness: '1', image_normal: art };
+  Object.assign(obj, { token: { ...obj.token!, creator_oracle_id: creator }, copy_exceptions: [] });
+  const made = findCard(livePlayModel(fd, metadata, route, new Map([[creator, [sprite]]]))!).face;
+  assert.deepEqual([made.image, made.typeLine, made.text], [`/api/card-images/normal/front/a/b/abcdef01-2345-6789-abcd-ef0123456789.jpg`, 'Token Creature — Spirit', 'Flying']);
+  assert.equal(findCard(livePlayModel(fd, metadata, route, new Map([[creator, [sprite, { ...sprite, oracle_id: 's2' }]]]))!).face.image, null);
 
   // Stack targets, X, repeated modes, flashback, back face, monarch trigger, aura attachment
   const st = structuredClone(resume);
