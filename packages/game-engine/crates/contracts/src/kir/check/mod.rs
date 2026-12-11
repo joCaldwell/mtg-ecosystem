@@ -287,7 +287,9 @@ fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
         | Atom::Attacking
         | Atom::Blocking
         | Atom::Token
-        | Atom::NotToken => Ok(()),
+        | Atom::NotToken
+        // CR 700.9: counters and attachments, read as the permanent is now.
+        | Atom::Modified => Ok(()),
         Atom::Keyword { keyword } | Atom::NotKeyword { keyword }
             if target_filter_keyword(*keyword) =>
         {
@@ -307,16 +309,7 @@ fn battlefield_target_atom(atom: &Atom, top: bool) -> Result<(), KirError> {
         {
             Ok(())
         }
-        Atom::History { query, value, .. }
-            if !value.is_negative()
-                && matches!(
-                    query.event,
-                    HistoryEvent::CombatDeclaration {
-                        candidate: true,
-                        ..
-                    }
-                ) =>
-        {
+        Atom::History { query, value, .. } if !value.is_negative() && query.event.binds_candidate() => {
             query.check_at(super::HistoryReader::Candidate)
         }
         Atom::AnyOf { alternatives }
@@ -1258,7 +1251,8 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotToken
                 | Atom::Keyword { .. }
                 | Atom::NotKeyword { .. }
-                | Atom::Counters { .. } => {}
+                | Atom::Counters { .. }
+                | Atom::Modified => {}
                 Atom::History { query, .. } => self.history_reads(query),
                 Atom::AnyType { kinds } => {
                     if kinds.is_empty() {
@@ -2046,13 +2040,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             if value.is_negative() {
                 return unaudited("history requires a nonnegative threshold");
             }
-            if matches!(
-                query.event,
-                HistoryEvent::CombatDeclaration {
-                    candidate: true,
-                    ..
-                }
-            ) {
+            if query.event.binds_candidate() {
                 query.check_at(super::HistoryReader::Candidate)?;
             } else if query.player == HistoryPlayer::CandidateController {
                 self.history_query(query, true)?;
@@ -3776,7 +3764,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // CR 110.5d, 506.3–4, 109.4: graveyard cards have no
                 // permanent status, combat participation, or controller.
                 Atom::Tapped | Atom::Untapped | Atom::Attacking | Atom::Blocking | Atom::Counters { .. }
-                | Atom::ControlledBy { .. } if *zone != ZoneExpr::Battlefield => {
+                | Atom::Modified | Atom::ControlledBy { .. } if *zone != ZoneExpr::Battlefield => {
                     return unaudited("battlefield predicate outside the battlefield");
                 }
                 Atom::Type { .. }
@@ -3815,7 +3803,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                 Atom::OwnedBy {
                     player: PlayerExpr::Is { who: Ref::BoundVar { id } },
                 } if bound_player(bound, *id) => {}
-                Atom::Counters { .. } => battlefield_target_atom(atom, true)?,
+                Atom::Counters { .. } | Atom::Modified => battlefield_target_atom(atom, true)?,
+                // CR 400.7: each member's own entry this turn.
+                Atom::History { query, value, .. }
+                    if *zone == ZoneExpr::Battlefield
+                        && !value.is_negative()
+                        && matches!(query.event, HistoryEvent::Move { candidate: true, .. }) =>
+                {
+                    query.check_at(super::HistoryReader::Candidate)?;
+                }
                 // CR 608.2h: a battlefield set the step reads as it is
                 // performed measures X or an object the site names first.
                 Atom::Power { value, .. }

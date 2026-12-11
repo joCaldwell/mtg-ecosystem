@@ -57,6 +57,9 @@ pub enum HistoryEvent {
         from: HistoryZone,
         to: HistoryZone,
         object: Pred,
+        /// CR 400.7: the bound candidate is the incarnation that entered.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        candidate: bool,
     },
     CombatDeclaration {
         role: HistoryCombatRole,
@@ -214,6 +217,22 @@ impl HistoryEvent {
     /// are raw objects.
     pub fn sampled(&self) -> bool {
         !matches!(self, Self::CountersPlaced { .. } | Self::Sacrifice { .. })
+    }
+}
+
+impl HistoryEvent {
+    /// CR 400.7: the occurrence names the bound candidate itself.
+    pub fn binds_candidate(&self) -> bool {
+        matches!(
+            self,
+            Self::Move {
+                candidate: true,
+                ..
+            } | Self::CombatDeclaration {
+                candidate: true,
+                ..
+            }
+        )
     }
 }
 
@@ -509,11 +528,30 @@ impl HistoryQuery {
                 }
                 Some(&filter.spell)
             }
-            Move { from, to, object } => {
+            Move {
+                from,
+                to,
+                object,
+                candidate,
+            } => {
                 // CR 603.6a, 603.10a: only battlefield movements retain
                 // their appropriate before/after appearance.
                 if (*from == HistoryZone::Battlefield) == (*to == HistoryZone::Battlefield) {
                     return Err(error("move must enter or leave the battlefield"));
+                }
+                // CR 400.7: the bound candidate is the incarnation that
+                // entered this turn. A departure would need the new object's
+                // link to the one that left, which no record keeps.
+                if *candidate
+                    && (!binds_candidate
+                        || *from != HistoryZone::Any
+                        || *to != HistoryZone::Battlefield
+                        || !object.0.is_empty()
+                        || self.player != HistoryPlayer::Any
+                        || !matches!(self.aggregate, Exists {})
+                        || self.window != Turn)
+                {
+                    return Err(error("candidate move must be a bound entry this turn"));
                 }
                 Some(object)
             }

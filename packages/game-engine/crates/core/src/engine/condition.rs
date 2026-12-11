@@ -1271,11 +1271,7 @@ impl Walk<'_, '_, '_> {
             }
             // CR 400.7: this incarnation's own battlefield entry.
             Measure::SourceEnteredThisTurn {} => {
-                let current = txn.current(source.ok_or("measure reads no source")?)?;
-                flag(
-                    current.present_on_battlefield()
-                        && current.battlefield_entry_turn == Some(txn.state.rules.turn.number),
-                )
+                flag(txn.entered_this_turn(source.ok_or("measure reads no source")?)?)
             }
         }))
     }
