@@ -646,8 +646,6 @@ fn announce_ability(
         x: None,
         counter_removal: None,
         death_controller: None,
-        sacrificed: None,
-        sacrificed_set: vec![],
         chosen_payment: vec![],
         effect_source_handles: vec![],
         source_facts: { Some(txn.object_before(object)?) },

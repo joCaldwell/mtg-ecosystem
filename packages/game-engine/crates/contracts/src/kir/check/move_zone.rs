@@ -312,6 +312,14 @@ impl Walk<'_, '_> {
                 }
                 Ok(Tiers::EXECUTES)
             }
+            // CR 607.2a, 608.2f: the group's battlefield targets are exiled
+            // as one event, each linked to the source as one target would be.
+            (SetExpr::Targets { slots }, Destination::ExileLinkedToSource) => {
+                self.battlefield_target_set(slots)?;
+                slots.iter().try_fold(Tiers::EXECUTES, |tiers, slot| {
+                    Ok(tiers.meet(self.audit_target_move(*slot, to)?))
+                })
+            }
             // CR 400.3, 603.7c: move the captured permanents still on the battlefield.
             (SetExpr::Captured {}, Destination::Exile | Destination::OwnerHand) => {
                 Ok(Tiers::EXECUTES)
@@ -701,6 +709,9 @@ fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>
             for part in parts {
                 capabilities(part, to, out);
             }
+        }
+        SetExpr::Targets { .. } if *to == Destination::ExileLinkedToSource => {
+            out.insert(Capability::LinkedZoneReturnV1);
         }
         SetExpr::Pool { .. }
         | SetExpr::Targets { .. }

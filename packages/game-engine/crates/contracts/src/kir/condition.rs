@@ -385,15 +385,37 @@ impl Checker<'_> {
                     require(filter.only_creatures(), "total_power_of_noncreatures")?;
                     self.board(filter)
                 }
-                // CR 202.3: the greatest mana value among matching permanents.
+                // CR 102.2-102.3, 608.2h: the greatest value of `of` for
+                // one player of a domain, each bound in turn as `var`.
                 Amount::Greatest {
-                    set:
+                    var,
+                    over: Domain::Players { players },
+                    of,
+                } => {
+                    require(
+                        designation_domain(players) && !self.vars.contains(var),
+                        "player_domain",
+                    )?;
+                    let mut vars = self.vars.clone();
+                    vars.push(*var);
+                    return Checker {
+                        site: self.site,
+                        vars,
+                    }
+                    .amount(of);
+                }
+                // CR 202.3: the greatest mana value among matching permanents.
+                greatest @ Amount::Greatest { .. }
+                    if let Some((
                         SetExpr::Matching {
                             zone: ZoneExpr::Battlefield,
                             filter,
                         },
-                    stat: Stat::ManaValue,
-                } => self.board(filter),
+                        Stat::ManaValue,
+                    )) = greatest.greatest_stat() =>
+                {
+                    self.board(filter)
+                }
                 // CR 205.2a, 404: the card types among a graveyard's cards.
                 Amount::Distinct {
                     set:
@@ -611,9 +633,6 @@ impl Checker<'_> {
                 && rest.iter().all(|a| permanent_atom(a))
         };
         let ok = match measure {
-            Measure::OpponentControls { filter } => {
-                !filter.0.is_empty() && filter.0.iter().all(permanent_atom)
-            }
             Measure::SharedName { filter } => yours(filter),
             Measure::SourceEnteredThisTurn {} => source && *value == Quantity::from(1),
             Measure::LifeAboveStarting {} => true,

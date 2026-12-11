@@ -93,10 +93,13 @@ pub enum EventPlayerRole {
     ControllerOfEventObject,
     /// CR 102.1, 500: the player whose beginning step triggered the ability.
     ActivePlayer,
+    /// CR 115.1, 603.2: the controller of the spell or ability that made the
+    /// triggering object its target.
+    TargetingPlayer,
 }
 
 impl EventPlayerRole {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Caster,
         Self::ActivatingPlayer,
         Self::DamagedPlayer,
@@ -106,6 +109,7 @@ impl EventPlayerRole {
         Self::AttackingOpponent,
         Self::ControllerOfEventObject,
         Self::ActivePlayer,
+        Self::TargetingPlayer,
     ];
 }
 

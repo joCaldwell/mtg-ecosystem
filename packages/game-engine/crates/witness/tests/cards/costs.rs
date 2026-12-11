@@ -48,6 +48,7 @@ const CRUISE: &str = record!("5b6bdf5a-2742-4851-92cd-a857a3852836");
 const HOUR: &str = record!("3bc13640-03f8-4b19-b0a4-7e7cb5271c0c");
 const DRUM: &str = record!("bdeb440d-a714-40e8-9038-f651e6ae45fb");
 const ORGANIC: &str = record!("d9e24d7c-0907-45c1-b5d3-9fb16a929868");
+const DISASTER_RADIUS: &str = record!("3322c865-bb2a-4201-9115-979883cd7894");
 const TOXIC_DELUGE: &str = record!("afaef788-34d1-460b-b884-9d7ae6ddeb18");
 const CRUEL_SADIST: &str = record!("9fceca3c-fc10-4e46-a727-122aafcef349");
 const FUMAROLE: &str = record!("a9e33138-e1c0-4b69-b868-1ce8493c073d");
@@ -64,10 +65,18 @@ fn offered_objects(d: &Decision<Rules>) -> Vec<ObjectId> {
 }
 
 /// Core cost mechanics table: Phyrexian life/mana/reversal, kicker, buyback, sacrifice cost,
-/// life activation cost, and counter-removal cost.
+/// life activation cost, counter-removal cost, and a revealed card (CR 701.20a) that every seat
+/// sees until its spell leaves the stack.
 #[test]
 fn core_cost_mechanics_table() {
     run_cases(&[
+        (
+            "disaster radius reveals Dreadmaw to all and deals its mana value",
+            &[DISASTER_RADIUS],
+            "empty; 0H Disaster Radius; 0H Colossal Dreadmaw; 1B Grizzly Bears; 1B Colossal Dreadmaw; 0B Mountain*7",
+            "chk seen 1,0=0; cast 0; pay 4,5,6,7,8,9,10; pickc 1; req; chk seen 1,0=1; recover; settle",
+            "zone 1=H0; zone 2=G1; zone 3=G1; seen 1,0=0",
+        ),
         (
             "vault skirge phyrexian life 20",
             &[VAULT_SKIRGE],

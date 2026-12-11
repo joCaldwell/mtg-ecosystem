@@ -1,6 +1,7 @@
 //! Departed trigger objects: self/aura dies-return to hand & battlefield (stolen, opponent, token,
-//! commander, owner concedes), LKI counter read after bounce, and persist/undying/Unholy Indenture.
-//! CR 110.2a, 111.8, 122.6, 400.7e, 603.4, 603.6c, 603.10a, 608.2h, 702.79a, 702.93a, 800.4a, 903.9a.
+//! commander, owner concedes), LKI counter read after bounce, persist/undying/Unholy Indenture, and
+//! cards moved into or out of a graveyard off the battlefield.
+//! CR 110.2a, 111.8, 122.6, 400.7e, 603.2, 603.4, 603.6c, 603.10a, 608.2h, 702.79a, 702.93a, 800.4a, 903.9a.
 use super::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
 
@@ -13,6 +14,9 @@ const RAISE_THE_ALARM: &str = record!("5b2364d7-a811-4595-a1b4-224c70555ffa");
 const UNHOLY_INDENTURE: &str = record!("df8fe368-00eb-42fa-89d6-794fc61f8f8c");
 const SAFEHOLD_ELITE: &str = record!("68ca91ba-31fb-47e0-9b32-e4f3504cbbca");
 const YOUNG_WOLF: &str = record!("8b492764-10b6-4506-be11-22daa9220a91");
+const SYR_KONRAD: &str = record!("14c3ff84-1e82-4606-a433-869fc52cc382");
+const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
+const SCAVENGING_OOZE: &str = record!("1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67");
 
 #[test]
 fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
@@ -52,6 +56,27 @@ fn dead_creatures_return_to_hand_or_battlefield_and_read_lki() {
             "0H Fool's Demise; 0H Lightning Bolt; 0B Island*5; 0B Mountain; 1B Grizzly Bears; libs Island*6",
             "play 0 t=8 pay=2,3,4,5,6 check; play 1 t=8 pay=7 prio; settle_order",
             "zone 8=B; ctrl 8=0; tap 8=n",
+        ),
+        (
+            "milled creature cards each trigger the put-into-a-graveyard move",
+            &[SYR_KONRAD],
+            "0B Syr Konrad, the Grim; 0B Swamp*2; libs Grizzly Bears*6",
+            "act 0; pay 1,2; settle_order",
+            "life 1=36; life 3=36; life 0=40; gy 3=1",
+        ),
+        (
+            "creature card leaving your graveyard is read there, across restore",
+            &[SYR_KONRAD, SCAVENGING_OOZE],
+            "0B Syr Konrad, the Grim; 0B Scavenging Ooze; 0B Forest*3; 0G Grizzly Bears; 0G Island; 1G Grizzly Bears; libs Island*6",
+            "act 1; t 5; pay 2; pass 2; chk stack=1; restore; settle; act 1; t 6; pay 3; settle; act 1; t 7; pay 4; settle",
+            "life 1=39; life 2=39; zone 5=E; zone 6=E; zone 7=E",
+        ),
+        (
+            "creature card returned from your graveyard to the battlefield",
+            &[SYR_KONRAD, REANIMATE],
+            "0B Syr Konrad, the Grim; 0H Reanimate; 0B Swamp; 0G Grizzly Bears; libs Island*6",
+            "play 1 t=3 pay=2; settle",
+            "zone 3=B; life 0=38; life 1=39; life 3=39",
         ),
         (
             "Fungal Fortitude does not return commander moved to command zone",

@@ -379,9 +379,13 @@ fn counts_hidden_characteristics(amount: &Amount) -> bool {
     };
     match amount {
         Amount::Count { set } => hidden(set, true),
-        Amount::Greatest { set, .. } | Amount::Total { set, .. } | Amount::Distinct { set, .. } => {
-            hidden(set, false)
+        Amount::Greatest {
+            over: Domain::Objects { set },
+            ..
         }
+        | Amount::Total { set, .. }
+        | Amount::Distinct { set, .. } => hidden(set, false),
+        Amount::Greatest { of, .. } => counts_hidden_characteristics(of),
         Amount::Times { of, .. } | Amount::Half { of, .. } => counts_hidden_characteristics(of),
         Amount::Sum { terms } => terms.iter().any(counts_hidden_characteristics),
         Amount::Difference {
@@ -1421,15 +1425,18 @@ impl<'a, 'e> Walk<'a, 'e> {
                     Some(_) => return unaudited("result destination"),
                 }
                 // CR 608.2h: a destroyed or sacrificed permanent keeps its
-                // last-known controller, which the filter may test.
-                let battlefield = self
+                // last-known controller, which the filter may test; a
+                // discarded card's is its owner, who discarded it (CR 108.4a).
+                let controlled = self
                     .steps
                     .get(*step as usize)
                     .and_then(Option::as_ref)
                     .is_some_and(|producer| {
                         matches!(
                             producer.signature.verb,
-                            EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice
+                            EvaluatedVerb::Destroy
+                                | EvaluatedVerb::Sacrifice
+                                | EvaluatedVerb::Discard
                         )
                     });
                 let printed = filter
@@ -1437,7 +1444,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     .iter()
                     .filter(|atom| {
                         !matches!(atom, Atom::ControlledBy { player }
-                            if battlefield && Self::evaluated_singleton(player))
+                            if controlled && Self::evaluated_singleton(player))
                     })
                     .cloned()
                     .collect();
@@ -1513,7 +1520,24 @@ impl<'a, 'e> Walk<'a, 'e> {
             Amount::StatOf { object, .. } | Amount::CountersOn { object, .. } => self
                 .expect(object, &[RefKind::Object], "measured object")
                 .map(drop),
-            Amount::Greatest { set, .. } => self.set(set),
+            // CR 608.2h: `of` is read once per member, each bound as `var`.
+            Amount::Greatest { var, over, of } => {
+                let kind = match over {
+                    Domain::Objects { set } => {
+                        self.set(set)?;
+                        RefKind::Object
+                    }
+                    Domain::Players { players } => {
+                        self.player(players)?;
+                        RefKind::Player
+                    }
+                };
+                self.bind(*var, kind)?;
+                let result = self.amount(of);
+                self.bound.pop();
+                self.bound_reads.remove(var);
+                result
+            }
             Amount::BlockersOf { object, .. } => self
                 .expect(object, &[RefKind::Object], "blocked object")
                 .map(drop),
@@ -3402,14 +3426,17 @@ impl<'a, 'e> Walk<'a, 'e> {
     pub(super) fn audit_verb_amount(&self, amount: &Amount) -> Result<(), KirError> {
         match amount {
             Amount::Count { set } => self.audit_verb_count(set),
-            Amount::Greatest {
-                set:
+            greatest @ Amount::Greatest { .. }
+                if let Some((
                     SetExpr::Matching {
                         zone: zone @ ZoneExpr::Battlefield,
                         filter,
                     },
-                ..
-            } => Self::audited_filter(zone, filter),
+                    _,
+                )) = greatest.greatest_stat() =>
+            {
+                Self::audited_filter(zone, filter)
+            }
             Amount::Devotion { player, colors }
                 if player.is_you() && !colors.is_empty() && !colors.contains(&Color::C) =>
             {

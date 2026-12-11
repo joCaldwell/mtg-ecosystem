@@ -54,6 +54,7 @@ use super::*;
 /// | `attacks` | `what`, `whom` |
 /// | `attacks-and-isnt-blocked` | `what` |
 /// | `player-attacks` | `who`, `per`, `with`, `count`, `whom`, `whomPermanents`, `whomGrouping` |
+/// | `you-attack` | (none) |
 /// | `cast` | `who`, `what`, `from`, `notFrom` |
 /// | `copy` | `who`, `what` |
 /// | `plays` | `who`, `what`, `from`, `notFrom` |
@@ -95,6 +96,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             shaped(&attack.what, Shape::Attacker)?;
         }
         T::IsAttacked(_) => reads(&["who"])?,
+        T::YouAttack(_) => reads(&[])?,
         T::PlayerAttacks(_) => reads(&[
             "who",
             "per",
@@ -700,6 +702,20 @@ pub(super) fn pattern(
             typed_fields(trigger).and_then(|()| attack_declaration(attack)),
             &none,
         ),
+        // CR 508.3d: "whenever you attack" is one declaration of one or
+        // more attackers by the ability's controller.
+        T::YouAttack(_) => tiers(
+            None,
+            Ok(EventPattern::AttackDeclaration {
+                player: you(),
+                attackers: Pred::default(),
+                cmp: kir::Cmp::AtLeast,
+                count: 1,
+                defender: None,
+                per_defender: false,
+            }),
+            &none,
+        ),
         T::Cast(cast) => tiers(None, cast_trigger(cast), &none),
         T::Copy(copy) => tiers(None, copy_trigger(copy), &none),
         T::Plays(plays) => tiers(None, plays_trigger(plays), &none),
@@ -753,7 +769,53 @@ pub(super) fn pattern(
             });
             tiers(None, typed, &none)
         }
+        // CR 603.2: "put into a graveyard from anywhere other than the
+        // battlefield" is a move the battlefield events don't own.
+        T::PutIntoGraveyard(put)
+            if put.not_from.is_some()
+                || matches!(*put.from, ast::TriggerPutIntoGraveyardFrom::Anywhere) =>
+        {
+            tiers(None, Err(unbound()), &|| {
+                let not_from = match put.not_from.as_deref() {
+                    Some(ast::ZoneRef {
+                        zone: ast::Zone::Battlefield,
+                        position: None,
+                        depth: None,
+                        owner: None,
+                    }) => Some(kir::HistoryZone::Battlefield),
+                    _ => return moves_reject("notFrom"),
+                };
+                if !matches!(*put.from, ast::TriggerPutIntoGraveyardFrom::Anywhere) {
+                    return moves_reject("from");
+                }
+                let to = rules::cast_origin(&put.to).filter(|to| to.is_graveyard());
+                if to.is_none() {
+                    return moves_reject("to");
+                }
+                let unread = trigger.first_unread_field(&["what", "from", "to", "notFrom"]);
+                Ok(Some(EventPattern::Moves {
+                    object: moved_card(&put.what, unread)?,
+                    from: None,
+                    not_from,
+                    to,
+                }))
+            })
+        }
         T::PutIntoGraveyard(_) => tiers(None, Err(unbound()), &|| single(trigger)),
+        // CR 603.10a: "a card leaves your graveyard".
+        T::LeavesZone(leaves) => tiers(None, Err(unbound()), &|| {
+            let from = rules::cast_origin(&leaves.from).filter(|from| from.is_graveyard());
+            if from.is_none() {
+                return moves_reject("from");
+            }
+            let unread = trigger.first_unread_field(&["what", "from"]);
+            Ok(Some(EventPattern::Moves {
+                object: moved_card(&leaves.what, unread)?,
+                from,
+                not_from: None,
+                to: None,
+            }))
+        }),
         T::Enters(enters) if enters.grouping.is_some() && only(trigger, &["what", "grouping"]) => {
             Ok(EventPattern::Grouped {
                 pattern: Box::new(EventPattern::Enters {
@@ -1167,6 +1229,27 @@ fn one(what: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
     }
 }
 
+fn moves_reject<T>(detail: &str) -> Result<T, Failure> {
+    Err(unsupported(
+        "compose.block",
+        format!("trigger:moves:{detail}"),
+    ))
+}
+
+/// CR 603.2, 603.10a: the card a move between zones other than the
+/// battlefield names, matched on its printed card filter; `unread` is the
+/// first printed field the move does not read. A source card names no move
+/// here (CR 603.6c, 702.29c own those).
+fn moved_card(what: &ast::ObjectRef, unread: Option<&str>) -> Result<kir::Pred, Failure> {
+    if let Some(field) = unread {
+        return moves_reject(field);
+    }
+    let Some(filter) = one(what).and_then(card_filter) else {
+        return moves_reject("what");
+    };
+    lower_event_filter(&filter)
+}
+
 /// CR 701.9a, 702.29a: "[player] discards [a filtered card]" (`cycled`
 /// false) or "[player] cycles [a card]", one event per card; `unread` is the
 /// first printed field besides the player and card. The card is matched
@@ -1174,6 +1257,21 @@ fn one(what: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
 /// battlefield ability's discarded card never is. "This card" functions from
 /// the zone the card was put into (CR 702.29c); any other source card
 /// rejects by name, as do a cause, a grouping and the remaining qualifiers.
+/// CR 108.1: the printed "card" class names the moved object itself, here
+/// and in each alternative.
+fn card_filter(filter: &ast::ObjectFilter) -> Option<ast::ObjectFilter> {
+    let mut filter = filter.clone();
+    if filter.cls.take() != Some(ast::ObjectFilterCls::Card) {
+        return None;
+    }
+    for child in filter.any_of.iter_mut().flatten() {
+        if child.cls.is_some() {
+            *child = card_filter(child).filter(|child| !present_fields(child).is_empty())?;
+        }
+    }
+    Some(filter)
+}
+
 fn discard_event(
     cycled: bool,
     who: &ast::PlayerRef,
@@ -1204,21 +1302,7 @@ fn discard_event(
             return reject("source-card");
         }
         Some(what) if let Some(filter) = one(what) => {
-            // CR 108.1: the printed "card" class names the discarded object
-            // itself, here and in each alternative.
-            fn strip(filter: &ast::ObjectFilter) -> Option<ast::ObjectFilter> {
-                let mut filter = filter.clone();
-                if filter.cls.take() != Some(ast::ObjectFilterCls::Card) {
-                    return None;
-                }
-                for child in filter.any_of.iter_mut().flatten() {
-                    if child.cls.is_some() {
-                        *child = strip(child).filter(|child| !present_fields(child).is_empty())?;
-                    }
-                }
-                Some(filter)
-            }
-            let Some(filter) = strip(filter) else {
+            let Some(filter) = card_filter(filter) else {
                 return reject("filter");
             };
             lower_event_filter(&filter)?

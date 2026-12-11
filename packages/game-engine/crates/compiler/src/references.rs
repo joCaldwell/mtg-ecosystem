@@ -348,6 +348,20 @@ pub(crate) fn names_source(node: &ast::ObjectRef) -> bool {
     })
 }
 
+/// CR 601.2h, 602.2b: the account names this object node the one object a
+/// cost term (`/costs/N/what`) acted on: the invocation's own cost, or a
+/// spell's additional cost in an earlier block of the face.
+pub(crate) fn names_cost(node: &ast::ObjectRef) -> bool {
+    object(node).is_some_and(|resolved| match &resolved.entry {
+        RefEntry::Ref(entry) => match entry.r#ref.as_ref() {
+            ResolvedRef::StepResult(result) => result.step.starts_with("/costs/"),
+            ResolvedRef::LinkedResult(result) => result.step.starts_with("/costs/"),
+            _ => false,
+        },
+        _ => false,
+    })
+}
+
 /// CR 113.7a, 400.7: a triggered ability can outlive the spell it was on.
 /// An own-cast body that reads that spell needs an exact stack binding.
 pub(crate) fn effects_read_cast_source() -> bool {

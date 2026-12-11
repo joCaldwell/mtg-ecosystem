@@ -188,6 +188,7 @@ fn check_cost_term(
                     .current(source)
                     .is_ok_and(|o| o.present_on_battlefield() && o.controller == player),
                 ChosenCostAction::Exile { .. }
+                | ChosenCostAction::Reveal
                 | ChosenCostAction::ReturnToHand
                 | ChosenCostAction::Tap => false,
             };
@@ -209,6 +210,8 @@ fn payment_order_label<'a>(
         (ChosenCostAction::Discard, false) => "Discard the chosen cards",
         (ChosenCostAction::Exile { .. }, true) => "Exile this card",
         (ChosenCostAction::Exile { .. }, false) => "Exile the chosen cards",
+        (ChosenCostAction::Reveal, true) => "Reveal this card",
+        (ChosenCostAction::Reveal, false) => "Reveal the chosen cards",
         (ChosenCostAction::ReturnToHand, _) => "Return the chosen permanents",
         (ChosenCostAction::Sacrifice, true) => "Sacrifice this permanent",
         (ChosenCostAction::Sacrifice, false) => "Sacrifice the chosen permanents",
@@ -281,6 +284,11 @@ pub(super) fn object_cost_event(
         },
         ChosenCostAction::Sacrifice => ProposedEvent::Sacrifice { object, player },
         ChosenCostAction::Tap => ProposedEvent::Tap { object },
+        // CR 701.20a: shown to every player.
+        ChosenCostAction::Reveal => ProposedEvent::RevealFound {
+            player,
+            objects: vec![object],
+        },
     })
 }
 
@@ -880,46 +888,35 @@ fn complete_stack_payment(
             .ok_or("missing counter removal announcement")?
             .paid = Some(fact.clone());
     }
-    if let Some((chosen, cost)) = chosen {
-        if cost.action == ChosenCostAction::Sacrifice {
-            let records_cost_object = txn.records_sacrificed_cost_object(&stack)?;
-            let entry = txn
-                .rules_mut()
-                .stack
-                .last_mut()
-                .ok_or("missing sacrifice invocation")?;
-            if records_cost_object && let [object] = chosen.selected.as_slice() {
-                let fact = occurrences.iter()
-                        .filter(|o| matches!(o.proposed, ProposedEvent::Sacrifice { object: id, .. } if id == *object))
-                        .find_map(|o| o.before.objects.iter().find(|fact| fact.object == *object))
-                        .ok_or("missing sacrifice departure facts")?;
-                entry.sacrificed = Some(fact.clone());
-            } else {
-                entry.sacrificed_set = chosen.selected.clone();
-            }
-        } else {
-            let mut receipts = vec![];
-            if payment.terms.iter().any(|t| t.term == CostTerm::TapSource) {
-                let source = stack.source_id()?;
-                receipts.extend(occurrences.iter().filter(|o| {
-                        matches!(o.proposed, ProposedEvent::Tap { object } if object == source)
-                    }).cloned());
-            }
-            for subject in &chosen.selected {
-                receipts.extend(
-                    occurrences
-                        .iter()
-                        .filter(|o| match o.proposed {
-                            ProposedEvent::Tap { object }
-                            | ProposedEvent::DiscardCard { object, .. }
-                            | ProposedEvent::Move { object, .. } => object == *subject,
-                            _ => false,
-                        })
-                        .cloned(),
-                );
-            }
-            txn.record_chosen_payment(receipts, tap_facts)?;
+    if let Some((chosen, _)) = chosen {
+        let mut receipts = vec![];
+        if payment.terms.iter().any(|t| t.term == CostTerm::TapSource) {
+            let source = stack.source_id()?;
+            receipts.extend(
+                occurrences
+                    .iter()
+                    .filter(
+                        |o| matches!(o.proposed, ProposedEvent::Tap { object } if object == source),
+                    )
+                    .cloned(),
+            );
         }
+        for subject in &chosen.selected {
+            receipts.extend(
+                occurrences
+                    .iter()
+                    .filter(|o| match o.proposed {
+                        ProposedEvent::Tap { object }
+                        | ProposedEvent::Sacrifice { object, .. }
+                        | ProposedEvent::DiscardCard { object, .. }
+                        | ProposedEvent::Move { object, .. } => object == *subject,
+                        ProposedEvent::RevealFound { ref objects, .. } => objects == &[*subject],
+                        _ => false,
+                    })
+                    .cloned(),
+            );
+        }
+        txn.record_chosen_payment(receipts, tap_facts)?;
     }
     txn.rules_mut()
         .stack

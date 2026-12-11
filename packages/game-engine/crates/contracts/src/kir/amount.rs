@@ -38,11 +38,15 @@ pub enum Amount {
         object: Ref,
         stat: Stat,
     },
-    /// CR 608.2h: the greatest `stat` among the objects of a set as the verb
-    /// is performed; zero when the set is empty.
+    /// CR 608.2h: the greatest value of `of` over the members of `over`,
+    /// each bound in turn as `BoundVar { id: var }`; zero when `over` is
+    /// empty. "The greatest power among creatures you control" reads a
+    /// stat of each object; "the greatest number of cards a player
+    /// discarded this way" counts per player.
     Greatest {
-        set: SetExpr,
-        stat: Stat,
+        var: u32,
+        over: Domain,
+        of: Box<Amount>,
     },
     /// CR 608.2h: "N for each [filter]": `factor` times a resolution count.
     Times {
@@ -161,6 +165,38 @@ impl Amount {
         self.as_fixed()
             .is_some_and(|value| *value == Quantity::from(1) || *value == Quantity::from(2))
     }
+    /// CR 608.2h: the greatest `stat` among the objects of `set`.
+    pub fn greatest_stat_of(var: u32, set: SetExpr, stat: Stat) -> Self {
+        Self::Greatest {
+            var,
+            over: Domain::Objects { set },
+            of: Box::new(Self::StatOf {
+                object: Ref::BoundVar { id: var },
+                stat,
+            }),
+        }
+    }
+
+    /// The set and stat of a [`Self::Greatest`] that reads one stat of each
+    /// object of a set.
+    pub fn greatest_stat(&self) -> Option<(&SetExpr, Stat)> {
+        let Self::Greatest {
+            var,
+            over: Domain::Objects { set },
+            of,
+        } = self
+        else {
+            return None;
+        };
+        match &**of {
+            Self::StatOf {
+                object: Ref::BoundVar { id },
+                stat,
+            } if id == var => Some((set, *stat)),
+            _ => None,
+        }
+    }
+
     /// CR 107.3: the value announced for X.
     pub fn announced_x() -> Self {
         Self::Var {
