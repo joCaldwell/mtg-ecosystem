@@ -567,8 +567,6 @@ pub enum Capability {
     PopulateV1,
     /// CR 702.25a: the flanking marker and its block-pair trigger.
     FlankingV1,
-    /// CR 702.134a, 608.2b: a target whose power must be less than the
-    /// triggering source's, current or last known.
     PlayerCountersV1,
     ProliferateV1,
     CreatureTokensV1,

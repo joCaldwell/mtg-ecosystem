@@ -725,6 +725,7 @@ fn static_atom(
             cmp,
             value,
         } => static_compare(&target.counters_of(counter.as_ref()), *cmp, value),
+        Atom::Modified => txn.is_modified(target, controller).unwrap_or(false),
         Atom::IsNot { object } => {
             *object == Ref::Source && holder.source.is_some_and(|source| source.id != target.id)
         }

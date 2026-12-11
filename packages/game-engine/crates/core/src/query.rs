@@ -87,6 +87,11 @@ pub trait ObjectFacts {
     fn counters(&self, _kind: Option<&CounterKind>) -> Option<Quantity> {
         None
     }
+    /// CR 700.9: whether the permanent is modified. Only the rules core's
+    /// live reader knows its attachments; views and last-known facts don't.
+    fn modified(&self) -> Tri {
+        Tri::Unknown
+    }
     /// CR 201.2: the object's names; empty when it has none (CR 708.2a).
     /// None means this reader cannot see them.
     fn names(&self) -> Option<Vec<&str>>;
@@ -310,6 +315,7 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
             .map_or(Tri::Unknown, |actual| {
                 compare_quantities(&actual, *cmp, value).into()
             }),
+        Atom::Modified => object.modified(),
         // Identity against an invocation's reference, and the host an
         // attachment names, are the caller's facts.
         Atom::Is { .. }

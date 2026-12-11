@@ -12,6 +12,9 @@ const FELL_THE_MIGHTY: &str = record!("1fbb2a7c-8093-4729-b8fe-cf032d99470f");
 const UNLIVING_PSYCHOPATH: &str = record!("038463c8-d2e1-4e7b-829d-67a744ae2660");
 const TRYGON_PREDATOR: &str = record!("c744b5f4-fbcf-48b8-9d60-5e9c6ac297e0");
 const THE_WASP: &str = record!("4b706959-ea38-4808-870a-7c35d83f7ab2");
+const NOVIJEN: &str = record!("b3b5137d-0225-4dba-9231-d235ab0f137c");
+const CHISHIRO: &str = record!("c98a4af3-3e58-4927-9a60-d2664cf0b139");
+const BOOTS: &str = record!("c8b143ad-43ec-4e0d-a440-e348daa31391");
 
 /// CR 903.3, 611.3a: "commander creatures" in a static's scope; CR 608.2c-d:
 /// "that aren't of the chosen type" reads the resolution's choice.
@@ -131,5 +134,26 @@ fn controlled_by_the_bound_player() {
         "0B The Wasp, Winsome Avenger; 1B Grizzly Bears; 2B Grizzly Bears; libs Island*8",
         "atk 0->2; to_choice; chk has_offer=2; chk no_offer=1; t 2; settle",
         "tap 2=y; tap 1=n",
+    );
+}
+
+/// CR 400.7, 603.6a: "each creature that entered this turn" is this
+/// incarnation's own entry. CR 700.9: an equipped creature, then one with
+/// a counter but no Equipment, is modified; a bare creature is not.
+#[test]
+fn entered_this_turn_and_modified() {
+    mtg_witness::run(
+        &[NOVIJEN],
+        "0B Novijen, Heart of Progress; 0B Forest*2; 0B Island; 0B Grizzly Bears; 0H Llanowar Elves",
+        "cast 5; pay 1; settle; act 0; pay 2,3; settle",
+        "pt 5=2/2; pt 4=2/2",
+    );
+    mtg_witness::run(
+        &[CHISHIRO, BOOTS],
+        "profile=attachment-witness; 0B Chishiro, the Shattered Blade; 0B Swiftfoot Boots; 0B Grizzly Bears*2; 0B Forest*2; \
+         libs Forest*8",
+        "use 1 t=2 check; to End; settle; chk pt 2=3/3; chk pt 3=2/2; to_turn 0; to Main; \
+         use 1 t=3 check; to End; settle",
+        "pt 2=4/4; pt 3=3/3",
     );
 }

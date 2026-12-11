@@ -753,10 +753,13 @@ pub(crate) fn board_filter(
         Some(false) => return Err(operand("filter", "other:false")),
     };
     // The history clause is lowered first, so its own refusals name it.
-    let history = match plain.combat_history.take() {
-        Some(history) => Some(combat_history(&history, "filter")?),
-        None => None,
-    };
+    let mut history = Vec::new();
+    if let Some(clause) = plain.combat_history.take() {
+        history.push(combat_history(&clause, "filter")?);
+    }
+    if let Some(clause) = plain.zone_change_history.take() {
+        history.push(entered_this_turn(&clause, "filter")?);
+    }
     let site = FilterSite {
         announced: announced_bound,
         ..FilterSite::new(PlayerExpr::you(context))
@@ -1129,6 +1132,7 @@ pub(crate) fn lower_filter_for(
             "tapped" => Atom::Tapped,
             "untapped" => Atom::Untapped,
             "attacking" => Atom::Attacking,
+            "modified" => Atom::Modified,
             other => return Err(operand("filter", format!("status:{other}"))),
         });
     }
@@ -2377,6 +2381,7 @@ pub(crate) fn lower_target_filter(
         "other",
         "counter_constraints",
         "combat_history",
+        "zone_change_history",
     ];
     if let Some(field) = present_fields(filter)
         .into_iter()
@@ -2493,6 +2498,9 @@ pub(crate) fn lower_target_filter(
     lower_counter_constraints(filter, "target_filter", &mut atoms)?;
     if let Some(history) = &filter.combat_history {
         atoms.push(combat_history(history, "target_filter")?);
+    }
+    if let Some(history) = &filter.zone_change_history {
+        atoms.push(entered_this_turn(history, "target_filter")?);
     }
     if token {
         atoms.push(Atom::Token);
@@ -2637,6 +2645,57 @@ fn target_alternative(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     Ok(Pred(atoms))
 }
 
+/// CR 400.7, 603.6a: whether the candidate itself entered the battlefield
+/// this turn, from anywhere. One lowering for a target and a set; `name`
+/// is the operand that reports a refusal.
+pub(crate) fn entered_this_turn(
+    history: &ast::ObjectFilterZoneChangeHistory,
+    name: &str,
+) -> Result<Atom, Failure> {
+    use kir::{
+        HistoryAggregate, HistoryEvent, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone,
+    };
+    let ast::ObjectFilterZoneChangeHistory {
+        event,
+        from,
+        to,
+        controller_at_move,
+        during: ast::LitThisTurn::ThisTurn,
+    } = history;
+    let unsupported = |why: &str| operand(name, format!("zone_change_history:{why}"));
+    if *event != ast::ObjectFilterZoneChangeHistoryEvent::Enters {
+        return Err(unsupported("departure"));
+    }
+    if from.is_some()
+        || to.as_deref().is_some_and(|zone| {
+            zone.zone != ast::Zone::Battlefield
+                || zone.position.is_some()
+                || zone.depth.is_some()
+                || zone.owner.is_some()
+        })
+    {
+        return Err(unsupported("route"));
+    }
+    if controller_at_move.is_some() {
+        return Err(unsupported("controller_at_move"));
+    }
+    Ok(Atom::History {
+        query: Box::new(HistoryQuery {
+            window: HistoryWindow::Turn,
+            event: HistoryEvent::Move {
+                from: HistoryZone::Any,
+                to: HistoryZone::Battlefield,
+                object: Pred::default(),
+                candidate: true,
+            },
+            player: HistoryPlayer::Any,
+            aggregate: HistoryAggregate::Exists {},
+        }),
+        cmp: kir::Cmp::AtLeast,
+        value: Quantity::from(1),
+    })
+}
+
 /// CR 509.1g–h, 601.2c, 608.2b: read the committed pair in either role;
 /// with no counterpart, CR 400.7, 508.1, 509.1: whether the candidate itself
 /// attacked or blocked this turn. One lowering for a target and a set;
@@ -2724,6 +2783,7 @@ fn status_atom(status: &str) -> Result<Atom, Failure> {
         "untapped" => Atom::Untapped,
         "attacking" => Atom::Attacking,
         "blocking" => Atom::Blocking,
+        "modified" => Atom::Modified,
         other => return Err(operand("target_filter", format!("status:{other}"))),
     })
 }

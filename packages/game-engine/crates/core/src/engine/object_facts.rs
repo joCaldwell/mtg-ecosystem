@@ -85,6 +85,15 @@ impl ObjectFacts for DerivedObject<'_> {
         })
     }
 
+    fn modified(&self) -> Tri {
+        if self.proposed_face.is_some() {
+            return Tri::Unknown;
+        }
+        self.game
+            .is_modified(self.object, self.object.controller)
+            .map_or(Tri::Unknown, Tri::from)
+    }
+
     fn zone(&self) -> Zone {
         self.object.zone
     }

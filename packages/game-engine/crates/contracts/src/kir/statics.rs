@@ -1285,6 +1285,9 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
                 && counter.as_ref().is_some_and(CounterKind::admitted)
                 && !value.is_negative()
         }
+        // CR 700.9, 613.8: counters, and attachments' subtypes and
+        // controllers, settle before the ability layer applies.
+        Atom::Modified => layer >= Layer::Ability,
         Atom::IsNot { object } => *object == Ref::Source,
         Atom::AnyOf { alternatives } => {
             !alternatives.is_empty() && alternatives.iter().all(|p| predicate_in_layer(p, layer))
@@ -1403,6 +1406,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         | Atom::NotKeyword { .. }
         | Atom::Is { .. }
         | Atom::Counters { .. }
+        | Atom::Modified
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
         | Atom::ChosenValue { .. }
@@ -1648,6 +1652,7 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
             !alternatives.is_empty() && alternatives.iter().all(declaration_pred_valid)
         }
         Atom::Is { .. }
+        | Atom::Modified
         | Atom::ChosenValue { .. }
         | Atom::SharesCreatureTypeWith { .. }
         | Atom::AttachedTo { .. }
