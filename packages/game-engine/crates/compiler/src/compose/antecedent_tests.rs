@@ -143,10 +143,6 @@ fn heroic_modal_graveyard_and_ambiguous_antecedents() {
         assert!(ents.iter().find(|e| e["path"] == p).unwrap()["ref"] == ctrl);
     }
 
-    assert!(
-        reject_reason(fx!("553b9606-0519-4b85-b6ae-acc126e537e1"))
-            == "static:conditional:is_filter"
-    );
     let kite = changed(fx!("c2157f2c-a3a4-47aa-b33e-b2c65e11c2e5"), |r| {
         r["faces"][0]["result"]["abilities"][0]["effect"]["condition"]["what"] =
             json!({"ref":"enchanted","noun":"creature"});

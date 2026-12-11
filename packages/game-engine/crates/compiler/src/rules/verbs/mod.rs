@@ -437,7 +437,7 @@ fn pilot_filter_relative(
     let entered = filter
         .zone_change_history
         .take()
-        .map(|clause| crate::operands::entered_this_turn(&clause, "filter"))
+        .map(|clause| crate::operands::zone_change_history(&clause, None, "filter"))
         .transpose()?;
     let measured = measured_properties(cx, printed, &mut filter, relative_player)?;
     let mut result = lower_filter(&filter, cx.context)?;
@@ -508,11 +508,16 @@ fn graveyard_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<Se
         _ => return Err(operand("set", "graveyard_owner")),
     };
     let mut filter = (**filter).clone();
-    filter.zone = None;
-    Ok(Some(SetExpr::Matching {
-        zone,
-        filter: lower_card_filter(&filter)?,
-    }))
+    let printed = filter.zone.take();
+    // CR 400.7, 700.4: "put there from the battlefield this turn".
+    let departed = filter
+        .zone_change_history
+        .take()
+        .map(|clause| crate::operands::zone_change_history(&clause, printed.as_deref(), "filter"))
+        .transpose()?;
+    let mut filter = lower_card_filter(&filter)?;
+    filter.0.extend(departed);
+    Ok(Some(SetExpr::Matching { zone, filter }))
 }
 
 fn pilot_each_filter(

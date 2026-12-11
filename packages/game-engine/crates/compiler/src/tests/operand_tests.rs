@@ -227,7 +227,6 @@ fn static_entry_choices_it_scope_reveal_and_cda_pt() {
         json!([]),
         json!([{"path":path,"scope":"grant","ref":{"ref":"source"}}]),
         json!([{"path":path,"ref":{"ref":"target","slot":0}}]),
-        json!([{"path":path,"ref":{"ref":"attached-to"}}]),
     ] {
         assert!(low_it(rs).unwrap_err().reason == "static:scope:it");
     }

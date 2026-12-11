@@ -8,6 +8,7 @@ const WINGED_WORDS: &str = record!("c623aeb1-e6d4-48fe-bd2a-a7a6729aa4df");
 const TIGER_DILLO: &str = record!("b6e82d4f-4fbf-495c-bebd-982d2a855ad0");
 const BONE_PICKER: &str = record!("2edf106d-f504-430e-ad9c-50fc95b0ad9c");
 const ASHNODS_ALTAR: &str = record!("4d18bcba-a346-445e-a182-6cc30b7e066d");
+const BEASTMASTER_ASCENSION: &str = record!("11b5308d-5bc0-4782-875f-a28be36e665d");
 
 fn mana(generic: i64, colored: &[Color]) -> ManaCost {
     ManaCost {
@@ -110,4 +111,22 @@ fn static_rule_conditions_and_locked_cost_during_payment() {
         (&locked, &Some(locked.clone()))
     );
     exec(&mut g, "settle");
+}
+
+/// CR 122.1, 611.3a: "as long as this has seven or more quest counters" is
+/// read whenever the effect is; the seventh counter turns the pump on.
+#[test]
+fn source_counter_count_condition() {
+    let accept = |n: usize| "to_choice; opt y; ".repeat(n);
+    mtg_witness::run(
+        &[BEASTMASTER_ASCENSION],
+        "0B Beastmaster Ascension; 0B Grizzly Bears*6",
+        &format!(
+            "atk 1->1,2->1,3->1,4->1,5->1,6->1; {}to PostcombatMain; chk ctr 0:quest=6; chk pt 1=2/2; \
+             next_turn; to_turn 0; atk 1->1; {}to PostcombatMain",
+            accept(6),
+            accept(1)
+        ),
+        "ctr 0:quest=7; pt 1=7/7; pt 6=7/7",
+    );
 }

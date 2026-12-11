@@ -420,6 +420,13 @@ pub(crate) fn lower_static(
                     },
                 )]);
             }
+            // A condition on the source itself is read as a guard
+            // ([`source_counters`]).
+            if let ast::Condition::IsFilter(is) = x.condition.as_ref()
+                && !names_source_subject(&is.what)
+            {
+                return host_filter_fold(is, &x.effect, site);
+            }
             let guard = condition(&x.condition)?;
             let mut abilities = lower_static(&x.effect, site)?;
             for a in &mut abilities {
@@ -1078,8 +1085,57 @@ fn scope(what: &ast::ObjectRef, spell: bool) -> Result<Scope, Failure> {
         // names a fortified land.
         R::Variant29(_) => Err(gap("scope:attached:spell")),
         R::Fortified(_) => Err(gap("scope:fortified")),
+        // CR 301.5, 303.4: a node the block account resolved to the host,
+        // such as "it" after "equipped creature".
+        other if !spell && crate::references::names_attached_host(other) => {
+            Ok(Scope::attached(Pred(vec![])))
+        }
         other => Err(gap(&format!("scope:{}", variant(other)))),
     }
+}
+
+/// CR 604.1, 611.3a, 613.8: "as long as equipped creature is legendary, it
+/// has hexproof" applies to the host only while the host has the
+/// characteristic, so the condition joins the effect's affected set and the
+/// scope reads it wherever it reads the host. Any other subject is refused.
+fn host_filter_fold(
+    is: &ast::ConditionIsFilter,
+    effect: &ast::StaticEffect,
+    site: &StaticSite<'_>,
+) -> Result<Vec<StaticAbility>, Failure> {
+    use ast::ObjectRef as R;
+    let ast::ConditionIsFilter { what, filter, time } = is;
+    if time.is_some() {
+        return Err(gap("conditional:is_filter:time"));
+    }
+    let host = match what.as_ref() {
+        R::Variant29(_) => scope(what, false)?,
+        other if crate::references::names_attached_host(other) => Scope::attached(Pred(vec![])),
+        _ => return Err(gap("conditional:is_filter:subject")),
+    };
+    let Some(host) = host.attachment() else {
+        return Err(gap("conditional:is_filter:subject"));
+    };
+    let mut held = host.to_vec();
+    held.extend(static_filter(filter)?.0);
+    let mut abilities = lower_static(effect, site)?;
+    for a in &mut abilities {
+        let StaticEffect::Continuous {
+            affects,
+            condition: None,
+            ..
+        } = &mut a.effect
+        else {
+            return Err(gap("conditional:is_filter:effect"));
+        };
+        let Some(rest) = affects.attachment() else {
+            return Err(gap("conditional:is_filter:effect"));
+        };
+        let mut atoms = held.clone();
+        atoms.extend(rest.iter().filter(|atom| !held.contains(atom)).cloned());
+        *affects = Scope::attached(Pred(atoms));
+    }
+    Ok(abilities)
 }
 
 fn matching(filter: &ast::ObjectFilter, spell: bool) -> Result<Scope, Failure> {
@@ -1596,10 +1652,66 @@ fn condition(value: &ast::Condition) -> Result<Cond, Failure> {
         reject: &|what| gap(&format!("conditional:{what}")),
         object: None,
         at: crate::compose::condition::ReadAt::Source,
-        leaf: Some(&attached_to_source),
+        leaf: Some(&static_leaf),
         vars: &crate::compose::vars::VarIds::default(),
     };
     crate::compose::condition::lower(&site, "", value)
+}
+
+/// "This creature", "this enchantment" or a node the account resolved to
+/// the source.
+fn names_source_subject(what: &ast::ObjectRef) -> bool {
+    matches!(
+        what,
+        ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_)
+    ) || crate::references::names_source(what)
+}
+
+fn static_leaf(path: &str, clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
+    match attached_to_source(path, clause)? {
+        Some(cond) => Ok(Some(cond)),
+        None => source_counters(clause),
+    }
+}
+
+/// CR 122.1, 611.3a: "as long as this creature has four or more +1/+1
+/// counters on it": the source's counters of one named kind, read whenever
+/// the effect is, so it turns on and off as counters come and go. Any other
+/// filter on the source is refused by the field it reads.
+fn source_counters(clause: &ast::Condition) -> Result<Option<Cond>, Failure> {
+    let ast::Condition::IsFilter(is) = clause else {
+        return Ok(None);
+    };
+    if !names_source_subject(&is.what) {
+        return Ok(None);
+    }
+    // A quoted static's "this" would name the holder, a host no reader binds.
+    if crate::references::in_quoted() {
+        return Err(gap("conditional:is_filter:source"));
+    }
+    if is.time.is_some() {
+        return Err(gap("conditional:is_filter:time"));
+    }
+    let Some(constraint) = crate::compose::condition::counter_comparison(is) else {
+        let fields = crate::operands::present_fields(&is.filter).join("+");
+        return Err(gap(&format!("conditional:is_filter:source:{fields}")));
+    };
+    let (counter, cmp, value) = crate::operands::lower_counter_comparison(constraint, "condition")?;
+    // CR 122.1: "a counter on it" sums every kind, which no reader admits.
+    let Some(kind) = counter else {
+        return Err(gap("conditional:is_filter:source:all_kinds"));
+    };
+    if !kind.admitted() || kind == kir::CounterKind::Loyalty {
+        return Err(gap("conditional:is_filter:source:counter_kind"));
+    }
+    Ok(Some(Cond::Compare {
+        left: kir::Amount::CountersOn {
+            object: kir::Ref::Source,
+            counter: Some(kind),
+        },
+        cmp,
+        right: kir::Amount::fixed(value),
+    }))
 }
 
 /// CR 301.5a, 303.4b, 604.1: "as long as this creature is equipped" (or

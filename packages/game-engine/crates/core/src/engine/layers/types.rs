@@ -697,7 +697,7 @@ fn layer4_application(
                     target,
                     &*facts(target.id)?,
                     target.controller,
-                )
+                )?
             {
                 recipients.push(target.id);
             }
@@ -714,7 +714,7 @@ fn layer4_application(
                     target,
                     &*facts(target.id)?,
                     target.controller,
-                ) {
+                )? {
                     recipients.push(target.id);
                 }
             }

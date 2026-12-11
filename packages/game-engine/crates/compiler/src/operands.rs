@@ -758,7 +758,7 @@ pub(crate) fn board_filter(
         history.push(combat_history(&clause, "filter")?);
     }
     if let Some(clause) = plain.zone_change_history.take() {
-        history.push(entered_this_turn(&clause, "filter")?);
+        history.push(zone_change_history(&clause, None, "filter")?);
     }
     let site = FilterSite {
         announced: announced_bound,
@@ -2500,7 +2500,7 @@ pub(crate) fn lower_target_filter(
         atoms.push(combat_history(history, "target_filter")?);
     }
     if let Some(history) = &filter.zone_change_history {
-        atoms.push(entered_this_turn(history, "target_filter")?);
+        atoms.push(zone_change_history(history, None, "target_filter")?);
     }
     if token {
         atoms.push(Atom::Token);
@@ -2645,13 +2645,17 @@ fn target_alternative(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     Ok(Pred(atoms))
 }
 
-/// CR 400.7, 603.6a: whether the candidate itself entered the battlefield
-/// this turn, from anywhere. One lowering for a target and a set; `name`
-/// is the operand that reports a refusal.
-pub(crate) fn entered_this_turn(
+/// CR 400.7, 603.6a, 700.4: the candidate's own move this turn. An entry
+/// onto the battlefield, from anywhere, reads a battlefield candidate; a
+/// move from the battlefield to a graveyard reads only a graveyard set,
+/// whose printed zone is `graveyard`. One lowering for targets and sets;
+/// `name` is the operand that reports a refusal.
+pub(crate) fn zone_change_history(
     history: &ast::ObjectFilterZoneChangeHistory,
+    graveyard: Option<&ast::ZoneRef>,
     name: &str,
 ) -> Result<Atom, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryEvent as Event;
     use kir::{
         HistoryAggregate, HistoryEvent, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone,
     };
@@ -2663,19 +2667,48 @@ pub(crate) fn entered_this_turn(
         during: ast::LitThisTurn::ThisTurn,
     } = history;
     let unsupported = |why: &str| operand(name, format!("zone_change_history:{why}"));
-    if *event != ast::ObjectFilterZoneChangeHistoryEvent::Enters {
-        return Err(unsupported("departure"));
-    }
-    if from.is_some()
-        || to.as_deref().is_some_and(|zone| {
-            zone.zone != ast::Zone::Battlefield
-                || zone.position.is_some()
-                || zone.depth.is_some()
-                || zone.owner.is_some()
-        })
-    {
-        return Err(unsupported("route"));
-    }
+    let route = match (event, graveyard) {
+        (Event::Enters, None) => {
+            if from.is_some()
+                || to.as_deref().is_some_and(|zone| {
+                    zone.zone != ast::Zone::Battlefield
+                        || zone.position.is_some()
+                        || zone.depth.is_some()
+                        || zone.owner.is_some()
+                })
+            {
+                return Err(unsupported("route"));
+            }
+            (HistoryZone::Any, HistoryZone::Battlefield)
+        }
+        (Event::Dies | Event::PutIntoZone, Some(set)) => {
+            let from_battlefield = matches!(
+                from.as_deref(),
+                Some(ast::ObjectFilterZoneChangeHistoryFrom::ZoneRef(zone))
+                    if zone.zone == ast::Zone::Battlefield
+                        && zone.position.is_none()
+                        && zone.depth.is_none()
+                        && zone.owner.is_none()
+            );
+            // The candidate sits in its owner's graveyard (CR 404.1), so a
+            // printed destination owner must be the set's own.
+            let to_graveyard = match to.as_deref() {
+                None => *event == Event::Dies,
+                Some(zone) => {
+                    zone.zone == ast::Zone::Graveyard
+                        && zone.position.is_none()
+                        && zone.depth.is_none()
+                        && (zone.owner.is_none() || zone.owner == set.owner)
+                }
+            };
+            if !from_battlefield || !to_graveyard {
+                return Err(unsupported("route"));
+            }
+            (HistoryZone::Battlefield, HistoryZone::Graveyard)
+        }
+        (Event::Enters, Some(_)) => return Err(unsupported("route")),
+        (Event::Dies | Event::PutIntoZone, None) => return Err(unsupported("departure")),
+    };
     if controller_at_move.is_some() {
         return Err(unsupported("controller_at_move"));
     }
@@ -2683,8 +2716,8 @@ pub(crate) fn entered_this_turn(
         query: Box::new(HistoryQuery {
             window: HistoryWindow::Turn,
             event: HistoryEvent::Move {
-                from: HistoryZone::Any,
-                to: HistoryZone::Battlefield,
+                from: route.0,
+                to: route.1,
                 object: Pred::default(),
                 candidate: true,
             },

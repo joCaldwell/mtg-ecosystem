@@ -116,9 +116,10 @@ impl VerbDesc for Library {
 }
 
 impl Walk<'_, '_> {
-    /// A library operation acts on the controller's or the
-    /// last-known controller of a filtered target whose facts the frame
-    /// captures (CR 608.2h). Returns true for the target controller.
+    /// A library operation acts on the controller's library, a target
+    /// player's (CR 115.1), or the last-known controller's of a filtered
+    /// target whose facts the frame captures (CR 608.2h). Returns true for
+    /// a targeted player or target controller.
     pub(super) fn library_player(&self, player: &PlayerExpr) -> Result<bool, KirError> {
         match player {
             PlayerExpr::Is {
@@ -127,6 +128,9 @@ impl Walk<'_, '_> {
             PlayerExpr::ControllerOf {
                 object: Ref::Target { slot },
             } if self.target_controller_facts(*slot) => Ok(true),
+            PlayerExpr::Is {
+                who: Ref::Target { slot },
+            } if self.target_player(*slot) => Ok(true),
             _ => unaudited("library player"),
         }
     }
@@ -137,6 +141,17 @@ impl Walk<'_, '_> {
         matches!(chooser, PlayerExpr::ControllerOf {
             object: Ref::Target { slot },
         } if self.target_controller_facts(*slot))
+    }
+
+    /// CR 115.1: `slot` targets a player, whose library the player searches
+    /// and shuffles; an illegal target at resolution does nothing (608.2b).
+    pub(super) fn target_player(&self, slot: u32) -> bool {
+        self.env.targets.get(slot as usize).is_some_and(|target| {
+            matches!(
+                target.domain,
+                TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
+            )
+        })
     }
 
     /// Every verb of `node` searches or shuffles `player`'s own library.
@@ -318,6 +333,18 @@ impl Walk<'_, '_> {
     /// 202.3). Status, control, ownership and keyword atoms reject.
     pub(in crate::kir) fn library_card_filter(filter: &Pred) -> Result<(), KirError> {
         filter.0.iter().try_for_each(Self::library_card_atom)
+    }
+
+    /// A graveyard card's printed characteristics (as a library card's),
+    /// or its own departure from the battlefield this turn (CR 400.7).
+    pub(super) fn graveyard_card_filter(filter: &Pred) -> Result<(), KirError> {
+        filter.0.iter().try_for_each(|atom| {
+            if super::candidate_move(atom, CandidateRoute::Departure) {
+                super::candidate_move_check(atom)
+            } else {
+                Self::library_card_atom(atom)
+            }
+        })
     }
 
     pub(super) fn library_card_atom(atom: &Atom) -> Result<(), KirError> {
