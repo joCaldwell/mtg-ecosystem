@@ -3,10 +3,10 @@
   display: grid;
   gap: .625rem;
   padding: .625rem;
-  border: 1px solid transparent;
+  border: 1px solid var(--game-dialog-border);
   border-radius: 10px;
   background: var(--game-dialog);
-  box-shadow: var(--game-edge), 0 16px 40px rgb(0 0 0 / .65);
+  box-shadow: 0 16px 40px rgb(0 0 0 / .65);
   color: var(--game-text);
   font: 13px/1.4 var(--game-sans);
 }
@@ -20,16 +20,16 @@
 .go { margin-inline-start: auto; padding: .5rem .875rem; border: 0; border-radius: 7px; background: var(--game-accent); color: var(--game-ink); font: 600 13px/1 var(--game-sans); cursor: pointer; }
 .go:disabled { opacity: .5; cursor: default; }
 
-/* The keys sheet, black like the settings menu. */
+/* The keys sheet. */
 .keys {
   inline-size: min(30rem, calc(100vw - 2rem));
   max-block-size: calc(100dvh - 2rem);
   padding: 1.125rem 1.375rem;
   overflow: auto;
-  border: 1px solid transparent;
+  border: 1px solid var(--game-dialog-border);
   border-radius: 12px;
   background: var(--game-dialog);
-  box-shadow: var(--game-edge), 0 16px 40px rgb(0 0 0 / .65);
+  box-shadow: 0 16px 40px rgb(0 0 0 / .65);
   color: var(--game-text);
   font: 13px/1.4 var(--game-sans);
 }

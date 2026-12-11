@@ -38,12 +38,13 @@
   overflow: auto hidden;
   scrollbar-width: none;
   border-radius: .875rem;
-  background: var(--game-background);
-  box-shadow: var(--game-edge), 0 4px 14px rgb(0 0 0 / .45);
+  border: 1px solid var(--game-dialog-border);
+  background: var(--game-dialog);
+  box-shadow: 0 4px 14px rgb(0 0 0 / .45);
 }
 .row > * { flex: none; }
 /* The row inside an open card grid's footer, under its cards. */
-.row.inGrid { flex: 1; block-size: auto; min-block-size: 2.75rem; padding: 0; border-radius: 0; background: none; box-shadow: none; }
+.row.inGrid { flex: 1; block-size: auto; min-block-size: 2.75rem; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
 .say { gap: .5em; min-inline-size: 0; }
 .line { overflow: hidden; max-inline-size: 22rem; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 /* A shape the table cannot answer by clicking: its compact form opens over
@@ -60,8 +61,9 @@
   overflow: auto;
   padding: var(--game-space-3);
   border-radius: .875rem;
-  background: var(--game-background);
-  box-shadow: var(--game-edge), 0 8px 24px rgb(0 0 0 / .5);
+  border: 1px solid var(--game-dialog-border);
+  background: var(--game-dialog);
+  box-shadow: 0 8px 24px rgb(0 0 0 / .5);
 }
 .form button { white-space: nowrap; }
 .row button > .thumb { inline-size: auto; block-size: 1.75rem; margin: 0 2px 0 -6px; }
