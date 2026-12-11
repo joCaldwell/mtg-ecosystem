@@ -17,7 +17,9 @@
  * a certificate that a future rules engine implements every represented node. */
 export type ParsedLine =
   | { text: string; ok: true; ability: Ability }
-  | { text: string; ok: false; error: string };
+  /** `construct` (the `module.function` that failed farthest) and `token`
+   * (the token there, or "end") are present when a parse attempt failed. */
+  | { text: string; ok: false; error: string; construct?: string; token?: string };
 
 export type ParseCardResult =
   | { name: string; ok: true; lines: ParsedLine[]; abilities: Ability[] }
@@ -3245,6 +3247,9 @@ export interface PlayerFilter {
    * `of` carries the event-result relation without an actor; the candidate
    * is its actor. A negated existential is a count of zero. */
   eventResults?: { of: ObjectFilter; comparison: Comparison };
+  /** "who had two or more lands enter the battlefield under their control
+   * this turn": the candidate controlled each counted object as it moved. */
+  zoneChangeHistory?: Omit<Extract<Condition, { condition: "zone-change-history" }>, "condition" | "controllerAtMove">;
   /** "Each friend" / "each foe": the candidate received this label from the
    * preceding choose-friend-or-foe instruction of the same ability. */
   friendOrFoe?: "friend" | "foe";
@@ -3393,9 +3398,11 @@ export type ObjectRelation = {
    * "choose" ("each permanent chosen this way", only with "this-way"): the
    * objects the preceding "choose" instructions of this ability selected
    * (resolution choices, CR 608.2d, or "choose target …" declarations,
-   * 601.2c), by whichever players chose; never a fresh choice. */
+   * 601.2c), by whichever players chose; never a fresh choice.
+   * "this-turn" ("each opponent who drew two or more cards this turn"): every
+   * such event of the turn so far, not one instruction's (CR 608.2i). */
   | { relation: "event-result"; event: "exile" | "sacrifice" | "discard" | "reveal" | "destroy"
-      | "tap" | "return" | "counter" | "mill" | "draw" | "die" | "cast" | "choose" | "create" | "goad"; scope: "contextual" | "this-way" }
+      | "tap" | "return" | "counter" | "mill" | "draw" | "die" | "cast" | "choose" | "create" | "goad"; scope: "contextual" | "this-way" | "this-turn" }
   /** A completed move into the stated zone ("put into your graveyard from
    * the battlefield this turn", "returned to your hand this way", "exiled
    * from their hand this way": to exile, with that origin). Each move

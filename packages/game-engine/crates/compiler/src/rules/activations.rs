@@ -251,7 +251,7 @@ fn paid_counter_production(
             else {
                 return Err(operand("amount", "chosen_counter_removal_reference"));
             };
-            if removed.scope != ast::ObjectRelationEventResultScope::ThisWay
+            if removed.scope != ast::AmountVariantLifeChangeScope::ThisWay
                 || crate::operands::object_counter_kind(&counter.r#type)? != cost.kind
             {
                 return Err(operand("amount", "chosen_counter_removal_reference"));

@@ -1356,6 +1356,9 @@ pub(crate) fn lower_player_count(
     else {
         return Err(operand("player_count", "random"));
     };
+    if let Some(code) = turn_history_player(filter) {
+        return Err(operand("player_count", code));
+    }
     let fields = player_filter_fields(filter);
     let member = vars.bind();
     let var = member.id();
@@ -3528,6 +3531,19 @@ pub(crate) fn lower_zone_destination(zone: &ast::ZoneRef) -> Result<kir::Destina
     }
 }
 
+/// A player filter read from the turn's event history ("who drew two or more
+/// cards this turn", "who had two or more lands enter under their control
+/// this turn"). No lowering reads a player's own turn history yet.
+pub(crate) fn turn_history_player(filter: &ast::PlayerFilter) -> Option<&'static str> {
+    if filter.zone_change_history.is_some() {
+        return Some("zone_change_history");
+    }
+    let results = filter.event_results.as_ref()?;
+    matches!(results.of.relation.as_deref(), Some(ast::ObjectRelation::EventResult(event))
+        if event.scope == ast::ObjectRelationEventResultScope::ThisTurn)
+    .then_some("event_results:this_turn")
+}
+
 /// The archive spellings of a player filter's present fields, in spelling
 /// order. The destructure is exhaustive, so a new filter field must be named
 /// here before any count can read it.
@@ -3551,6 +3567,7 @@ pub(crate) fn player_filter_fields(filter: &ast::PlayerFilter) -> Vec<&'static s
         preceding_action,
         searched,
         voted_for,
+        zone_change_history,
     } = filter;
     [
         ("allOf", all_of.is_some()),
@@ -3571,6 +3588,7 @@ pub(crate) fn player_filter_fields(filter: &ast::PlayerFilter) -> Vec<&'static s
         ("precedingAction", preceding_action.is_some()),
         ("searched", searched.is_some()),
         ("votedFor", voted_for.is_some()),
+        ("zoneChangeHistory", zone_change_history.is_some()),
     ]
     .into_iter()
     .filter_map(|(name, present)| present.then_some(name))
