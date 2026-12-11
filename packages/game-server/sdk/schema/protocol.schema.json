@@ -15902,6 +15902,7 @@
             "description": "CR 601.2c: one optional pick per player of a set fixed at\nannouncement, in turn order from the controller; each pick's filter\nreads its own player as [`Ref::PickPlayer`].",
             "properties": {
               "per_player": {
+                "additionalProperties": false,
                 "properties": {
                   "players": {
                     "$ref": "#/definitions/PlayerExpr"
@@ -33933,6 +33934,7 @@
             "description": "CR 601.2c: one optional pick per player of a set fixed at\nannouncement, in turn order from the controller; each pick's filter\nreads its own player as [`Ref::PickPlayer`].",
             "properties": {
               "per_player": {
+                "additionalProperties": false,
                 "properties": {
                   "players": {
                     "$ref": "#/definitions/PlayerExpr"
@@ -50247,6 +50249,7 @@
             "description": "CR 601.2c: one optional pick per player of a set fixed at\nannouncement, in turn order from the controller; each pick's filter\nreads its own player as [`Ref::PickPlayer`].",
             "properties": {
               "per_player": {
+                "additionalProperties": false,
                 "properties": {
                   "players": {
                     "$ref": "#/definitions/PlayerExpr"

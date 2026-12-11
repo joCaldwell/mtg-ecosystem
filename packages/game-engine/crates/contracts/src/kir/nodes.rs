@@ -1005,7 +1005,7 @@ impl Node {
 /// one ("one or more"), a required `X` slot exactly X. Read through
 /// `SpellProgram::target_count_bounds`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum VariableTargetCount {
     Any,
     X,

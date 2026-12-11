@@ -34,7 +34,11 @@ fn announced_target_count_valid(
     }
     // CR 601.2c, 707.10: one player per per-player pick, each once, in turn
     // order from the controller whose set it is (an ability copy keeps the
-    // original's). A departed player's pick stays (CR 800.4a).
+    // original's). A departed player's pick stays (CR 800.4a). A spell copy
+    // copies the original's targets (CR 707.10, 707.10c), but its controller is
+    // whoever put it on the stack (CR 707.10), and the original caster is not
+    // saved. So only the length, distinctness and seat range are checked for a
+    // copy, not the set or the order.
     match program.variable_target_count() {
         Some(mtg_contracts::kir::VariableTargetCount::PerPlayer { players }) => {
             if entry.target_players.len() != entry.targets.len() {
