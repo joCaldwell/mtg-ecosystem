@@ -27,7 +27,7 @@
   content: "";
   width: 100%;
   height: 100%;
-  background: var(--action-ink);
+  background: var(--on-ink);
   mask: var(--check-mask) center / 80% no-repeat;
   opacity: 0;
   transition: opacity var(--base);
@@ -38,7 +38,7 @@
 }
 
 .input:checked {
-  background: var(--action);
+  background: var(--on);
   box-shadow: none;
 }
 

@@ -48,6 +48,8 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       (o.ability && (!f.zones.stack.includes(id) || o.token || o.controller !== o.owner || o.control.length > 0)) ||
       (o.owner !== 0 && !o.ability && (o.token ? !onField : !f.opponents[o.owner - 1]!.deck)) ||
       (!onField && o.controller !== o.owner) ||
+      (o.attacking_permanent !== undefined && (o.attacking === null || !s.cards[o.attacking_permanent.oracle_id] ||
+        (o.attacking_permanent.id !== undefined && !f.zones.battlefield.includes(o.attacking_permanent.id)))) ||
       (o.attacking !== null &&
         (!onField || o.attacking === o.controller || o.attacking > seats ||
           (o.attacking > 0 && f.opponents[o.attacking - 1]!.defeated_turn !== null)))
@@ -73,11 +75,20 @@ function checkSession(s: PlaytestSession, deckId: number): void {
 
 /** A saved table, read as each action reads it: the current frame checked
  * whole, the history steps by shape (undo and redo check each frame they
- * restore). Throws when it does not read. */
+ * restore), and a history that does not restore dropped. Throws when it does
+ * not read. */
 export function parseSession(json: string, deckId: number): PlaytestSession {
   const s = sessionSchema.parse(JSON.parse(json)) as PlaytestSession;
   checkSession(s, deckId);
   checkFrame(s, s.frame);
+  // A history naming a field the table no longer keeps cannot restore: undo
+  // starts afresh from the table as loaded.
+  try {
+    framesOf(s);
+  } catch {
+    s.past = [];
+    s.future = [];
+  }
   return s;
 }
 

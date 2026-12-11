@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { effectBoard, GameSurface, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableKeep, TableMulligan, TableSetAside } from "@multiverse/game-ui";
+import { CountPrompt, effectBoard, GameSurface, HotkeySheet, PlayEffects, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableKeep, TableMulligan, TableSetAside } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
 import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
 import { faceOf } from "../../domain/table.ts";
-import { pressesFocusedControl, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
-import { CountPrompt } from "./CountPrompt.tsx";
+import { Dialog, pressesFocusedControl, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
 import { EffectDialog } from "./EffectDialog.tsx";
-import { HotkeySheet } from "./HotkeySheet.tsx";
+import { PLAYTEST_HOTKEYS } from "./playtestHotkeys.ts";
 import { LibraryLook, type LookPlaces } from "./LibraryLook.tsx";
 import { LIBRARY_VERBS, LibraryPanel, type LibraryVerb } from "./LibraryPanel.tsx";
 import { drawOffer, type DrawOfferDeps } from "./drawOffer.ts";
@@ -437,7 +436,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
           onOverlayDismiss={viewer && !splitting && token === null && !counting && !look ? closeViewer : undefined}
           dockHeight={lookHeight}
           overlay={splitting ? (
-            <CountPrompt key={`attack ${splitting.seat}`} title={splitting.seat ? `Attack ${seatName(v, splitting.seat)}` : "Attack you"} verb="Attack"
+            <CountPrompt stepper key={`attack ${splitting.seat}`} title={splitting.seat ? `Attack ${seatName(v, splitting.seat)}` : "Attack you"} verb="Attack"
               field="Number of creatures that attack" max={splitting.ids.length} value={splitting.value} disabled={busy || !live}
               onChange={(value) => setSplitting({ ...splitting, value })}
               onSubmit={(n) => { setSplitting(null); play.attack(splitting.ids.slice(-n), splitting.seat); }}
@@ -498,7 +497,9 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
       {dialog === "proliferate" && (
         <ProliferateDialog view={v} side={side} onClose={() => setDialog(null)} onApply={(action) => { setDialog(null); act(action); }} />
       )}
-      {dialog === "hotkeys" && <HotkeySheet onClose={() => setDialog(null)} />}
+      {dialog === "hotkeys" && <HotkeySheet groups={PLAYTEST_HOTKEYS} renderDialog={(title, contents) => (
+        <Dialog title={title} width="lg" onClose={() => setDialog(null)}>{contents}</Dialog>
+      )} />}
       {(dialog === "effect" || effectFor) && (
         <EffectDialog view={v} side={side} cards={effectFor?.cards ?? selectedIds.filter((id) => f.zones.battlefield.includes(id))}
           seats={effectFor?.seats} onClose={() => { setDialog(null); setEffectFor(null); }}

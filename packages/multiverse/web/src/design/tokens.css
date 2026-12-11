@@ -1,13 +1,14 @@
 /* Design tokens. Every colour, size and radius in the UI comes from here;
    component CSS never states a raw value. See web/DESIGN.md for the rules.
 
-   The Plate identity: true black, one hairline ring on raised surfaces, a
+   The Plate identity: true black, one solid hairline on raised surfaces, a
    real type scale, and card art matted at its own size. Colour carries
    meaning and nothing else:
      add    (green)  — a card coming in; a rule that passes; an accept
      cut    (red)    — a card going out; a rule that fails; a reject
      warn   (amber)  — off target, missing, draft
-     sel    (ivory)  — the primary action, selection, focus and what waits
+     brand  (gold)   — primary actions, current location and deck statistics
+     sel    (ivory)  — selection, focus and what waits
    No colour means "agent": agents are named in words beside a square glyph
    (ui/Byline). Nothing interactive is blue; --mana-u is a mana colour only. */
 
@@ -25,12 +26,13 @@
   --surface: #111;
   --raised: #1a1a1a;
   --hover: rgba(255, 255, 255, 0.04);
-  --overlay: var(--surface);
+  --overlay: #181818;
+  --overlay-border: #383838;
   --line: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.11);
-  /* Text fields' edge: quiet like the deck search, with the surface fill and
-     the placeholder marking the field (Josh found 3:1 borders popped). */
-  --control-line: rgba(255, 255, 255, 0.12);
+  /* Translucent so fields remain distinct on both black and raised panels. */
+  --field-bg: rgba(255, 255, 255, 0.067);
+  --control-line: transparent;
   --line-hover: rgba(255, 255, 255, 0.18);
   --scrollbar: #757575; /* 4.6:1 against the black scrollbar track. */
   /* Quiet diagonal texture for cards outside the deck's 100. */
@@ -49,10 +51,10 @@
      over the brightest base (--raised); worst tint includes TWO semantic
      backgrounds over that hover (nested tinted controls in banners).
                   --bg   --surface --raised  hover  --overlay  worst tint
-       text        19.26     17.32     15.96     14.39     17.32     11.51
-       soft        14.17     12.74     11.74     10.58     12.74      8.47
-       muted        9.68      8.71      8.03      7.23      8.71      5.79
-       faint        8.63      7.76      7.15      6.44      7.76      5.15
+       text        19.26     17.32     15.96     14.39     16.29     11.51
+       soft        14.17     12.74     11.74     10.58     11.98      8.47
+       muted        9.68      8.71      8.03      7.23      8.19      5.79
+       faint        8.63      7.76      7.15      6.44      7.29      5.15
      Muted and faint were raised on 2026-10-29 (from #a3a3a3 and #9c9c9c,
      6.90 and 6.34:1 on --raised) after blind review read meta and
      tertiary lines as dim grey on near-black. Faint stays one visible
@@ -95,9 +97,19 @@
   /* A focused input's soft ring outside its ivory border. */
   --focus-halo: rgba(242, 239, 230, 0.14);
 
-  /* The one primary action: ivory, black ink 18.26:1 at rest, 20.63:1 on hover. */
-  --action: var(--sel);
-  --action-hover: #fffdf6;
+  /* Gold leaf. Keep colour on the action, the current location and the
+     data itself. Only a deck title gets a wash, fading out before the art. */
+  --brand: #ffd474;
+  --brand-deep: #cc8936;
+  --indicator: var(--brand);
+  --curve-bar: var(--brand);
+  --type-bar: var(--brand-deep);
+  --deck-title-wash: linear-gradient(111deg,
+    color-mix(in srgb, var(--brand) 19%, transparent),
+    color-mix(in srgb, var(--brand-deep) 12%, transparent) 48%, transparent 78%);
+
+  --action: var(--brand);
+  --action-hover: color-mix(in srgb, var(--action) 68%, white);
   --action-ink: var(--bg);
   /* Meaning never outlines a control. A solid meaning fill (an accept in a
      dialog, a destructive confirm) takes black ink and a top highlight:
@@ -111,13 +123,14 @@
   --add-hover-bg: rgba(87, 199, 133, 0.18);
   --cut-hover-bg: rgba(242, 125, 120, 0.16);
   /* "On" for chips, filter pills, Segmented and pressed toggles. */
-  --on: var(--action);
-  --on-ink: var(--action-ink);
+  --on: var(--sel);
+  --on-hover: #fffdf6;
+  --on-ink: var(--bg);
   /* A secondary button: a faint white fill (text 14.39:1 at worst on
      --raised), brighter on hover (12.75:1). */
   --button-bg: rgba(255, 255, 255, 0.04);
   --button-bg-hover: rgba(255, 255, 255, 0.08);
-  /* The selected tab: a soft filled pill (text 12.75:1 over --raised). */
+  /* The selected tab keeps a neutral fill under the current location colour. */
   --tab-on-bg: rgba(255, 255, 255, 0.08);
 
   /* Mana: the pip chart, and the plain disc a symbol shows until Scryfall's
@@ -376,7 +389,6 @@
   --art-editor-pair-width: 760px;
   --art-editor-blur: 34px;
   --art-editor-wash-opacity: 0.2;
-  --art-editor-tint: 12%;
   --art-editor-mask: linear-gradient(90deg, transparent,
     rgb(0 0 0 / 0.15) 10%, rgb(0 0 0 / 0.5) 25%, black 47%);
   --art-editor-scrim: linear-gradient(90deg,
@@ -427,22 +439,13 @@
      portalled into that dialog (ui/Popover.tsx), so it stacks within the
      dialog's own layer and needs no higher value. Hover cards sit above
      everything a pointer can be over; toasts above them. */
-  /* Raised surfaces (dialogs, popovers, toasts, deck tiles, secondary
-     buttons) take their edge from one hairline ring, not a
-     border: a drop shadow is invisible on true black. They keep a 1px
-     transparent border, which forced-colours mode paints. The ring alone
-     is 1.27:1 on black; a raised surface's lighter fill carries the rest.
-     Elevation is for surfaces over art or over other surfaces. */
+  /* Controls and art retain translucent rings. Panels use an opaque border
+     so the edge stays the same colour over black, art and other panels. */
   --edge: 0 0 0 1px rgba(255, 255, 255, 0.12);
   --edge-hover: 0 0 0 1px rgba(255, 255, 255, 0.22);
   --elevation-1: 0 2px 6px rgba(0, 0, 0, 0.5), 0 16px 40px rgba(0, 0, 0, 0.55);
   --elevation-2: 0 4px 12px rgba(0, 0, 0, 0.6), 0 30px 90px rgba(0, 0, 0, 0.85);
-  /* Dialogs and toasts sit a step above --surface's text table:
-     text 17.94, soft 13.20, muted 9.02, faint 8.04 on --dialog-bg;
-     text 16.75, muted 8.42 on --toast-bg. */
-  --dialog-bg: #0c0c0c;
   --confirm-w: 380px;
-  --toast-bg: #151515;
   /* A dialog about one deck or card: its credited art in a column beside the
      form, a short band above it on narrow screens. The column fades into the
      panel; a black floor under the credit keeps --muted at 7.64:1 even over
@@ -451,10 +454,10 @@
   --dialog-art-min-h: 320px;
   --dialog-art-band: 140px;
   --dialog-art-position: 38% 30%;
-  --dialog-art-fade: linear-gradient(90deg, transparent 60%, var(--dialog-bg)),
+  --dialog-art-fade: linear-gradient(90deg, transparent 60%, var(--overlay)),
     linear-gradient(0deg, color-mix(in srgb, var(--bg) 88%, transparent) 0,
       color-mix(in srgb, var(--bg) 88%, transparent) 32px, transparent 45%);
-  --dialog-art-fade-band: linear-gradient(0deg, var(--dialog-bg) 0, color-mix(in srgb, var(--bg) 88%, transparent) 32px, transparent 70%);
+  --dialog-art-fade-band: linear-gradient(0deg, var(--overlay) 0, color-mix(in srgb, var(--bg) 88%, transparent) 32px, transparent 70%);
   /* An empty state's round icon mark, or the width of its art tile. */
   --empty-mark: 44px;
   --empty-art-w: 280px;

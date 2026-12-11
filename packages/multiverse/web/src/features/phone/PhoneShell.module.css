@@ -41,7 +41,7 @@
   padding-bottom: calc(var(--phone-tabs-h) + env(safe-area-inset-bottom));
 }
 
-/* The sections, along the bottom; the current one carries an ivory bar. */
+/* The sections, along the bottom; the current one carries a gold bar. */
 .tabs {
   position: fixed;
   inset: auto 0 0;
@@ -57,4 +57,4 @@
 }
 .tabs a { position: relative; display: grid; place-items: center; color: var(--muted); font-size: var(--text-xs); }
 .tabs a[aria-current="page"] { color: var(--text); }
-.tabs a[aria-current="page"]::before { content: ""; position: absolute; top: 0; left: 30%; right: 30%; height: 2px; background: var(--sel); }
+.tabs a[aria-current="page"]::before { content: ""; position: absolute; top: 0; left: 30%; right: 30%; height: 2px; background: var(--indicator); }

@@ -104,8 +104,8 @@
   max-inline-size: 15rem;
   padding: .5rem .625rem;
   border-radius: .5rem;
-  background: #141414;
-  border: 1px solid rgb(255 255 255 / .14);
+  background: var(--game-dialog);
+  border: 1px solid var(--game-dialog-border);
   box-shadow: 0 .75rem 1.875rem rgb(0 0 0 / .6);
   font-size: .75rem;
   pointer-events: none;

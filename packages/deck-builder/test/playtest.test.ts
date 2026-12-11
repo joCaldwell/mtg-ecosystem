@@ -867,6 +867,21 @@ test("blocks clear with combat damage, which still hits; marked damage stays unt
   t.act({ type: "clear-damage" });
   assert.equal(objects()[ball]!.damage, undefined);
 });
+test("an attack on a planeswalker deals no combat damage and keeps only its card once it leaves; a history that cannot restore is dropped", () => {
+  const t = table(["id-teferi", "id-squadron-hawk"], 1);
+  const [teferi, hawk] = field(t, "id-teferi", "id-squadron-hawk"), objects = () => t.view.session.frame.objects;
+  t.act({ type: "control", ids: [teferi], seat: 1 });
+  t.act({ type: "attack", ids: [hawk], defender: 1, permanent: teferi });
+  t.act({ type: "combat-damage" });
+  assert.deepEqual([seat(t, 1).life, objects()[hawk]!.attacking, objects()[hawk]!.attacking_permanent], [40, null, undefined]);
+  t.act({ type: "attack", ids: [hawk], defender: 1, permanent: teferi });
+  t.act({ type: "move", ids: [teferi], zone: "graveyard" });
+  t.act({ type: "move", ids: [teferi], zone: "battlefield" });
+  assert.deepEqual(reload(t).frame.objects[hawk]!.attacking_permanent, { oracle_id: "id-teferi" });
+  store(t, (stored) => stored.past.push({ o: [], k: ["summoning_sick"] }));
+  assert.equal(getPlaytest(t.db, OWNER, t.deck)!.computed.can_undo, false);
+  t.act({ type: "new-game" });
+});
 test("an ability goes on the stack with its source's card, and is gone once it leaves", () => {
   const t = table(["id-squadron-hawk"]);
   const [hawk] = field(t, "id-squadron-hawk");

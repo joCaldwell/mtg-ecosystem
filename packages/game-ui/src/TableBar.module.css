@@ -323,10 +323,10 @@ button.chip:hover, button.chip[aria-expanded="true"] { background: rgb(255 255 2
   padding: 5px;
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid transparent;
+  border: 1px solid var(--game-dialog-border);
   border-radius: 10px;
   background: var(--game-dialog);
-  box-shadow: var(--game-edge), 0 16px 40px rgb(0 0 0 / .65);
+  box-shadow: 0 16px 40px rgb(0 0 0 / .65);
   color: var(--game-text);
   /* Key glyphs such as ⇧ come from fallback fonts and need synthetic bold. */
   font-synthesis: initial;

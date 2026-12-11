@@ -466,6 +466,7 @@ impl EventBinding {
         pattern: Option<&EventPattern>,
         observers: &RulesTxn,
         after: &RulesTxn,
+        departed: &[ObjectBefore],
     ) -> Result<Self, String> {
         let mut binding = Self::default();
         let group_source = witness.grouped_damage_source(pattern)?;
@@ -484,7 +485,12 @@ impl EventBinding {
                 {
                     after.object_before(evidence.id)?
                 }
-                None => observers.object_before(evidence.id)?,
+                // CR 608.2h: an object the event already moved (a paid
+                // sacrifice) is read as it last existed.
+                None => match departed.iter().find(|fact| fact.object == evidence.id) {
+                    Some(facts) => facts.clone(),
+                    None => observers.object_before(evidence.id)?,
+                },
             };
             binding.objects.insert(
                 role,
@@ -606,10 +612,15 @@ impl EventBinding {
     }
 
     /// CR 603.7c: a delayed permanent action keeps the occurrence's
-    /// incarnation even when it has already left the battlefield.
-    pub(super) fn battlefield_object_at_match(&self, role: EventObjectRole) -> Option<ObjectId> {
+    /// incarnation even when it has already left the battlefield. A
+    /// death's successor card is captured only in the graveyard the
+    /// trigger saw it go to (CR 400.7e).
+    pub(super) fn captured_object_at_match(&self, role: EventObjectRole) -> Option<ObjectId> {
         let facts = &self.objects.get(&role)?.facts;
-        (facts.zone == Zone::Battlefield).then_some(facts.object)
+        (facts.zone == Zone::Battlefield
+            || role == EventObjectRole::ZoneChangeSuccessor
+                && matches!(facts.zone, Zone::Graveyard { .. }))
+        .then_some(facts.object)
     }
 
     /// CR 400.7: acting on an event object requires the same incarnation
@@ -1358,6 +1369,18 @@ impl TriggerEventWitness {
                 production.producer_at_tap.as_deref()?
             }
             (Self::Sacrificed { object, .. }, Role::Sacrificed) => object,
+            // CR 603.12, 608.2h: the permanent a reflexive payment sacrificed.
+            (
+                Self::ResolutionPaid {
+                    payment:
+                        PaidResolutionCost::Object {
+                            action: mtg_contracts::ChosenCostAction::Sacrifice,
+                            object,
+                        },
+                    ..
+                },
+                Role::Sacrificed,
+            ) => return Some(appearance(*object, Zone::Battlefield)),
             (Self::CreatureAttacked { attacker, .. }, Role::Attacked) => attacker,
             (Self::BlockedCreature { attacker, .. }, Role::CombatCounterpart) => attacker,
             (Self::BlockedByCreature { blocker, .. }, Role::CombatCounterpart) => blocker,

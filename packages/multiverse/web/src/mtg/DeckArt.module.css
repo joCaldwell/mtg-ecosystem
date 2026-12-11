@@ -56,10 +56,10 @@
 }
 
 /* The editor's header: the commander's art at native size on the right,
-   fading left into the black canvas the title sits on, over a dim blurred
+   fading left behind the title, over a dim blurred
    wash of the same art. */
 .editor {
-  background: linear-gradient(120deg, color-mix(in srgb, var(--deck-tint) var(--art-editor-tint), transparent), transparent), var(--bg);
+  background: var(--bg);
   flex: none;
   overflow: clip;
   border-bottom: 1px solid var(--line);
@@ -70,7 +70,7 @@
 .editor .crop { overflow: hidden; }
 .editor .crop img { object-position: center top; }
 .editor .visual::after { background: var(--art-editor-bottom); }
-.editor::after { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--art-editor-scrim); pointer-events: none; }
+.editor::after { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--deck-title-wash), var(--art-editor-scrim); pointer-events: none; }
 .atmosphere { position: absolute; inset: 0; z-index: -2; display: flex; overflow: hidden; opacity: var(--art-editor-wash-opacity); pointer-events: none; }
 .atmosphere img { width: 100%; min-width: 0; object-fit: cover; filter: blur(var(--art-editor-blur)); }
 .editor .credit { top: auto; bottom: var(--s-3); right: var(--s-4); transform: none; }

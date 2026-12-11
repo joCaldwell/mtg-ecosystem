@@ -128,7 +128,7 @@ function BrowseDecks() {
         onClick={() => setAdvanced(!advanced)}>Advanced</Button>
     </div>
     <div className={styles.toolbar} role="group" aria-label="Deck filters">
-      <div className={styles.colours} data-active={filters.colors.length > 0}>
+      <div className={styles.colours}>
         <MultiSelect compact label="Colours" placeholder="Colours" options={COLORS} value={filters.colors}
         summary={COLORS.filter(c => filters.colors.includes(c.value)).map(c => c.label).join(", ")}
         onChange={next => {
@@ -136,13 +136,13 @@ function BrowseDecks() {
           const added = next.find(c => !filters.colors.includes(c));
           set({ colors: added === "C" ? ["C"] : next.filter(c => c !== "C") });
         }} /></div>
-      <Select fitLabel className={styles.filter} aria-label="Budget" value={filters.budget} onChange={budget => set({ budget })}
+      <Select fitLabel filterActive={!!filters.budget} aria-label="Budget" value={filters.budget} onChange={budget => set({ budget })}
         options={[{ value: "", label: "Any budget" }, ...BUDGETS.map(c => ({ value: String(c), label: `Up to ${amount(c, currency)}` }))]} />
-      <Select fitLabel className={styles.filter} aria-label="Power" value={filters.power} onChange={power => set({ power })}
+      <Select fitLabel filterActive={!!filters.power} aria-label="Power" value={filters.power} onChange={power => set({ power })}
         options={[{ value: "", label: "Any power" }, ...BRACKETS.map((name, i) => ({ value: String(i + 1), label: `Bracket ${i + 1}, ${name}` }))]} />
       <span className={styles.count} role="status">{current && !current.error && `${current.total.toLocaleString()} public deck${current.total === 1 ? "" : "s"}`}</span>
       {filtered && <Button variant="ghost" size="sm" onClick={clear}>Clear filters</Button>}
-      <Select fitLabel className={`${styles.filter} ${styles.sort}`} aria-label="Sort" value={filters.sort} onChange={sort => set({ sort: sort as PublicDeckSort })} options={SORTS} />
+      <Select fitLabel className={styles.sort} aria-label="Sort" value={filters.sort} onChange={sort => set({ sort: sort as PublicDeckSort })} options={SORTS} />
     </div>
     {advanced && <div id="advanced-search" className={styles.advanced}>
       <label>Deck name<TextField type="search" value={terms.name} placeholder="Any deck name" maxLength={100}
