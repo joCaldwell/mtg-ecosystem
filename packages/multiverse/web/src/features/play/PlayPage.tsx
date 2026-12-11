@@ -74,7 +74,7 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
         <p className={styles.format}><strong>Commander</strong> against 3 automated opponents</p>
       </div>
       <section className={styles.deck} aria-label="Selected deck">
-        {deckId !== undefined ? <SelectedDeck deckId={deckId} host={runOn} open={openCard} onConflict={games.reload} onLaunching={on => setLaunching(on && host ? host.value : null)} key={deckId} /> :
+        {deckId !== undefined ? <SelectedDeck deckId={deckId} decks={decks.data ?? []} host={runOn} open={openCard} onConflict={games.reload} onLaunching={on => setLaunching(on && host ? host.value : null)} key={deckId} /> :
           openCard}
       </section>
       <SavedGames query={games} decks={display} loading={decks.loading} />

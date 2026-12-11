@@ -1,26 +1,32 @@
 import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
-import type { GameAdmission, GameDeck, GameIdentity, NativeGameAdapter, UnplayableCard } from "../shared/contracts.ts";
+import type { AdmissionDeck, GameCards, GameIdentity, NativeAdmission, NativeGameAdapter, UnplayableCard } from "../shared/contracts.ts";
 
-const unavailable = (): GameAdmission => ({ state: "unavailable", reason: "native_unavailable" });
+const unavailable = (): NativeAdmission => ({ state: "unavailable", reason: "native_unavailable" });
+type NativeDeck = { commander: string; cards: { oracle_id: string; count: number }[] };
 /** Admission-only real native CLI adapter. No shell, inherited secrets, catalog
  * secrets, seeds, registry mutation, or pretend provisioning. Rust admit-client
- * is authoritative for the profile, its catalog and the deck. */
+ * is authoritative for the profile, its catalog and each seat's deck. */
 export function createNativeAdmission(executable: string, identity: GameIdentity): NativeGameAdapter {
   if (!isAbsolute(executable)) throw new Error("Native executable must be an absolute path");
   const pins = { catalog_sha256: identity.catalog_sha256, profile: identity.profile, engine_build_id: identity.engine_build_id, server_build_id: identity.server_build_id };
   return {
     identity: pins,
     lifecycle_qualified: false,
-    async admit(deck: GameDeck, signal: AbortSignal): Promise<GameAdmission> {
-      if (deck.cards.some(card => card.role === "companion")) return { state: "unsupported", code: "companion" };
-      const commanders = deck.cards.filter(card => card.role === "commander");
-      if (commanders.length > 1) return { state: "unsupported", code: "multiple_commanders" };
-      if (commanders.length !== 1 || commanders[0].quantity !== 1) return { state: "unsupported", code: "deck" };
-      const nativeDeck = { commander: commanders[0].oracle_id, cards: deck.cards.map(card => ({ oracle_id: card.oracle_id, count: card.quantity })) };
-      const input = JSON.stringify({ version: 1, operation: "admit", profile: pins.profile, engine_build_id: pins.engine_build_id, server_build_id: pins.server_build_id, catalog_sha256: pins.catalog_sha256, deck: nativeDeck });
+    async admit(decks: readonly AdmissionDeck[], signal: AbortSignal): Promise<NativeAdmission> {
+      if (decks.length !== 4) return unavailable();
+      const native: (NativeDeck & { fill: boolean })[] = [];
+      for (const [index, deck] of decks.entries()) {
+        const seat = index as 0 | 1 | 2 | 3;
+        if (deck.cards.some(card => card.role === "companion")) return { state: "unsupported", code: "companion", seat };
+        const commanders = deck.cards.filter(card => card.role === "commander");
+        if (commanders.length > 1) return { state: "unsupported", code: "multiple_commanders", seat };
+        if (commanders.length !== 1 || commanders[0].quantity !== 1) return { state: "unsupported", code: "deck", seat };
+        native.push({ commander: commanders[0].oracle_id, cards: deck.cards.map(card => ({ oracle_id: card.oracle_id, count: card.quantity })), fill: deck.fill });
+      }
+      const input = JSON.stringify({ version: 1, operation: "admit", profile: pins.profile, engine_build_id: pins.engine_build_id, server_build_id: pins.server_build_id, catalog_sha256: pins.catalog_sha256, decks: native });
       if (Buffer.byteLength(input) > 65_536 || signal.aborted) return unavailable();
-      return new Promise<GameAdmission>(resolve => {
+      return new Promise<NativeAdmission>(resolve => {
         let child: ReturnType<typeof spawn>;
         try { child = spawn(executable, ["admit-client"], { stdio: ["pipe", "pipe", "ignore"], env: catalogEnvironment(), signal, timeout: 10_000, killSignal: "SIGKILL" }); }
         catch { resolve(unavailable()); return; }
@@ -37,11 +43,18 @@ export function createNativeAdmission(executable: string, identity: GameIdentity
             const answer = JSON.parse(Buffer.concat(chunks).toString("utf8"));
             if (answer.version !== 1) { resolve(unavailable()); return; }
             if (answer.status === "rejected") {
-              resolve(answer.reason === "identity" ? { state: "unavailable", reason: "identity_mismatch" } : answer.reason === "profile" ? { state: "unsupported", code: "catalog" } : answer.reason === "deck" ? { state: "unsupported", code: "deck", ...gaps(answer.inspection) } : unavailable());
+              resolve(answer.reason === "identity" ? { state: "unavailable", reason: "identity_mismatch" } : answer.reason === "profile" ? { state: "unsupported", code: "catalog", seat: 0 } : unavailable());
               return;
             }
-            if (answer.status !== "admitted" || answer.profile !== pins.profile || answer.engine_build_id !== pins.engine_build_id || answer.server_build_id !== pins.server_build_id || answer.catalog_sha256 !== pins.catalog_sha256 || !sameDeck(answer.deck, nativeDeck)) { resolve({ state: "unavailable", reason: "identity_mismatch" }); return; }
-            resolve({ state: "supported", identity: pins, deck_sha256: deck.sha256, launch_ready: false });
+            if (answer.status !== "answered" || answer.profile !== pins.profile || answer.engine_build_id !== pins.engine_build_id || answer.server_build_id !== pins.server_build_id || answer.catalog_sha256 !== pins.catalog_sha256 || !Array.isArray(answer.seats) || answer.seats.length !== 4) { resolve({ state: "unavailable", reason: "identity_mismatch" }); return; }
+            const admitted: GameCards[] = [];
+            for (const [index, seat] of (answer.seats as { status?: unknown; deck?: unknown; inspection?: unknown }[]).entries()) {
+              if (seat?.status === "rejected") { resolve({ state: "unsupported", code: "deck", seat: index as 0 | 1 | 2 | 3, ...gaps(seat.inspection) }); return; }
+              const cards = seat?.status === "admitted" ? gameCards(seat.deck, native[index]) : null;
+              if (!cards) { resolve({ state: "unavailable", reason: "identity_mismatch" }); return; }
+              admitted.push(cards);
+            }
+            resolve({ state: "supported", identity: pins, decks: admitted });
           } catch { resolve(unavailable()); }
         });
         child.stdin!.end(input);
@@ -72,15 +85,22 @@ function gaps(inspection: unknown): { unplayable?: UnplayableCard[]; deck_issues
   const issues = Array.isArray(deck_issues) ? deck_issues.filter((i): i is string => typeof i === "string") : [];
   return { ...(unplayable.length ? { unplayable } : {}), ...(issues.length ? { deck_issues: issues } : {}) };
 }
-function sameDeck(value: unknown, expected: { commander: string; cards: { oracle_id: string; count: number }[] }): boolean {
-  if (!value || typeof value !== "object" || !("commander" in value) || value.commander !== expected.commander || !("cards" in value) || !Array.isArray(value.cards) || value.cards.length !== expected.cards.length) return false;
-  const cards = value.cards as unknown[];
+/** An admitted seat's deck as the game records it: the request's own deck,
+ * or for a filled precon the same commander with every card at most once
+ * except basic lands, which the host chose. */
+function gameCards(value: unknown, request: NativeDeck & { fill: boolean }): GameCards | null {
+  const deck = value as NativeDeck | null;
+  if (!deck || typeof deck !== "object" || deck.commander !== request.commander || !Array.isArray(deck.cards) || deck.cards.length > 100) return null;
   const seen = new Set<string>();
-  return cards.every(card => {
-    if (!card || typeof card !== "object" || !("oracle_id" in card) || typeof card.oracle_id !== "string" || !("count" in card) || seen.has(card.oracle_id)) return false;
-    seen.add(card.oracle_id);
-    return expected.cards.some(c => c.oracle_id === card.oracle_id && c.count === card.count);
-  });
+  let total = 0;
+  for (const card of deck.cards as unknown[]) {
+    const row = card as { oracle_id?: unknown; count?: unknown } | null;
+    if (!row || typeof row.oracle_id !== "string" || !row.oracle_id || row.oracle_id.length > 64 || !Number.isSafeInteger(row.count) || (row.count as number) < 1 || seen.has(row.oracle_id)) return null;
+    seen.add(row.oracle_id); total += row.count as number;
+    if (!request.fill && !request.cards.some(c => c.oracle_id === row.oracle_id && c.count === row.count)) return null;
+  }
+  if (total !== 100 || !request.fill && deck.cards.length !== request.cards.length || !seen.has(request.commander)) return null;
+  return deck.cards.map(c => ({ oracle_id: c.oracle_id, role: c.oracle_id === request.commander ? "commander" as const : "card" as const, quantity: c.count }));
 }
 /** Configuration is opt-in and all-or-nothing. There is deliberately no env
  * switch that claims lifecycle or browser decision qualification. */

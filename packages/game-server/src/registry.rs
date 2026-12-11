@@ -657,6 +657,31 @@ impl MatchRegistry {
         issued_path: &Path,
         initializer: impl FnOnce(&Path, &Catalog, &MatchConfig) -> Result<(), String>,
     ) -> Result<RegisteredMatch, String> {
+        self.vacancy(id)?;
+        hosted_profile(config)?;
+        if config.profile == mtg_core::HOSTED_DYNAMIC_PROFILE {
+            crate::bulk::verify(catalog, &config.decks)?;
+        }
+        self.register(id, catalog, config, issued_path, initializer)
+    }
+    /// A dynamic match whose catalog is built here from the bulk catalog pinned
+    /// by `pin` (its manifest digest), so it needs no verification load.
+    pub fn create_projected(
+        &mut self,
+        id: &str,
+        pin: &str,
+        config: &MatchConfig,
+        issued_path: &Path,
+        initializer: impl FnOnce(&Path, &Catalog, &MatchConfig) -> Result<(), String>,
+    ) -> Result<RegisteredMatch, String> {
+        if config.profile != mtg_core::HOSTED_DYNAMIC_PROFILE {
+            return Err("only a dynamic match is projected".into());
+        }
+        self.vacancy(id)?;
+        let catalog = crate::bulk::project(Some(pin), &config.decks)?;
+        self.register(id, &catalog, config, issued_path, initializer)
+    }
+    fn vacancy(&self, id: &str) -> Result<(), String> {
         self.verify_current()?;
         if !valid_id(id) {
             return Err("invalid match identifier".into());
@@ -667,10 +692,16 @@ impl MatchRegistry {
         if self.entries.contains_key(id) {
             return Err("match already registered".into());
         }
-        hosted_profile(config)?;
-        if config.profile == mtg_core::HOSTED_DYNAMIC_PROFILE {
-            crate::bulk::verify(catalog, &config.decks)?;
-        }
+        Ok(())
+    }
+    fn register(
+        &mut self,
+        id: &str,
+        catalog: &Catalog,
+        config: &MatchConfig,
+        issued_path: &Path,
+        initializer: impl FnOnce(&Path, &Catalog, &MatchConfig) -> Result<(), String>,
+    ) -> Result<RegisteredMatch, String> {
         let prepared = Prepared::admit_pod(catalog.clone(), config.clone())
             .map_err(|e| format!("registry match admission: {e:?}"))?;
         let catalog_body = canonical(catalog)?;

@@ -32,8 +32,10 @@ pub struct Binding {
     pub engine_build_id: String,
     pub server_build_id: String,
     pub catalog_sha256: String,
+    /// The product's digest of the human's deck.
     pub deck_sha256: String,
-    pub deck: Decklist,
+    /// Seat 0 is the human's; seats 1-3 are the bots'.
+    pub decks: [Decklist; 4],
     pub human_origin: String,
 }
 #[derive(Default, Serialize, Deserialize)]
@@ -191,14 +193,30 @@ fn check(binding: &Binding) -> Result<MatchConfig, String> {
     {
         return Err("invalid human origin".into());
     }
-    let unique = binding
-        .deck
-        .cards
-        .iter()
-        .map(|c| &c.oracle_id)
-        .collect::<std::collections::BTreeSet<_>>();
-    if binding.deck.cards.len() > 100 || unique.len() != binding.deck.cards.len() {
-        return Err("invalid lifecycle deck rows".into());
+    for deck in &binding.decks {
+        let unique = deck
+            .cards
+            .iter()
+            .map(|c| &c.oracle_id)
+            .collect::<std::collections::BTreeSet<_>>();
+        if deck.cards.len() > 100 || unique.len() != deck.cards.len() {
+            return Err("invalid lifecycle deck rows".into());
+        }
+    }
+    let mut seed = [0; 32];
+    getrandom::fill(&mut seed).map_err(err)?;
+    if binding.profile == mtg_core::HOSTED_DYNAMIC_PROFILE {
+        // Its decks are admitted when the match is created from the bulk
+        // catalog this digest pins (`MatchRegistry::create_projected`).
+        if crate::bulk::manifest_sha256(&crate::bulk::directory()?)? != binding.catalog_sha256 {
+            return Err("lifecycle catalog differs".into());
+        }
+        return Ok(MatchConfig {
+            profile: binding.profile.clone(),
+            decks: binding.decks.clone(),
+            starting_player: PlayerId(0),
+            seed,
+        });
     }
     let p = match_profile(&binding.profile).ok_or("unsupported lifecycle profile")?;
     if p.catalog_sha256 != binding.catalog_sha256 {
@@ -206,10 +224,8 @@ fn check(binding: &Binding) -> Result<MatchConfig, String> {
     }
     p.require_feature(p.catalog(), mtg_core::Feature::Hosting)
         .map_err(err)?;
-    let mut seed = [0; 32];
-    getrandom::fill(&mut seed).map_err(err)?;
     let mut config = MatchConfig::for_profile(&binding.profile, seed, PlayerId(0)).map_err(err)?;
-    config.decks[0] = binding.deck.clone();
+    config.decks = binding.decks.clone();
     validate_pod(p.catalog(), &config).map_err(|_| "unsupported lifecycle deck")?;
     Ok(config)
 }
@@ -434,19 +450,31 @@ pub async fn run(root: &Path) -> Result<(), String> {
         if fenced(root, &alive, binding.generation) {
             return Err("lifecycle stopped".into());
         }
-        let profile = match_profile(&binding.profile).ok_or("unsupported profile")?;
         // The worker process creates its own storage in this empty private
         // directory on first start, so nothing is replayed before Ready.
-        matches.push(registry.create(
-            &binding.id,
-            profile.catalog(),
-            &config,
-            &root.join("operator.json"),
-            |dir, _, _| {
-                use std::os::unix::fs::DirBuilderExt;
-                fs::DirBuilder::new().mode(0o700).create(dir).map_err(err)
-            },
-        )?);
+        let initializer = |dir: &Path, _: &_, _: &_| {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new().mode(0o700).create(dir).map_err(err)
+        };
+        let operator = root.join("operator.json");
+        matches.push(if binding.profile == mtg_core::HOSTED_DYNAMIC_PROFILE {
+            registry.create_projected(
+                &binding.id,
+                &binding.catalog_sha256,
+                &config,
+                &operator,
+                initializer,
+            )?
+        } else {
+            let profile = match_profile(&binding.profile).ok_or("unsupported profile")?;
+            registry.create(
+                &binding.id,
+                profile.catalog(),
+                &config,
+                &operator,
+                initializer,
+            )?
+        });
     }
     if matches.len() != 1 {
         return Err("lifecycle requires exactly one match".into());
@@ -483,12 +511,15 @@ pub async fn run(root: &Path) -> Result<(), String> {
         &root.join("operator.json"),
         &epoch.join("seat-0.json"),
     )?;
+    // The seat file, manifest and resume name this match's own catalog.
+    let match_catalog = item.metadata.catalog_sha256.clone();
     let spawn = crate::process::SpawnConfig {
         expected_identity: crate::worker::WorkerIdentity {
             match_id: binding.id.clone(),
             engine_build_id: binding.engine_build_id.clone(),
             server_build_id: binding.server_build_id.clone(),
-            catalog_sha256: binding.catalog_sha256.clone(),
+            // A dynamic match's own catalog is its decks' projection.
+            catalog_sha256: item.metadata.catalog_sha256.clone(),
             profile_sha256: item.metadata.profile_sha256.clone(),
         },
         binary: std::env::current_exe().map_err(err)?,
@@ -573,7 +604,7 @@ pub async fn run(root: &Path) -> Result<(), String> {
             let stalled = matches!(resume.lifecycle, Some(crate::protocol::ExecutionStatus::ResourcePaused | crate::protocol::ExecutionStatus::Faulted));
             project(&root.join("status.json"), &Status { version: 1, human_waiting_since: waiting.since, human_decision_token: waiting.token.as_deref(), human_clock_expired, stalled, outcome: &resume.outcome }, &mut status_written)?;
             if !ready {
-                println!("{}", serde_json::json!({"version":1,"origin":native_origin,"session":epoch.file_name().and_then(|n| n.to_str()).ok_or("invalid session")?}));
+                println!("{}", serde_json::json!({"version":1,"origin":native_origin,"session":epoch.file_name().and_then(|n| n.to_str()).ok_or("invalid session")?,"catalog_sha256":match_catalog}));
                 std::io::stdout().flush().map_err(err)?;
                 ready = true;
             }
@@ -654,7 +685,7 @@ mod tests {
             server_build_id: crate::SERVER_BUILD_ID.clone(),
             catalog_sha256: p.catalog_sha256.clone(),
             deck_sha256: "b".repeat(64),
-            deck: p.decks[0].clone(),
+            decks: p.decks.clone(),
             human_origin: "http://127.0.0.1:8787".into(),
         }
     }
@@ -671,7 +702,7 @@ mod tests {
         b.catalog_sha256.push('0');
         assert!(check(&b).is_err());
         let mut b = binding();
-        b.deck.cards[0].count = 0;
+        b.decks[3].cards[0].count = 0;
         assert!(check(&b).is_err());
         let mut b = binding();
         b.id = "../bad".into();

@@ -9,8 +9,9 @@ import styles from "./PlayPage.module.css";
 
 /** A later response for another deck cannot replace the keyed selection.
  * `host` is where the game runs; null while no picked host can run one.
- * `open` is the owner's game in progress, shown in place of Start. */
-export function SelectedDeck({ deckId, host, open, onConflict, onLaunching }: { deckId: number; host: { server?: string } | null; open?: ReactNode; onConflict?(): void; onLaunching?(launching: boolean): void }) {
+ * `open` is the owner's game in progress, shown in place of Start.
+ * `decks` are the owner's decks the opponents may play. */
+export function SelectedDeck({ deckId, decks, host, open, onConflict, onLaunching }: { deckId: number; decks: ReadonlyArray<{ id: number; name: string; revision: number }>; host: { server?: string } | null; open?: ReactNode; onConflict?(): void; onLaunching?(launching: boolean): void }) {
   const query = useQuery(() => api.getDeck(deckId), [deckId], { resources: ["deck"], deckId });
   if (query.error) return <ErrorPanel title="Couldn't load this deck" onRetry={query.reload}>{query.error}</ErrorPanel>;
   if (!query.data) return <div className={styles.lobbyArt}><Loading /></div>;
@@ -29,6 +30,6 @@ export function SelectedDeck({ deckId, host, open, onConflict, onLaunching }: { 
         </div>
       </div>
     </div>
-    {open || (host && <GameLaunch key={`${state.deck.revision}:${host.server ?? ""}`} deckId={deckId} revision={state.deck.revision} server={host.server} onConflict={onConflict} onLaunching={onLaunching} />)}
+    {open || (host && <GameLaunch key={`${state.deck.revision}:${host.server ?? ""}`} deckId={deckId} revision={state.deck.revision} decks={decks} server={host.server} onConflict={onConflict} onLaunching={onLaunching} />)}
   </>;
 }

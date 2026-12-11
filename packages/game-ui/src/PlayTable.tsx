@@ -470,6 +470,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const menuGone = menu !== null && menuItems.length === 0;
   useEffect(() => { if (menuGone) setMenu(null); }, [menuGone]);
   const board = shownSeat?.seat;
+  const zones = board?.zones ?? model.player.zones;
   const matTone = useRef(1);
   if (board) matTone.current = board.tone ?? 1;
   const [front = [], ...rest] = board?.battlefield ?? model.battlefield;
@@ -529,11 +530,11 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
             onAdjust={adapter.adjustMana && ((delta) => adapter.adjustMana!(delta))} />}
         </>}
         <aside className={styles.rail} aria-label={`${model.player.name}: command zone and piles`} data-play-rail=""
-          style={{ '--game-rail-stacks': model.player.zones.length + model.piles.length,
-            '--game-rail-titles': model.player.zones.reduce((n, zone) => n + Math.max(0, zone.cards.length - 1), 0) } as CSSProperties}>
-          {/* The viewer's own, set back while another board is shown. */}
-          {model.player.zones.length > 0 && <div className={styles.zones} data-dim={board ? '' : undefined}>
-            {model.player.zones.map((zone) => <ZoneView key={zone.id} zone={zone} />)}
+          style={{ '--game-rail-stacks': zones.length + model.piles.length,
+            '--game-rail-titles': zones.reduce((n, zone) => n + Math.max(0, zone.cards.length - 1), 0) } as CSSProperties}>
+          {/* The shown board's own zones, else the viewer's, set back while another board is shown. */}
+          {zones.length > 0 && <div className={styles.zones} data-dim={board && !board.zones ? '' : undefined}>
+            {zones.map((zone) => <ZoneView key={zone.id} zone={zone} />)}
           </div>}
           {/* A host may show the shown board's own piles here: they stay bright. */}
           <div className={styles.piles} data-dim={board && !model.piles.every((pile) => pile.seat === board.id) ? '' : undefined}>{model.piles.map((pile) => <PileView key={pile.id} pile={pile}
@@ -625,7 +626,7 @@ function indexCards(model: PlayTableModel, seats: readonly PlaySeat[]): Map<stri
   model.hand.cards.forEach(add);
   model.stack?.cards.forEach(add);
   for (const zone of model.player.zones) zone.cards.forEach(add);
-  for (const seat of seats) seat.cards.forEach(add);
+  for (const seat of seats) { seat.cards.forEach(add); seat.zones?.forEach((zone) => zone.cards.forEach(add)); }
   for (const pile of model.piles) if (pile.top) add(pile.top);
   return map;
 }
