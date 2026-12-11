@@ -3560,6 +3560,9 @@ impl<'a> Walker<'a> {
                     let copy = self.copy_card_step(path)?;
                     self.refer(path.to_owned(), step_result(&copy, StepResultRole::Objects));
                 }
+                // "If two or more are tied, <player> chooses one": no
+                // compiled choice picks one of the tied objects.
+                Reference::Object(ObjectRef::Extremum(_)) => return Err(no("extremum:tie-choice")),
                 _ => return Err(Decline(format!("ref:{}", printed_ref.unwrap_or("object")))),
             }
         } else if printed_ref == Some("affected-object")
@@ -3762,7 +3765,12 @@ impl<'a> Walker<'a> {
                 | P::YourTeam(_)
                 | P::ThatPlayerOrController(_)
                 | P::ActivePlayer(_)
-                | P::Definite(_) => return Err(Decline(format!("player:{printed}"))),
+                | P::InDirection(_) => return Err(Decline(format!("player:{printed}"))),
+                // A definite player whose tie a player breaks by choice.
+                P::Definite(definite) if definite.tie_chooser.is_some() => {
+                    return Err(no("extremum:tie-choice"));
+                }
+                P::Definite(_) => return Err(Decline(format!("player:{printed}"))),
             }
         } else if field == Some("to")
             && let Some(to) = tree.nodes(path).find_map(|node| match node {

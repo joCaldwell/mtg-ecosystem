@@ -81,6 +81,7 @@ import { labelsChosenFirst, parseChooseFriendOrFoe } from "./friend-or-foe.ts";
 import { parseDoesTheSame } from "./same-instruction.ts";
 import { parseOtherPlayerCausative } from "./causatives.ts";
 import { parseInheritedCounters } from "./counter-inheritance.ts";
+import { foldExtremumTieRule } from "./extremum-ties.ts";
 import { parseRepeatProcess } from "./repeat-process.ts";
 import { parsePlayerControl } from "./player-control.ts";
 import { parseMiscEffect } from "./misc-effects.ts";
@@ -208,6 +209,9 @@ export function parseSentences(c: Cursor, ctx: EffectContext): Sentence[] | null
         if (foldUnpreventableSentence(c, lastSentence)) continue;
         if (foldExcessDamageSentence(c, lastSentence)) continue;
         if (foldEntrySentence(c, lastSentence)) continue;
+        const tieRule = foldExtremumTieRule(c, sentences, { parseFilter, parsePlayerRef, parseSteps: c => parseSteps(c, ctx) });
+        if (tieRule === null) return null;
+        if (tieRule) continue;
       }
       if (lastSentence && foldRetainedTypeSentence(c, lastSentence)) continue;
       if (lastSentence && foldFaceDownCharacteristics(c, lastSentence)) continue;
@@ -608,7 +612,7 @@ function foldRegenerationRider(c: Cursor, previous: Effect | undefined, what: Ob
   const steps = previous.effect === "simultaneous" ? previous.steps : [previous];
   if (!steps.length || steps.some(step => step.effect !== "destroy")) return false;
   const destroys = steps as Extract<Effect, { effect: "destroy" }>[];
-  const singular = (ref: ObjectRef): boolean => ["self", "this", "it", "enchanted", "equipped"].includes(ref.ref) ||
+  const singular = (ref: ObjectRef): boolean => ["self", "this", "it", "enchanted", "equipped", "extremum"].includes(ref.ref) ||
     (ref.ref === "that" && !ref.plural) || ("count" in ref && ref.count?.amount === "fixed" && ref.count.value === 1);
   const one = destroys.length === 1 && singular(destroys[0].what);
   let matches = what.ref === "it" ? one : what.ref === "them" ? !one : matchesDestroyedThisWay(what, destroys);
@@ -1407,6 +1411,7 @@ function setDuration(effect: Effect, duration: Duration): boolean {
     "modify-characteristics",
     "cant",
     "combat-rule",
+    "player-combat-rule",
     "prevent-damage",
     "create-replacement",
     "untap-step-suppression",
@@ -1716,8 +1721,14 @@ const parseGet: StepParser = transactionalStep((c, ctx) => {
 });
 
 const parseChoose: StepParser = transactionalStep((c, ctx, options) => {
+  // "Secretly choose an opponent": a hidden choice, never the public one
+  // (CR 101.1, 701.20a); only your own imperative has a printed case.
+  const secret = !ctx.impliedActor && c.attempt(c => c.words("secretly", "choose") && c.words("an", "opponent") ? true : null);
+  if (secret) return [{ effect: "choose-object", who: c.imperativeController(), what: { player: "an-opponent" }, secret: true }];
   const who = parseActor(c, ctx, "choose", "chooses");
   if (!who) return null;
+  // CR 101.4: "choose left or right" names a seat direction.
+  if (c.words("left", "or", "right")) return [{ effect: "choose-direction", who }];
   const pair = who.player === "you" && c.attempt(c => {
     if (c.word("two") === null) return null;
     const token = c.peek();
@@ -3098,8 +3109,8 @@ const STEP_PARSERS: StepParser[] = [
     if (effect && "who" in effect && effect.who) ctx.lastPlayer = effect.who;
     return effects;
   }),
-  transactionalStep((c, ctx) => {
-    const effects = parseCombatEffect(c, ctx.lastSubject);
+  transactionalStep((c, ctx, options) => {
+    const effects = parseCombatEffect(c, ctx.lastSubject, options?.leadingDuration !== undefined);
     const first = effects?.[0];
     if (first?.effect === "combat-rule") ctx.lastSubject = first.what;
     return effects;
@@ -3144,7 +3155,7 @@ const STEP_PARSERS: StepParser[] = [
   parsePay,
   transactionalStep((c, ctx) => {
     // After "[player] may", an imperative "put" would be that player's.
-    const effect = ctx.impliedActor ? null : parseInheritedCounters(c, parseObjectRef);
+    const effect = parseInheritedCounters(c, { parseObjectRef, parsePlayerRef }, ctx.impliedActor);
     return effect ? [effect] : null;
   }),
   parsePut,

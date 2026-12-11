@@ -1861,7 +1861,8 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::CostModification(_)
         | E::BecomeBlocked(_)
         | E::PlayerCombatRule(_)
-        | E::ChooseOption(_) => Err(unlowered(s)),
+        | E::ChooseOption(_)
+        | E::ChooseDirection(_) => Err(unlowered(s)),
     }
 }
 
@@ -1928,6 +1929,7 @@ fn unlowered(s: &ast::Effect) -> Failure {
     let reason = match s {
         ast::Effect::Variant52(action) => action.action.as_str(),
         ast::Effect::Recruit(_) => "recruit",
+        ast::Effect::ChooseDirection(_) => "seat-direction",
         _ => "unlowered",
     };
     step(s.tag(), reason)

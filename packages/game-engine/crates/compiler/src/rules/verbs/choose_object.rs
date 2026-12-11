@@ -21,6 +21,11 @@ pub(super) fn lower(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction,
     let ast::Effect::ChooseObject(choice) = s else {
         return Err(reject("unlowered"));
     };
+    // A secret choice is hidden until revealed; the public choice never
+    // stands in for it.
+    if choice.secret.is_some() {
+        return Err(reject("hidden-choice"));
+    }
     reads_only(s, &["who", "what", "optional"])?;
     if !matches!(choice.who.as_ref(), ast::PlayerRef::You(_)) {
         return Err(reject("chooser"));

@@ -828,6 +828,7 @@ fn entry_choice(effects: &[ast::Sentence]) -> Option<kir::EntryChoiceSpec> {
                 for_each_vote: None,
                 duration: None,
                 per_permanent_type: None,
+                secret: None,
             } = value.as_ref()
             else {
                 return None;
@@ -1796,6 +1797,8 @@ fn declaration_limit(x: &ast::StaticEffectPlayerCombatRule) -> Result<StaticRule
         },
         R::AttackRequirement(_) => return Err(gap("player-combat-rule:attack-requirement")),
         R::AttackRestriction(_) => return Err(gap("player-combat-rule:attack-restriction")),
+        // "May attack only the next player in the chosen direction": no seat order compiles.
+        R::AttackOnly(_) => return Err(gap("seat-direction")),
     })
 }
 
