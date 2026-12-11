@@ -21,8 +21,9 @@ export function effectSubline(effect: PlayEffect): string {
  * each group folding under its count. An effect is one line: what it does,
  * its source as a chip, then what it applies to, players in their seat's
  * colour. Pointing at or focusing a line reports it (the host lights it on
- * the table); pressing it reports it to show its board. */
-export function PlayEffects({ effects, active, seats, onHover, onShow }: {
+ * the table); pressing it reports it to show its board. A host that keeps
+ * effects by hand passes `onRemove`, and each line gets its own end control. */
+export function PlayEffects({ effects, active, seats, onHover, onShow, onRemove }: {
   effects: readonly PlayEffect[];
   /** The line the table lights. */
   active?: string | null | undefined;
@@ -30,6 +31,7 @@ export function PlayEffects({ effects, active, seats, onHover, onShow }: {
   seats?: readonly { readonly name: string; readonly tone?: number | undefined }[] | undefined;
   onHover?: ((effect: PlayEffect | null) => void) | undefined;
   onShow?: ((effect: PlayEffect) => void) | undefined;
+  onRemove?: ((effect: PlayEffect) => void) | undefined;
 }) {
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const tones = (seats ?? []).map((seat) => `${seat.name}\u0000${seat.tone ?? 1}`).join('\n');
@@ -43,7 +45,7 @@ export function PlayEffects({ effects, active, seats, onHover, onShow }: {
         return <PlayPanelGroup key={group.label} aria-label={group.label} label={group.label} open={open}
           onToggle={() => setFolded((f) => ({ ...f, [group.label]: open }))}
           summary={<PlayPanelCounts><PlayPanelCount count={n} word={n === 1 ? 'effect' : 'effects'} /></PlayPanelCounts>}>
-          <ol>{group.effects.map((effect) => <li key={effect.id}>
+          <ol>{group.effects.map((effect) => <li key={effect.id} className={onRemove ? styles.removable : undefined}>
             <button type="button" className={styles.effect} data-active={active === effect.id || undefined} data-effect-id={effect.id}
               onPointerEnter={() => onHover?.(effect)} onFocus={() => onHover?.(effect)} onBlur={() => onHover?.(null)}
               onClick={() => onShow?.(effect)}>
@@ -51,6 +53,8 @@ export function PlayEffects({ effects, active, seats, onHover, onShow }: {
               <PlayPanelCard name={effect.source.name} art={<PlayEffectArt image={effect.source.image} className={styles.chipArt} />} />
               {effect.affects && <> → <PlayPanelWords text={effect.affects} names={names} /></>}
             </button>
+            {onRemove && <button type="button" className={styles.remove} aria-label={`End ${effect.text}`} title="End"
+              onClick={() => { onHover?.(null); onRemove(effect); }}><PlayIcon name="close" /></button>}
           </li>)}</ol>
         </PlayPanelGroup>;
       })}

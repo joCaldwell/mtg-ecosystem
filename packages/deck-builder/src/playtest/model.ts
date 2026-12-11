@@ -221,8 +221,24 @@ export interface Frame {
    * dealt from, which undo and redo restore. Absent while the session holds
    * one game. */
   game?: GameStart;
+  /** Recorded effects, oldest first. Absent while there are none. */
+  effects?: ManualEffect[];
 }
 export interface GameStart { step: number; deck_revision: number }
+/** An effect the player records by hand: what it does, tersely, its source
+ * card if any, the cards and players it applies to, and whether it lasts the
+ * turn. Nothing ends it by itself: the player removes it, or clears the
+ * turn's effects. A source keeps its card's name after the card is gone. */
+export interface ManualEffect {
+  id: string;
+  text: string;
+  source: { oracle_id: string; id: string | null } | null;
+  controller: number;
+  cards: string[];
+  seats: number[];
+  ends: "turn" | "ongoing";
+  tone: "good" | "bad" | "neutral";
+}
 export interface PlaytestUi {
   selected: string[];
   pinned: string | null;
@@ -243,7 +259,7 @@ const SHARED_ZONES: ReadonlySet<Zone> = new Set(["battlefield", "stack"]);
 export const LOG_KINDS = [
   "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up", "foretell", "phase-out", "phase-in",
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
-  "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat", "deck",
+  "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat", "deck", "effect",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -507,6 +523,18 @@ export const actionSchema = z.discriminatedUnion("type", [
   attachAction,
   tokenAction,
   z.object({ type: z.literal("remove-token"), ids }),
+  z.object({
+    type: z.literal("effect-add"),
+    text: z.string().trim().min(1).max(60),
+    source: z.string().min(1).nullable(),
+    cards: z.array(z.string().min(1)).max(1000).refine((a) => new Set(a).size === a.length, "Select each object once"),
+    seats: z.array(seat).max(MAX_OPPONENTS + 1).refine((a) => new Set(a).size === a.length, "Select each player once"),
+    ends: z.enum(["turn", "ongoing"]),
+    tone: z.enum(["good", "bad", "neutral"]),
+    seat: seat.optional(),
+  }),
+  z.object({ type: z.literal("effect-remove"), ids }),
+  z.object({ type: z.literal("effect-clear") }),
   batchAction,
 ]);
 export type PlaytestAction = z.infer<typeof actionSchema>;
@@ -785,6 +813,10 @@ function vanish(frame: Frame, ids: readonly string[]) {
     for (const id of ids) delete p.commander_damage[id];
   for (const o of [frame.opening, ...frame.opponents.map((p) => p.opening)])
     if (o) o.bottom = o.bottom.filter((id) => !ids.includes(id));
+  for (const e of frame.effects ?? []) {
+    e.cards = e.cards.filter((id) => !ids.includes(id));
+    if (e.source?.id && ids.includes(e.source.id)) e.source.id = null;
+  }
 }
 /** An opponent still in the game, by seat. */
 function liveOpponent(frame: Frame, seat: number): Opponent {
@@ -1310,6 +1342,12 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           throw new ServiceError(`${f.opponents[seat - 1]!.name} controls a permanent you own; take it back first`);
       for (let seat = had; seat > action.count; seat--) if (f.opponents[seat - 1]!.defeated_turn === null) leave(f, seat);
       f.opponents.length = Math.min(had, action.count);
+      // A removed seat's effects and the marks naming it go with it.
+      if (f.effects) {
+        f.effects = f.effects.filter((e) => e.controller <= action.count);
+        for (const e of f.effects) e.seats = e.seats.filter((s) => s <= action.count);
+        if (!f.effects.length) delete f.effects;
+      }
       // A removed seat's turn passes back to you.
       if (f.active > action.count) f.active = 0;
       for (let seat = had + 1; seat <= action.count; seat++) f.opponents.push(makeOpponent(seat));
@@ -1478,6 +1516,31 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       f.objects[obj.id] = obj;
       f.zones.battlefield.push(obj.id);
       log.push({ kind: "token", cards: [obj.oracle_id], count: 1, to: "battlefield", ...(seat ? { target: seat } : {}) });
+      break;
+    }
+    case "effect-add": {
+      // Recorded as the player states it: the table checks only that what it
+      // names is there.
+      const source = action.source === null ? null : object(f, action.source);
+      for (const id of action.cards)
+        if (zoneOf(f, object(f, id).id) !== "battlefield") throw new ServiceError("Effects apply to permanents on the battlefield");
+      for (const s of action.seats) livePlayer(f, s);
+      const controller = source?.controller ?? action.seat ?? 0;
+      (f.effects ??= []).push({
+        id: randomUUID(), text: action.text, controller, cards: [...action.cards], seats: [...action.seats], ends: action.ends, tone: action.tone,
+        source: source && action.source ? { oracle_id: source.oracle_id, id: action.source } : null,
+      });
+      log.push({ kind: "effect", name: action.text, on: true, ...(controller ? { seat: controller } : {}),
+        ...(source ? { cards: [source.oracle_id] } : {}) });
+      break;
+    }
+    case "effect-remove":
+    case "effect-clear": {
+      const gone = (f.effects ?? []).filter((e) => action.type === "effect-clear" ? e.ends === "turn" : action.ids.includes(e.id));
+      if (action.type === "effect-remove" && gone.length !== action.ids.length) throw new ServiceError("That effect has already ended");
+      for (const e of gone) log.push({ kind: "effect", name: e.text, on: false, ...(e.controller ? { seat: e.controller } : {}) });
+      f.effects = (f.effects ?? []).filter((e) => !gone.includes(e));
+      if (!f.effects.length) delete f.effects;
       break;
     }
     case "remove-token": {
@@ -1672,6 +1735,16 @@ export const frameSchema = z.object({
   fired: z.object({ untap: z.boolean(), draw: z.boolean() }),
   opening: openingObject.extend({ mode: z.enum(["commander", "practice"]) }),
   game: z.object({ step: z.number().int().min(0), deck_revision: z.number().int().min(0) }).optional(),
+  effects: z.array(z.object({
+    id: z.string().min(1),
+    text: z.string().min(1).max(60),
+    source: z.object({ oracle_id: z.string().min(1), id: z.string().min(1).nullable() }).nullable(),
+    controller: seat,
+    cards: z.array(z.string().min(1)).max(1000),
+    seats: z.array(seat).max(MAX_OPPONENTS + 1),
+    ends: z.enum(["turn", "ongoing"]),
+    tone: z.enum(["good", "bad", "neutral"]),
+  })).min(1).max(1000).optional(),
 });
 const logSchema = z.object({
   step: z.number().int().min(1),

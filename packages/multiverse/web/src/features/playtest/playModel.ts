@@ -1,5 +1,5 @@
 import { commanderDamageBadge, commanderTaxMark, handBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats } from "@multiverse/game-ui/badges";
-import type { PlayBadge, PlayCard, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from "@multiverse/game-ui";
+import type { PlayBadge, PlayCard, PlayEffect, PlayEffectMark, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
 
@@ -305,6 +305,29 @@ export function combatPreview(view: PlaytestView, seat: number):
 const pillName = (name: string) => name.replace(/^Opponent\b/, "Opp");
 export const DAMAGE_KEY = "damage:";
 
+const EFFECT_MARKS: Record<"good" | "bad" | "neutral", PlayEffectMark> = {
+  good: { icon: "up", tone: "good" }, bad: { icon: "down", tone: "bad" }, neutral: { icon: "shift", tone: "neutral" } };
+/** The effects the player recorded, as the shared Effects panel and marks
+ * show them. Marks sit only on cards still on the battlefield. */
+export function effectsOf(view: PlaytestView): PlayEffect[] {
+  const f = view.session.frame, shown = publicNames(view);
+  const onField = (id: string) => f.zones.battlefield.includes(id);
+  return (f.effects ?? []).map((e) => {
+    const cards = e.cards.filter(onField);
+    const held = e.source?.id ? f.objects[e.source.id] : undefined, printed = e.source ? view.session.cards[e.source.oracle_id] : undefined;
+    // A source on the table lights with it; gone, it keeps its card's name. Without one the controller is named.
+    const there = held && (onField(held.id) || f.zones.stack.includes(held.id)) ? held : undefined;
+    const source = !printed ? { name: seatName(view, e.controller), image: null }
+      : { name: there ? shown(there.id) : faceOf(printed, 0).name, image: there?.face_down ? null : faceImage(printed, there?.face ?? 0), id: there?.id ?? null };
+    const affects = [...cards.map(shown), ...e.seats.map((seat) => seatName(view, seat))];
+    return {
+      id: e.id, text: e.text, source, affects: affects.join(", ") || null,
+      ends: e.ends, endsLabel: e.ends === "turn" ? "This turn" : "Ongoing", duration: e.ends === "turn" ? "this turn" : "ongoing",
+      cards, seats: e.seats.map(seatId), ...(!e.cards.length && !e.seats.length ? { table: true } : {}), mark: EFFECT_MARKS[e.tone],
+    };
+  });
+}
+
 export function buildModel(view: PlaytestView, options: ModelOptions): PlayTableModel {
   const f = view.session.frame, card = cardMaker(view, options);
   const attachedOnField = (id: string) => {
@@ -447,5 +470,6 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     ] satisfies PlayPile[]).map((pile) => (side ? { ...pile, seat: seatId(side) } : pile)),
     stack: options.playing ? { id: "stack", label: "Stack", cards: f.zones.stack.map(card) } : null,
     handReveal: options.playing ? "peek" : "full",
+    ...(f.effects?.length ? { effects: effectsOf(view) } : {}),
   };
 }
