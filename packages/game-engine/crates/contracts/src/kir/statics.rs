@@ -125,6 +125,9 @@ pub enum StaticEffect {
     EntersWithCounters {
         kind: CounterKind,
         count: Quantity,
+        /// CR 400.7d, 614.12: the cast of the incoming permanent spell.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        condition: Option<Cond>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         per: Option<SetExpr>,
     },
@@ -2266,8 +2269,16 @@ impl crate::StaticAbility {
                     invalid("entry-counters:unlinked-cost")
                 }
             }
-            StaticEffect::EntersWithCounters { kind, count, per } => {
+            StaticEffect::EntersWithCounters {
+                kind,
+                count,
+                per,
+                condition,
+            } => {
                 if on_battlefield
+                    && condition
+                        .as_ref()
+                        .is_none_or(|cond| per.is_none() && cond.entry_cast_test().is_some())
                     && kind.admitted()
                     && *count > Quantity::zero()
                     && per.as_ref().is_none_or(|set| {

@@ -362,13 +362,23 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
                 == remaining.len() + selected.len()
             && !remaining.is_empty()
             && selected.len() < *maximum
-            && (task.single_pick().is_some() || selected.len() + remaining.len() > *minimum) =>
+            && (task.object_pick(node).is_some()
+                || selected.len() + remaining.len() > *minimum) =>
         {
             if txn.control_players(task, named)? != [*chooser] {
                 return Err("kernel choice differs from its chooser".into());
             }
             let permitted = txn.control_objects(task, from)?;
-            if task.single_pick().is_some()
+            if matches!(from, SetExpr::Union { .. }) {
+                if *minimum != 0
+                    || *maximum != remaining.len()
+                    || !selected.is_empty()
+                    || permitted.iter().any(|object| !remaining.contains(object))
+                {
+                    return Err("kernel choice differs from its public set".into());
+                }
+            } else if *minimum == 1
+                && *maximum == 1
                 && (admitted_minimum.as_fixed() != Some(&Quantity::from_u64(1))
                     || admitted_maximum.as_fixed() != Some(&Quantity::from_u64(1)))
             {
@@ -474,14 +484,14 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
 fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let (node, block) = txn.node_at(&task)?;
     let node = node.clone();
-    if let Some((chooser, remaining)) = task.single_pick() {
+    if let Some((chooser, remaining, minimum, maximum)) = task.object_pick(&node) {
         let offered =
             txn.is_live(chooser) && remaining.iter().any(|object| txn.current(*object).is_ok());
         let pending = txn.rules_mut().pending.take();
         if !offered {
             return txn.return_kernel(task.resume);
         }
-        let object = pending.ok_or("missing required object choice")?.object()?;
+        let objects = pending.ok_or("missing public object choice")?.objects()?;
         let Node::Choose {
             var,
             domain: ChoiceDomain::Objects { set: from, .. },
@@ -490,10 +500,16 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         else {
             return Err("missing choose node".into());
         };
-        if !remaining.contains(&object) || !txn.control_objects(&task, from)?.contains(&object) {
-            return Err("invalid required object choice".into());
+        let permitted = txn.control_objects(&task, from)?;
+        if !(minimum..=maximum).contains(&objects.len())
+            || objects.iter().collect::<BTreeSet<_>>().len() != objects.len()
+            || objects
+                .iter()
+                .any(|o| !remaining.contains(o) || !permitted.contains(o))
+        {
+            return Err("invalid public object choice".into());
         }
-        return txn.choose_next(task, *var, chooser, Vec::new(), vec![object], 1, 1);
+        return txn.choose_next(task, *var, chooser, Vec::new(), objects, minimum, maximum);
     }
     match &task.stage {
         Stage::Step(StepProgress::Search { search: progress }) => {
@@ -1234,6 +1250,18 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let frame = txn.begin_evaluated_procedure(task)?;
             txn.begin_spell_copies(frame)?;
         }
+        Node::Do(Verb::RemoveCounters {
+            from,
+            counter,
+            amount,
+        }) => {
+            let actual = counter_placement::counter_removal(txn, &task, from, counter, amount)?
+                .map(|event| txn.commit(event, txn.instruction_cause(txn.kernel_root()?, block)?))
+                .transpose()?;
+            txn.kernel_results()?
+                .push(InstructionOutcome::Effect { actual });
+            txn.return_kernel(task.resume)?;
+        }
         Node::Do(verb) if verb.is_evaluated() => {
             txn.evaluate_step(task, verb, block)?;
         }
@@ -1365,6 +1393,14 @@ fn performable(txn: &RulesTxn, task: &Task, node: &Node) -> Result<bool, String>
                 .into_iter()
                 .any(|player| txn.is_live(player))
                 && txn.copy_operand_present(txn.kernel_root()?, *what)?
+        }
+        Node::Do(Verb::RemoveCounters {
+            from,
+            counter,
+            amount,
+        }) => {
+            matches!(counter_placement::counter_removal(txn, task, from, counter, amount)?,
+                Some(ProposedEvent::RemoveCounters { counters, .. }) if counters[0].amount == *amount)
         }
         Node::Do(verb) if verb.is_evaluated() => txn.evaluated_performable(task, verb)?,
         // CR 701.20a: revealing cards already looked at is possible exactly

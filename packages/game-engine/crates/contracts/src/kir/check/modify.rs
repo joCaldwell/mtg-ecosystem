@@ -107,7 +107,7 @@ impl VerbDesc for Modify {
                     walk.expect(object, &[RefKind::Object], "copy recipient")?;
                 }
                 for change in changes {
-                    walk.resolving_change(change)?;
+                    walk.resolving_change(what, change)?;
                 }
                 Ok(())
             }
@@ -263,7 +263,7 @@ impl VerbDesc for Modify {
 
 impl Walk<'_, '_> {
     /// The operands of one change of a resolving continuous effect.
-    fn resolving_change(&mut self, change: &Change) -> Result<(), KirError> {
+    fn resolving_change(&mut self, what: &SetExpr, change: &Change) -> Result<(), KirError> {
         match change {
             Change::PowerToughness { power, toughness } => {
                 for (delta, axis) in [(power, Stat::Power), (toughness, Stat::Toughness)] {
@@ -374,6 +374,29 @@ impl Walk<'_, '_> {
             // recipients the quoted ability, checked as a static's grant is
             // (`kir::statics`). Its recipients are fixed, so no filter
             // re-reads them; it has no saved mana row.
+            Change::GrantAbility { ability }
+                if matches!(
+                    what,
+                    SetExpr::LiveResult {
+                        zone: ResultZone::Exile,
+                        ..
+                    }
+                ) =>
+            {
+                match ability {
+                    GrantedAbility::Triggered(a)
+                        if a.functioning_zone == FunctioningZone::Exile
+                            && a.chapter.is_none()
+                            && a.modal.is_none()
+                            && !super::super::statics::granted_program_creates_trigger(
+                                &a.program,
+                            ) =>
+                    {
+                        Ok(())
+                    }
+                    _ => kind("exiled card ability grant"),
+                }
+            }
             Change::GrantAbility {
                 ability: GrantedAbility::Activated(a),
             } if super::super::statics::granted_activated_supported(&Scope::Source, a) => Ok(()),
@@ -749,6 +772,20 @@ impl Walk<'_, '_> {
         what: &SetExpr,
         keywords: &[KeywordAbility],
     ) -> Result<Tiers, KirError> {
+        // CR 113.6, 611.2c, 702.62a: only abilities functioning in
+        // exile and markers read there can affect a live exiled result.
+        if matches!(
+            what,
+            SetExpr::LiveResult {
+                zone: ResultZone::Exile,
+                ..
+            }
+        ) {
+            return match keywords {
+                [] | [KeywordAbility::Suspend] => Ok(Tiers::EXECUTES),
+                _ => unaudited("exiled card keywords"),
+            };
+        }
         // An empty list is a grant of quoted abilities alone.
         if !keywords.is_empty() && !crate::supported_temporary_keywords(keywords) {
             return unaudited("keyword grant targets");
@@ -1269,6 +1306,9 @@ impl<'a> Shape<'a> {
 }
 
 fn same_change_kind(a: &Change, b: &Change) -> bool {
+    if let (Change::GrantAbility { .. }, Change::GrantAbility { .. }) = (a, b) {
+        return a == b;
+    }
     std::mem::discriminant(a) == std::mem::discriminant(b)
 }
 
@@ -1347,7 +1387,10 @@ pub(super) fn grant_capabilities(keywords: &[KeywordAbility], out: &mut BTreeSet
     for keyword in keywords {
         if matches!(
             keyword,
-            KeywordAbility::Shroud | KeywordAbility::Fear | KeywordAbility::Intimidate
+            KeywordAbility::Shroud
+                | KeywordAbility::Fear
+                | KeywordAbility::Intimidate
+                | KeywordAbility::Suspend
         ) {
             out.extend(crate::intrinsic_keyword_capability(*keyword));
         }

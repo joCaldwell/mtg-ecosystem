@@ -359,15 +359,33 @@ impl Task {
         Ok(task)
     }
 
-    fn single_pick(&self) -> Option<(PlayerId, &[ObjectId])> {
+    // CR 608.2d, 701.56a: show all candidates for a required pick or
+    // a cross-zone selection. Single-zone optional picks remain successive.
+    fn object_pick(&self, node: &Node) -> Option<(PlayerId, &[ObjectId], usize, usize)> {
         match &self.stage {
             Stage::Ask(AskKind::Pick {
                 chooser,
                 remaining,
-                minimum: 1,
-                maximum: 1,
-                ..
-            }) => Some((*chooser, remaining)),
+                selected,
+                minimum,
+                maximum,
+            }) if selected.is_empty()
+                && ((*minimum == 1 && *maximum == 1)
+                    || (*minimum == 0
+                        && *maximum == remaining.len()
+                        && matches!(
+                            node,
+                            Node::Choose {
+                                domain: ChoiceDomain::Objects {
+                                    set: SetExpr::Union { .. },
+                                    ..
+                                },
+                                ..
+                            }
+                        ))) =>
+            {
+                Some((*chooser, remaining, *minimum, *maximum))
+            }
             _ => None,
         }
     }
@@ -385,10 +403,10 @@ impl Task {
             _ => None,
         }
     }
-    /// CR 608.2d: a required choice of exactly one object, whose whole
+    /// CR 608.2d: a choice of one or any number of objects, whose
     /// public offer is the remaining candidates still present.
-    pub(in crate::engine) fn has_single_object_choice(&self) -> bool {
-        self.single_pick().is_some()
+    pub(in crate::engine) fn has_public_object_choice(&self, node: &Node) -> bool {
+        self.object_pick(node).is_some()
     }
     pub(in crate::engine) fn has_library_choice(&self) -> bool {
         self.private_library_prefix().is_some() || self.search_progress().is_some()
@@ -450,8 +468,8 @@ impl Task {
         }
     }
 
-    pub(in crate::engine) fn candidate(&self) -> Option<ObjectId> {
-        if self.single_pick().is_some() {
+    pub(in crate::engine) fn candidate(&self, node: &Node) -> Option<ObjectId> {
+        if self.object_pick(node).is_some() {
             return None;
         }
         if let Stage::Ask(AskKind::Pick { remaining, .. }) = &self.stage {
@@ -490,7 +508,7 @@ impl Task {
 
 impl RulesTxn {
     /// CR 608.2d: a player chooses among the options it is possible to
-    /// perform; each option is an evaluated verb (`kir::check`), judged by
+    /// perform; each option is a checked verb, judged by
     /// the same feasibility as an optional instruction.
     #[inline]
     fn possible_options(&self, task: &Task, options: &[Node]) -> Result<Vec<u8>, String> {
@@ -509,10 +527,7 @@ impl RulesTxn {
 fn possible_options(txn: &RulesTxn, task: &Task, options: &[Node]) -> Result<Vec<u8>, String> {
     let mut possible = Vec::new();
     for (index, option) in options.iter().enumerate() {
-        let Node::Do(verb) = option else {
-            return Err("instruction option is not an evaluated verb".into());
-        };
-        if txn.evaluated_performable(task, verb)? {
+        if txn.performable(task, option)? {
             possible.push(u8::try_from(index).map_err(|_| "too many options")?);
         }
     }

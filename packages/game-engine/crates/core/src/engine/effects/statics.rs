@@ -588,9 +588,11 @@ fn resolved_effect_changes(
     object: ObjectId,
 ) -> impl Iterator<Item = (&ResolvedEffect, u32, &ResolvedChange)> {
     // CR 611.2c, 400.7a: a resolved change reaches a spell it named.
-    let present = txn
-        .current(object)
-        .is_ok_and(|o| o.present_on_battlefield() || o.zone == Zone::Stack);
+    let present = txn.current(object).is_ok_and(|o| {
+        o.present_on_battlefield()
+            || o.zone == Zone::Stack
+            || (o.zone == Zone::Exile && o.exiled_face_down.is_none())
+    });
     txn.state
         .rules
         .effects

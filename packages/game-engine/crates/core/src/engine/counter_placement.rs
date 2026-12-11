@@ -151,18 +151,6 @@ impl RulesTxn {
     }
 
     #[inline]
-    pub(super) fn remove_counters(
-        &mut self,
-        frame: Resolving,
-        from: &mtg_contracts::kir::Ref,
-        counter: &CounterKind,
-        amount: &Quantity,
-        source_block: u32,
-    ) -> Result<(), String> {
-        remove_counters(self, frame, from, counter, amount, source_block)
-    }
-
-    #[inline]
     pub(super) fn has_player_counters(&self, player: PlayerId) -> bool {
         has_player_counters(self, player)
     }
@@ -545,23 +533,20 @@ fn annihilation(o: &Object) -> Option<ProposedEvent> {
     )
 }
 /// CR 400.7, 608.2b, 609.3: remove as many as possible from the exact
-/// source or legal target, while that incarnation exists on the
-/// battlefield or in exile (CR 702.62a).
-fn counter_removal(
+/// source, legal target or bound object while that incarnation exists
+/// on the battlefield or in exile (CR 701.56a, 702.62a).
+pub(super) fn counter_removal(
     txn: &RulesTxn,
-    frame: &Resolving,
+    task: &kir::Task,
     from: &mtg_contracts::kir::Ref,
     counter: &CounterKind,
     amount: &Quantity,
 ) -> Result<Option<ProposedEvent>, String> {
-    let entry = txn.entry(frame.stack_id)?;
-    let object = match from {
-        mtg_contracts::kir::Ref::Source => entry.source,
-        mtg_contracts::kir::Ref::Target { slot } => txn
-            .bound_object_target(entry, *slot as usize)
-            .filter(|_| frame.legal_targets.get(*slot as usize) == Some(&true))
-            .copied(),
-        _ => return Err("invalid counter removal recipient".into()),
+    let ids = txn.control_objects(task, &mtg_contracts::kir::SetExpr::One { object: *from })?;
+    let object = match ids.as_slice() {
+        [] => None,
+        [object] => Some(*object),
+        _ => return Err("counter removal needs one object".into()),
     };
     let recipient = object
         .and_then(|object| txn.current(object).ok())
@@ -582,36 +567,28 @@ fn authorize_counter_removal(
     cause: &BatchCause,
     group: &EventGroup,
 ) -> Result<(), String> {
-    let Frame::Resolve { frame } = &txn.state.rules.frame else {
+    use mtg_contracts::kir::{Node, Verb};
+    let Frame::Kernel { task } = &txn.state.rules.frame else {
         return Err("counter removal requires a resolving instruction".into());
     };
-    txn.validate_resolving(frame)?;
-    let instruction = txn.counter_instruction(frame)?;
-    let kernel!(RemoveCounters { from, counter, amount } @ block) = instruction else {
+    let (frame, node, block) = txn.active_kernel_node()?;
+    let Node::Do(Verb::RemoveCounters {
+        from,
+        counter,
+        amount,
+    }) = node
+    else {
         return Err("missing counter removal instruction".into());
     };
     let EventGroup::Occurrence { proposed } = group else {
         return Err("counter removal requires one occurrence".into());
     };
-    if *cause != txn.instruction_cause(frame, *block)?
-        || counter_removal(txn, frame, from, counter, amount)?.as_ref() != Some(proposed)
+    if *cause != txn.instruction_cause(frame, block)?
+        || counter_removal(txn, task, from, counter, amount)?.as_ref() != Some(proposed)
     {
         return Err("counter removal must match its recipient and instruction".into());
     }
     Ok(())
-}
-fn remove_counters(
-    txn: &mut RulesTxn,
-    frame: Resolving,
-    from: &mtg_contracts::kir::Ref,
-    counter: &CounterKind,
-    amount: &Quantity,
-    source_block: u32,
-) -> Result<(), String> {
-    let actual = counter_removal(txn, &frame, from, counter, amount)?
-        .map(|proposal| txn.commit(proposal, txn.instruction_cause(&frame, source_block)?))
-        .transpose()?;
-    txn.finish_instruction(frame, InstructionOutcome::Effect { actual })
 }
 fn has_player_counters(txn: &RulesTxn, player: PlayerId) -> bool {
     txn.existing_player_counters(player, &Quantity::from(1))

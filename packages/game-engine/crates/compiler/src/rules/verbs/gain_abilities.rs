@@ -63,9 +63,30 @@ pub(super) fn lower(
     cx: &mut StepCx<'_>,
     what: &ast::EffectGainAbilitiesWhat,
     abilities: &[ast::GainedAbility],
-    duration: &ast::Duration,
+    duration: Option<&ast::Duration>,
 ) -> Result<Instruction, Failure> {
     uncounted(cx)?;
+    // CR 400.7j, 611.2a, 702.62a: only the card this ability just
+    // exiled gains the keyword and both exile triggers.
+    let Some(duration) = duration else {
+        if let (ast::EffectGainAbilitiesWhat::ObjectRef(object), [grant]) = (what, abilities)
+            && bare_keyword(grant, None)? == "suspend"
+            && let Some((
+                what @ SetExpr::LiveResult {
+                    zone: kir::ResultZone::Exile,
+                    ..
+                },
+                _,
+            )) = card_result::step_result(cx, object)?
+        {
+            return Ok(cx.act(continuous::effect(
+                what,
+                kir::Change::suspend_grant(cx.source_block),
+                kir::Until::Indefinite,
+            )));
+        }
+        return Err(step("gain-abilities", "duration"));
+    };
     // CR 611.2a-c: the one duration mapping; an "as long as" bound that may
     // name the captured recipient is read again with it. The checker admits
     // a grant's durations (`ContinuousKind::admits_until`).

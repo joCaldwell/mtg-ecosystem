@@ -1130,14 +1130,7 @@ pub(super) fn trigger_cast(
         ast::Condition::WasCast(cast)
             if *pattern == kir::EventPattern::self_enters()
                 && names_own_entry(refs, path)
-                && matches!(cast.what.as_ref(), ast::ObjectRef::It(_))
-                && matches!(cast.by.as_deref(), Some(ast::PlayerRef::You(_)))
-                && cast
-                    .from
-                    .as_deref()
-                    .is_some_and(|zone| super::condition::is_zone(zone, ast::Zone::Hand, true))
-                && cast.not_from.is_none()
-                && cast.when.is_none() =>
+                && super::condition::own_hand_cast(cast) =>
         {
             Some(Check::occurred(HistoryQuery::own_cast_from(
                 HistoryZone::OwnHand,

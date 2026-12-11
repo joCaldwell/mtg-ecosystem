@@ -2053,6 +2053,7 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                         if let kir::StaticEffect::EntersWithCounters {
                             kind: kir::CounterKind::PlusOnePlusOne,
                             count,
+                            condition: None,
                             per,
                         } = &ability.effect
                         {
@@ -2508,7 +2509,11 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
         triggered(d, a)?;
     }
     for a in d.granted_triggered() {
-        triggered_mana_body(a)?;
+        if a.functioning_zone == FunctioningZone::Exile {
+            triggered(d, a)?;
+        } else {
+            triggered_mana_body(a)?;
+        }
     }
     mana_spent_triggers(d)?;
     Ok(())

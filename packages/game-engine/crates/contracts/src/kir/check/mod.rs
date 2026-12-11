@@ -1858,6 +1858,18 @@ impl<'a, 'e> Walk<'a, 'e> {
             return Ok(());
         }
         match set {
+            // CR 701.56a: one public choice may span different zones.
+            SetExpr::Union { parts } => parts.iter().try_for_each(|part| match part {
+                SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield | ZoneExpr::Exile,
+                    ..
+                } => self.audit_control_set(part),
+                _ => unaudited("control union needs public object sets"),
+            }),
+            SetExpr::Matching {
+                zone: zone @ ZoneExpr::Exile,
+                filter,
+            } => Self::audited_filter(zone, filter),
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
@@ -2936,7 +2948,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // chosen, so each option is a verb whose possibility the
                 // resolving evaluator reads (`optional_feasible`).
                 if !options.iter().all(|option| {
-                    matches!(option, Node::Do(verb) if verb.is_evaluated())
+                    matches!(option, Node::Do(verb) if verb.is_evaluated() || matches!(verb, Verb::RemoveCounters { .. }))
                         && super::optional_feasible(option)
                 }) {
                     return unaudited("instruction choice option without evaluated feasibility");
@@ -3569,7 +3581,10 @@ impl<'a, 'e> Walk<'a, 'e> {
         {
             return Ok(());
         }
-        if !matches!(from, SetExpr::Matching { .. } | SetExpr::LiveResult { .. }) {
+        if !matches!(
+            from,
+            SetExpr::Matching { .. } | SetExpr::LiveResult { .. } | SetExpr::Union { .. }
+        ) {
             return unaudited("choice needs a current public object set");
         }
         // CR 608.2d: choose one member, or as many as remain if none do.
@@ -3587,15 +3602,13 @@ impl<'a, 'e> Walk<'a, 'e> {
         {
             return Ok(());
         }
-        // CR 608.2d, 800.4a: "any number" of the public battlefield set
-        // stays satisfiable as members leave; the kernel no longer offers a
-        // member that has left.
+        // CR 608.2d, 701.56a, 800.4a: "any number" stays satisfiable as members leave.
         if matches!(
             from,
             SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
+                zone: ZoneExpr::Battlefield | ZoneExpr::Exile,
                 ..
-            }
+            } | SetExpr::Union { .. }
         ) && minimum.as_fixed() == Some(&Quantity::zero())
             && matches!(maximum, Amount::Count { set } if set == from)
         {
@@ -3869,6 +3882,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             match atom {
                 // CR 110.5d, 506.3–4, 109.4: graveyard cards have no
                 // permanent status, combat participation, or controller.
+                Atom::Counters { .. } if *zone == ZoneExpr::Exile => battlefield_target_atom(atom, true, None)?,
                 Atom::Tapped | Atom::Untapped | Atom::Attacking | Atom::Blocking | Atom::Counters { .. }
                 | Atom::Modified | Atom::ControlledBy { .. } if *zone != ZoneExpr::Battlefield => {
                     return unaudited("battlefield predicate outside the battlefield");

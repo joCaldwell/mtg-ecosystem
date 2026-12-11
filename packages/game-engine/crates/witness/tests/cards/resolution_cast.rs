@@ -195,26 +195,33 @@ fn resolution_free_casts_and_exile_card_copies() {
 /// optional free cast, haste on the permanent and a spell exiling itself.
 #[test]
 fn suspend_from_hand_and_resolving_spell() {
-    for (card, board, payment, upkeeps, outcome) in [
+    for (card, board, exile, upkeeps, outcome) in [
         (
             record!("9cdc9f99-c6fa-40cd-90b0-e47d43a8cc3c"),
             "any; 0H Search for Tomorrow; 0B Forest; libs Island*7",
-            "pay 1",
+            "req; exile_hand 0; pay 1",
             "chk ctr 0:time=2; to_turn 0; chk ctr 0:time=1; recover",
             "chk zone 0=S",
         ),
         (
             record!("1732cd31-1393-426f-a2fe-9b6b3f27136b"),
             "any; 0H Durkwood Baloth; 0B Forest; 0H Reality Ripple; 0B Island*2; libs Island*7",
-            "pay 1",
+            "req; exile_hand 0; pay 1",
             "to_turn 0; to_turn 0; to_turn 0; to_turn 0",
             "chk has_kw 0=haste; settle_stack; chk zone 0=B; chk has_kw 0=haste; \
              play 2 t=0 pay=3,4 check; chk phased 0=y; to_turn 0; chk phased 0=n; chk no_kw 0=haste",
         ),
         (
+            record!("54e2d2ff-51d2-48a5-ab2e-7d9de8c78b7e"),
+            "any; 0H Epochrasite; 0B Island*2; 0H Lightning Bolt; 0B Mountain; libs Island*7",
+            "play 0 pay=1,2 check; chk ctr 0:+1=0; play 3 t=0 pay=4 check",
+            "chk ctr 0:time=3; chk has_kw 0=suspend; recover; to_turn 0; to_turn 0",
+            "settle_stack; chk ctr 0:+1=3; chk has_kw 0=haste; chk no_kw 0=suspend",
+        ),
+        (
             record!("1773c4e8-dc08-482a-9f26-30ef96c5b200"),
             "any; 0H Inspiring Refrain; 0B Island*3; libs Island*7",
-            "pay 1,2,3",
+            "req; exile_hand 0; pay 1,2,3",
             "to_turn 0; to_turn 0",
             "settle_stack; chk zone 0=E; chk ctr 0:time=3",
         ),
@@ -223,8 +230,7 @@ fn suspend_from_hand_and_resolving_spell() {
             &[card, record!("504d5c29-7c37-4c31-8549-2a49eeef74c8")],
             board,
         );
-        exec(&mut g, "req; exile_hand 0");
-        exec(&mut g, payment);
+        exec(&mut g, exile);
         exec(&mut g, "req; chk zone 0=E");
         assert!(
             g.observe_seat(1)
@@ -243,4 +249,44 @@ fn suspend_from_hand_and_resolving_spell() {
         exec(&mut g, "req");
         exec(&mut g, outcome);
     }
+}
+
+/// CR 614.12, 400.7d: the incoming controller cast this card from their hand.
+#[test]
+fn cast_from_own_hand_entry() {
+    mtg_witness::run(
+        &[record!("0b7e950a-89e1-4ec4-94af-5af2f1252b12")],
+        "any; 0H Patched Plaything; 0B Plains*3; libs Island*4",
+        "play 0 pay=1,2,3 check",
+        "ctr 0:-1=2",
+    );
+}
+
+/// CR 701.56a, 603.3, 608.2c: an empty selection still draws, and
+/// drawing finishes before a last-counter trigger goes on the stack.
+#[test]
+fn time_travel() {
+    const SEARCH: &str = record!("9cdc9f99-c6fa-40cd-90b0-e47d43a8cc3c");
+    const WIBBLY: &str = record!("5207621d-aecf-40ae-8108-2bd571e3a427");
+    const BEETLE: &str = record!("247a0c13-c611-4c00-bedf-ecf7ea6bb956");
+    mtg_witness::run_cases(&[
+        (
+            "time travel then draw",
+            &[
+                WIBBLY,
+                SEARCH,
+                record!("29062094-594d-4557-9496-11a15d7e3bb0"),
+            ],
+            "any; 0H Search for Tomorrow; 0B Forest; 0H Wibbly-wobbly, Timey-wimey*2; 0B Island*4; 0B Time Bomb; 1B Time Bomb; libs Island*8",
+            "req; exile_hand 0; pay 1; to_main 0; play 2 pay=4,5 prio; choice; pick -; req; chk hand 0=3; chk ctr 0:time=1; play 3 pay=6,7 prio; choice; chk offer_slot 0=0..2; pickc 0,8; choice; inst 1; choice; inst 0; req",
+            "hand 0=3; ctr 0:time=0; ctr 8:time=2; ctr 9:time=1; stack=1; zone 3=G0",
+        ),
+        (
+            "combat damage",
+            &[BEETLE, SEARCH],
+            "any; 0H Search for Tomorrow; 0B Forest; 0B Time Beetle; libs Island*8",
+            "req; exile_hand 0; pay 1; to_turn 0; to Attackers; atk 2->1; to_choice; pickc 0; choice; inst 1; to_choice; cast 0; pay -; req",
+            "zone 0=S; stack=1",
+        ),
+    ]);
 }

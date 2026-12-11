@@ -421,6 +421,14 @@ fn control_objects(txn: &RulesTxn, task: &Task, set: &SetExpr) -> Result<Vec<Obj
     Ok(match set {
         SetExpr::Captured {} => txn.resolution_capture_members(frame)?,
         SetExpr::Matching { zone, filter } => txn.bound_set(task, zone, filter)?,
+        // The checker proves that each part names a distinct public zone.
+        SetExpr::Union { parts } => {
+            let mut objects = vec![];
+            for part in parts {
+                objects.extend(txn.control_objects(task, part)?);
+            }
+            objects
+        }
         SetExpr::Revealed {
             var,
             filter,
@@ -1044,14 +1052,30 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
             ),
         ));
     }
-    if let Some((_, remaining)) = task.single_pick() {
+    if let Some((_, remaining, minimum, maximum)) = task.object_pick(txn.node_at(task)?.0) {
         let candidates: Vec<_> = remaining
             .iter()
             .copied()
             .filter(|object| txn.current(*object).is_ok())
+            .map(|object| Candidate::Object { object })
             .collect();
-        return Ok((!candidates.is_empty())
-            .then(|| txn.pick_objects(player, Reason::ResolveObjectChoice, candidates, 1)));
+        let maximum = maximum.min(candidates.len());
+        let bound = |n| u32::try_from(n).map_err(|_| "too many public candidates");
+        return Ok(if candidates.is_empty() {
+            None
+        } else {
+            Some(txn.pick(
+                player,
+                if minimum == 0 {
+                    Reason::ResolveEntityChoice
+                } else {
+                    Reason::ResolveObjectChoice
+                },
+                candidates,
+                bound(minimum)?,
+                bound(maximum)?,
+            ))
+        });
     }
     Ok(Some(txn.pick_flags(
         player,
@@ -1087,7 +1111,7 @@ fn still_offered(txn: &RulesTxn, task: &Task) -> Result<bool, String> {
         // a time; one that has left the game since the choice began is
         // passed over, not offered. A single pick offers its current
         // candidates as a whole.
-        (Stage::Ask(AskKind::Pick { remaining, .. }), _) if task.single_pick().is_none() => {
+        (Stage::Ask(AskKind::Pick { remaining, .. }), node) if task.object_pick(node).is_none() => {
             Ok(remaining
                 .last()
                 .is_some_and(|object| txn.current(*object).is_ok()))
@@ -1148,7 +1172,8 @@ fn object_payment_candidates(
 }
 
 fn kernel_choice_context(txn: &RulesTxn, task: &Task) -> Result<(u32, Option<ObjectId>), String> {
-    Ok((txn.node_at(task)?.1, task.candidate()))
+    let (node, block) = txn.node_at(task)?;
+    Ok((block, task.candidate(node)))
 }
 
 fn kernel_charge(txn: &RulesTxn) -> usize {
