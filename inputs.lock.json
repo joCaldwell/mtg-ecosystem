@@ -31,10 +31,10 @@
       "captured": "2026-12-08",
       "usedBy": "R7 archive writer and rules citations"
     },
-    "oracle-ast-cap105-cut1-20261106.jsonl": {
-      "sha256": "29ab0667ae89f653fdf60c260fc89face19e3989de143310497da71fc96d610e",
-      "bytes": 435002052,
-      "origin": "Frozen parser cut with header SHA-256 778620148e3c4c312c7edfa8d371560d6b9ecc218bf25eef1e37e34ce9803497",
+    "oracle-ast-cap105-cut2-20261106.jsonl": {
+      "sha256": "a6f940f160edd1874adeec66f380d240ca03341c932ee2f20e35cde12992405b",
+      "bytes": 435067323,
+      "origin": "Frozen parser cut with header SHA-256 990428b3aa4ef7199e14496e7a0136668ceb94ee8eddc1cfeff29000128ae047",
       "captured": "2026-12-10",
       "usedBy": "Registered archive admission, witnesses and cut comparisons"
     },

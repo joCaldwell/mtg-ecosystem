@@ -22,7 +22,7 @@ const deck: GameDeck = { deck_id: 1, revision: 2, sha256: "c".repeat(64), cards:
 const readStdin = `let data='';process.stdin.on('data',chunk=>data+=chunk);process.stdin.on('end',()=>{const r=JSON.parse(data);`;
 const decks = Array.from({ length: 4 }, () => ({ cards: deck.cards, fill: false }));
 const answer = (seats: string) => `console.log(JSON.stringify({version:1,status:'answered',profile:r.profile,engine_build_id:r.engine_build_id,server_build_id:r.server_build_id,catalog_sha256:r.catalog_sha256,seats:${seats}}));});`;
-const accepted = answer(`r.decks.map(d=>({status:'admitted',deck:{commander:d.commander,cards:d.cards}}))`);
+const accepted = answer(`r.decks.map(d=>({status:'admitted',deck:{commanders:d.commanders,cards:d.cards}}))`);
 
 async function admissionFixture(source: string) {
   const path = await mkdtemp(join(tmpdir(), "native-admission-"));
@@ -41,10 +41,10 @@ test("native admission enforces exact process transport, role rejections, fail-c
     await assert.rejects(ok.adapter.ensure({} as never, new AbortController().signal), /not qualified/);
   } finally { await ok.close(); }
 
-  // Multiple commanders / companion rejected before spawning
+  // A third commander / companion rejected before spawning
   const unused = createNativeAdmission("/does-not-exist", identity), sig = new AbortController().signal;
-  const seat2 = (role: "commander" | "companion") => decks.map((d, i) => i === 2 ? { ...d, cards: [...d.cards, { oracle_id: "other", role, quantity: 1 }] } : d);
-  assert.deepEqual(await unused.admit(seat2("commander"), sig), { state: "unsupported", code: "multiple_commanders", seat: 2 });
+  const seat2 = (role: "commander" | "companion", extra = 1) => decks.map((d, i) => i === 2 ? { ...d, cards: [...d.cards, ...Array.from({ length: extra }, (_, n) => ({ oracle_id: `other-${n}`, role, quantity: 1 }))] } : d);
+  assert.deepEqual(await unused.admit(seat2("commander", 2), sig), { state: "unsupported", code: "deck", seat: 2 });
   assert.deepEqual(await unused.admit(seat2("companion"), sig), { state: "unsupported", code: "companion", seat: 2 });
 
   // Rejection, identity drift, deck substitution, oversized stdout, stderr leakage, malformed JSON
@@ -82,8 +82,8 @@ function nativeFixture() {
   const source = JSON.parse(execFileSync(executable!, ["lifecycle-profile", "commander-foundations-v1"], { encoding: "utf8" }));
   const id: GameIdentity = { profile: source.profile, catalog_sha256: source.catalog_sha256, engine_build_id: source.engine_build_id, server_build_id: source.server_build_id };
   const directory = mkdtempSync(join(process.env.MULTIVERSE_TEST_NATIVE_EVIDENCE_DIRECTORY ?? tmpdir(), "multiverse-native-lifecycle-"));
-  const selected = source.decks[0] as { commander: string; cards: { oracle_id: string; count: number }[] };
-  const capture = { deck_id: 1, revision: 1, cards: selected.cards.map(c => ({ oracle_id: c.oracle_id, quantity: c.count, role: c.oracle_id === selected.commander ? "commander" as const : "card" as const })).sort((a, b) => a.oracle_id.localeCompare(b.oracle_id)) };
+  const selected = source.decks[0] as { commanders: string[]; cards: { oracle_id: string; count: number }[] };
+  const capture = { deck_id: 1, revision: 1, cards: selected.cards.map(c => ({ oracle_id: c.oracle_id, quantity: c.count, role: selected.commanders.includes(c.oracle_id) ? "commander" as const : "card" as const })).sort((a, b) => a.oracle_id.localeCompare(b.oracle_id)) };
   const human = { ...capture, sha256: createHash("sha256").update(JSON.stringify(capture)).digest("hex") };
   const game: GameRecord = { id: randomBytes(16).toString("hex"), deck: human, bots: [human, human, human], identity: id, state: "provisioning", pause: null, outcome: null, created_at: Date.now(), updated_at: Date.now(), human_waiting_since: null, consumers_stopped: false };
   const wrapper = join(directory, "native-0022"), quoted = "'" + executable!.replaceAll("'", String.fromCharCode(39, 92, 39, 39)) + "'";

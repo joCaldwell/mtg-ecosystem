@@ -38,7 +38,7 @@ impl AnalyticsDeck {
             *cards.entry(card.oracle_id.clone()).or_default() += u64::from(card.count);
         }
         Self {
-            commanders: vec![deck.commander.clone()],
+            commanders: deck.commanders.clone(),
             cards,
         }
     }

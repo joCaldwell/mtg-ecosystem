@@ -386,7 +386,10 @@ export type Cost =
    * you control. `exile`: the beheld card or permanent is exiled as part of the cost. */
   | { cost: "behold"; quality: ObjectFilter; count: Amount; exile?: true }
   | { cost: "blight"; amount: Amount }
-  | { cost: "get-counters"; counter: CounterSpec; count: Amount };
+  | { cost: "get-counters"; counter: CounterSpec; count: Amount }
+  /** "Reveal the player you chose": make the earlier secret choice of a
+   * player public (CR 701.20a reveals a choice the way it reveals a card). */
+  | { cost: "reveal-chosen-player" };
 
 // ---------------------------------------------------------------------------
 // Triggers
@@ -907,6 +910,9 @@ export type Effect = EffectBase &
      * measured again when legality is rechecked on resolution (608.2b). */
     | { effect: "declare-target"; what: ObjectRef | PlayerRef; asOf?: AnnouncementTime }
     | { effect: "choose-object"; who: PlayerRef; what: ObjectRef | PlayerRef;
+        /** "Secretly choose an opponent": the choice stays hidden from the
+         * other players until it is revealed (CR 101.1, 701.20a). */
+        secret?: true;
         /** CR 110.4, 205.2b, 608.2d: at most one from the pool per permanent
          * type, with the same multitype permanent eligible for multiple types. */
         perPermanentType?: { skipMissing: true; sameObjectForMultipleTypes: true; types?: string[] } }
@@ -1247,9 +1253,14 @@ export type Effect = EffectBase &
      * of the same ability named ("if it had counters on it, put those
      * counters on …"); that antecedent is not resolved here. */
     | { effect: "put-counters-of"; counters: { of: ObjectRef } | { ref: "those-counters"; scope: "contextual" }
+        /** "the same number and kind of counters": as many of each kind as
+         * the triggering event put on its object (CR 122.1, 603.2). */
+        | { ref: "same-number-and-kind"; scope: "trigger-event" }
         /** Pick one counter kind already on that object, then optionally add
          * one more of that kind. No kind is available on an empty object. */
-        | { of: ObjectRef; select: "one-existing-counter-kind"; placement: "optional"; phaseOrder: "choose-all-then-place" }; on: ObjectRef }
+        | { of: ObjectRef; select: "one-existing-counter-kind"; placement: "optional"; phaseOrder: "choose-all-then-place" }; on: ObjectRef;
+        /** The printed actor ("they put …", "you may put …"); absent, you. */
+        who?: PlayerRef }
     /** CR 122.5: remove counters from `from`, then put them onto `to`. If either
      * half is impossible nothing moves. `"any"` is any kind of counter; with a
      * count of 1 the kind is chosen on resolution, with "all" every kind moves. */
@@ -1442,6 +1453,9 @@ export type Effect = EffectBase &
      * picks one of two printed option words that have no rules meaning of
      * their own; later text tests who chose which (CR 608.2d, 607.2d). */
     | { effect: "choose-option"; who: PlayerRef; options: [string, string] }
+    /** "Choose left or right": `who` picks a seat direction that later
+     * "chosen direction" references read (CR 101.4). */
+    | { effect: "choose-direction"; who: PlayerRef }
   );
 
 /** "One [category] with another": one chosen word of the category is
@@ -1953,6 +1967,11 @@ export type CombatRule = { condition?: Condition; conditionKind?: "if" | "unless
   | { rule: "all-of"; rules: CombatRule[] }
 );
 
+/** The direction a "choose left or right" instruction of this object chose:
+ * its most recent one ("the last chosen direction") or the one this
+ * resolution made ("the chosen direction"). */
+export type SeatDirectionRef = "chosen" | "last-chosen";
+
 /** Restrictions and requirements on a player's attack or block declaration
  * as a whole (CR 508.1c–d, 509.1b–c), not on particular creatures. */
 export type PlayerCombatRule =
@@ -1965,7 +1984,10 @@ export type PlayerCombatRule =
   | { rule: "block-limit"; maximum: Amount }
   /** CR 508.1c, 802.3a: the player can't declare more than this many
    * attackers; with `defenders`, only creatures attacking one of them count. */
-  | { rule: "attack-limit"; maximum: Amount; defenders?: CombatDefender[] };
+  | { rule: "attack-limit"; maximum: Amount; defenders?: CombatDefender[] }
+  /** CR 508.1c: "may attack only X and Y": the player's creatures can't
+   * attack any defender other than these. */
+  | { rule: "attack-only"; defenders: CombatDefender[] };
 
 /** CR 609.4, 702.11b–e, 702.18a: the listed permanents and players can be
  * chosen as targets of spells and abilities as though they didn't have the
@@ -3167,9 +3189,11 @@ export type PlayerRef =
   /** A definite description of one player among all players: "the player
    * with the most life", "the player who controls the most creatures". It
    * denotes the single player matching `filter` when the instruction is
-   * carried out, and no player when none or several do; it chooses nobody
-   * (a printed tie-break would be a separate instruction). */
-  | { player: "definite"; filter: PlayerFilter }
+   * carried out, and no player when none or several do; it chooses nobody.
+   * `tieChooser`: the printed tie rule ("If two or more players are tied
+   * for lowest life total, you choose one of them"): with several matching
+   * players that player picks one of them instead. */
+  | { player: "definite"; filter: PlayerFilter; tieChooser?: PlayerRef }
   /** The printed chosen/last-chosen participant. May refer to an announced
    * target, a resolution choice, or a linked pre-entry choice; this node
    * never chooses a new player or guesses the originating ability. */
@@ -3187,7 +3211,14 @@ export type PlayerRef =
   /** CR 506.2: during the combat phase the active player is the attacking
    * player. "The/that attacking player" is that player, wherever the
    * wording appears in a combat-related trigger or effect. */
-  | { player: "attacking-player" };
+  | { player: "attacking-player" }
+  /** "the next player in the chosen direction": the player seated next to
+   * the player the enclosing instruction or rule is about ("each player
+   * gains control of … controlled by the next player …"), going left or
+   * right as this object's direction choice named (CR 101.4). "the nearest
+   * opponent in the last chosen direction" is the first opponent of that
+   * player met going that way. */
+  | { player: "in-direction"; seat: "next-player" | "nearest-opponent"; direction: SeatDirectionRef };
 
 /** Existence of a positive actual damage event involving the candidate,
  * never damage currently marked or life lost (CR 120.3/7). Query operands
@@ -3378,7 +3409,12 @@ export type ObjectRef =
   | { ref: "haunted-creature" }
   | { ref: "equipped" | "enchanted"; noun: string }         // "equipped creature"
   /** "fortified land": the land this Fortification is attached to (CR 301.6, 301.5f). */
-  | { ref: "fortified"; noun: "land" };
+  | { ref: "fortified"; noun: "land" }
+  /** "the creature with the least power": the one object matching `filter`
+   * (whose value equals the extremum, CR 107.2). `tieChooser`: the printed
+   * tie rule ("If two or more creatures are tied for least power, you choose
+   * one of them"): with several matching objects that player picks one. */
+  | { ref: "extremum"; filter: ObjectFilter; tieChooser?: PlayerRef };
 
 /**
  * Structured card/object filter. All fields and ordinary array entries are
@@ -3911,7 +3947,10 @@ export type Amount =
   | { amount: "that-much" }
   /** "a third of their life, rounded up": one third of `of`, rounded in the
    * stated direction (CR 107.1a); `exact` as for `half`. */
-  | { amount: "third"; of: Amount; round: "up" | "down" | "exact" };
+  | { amount: "third"; of: Amount; round: "up" | "down" | "exact" }
+  /** "the greatest power among those creatures": the extremum over the
+   * objects an earlier clause identified (CR 107.2). */
+  | { amount: "referenced-extremum"; extremum: "maximum" | "minimum"; attribute: "power" | "toughness" | "mana-value"; among: ObjectRef };
 
 /** A count taken for one candidate player of a per-player extremum. `of`
  * has no controller or actor of its own; the candidate supplies it. */
