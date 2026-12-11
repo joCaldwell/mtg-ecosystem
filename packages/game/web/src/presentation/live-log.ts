@@ -1,6 +1,6 @@
 import type { Observation } from '@multiverse/game-server-sdk';
 import type { PlayFace, PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
-import { facePair } from '@multiverse/game-ui/badges';
+import { facePair, rollLine } from '@multiverse/game-ui/badges';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { faceOf, printedCards, publicZoneImages, seatHandle, seatTones, type CardImages, type TokenPrintings, type View } from './live-play.ts';
 
@@ -472,18 +472,9 @@ function rolls(lines: Lines, view: View, rolled: number): number {
   for (const outcome of view.random_outcomes ?? []) {
     if (outcome.id <= rolled) continue;
     high = Math.max(high, outcome.id);
-    if (outcome.kind === 'coin') {
-      const n = outcome.coins.length;
-      if (!n) continue;
-      const faces = outcome.coins.map((c) => `${c.heads ? 'heads' : 'tails'}${c.won == null ? '' : c.won ? ' (won)' : ' (lost)'}`).join(', ');
-      lines.add(outcome.player, [`Flipped ${n === 1 ? 'a coin' : `${n} coins`}: ${faces}`], {}, outcome.turn);
-    } else {
-      const n = outcome.dice.length;
-      if (!n) continue;
-      const sides = new Set(outcome.dice.map((d) => d.sides));
-      const dice = sides.size === 1 ? `${n === 1 ? 'a ' : n}d${outcome.dice[0]!.sides}` : outcome.dice.map((d) => `d${d.sides}`).join(', ');
-      lines.add(outcome.player, [`Rolled ${dice}: ${outcome.dice.map((d) => d.natural).join(', ')}`], {}, outcome.turn);
-    }
+    const roll = outcome.kind === 'coin' ? { kind: 'coin' as const, coins: outcome.coins }
+      : { kind: 'dice' as const, dice: outcome.dice.map((d) => ({ sides: d.sides, value: d.natural })) };
+    if (roll.kind === 'coin' ? roll.coins.length : roll.dice.length) lines.add(outcome.player, [rollLine(roll)], {}, outcome.turn);
   }
   return high;
 }
