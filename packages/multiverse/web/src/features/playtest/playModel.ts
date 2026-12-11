@@ -249,6 +249,12 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
         : null,
       attachments: tucked.map(card),
     };
+    // An ability on the stack shows its source's art and name, as live does.
+    if (obj.ability) {
+      const source = playFace(tc, obj.face), activated = obj.ability.kind === "activated";
+      return { ...shown, face: { name: `${source.name}: ${activated ? "ability" : "trigger"}`, image: source.image, manaCost: null,
+        typeLine: activated ? "Activated ability" : "Triggered ability", text: obj.ability.text, stats: null }, otherFace: null, facts: [] };
+    }
     // Exiled face down, it has no characteristics; its owner may look at it.
     return zone === "exile" && obj.face_down ? exiledFaceDown(shown, true) : shown;
   }
