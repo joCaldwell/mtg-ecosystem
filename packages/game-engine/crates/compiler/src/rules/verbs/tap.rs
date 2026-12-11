@@ -51,7 +51,14 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
             },
         }));
     }
-    let slot = printed_target(cx, what, TargetRequirement::Permanent)?;
+    let slot = match referent::pronoun(cx, what)? {
+        Some(SetExpr::One {
+            object: Ref::Target { slot },
+        }) => slot,
+        // CR 608.2c: the object the pronoun names.
+        Some(what) => return Ok(cx.act(Verb::Tap { what })),
+        None => printed_target(cx, what, TargetRequirement::Permanent)?,
+    };
     Ok(Instruction::tap_target(slot, cx.source_block))
 }
 

@@ -381,6 +381,8 @@ pub(super) struct HistoryContext<'a> {
     pub candidate: Option<ObjectId>,
     pub candidate_controller: Option<PlayerId>,
     pub event_player: Option<PlayerId>,
+    /// CR 608.2h: the member a player filter is testing.
+    pub bound_player: Option<PlayerId>,
     pub event: Option<&'a HistoryId>,
     pub cast: Option<StackId>,
     pub staged_cast: Option<&'a StackInstance>,
@@ -394,6 +396,7 @@ impl HistoryContext<'_> {
             candidate: None,
             candidate_controller: None,
             event_player: None,
+            bound_player: None,
             event: None,
             cast: None,
             staged_cast: None,
@@ -408,6 +411,7 @@ impl HistoryContext<'_> {
             HistoryPlayer::Opponents => player != self.controller,
             HistoryPlayer::EventPlayer => Some(player) == self.event_player,
             HistoryPlayer::CandidateController => Some(player) == self.candidate_controller,
+            HistoryPlayer::BoundVar { .. } => Some(player) == self.bound_player,
         }
     }
 }
