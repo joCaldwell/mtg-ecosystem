@@ -373,16 +373,15 @@ pub(super) fn lower_move_exile(
     effect: &ast::EffectCreateReplacement,
 ) -> Result<Instruction, Failure> {
     let subject = move_exile(effect).map_err(|code| step("create-replacement", code))?;
-    if matches!(subject, MoveExile::CastSpell) {
-        return lower_graveyard_exile(cx);
-    }
-    uncounted(cx)?;
-    if cx.context != Context::Spell {
-        return Err(step("create-replacement", "move_context"));
+    if !matches!(subject, MoveExile::CastSpell) {
+        uncounted(cx)?;
+        if cx.context != Context::Spell {
+            return Err(step("create-replacement", "move_context"));
+        }
     }
     let mut producer = None;
     let filter = match subject {
-        MoveExile::CastSpell => unreachable!(),
+        MoveExile::CastSpell => return lower_graveyard_exile(cx),
         MoveExile::Matching(filter) => crate::operands::lower_declaration_filter(filter)?,
         MoveExile::DealtThisWay(filter) => {
             // CR 608.2c: only the immediately preceding damage action in

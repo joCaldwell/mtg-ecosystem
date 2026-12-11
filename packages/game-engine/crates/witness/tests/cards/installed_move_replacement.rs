@@ -163,6 +163,16 @@ fn move_filters_and_private_library_top_permissions() {
             "private 0=1; can_cast 2=n; zone 1=B",
         ),
         (
+            "CR 601.2g: paying with the grantor ends the look without undoing the cast",
+            &[
+                record!("994bc16d-fdc6-475c-96df-beeb4d5aa03e"),
+                record!("68e1f7e0-a9b3-437f-8086-0c0cb85f2880"),
+            ],
+            "any; 0B Mystic Forge; 0L Sol Ring; 0L Island; 0B Krark-Clan Ironworks",
+            "cast 1; mana 3; pickc 0; req; restore; finish; settle",
+            "zone 0=G0; zone 1=B; private 0=0",
+        ),
+        (
             "CR 305.1: the permission applies to the top land only",
             &[record!("927fb139-0493-48be-8cc4-2c7d854d6a55")],
             "any; 0B Radha, Heart of Keld; 0L Forest; 0L Island",

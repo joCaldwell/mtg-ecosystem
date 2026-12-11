@@ -691,7 +691,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                 ))
                 || cast.origin.is_spell() != top.kind.is_spell()
                 || !valid_graveyard_slot
-                || cast.look_tops != txn.look_tops(prior_top)?
+                || !txn.valid_look_tops(&cast.look_tops, prior_top, &cast.mana_activations)?
                 || cast.stack_id != top.id
                 || cast.original_object.card != top.source_id()?.card
                 || if cast.origin.is_spell() {

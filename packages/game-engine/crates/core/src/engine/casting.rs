@@ -1852,12 +1852,14 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
         }
     };
     // CR 601.2i, 601.3: a completed cast is not proposed again. Once a
-    // static permission's source has left, nothing reads it as a source,
-    // so its filter is read on the spell alone.
+    // static permission's source has left, read its filter on the spell
+    // alone. A top-card permission may itself be sacrificed to pay for
+    // the spell after the proposal has moved it out of the library.
     let permission = permission.map(|mut permission| {
         if let PlayScope::Rule(rule_source, Scope::Matching { filter, .. }) = permission.scope
             && txn.current(*rule_source).is_err()
-            && txn.stack_entry_complete(entry)
+            && (txn.stack_entry_complete(entry)
+                || matches!(permission.origin, PlayOrigin::Zone(PlayZone::OwnLibraryTop)))
         {
             permission.scope = PlayScope::Filter(filter);
         }

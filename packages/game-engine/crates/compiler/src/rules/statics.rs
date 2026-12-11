@@ -2390,6 +2390,10 @@ fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbilit
             None,
         ));
     }
+    if matches!(from.as_deref(), Some(ast::CardPlayInstructionFrom::ZoneRef(zone)) if zone.zone == ast::Zone::Library)
+    {
+        return Err(gap("play-permission:library-scope"));
+    }
     if *action != ast::CardPlayInstructionAction::Cast {
         return Err(gap("play-permission:action"));
     }

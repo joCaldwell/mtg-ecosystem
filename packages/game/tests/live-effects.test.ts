@@ -49,6 +49,11 @@ test('every effect arm is said from its structure', () => {
 
   const exiled = say(effect('move_replacement', { affects: { scope: 'target', target: target('a') }, from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead: { to: 'exile' } }));
   assert.equal(exiled.text, 'If it would die, exile it instead');
+  const dies = { from: { zone: 'battlefield' }, to: { zone: 'graveyards' }, instead: { to: 'exile' } } as const;
+  const filter = [{ atom: 'type', kind: 'creature' }] as const;
+  assert.equal(say(effect('move_replacement', { ...dies, affects: { scope: 'matching', filter: [...filter] } })).affects, 'creatures');
+  const hit = say(effect('move_replacement', { ...dies, affects: { scope: 'captured', objects: [target(null), target('a')], filter: [...filter] } }));
+  assert.equal(hit.affects, 'creatures dealt damage this way');
   assert.equal(say(effect('move_replacement', { affects: { scope: 'target', target: target('a') }, from: { zone: 'battlefield' }, to: { zone: 'anywhere' }, instead: { to: 'owner_hand' } })).text,
     'If it would leave the battlefield, return it to its owner’s hand instead');
   assert.equal(say(effect('move_replacement', { affects: { scope: 'target', target: target('a') }, from: { zone: 'anywhere' }, to: { zone: 'graveyard', of: { player: 'owner_of', object: { ref: 'source' } } }, instead: { to: 'exile_until_source_leaves' } })).text,

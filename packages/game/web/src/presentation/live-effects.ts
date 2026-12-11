@@ -159,7 +159,7 @@ function effectBody(effect: VisibleEffect, names: EffectNames, source: string): 
       const scope = effect.affects;
       const label = text ?? fallback('Replacement', source);
       if (scope.scope === 'target') return { text: label, ...one(scope.target) };
-      const noun = nounPhrase(scope.filter, 'creatures', names, effect.origin.controller);
+      const noun = nounPhrase(scope.filter, 'permanents', names, effect.origin.controller);
       if (scope.scope === 'matching') return { text: label, affects: noun, table: true };
       const cards = scope.objects.flatMap(target => target.current ? [target.current] : []);
       return { text: label, affects: noun && `${noun} dealt damage this way`, cards };
@@ -473,7 +473,7 @@ const PLURAL: Record<CardKind, string> = {
 /** A plural noun phrase for a simple predicate ("green creatures", "instant
  * or sorcery spells"), or null for any atom it cannot say exactly. `base`
  * is the noun when no card type is named. */
-export function nounPhrase(pred: Pred, base: 'sources' | 'creatures' | 'spells' | 'spell' | 'cards', names: EffectNames, controller: number): string | null {
+export function nounPhrase(pred: Pred, base: 'sources' | 'creatures' | 'permanents' | 'spells' | 'spell' | 'cards', names: EffectNames, controller: number): string | null {
   const before: string[] = [], subtypes: string[] = [], after: string[] = [], kinds: CardKind[] = [];
   let either: readonly CardKind[] | null = null, token = false;
   for (const atom of pred) {
@@ -517,8 +517,8 @@ export function nounPhrase(pred: Pred, base: 'sources' | 'creatures' | 'spells' 
   const head = [...subtypes, ...(either !== null ? [alternatives(either)] : []), ...kinds];
   const last = kinds.at(-1);
   const noun = token ? [...head, 'tokens'].join(' ')
-    : (base === 'sources' || base === 'creatures') && last && either === null ? [...subtypes, ...kinds.slice(0, -1), PLURAL[last]].join(' ')
-    : base === 'sources' && either !== null && !kinds.length && !subtypes.length ? alternatives(either.map((kind) => PLURAL[kind]))
+    : (base === 'sources' || base === 'creatures' || base === 'permanents') && last && either === null ? [...subtypes, ...kinds.slice(0, -1), PLURAL[last]].join(' ')
+    : (base === 'sources' || base === 'permanents') && either !== null && !kinds.length && !subtypes.length ? alternatives(either.map((kind) => PLURAL[kind]))
     : [...head, base].join(' ');
   return [...before, noun, ...after].join(' ');
 }

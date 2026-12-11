@@ -407,8 +407,7 @@ impl RulesTxn {
         player_entity(self, viewer, target)
     }
 
-    // CR 400.2, 401.2, 402.3: own hand is visible; all libraries and other
-    // hands remain hidden. https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+    // CR 401.5: privately record the current tops before announcing an action.
     #[inline]
     pub(in crate::engine) fn look_tops(
         &self,
@@ -417,6 +416,18 @@ impl RulesTxn {
         look_tops(self, prior)
     }
 
+    #[inline]
+    pub(in crate::engine) fn valid_look_tops(
+        &self,
+        saved: &[(PlayerId, ObjectId)],
+        prior: Option<(PlayerId, ObjectId)>,
+        mana: &[ManaActivationReceipt],
+    ) -> Result<bool, String> {
+        valid_look_tops(self, saved, prior, mana)
+    }
+
+    // CR 400.2, 401.2, 402.3: library and other hand cards need a disclosure.
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
     pub(in crate::engine) fn visible_to(&self, viewer: PlayerId, object: &Object) -> bool {
         visible_to(self, viewer, object)
@@ -1153,13 +1164,7 @@ fn look_tops(
     for (source, effect) in txn.battlefield_statics(None)? {
         let player = source.controller;
         if grants(effect) && txn.is_live(player) {
-            let top = prior
-                .filter(|(owner, _)| *owner == player)
-                .map(|(_, id)| id)
-                .or_else(|| {
-                    txn.top_library_card(player)
-                        .and_then(|card| txn.object_id(card))
-                });
+            let top = announcement_top(txn, player, prior);
             if let Some(id) = top {
                 tops.push((player, id));
             }
@@ -1168,6 +1173,41 @@ fn look_tops(
     tops.sort_unstable();
     tops.dedup();
     Ok(tops)
+}
+
+fn announcement_top(
+    txn: &RulesTxn,
+    player: PlayerId,
+    prior: Option<(PlayerId, ObjectId)>,
+) -> Option<ObjectId> {
+    prior
+        .filter(|(owner, _)| *owner == player)
+        .map(|(_, id)| id)
+        .or_else(|| {
+            txn.top_library_card(player)
+                .and_then(|card| txn.object_id(card))
+        })
+}
+
+fn valid_look_tops(
+    txn: &RulesTxn,
+    saved: &[(PlayerId, ObjectId)],
+    prior: Option<(PlayerId, ObjectId)>,
+    mana: &[ManaActivationReceipt],
+) -> Result<bool, String> {
+    // A mana cost can sacrifice the look source or a permanent suppressing
+    // it. The journal authenticates the original grant in that case. Its
+    // saved boundary must still be the exact pre-announcement top.
+    if mana
+        .iter()
+        .any(|r| r.sacrificed || r.chosen_sacrifice.is_some())
+    {
+        return Ok(saved.windows(2).all(|w| w[0].0 < w[1].0)
+            && saved
+                .iter()
+                .all(|&(p, id)| announcement_top(txn, p, prior) == Some(id)));
+    }
+    Ok(saved == txn.look_tops(prior)?)
 }
 
 fn visible_tops(txn: &RulesTxn) -> Result<Vec<(PlayerId, ObjectId)>, String> {

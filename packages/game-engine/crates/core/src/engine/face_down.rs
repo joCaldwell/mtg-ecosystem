@@ -382,7 +382,7 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
     Ok(())
 }
 fn validate_special_payment(txn: &RulesTxn, payment: &SpecialPayment) -> Result<(), String> {
-    if payment.look_tops != txn.look_tops(None)?
+    if !txn.valid_look_tops(&payment.look_tops, None, &payment.receipts)?
         || payment.player.0 >= 4
         || payment.cost.generic.is_negative()
         || payment.receipts.iter().any(|r| r.player != payment.player)
