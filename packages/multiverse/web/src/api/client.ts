@@ -1,4 +1,4 @@
-import type { GameAdmission, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus } from "@multiverse/game/contracts";
+import type { GameAdmission, GameLaunchResult, GameRecord, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice } from "@multiverse/game/contracts";
 import type {
   CommandMeta,
   Focus as ServerFocus, FocusReport,
@@ -167,10 +167,13 @@ import { request } from "./transport.ts";
 type StateResponse = { state: DeckState; command?: CommandMeta };
 export type Outcome = "accept" | "reject";
 
+/** The games API names a deck's revision `expected_revision`. */
+const seatsBody = (seats: SeatChoice[]) => seats.map(seat => "precon" in seat ? seat : { deck_id: seat.deck_id, expected_revision: seat.revision });
 export const api = {
   /** `server_id` names one of the owner's servers; omitted, the site's own host. */
-  gameAdmission: (deck_id: number, expected_revision: number, server_id?: string) => request<{ admission: GameAdmission }>("POST", "/api/games/admission", { deck_id, expected_revision, ...(server_id ? { server_id } : {}) }),
-  launchGame: (deck_id: number, expected_revision: number, request_id: string, server_id?: string) => request<GameLaunchResult>("POST", "/api/games", { deck_id, expected_revision, request_id, ...(server_id ? { server_id } : {}) }),
+  gameAdmission: (seats: SeatChoice[], server_id?: string) => request<{ admission: GameAdmission }>("POST", "/api/games/admission", { seats: seatsBody(seats), ...(server_id ? { server_id } : {}) }),
+  launchGame: (seats: SeatChoice[], request_id: string, server_id?: string) => request<GameLaunchResult>("POST", "/api/games", { seats: seatsBody(seats), request_id, ...(server_id ? { server_id } : {}) }),
+  listPrecons: () => request<{ precons: PreconSummary[] }>("GET", "/api/games/precons"),
   listGames: () => request<{ games: GameRecord[] }>("GET", "/api/games"),
   getGame: (id: string, signal?: AbortSignal) => request<{ game: GameRecord }>("GET", `/api/games/${id}`, undefined, signal),
   resumeGame: (id: string) => request<GameLaunchResult>("POST", `/api/games/${id}/resume`, {}),

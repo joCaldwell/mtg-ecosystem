@@ -80,6 +80,8 @@ COPY --from=build /app/packages/game-server/sdk/generated ./packages/game-server
 COPY --from=build /app/packages/game/runtime-imports.json ./packages/game/runtime-imports.json
 COPY --from=build /app/packages/game/server ./packages/game/server
 COPY --from=build /app/packages/game/shared ./packages/game/shared
+# Bot precons (Pool B, MTGJSON; NOTICE beside it), read by game/server/precons.ts.
+COPY packages/game-engine/rl/data/poolb-decks.json packages/game-engine/rl/data/NOTICE* ./packages/game-engine/rl/data/
 # Pure public qualification boundary used by the product even with native off.
 COPY --from=build /app/packages/game/package.json ./packages/game/package.json
 COPY --from=build /app/packages/game/web/src/session/qualification.ts ./packages/game/web/src/session/qualification.ts

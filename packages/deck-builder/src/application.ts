@@ -36,6 +36,8 @@ export function applicationPorts(db: Database) {
       const cards = db.prepare("SELECT oracle_id, role, quantity FROM deck_cards WHERE deck_id=? AND maybe=0 ORDER BY oracle_id").all(deckId) as unknown as DeckCapture["cards"];
       return { deck_id: deckId, revision, cards };
     },
+    /** A card's printed name, if the local card table has it. Callers hold `sql`. */
+    cardName: (oracleId: string): string | undefined => (db.prepare("SELECT name FROM cards WHERE oracle_id=?").get(oracleId) as { name: string } | undefined)?.name,
     /** Self-hosted server records. Callers hold `sql` around each call. */
     servers: {
       /** Only the owner's UI session may host on a server; others see 404. */

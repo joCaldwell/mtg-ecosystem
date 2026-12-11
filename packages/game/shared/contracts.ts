@@ -1,10 +1,29 @@
 /** Product coordination DTOs, not replacements for native rules/SDK DTOs. */
+export type GameCards = ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
+/** One of the owner's decks at a revision. */
 export interface GameDeck {
   deck_id: number;
   revision: number;
-  cards: ReadonlyArray<{ oracle_id: string; role: "card" | "commander" | "companion"; quantity: number }>;
+  cards: GameCards;
   sha256: string;
 }
+/** A Pool B precon (`game-engine/rl/data/poolb-decks.json` id) as a bot
+ * plays it: the host replaced the cards it cannot play with basic lands. */
+export interface PreconDeck {
+  precon: number;
+  cards: GameCards;
+  sha256: string;
+}
+export type SeatDeck = GameDeck | PreconDeck;
+/** A seat's deck choice; seat 0, the human's, is always one of the owner's decks. */
+export type SeatChoice = { deck_id: number; revision: number } | { precon: number };
+/** A precon a bot can play, as the launch page lists it. */
+export interface PreconSummary { id: number; name: string; commanders: string[] }
+/** A seat's deck for admission; `fill`: a bot's precon, whose unplayable cards
+ * the host replaces with basic lands (game-server `bulk::fill`). */
+export interface AdmissionDeck { cards: GameCards; fill: boolean }
+/** An adapter's answer: supported carries each seat's deck as admitted. */
+export type NativeAdmission = Exclude<GameAdmission, { state: "supported" }> | { state: "supported"; identity: GameIdentity; decks: GameCards[] };
 export interface GameIdentity {
   catalog_sha256: string;
   profile: string;
@@ -13,13 +32,13 @@ export interface GameIdentity {
 }
 /** A deck card the engine cannot play yet; `reasons` are admit-client gap
  * codes (`code` or `code:reason_code`), at least one per card. */
-export interface UnplayableCard { oracle_id: string; reasons: string[] }
+export interface UnplayableCard { oracle_id: string; name?: string; reasons: string[] }
 export type GameAdmission =
   | { state: "not_checked" | "checking" }
   | { state: "stale_revision"; current_revision: number }
   | { state: "unavailable"; reason: "native_unconfigured" | "native_unavailable" | "identity_mismatch" | "session_incomplete" }
-  | { state: "unsupported"; code: "deck" | "multiple_commanders" | "companion" | "catalog"; unplayable?: UnplayableCard[]; deck_issues?: string[] }
-  | { state: "supported"; identity: GameIdentity; deck_sha256: string; launch_ready: boolean };
+  | { state: "unsupported"; code: "deck" | "multiple_commanders" | "companion" | "catalog"; seat: 0 | 1 | 2 | 3; unplayable?: UnplayableCard[]; deck_issues?: string[] }
+  | { state: "supported"; identity: GameIdentity; launch_ready: boolean };
 export type GameOutcome = { kind: "win"; winner: 0 | 1 | 2 | 3 } | { kind: "draw" };
 /** `owner_paused`: the owner paused the games on a self-hosted server; like
  * host absence it counts toward neither lifetime nor think time.
@@ -27,8 +46,14 @@ export type GameOutcome = { kind: "win"; winner: 0 | 1 | 2 | 3 } | { kind: "draw
 export type GamePause = "consumer_failed" | "human_timeout" | "native_unavailable" | "identity_mismatch" | "lifetime_exceeded" | "owner_paused" | "owner_ended";
 export interface GameRecord {
   id: string;
+  /** The human's deck, seat 0. */
   deck: GameDeck;
+  /** Seats 1-3. */
+  bots: [SeatDeck, SeatDeck, SeatDeck];
   identity: GameIdentity;
+  /** The match's own catalog, as its host first reported it; under the
+   * dynamic profile it is the projection of the four decks, not `identity`'s. */
+  catalog_sha256?: string;
   state: "provisioning" | "active" | "paused" | "completed" | "interrupted";
   pause: GamePause | null;
   outcome: GameOutcome | null;
@@ -62,6 +87,8 @@ export type GameStopTarget = Pick<GameRecord, "id" | "identity" | "server">;
 /** `consumers` is seats 1-3, which the native worker plays. No credential is returned by status. */
 export interface NativeGameStatus {
   identity: GameIdentity;
+  /** The match's own catalog (seat file, manifest and resume). */
+  catalog_sha256: string;
   consumers: readonly ["running" | "failed" | "stopped", "running" | "failed" | "stopped", "running" | "failed" | "stopped"];
   /** Stable across native recovery for the current human decision; a new
    * decision starts a new wait, polling/heartbeats never reset it. */
@@ -118,7 +145,8 @@ export interface NativeGameAdapter {
   proxy?(game: GameRecord, request: NativeGameProxyRequest, signal: AbortSignal): Promise<NativeGameProxyResponse>;
   /** True only after real durable create/recover + isolated bots + stop proof. */
   lifecycle_qualified: boolean;
-  admit(deck: GameDeck, signal: AbortSignal): Promise<GameAdmission>;
+  /** The pod, seat 0 first. */
+  admit(decks: readonly AdmissionDeck[], signal: AbortSignal): Promise<NativeAdmission>;
   /** Must durably deduplicate by game.id, including uncertain create outcomes.
    * Bind all four immutable decks, exact identities and human seat 0. Bot
    * credentials, journals and distinct consumer leases stay in private storage.

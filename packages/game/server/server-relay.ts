@@ -93,7 +93,7 @@ export function createServerRelay(ports: ApplicationPorts, options: ServerRelayO
       identity: hello.identity,
       // The server reports whether its native lifecycle is the qualified one.
       lifecycle_qualified: hello.lifecycle_qualified,
-      admit: async (deck, signal) => await call("admit", { deck }, signal) as Awaited<ReturnType<NativeGameAdapter["admit"]>>,
+      admit: async (decks, signal) => await call("admit", { decks }, signal) as Awaited<ReturnType<NativeGameAdapter["admit"]>>,
       ensure: async (game, signal) => { await call("ensure", { game }, signal); },
       status: async (game, signal) => await call("status", { game }, signal) as Awaited<ReturnType<NativeGameAdapter["status"]>>,
       stop: async (game, reason, signal) => { await call("stop", { game: { id: game.id, identity: game.identity }, reason }, signal); },
