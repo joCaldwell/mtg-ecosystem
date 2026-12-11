@@ -444,8 +444,8 @@
      portalled into that dialog (ui/Popover.tsx), so it stacks within the
      dialog's own layer and needs no higher value. Hover cards sit above
      everything a pointer can be over; toasts above them. */
-  /* Floating menus use an opaque border over changing backgrounds.
-     Inline panels and dialogs rely on the fill and the modal backdrop. */
+  /* Dropdowns use fill and shadow. Other floating panels keep an opaque
+     border over changing backgrounds. */
   --edge: 0 0 0 1px rgba(255, 255, 255, 0.12);
   --edge-hover: 0 0 0 1px rgba(255, 255, 255, 0.22);
   --elevation-1: 0 2px 6px rgba(0, 0, 0, 0.5), 0 16px 40px rgba(0, 0, 0, 0.55);
