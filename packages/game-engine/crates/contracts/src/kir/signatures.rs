@@ -574,7 +574,11 @@ const COUNTER: VerbSignature = VerbSignature {
     ..CHANGE_FACE
 };
 const LIBRARY_ACTOR: OperandSlot = OperandSlot {
-    accepts: &[OperandClass::Controller, OperandClass::TargetRelation],
+    accepts: &[
+        OperandClass::Controller,
+        OperandClass::Target,
+        OperandClass::TargetRelation,
+    ],
     ..PLAYER_AMOUNT[0]
 };
 const SHUFFLE: VerbSignature = VerbSignature {
