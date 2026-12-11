@@ -856,7 +856,15 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
         N::Effect(effect) => {
             instruction_position(tree, path)?;
             if !admitted_effect(effect) && !hand_choice(tree, path, effect) {
-                return Err(tag("effect"));
+                return Err(match effect {
+                    // A secret choice is hidden until revealed; the public
+                    // choice never stands in for it.
+                    ast::Effect::ChooseObject(choice) if choice.secret.is_some() => {
+                        no("hidden-choice")
+                    }
+                    ast::Effect::ChooseDirection(_) => no("seat-direction"),
+                    _ => tag("effect"),
+                });
             }
         }
         N::StaticEffect(effect) if !admitted_static(effect) => return Err(tag("static")),
@@ -879,6 +887,7 @@ fn admitted_node(tree: &Tree<'_>, path: &str, node: &ast::AbilityNode<'_>) -> Pr
         N::Condition(condition) if !admitted_condition(condition) => {
             return Err(tag("condition"));
         }
+        N::Cost(ast::Cost::RevealChosenPlayer(_)) => return Err(no("hidden-choice")),
         N::Cost(cost) if !admitted_cost(cost) => return Err(tag("cost")),
         N::Amount(amount) if !admitted_amount(amount) => return Err(tag("amount")),
         N::Duration(duration) if !admitted_duration(duration) => {
