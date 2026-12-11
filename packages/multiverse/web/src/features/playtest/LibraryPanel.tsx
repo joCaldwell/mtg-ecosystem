@@ -1,5 +1,5 @@
 import { Icon, Kbd, Segmented } from "../../ui/index.ts";
-import { CountPrompt } from "./CountPrompt.tsx";
+import { CountPrompt } from "@multiverse/game-ui";
 import styles from "./LibraryPanel.module.css";
 
 export type LibraryVerb = "look" | "draw" | "mill";
@@ -36,7 +36,7 @@ export function LibraryPanel({ verb, onVerb, value, onChange, disabled, onSubmit
 }) {
   const label = VERBS.find((v) => v.value === verb)!.label;
   return (
-    <CountPrompt title="Library" verb={label} value={value} disabled={disabled} onChange={onChange} onSubmit={onSubmit} onClose={onClose}
+    <CountPrompt stepper title="Library" verb={label} value={value} disabled={disabled} onChange={onChange} onSubmit={onSubmit} onClose={onClose}
       keep='[data-play-pile="library"] > button'
       head={<Segmented label="Library action" options={VERBS} value={verb} onChange={onVerb} className={styles.verbs} />}
       foot={<div className={styles.actions}>
