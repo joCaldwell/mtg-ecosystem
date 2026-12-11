@@ -312,9 +312,12 @@ function objectState(object: VisibleObject, name: (player: number) => string): s
   const keywords = live ? keywordText(object.keywords ?? []) : null;
   // Core's granting lines (CR 113.10a); a count by kind while any lacks one.
   const grants = object.granted_abilities ?? [];
-  const lines = grants.flatMap((grant) => grant.text ? [grant.text] : []);
+  // Identical lines (two grantors of one name) show once, counted.
+  const said = new Map<string, number>();
+  for (const grant of grants) if (grant.text) said.set(grant.text, (said.get(grant.text) ?? 0) + 1);
+  const lines = [...said].map(([text, n]) => n > 1 ? `${text} (×${n})` : text);
   const granted = new Map<string, number>();
-  if (lines.length < grants.length) for (const grant of grants) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
+  if ([...said.values()].reduce((a, n) => a + n, 0) < grants.length) for (const grant of grants) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
   const choice = object.entry_selection;
   return [
     keywords ? `Keywords now: ${keywords}` : null,
