@@ -148,11 +148,32 @@ function advance(log: LiveLog, cursor: string, view: View): LiveLog {
     // Hands are reshuffled and redrawn during the opening: only its result counts.
     if (!before.setup && !view.setup) casting = table(lines, before, view, casting);
     rolled = rolls(lines, view, rolled);
+    // CR 701.38a: a vote grows by one public ballot per voter. A resume
+    // can add several ballots, even across votes with the same options.
+    for (const vote of view.votes ?? []) {
+      const prior = before.votes?.find((v) => v.id === vote.id)?.ballots?.length ?? 0;
+      for (const { voter, choice } of vote.ballots?.slice(prior) ?? []) {
+        const option = vote.options[choice];
+        if (option === undefined) continue;
+        const source = vote.source.oracle_id;
+        lines.add(voter, [`Voted for ${option}`, ...(source ? [' on ', { oracle_id: source }] : [])], {}, vote.turn);
+      }
+    }
   }
   const added = lines.build(cursor);
   const entries = added.length ? [...log.entries, ...added].slice(-MAX_ENTRIES) : log.entries;
   const owners = view.setup || log.owners[view.turn.number] === view.turn_owner ? log.owners : { ...log.owners, [view.turn.number]: view.turn_owner };
   return { scope: log.scope, cursor, view, since, rolled, casting, owners, entries };
+}
+
+/** While a vote is open its record is last, even on a fresh resume. */
+export function voteProgress(view: View): string | null {
+  const vote = view.votes?.at(-1);
+  if (!vote?.ballots?.length) return null;
+  return vote.ballots.flatMap(({ voter, choice }) => {
+    const option = vote.options[choice];
+    return option === undefined ? [] : [`Seat ${voter + 1} → ${option}`];
+  }).join(' · ') || null;
 }
 
 /** The (player, Oracle id) rows `now` holds more often than `before`. */

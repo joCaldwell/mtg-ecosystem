@@ -117,6 +117,8 @@ export const emptyDraft: LocalDraft = Object.freeze({ selected: Object.freeze([]
 export interface ObjectLabel {
   readonly handle: string;
   readonly name: string | null;
+  /** The face this viewer may look at when casting from face-down exile (CR 406.3). */
+  readonly castName?: string;
   readonly oracle_id?: never;
 }
 /** A printed card's name from producer metadata, for a decision source the
@@ -261,7 +263,11 @@ export function candidateOption(
     return { id, label: label.text || candidateFallback(c), detail: from,
       ...(object ? { object } : {}), oracle: source.oracle_id };
   }
-  const name = identity ? nameOf(identity) : null;
+  const object = identity ? labels.find((l): l is ObjectLabel => l.handle === identity) : undefined;
+  // Only the cast button names a hidden face. A target or event still
+  // names the object as the table shows it.
+  const name = c?.candidate === 'action' && c.action.action === 'cast' && object?.castName
+    ? object.castName : object?.name;
   const isBackFaceAction =
     c?.candidate === 'action' &&
     (c.action.action === 'cast_back_face' || c.action.action === 'play_land_back_face');
