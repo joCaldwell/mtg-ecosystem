@@ -1,4 +1,4 @@
-import { commanderDamageBadge, commanderTaxMark, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats } from "@multiverse/game-ui/badges";
+import { commanderDamageBadge, commanderTaxMark, handBadge, counterBadge as sharedCounterBadge, exiledFaceDown, facePair, foretoldMark, printedStats } from "@multiverse/game-ui/badges";
 import type { PlayBadge, PlayCard, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
 import { ROW_LABELS, ZONE_LABELS, faceOf } from "../../domain/table.ts";
@@ -340,10 +340,17 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
   };
   const counters = (seat: number, live: boolean): PlayBadge[] => {
     const held = playerState(view, seat).counters as Partial<Record<string, number>>;
-    return PLAYER_COUNTERS.map(({ key, label, icon }) => ({
+    return [...PLAYER_COUNTERS.map(({ key, label, icon }) => ({
       key, label: `${label} counters`, short: label, icon: icon as PlayIconName, value: held[key] ?? 0, adjustable: live,
       tone: key === "poison" && (held[key] ?? 0) > 0 ? "bad" as const : "neutral" as const,
-    }));
+    })),
+    // A seat playing a deck holds a hand; a board-only seat has none.
+    ...(playsDeck(view, seat) ? [handBadge(ownedIds(view, "hand", seat).length)] : [])];
+  };
+  // Each seat's commanders by their printed front face, partners together.
+  const commanderOf = (seat: number): { commander?: string } => {
+    const names = commanders.filter((id) => f.objects[id].owner === seat).map((id) => faceOf(view.session.cards[f.objects[id].oracle_id], 0).name);
+    return names.length ? { commander: names.join(" & ") } : {};
   };
   const designations = (seat: number) => {
     const p = playerState(view, seat);
@@ -373,6 +380,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
     return {
       id: seatId(seat),
       name: p.name,
+      ...commanderOf(seat),
       tone: seat,
       life: p.life,
       counters: counters(seat, live),
@@ -409,6 +417,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       id: seatId(side),
       hint: String(side),
       name: me.name,
+      ...commanderOf(side),
       life: me.life,
       counters: counters(side, options.playing),
       // Kept by hand: the playtester never empties a pool (CR 106.4 is the player's to apply).
