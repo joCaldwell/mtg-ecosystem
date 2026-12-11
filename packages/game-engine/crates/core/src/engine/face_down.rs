@@ -335,10 +335,11 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
                 unrestricted,
                 restricted,
             )?;
-            let batch = txn.commit_batch(
+            txn.commit_batch(
                 BatchCause::SpecialAction {
                     player: payment.player,
                     object: payment.object,
+                    kind: payment.kind,
                 },
                 EventGroup::Ordered {
                     children: vec![
@@ -365,30 +366,6 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
                     ],
                 },
             )?;
-            if payment.kind == SpecialActionKind::ExileFromHand
-                && let Some(EventFacts {
-                    movement: Some(moved),
-                    ..
-                }) = batch.result(&[1])
-                && moved.destination == Zone::Exile
-            {
-                // CR 406.3, 702.143a: exiled face down, its owner may look at
-                // it and cast it on a later turn for its foretell cost.
-                let turn = txn.state.rules.turn.number;
-                let o = txn
-                    .rules_mut()
-                    .objects
-                    .get_mut(&moved.successor.card)
-                    .filter(|o| o.id == moved.successor)
-                    .ok_or("missing foretold card")?;
-                o.exiled_face_down = Some(FaceDownExile::seen_by(payment.player));
-                o.exile_permission = Some(ExilePermission {
-                    player: payment.player,
-                    designation: ExileDesignation::Foretold,
-                    action: mtg_contracts::kir::PlayAction::Cast,
-                    after_turn: Some(turn),
-                });
-            }
             // CR 117.3c: the player receives priority again.
             txn.rules_mut().passes.clear();
             txn.rules_mut().priority = payment.player;
