@@ -2,9 +2,11 @@
 // functions in domain/, memoised so the list does not regroup on every
 // keystroke elsewhere on the page.
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import { usePlayable } from "../../api/usePlayable.ts";
 import type { Memory, ProposalItem } from "../../api/client.ts";
 import { matchDeckList, type DeckFilterMatches } from "../../domain/deckSearch.ts";
+import { liveFilterKeep, type LiveFilter } from "../../domain/liveFilter.ts";
 import { layoutDeck, type DeckLayout } from "../../domain/grouping.ts";
 import { cardMarks, type CardMark } from "../../domain/marks.ts";
 import { useDeckList } from "./DeckListStore.tsx";
@@ -13,6 +15,10 @@ import { useDeckUi } from "./DeckUi.tsx";
 export interface DeckViewModel {
   layout: DeckLayout;
   marks: Map<string, CardMark>;
+  /** The cards live games play now; null until the site has the list. */
+  playable: ReadonlySet<string> | null;
+  /** The owner's live-games filter; absent on read-only views. */
+  live?: { value: LiveFilter; set: (value: LiveFilter) => void };
   matches: DeckFilterMatches;
   reviewCuts?: ReadonlySet<string>;
 }
@@ -22,15 +28,19 @@ export interface DeckViewModel {
 export function useDeckView(memories: Memory[] = [], additions?: readonly ProposalItem[]): DeckViewModel {
   const { state } = useDeckList();
   const { groupBy, sortBy, searchTerm, tagIds, tagMatch, tagInverted } = useDeckUi();
+  const [live, setLive] = useState<LiveFilter>("all");
+  const playable = usePlayable();
   // Active memories of every scope; cardMarks keeps the global ones and this deck's.
 
   const layout = useMemo(() => layoutDeck(state, groupBy, sortBy, additions), [state, groupBy, sortBy, additions]);
-  const marks = useMemo(() => cardMarks(state, memories), [state, memories]);
+  const marks = useMemo(() => cardMarks(state, memories, playable), [state, memories, playable]);
   const matches = useMemo(() => matchDeckList(
     layout,
     searchTerm,
     { ids: tagIds.filter((id) => state.tags.some((tag) => tag.id === id)), match: tagMatch, inverted: tagInverted },
-  ), [layout, searchTerm, tagIds, tagMatch, tagInverted, state.tags]);
+    liveFilterKeep(live, playable),
+  ), [layout, searchTerm, tagIds, tagMatch, tagInverted, state.tags, live, playable]);
 
-  return { layout, marks, matches };
+  const liveFilter = useMemo(() => ({ value: live, set: setLive }), [live]);
+  return { layout, marks, playable, live: liveFilter, matches };
 }

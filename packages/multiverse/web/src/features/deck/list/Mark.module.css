@@ -9,3 +9,9 @@
   border-radius: 50%;
   background: var(--agent);
 }
+
+/* A ring, not a dot: absence from the live-game list, beside a memory's fill. */
+.unplayable {
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--warn);
+}

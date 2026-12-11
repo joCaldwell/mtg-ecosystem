@@ -5,29 +5,34 @@ import { createGameCoordinator } from "./games.ts";
 import { handleGameRequest } from "./routes.ts";
 import { createServerRelay, type ServerRelayOptions } from "./server-relay.ts";
 import { parseRelease, type ServerRelease } from "./relay-protocol.ts";
+import { parsePlayableAsset, playableList, type PlayableAsset } from "./playable.ts";
 export { nativeLifecycleFromEnvironment } from "./native-lifecycle.ts";
 export { nativeAdmissionFromEnvironment } from "./native-admission.ts";
 export interface GameApplicationOptions extends Omit<GameCoordinatorOptions, "servers"> {
   /** Accept the owners' self-hosted servers over the relay. Each connected
    * server's identity is browser-qualified only when this says so. */
   self_hosted?: Pick<ServerRelayOptions, "build_qualified" | "limits" | "release">;
+  /** The playable list the deck builder marks cards with; defaults to release.json's. */
+  playable?: { asset: PlayableAsset | null; fetchBytes?: (url: string) => Promise<Uint8Array> };
 }
+const trackedRelease = (): unknown => JSON.parse(readFileSync(new URL("./release.json", import.meta.url), "utf8"));
 /** The tracked `multiverse-server` download, null before the first is published. */
 export function currentServerRelease(): ServerRelease | null {
-  const value = JSON.parse(readFileSync(new URL("./release.json", import.meta.url), "utf8"));
+  const value = trackedRelease();
   if (value === null) return null;
   return parseRelease(value) ?? (() => { throw new Error("server/release.json is not a release"); })();
 }
 export function gameApplication(options: GameApplicationOptions = {}): ApplicationFactory {
   return ports => {
-    const { self_hosted, ...coordinator } = options;
+    const { self_hosted, playable: source, ...coordinator } = options;
+    const playable = playableList(source ? source.asset : parsePlayableAsset(trackedRelease()), source?.fetchBytes);
     let games: ReturnType<typeof createGameCoordinator> | undefined;
     // A server that comes back resumes the games its absence paused.
     const relay = self_hosted && createServerRelay(ports, { release: currentServerRelease(), ...self_hosted, online: () => void games?.tick().catch(() => {}) });
     games = createGameCoordinator(ports, { ...coordinator, ...(relay ? { servers: relay.adapters } : {}) });
     return {
       matches: url => url.pathname === "/api/games" || url.pathname.startsWith("/api/games/"),
-      handle: request => handleGameRequest(games!, request),
+      handle: request => handleGameRequest(games!, { list: playable, ports }, request),
       // Removing a server drops its connection and ends its games, no result.
       ...(relay ? { upgrade: request => relay.upgrade(request), revoked: server => { relay.revoke(server); void games!.serverRemoved(server).catch(() => {}); } } : {}),
       start: () => games!.start(),
