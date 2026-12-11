@@ -1190,15 +1190,14 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
     }
     use ast::Trigger as T;
     match trigger {
-        T::Variant25(change) => {
-            matches!(change.trigger, ast::TriggerVariant25Trigger::BecomesTapped)
-        }
+        T::Variant25(_) => true,
         T::Variant33(change) => {
             matches!(change.trigger, ast::TriggerVariant33Trigger::TurnedFaceUp)
         }
         _ => matches!(
             trigger,
             T::AnyOf(_)
+                | T::Activate(_)
                 | T::EventGated(_)
                 | T::Attacks(_)
                 | T::AttacksAndIsntBlocked(_)
@@ -1212,6 +1211,8 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::DealsDamage(_)
                 | T::Dies(_)
                 | T::Discards(_)
+                | T::Mills(_)
+                | T::Variant50(_)
                 | T::Draws(_)
                 | T::Enters(_)
                 | T::FirstEachTurn(_)
@@ -1969,6 +1970,9 @@ fn trigger_player_mentions(
         // CR 116.2a: the player who played the land.
         Trigger::Plays(plays) if named(&plays.who) => Some(("who", Role::Caster)),
         Trigger::Draws(draws) if named(&draws.who) => Some(("who", Role::DrawingPlayer)),
+        Trigger::Activate(activated) if named(&activated.who) => {
+            Some(("who", Role::ActivatingPlayer))
+        }
         // CR 115.1: "an opponent controls" names the targeting player.
         Trigger::BecomesTarget(targeted)
             if targeted.of.control == Some(ast::ObjectFilterControl::Opponent) =>

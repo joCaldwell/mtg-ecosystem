@@ -6,16 +6,18 @@ impl RulesTxn {
         stack_limit(self)
     }
 
-    // CR 603.2c/603.10/701.26a: observe the source after a committed tap.
-    // Entry tapped, an attempted tap of a tapped object, and mana reversal
-    // have no tap occurrence. The player who caused the tap is irrelevant.
+    // CR 603.2c/603.10/701.26a-b: observe a committed tap or untap. Entry
+    // tapped or untapped, an attempted tap of a tapped object, a stun
+    // counter's replaced untap and mana reversal have no tap occurrence.
+    // The player who caused the change is irrelevant.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     #[inline]
-    pub(super) fn source_tap_witness(
+    pub(super) fn tap_witness(
         &self,
         object: ObjectId,
+        untapped: bool,
     ) -> Result<Option<TriggerEventWitness>, String> {
-        source_tap_witness(self, object)
+        tap_witness(self, object, untapped)
     }
 
     // CR 702.37e, 708.8: observe the source after it is turned face up,
@@ -76,6 +78,16 @@ impl RulesTxn {
         collect_copy_triggers(self, copy)
     }
 
+    /// CR 602.2, 603.2: one non-mana activation was put onto the stack.
+    #[inline]
+    pub(crate) fn collect_activation_triggers(
+        &mut self,
+        activation: StackId,
+        player: PlayerId,
+    ) -> Result<(), String> {
+        collect_activation_triggers(self, activation, player)
+    }
+
     /// CR 106.6, 603.7a, 603.7e: each spent unit whose mana ability created
     /// a delayed trigger triggers it when its spell matches, controlled by
     /// that ability's controller, the caster whose pool held the unit. Its
@@ -107,31 +119,43 @@ fn stack_limit(_txn: &RulesTxn) -> usize {
     capacities::STACK_LIMIT
 }
 
-fn source_tap_witness(
+fn tap_witness(
     txn: &RulesTxn,
     object: ObjectId,
+    untapped: bool,
 ) -> Result<Option<TriggerEventWitness>, String> {
     let current = txn.current(object)?;
-    Ok((current.present_on_battlefield()
-        && current.tapped
-        && txn
-            .object_triggered_abilities(object)?
-            .into_iter()
-            .any(|(_, ability)| {
-                ability.condition.pattern().alternatives().any(|pattern| {
-                    matches!(
-                        pattern,
-                        EventPattern::BecomesTapped {
-                            activator: None,
-                            ..
-                        }
-                    )
-                })
-            }))
-    .then_some(TriggerEventWitness::Tapped {
-        object,
-        controller: current.controller,
+    if !current.present_on_battlefield() || current.tapped == untapped {
+        return Ok(None);
+    }
+    Ok(Some(TriggerEventWitness::Tapped {
+        object: Box::new(txn.object_before(object)?),
+        untapped,
     }))
+}
+
+/// Whether a permanent or graveyard card has a tap or untap trigger that
+/// isn't a mana tap, so unobserved taps record no witness.
+fn tap_observed(txn: &RulesTxn) -> Result<bool, String> {
+    for object in txn.state.rules.objects.values() {
+        if !object.present_on_battlefield() && !matches!(object.zone, Zone::Graveyard { .. }) {
+            continue;
+        }
+        for (_, ability) in txn.object_triggered_abilities(object.id)? {
+            if ability.condition.pattern().alternatives().any(|pattern| {
+                matches!(
+                    pattern,
+                    EventPattern::BecomesTapped {
+                        activator: None,
+                        ..
+                    }
+                )
+            }) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn source_face_up_witness(
@@ -230,14 +254,11 @@ fn collect_triggers(
         let mut taps = members
             .iter()
             .filter_map(|member| match member.facet(FacetKind::TapStatus) {
-                Some(Facet::TapStatus {
-                    object,
-                    tapped: true,
-                    ..
-                }) => Some(*object),
+                Some(Facet::TapStatus { object, tapped, .. }) => Some((*object, !*tapped)),
                 _ => None,
             })
             .peekable();
+        let tap_observed = taps.peek().is_some() && tap_observed(txn)?;
         let mut witnesses = match &occurrence.proposed {
             // CR 508.1f-m/508.2a-b/508.3a/508.4, 603.2c/g: only
             // the completed, validated declaration is an attack event.
@@ -297,8 +318,9 @@ fn collect_triggers(
                 for row in &declared {
                     let attacker = row.attacker.object;
                     // Consume only the declaration's CR 508.1f taps.
-                    if taps.next_if_eq(&attacker).is_some()
-                        && let Some(tap) = txn.source_tap_witness(attacker)?
+                    if taps.next_if_eq(&(attacker, false)).is_some()
+                        && tap_observed
+                        && let Some(tap) = txn.tap_witness(attacker, false)?
                     {
                         witnesses.push(tap);
                     }
@@ -398,12 +420,22 @@ fn collect_triggers(
                     member: member.id.clone(),
                 });
             }
+            if let Some(Facet::KeywordAction { player, action }) =
+                member.facet(FacetKind::KeywordAction)
+            {
+                witnesses.push(TriggerEventWitness::KeywordAction {
+                    player: *player,
+                    action: *action,
+                    controller_at_match: *player,
+                    member: member.id.clone(),
+                });
+            }
         }
         // Creation, entry and movement match their facets, never the
         // outcome or batch cause.
         witnesses.extend(members.iter().filter_map(RulesTxn::actual_witness));
-        for object in taps {
-            witnesses.extend(txn.source_tap_witness(object)?);
+        for (object, untapped) in taps.filter(|_| tap_observed) {
+            witnesses.extend(txn.tap_witness(object, untapped)?);
         }
         // CR 119.9, 120.3f: each source's positive life gain is its own
         // life-gain event; lifelink gains arrive grouped by source.
@@ -523,6 +555,24 @@ fn collect_triggers(
                 }
                 _ => {}
             }
+            // CR 701.17a, 603.2c: a mill action that moved a card.
+            if let Some(Facet::Mill { player, .. }) = member.facet(FacetKind::Mill) {
+                let movements: Vec<_> = members
+                    .iter()
+                    .filter_map(|moved| moved.zone_change())
+                    .filter(|moved| moved.from == (Zone::Library { owner: *player }))
+                    .cloned()
+                    .collect();
+                if !movements.is_empty() {
+                    witnesses.push(TriggerEventWitness::Milled {
+                        player: *player,
+                        movements,
+                        controller_at_match: *player,
+                        card: None,
+                        member: member.id.clone(),
+                    });
+                }
+            }
         }
         // CR 116.2a, 305.4: the played land's own entry move is the play;
         // a land an effect puts onto the battlefield isn't played.
@@ -596,6 +646,8 @@ fn collect_triggers(
                         | TriggerEventWitness::TurnedFaceUp { .. }
                         | TriggerEventWitness::LifeGained { .. }
                         | TriggerEventWitness::Discarded { .. }
+                        | TriggerEventWitness::Milled { .. }
+                        | TriggerEventWitness::KeywordAction { .. }
                         | TriggerEventWitness::LandPlayed { .. }
                         | TriggerEventWitness::Sacrificed { .. }
                         | TriggerEventWitness::Blocked { .. }
@@ -694,6 +746,32 @@ fn collect_copy_triggers(txn: &mut RulesTxn, copy: StackId) -> Result<(), String
     txn.collect_trigger_witness(
         None,
         TriggerOccurrenceId::Copy(CopyOccurrenceId { copy }),
+        witness,
+    )
+}
+
+/// CR 602.2, 603.2c: a completed non-mana activation, its source as
+/// announced or last known (CR 602.2b, 608.2h).
+fn collect_activation_triggers(
+    txn: &mut RulesTxn,
+    activation: StackId,
+    player: PlayerId,
+) -> Result<(), String> {
+    let entry = txn.entry(activation)?;
+    let witness = TriggerEventWitness::AbilityActivated {
+        activation: Box::new(ActivationOccurrence {
+            stack_id: activation,
+            player,
+            source: entry
+                .source_facts
+                .clone()
+                .ok_or("missing activation source facts")?,
+            from: entry.cast_from,
+        }),
+    };
+    txn.collect_trigger_witness(
+        None,
+        TriggerOccurrenceId::Activation(ActivationOccurrenceId { activation }),
         witness,
     )
 }

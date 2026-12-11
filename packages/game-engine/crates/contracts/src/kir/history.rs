@@ -94,6 +94,10 @@ pub enum HistoryEvent {
     Sacrifice {
         object: Pred,
     },
+    /// CR 701.25c-d: the player completed the keyword action.
+    KeywordAction {
+        action: KeywordAction,
+    },
 }
 
 #[derive(
@@ -285,6 +289,11 @@ impl HistoryQuery {
                 && !card.is_ref(Ref::Source) =>
             {
                 HistoryEvent::Discard { cycled: true }
+            }
+            EventPattern::PlayerKeywordAction { action, .. }
+                if player == HistoryPlayer::EventPlayer =>
+            {
+                HistoryEvent::KeywordAction { action: *action }
             }
             _ => return None,
         };
@@ -608,7 +617,12 @@ impl HistoryQuery {
             Damage { source, .. } => Some(source),
             CountersPlaced { holder } => Some(holder),
             Sacrifice { object } => Some(object),
-            Activate { .. } | Life { .. } | Draw {} | Discard { .. } | CreateToken {} => None,
+            Activate { .. }
+            | Life { .. }
+            | Draw {}
+            | Discard { .. }
+            | CreateToken {}
+            | KeywordAction { .. } => None,
         };
         if let Some(atom) = appearance.and_then(|pred| first_uncaptured(pred, true)) {
             return Err(error(&format!(
