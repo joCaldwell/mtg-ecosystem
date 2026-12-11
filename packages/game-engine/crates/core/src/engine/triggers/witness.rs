@@ -254,6 +254,10 @@ fn collect_pass(
                         controller_at_match,
                         ..
                     }
+                    | TriggerEventWitness::KeywordAction {
+                        controller_at_match,
+                        ..
+                    }
                     | TriggerEventWitness::LandPlayed {
                         controller_at_match,
                         ..
@@ -774,6 +778,10 @@ fn pattern_holds(
         EventPattern::Draws { player, .. } => {
             matches!(&witness, TriggerEventWitness::CardDrawn { player: drawing, .. }
                 if player_in(player, Some(*drawing), you))
+        }
+        EventPattern::PlayerKeywordAction { player, action } => {
+            matches!(&witness, TriggerEventWitness::KeywordAction { player: actor, action: actual, .. }
+                if action == actual && player_in(player, Some(*actor), you))
         }
         EventPattern::StepBegins { .. } => step_pattern_holds(pattern, witness, you),
         EventPattern::DealsDamage {

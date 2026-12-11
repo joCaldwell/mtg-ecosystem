@@ -418,6 +418,16 @@ fn collect_triggers(
                     member: member.id.clone(),
                 });
             }
+            if let Some(Facet::KeywordAction { player, action }) =
+                member.facet(FacetKind::KeywordAction)
+            {
+                witnesses.push(TriggerEventWitness::KeywordAction {
+                    player: *player,
+                    action: *action,
+                    controller_at_match: *player,
+                    member: member.id.clone(),
+                });
+            }
         }
         // Creation, entry and movement match their facets, never the
         // outcome or batch cause.
@@ -635,6 +645,7 @@ fn collect_triggers(
                         | TriggerEventWitness::LifeGained { .. }
                         | TriggerEventWitness::Discarded { .. }
                         | TriggerEventWitness::Milled { .. }
+                        | TriggerEventWitness::KeywordAction { .. }
                         | TriggerEventWitness::LandPlayed { .. }
                         | TriggerEventWitness::Sacrificed { .. }
                         | TriggerEventWitness::Blocked { .. }

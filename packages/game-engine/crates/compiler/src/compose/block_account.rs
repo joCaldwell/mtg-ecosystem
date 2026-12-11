@@ -1150,6 +1150,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
                 | T::Dies(_)
                 | T::Discards(_)
                 | T::Mills(_)
+                | T::Variant50(_)
                 | T::Draws(_)
                 | T::Enters(_)
                 | T::FirstEachTurn(_)

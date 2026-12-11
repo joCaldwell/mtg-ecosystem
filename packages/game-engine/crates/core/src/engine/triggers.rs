@@ -943,6 +943,13 @@ pub enum TriggerEventWitness {
         card: Option<Box<ObjectBefore>>,
         member: EventId,
     },
+    /// CR 701.25c-d: one player's completed keyword action.
+    KeywordAction {
+        player: PlayerId,
+        action: mtg_contracts::kir::KeywordAction,
+        controller_at_match: PlayerId,
+        member: EventId,
+    },
     /// CR 116.2a, 305.4: a land played to the battlefield; `movement` is
     /// its entry move in the same batch.
     LandPlayed {
@@ -1156,7 +1163,8 @@ impl TriggerEventWitness {
             Self::SpellCast { cast } => Some(HistoryId::Cast(cast.stack_id)),
             Self::CardDrawn { member, .. }
             | Self::LifeGained { member, .. }
-            | Self::Discarded { member, .. } => Some(HistoryId::Actual(member.clone())),
+            | Self::Discarded { member, .. }
+            | Self::KeywordAction { member, .. } => Some(HistoryId::Actual(member.clone())),
             _ => None,
         }
     }
@@ -1181,6 +1189,7 @@ impl TriggerEventWitness {
             | Self::ManaProduced { member, .. }
             | Self::Discarded { member, .. }
             | Self::Milled { member, .. }
+            | Self::KeywordAction { member, .. }
             | Self::LandPlayed { member, .. } => Some(WitnessMember::Actual(member.clone())),
             Self::Entered { .. }
             | Self::TokenEntered { .. }
@@ -1256,6 +1265,7 @@ impl TriggerEventWitness {
             Self::LandPlayed { movement, .. } => Some(movement.successor),
             Self::LifeGained { .. }
             | Self::Milled { .. }
+            | Self::KeywordAction { .. }
             | Self::Grouped { .. }
             | Self::AttackDeclared { .. }
             | Self::StepBegan { .. }
@@ -1526,6 +1536,7 @@ impl TriggerEventWitness {
             Self::CardDrawn { player, .. }
             | Self::LifeGained { player, .. }
             | Self::Discarded { player, .. }
+            | Self::KeywordAction { player, .. }
             | Self::LandPlayed { player, .. }
             | Self::Sacrificed { player, .. } => Some(*player),
             // CR 508.5: the defending player for this attack occurrence.

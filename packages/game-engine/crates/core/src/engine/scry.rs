@@ -320,6 +320,8 @@ fn apply_library_partition(
     Ok(EventFacts {
         movements,
         player: Some(player),
+        // CR 701.25d: a surveil completes even when it moved nothing.
+        keyword_action: to_graveyard.then_some(mtg_contracts::kir::KeywordAction::Surveil),
         library: Some(LibraryChange {
             top: top.to_vec(),
             bottom: bottom.to_vec(),

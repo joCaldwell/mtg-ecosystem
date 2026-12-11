@@ -758,7 +758,7 @@ fn activation_header(
 /// "[event] during your turn" (CR 102.1, 500.1) lowers the event without
 /// the window, then requires the controller to be the active player. "Your/
 /// their Nth [filtered] spell or card each turn" lowers the event without
-/// the ordinal, then attaches it to the cast, draw, life-gain or cycle
+/// the ordinal, then attaches it to the cast, draw, life-gain, cycle or surveil
 /// pattern it counts; any other qualified event, period or count rejects by
 /// name.
 fn trigger(
@@ -812,7 +812,8 @@ fn trigger(
         EventPattern::Cast { caster, .. } => caster,
         EventPattern::Draws { player }
         | EventPattern::GainsLife { player }
-        | EventPattern::Discards { player, .. } => player,
+        | EventPattern::Discards { player, .. }
+        | EventPattern::PlayerKeywordAction { player, .. } => player,
         other => return Err(reject(other.reporting_key())),
     };
     // "The Nth spell of a turn" includes every caster. Per-player

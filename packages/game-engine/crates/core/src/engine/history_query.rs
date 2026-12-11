@@ -124,6 +124,10 @@ pub enum HistoryFact {
     Sacrificed {
         appearance: Box<HistoryAppearance>,
     },
+    /// CR 701.25c-d: the record's player completed this keyword action.
+    KeywordAction {
+        action: mtg_contracts::kir::KeywordAction,
+    },
 }
 
 /// CR 107.3m, 400.7d, 608.3f, 707.10: the resolving spell that became a
@@ -788,6 +792,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                     HistoryFact::Drew {} => 3,
                     HistoryFact::Discarded { .. } => 4,
                     HistoryFact::CreatedToken {} => 5,
+                    HistoryFact::KeywordAction { .. } => 7,
                     HistoryFact::CountersPlaced {
                         change,
                         holder,
@@ -1289,6 +1294,9 @@ fn history_matches(
         | (HistoryEvent::CreateToken {}, HistoryFact::CreatedToken {}) => true,
         (HistoryEvent::Discard { cycled }, HistoryFact::Discarded { cycled: actual }) => {
             !cycled || *actual
+        }
+        (HistoryEvent::KeywordAction { action }, HistoryFact::KeywordAction { action: actual }) => {
+            action == actual
         }
         // CR 122.1, 608.2i: the holder as it was just after the placement;
         // a player holding counters is no permanent.

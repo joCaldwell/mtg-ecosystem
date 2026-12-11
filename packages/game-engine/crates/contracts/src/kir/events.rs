@@ -72,6 +72,16 @@ pub enum AttackPlayerTest {
     MostLife,
 }
 
+/// A keyword action a player performs (CR 701.1). Scry is CAP-102.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum KeywordAction {
+    /// CR 701.25a.
+    Surveil,
+}
+
 /// One event an ordinary triggered ability triggers on (CR 603.2).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
@@ -242,6 +252,13 @@ pub enum EventPattern {
         #[serde(default, skip_serializing_if = "Pred::is_empty")]
         card: Pred,
     },
+    /// CR 701.25c-d: a player completes a keyword action, once the process
+    /// completes even if some or all of it was impossible. An instruction
+    /// of 0 is no event.
+    PlayerKeywordAction {
+        player: PlayerExpr,
+        action: KeywordAction,
+    },
     /// CR 603.6c, 603.2: a card moves between zones other than the
     /// battlefield: "a card leaves your graveyard", "a card is put into a
     /// graveyard from anywhere other than the battlefield". Each moved card
@@ -384,7 +401,10 @@ impl EventPattern {
                 first.each_pred(f);
                 second.each_pred(f);
             }
-            Self::StepBegins { .. } | Self::Draws { .. } | Self::GainsLife { .. } => {}
+            Self::StepBegins { .. }
+            | Self::Draws { .. }
+            | Self::GainsLife { .. }
+            | Self::PlayerKeywordAction { .. } => {}
         }
     }
 
@@ -470,6 +490,7 @@ impl EventPattern {
             | Self::Sacrifices { .. }
             | Self::Discards { .. }
             | Self::Mills { .. }
+            | Self::PlayerKeywordAction { .. }
             | Self::LandPlayed { .. }
             | Self::Moves { .. }
             | Self::LeavesBattlefield { .. } => false,
@@ -517,6 +538,7 @@ impl EventPattern {
             Self::Sacrifices { .. } => "sacrifices",
             Self::Discards { .. } => "discards",
             Self::Mills { .. } => "mills",
+            Self::PlayerKeywordAction { .. } => "player_keyword_action",
             Self::LandPlayed { .. } => "land_played",
             Self::Moves { .. } => "moves",
             Self::LeavesBattlefield { .. } => "leaves_battlefield",
@@ -830,6 +852,7 @@ impl EventPattern {
             Self::StepBegins { .. }
             | Self::Draws { .. }
             | Self::GainsLife { .. }
+            | Self::PlayerKeywordAction { .. }
             | Self::Grouped { .. }
             | Self::AnyOf { .. } => None,
         }
@@ -1248,6 +1271,7 @@ fn check_event_branches(
         | EventPattern::Sacrifices { player, .. }
         | EventPattern::Discards { player, .. }
         | EventPattern::Mills { player, .. }
+        | EventPattern::PlayerKeywordAction { player, .. }
         | EventPattern::LandPlayed { player, .. } => &[player],
         EventPattern::BecomesTarget { by, .. } => &[by],
         EventPattern::CountersPlaced {

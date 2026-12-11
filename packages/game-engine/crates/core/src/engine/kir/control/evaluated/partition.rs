@@ -153,6 +153,16 @@ fn begin_partition(
 ) -> Result<(), String> {
     let outcome = match txn.captured_chooser(&task, player)? {
         Some(chooser) if txn.is_live(chooser) => {
+            // CR 701.22b, 701.25c: an instruction of 0 is no event.
+            if matches!(txn.evaluated_amount(&task, amount)?,
+                Resolved::Present(count) if count <= Quantity::zero())
+            {
+                return txn.complete_evaluated(
+                    &task,
+                    None,
+                    [InstructionOutcome::Effect { actual: None }],
+                );
+            }
             let pool = txn.read_captured_prefix(&task, chooser, amount)?;
             // CR 701.22b,d, 701.25c,d: looking at an empty library
             // completes the action and still emits its event.

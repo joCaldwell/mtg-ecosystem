@@ -1,9 +1,10 @@
 //! Observed trigger events: Warstorm Surge departure power + forgeries, Sheoldred draws,
 //! becoming-target on completed/reversed cast + forgeries, the targeting player (Thunderbreak),
 //! the activating player (Harsh Mentor), untaps of your permanents and of the source
-//! (Wake Thrasher, Servant of Tymaret), an opponent's mill (Lo and Li),
+//! (Wake Thrasher, Servant of Tymaret), an opponent's mill (Lo and Li), surveils
+//! (Dimir Spybug on an empty library, Whispering Snitch's first each turn),
 //! Worthy Knight/Staff, Loyal Warhound per-opponent land count + departure, and Surrak
-//! ferocious recheck. CR 115.1, 121.2, 603.2e, 605.1a, 701.17a, 701.26b, 509.3g, 601.2c, 603.4, 608.2h, 800.4a.
+//! ferocious recheck. CR 115.1, 121.2, 603.2e, 605.1a, 701.17a, 701.25c-d, 701.26b, 509.3g, 601.2c, 603.4, 608.2h, 800.4a.
 use super::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -17,6 +18,10 @@ const SCAVENGING_OOZE: &str = record!("1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67");
 const WAKE_THRASHER: &str = record!("f2d1e991-e13a-43c7-85aa-d53dd14822e6");
 const SERVANT_OF_TYMARET: &str = record!("1ea5a8c2-d8c4-4028-b1fe-9951514ea882");
 const LO_AND_LI: &str = record!("b5018037-cf4e-46d2-86c3-fb8eec6e44d1");
+const DIMIR_SPYBUG: &str = record!("3bb7041c-4f3e-4123-9181-3442ea0c98e8");
+const WHISPERING_SNITCH: &str = record!("b6836023-4475-415e-9671-980d9eb6e762");
+const GALLIFREY_COUNCIL_CHAMBER: &str = record!("26e4b49e-77e7-41d9-94c5-924669a82591");
+const CONSIDER: &str = record!("4c9bcba6-87b5-4fb3-97ee-6fe5b739337d");
 const WORTHY_KNIGHT: &str = record!("37733e29-3ade-4bfd-89c9-efd13b548a53");
 const STAFF: &str = record!("fc71710a-8294-4370-89da-7ab1c2b38d19");
 const LOYAL_WARHOUND: &str = record!("cc6a83c7-e645-4a53-9550-be79b42cd851");
@@ -157,6 +162,20 @@ fn observed_events_warstorm_forgeries_draws_becoming_target_warhound_and_surrak(
         "0B Lo and Li, Royal Advisors; 0B Swamp*3; libs Island*6",
         "act 0; hyb B; t p1; pay 1,2,3; settle; restore",
         "ctr 0:+1=1; gy 1=4; lib 1=2",
+    );
+    // Surveil 1 of an empty library still completes.
+    mtg_witness::run(
+        &[DIMIR_SPYBUG, GALLIFREY_COUNCIL_CHAMBER],
+        "empty; 0B Dimir Spybug; 0H Gallifrey Council Chamber; 1L Island",
+        "land 1; settle",
+        "ctr 0:+1=1",
+    );
+    // Only the first surveil each turn, counted across a recovery.
+    mtg_witness::run(
+        &[WHISPERING_SNITCH, CONSIDER],
+        "0B Whispering Snitch; 0H Consider*2; 0B Island*2; libs Island*6",
+        "cast 1; pay 3; choice; pickc -; settle; recover; cast 2; pay 4; choice; pickc -; settle",
+        "life 1=39; life 2=39; life 3=39; life 0=41",
     );
 
     for (extra, ahead) in [("", false), ("; 1B Island", true)] {

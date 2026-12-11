@@ -854,6 +854,18 @@ fn validate_trigger_branch(
                 && matches!(pattern, EventPattern::Draws { player: expected, .. }
                         if player_in(expected, Some(*player), controller))
         }
+        TriggerEventWitness::KeywordAction {
+            player,
+            action,
+            controller_at_match,
+            ..
+        } => {
+            *controller_at_match == controller
+                && txn.state.rules.original_seating.contains(player)
+                && matches!(pattern, EventPattern::PlayerKeywordAction { player: expected, action: printed }
+                        if printed == action && player_in(expected, Some(*player), controller))
+                && death_controller.is_none()
+        }
         // CR 119.9: replay proves the actual gain and its turn count.
         TriggerEventWitness::LifeGained {
             player,
@@ -1466,6 +1478,19 @@ fn check_trigger_occurrence(
         (TriggerOccurrenceId::Batch(id), TriggerEventWitness::CardDrawn { player, member, .. }) => {
             return checked_history_occurrence(txn, id, member, *player, |fact| {
                 matches!(fact, HistoryFact::Drew {})
+            });
+        }
+        (
+            TriggerOccurrenceId::Batch(id),
+            TriggerEventWitness::KeywordAction {
+                player,
+                action,
+                member,
+                ..
+            },
+        ) => {
+            return checked_history_occurrence(txn, id, member, *player, |fact| {
+                matches!(fact, HistoryFact::KeywordAction { action: recorded } if recorded == action)
             });
         }
         (

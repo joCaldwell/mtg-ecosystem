@@ -1110,6 +1110,20 @@ pub(super) fn pattern(
                 card: lower_event_filter(&filter)?,
             }))
         }),
+        // CR 701.25c-d: "[player] surveils". Scry is CAP-102.
+        T::Variant50(surveil) if surveil.trigger == ast::TriggerVariant50Trigger::Surveils => {
+            tiers(None, Err(unbound()), &|| {
+                if let Some(field) = trigger.first_unread_field(&["who"]) {
+                    return Err(trigger_field(name, field));
+                }
+                let player =
+                    player_match(&surveil.who).ok_or_else(|| trigger_field(name, "who"))?;
+                Ok(Some(EventPattern::PlayerKeywordAction {
+                    player,
+                    action: kir::KeywordAction::Surveil,
+                }))
+            })
+        }
         T::Recipient(_) => tiers(None, Err(unbound()), &|| single(trigger)),
         _ => tiers(None, Err(unbound()), &none),
     }

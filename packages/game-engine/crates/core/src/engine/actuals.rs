@@ -43,6 +43,7 @@ pub enum FacetKind {
     ManaProduced,
     ZoneAction,
     Mill,
+    KeywordAction,
     DrawInstruction,
     Draw,
     Damage,
@@ -277,6 +278,11 @@ pub enum Facet {
         player: PlayerId,
         count: usize,
     },
+    /// CR 701.25c-d: one completed keyword action.
+    KeywordAction {
+        player: PlayerId,
+        action: mtg_contracts::kir::KeywordAction,
+    },
     DrawInstruction {
         player: PlayerId,
         count: Quantity,
@@ -310,6 +316,7 @@ impl Facet {
             Self::ManaProduced { .. } => FacetKind::ManaProduced,
             Self::ZoneAction(_) => FacetKind::ZoneAction,
             Self::Mill { .. } => FacetKind::Mill,
+            Self::KeywordAction { .. } => FacetKind::KeywordAction,
             Self::DrawInstruction { .. } => FacetKind::DrawInstruction,
             Self::Draw { .. } => FacetKind::Draw,
             Self::Damage { .. } => FacetKind::Damage,
@@ -1213,6 +1220,18 @@ fn occurrence_actuals(
         }
         _ => {}
     }
+    // CR 701.25c-d: the completed keyword action, after any moves it made.
+    if let EventFacts {
+        keyword_action: Some(action),
+        player: Some(player),
+        ..
+    } = &occurrence.actual
+    {
+        members.push(vec![Facet::KeywordAction {
+            player: *player,
+            action: *action,
+        }]);
+    }
     if let ProposedEvent::DrawInstruction { player, amount } = &occurrence.proposed {
         let count = match occurrence.quantities.as_slice() {
             [] => amount.clone(),
@@ -1621,6 +1640,11 @@ fn reduce_history<'a>(
         }) = actual.facet(FacetKind::Draw)
         {
             push(*player, HistoryFact::Drew {});
+        }
+        if let Some(Facet::KeywordAction { player, action }) =
+            actual.facet(FacetKind::KeywordAction)
+        {
+            push(*player, HistoryFact::KeywordAction { action: *action });
         }
         if let Some(Facet::Damage {
             kind,
