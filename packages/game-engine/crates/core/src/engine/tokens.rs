@@ -769,7 +769,7 @@ fn create_evaluated_tokens(
             .fold(0u32, |total, (_, count)| total.saturating_add(*count)),
     )?;
     let BatchCause::Instruction {
-        source,
+        source: Some(source),
         stack_id,
         cursor,
         ..

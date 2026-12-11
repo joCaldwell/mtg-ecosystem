@@ -342,7 +342,8 @@ fn modal_declaration<'txn>(
     if matches!(
         entry.kind,
         StackKind::Triggered {
-            ability: EffectiveTriggerAbility::Rule { .. },
+            // An emblem's trigger is never modal (`kir::emblem_triggered_supported`).
+            ability: EffectiveTriggerAbility::Rule { .. } | EffectiveTriggerAbility::Emblem { .. },
             ..
         }
     ) {
@@ -379,7 +380,10 @@ fn modal_declaration<'txn>(
         // A follow-up trigger's program comes from its creator and is
         // never modal.
         StackKind::Triggered {
-            ability: EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. },
+            ability:
+                EffectiveTriggerAbility::Followup { .. }
+                | EffectiveTriggerAbility::Rule { .. }
+                | EffectiveTriggerAbility::Emblem { .. },
             ..
         } => None,
     })

@@ -160,6 +160,7 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::ActivationProhibitionV1
         | C::PlayerRestrictionV1
         | C::PlayerKeywordsV1
+        | C::EmblemsV1
         | C::RetargetStackObjectV1
         | C::CharacteristicPowerToughnessV1
         | C::MinusOneCountersV1

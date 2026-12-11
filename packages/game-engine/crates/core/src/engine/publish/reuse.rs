@@ -133,6 +133,7 @@ impl Published {
             activation_uses: _,
             trigger_uses: _,
             tokens,
+            emblems,
             retained_auxiliary_charge: _,
             typed_fault: _,
             match_state,
@@ -208,6 +209,7 @@ impl Published {
             && Shared::same(graveyards, &was.graveyards)
             && Arc::ptr_eq(cards, &was.cards)
             && Arc::ptr_eq(tokens, &was.tokens)
+            && *emblems == was.emblems
             // Rows show whether an object entered this turn; the step and the
             // land count are refreshed by the reuse path.
             && turn.number == was.turn.number

@@ -106,6 +106,10 @@ fn trigger_order_source_label(
     let source = trigger_candidate_source(txn, viewer, trigger);
     let fallback = match trigger.ability {
         EffectiveTriggerAbility::Rule { ability } => ability.label(),
+        EffectiveTriggerAbility::Emblem { emblem, .. } => txn
+            .emblem(emblem)
+            .and_then(|row| txn.emblem_line(row))
+            .unwrap_or("Emblem"),
         _ => "Triggered ability",
     };
     CandidateLabel {
@@ -123,6 +127,12 @@ fn trigger_source_label(
     use std::borrow::Cow;
     let (key, index, is_static) = match ability {
         EffectiveTriggerAbility::Rule { ability } => return Some(Cow::Borrowed(ability.label())),
+        EffectiveTriggerAbility::Emblem { emblem, .. } => {
+            return txn
+                .emblem_line(txn.emblem(emblem).ok()?)
+                .ok()
+                .map(Cow::Borrowed);
+        }
         EffectiveTriggerAbility::Intrinsic { index } => (key?, index, false),
         // CR 113.7a: a granted trigger is labelled by its granting line,
         // read from the grantor values its identity names.
