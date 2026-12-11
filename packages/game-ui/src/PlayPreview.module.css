@@ -15,8 +15,9 @@
   inline-size: var(--game-preview-w, 20rem);
   overflow: hidden;
   border-radius: 1rem;
-  background: #0e0e0e;
-  box-shadow: 0 1.25rem 3rem rgb(0 0 0 / .7), 0 0 0 1px rgb(255 255 255 / .14);
+  border: 1px solid var(--game-dialog-border);
+  background: var(--game-dialog);
+  box-shadow: 0 1.25rem 3rem rgb(0 0 0 / .7);
 }
 .card {
   --game-w: var(--game-preview-w, 20rem);

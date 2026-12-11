@@ -1,7 +1,7 @@
 /* Design tokens. Every colour, size and radius in the UI comes from here;
    component CSS never states a raw value. See web/DESIGN.md for the rules.
 
-   The Plate identity: true black, one hairline ring on raised surfaces, a
+   The Plate identity: true black, one solid hairline on raised surfaces, a
    real type scale, and card art matted at its own size. Colour carries
    meaning and nothing else:
      add    (green)  — a card coming in; a rule that passes; an accept
@@ -25,7 +25,8 @@
   --surface: #111;
   --raised: #1a1a1a;
   --hover: rgba(255, 255, 255, 0.04);
-  --overlay: var(--surface);
+  --overlay: #181818;
+  --overlay-border: #383838;
   --line: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.11);
   /* Text fields' edge: quiet like the deck search, with the surface fill and
@@ -49,10 +50,10 @@
      over the brightest base (--raised); worst tint includes TWO semantic
      backgrounds over that hover (nested tinted controls in banners).
                   --bg   --surface --raised  hover  --overlay  worst tint
-       text        19.26     17.32     15.96     14.39     17.32     11.51
-       soft        14.17     12.74     11.74     10.58     12.74      8.47
-       muted        9.68      8.71      8.03      7.23      8.71      5.79
-       faint        8.63      7.76      7.15      6.44      7.76      5.15
+       text        19.26     17.32     15.96     14.39     16.29     11.51
+       soft        14.17     12.74     11.74     10.58     11.98      8.47
+       muted        9.68      8.71      8.03      7.23      8.19      5.79
+       faint        8.63      7.76      7.15      6.44      7.29      5.15
      Muted and faint were raised on 2026-10-29 (from #a3a3a3 and #9c9c9c,
      6.90 and 6.34:1 on --raised) after blind review read meta and
      tertiary lines as dim grey on near-black. Faint stays one visible
@@ -427,22 +428,13 @@
      portalled into that dialog (ui/Popover.tsx), so it stacks within the
      dialog's own layer and needs no higher value. Hover cards sit above
      everything a pointer can be over; toasts above them. */
-  /* Raised surfaces (dialogs, popovers, toasts, deck tiles, secondary
-     buttons) take their edge from one hairline ring, not a
-     border: a drop shadow is invisible on true black. They keep a 1px
-     transparent border, which forced-colours mode paints. The ring alone
-     is 1.27:1 on black; a raised surface's lighter fill carries the rest.
-     Elevation is for surfaces over art or over other surfaces. */
+  /* Controls and art retain translucent rings. Panels use an opaque border
+     so the edge stays the same colour over black, art and other panels. */
   --edge: 0 0 0 1px rgba(255, 255, 255, 0.12);
   --edge-hover: 0 0 0 1px rgba(255, 255, 255, 0.22);
   --elevation-1: 0 2px 6px rgba(0, 0, 0, 0.5), 0 16px 40px rgba(0, 0, 0, 0.55);
   --elevation-2: 0 4px 12px rgba(0, 0, 0, 0.6), 0 30px 90px rgba(0, 0, 0, 0.85);
-  /* Dialogs and toasts sit a step above --surface's text table:
-     text 17.94, soft 13.20, muted 9.02, faint 8.04 on --dialog-bg;
-     text 16.75, muted 8.42 on --toast-bg. */
-  --dialog-bg: #0c0c0c;
   --confirm-w: 380px;
-  --toast-bg: #151515;
   /* A dialog about one deck or card: its credited art in a column beside the
      form, a short band above it on narrow screens. The column fades into the
      panel; a black floor under the credit keeps --muted at 7.64:1 even over
@@ -451,10 +443,10 @@
   --dialog-art-min-h: 320px;
   --dialog-art-band: 140px;
   --dialog-art-position: 38% 30%;
-  --dialog-art-fade: linear-gradient(90deg, transparent 60%, var(--dialog-bg)),
+  --dialog-art-fade: linear-gradient(90deg, transparent 60%, var(--overlay)),
     linear-gradient(0deg, color-mix(in srgb, var(--bg) 88%, transparent) 0,
       color-mix(in srgb, var(--bg) 88%, transparent) 32px, transparent 45%);
-  --dialog-art-fade-band: linear-gradient(0deg, var(--dialog-bg) 0, color-mix(in srgb, var(--bg) 88%, transparent) 32px, transparent 70%);
+  --dialog-art-fade-band: linear-gradient(0deg, var(--overlay) 0, color-mix(in srgb, var(--bg) 88%, transparent) 32px, transparent 70%);
   /* An empty state's round icon mark, or the width of its art tile. */
   --empty-mark: 44px;
   --empty-art-w: 280px;

@@ -8,10 +8,10 @@
   inline-size: 26rem;
   max-inline-size: 100%;
   padding: var(--s-2);
-  border: 1px solid transparent;
+  border: 1px solid var(--overlay-border);
   border-radius: var(--r-lg);
   background: var(--overlay);
-  box-shadow: var(--edge), var(--elevation-1);
+  box-shadow: var(--elevation-1);
 }
 .input {
   block-size: 2rem;
