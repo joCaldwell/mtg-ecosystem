@@ -129,7 +129,11 @@ fn static_granted_mana_abilities_timestamps_and_departed_grantor() {
             .filter_map(|a| a.id.grantor())
             .collect();
         assert_eq!(grantors, hs.iter().collect::<Vec<_>>());
+        // Each Sliver shows its printed static line; each grant names it.
+        let line = format!("Granted by Gemhide Sliver: {}", o.statics[0].text);
+        assert_eq!(o.statics.len(), 1);
         for a in &o.granted_abilities {
+            assert_eq!(a.text.as_deref(), Some(line.as_str()));
             assert_eq!(
                 a.ability,
                 GrantedAbility::Mana(g.granted_mana_abilities(mine)[0].1.clone())
