@@ -469,10 +469,9 @@ impl RulesTxn {
     /// CR 400.7, 603.6a, 702.26d: whether this incarnation entered the
     /// battlefield this turn and is there now. Phasing in is not entering,
     /// and leaves the entry turn alone. The one "entered this turn" reader.
+    #[inline]
     pub(super) fn entered_this_turn(&self, object: ObjectId) -> Result<bool, String> {
-        let current = self.current(object)?;
-        Ok(current.present_on_battlefield()
-            && current.battlefield_entry_turn == Some(self.state.rules.turn.number))
+        entered_this_turn(self, object)
     }
 
     #[inline]
@@ -493,6 +492,12 @@ impl RulesTxn {
     ) -> bool {
         history_matches(self, event, record, context)
     }
+}
+
+fn entered_this_turn(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
+    let current = txn.current(object)?;
+    Ok(current.present_on_battlefield()
+        && current.battlefield_entry_turn == Some(txn.state.rules.turn.number))
 }
 
 fn validate_history_appearance(
