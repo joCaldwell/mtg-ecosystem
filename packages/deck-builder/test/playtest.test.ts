@@ -68,7 +68,7 @@ function replaceKept(t: ReturnType<typeof table>): string[] {
 test("a stored table missing any field, in its current frame or one its history restores, is unreadable and kept on replace", () => {
   // Every field a stored table must hold, by where it sits.
   const fields: [string, (stored: any) => object][] = [
-    ...["owner", "controller", "face_down", "summoning_sick", "attacking", "control"].map((k) =>
+    ...["owner", "controller", "face_down", "attacking", "control"].map((k) =>
       [k, (f: any) => Object.values(f.objects)[0] as object] as [string, (stored: any) => object]),
     ...["step", "player", "opponents", "day_night", "revealed", "stats", "active", "phase", "fired"].map((k) =>
       [k, (f: any) => f] as [string, (stored: any) => object]),
@@ -844,6 +844,16 @@ test("effects are recorded by hand: nothing ends one but the player, and a gone 
   assert.deepEqual(shown(t).filter((e) => e.kind === "effect").map((e) => e.on), [true, true, false, false]);
 });
 
+test("entering the battlefield stamps the turn and leaving drops it; a roll is logged as it fell, within its range", () => {
+  const t = table(["id-squadron-hawk"]);
+  const [hawk] = field(t, "id-squadron-hawk");
+  assert.deepEqual(t.view.session.frame.objects[hawk]!.entered, { turn: t.view.session.frame.turn, seat: 0 });
+  t.act({ type: "move", ids: [hawk], zone: "graveyard" });
+  assert.equal(reload(t).frame.objects[hawk]!.entered, undefined);
+  assert.throws(() => t.act({ type: "roll", roll: { kind: "dice", dice: [{ sides: 6, value: 7 }] } }));
+  t.act({ type: "roll", roll: { kind: "dice", dice: [{ sides: 6, value: 4 }] } });
+  assert.deepEqual(shown(t).at(-1)!.roll, { kind: "dice", dice: [{ sides: 6, value: 4 }] });
+});
 test("blocks clear with combat damage, which still hits; marked damage stays until cleared or its permanent leaves", () => {
   const t = table(["id-ball", "id-squadron-hawk"], 1);
   const [ball, hawk] = field(t, "id-ball", "id-squadron-hawk"), objects = () => t.view.session.frame.objects;
