@@ -454,7 +454,13 @@ impl EventBinding {
             };
             let facts = match evidence.facts {
                 Some(facts) => facts.clone(),
-                None if role == EventObjectRole::ZoneChangeSuccessor => {
+                // CR 603.6a: an object's new appearance exists only after
+                // the event, even in a pass that looks back for the card.
+                None if matches!(
+                    role,
+                    EventObjectRole::ZoneChangeSuccessor | EventObjectRole::Entered
+                ) =>
+                {
                     after.object_before(evidence.id)?
                 }
                 None => observers.object_before(evidence.id)?,
@@ -968,6 +974,10 @@ pub enum TriggerEventWitness {
     ZoneChange {
         member: EventId,
         change: MoveOutcome,
+        /// CR 603.10a, 400.7e: the moved card as a [`kir::EventPattern::Moves`]
+        /// read its characteristics, retained only when it did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card: Option<Box<ObjectBefore>>,
     },
     TokenEntered {
         object: ObjectId,
@@ -1402,6 +1412,7 @@ impl TriggerEventWitness {
             (Self::SpellCopied { copy }, Role::Caster) => Some(copy.copier),
             (Self::LandPlayed { player, .. }, Role::Caster) => Some(*player),
             (Self::CardDrawn { player, .. }, Role::DrawingPlayer) => Some(*player),
+            (Self::BecameTarget { actor, .. }, Role::TargetingPlayer) => Some(*actor),
             (Self::CreatureAttacked { attacker, .. }, Role::AttackingPlayer) => {
                 Some(attacker.controller)
             }
@@ -1492,6 +1503,17 @@ impl TriggerEventWitness {
     fn leaves(&self) -> bool {
         matches!(self, Self::PermanentLeftGame { .. })
             || matches!(self, Self::ZoneChange { change: m, .. } if m.from == Zone::Battlefield && m.destination != Zone::Battlefield)
+    }
+    /// CR 603.10a: a card moved out of a graveyard.
+    pub(super) fn leaves_graveyard(&self) -> bool {
+        matches!(self, Self::ZoneChange { change: m, .. } if matches!(m.from, Zone::Graveyard { .. }))
+    }
+    /// CR 603.2: a move only [`kir::EventPattern::Moves`] observes: out of a
+    /// graveyard, or into one from anywhere but the battlefield.
+    pub(super) fn moves_off_battlefield(&self) -> bool {
+        self.leaves_graveyard()
+            || matches!(self, Self::ZoneChange { change: m, .. }
+                if m.from != Zone::Battlefield && matches!(m.destination, Zone::Graveyard { .. }))
     }
     pub(super) fn dies(&self) -> bool {
         matches!(self, Self::ZoneChange { change: m, .. } if m.from == Zone::Battlefield && matches!(m.destination, Zone::Graveyard { .. }))

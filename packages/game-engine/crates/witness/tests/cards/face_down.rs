@@ -1,4 +1,5 @@
-//! CR 116.2b, 201.2, 601.2f, 702.37, 708, 734.1, 903.10a: morph, megamorph, face-down privacy & quotes.
+//! CR 116.2b, 201.2, 406.3, 601.2f, 702.37, 702.143, 708, 734.1, 903.10a: morph, megamorph, foretell,
+//! face-down privacy & quotes.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -7,6 +8,7 @@ const AINOK: &str = record!("7a5dae5f-29ab-4996-b236-c754de8769bc");
 const CAVERN: &str = record!("3763de30-28e1-4689-a71c-07d2fea3a466");
 const AKROMA: &str = record!("2b80faaf-92fd-4fa0-a3f6-8bb263e7ff1d");
 const SPHERE: &str = record!("09c96077-3804-4f12-a613-5bebc5e0413f");
+const DEMON_BOLT: &str = record!("6e786f0b-e2cb-40ee-96bc-81945a0b35a3");
 
 fn seen(view: &Observation, zone: Zone) -> VisibleObject {
     let rows: Vec<_> = view
@@ -335,4 +337,33 @@ fn morph_megamorph_land_legend_and_cast_quotes() {
             assert!(q.unwrap_err().contains("commander from a hand"));
         }
     }
+}
+
+/// CR 116.2h, 406.3, 702.143a: foretell exiles the card face down for {2}
+/// during its owner's turn. Only the owner identifies it (no other seat, no
+/// search projection), and it is cast for its foretell cost on a later turn.
+#[test]
+fn foretell_hides_the_card_until_a_later_turn_cast() {
+    let mut g = setup(
+        &[DEMON_BOLT],
+        "any; empty; 0H Demon Bolt; 0B Mountain*3; 1B Grizzly Bears; libs Mountain*5",
+    );
+    exec(
+        &mut g,
+        "req; chk can_foretell 0=y; foretell 0; pay 1,2; chk zone 0=E; req; chk can_cast 0=n",
+    );
+    let exiled = |seat: u8| seen(&g.observe_seat(seat), Zone::Exile);
+    let (own, opp) = (exiled(0), exiled(1));
+    assert!(!own.oracle_id.is_empty());
+    assert!(opp.names == Some(vec![]) && opp.oracle_id.is_empty() && opp.faces.is_none());
+    assert_eq!(
+        opp.exile_permission.map(|p| p.designation),
+        Some(mtg_contracts::ExileDesignation::Foretold)
+    );
+    let search = SearchWorldWitness::new(&g);
+    assert!(search.capture(PlayerId(1), Budget::unlimited()).is_err());
+    exec(
+        &mut g,
+        "to_turn 0; chk can_cast 0=y; cast 0; t 4; req; chk cost=0+R; pay 1; settle_stack; chk zone 4=G1; chk zone 0=G0",
+    );
 }

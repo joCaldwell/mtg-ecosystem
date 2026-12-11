@@ -10,6 +10,9 @@ pub(super) struct MoveContext<'a> {
     pub(super) occurrence: Option<(u64, &'a [u32])>,
     pub(super) member: u32,
     pub(super) completing_spell: Option<StackId>,
+    /// CR 702.143a: the player whose exile-from-hand special action this
+    /// move is.
+    pub(super) hand_exile: Option<PlayerId>,
 }
 
 impl MoveContext<'_> {
@@ -27,11 +30,20 @@ impl MoveContext<'_> {
             } => Some(*stack_id),
             _ => None,
         };
+        let hand_exile = match cause {
+            BatchCause::SpecialAction {
+                player,
+                kind: face_down::SpecialActionKind::ExileFromHand,
+                ..
+            } => Some(*player),
+            _ => None,
+        };
         MoveContext {
             prior,
             occurrence: Some((batch, path)),
             member: 0,
             completing_spell,
+            hand_exile,
         }
     }
 }
@@ -120,10 +132,12 @@ pub enum BatchCause {
     Departure {
         player: PlayerId,
     },
-    /// CR 116.2b, 702.37e: turning a face-down permanent face up.
+    /// CR 116.2b, 702.37e, 702.143a: turning a face-down permanent face up,
+    /// or exiling a card from hand face down.
     SpecialAction {
         player: PlayerId,
         object: ObjectId,
+        kind: face_down::SpecialActionKind,
     },
     ControlReconciliation,
     Fixture,
@@ -154,7 +168,7 @@ impl BatchCause {
             Self::Instruction { .. } => &["400.7", "608.2"],
             Self::SpellCompletion { .. } => &["400.7", "608.2", "608.3a"],
             Self::Departure { .. } => &["800.4a"],
-            Self::SpecialAction { .. } => &["116.2b", "702.37e", "708.8"],
+            Self::SpecialAction { .. } => &["116.2b", "702.37e", "702.143a", "708.8"],
             Self::ControlReconciliation => &["110.2", "613.1b", "800.4a", "800.4c"],
             Self::Fixture => &["700.1"],
         };
@@ -230,9 +244,12 @@ pub struct ObjectBefore {
     /// CR 702.75: `Object::hideaway` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hideaway: Option<Box<HideawayLink>>,
-    /// CR 716.3d: `Object::adventure_player` as last known.
+    /// CR 406.3: `Object::exiled_face_down` as last known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub adventure_player: Option<PlayerId>,
+    pub exiled_face_down: Option<FaceDownExile>,
+    /// CR 716.3d, 702.143a: `Object::exile_permission` as last known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exile_permission: Option<ExilePermission>,
     pub object: ObjectId,
     pub owner: PlayerId,
     pub controller: PlayerId,
@@ -287,7 +304,8 @@ impl ObjectBefore {
             attachment_timestamp,
             phased_out,
             hideaway,
-            adventure_player,
+            exiled_face_down,
+            exile_permission,
             object,
             // The physical card's owner, stored on `Card`.
             owner: _,
@@ -302,6 +320,7 @@ impl ObjectBefore {
         Object {
             entry_selection,
             hideaway,
+            exiled_face_down,
             phased_out,
             attached_to,
             attachment_timestamp,
@@ -315,7 +334,7 @@ impl ObjectBefore {
             loyalty_used_turn,
             counters,
             transforms,
-            adventure_player,
+            exile_permission,
             face_down,
             copy,
             copy_ends,

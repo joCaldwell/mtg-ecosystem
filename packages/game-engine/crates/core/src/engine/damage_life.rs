@@ -227,7 +227,8 @@ fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, Strin
         attachment_timestamp: o.attachment_timestamp,
         phased_out: o.phased_out,
         hideaway: o.hideaway.clone(),
-        adventure_player: o.adventure_player,
+        exiled_face_down: o.exiled_face_down,
+        exile_permission: o.exile_permission,
         object,
         owner: txn
             .state
@@ -247,7 +248,7 @@ fn object_before(txn: &RulesTxn, object: ObjectId) -> Result<ObjectBefore, Strin
 }
 fn retain_source_lki(txn: &mut RulesTxn, object: ObjectId) -> Result<(), String> {
     // This exile incarnation has no printed or activated source characteristics.
-    if txn.current(object)?.hideaway.is_some() {
+    if txn.current(object)?.exiled_face_down.is_some() {
         return Ok(());
     }
     let fact = txn.object_before(object)?;

@@ -764,6 +764,7 @@ pub(crate) fn player_role_label(role: kir::EventPlayerRole) -> &'static str {
         Role::AttackingOpponent => "attacking-opponent",
         Role::ControllerOfEventObject => "controller-of-event-object",
         Role::ActivePlayer => "active-player",
+        Role::TargetingPlayer => "targeting-player",
     }
 }
 

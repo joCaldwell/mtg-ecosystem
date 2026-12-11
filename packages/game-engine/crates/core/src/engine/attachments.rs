@@ -396,7 +396,10 @@ fn current_keywords_with_sources(
     sources: Option<&[CardId]>,
 ) -> Result<Vec<KeywordAbility>, String> {
     use ability_layers::AbilityRow;
-    if txn.current(object).is_ok_and(|o| o.hideaway.is_some()) {
+    if txn
+        .current(object)
+        .is_ok_and(|o| o.exiled_face_down.is_some())
+    {
         return Ok(vec![]);
     }
     let present = txn

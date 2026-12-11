@@ -311,7 +311,7 @@ fn can_pay_mode(txn: &RulesTxn, entry: &StackInstance, mask: u8) -> Result<bool,
         SpellCostChoices {
             mode_mask: Some(mask),
             without_mana_cost: entry.without_mana_cost,
-            ordinary_graveyard: entry.play_permission.is_some(),
+            permission: entry.play_permission,
             ..SpellCostChoices::default()
         },
         None,

@@ -44,7 +44,7 @@ export function cardView(object: VisibleObject, metadata: PresentationArtifact |
   }
   if (faces) {
     currentFacts.push({ label: 'Active face', value: `${faces.active_face === 'back' ? 'Back' : 'Front'} · ${activeName}` });
-    if (faces.on_adventure) currentFacts.push({ label: 'On an adventure', value: 'Yes' });
+    if (object.exile_permission?.designation === 'adventure') currentFacts.push({ label: 'On an adventure', value: 'Yes' });
   }
   if (object.attached_to) currentFacts.push({ label: 'Attached to', value: object.attached_to });
   if (object.attached_player != null) currentFacts.push({ label: 'Attached to', value: `Seat ${object.attached_player + 1}` });

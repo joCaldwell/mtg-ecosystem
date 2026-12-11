@@ -169,6 +169,26 @@ fn check_with_capture(
     Ok(walk.out)
 }
 
+/// CR 107.3, 608.2h: a number `measured_filter` reads as a set is
+/// measured: fixed, X, or a stat of the source, a target or the event's
+/// object, combined by sums and differences.
+fn measured_value(value: &Amount) -> bool {
+    match value {
+        Amount::Fixed { .. } => true,
+        value if value.is_announced_x() => true,
+        Amount::StatOf { object, .. } => matches!(
+            object,
+            Ref::Source | Ref::Target { .. } | Ref::EventObject { .. }
+        ),
+        Amount::Sum { terms } => terms.iter().all(measured_value),
+        Amount::Difference {
+            minuend,
+            subtrahend,
+        } => measured_value(minuend) && measured_value(subtrahend),
+        _ => false,
+    }
+}
+
 pub(super) fn audit_target_predicate(filter: &Pred, graveyard: bool) -> Result<(), KirError> {
     if filter.0.is_empty() {
         return unaudited("empty target predicate");
@@ -3706,7 +3726,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     fn audit_set_filter(
         zone: &ZoneExpr,
         filter: &Pred,
-        read_x: bool,
+        measured: bool,
         bound: &[(u32, RefKind)],
     ) -> Result<(), KirError> {
         for atom in &filter.0 {
@@ -3754,11 +3774,14 @@ impl<'a, 'e> Walk<'a, 'e> {
                     player: PlayerExpr::Is { who: Ref::BoundVar { id } },
                 } if bound_player(bound, *id) => {}
                 Atom::Counters { .. } => battlefield_target_atom(atom, true)?,
-                atom if read_x && *zone == ZoneExpr::Battlefield && mana_value_compares_to_announced_x(atom) => {}
+                // CR 608.2h: a battlefield set the step reads as it is
+                // performed measures X or an object the site names first.
                 Atom::Power { value, .. }
                 | Atom::Toughness { value, .. }
                 | Atom::ManaValue { value, .. } => {
-                    if value.as_fixed().is_none() {
+                    if value.as_fixed().is_none()
+                        && !(measured && *zone == ZoneExpr::Battlefield && measured_value(value))
+                    {
                         return unaudited("computed set comparison");
                     }
                 }
@@ -3779,7 +3802,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                     alternatives
                         .iter()
-                        .try_for_each(|alternative| Self::audit_set_filter(zone, alternative, read_x, bound))?;
+                        .try_for_each(|alternative| Self::audit_set_filter(zone, alternative, measured, bound))?;
                 }
                 Atom::Blocking | Atom::CommanderOf { .. } | Atom::SharesCreatureTypeWith { .. } | Atom::OwnedBy { .. } | Atom::IsNot { .. } | Atom::Is { .. }
                 | Atom::AttachedTo { .. }

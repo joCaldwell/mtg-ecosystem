@@ -506,8 +506,3 @@ impl SetExpr {
 pub fn mana_value_at_most_announced_x(atom: &Atom) -> bool {
     matches!(atom, Atom::ManaValue { cmp: Cmp::AtMost, value } if value.is_announced_x())
 }
-
-/// CR 107.3, 202.3: a battlefield mana-value filter reads the invocation's X.
-pub fn mana_value_compares_to_announced_x(atom: &Atom) -> bool {
-    matches!(atom, Atom::ManaValue { cmp: Cmp::AtMost | Cmp::Exactly, value } if value.is_announced_x())
-}

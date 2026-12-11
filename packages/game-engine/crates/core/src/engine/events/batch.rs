@@ -692,7 +692,7 @@ fn facts(
     let mut face_down_exile = Vec::new();
     let mut object_facts = Vec::new();
     for id in objects {
-        if txn.current(id)?.hideaway.is_some() {
+        if txn.current(id)?.exiled_face_down.is_some() {
             face_down_exile.push((id, txn.state.rules.cards[&id.card].owner));
         } else {
             object_facts.push(txn.object_before(id)?);

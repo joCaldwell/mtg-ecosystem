@@ -32,7 +32,7 @@
           "oracle_id": "cfb756dd-6fe1-430a-8f04-8b10cac62a86"
         }
       ],
-      "commander": "cfb756dd-6fe1-430a-8f04-8b10cac62a86"
+      "commanders": ["cfb756dd-6fe1-430a-8f04-8b10cac62a86"]
     },
     {
       "cards": [
@@ -85,7 +85,7 @@
           "oracle_id": "c6a3a882-a127-4590-93d7-679ef4313efe"
         }
       ],
-      "commander": "980e1721-3717-4425-95a4-938dbf2ac661"
+      "commanders": ["980e1721-3717-4425-95a4-938dbf2ac661"]
     },
     {
       "cards": [
@@ -110,7 +110,7 @@
           "oracle_id": "cfb756dd-6fe1-430a-8f04-8b10cac62a86"
         }
       ],
-      "commander": "cfb756dd-6fe1-430a-8f04-8b10cac62a86"
+      "commanders": ["cfb756dd-6fe1-430a-8f04-8b10cac62a86"]
     },
     {
       "cards": [
@@ -163,7 +163,7 @@
           "oracle_id": "c6a3a882-a127-4590-93d7-679ef4313efe"
         }
       ],
-      "commander": "980e1721-3717-4425-95a4-938dbf2ac661"
+      "commanders": ["980e1721-3717-4425-95a4-938dbf2ac661"]
     }
   ],
   "hosted": true,

@@ -12,6 +12,9 @@ const THELONITE_HERMIT: &str = record!("69d2e5f3-2f4d-4a36-bcd5-181164ecd894");
 const AINOK_SURVIVALIST: &str = record!("7a5dae5f-29ab-4996-b236-c754de8769bc");
 const LAPIS_ORB: &str = record!("c61ab8e1-ef23-465d-bcd3-f771434988b2");
 const DRAGON_HATCHLING: &str = record!("3f48f6a7-906d-4287-8440-06bfabc93b89");
+const DRUDGE_SKELETONS: &str = record!("c180ed02-07f4-4538-9bea-8c249234a8e2");
+const THINK_TWICE: &str = record!("fa85c5a2-8e83-4624-a35a-a0bbf17ecbb4");
+const MANA_LEAK: &str = record!("c61fe162-2202-4e56-9ba0-393547f9875f");
 
 fn read(g: &mut Game, seat: u8) -> Observation {
     g.req();
@@ -134,6 +137,33 @@ fn activate(g: &mut Game, mut view: Observation, step: &ActivationAdvice) -> Obs
         view = read(g, view.view.viewer.0);
     }
     view
+}
+
+/// CR 602.2b, 608.2d: an ability's mana cost and a resolving "unless pays" get advice on their entry.
+#[test]
+fn payment_advice_for_abilities_and_resolution_payments() {
+    let top = |cards: &[&str], table: &str, steps: &str| {
+        let table = format!("any; profile=r4-counter-regeneration; {table}");
+        let mut g = setup(cards, &table);
+        exec(&mut g, steps);
+        let view = read(&mut g, 0);
+        let top = view.view.stack.last().unwrap();
+        let (PaymentAdvice::Plan { stack, .. } | PaymentAdvice::Answer { stack, .. }) =
+            advice(&g, &view).expect("advice");
+        assert_eq!(top.handle.as_ref(), Some(&stack));
+        (top.ability.is_some(), top.cast_complete)
+    };
+    let skeletons = top(
+        &[DRUDGE_SKELETONS],
+        "0B Drudge Skeletons; 0B Swamp",
+        "act 0",
+    );
+    let (leak, steps) = (
+        "0H Think Twice; 1H Mana Leak; 0B Island*5; 1B Island*2",
+        "cast 0; pay 2,3; pass; cast 1; t s0; pay 7,8; pass 4; req; opt y",
+    );
+    let leak = top(&[THINK_TWICE, MANA_LEAK], leak, steps);
+    assert_eq!([skeletons, leak], [(true, false), (false, true)]);
 }
 
 /// CR 601.2g-h, 605.3: payment advice walks fresh offers (rejecting stale decision IDs) through

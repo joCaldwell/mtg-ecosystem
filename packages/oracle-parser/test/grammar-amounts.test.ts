@@ -63,3 +63,26 @@ test("quantity ops, expressions, most/tied extrema, and unstated comparatives", 
     ["Destroy target creature with greater power or toughness."],
   ]);
 });
+
+test("extremum tie rules, seat directions, secret choices, and counter kinds", () => {
+  const has = (...parts: string[]) => (abilities: Ability[]) => {
+    const json = JSON.stringify(abilities);
+    for (const part of parts) assert.ok(json.includes(part), `${part} in ${json}`);
+  };
+  runCases([
+    ["At the beginning of your upkeep, destroy the creature with the least power. It can't be regenerated. If two or more creatures are tied for least power, you choose one of them.", has('"ref":"extremum"', '"tieChooser":{"player":"you"}', '"regenerationForbidden":true')],
+    ["Each player sacrifices the creature they control with the greatest mana value unless they pay that creature's mana cost. If two or more creatures a player controls are tied for greatest, that player chooses one.", has('"tieChooser":{"player":"that-player"}')],
+    ["At the beginning of your upkeep, the player with the lowest life total gains control of this creature. If two or more players are tied for lowest life total, you choose one of them, and that player gains control of this creature.", has('"extremum":"minimum"', '"tieChooser":{"player":"you"}')],
+    ["Each creature with the greatest mana value has protection from each color.", has('"among":{"types":["creature"]}')],
+    ["Destroy target creature if it has the least power or is tied for least power among creatures on the battlefield.", has('"condition":"is-filter"', '"extremum":"minimum"')],
+    ["Whenever you attack with one or more creatures, untap up to X lands, where X is the greatest power among those creatures.", has('"amount":"referenced-extremum"')],
+    ["-6: Choose left or right. Each player gains control of all nonland permanents other than Aminatou controlled by the next player in the chosen direction.", has('"effect":"choose-direction"', '"seat":"next-player"'), "Legendary Planeswalker — Aminatou", "Aminatou"],
+    ["Each player may attack only the nearest opponent in the last chosen direction and planeswalkers controlled by that opponent.", has('"rule":"attack-only"', '"seat":"nearest-opponent"')],
+    ["As this creature enters, secretly choose an opponent.", has('"secret":true')],
+    ["Reveal the player you chose: Exile target creature that's attacking you if it's controlled by the chosen player. Activate only once.", has('"cost":"reveal-chosen-player"', '"controlledBy":{"player":"chosen-player"')],
+    ["Whenever an opponent puts one or more counters on a creature they control, they put the same number and kind of counters on this creature.", has('"ref":"same-number-and-kind"', '"who":{"player":"they"}')],
+  ]);
+  runRejects([
+    ["Destroy the creature with the least power. If two or more creatures are tied for greatest power, you choose one of them."],
+  ]);
+});

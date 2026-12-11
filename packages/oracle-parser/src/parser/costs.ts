@@ -127,6 +127,8 @@ function parseActionCost(c: Cursor): Cost | null {
     // Revealing a card is a payment, not discarding it (CR 118, 701.16).
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
     if (c.word("reveal") !== null) {
+      // "Reveal the player you chose": the earlier secret choice (CR 701.20a).
+      if (c.words("the", "player", "you", "chose")) return { cost: "reveal-chosen-player" };
       const what = parsePaymentObjects(c);
       if (!what) return null;
       if (c.word("from") !== null) {
