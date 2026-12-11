@@ -813,10 +813,19 @@ function vanish(frame: Frame, ids: readonly string[]) {
     for (const id of ids) delete p.commander_damage[id];
   for (const o of [frame.opening, ...frame.opponents.map((p) => p.opening)])
     if (o) o.bottom = o.bottom.filter((id) => !ids.includes(id));
-  for (const e of frame.effects ?? []) {
-    e.cards = e.cards.filter((id) => !ids.includes(id));
-    if (e.source?.id && ids.includes(e.source.id)) e.source.id = null;
-  }
+  for (const e of frame.effects ?? []) if (e.source?.id && ids.includes(e.source.id)) e.source.id = null;
+  pruneEffects(frame, (e) => { e.cards = e.cards.filter((id) => !ids.includes(id)); });
+}
+/** Takes gone cards or seats out of each effect. One left naming nothing
+ * ends with them; one that named nothing applies to the table and stays. */
+function pruneEffects(frame: Frame, prune: (effect: ManualEffect) => void) {
+  if (!frame.effects) return;
+  frame.effects = frame.effects.filter((e) => {
+    const named = e.cards.length + e.seats.length;
+    prune(e);
+    return !named || e.cards.length + e.seats.length > 0;
+  });
+  if (!frame.effects.length) delete frame.effects;
 }
 /** An opponent still in the game, by seat. */
 function liveOpponent(frame: Frame, seat: number): Opponent {
@@ -1343,11 +1352,8 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       for (let seat = had; seat > action.count; seat--) if (f.opponents[seat - 1]!.defeated_turn === null) leave(f, seat);
       f.opponents.length = Math.min(had, action.count);
       // A removed seat's effects and the marks naming it go with it.
-      if (f.effects) {
-        f.effects = f.effects.filter((e) => e.controller <= action.count);
-        for (const e of f.effects) e.seats = e.seats.filter((s) => s <= action.count);
-        if (!f.effects.length) delete f.effects;
-      }
+      if (f.effects) f.effects = f.effects.filter((e) => e.controller <= action.count);
+      pruneEffects(f, (e) => { e.seats = e.seats.filter((s) => s <= action.count); });
       // A removed seat's turn passes back to you.
       if (f.active > action.count) f.active = 0;
       for (let seat = had + 1; seat <= action.count; seat++) f.opponents.push(makeOpponent(seat));
@@ -1522,16 +1528,20 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       // Recorded as the player states it: the table checks only that what it
       // names is there.
       const source = action.source === null ? null : object(f, action.source);
+      if (source && !["stack", "battlefield"].includes(zoneOf(f, source.id))) throw new ServiceError("An effect's source is on the stack or battlefield");
       for (const id of action.cards)
         if (zoneOf(f, object(f, id).id) !== "battlefield") throw new ServiceError("Effects apply to permanents on the battlefield");
       for (const s of action.seats) livePlayer(f, s);
       const controller = source?.controller ?? action.seat ?? 0;
+      livePlayer(f, controller);
       (f.effects ??= []).push({
         id: randomUUID(), text: action.text, controller, cards: [...action.cards], seats: [...action.seats], ends: action.ends, tone: action.tone,
         source: source && action.source ? { oracle_id: source.oracle_id, id: action.source } : null,
       });
+      // A face-down source is logged by its public label alone (CR 708.5).
+      const labels = source?.face_down ? faceDownLabels(f, [source.id]) : undefined;
       log.push({ kind: "effect", name: action.text, on: true, ...(controller ? { seat: controller } : {}),
-        ...(source ? { cards: [source.oracle_id] } : {}) });
+        ...(labels ? { labels, private: true } : source ? { cards: [source.oracle_id] } : {}) });
       break;
     }
     case "effect-remove":

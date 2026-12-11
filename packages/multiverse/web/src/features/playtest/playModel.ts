@@ -318,7 +318,9 @@ export function effectsOf(view: PlaytestView): PlayEffect[] {
     // A source on the table lights with it; gone, it keeps its card's name. Without one the controller is named.
     const there = held && (onField(held.id) || f.zones.stack.includes(held.id)) ? held : undefined;
     const source = !printed ? { name: seatName(view, e.controller), image: null }
-      : { name: there ? shown(there.id) : faceOf(printed, 0).name, image: there?.face_down ? null : faceImage(printed, there?.face ?? 0), id: there?.id ?? null };
+      // A source still face down elsewhere keeps its secret (CR 708.5).
+      : held?.face_down && !there ? { name: "Face-down", image: null }
+        : { name: there ? shown(there.id) : faceOf(printed, 0).name, image: there?.face_down ? null : faceImage(printed, there?.face ?? 0), id: there?.id ?? null };
     const affects = [...cards.map(shown), ...e.seats.map((seat) => seatName(view, seat))];
     return {
       id: e.id, text: e.text, source, affects: affects.join(", ") || null,

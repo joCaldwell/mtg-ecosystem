@@ -214,7 +214,7 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
     case "mulligan": return [entry.count ? `Mulliganed to ${entry.count}` : "Mulliganed"];
     case "keep": return entry.count ? line(`Kept ${entry.value}, bottomed `) : [`Kept ${entry.value}`];
     case "deck": return [entry.on ? `Dealt ${entry.name ?? "a deck"} to ${who}` : `Put ${who} back to board only`];
-    case "effect": return entry.on ? (entry.cards?.length ? line(`Added "${entry.name}" from `) : [`Added "${entry.name}"`]) : [`Ended "${entry.name}"`];
+    case "effect": return entry.on ? (entry.cards?.length || entry.labels?.length ? line(`Added "${entry.name}" from `) : [`Added "${entry.name}"`]) : [`Ended "${entry.name}"`];
   }
 }
 
