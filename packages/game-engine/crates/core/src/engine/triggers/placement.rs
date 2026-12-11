@@ -681,6 +681,7 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                         repeat: trigger.repeat,
                     },
                     player_targets: vec![],
+                    target_players: vec![],
                     id: stack_id,
                     source: trigger.source,
                     controller: trigger.controller,

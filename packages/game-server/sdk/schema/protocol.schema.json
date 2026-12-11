@@ -3655,6 +3655,20 @@
               "ref"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c: inside a per-player target slot's filter, the player\nthis pick was announced for (\"for each opponent, ... target\ncreature that player controls\").",
+            "properties": {
+              "ref": {
+                "const": "pick_player",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -13289,6 +13303,20 @@
               "ref"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c: inside a per-player target slot's filter, the player\nthis pick was announced for (\"for each opponent, ... target\ncreature that player controls\").",
+            "properties": {
+              "ref": {
+                "const": "pick_player",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -15871,11 +15899,37 @@
       },
       "VariableTargetCount": {
         "description": "CR 601.2b-c: the sole occurrence's cardinality at announcement. Its one\nslot's `optional` sets the minimum (CR 115.6): an optional slot announces\nat least none (\"any number\", \"up to X\"); a required `Any` slot at least\none (\"one or more\"), a required `X` slot exactly X. Read through\n`SpellProgram::target_count_bounds`.",
-        "enum": [
-          "any",
-          "x"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "any",
+              "x"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c: one optional pick per player of a set fixed at\nannouncement, in turn order from the controller; each pick's filter\nreads its own player as [`Ref::PickPlayer`].",
+            "properties": {
+              "per_player": {
+                "additionalProperties": false,
+                "properties": {
+                  "players": {
+                    "$ref": "#/definitions/PlayerExpr"
+                  }
+                },
+                "required": [
+                  "players"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "per_player"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "Verb": {
         "description": "One game action. A verb acts on every member of its operands as one\nsimultaneous event unless its rule says otherwise (CR 608.2c, 101.4).",
@@ -20453,6 +20507,20 @@
             "properties": {
               "ref": {
                 "const": "recipient",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c: inside a per-player target slot's filter, the player\nthis pick was announced for (\"for each opponent, ... target\ncreature that player controls\").",
+            "properties": {
+              "ref": {
+                "const": "pick_player",
                 "type": "string"
               }
             },
@@ -32332,6 +32400,20 @@
               "ref"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c: inside a per-player target slot's filter, the player\nthis pick was announced for (\"for each opponent, ... target\ncreature that player controls\").",
+            "properties": {
+              "ref": {
+                "const": "pick_player",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -35554,11 +35636,37 @@
       },
       "VariableTargetCount": {
         "description": "CR 601.2b-c: the sole occurrence's cardinality at announcement. Its one\nslot's `optional` sets the minimum (CR 115.6): an optional slot announces\nat least none (\"any number\", \"up to X\"); a required `Any` slot at least\none (\"one or more\"), a required `X` slot exactly X. Read through\n`SpellProgram::target_count_bounds`.",
-        "enum": [
-          "any",
-          "x"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "any",
+              "x"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c: one optional pick per player of a set fixed at\nannouncement, in turn order from the controller; each pick's filter\nreads its own player as [`Ref::PickPlayer`].",
+            "properties": {
+              "per_player": {
+                "additionalProperties": false,
+                "properties": {
+                  "players": {
+                    "$ref": "#/definitions/PlayerExpr"
+                  }
+                },
+                "required": [
+                  "players"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "per_player"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "Verb": {
         "description": "One game action. A verb acts on every member of its operands as one\nsimultaneous event unless its rule says otherwise (CR 608.2c, 101.4).",
@@ -50376,6 +50484,20 @@
               "ref"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c: inside a per-player target slot's filter, the player\nthis pick was announced for (\"for each opponent, ... target\ncreature that player controls\").",
+            "properties": {
+              "ref": {
+                "const": "pick_player",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -53580,11 +53702,37 @@
       },
       "VariableTargetCount": {
         "description": "CR 601.2b-c: the sole occurrence's cardinality at announcement. Its one\nslot's `optional` sets the minimum (CR 115.6): an optional slot announces\nat least none (\"any number\", \"up to X\"); a required `Any` slot at least\none (\"one or more\"), a required `X` slot exactly X. Read through\n`SpellProgram::target_count_bounds`.",
-        "enum": [
-          "any",
-          "x"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "any",
+              "x"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2c: one optional pick per player of a set fixed at\nannouncement, in turn order from the controller; each pick's filter\nreads its own player as [`Ref::PickPlayer`].",
+            "properties": {
+              "per_player": {
+                "additionalProperties": false,
+                "properties": {
+                  "players": {
+                    "$ref": "#/definitions/PlayerExpr"
+                  }
+                },
+                "required": [
+                  "players"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "per_player"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "Verb": {
         "description": "One game action. A verb acts on every member of its operands as one\nsimultaneous event unless its rule says otherwise (CR 608.2c, 101.4).",

@@ -1308,6 +1308,7 @@ fn begin_spell_announcement(
         source_key: None,
         source_transforms: 0,
         player_targets: vec![],
+        target_players: vec![],
         id,
         source: Some(source),
         controller: player,

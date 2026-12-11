@@ -59,12 +59,32 @@ pub(super) fn proved(kind: BlockKind, ability: &ast::Ability, block: &BlockResol
         let Some((subject, positive)) = Subject::at(path, node) else {
             return true;
         };
+        if positive && antecedent_excluded(block, &subject.mention(path)) {
+            return true;
+        }
         if kind == BlockKind::Spell {
             step_operand(path).is_some()
         } else {
             source_excluded(&paths, block, path, subject, positive)
         }
     })
+}
+
+/// CR 608.2c: the account proved the unique antecedent an "other" set
+/// excludes, a target or an earlier step's objects, which the set's
+/// lowering excludes by name.
+fn antecedent_excluded(block: &BlockResolution, mention: &str) -> bool {
+    let mut entries = block
+        .refs
+        .iter()
+        .filter(|entry| entry_path(entry) == mention);
+    matches!(
+        (entries.next(), entries.next()),
+        (Some(RefEntry::Ref(entry)), None) if matches!(
+            &*entry.r#ref,
+            ResolvedRef::Target(_) | ResolvedRef::SpellTarget(_) | ResolvedRef::StepResult(_)
+        )
+    )
 }
 
 /// A direct operand in the enclosing block's own instruction.

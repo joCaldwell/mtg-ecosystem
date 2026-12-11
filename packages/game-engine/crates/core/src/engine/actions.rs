@@ -415,7 +415,7 @@ fn has_target_domain(
                 source_object,
                 spec,
                 XBound::Unannounced,
-                event,
+                removal::TargetBinding::event(event),
             )? {
                 return Ok(true);
             }
@@ -438,7 +438,7 @@ fn has_target_domain(
                 source_object,
                 spec,
                 XBound::Unannounced,
-                event,
+                removal::TargetBinding::event(event),
             )?);
         }
         return Ok(eligible >= minimum);
@@ -511,7 +511,7 @@ fn has_distinct_targets(
                 source_object,
                 spec,
                 XBound::Unannounced,
-                event,
+                removal::TargetBinding::event(event),
             )?
         {
             continue;

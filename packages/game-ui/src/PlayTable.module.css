@@ -568,7 +568,7 @@
 
 /* The marks' tip sits over everything but menus. */
 .tip { position: absolute; z-index: 40; pointer-events: none; }
-.coinAnnouncement {
+.rollAnnouncement {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;

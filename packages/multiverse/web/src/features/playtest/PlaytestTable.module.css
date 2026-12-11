@@ -11,6 +11,8 @@
 .emptyMat { flex: 1; display: grid; place-items: center; }
 /* The table takes every pixel under the bar. */
 .area {
+  /* Leave the tray's footprint clear even if it's closed mid-throw. */
+  --game-throw-inset: min(21rem, 43%);
   flex: 1;
   min-height: 0;
   position: relative;

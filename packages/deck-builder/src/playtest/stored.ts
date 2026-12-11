@@ -50,6 +50,11 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
   for (const o of [f.player, ...f.opponents])
     for (const id of Object.keys(o.commander_damage))
       if (f.objects[id]?.role !== "commander") throw Error();
+  // An effect names seats and objects that exist; its source keeps a known card.
+  for (const e of f.effects ?? [])
+    if (e.controller > seats || e.seats.some((seat) => seat > seats) || e.cards.some((id) => !f.objects[id]) ||
+      (e.source && (!s.cards[e.source.oracle_id] || (e.source.id !== null && !f.objects[e.source.id]))))
+      throw Error();
 }
 
 function checkSession(s: PlaytestSession, deckId: number): void {

@@ -1,5 +1,5 @@
 import type { PlayAdapter, PlayMenuItem, PlayPlace } from "@multiverse/game-ui";
-import type { PlaytestAction, PlaytestView, TableCard, TableRow, Zone } from "../../api/client.ts";
+import type { PlaytestAction, PlaytestView, TableCard, TableRow, TokenPrinting, Zone } from "../../api/client.ts";
 import type { LibraryAction } from "./LibraryPanel.tsx";
 import { ROW_LABELS, TABLE_ZONES, faceOf } from "../../domain/table.ts";
 import {
@@ -60,6 +60,11 @@ export interface TableHost {
   askAttack?(ids: readonly string[], seat: number): void;
   /** Opens the choice of deck a seat plays. */
   chooseDeck?(seat: number): void;
+  /** The tokens a card makes, by its oracle id, once read (Scryfall's
+   * related cards, deck-builder `tokenPrintings`). */
+  tokensOf?(oracleId: string): readonly TokenPrinting[] | undefined;
+  /** Opens the dialog that records an effect on these permanents and players. */
+  addEffect?(cards: readonly string[], seats: readonly number[]): void;
 }
 
 /** `shown` is the seat whose board the table shows (0, yours): its seat menu
@@ -386,9 +391,18 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       items.push({ id: "lane", label: "Lane", items: (Object.keys(ROW_LABELS) as TableRow[])
         .filter((row) => rows.size !== 1 || !rows.has(row))
         .map((row) => ({ id: `lane-${row}`, label: ROW_LABELS[row], onSelect: () => moveTo(ids, "battlefield", row) })) });
+      if (playing && host.addEffect) items.push({ id: "effect", label: "Add effect…", onSelect: () => host.addEffect!(ids, []) });
     }
     if (single && onField) items.push({ id: "copy", label: "Create token copy", hint: "X", separated: true, onSelect: () => tokenCopy([single.id]) });
-    if (objs.every((o) => o.token)) items.push({ id: "remove-token", label: "Remove token", tone: "cut", separated: !(single && onField),
+    // The tokens its card makes, for the player who has it (CR 111.2): a
+    // face-down permanent's are its controller's secret.
+    const made = single && !single.token && !(onField && single.face_down) ? host.tokensOf?.(single.oracle_id) ?? [] : [];
+    const maker = single ? (onField || zone === "stack" ? single.controller : single.owner) : 0;
+    if (made.length && inGame(maker)) items.push({ id: "tokens", label: "Create token", separated: !(single && onField),
+      items: made.map((t) => ({ id: `token-${t.oracle_id}`, label: t.name,
+        detail: t.power != null && t.toughness != null ? `${t.power}/${t.toughness}` : undefined,
+        onSelect: () => act({ type: "token", oracle_id: t.oracle_id, ...(maker ? { for: maker } : {}) }) })) });
+    if (objs.every((o) => o.token)) items.push({ id: "remove-token", label: "Remove token", tone: "cut", separated: !(single && onField) && !made.length,
       onSelect: () => act({ type: "remove-token", ids }) });
     return items;
   }
@@ -462,6 +476,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         }
         const on = f.zones.battlefield.filter((id) => f.objects[id].attacking === seat);
         if (on.length) items.push({ id: "attack-clear", label: "Remove its attackers from combat", onSelect: () => attack(on, null) });
+        if (host.addEffect) items.push({ id: "effect", label: "Add effect…", onSelect: () => host.addEffect!([], [seat]) });
       }
       // Any opponent may play one of the player's decks, or go back to a board.
       const deck = seat ? opponentsOf(view)[seat - 1]?.deck ?? null : null;

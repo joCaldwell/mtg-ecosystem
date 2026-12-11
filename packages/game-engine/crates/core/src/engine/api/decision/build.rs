@@ -633,6 +633,53 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
     let program = txn.program()?;
     // CR 115.3, 601.2c: one counted occurrence is one pick of distinct
     // objects: exactly its count, or any number up to it.
+    // CR 601.2c: a per-player occurrence offers one optional pick for each
+    // live player of its set, in turn order from the controller, of the
+    // objects that player controls.
+    if let Some(players) = program.per_player_targets() {
+        let spec = program
+            .targets
+            .first()
+            .ok_or("per-player pick without a spec")?;
+        let mut ranked = vec![];
+        for player in txn.live_players() {
+            if let Some(rank) = staples::per_player_rank(entry.controller, players, player)? {
+                ranked.push((rank, player));
+            }
+        }
+        ranked.sort();
+        for (_, player) in ranked {
+            let subject = candidate_index(&mut candidates, Candidate::Player { player });
+            let mut allowed = Vec::new();
+            for object in txn.state.rules.objects.values() {
+                if txn.object_target_legal_for(entry, object.id, spec, Some(player))? {
+                    allowed.push(candidate_index(
+                        &mut candidates,
+                        Candidate::Object { object: object.id },
+                    ));
+                }
+            }
+            slots.push(Slot {
+                role: SlotRole::Target { spec: spec.slot },
+                subject: Some(subject),
+                min: 0,
+                max: u32::from(!allowed.is_empty()),
+                allowed,
+                repeat: false,
+            });
+        }
+        return Ok(txn.decision(
+            entry.controller,
+            Reason::Targets {
+                specs: vec![spec.clone()],
+            },
+            candidates,
+            Shape::Pick {
+                slots,
+                rules: vec![],
+            },
+        ));
+    }
     let grouped = program.target_group().is_some();
     let specs = if grouped {
         &program.targets[..1]
@@ -670,7 +717,7 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
             | TargetDomain::StackOrBattlefield => {
                 let mut allowed = Vec::new();
                 for object in txn.state.rules.objects.values() {
-                    if txn.object_target_legal_for(entry, object.id, spec)? {
+                    if txn.object_target_legal_for(entry, object.id, spec, None)? {
                         allowed.push(candidate_index(
                             &mut candidates,
                             Candidate::Object { object: object.id },

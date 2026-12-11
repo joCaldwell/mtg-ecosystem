@@ -74,6 +74,12 @@ fn player_body(
     if !players.is_group() {
         return Err(operand("for_each", "not_a_player_group"));
     }
+    let path = crate::references::player_path(who);
+    if let Some(path) = &path
+        && let Some(instruction) = target_group::per_player(cx, path, &players, body)?
+    {
+        return Ok(instruction);
+    }
     // CR 608.2f, 608.2h: if the action never refers to the member, its
     // count is the fixed amount for one iteration times the live group.
     if member_free(body) {
@@ -99,8 +105,7 @@ fn player_body(
         }
         return Err(operand("for_each_body", body.tag()));
     }
-    let path = crate::references::player_path(who)
-        .ok_or_else(|| operand("for_each", "member_unplaced"))?;
+    let path = path.ok_or_else(|| operand("for_each", "member_unplaced"))?;
     member_loop(cx, &path, players, |cx, var| {
         let lowered = lower_step(cx, body)?;
         let Instruction::Kernel { node, .. } = &lowered;

@@ -9,7 +9,7 @@ import type {
   AgentToken,
   PlaytestView, PlaytestAction, PlaytestUiPatch, PlaytestReply, LeanPlaytest, TableCard, TableObject, CardFace, Zone, Row as TableRow, Mode, Phase,
   PowerProfile, PowerTargetInput, PowerAssessmentInput, BracketMapping,
-  DeckState, PublicDeckState, PublicDecision, DeckToken, TokenProducer,
+  DeckState, PublicDeckState, PublicDecision, DeckToken, TokenProducer, TokenPrinting,
   PublicProfile, ProfileComment, ArtPrinting, Sharing,
   PublicDeckTile, PublicDeckQuery, PublicDeckSort,
   ActivityEntry, activityPage,
@@ -32,6 +32,7 @@ import type {
   FeedItem, JoinState, myPlaygroups, playgroupPage, playgroupInbox, previewLink, createLink,
   CommentRefusal, commentInbox, deckComments,
 } from "@mtg-ecosystem/deck-builder/contracts";
+export type { TokenPrinting };
 export type { PlaytestView, PlaytestAction, PlaytestUiPatch, PlaytestReply, LeanPlaytest, TableCard, TableObject, CardFace, Zone, TableRow, Mode, Phase };
 // Wire types come through the backend's public type-only contract. Product
 // browser code never reaches private backend files or bundles their runtime;

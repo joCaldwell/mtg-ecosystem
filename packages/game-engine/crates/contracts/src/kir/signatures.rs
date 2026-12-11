@@ -72,7 +72,7 @@ impl OperandClass {
             Ref::Grantor => Self::Grantor,
             Ref::AttachedTo => Self::Attached,
             Ref::Controller { .. } => Self::Controller,
-            Ref::ActivePlayer | Ref::Recipient => return None,
+            Ref::ActivePlayer | Ref::Recipient | Ref::PickPlayer => return None,
             Ref::Target { .. } => Self::Target,
             Ref::EventPlayer { .. } => Self::EventPlayer,
             Ref::EventObject { .. } => Self::EventObject,
@@ -1193,6 +1193,19 @@ pub fn distributes_player_actions(var: u32, body: &Node) -> bool {
             .filter(|step| matches!(step, Node::Do(Verb::CreateTokens { .. })))
             .count()
             <= 1
+}
+
+/// CR 120.3, 608.2h: the object bodies the executor performs as one
+/// simultaneous event with one source per member: damage the member deals,
+/// each hit's amount fixed or read from that member. Every other object
+/// body is performed member by member.
+pub fn distributes_object_actions(var: u32, body: &Node) -> bool {
+    matches!(body, Node::Do(Verb::Damage { source: Ref::BoundVar { id }, hits })
+    if *id == var
+        && !hits.is_empty()
+        && hits.iter().all(|hit| {
+            hit.amount.as_fixed().is_some() || super::check::member_amount(var, &hit.amount)
+        }))
 }
 
 /// A damage recipient that is the member bound as `var`, or the

@@ -892,6 +892,15 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             // address only after its earlier siblings have completed.
             txn.install_kernel(task.child(0));
         }
+        // CR 120.3, 608.2h: every member deals its damage in the one event;
+        // the action binds each member when it reads the member's amount.
+        Node::ForEach {
+            var,
+            over: Domain::Objects { .. },
+            body,
+        } if task.path.is_empty() && mtg_contracts::kir::distributes_object_actions(*var, body) => {
+            txn.install_kernel(task.child(0));
+        }
         Node::ForEach { var, over, .. } => {
             let members = match over {
                 Domain::Players { players } => txn

@@ -72,8 +72,8 @@ export function PlayCounterPanel({ title, anchor, rows, suggestions, onStep, tog
       {rows.map((row) => {
         const name = row.short || row.label;
         const value = row.value ?? 0;
-        // Exact string totals are shown, not stepped.
-        const exact = typeof value === 'string';
+        // Exact string totals and rows the host keeps are shown, not stepped.
+        const exact = typeof value === 'string' || row.adjustable === false;
         return <li key={row.key} className={styles.row} data-zero={amountIsZero(value) || undefined}>
           <span className={styles.name}>{row.icon && <PlayIcon name={row.icon} className={styles.icon} />}{name}</span>
           {!readOnly && <button type="button" className={styles.step} aria-label={`Remove one: ${row.label}`} disabled={!onStep || exact || value <= 0}

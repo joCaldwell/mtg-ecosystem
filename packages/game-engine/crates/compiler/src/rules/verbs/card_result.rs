@@ -157,7 +157,7 @@ pub(super) fn recipient_result(
     cx: &mut StepCx<'_>,
     what: &ast::EffectGainAbilitiesWhat,
 ) -> Result<Option<SetExpr>, Failure> {
-    use crate::resolution::vocabulary::{RefEntry, ResolvedRef, StepResultRole};
+    use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
 
     let Some(resolved) = crate::references::recipient(what) else {
         return Ok(None);
@@ -168,6 +168,34 @@ pub(super) fn recipient_result(
     let ResolvedRef::StepResult(result) = &*entry.r#ref else {
         return Ok(None);
     };
+    Ok(match recorded_result(cx, result)? {
+        Some((_, true)) => return Err(operand("result", "movement_cardinality")),
+        Some((pool, false)) => Some(SetExpr::Pool { pool }),
+        None => None,
+    })
+}
+
+/// CR 608.2c: "destroy all other creatures" after token creation excludes
+/// every object that step recorded (the account's antecedent `result`).
+pub(super) fn excluded_result(
+    cx: &mut StepCx<'_>,
+    result: &crate::resolution::vocabulary::ResolvedRefStepResult,
+) -> Result<Ref, Failure> {
+    Ok(recorded_result(cx, result)?
+        .ok_or_else(|| operand("filter", "other:step_result"))?
+        .0)
+}
+
+/// The recorded objects of the step `result` names, and whether its
+/// producer acts on one object. That step is the instruction lowered just
+/// before, in the same block, or a member of the sequence lowered just
+/// before; `None` for any other step or a live-successor result.
+fn recorded_result(
+    cx: &mut StepCx<'_>,
+    result: &crate::resolution::vocabulary::ResolvedRefStepResult,
+) -> Result<Option<(Ref, bool)>, Failure> {
+    use crate::resolution::vocabulary::StepResultRole;
+
     let instructions = &cx.program.instructions;
     let Some((index, last)) = instructions.iter().enumerate().next_back() else {
         return Ok(None);
@@ -216,19 +244,15 @@ pub(super) fn recipient_result(
     if !role_matches || !matches!(produced.read, Read::Recorded) {
         return Ok(None);
     }
-    if produced.single {
-        return Err(operand("result", "movement_cardinality"));
-    }
     if cx.result_from.is_some_and(|prior| prior != index) {
         return Err(operand("result", "multiple_projections"));
     }
     cx.result_from = Some(index);
-    Ok(Some(SetExpr::Pool {
-        pool: Ref::StepResult {
-            step: u32::try_from(member).map_err(|_| operand("result", "member_index"))?,
-            role: kir::StepRole::Objects,
-        },
-    }))
+    let pool = Ref::StepResult {
+        step: u32::try_from(member).map_err(|_| operand("result", "member_index"))?,
+        role: kir::StepRole::Objects,
+    };
+    Ok(Some((pool, produced.single)))
 }
 
 /// CR 608.2c, 611.2c: "them" after the continuous instruction lowered just

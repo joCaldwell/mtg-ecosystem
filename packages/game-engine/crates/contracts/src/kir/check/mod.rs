@@ -221,6 +221,7 @@ pub(super) fn audit_target_predicate(
     filter: &Pred,
     graveyard: bool,
     event: Option<&TriggerCondition>,
+    per_player: bool,
 ) -> Result<(), KirError> {
     if filter.0.is_empty() {
         return unaudited("empty target predicate");
@@ -233,10 +234,16 @@ pub(super) fn audit_target_predicate(
         }
         return Ok(());
     }
-    filter
-        .0
-        .iter()
-        .try_for_each(|atom| battlefield_target_atom(atom, true, event))
+    filter.0.iter().try_for_each(|atom| match atom {
+        // CR 601.2c: a per-player pick's slot names the player it is for;
+        // the program's per-player count binds it.
+        Atom::ControlledBy {
+            player: PlayerExpr::Is {
+                who: Ref::PickPlayer,
+            },
+        } if per_player => Ok(()),
+        _ => battlefield_target_atom(atom, true, event),
+    })
 }
 
 /// The evergreen keywords a battlefield target filter may test.
@@ -1033,6 +1040,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ref::Grantor => return scope("grantor outside a granted ability"),
             // Read only through `Amount::is_recipient_signed_stat`.
             Ref::Recipient => return scope("recipient outside a P/T change's own delta"),
+            // Read only through a per-player slot's filter (`audit_target_predicate`).
+            Ref::PickPlayer => return scope("pick player outside a per-player target filter"),
             Ref::ActivePlayer => RefKind::Player,
             Ref::Controller { role } => {
                 if *role != self.env.context.controller_role() {
@@ -2627,6 +2636,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                         distributable = false;
                         self.nested(body, true)
                     }
+                    // CR 120.3, 608.2h: every member deals its damage in the
+                    // one simultaneous event.
+                    (Domain::Objects { .. }, body)
+                        if !in_control && signatures::distributes_object_actions(*var, body) =>
+                    {
+                        self.nested(body, false)
+                    }
                     (Domain::Objects { .. }, _) => self.nested(body, true),
                 };
                 self.bound.pop();
@@ -3875,6 +3891,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                     object: Ref::BoundVar { id },
                 } if *zone == ZoneExpr::Battlefield
                     && bound.iter().any(|(var, kind)| var == id && *kind == RefKind::Pool) => {}
+                // CR 608.2c: "all other" excludes the antecedent a spell
+                // names: an announced target (core `kernel_set`) or an
+                // earlier step's recorded objects (core `pool_exclusions`).
+                Atom::IsNot {
+                    object: Ref::Target { .. } | Ref::StepResult { role: StepRole::Objects, .. },
+                } if *zone == ZoneExpr::Battlefield => {}
                 Atom::AnyOf { alternatives } => {
                     if alternatives.iter().any(|alternative| {
                         alternative
