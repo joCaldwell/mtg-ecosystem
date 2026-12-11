@@ -1,5 +1,5 @@
 //! CAP-98: one filter-term lowering read at every site.
-//! CR 205.3, 607.2d, 608.2c-d, 611.2c, 611.3a, 903.3.
+//! CR 205.3, 607.2d, 608.2c-d, 608.2h, 611.2c, 611.3a, 903.3.
 use mtg_witness::{exec, record, run_cases, setup};
 
 const BASTION_PROTECTOR: &str = record!("858f53ef-3fec-4aa0-867d-b7f040614b3c");
@@ -8,6 +8,7 @@ const KINDRED_DISCOVERY: &str = record!("005ee549-1bf5-478f-bc3f-3e791bd7eecf");
 const HERALDS_HORN: &str = record!("c02c5547-b9c9-4b2d-9d12-e87bfba8f2d2");
 const CRIPPLING_FEAR: &str = record!("e7a7ba65-ad14-41d5-889b-9bbeae9ab3f7");
 const KNOW_NO_FEAR: &str = record!("0ea6d165-2c30-41a4-8829-6d0510afc03f");
+const FELL_THE_MIGHTY: &str = record!("1fbb2a7c-8093-4729-b8fe-cf032d99470f");
 
 /// CR 903.3, 611.3a: "commander creatures" in a static's scope; CR 608.2c-d:
 /// "that aren't of the chosen type" reads the resolution's choice.
@@ -82,4 +83,17 @@ fn chosen_type_links_and_locked_sets() {
             "pt 1=3/2; has_kw 1=indestructible; pt 2=2/2; no_kw 2=indestructible",
         ),
     ]);
+}
+
+/// CR 608.2h: "power greater than target creature's power" reads the
+/// target as the spell resolves; an equal power survives.
+#[test]
+fn comparison_with_a_target() {
+    mtg_witness::run(
+        &[FELL_THE_MIGHTY],
+        "0H Fell the Mighty; 0B Grizzly Bears; 1B Colossal Dreadmaw; 1B Isamaru, Hound of Konda; \
+         0B Plains*5; libs Forest*8",
+        "play 0 t=1 pay=4..=8 prio; settle",
+        "zone 1=B; zone 2=G1; zone 3=B",
+    );
 }

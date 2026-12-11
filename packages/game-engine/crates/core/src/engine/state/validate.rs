@@ -140,7 +140,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         .filter(|o| o.id.face == CardFace::Back)
     {
         let card = txn.copiable_definition(object.id)?;
-        if object.hideaway.is_some()
+        if object.exiled_face_down.is_some()
             || !txn.entered_face_admitted(object.id)?
             || match object.zone {
                 Zone::Stack => card.spell.is_none(),
@@ -159,7 +159,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     for object in s.rules.objects.values().filter(|o| o.transforms > 0) {
         let definition = txn.physical_definition(object.id.card)?;
         if object.zone != Zone::Battlefield
-            || object.hideaway.is_some()
+            || object.exiled_face_down.is_some()
             || !txn.entered_face_admitted(object.id)?
             || !definition.supports_permanent_face_change()
             || definition.face(object.face()).is_none_or(|face| {
@@ -182,8 +182,8 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
             .iter()
             .any(|entry| entry.kind.is_spell() && entry.source == Some(object.id));
         if !(object.zone == Zone::Battlefield || (object.zone == Zone::Stack && spell))
-            || object.hideaway.is_some()
-            || object.adventure_player.is_some()
+            || object.exiled_face_down.is_some()
+            || object.exile_permission.is_some()
             || object.transforms != 0
             || object.id.face != CardFace::Front
             || s.rules.tokens.contains_key(&object.id.card)
@@ -239,7 +239,10 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         return Err("snapshot has an impossible copy end".into());
     }
     // CR 716.3d: only an adventurer card exiled as a resolving Adventure
-    // carries its controller's permission to play it.
+    // carries its controller's permission to play it; CR 702.143a: only a
+    // card with foretell, exiled face down from its owner's hand, carries
+    // its owner's permission to cast it on a later turn. CR 406.3: only an
+    // exiled card is face down in exile.
     for object in s.rules.objects.values() {
         if object.entry_selection.is_some_and(|selection| {
             object.zone != Zone::Battlefield
@@ -251,14 +254,35 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         }) {
             return Err("snapshot has an impossible entry choice".into());
         }
-        if let Some(player) = object.adventure_player
+        if object.exiled_face_down.is_some() && object.zone != Zone::Exile {
+            return Err("snapshot has a face-down card outside exile".into());
+        }
+        if let Some(grant) = object.exile_permission
             && (object.zone != Zone::Exile
-                || object.hideaway.is_some()
                 || object.id.face != CardFace::Front
-                || player.0 as usize >= s.rules.players.len()
-                || txn.physical_definition(object.id.card)?.layout != FaceLayout::Adventurer)
+                || grant.player.0 as usize >= s.rules.players.len()
+                || !match grant.designation {
+                    ExileDesignation::Adventure => {
+                        grant.action == mtg_contracts::kir::PlayAction::Play
+                            && grant.after_turn.is_none()
+                            && object.exiled_face_down.is_none()
+                            && txn.physical_definition(object.id.card)?.layout
+                                == FaceLayout::Adventurer
+                    }
+                    ExileDesignation::Foretold => {
+                        grant.action == mtg_contracts::kir::PlayAction::Cast
+                            && grant.after_turn.is_some()
+                            && object.exiled_face_down.is_some()
+                            && object.controller == grant.player
+                            && txn
+                                .physical_definition(object.id.card)?
+                                .hand_exile
+                                .as_ref()
+                                .is_some_and(|action| action.designation == grant.designation)
+                    }
+                })
         {
-            return Err("snapshot has an impossible adventure permission".into());
+            return Err("snapshot has an impossible exile permission".into());
         }
     }
     if s.rules.monarch.is_some_and(|player| {
@@ -619,8 +643,8 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     {
         txn.validate_resolution_payment(frame, payment)?;
     }
-    if let Frame::TurnFaceUp { payment } = txn.underlying_mana_frame(&s.rules.frame)? {
-        txn.validate_face_up_payment(payment)?;
+    if let Frame::SpecialAction { payment } = txn.underlying_mana_frame(&s.rules.frame)? {
+        txn.validate_special_payment(payment)?;
     }
     if let Frame::AttackPayment { payment } = txn.underlying_mana_frame(&s.rules.frame)? {
         txn.validate_attack_payment(payment)?;

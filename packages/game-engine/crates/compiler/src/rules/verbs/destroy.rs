@@ -13,8 +13,9 @@ pub(super) fn lower(
         if optional || regeneration_forbidden {
             return Err(step("destroy", "qualified set"));
         }
+        let what = destroy_set(cx, what)?;
         return Ok(cx.act(Verb::Destroy {
-            what: destroy_set(cx, what)?,
+            what,
             regeneration_forbidden: false,
         }));
     }
@@ -62,7 +63,7 @@ pub(super) fn lower(
 
 /// CR 120.2a, 400.7, 608.2h: the historical recipient is each candidate's
 /// current controller, and the damage must be from this source incarnation.
-fn destroy_set(cx: &StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
+fn destroy_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
     let context = cx.context;
     let filter = match what {
         ast::ObjectRef::All(set) => &set.filter,

@@ -5923,6 +5923,11 @@
             "type": "string"
           },
           {
+            "const": "hand_exile_v1",
+            "description": "CR 116.2h, 702.143a: a special action exiling this card from its\nowner's hand, to be cast from exile on a later turn.",
+            "type": "string"
+          },
+          {
             "const": "enter_as_copy_v1",
             "description": "CR 707.5, 614.1c: a permanent may enter as a copy of one on the\nbattlefield.",
             "type": "string"
@@ -8431,6 +8436,17 @@
             },
             "type": "array"
           },
+          "hand_exile": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/HandExileAction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CR 116.2h: the special action exiling this card from its owner's hand."
+          },
           "improvise": {
             "type": "boolean"
           },
@@ -9806,6 +9822,21 @@
         "pattern": "^(0|[1-9][0-9]*|-[1-9][0-9]*)$",
         "type": "string"
       },
+      "ExileDesignation": {
+        "description": "CR 702.143c, 716.3d: the designation of a card exiled with a permission\nto play it, which effects and players refer to. It names the permission's\norigin; what the permission allows comes from the card's definition.",
+        "oneOf": [
+          {
+            "const": "adventure",
+            "description": "CR 716.3d: on an adventure; its owner may cast the creature or play\nthe card, never as the Adventure.",
+            "type": "string"
+          },
+          {
+            "const": "foretold",
+            "description": "CR 702.143c-d: foretold; its owner may cast it for its foretell cost\non a later turn.",
+            "type": "string"
+          }
+        ]
+      },
       "FaceChange": {
         "oneOf": [
           {
@@ -9958,6 +9989,27 @@
             "type": "object"
           }
         ]
+      },
+      "HandExileAction": {
+        "additionalProperties": false,
+        "description": "CR 116.2h, 702.143a: \"Foretell [cost]\": while this card is in its\nowner's hand, they may pay `cost` during their turn any time they have\npriority to exile it face down (CR 406.3). On a later turn they may cast\nit from exile for `cast_cost` rather than its mana cost (CR 118.9).",
+        "properties": {
+          "cast_cost": {
+            "$ref": "#/definitions/ManaCost"
+          },
+          "cost": {
+            "$ref": "#/definitions/ManaCost"
+          },
+          "designation": {
+            "$ref": "#/definitions/ExileDesignation"
+          }
+        },
+        "required": [
+          "cost",
+          "designation",
+          "cast_cost"
+        ],
+        "type": "object"
       },
       "HandSizeChange": {
         "oneOf": [
@@ -20868,6 +20920,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 116.2b, 702.143a: exile this card from hand face down (foretell).",
+            "properties": {
+              "action": {
+                "const": "exile_from_hand",
+                "type": "string"
+              },
+              "card": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "card"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "action": {
                 "const": "activate_mana",
@@ -26665,6 +26735,21 @@
               "status"
             ],
             "type": "object"
+          }
+        ]
+      },
+      "ExileDesignation": {
+        "description": "CR 702.143c, 716.3d: the designation of a card exiled with a permission\nto play it, which effects and players refer to. It names the permission's\norigin; what the permission allows comes from the card's definition.",
+        "oneOf": [
+          {
+            "const": "adventure",
+            "description": "CR 716.3d: on an adventure; its owner may cast the creature or play\nthe card, never as the Adventure.",
+            "type": "string"
+          },
+          {
+            "const": "foretold",
+            "description": "CR 702.143c-d: foretold; its owner may cast it for its foretell cost\non a later turn.",
+            "type": "string"
           }
         ]
       },
@@ -35427,6 +35512,36 @@
           }
         ]
       },
+      "VisibleExilePermission": {
+        "additionalProperties": false,
+        "description": "CR 702.143a, 716.3d: the designation an exiled card carries and the\nplayer it lets play the card; public to every seat.",
+        "properties": {
+          "after_turn": {
+            "description": "CR 702.143a: playable only on a turn after this one.",
+            "format": "uint64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "designation": {
+            "$ref": "#/definitions/ExileDesignation"
+          },
+          "player": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "player",
+          "designation"
+        ],
+        "type": "object"
+      },
       "VisibleFaces": {
         "additionalProperties": false,
         "description": "The printed parts of a double-faced, adventurer or split card. Available\nonly when the viewer can identify the card (CR 712.4-5).",
@@ -35451,10 +35566,6 @@
           },
           "layout": {
             "$ref": "#/definitions/FaceLayout"
-          },
-          "on_adventure": {
-            "description": "CR 716.3d: exiled as a resolving Adventure; its controller may play it.",
-            "type": "boolean"
           }
         },
         "required": [
@@ -35594,6 +35705,16 @@
             "anyOf": [
               {
                 "$ref": "#/definitions/EntrySelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exile_permission": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleExilePermission"
               },
               {
                 "type": "null"
@@ -36868,6 +36989,24 @@
             "required": [
               "action",
               "object"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 116.2b, 702.143a: exile this card from hand face down (foretell).",
+            "properties": {
+              "action": {
+                "const": "exile_from_hand",
+                "type": "string"
+              },
+              "card": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "card"
             ],
             "type": "object"
           },
@@ -42670,6 +42809,21 @@
               "status"
             ],
             "type": "object"
+          }
+        ]
+      },
+      "ExileDesignation": {
+        "description": "CR 702.143c, 716.3d: the designation of a card exiled with a permission\nto play it, which effects and players refer to. It names the permission's\norigin; what the permission allows comes from the card's definition.",
+        "oneOf": [
+          {
+            "const": "adventure",
+            "description": "CR 716.3d: on an adventure; its owner may cast the creature or play\nthe card, never as the Adventure.",
+            "type": "string"
+          },
+          {
+            "const": "foretold",
+            "description": "CR 702.143c-d: foretold; its owner may cast it for its foretell cost\non a later turn.",
+            "type": "string"
           }
         ]
       },
@@ -51749,6 +51903,36 @@
           }
         ]
       },
+      "VisibleExilePermission": {
+        "additionalProperties": false,
+        "description": "CR 702.143a, 716.3d: the designation an exiled card carries and the\nplayer it lets play the card; public to every seat.",
+        "properties": {
+          "after_turn": {
+            "description": "CR 702.143a: playable only on a turn after this one.",
+            "format": "uint64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "designation": {
+            "$ref": "#/definitions/ExileDesignation"
+          },
+          "player": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "player",
+          "designation"
+        ],
+        "type": "object"
+      },
       "VisibleFaces": {
         "additionalProperties": false,
         "description": "The printed parts of a double-faced, adventurer or split card. Available\nonly when the viewer can identify the card (CR 712.4-5).",
@@ -51773,10 +51957,6 @@
           },
           "layout": {
             "$ref": "#/definitions/FaceLayout"
-          },
-          "on_adventure": {
-            "description": "CR 716.3d: exiled as a resolving Adventure; its controller may play it.",
-            "type": "boolean"
           }
         },
         "required": [
@@ -51916,6 +52096,16 @@
             "anyOf": [
               {
                 "$ref": "#/definitions/EntrySelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exile_permission": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/VisibleExilePermission"
               },
               {
                 "type": "null"

@@ -1,10 +1,25 @@
 use super::*;
 use mtg_contracts::kir::{PlayAction, PlayZone, Pred, Scope, SetExpr, StaticRule, TurnUseLimit};
 
+/// CR 716.3d, 702.143a: a rule's permission to play an exiled card, stored
+/// on that exact exile object, so leaving exile ends it (CR 400.7). What it
+/// allows is `action`; with `after_turn`, only on a later turn. The cost of
+/// a cast under it is the definition's for `designation`, or else the mana
+/// cost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExilePermission {
+    pub player: PlayerId,
+    pub designation: ExileDesignation,
+    pub action: PlayAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_turn: Option<u64>,
+}
+
 /// Identity of the permission used for a cast (CR 601.2a).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(in crate::engine) enum PlayPermissionId {
+pub(crate) enum PlayPermissionId {
     Resolved(EffectId),
     /// CAP-73 1b: the source and the values key its permission was read
     /// under when the cast was proposed (CR 601.2a, 611.3a). The key is a
@@ -13,7 +28,9 @@ pub(in crate::engine) enum PlayPermissionId {
         source: ObjectId,
         key: copiable_identity::ValuesKey,
     },
-    Adventure,
+    /// CR 716.3d, 702.143a: the rule that exiled this card so; see
+    /// [`ExilePermission`].
+    Exile(ExileDesignation),
     /// CR 608.2g: the resolving instruction of this stack entry.
     Resolution(StackId),
 }
@@ -53,6 +70,8 @@ struct PlayPermission<'a> {
     action: PlayAction,
     scope: PlayScope<'a>,
     use_limit: Option<TurnUseLimit>,
+    /// CR 702.143a: the permission applies only after this turn.
+    after_turn: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -381,8 +400,8 @@ impl RulesTxn {
     }
 
     #[inline]
-    fn adventure_permission(object: &Object) -> PlayPermission<'_> {
-        adventure_permission(object)
+    fn exile_permission(object: &Object, grant: ExilePermission) -> PlayPermission<'_> {
+        exile_permission(object, grant)
     }
 
     #[inline]
@@ -887,7 +906,7 @@ fn quote_face_cast_cost(
         proposal.cast_from,
         x,
         false,
-        proposal.ordinary_graveyard(),
+        proposal.play_permission,
     )
 }
 fn validate_ordinary_cast_quote(
@@ -938,7 +957,7 @@ fn quote_optional_cast_cost(
         x,
         costs::SpellCostChoices {
             optional: selected,
-            ordinary_graveyard: proposal.ordinary_graveyard(),
+            permission: proposal.play_permission,
             ..Default::default()
         },
         None,
@@ -983,7 +1002,7 @@ fn quote_hybrid_face_cast_cost(
         proposal.cast_from,
         x,
         costs::SpellCostChoices {
-            ordinary_graveyard: proposal.ordinary_graveyard(),
+            permission: proposal.play_permission,
             ..Default::default()
         },
         (!hybrid.is_empty()).then_some(hybrid),
@@ -1029,7 +1048,7 @@ fn quote_face_alternative_cast_cost(
         None,
         costs::SpellCostChoices {
             optional: std::slice::from_ref(&alternative.identity),
-            ordinary_graveyard: proposal.ordinary_graveyard(),
+            permission: proposal.play_permission,
             ..Default::default()
         },
         None,
@@ -1057,7 +1076,7 @@ fn quote_face_down_cast_cost(
         proposal.cast_from,
         None,
         false,
-        false,
+        None,
     )
 }
 fn can_propose_priority_spell(
@@ -1109,6 +1128,7 @@ fn resolution_spell_announcement(
             PlayScope::ExactSpell(scope, spell)
         }),
         use_limit: None,
+        after_turn: None,
     };
     let root = txn.card_definition(object.card)?;
     // CR 709.3, 712.8b, 716.3: the caster chooses a split half, a modal
@@ -1185,7 +1205,6 @@ fn begin_spell_announcement(
     resolution: Option<ResolutionCast>,
 ) -> Result<(), String> {
     let without_mana_cost = resolution.as_ref().is_some_and(|r| r.without_mana_cost);
-    let ordinary_graveyard = announcement.ordinary_graveyard();
     let SpellAnnouncement {
         player,
         original_object,
@@ -1210,7 +1229,7 @@ fn begin_spell_announcement(
             cast_from,
             None,
             without_mana_cost,
-            ordinary_graveyard,
+            play_permission,
         )?)
     };
     let id = StackId(txn.state.rules.next_stack_id);
@@ -1252,7 +1271,7 @@ fn begin_spell_announcement(
             cast_from,
             None,
             without_mana_cost,
-            ordinary_graveyard,
+            play_permission,
         )?,
     };
     // CR 400.2, 708.4: a face-down departure could have been any hand
@@ -1465,7 +1484,11 @@ fn play_permission_matches(
     if !origin
         || !copy_admitted
         || (land && permission.action != PlayAction::Play)
-        || (permission.id == PlayPermissionId::Adventure && face != CardFace::Front)
+        // CR 716.3d: never as the Adventure; a foretold card has one face.
+        || (matches!(permission.id, PlayPermissionId::Exile(_)) && face != CardFace::Front)
+        || permission
+            .after_turn
+            .is_some_and(|turn| txn.state.rules.turn.number <= turn)
         || permission
             .use_limit
             .is_some_and(|limit| limit.only_your_turn && txn.state.rules.turn_owner != player)
@@ -1530,6 +1553,7 @@ fn resolved_permission(effect: &ResolvedEffect) -> Option<PlayPermission<'_>> {
             .as_ref()
             .map_or(PlayScope::Exact(objects), PlayScope::Filter),
         use_limit: None,
+        after_turn: None,
     })
 }
 fn static_play_permission<'a>(
@@ -1560,15 +1584,17 @@ fn static_play_permission<'a>(
         action: *action,
         scope,
         use_limit: *use_limit,
+        after_turn: None,
     })
 }
-fn adventure_permission(object: &Object) -> PlayPermission<'_> {
+fn exile_permission(object: &Object, grant: ExilePermission) -> PlayPermission<'_> {
     PlayPermission {
-        id: PlayPermissionId::Adventure,
+        id: PlayPermissionId::Exile(grant.designation),
         origin: PlayOrigin::Zone(PlayZone::Exile),
-        action: PlayAction::Play,
+        action: grant.action,
         scope: PlayScope::Exact(std::slice::from_ref(&object.id)),
         use_limit: None,
+        after_turn: grant.after_turn,
     }
 }
 fn play_permissions(
@@ -1598,8 +1624,11 @@ fn play_permissions(
             matches.push((permission.id, permission.use_limit));
         }
     };
-    if object.adventure_player == Some(player) {
-        add(RulesTxn::adventure_permission(object));
+    if let Some(grant) = object
+        .exile_permission
+        .filter(|grant| grant.player == player)
+    {
+        add(RulesTxn::exile_permission(object, grant));
     }
     for effect in &txn.state.rules.effects {
         if effect.origin.controller == player
@@ -1756,11 +1785,29 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> bool {
         PlayPermissionId::Static { ref source, key } => txn
             .static_permission_rule(key)
             .and_then(|rule| RulesTxn::static_play_permission(source, key, rule)),
-        PlayPermissionId::Adventure => txn
+        // The cast itself ended the exile object's grant; the rule that
+        // made it is the card's.
+        PlayPermissionId::Exile(designation) => txn
             .physical_definition(source.card)
             .ok()
-            .filter(|def| def.layout == FaceLayout::Adventurer)
-            .map(|_| RulesTxn::adventure_permission(&prior)),
+            .filter(|def| match designation {
+                ExileDesignation::Adventure => def.layout == FaceLayout::Adventurer,
+                _ => def
+                    .hand_exile
+                    .as_ref()
+                    .is_some_and(|action| action.designation == designation),
+            })
+            .map(|_| {
+                RulesTxn::exile_permission(
+                    &prior,
+                    ExilePermission {
+                        player: entry.controller,
+                        designation,
+                        action: PlayAction::Cast,
+                        after_turn: None,
+                    },
+                )
+            }),
         // CR 608.2g: an earlier stack entry cast this while resolving.
         // While that entry remains it records the cast its offer named
         // exactly; once it has resolved, only the finished cast remains.
@@ -1781,6 +1828,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> bool {
                 action: PlayAction::Cast,
                 scope: PlayScope::Exact(std::slice::from_ref(&prior.id)),
                 use_limit: None,
+                after_turn: None,
             })
         }
     };
@@ -1872,7 +1920,14 @@ fn quote_granted_cast_cost(
         ..proposal.original_object
     };
     txn.validate_ordinary_cast_quote(txn.proposal_definition(spell, proposal.face_down)?, player)?;
-    txn.casting_cost(spell, player, proposal.cast_from, None, false, true)
+    txn.casting_cost(
+        spell,
+        player,
+        proposal.cast_from,
+        None,
+        false,
+        proposal.play_permission,
+    )
 }
 fn cast_as_adventure(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
     Ok(entry.kind.is_spell()

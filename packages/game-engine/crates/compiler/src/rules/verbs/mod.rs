@@ -349,6 +349,37 @@ fn measured_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, 
     }
 }
 
+/// CR 608.2h: the printed filter's comparisons with an object's power,
+/// toughness or mana value, read as the step is performed; `copy` (a clone
+/// of `printed`) loses them. Amounts lower from `printed`, whose nodes the
+/// referent account knows.
+fn measured_properties(
+    cx: &mut StepCx<'_>,
+    printed: &ast::ObjectFilter,
+    copy: &mut ast::ObjectFilter,
+    relative_player: Option<&PlayerExpr>,
+) -> Result<Vec<Atom>, Failure> {
+    let measured = |property: &ast::PropertyConstraint| {
+        matches!(&*property.comparison.value, ast::Amount::Attribute(_))
+    };
+    if let Some(properties) = copy.properties.as_mut() {
+        properties.retain(|property| !measured(property));
+        if properties.is_empty() {
+            copy.properties = None;
+        }
+    }
+    printed
+        .properties
+        .iter()
+        .flatten()
+        .filter(|property| measured(property))
+        .map(|property| {
+            let value = pilot_amount_relative(cx, &property.comparison.value, relative_player)?;
+            crate::operands::measured_property(property, value)
+        })
+        .collect()
+}
+
 fn pilot_filter_relative(
     cx: &mut StepCx<'_>,
     filter: &ast::ObjectFilter,
@@ -381,7 +412,9 @@ fn pilot_filter_relative(
         Some(true) => true,
         None => false,
     };
+    let measured = measured_properties(cx, printed, &mut filter, relative_player)?;
     let mut result = lower_filter(&filter, cx.context)?;
+    result.0.extend(measured);
     if let Some(player) = controller {
         result.0.push(Atom::ControlledBy { player });
     }

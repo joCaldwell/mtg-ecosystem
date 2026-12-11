@@ -188,6 +188,7 @@ fn token_definition(
         alternative_cost: None,
         alternative_spell: None,
         opening_hand_action: None,
+        hand_exile: None,
         oracle_id,
         name,
         characteristics,
