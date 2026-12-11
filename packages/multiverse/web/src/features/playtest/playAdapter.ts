@@ -336,6 +336,11 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     if (flipping) items.push(flipping);
     if (onField) items.push({ id: "face-down", label: objs.every((o) => o.face_down) ? "Turn face up" : "Turn face down", hint: "Shift+F",
       onSelect: () => faceDown(ids) });
+    // CR 702.26: by hand only; nothing phases a permanent in on its own.
+    if (onField && playing) {
+      const out = objs.every((o) => o.phased_out);
+      items.push({ id: "phasing", label: out ? "Phase in" : "Phase out", onSelect: () => act({ type: "phasing", ids, phased_out: !out }) });
+    }
     if (onField && seats.length) {
       const attacking = objs.some((o) => o.attacking !== null);
       // Any player but a creature's own controller (CR 508.1b).
