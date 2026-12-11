@@ -1108,7 +1108,10 @@ fn collect_reflexive_payment(
         player: controller,
         payment: paid,
     };
-    let binding = txn.followup_event_binding(&witness)?;
+    // CR 603.12, 608.2h: the body reads a sacrificed permanent as it last
+    // existed on the battlefield.
+    let binding =
+        triggers::EventBinding::from_witness(&witness, None, txn, txn, &batch.before.objects)?;
     txn.fire_resolution_trigger(
         frame.stack_id,
         TriggerOccurrenceId::Batch(occurrence.id.clone()),
@@ -1166,7 +1169,7 @@ fn collect_delayed_triggers(
         return Ok(());
     }
     txn.preflight_trigger_emission(ready.len())?;
-    let binding = triggers::EventBinding::from_witness(witness, None, before, txn)?;
+    let binding = triggers::EventBinding::from_witness(witness, None, before, txn, &[])?;
     for creator in ready {
         txn.fire_resolution_trigger(
             creator,

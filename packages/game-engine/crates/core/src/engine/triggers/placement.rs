@@ -288,7 +288,7 @@ fn followup_event_binding(
     txn: &RulesTxn,
     witness: &TriggerEventWitness,
 ) -> Result<EventBinding, String> {
-    EventBinding::from_witness(witness, None, txn, txn)
+    EventBinding::from_witness(witness, None, txn, txn, &[])
 }
 
 fn enqueue_trigger(

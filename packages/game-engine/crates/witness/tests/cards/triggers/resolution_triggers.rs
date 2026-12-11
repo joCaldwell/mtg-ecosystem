@@ -1,6 +1,7 @@
 //! Resolution-created delayed & reflexive triggers: Liberate delayed return to owner, Casey Jones
 //! your-next-upkeep, Sparktongue Dragon reflexive mana payment, Ruthless Lawbringer sacrifice
-//! replaced by disturb exile, and Savai Thundermane two-step reflexive body.
+//! replaced by disturb exile, Savai Thundermane two-step reflexive body, and Ziatora's body
+//! reading the creature it sacrificed.
 //! CR 110.2a, 117.3b, 118.12, 400.7j, 513.2, 603.3b/d, 603.7, 603.12, 701.21a.
 use super::*;
 use mtg_witness::{check, exec, record, setup};
@@ -12,6 +13,7 @@ const RUTHLESS_LAWBRINGER: &str = record!("82b6a283-9897-4ce1-8de3-e7579cc9b75b"
 const SAVAI_THUNDERMANE: &str = record!("620a2037-8bf5-48e0-af94-f4f7d3650c60");
 const BELOVED_BEGGAR: &str = record!("74c9cc13-c03f-4322-82af-b7bce1f2a0d8");
 const FLOURISHING_FOX: &str = record!("44add927-4e6b-408e-907f-6a665add8b16");
+const ZIATORA: &str = record!("d46c3fb6-f1c7-4a96-ae42-5bce17fc7c1d");
 
 pub(super) fn deliveries(g: &Game) -> usize {
     g.trace()
@@ -119,4 +121,15 @@ fn delayed_and_reflexive_resolution_triggers() {
     assert_eq!(g.top().unwrap().source, Some(savai));
     exec(&mut g, "settle");
     check(&g, "zone 2=G1; life 0=42");
+
+    // Ziatora: "that creature's power" is the sacrificed creature's last
+    // known power (CR 603.12, 608.2h).
+    let mut g = setup(
+        &[ZIATORA],
+        "0B Ziatora, the Incinerator; 0B Grizzly Bears; libs Island*6",
+    );
+    exec(&mut g, "to End");
+    vocabulary::until_reason(&mut g, Reason::OptionalEffect);
+    exec(&mut g, "recover; pickc 1; recover; t p1; settle");
+    check(&g, "zone 1=G0; life 1=38; tok 0:Treasure Token=3");
 }
