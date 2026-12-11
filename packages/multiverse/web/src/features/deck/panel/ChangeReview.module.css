@@ -178,7 +178,6 @@
   padding: var(--s-1);
   border-radius: var(--r-lg);
   background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--line);
 }
 
 .decide button {

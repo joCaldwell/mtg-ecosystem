@@ -16,11 +16,11 @@ interface Token {
 
 const SURFACES: Token[] = [
   { name: "--bg", note: "True-black canvas and sidebar" },
-  { name: "--surface", note: "Near-black cards, panels and inputs" },
+  { name: "--surface", note: "Inline panels and forms" },
   { name: "--raised", note: "Brighter selected surfaces and neutral chips" },
   { name: "--hover", note: "4% white over the current surface" },
-  { name: "--overlay", note: "Panels, dialogs, menus and toasts" },
-  { name: "--overlay-border", note: "Solid 1px edge on raised surfaces" },
+  { name: "--overlay", note: "Dialogs, menus and toasts" },
+  { name: "--overlay-border", note: "Floating panels over changing backgrounds" },
   { name: "--line", note: "8% white hairline dividers" },
   { name: "--line-strong", note: "11% white control borders" },
   { name: "--line-hover", note: "18% white hovered borders" },
@@ -597,10 +597,8 @@ function Feedback() {
         <Demo>
           <Row gap={5} align="start" wrap>
             <Box className={styles.boxDemo}>Neutral</Box>
-            <Box tone="agent" className={styles.boxDemo}>Agent</Box>
             <Box tone="warn" className={styles.boxDemo}>Warn</Box>
             <Box dashed className={styles.boxDemo}>Dashed</Box>
-            <Box tone="agent" dashed padding="sm" className={styles.boxDemo}>Agent, dashed, sm</Box>
             <Box padding="none" className={styles.boxDemo}>No padding</Box>
           </Row>
         </Demo>
