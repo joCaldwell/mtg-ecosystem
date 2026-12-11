@@ -739,6 +739,17 @@ fn pattern_holds(
                 if player_in(copier, Some(copy.copier), you)
                     && copy_spell_holds(spell, copy, you, observers.is_live(copy.copier), &identity))
         }
+        // CR 602.2: the source as announced, or last known.
+        EventPattern::Activates {
+            player,
+            source,
+            from,
+        } => {
+            matches!(&witness, TriggerEventWitness::AbilityActivated { activation }
+                if player_in(player, Some(activation.player), you)
+                    && from.is_none_or(|from| history_query::zone_matches(from, Some(activation.from), you))
+                    && holds(source, Some(&observers.frozen_event_fact(&activation.source)), you, activation.source.object, &identity))
+        }
         EventPattern::AttacksUnblocked { attacker: pred } => {
             matches!(&witness, TriggerEventWitness::AttackerUnblocked { attacker, .. }
                 if holds(pred, Some(&observers.frozen_event_fact(attacker)), you, attacker.object, &identity))

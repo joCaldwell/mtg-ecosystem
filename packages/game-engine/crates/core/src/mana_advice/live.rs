@@ -698,6 +698,7 @@ fn mana_tap(event: &EventPattern, work: &mut Work) -> Option<bool> {
         | EventPattern::AttacksWithGreaterPower { .. }
         | EventPattern::AttacksUnblocked { .. }
         | EventPattern::Copy { .. }
+        | EventPattern::Activates { .. }
         | EventPattern::Cast { .. }
         | EventPattern::ManaSpent { .. }
         | EventPattern::BecomesTarget { .. }

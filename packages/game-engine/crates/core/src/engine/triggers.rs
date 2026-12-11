@@ -132,6 +132,13 @@ pub enum TriggerOccurrenceId {
     /// CR 603.7a: one unit of a cast's mana; each carries its own delayed
     /// trigger, so the spent units are counted apart.
     ManaSpent(ManaSpentOccurrenceId),
+    /// CR 602.2, 603.2c: one completed activation of a non-mana ability.
+    Activation(ActivationOccurrenceId),
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActivationOccurrenceId {
+    pub activation: StackId,
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -267,6 +274,20 @@ testkit_fields! {
         /// the spell with them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub(crate) comparison_types: Vec<CreatureTypeSet>,
+    }
+}
+
+testkit_fields! {
+    /// CR 602.2, 605.1a: a completed activation of a non-mana ability. The
+    /// source is as announced, or last known once a cost moved it
+    /// (CR 602.2b, 608.2h); `from` is the zone it was activated from.
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct ActivationOccurrence {
+        pub stack_id: StackId,
+        pub player: PlayerId,
+        pub source: ObjectBefore,
+        pub from: Zone,
     }
 }
 
@@ -971,6 +992,10 @@ pub enum TriggerEventWitness {
     SpellCopied {
         copy: Box<CopyOccurrence>,
     },
+    /// CR 602.2, 603.2c: one activation of a non-mana ability by `player`.
+    AbilityActivated {
+        activation: Box<ActivationOccurrence>,
+    },
     ZoneChange {
         member: EventId,
         change: MoveOutcome,
@@ -1221,6 +1246,7 @@ impl TriggerEventWitness {
             | Self::StepBegan { .. }
             | Self::SpellCast { .. }
             | Self::SpellCopied { .. }
+            | Self::AbilityActivated { .. }
             | Self::CardDrawn { .. }
             | Self::ResolutionPaid { .. }
             | Self::ResolutionPerformed { .. } => None,
@@ -1410,6 +1436,9 @@ impl TriggerEventWitness {
             (Self::StepBegan { active, .. }, Role::ActivePlayer) => *active,
             (Self::SpellCast { cast }, Role::Caster) => Some(cast.caster),
             (Self::SpellCopied { copy }, Role::Caster) => Some(copy.copier),
+            (Self::AbilityActivated { activation }, Role::ActivatingPlayer) => {
+                Some(activation.player)
+            }
             (Self::LandPlayed { player, .. }, Role::Caster) => Some(*player),
             (Self::CardDrawn { player, .. }, Role::DrawingPlayer) => Some(*player),
             (Self::BecameTarget { actor, .. }, Role::TargetingPlayer) => Some(*actor),
@@ -1492,6 +1521,7 @@ impl TriggerEventWitness {
             Self::AttackDeclared { player, .. } => Some(*player),
             Self::SpellCast { cast } => Some(cast.caster),
             Self::SpellCopied { copy } => Some(copy.copier),
+            Self::AbilityActivated { activation } => Some(activation.player),
             _ => None,
         }
     }

@@ -9319,6 +9319,37 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 602.2, 605.1a: a player activates an ability that isn't a mana\nability; each activation is one occurrence (CR 603.2c). (D) The\nsource is matched on its facts as the activation was announced, or\nlast known once a cost moved it (CR 602.2b, 608.2h); `from` is the\nzone the ability was activated from, and `None` matches every zone.",
+            "properties": {
+              "event": {
+                "const": "activates",
+                "type": "string"
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "source": {
+                "$ref": "#/definitions/Pred"
+              }
+            },
+            "required": [
+              "event",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 106.6, 603.7: the delayed trigger a mana ability created for each\nunit, \"when that mana is spent to cast [spell]\". Only spending a unit\nwhose rule names this ability raises it (see\n[`crate::ManaSpendEffect::Trigger`]); no other event matches. The spell\nis matched on its frozen characteristics on the stack, as for\n[`Self::Cast`].",
             "properties": {
               "event": {
@@ -26060,6 +26091,37 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 602.2, 605.1a: a player activates an ability that isn't a mana\nability; each activation is one occurrence (CR 603.2c). (D) The\nsource is matched on its facts as the activation was announced, or\nlast known once a cost moved it (CR 602.2b, 608.2h); `from` is the\nzone the ability was activated from, and `None` matches every zone.",
+            "properties": {
+              "event": {
+                "const": "activates",
+                "type": "string"
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "source": {
+                "$ref": "#/definitions/Pred"
+              }
+            },
+            "required": [
+              "event",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 106.6, 603.7: the delayed trigger a mana ability created for each\nunit, \"when that mana is spent to cast [spell]\". Only spending a unit\nwhose rule names this ability raises it (see\n[`crate::ManaSpendEffect::Trigger`]); no other event matches. The spell\nis matched on its frozen characteristics on the stack, as for\n[`Self::Cast`].",
             "properties": {
               "event": {
@@ -42060,6 +42122,37 @@
               "event",
               "copier",
               "spell"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 602.2, 605.1a: a player activates an ability that isn't a mana\nability; each activation is one occurrence (CR 603.2c). (D) The\nsource is matched on its facts as the activation was announced, or\nlast known once a cost moved it (CR 602.2b, 608.2h); `from` is the\nzone the ability was activated from, and `None` matches every zone.",
+            "properties": {
+              "event": {
+                "const": "activates",
+                "type": "string"
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "source": {
+                "$ref": "#/definitions/Pred"
+              }
+            },
+            "required": [
+              "event",
+              "player"
             ],
             "type": "object"
           },

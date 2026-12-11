@@ -844,6 +844,20 @@ fn trigger_event(
     // CR 603.2: a printed "while" is part of the event, read as it occurs
     // ([`events::pattern`]). The rules core keeps one condition read at the
     // event, so a gate never stands beside an intervening "if".
+    // CR 605.1a: a printed "if it isn't a mana ability" is the event's own
+    // non-mana reading, not a second read.
+    let normalized;
+    let (trigger, condition) = match (trigger, condition) {
+        (ast::Trigger::Activate(activated), Some((clause, _)))
+            if crate::resolution::non_mana_activation(trigger, clause) =>
+        {
+            let mut activated = activated.clone();
+            activated.what.mana_ability = Some(false);
+            normalized = ast::Trigger::Activate(activated);
+            (&normalized, None)
+        }
+        other => other,
+    };
     let (pattern, match_if) = events::pattern(card, trigger)?;
     if pattern.casts_source() && crate::references::effects_read_cast_source() {
         return Err(trigger_field("cast", "source_read"));

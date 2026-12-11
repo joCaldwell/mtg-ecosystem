@@ -1,7 +1,8 @@
 //! Observed trigger events: Warstorm Surge departure power + forgeries, Sheoldred draws,
 //! becoming-target on completed/reversed cast + forgeries, the targeting player (Thunderbreak),
+//! the activating player (Harsh Mentor),
 //! Worthy Knight/Staff, Loyal Warhound per-opponent land count + departure, and Surrak
-//! ferocious recheck. CR 115.1, 121.2, 509.3g, 601.2c, 603.4, 608.2h, 800.4a.
+//! ferocious recheck. CR 115.1, 121.2, 605.1a, 509.3g, 601.2c, 603.4, 608.2h, 800.4a.
 use super::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -10,6 +11,8 @@ const SHEOLDRED: &str = record!("34f34409-326d-4994-a0ea-1a69aa278f03");
 const THORN_LIEUTENANT: &str = record!("2b761ce6-4fb1-4f22-b51c-d9f25f62b39a");
 const STORMCHASER_DRAKE: &str = record!("a9530416-d5fb-4ddd-ae6f-0eefb9f276c5");
 const THUNDERBREAK_REGENT: &str = record!("bb04f927-0348-4a14-9e74-381f18083f6a");
+const HARSH_MENTOR: &str = record!("168336e2-d795-4b75-bf21-ce128b0dd7b0");
+const SCAVENGING_OOZE: &str = record!("1ff25f67-36a7-4cfa-a2b1-2135b5b6fb67");
 const WORTHY_KNIGHT: &str = record!("37733e29-3ade-4bfd-89c9-efd13b548a53");
 const STAFF: &str = record!("fc71710a-8294-4370-89da-7ab1c2b38d19");
 const LOYAL_WARHOUND: &str = record!("cc6a83c7-e645-4a53-9550-be79b42cd851");
@@ -120,6 +123,14 @@ fn observed_events_warstorm_forgeries_draws_becoming_target_warhound_and_surrak(
         "0B Thunderbreak Regent; 1H Lightning Bolt; 1B Mountain; libs Island*6",
         "pass; play 1 t=0 pay=2 prio; restore; settle",
         "life 1=37; life 0=40; dmg 0=3",
+    );
+    // An opponent's non-mana activation of a permanent, paid with a mana
+    // ability, triggers once and binds the activating player (CR 605.1a).
+    mtg_witness::run(
+        &[HARSH_MENTOR, SCAVENGING_OOZE],
+        "0B Harsh Mentor; 1B Scavenging Ooze; 1B Forest; 0G Grizzly Bears; libs Island*6",
+        "pass; act 1; t 3; pay 2; restore; settle",
+        "life 1=39; life 0=40; zone 3=E",
     );
 
     for (extra, ahead) in [("", false), ("; 1B Island", true)] {

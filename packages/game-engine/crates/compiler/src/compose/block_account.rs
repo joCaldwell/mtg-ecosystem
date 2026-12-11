@@ -1137,6 +1137,7 @@ fn admitted_trigger(trigger: &ast::Trigger) -> bool {
         _ => matches!(
             trigger,
             T::AnyOf(_)
+                | T::Activate(_)
                 | T::EventGated(_)
                 | T::Attacks(_)
                 | T::AttacksAndIsntBlocked(_)
@@ -1900,6 +1901,9 @@ fn trigger_player_mentions(
         // CR 116.2a: the player who played the land.
         Trigger::Plays(plays) if named(&plays.who) => Some(("who", Role::Caster)),
         Trigger::Draws(draws) if named(&draws.who) => Some(("who", Role::DrawingPlayer)),
+        Trigger::Activate(activated) if named(&activated.who) => {
+            Some(("who", Role::ActivatingPlayer))
+        }
         // CR 115.1: "an opponent controls" names the targeting player.
         Trigger::BecomesTarget(targeted)
             if targeted.of.control == Some(ast::ObjectFilterControl::Opponent) =>

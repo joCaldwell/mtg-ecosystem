@@ -76,6 +76,14 @@ impl RulesTxn {
         collect_copy_triggers(self, copy)
     }
 
+    pub(crate) fn collect_activation_triggers(
+        &mut self,
+        activation: StackId,
+        player: PlayerId,
+    ) -> Result<(), String> {
+        collect_activation_triggers(self, activation, player)
+    }
+
     /// CR 106.6, 603.7a, 603.7e: each spent unit whose mana ability created
     /// a delayed trigger triggers it when its spell matches, controlled by
     /// that ability's controller, the caster whose pool held the unit. Its
@@ -694,6 +702,32 @@ fn collect_copy_triggers(txn: &mut RulesTxn, copy: StackId) -> Result<(), String
     txn.collect_trigger_witness(
         None,
         TriggerOccurrenceId::Copy(CopyOccurrenceId { copy }),
+        witness,
+    )
+}
+
+/// CR 602.2, 603.2c: a completed non-mana activation, its source as
+/// announced or last known (CR 602.2b, 608.2h).
+fn collect_activation_triggers(
+    txn: &mut RulesTxn,
+    activation: StackId,
+    player: PlayerId,
+) -> Result<(), String> {
+    let entry = txn.entry(activation)?;
+    let witness = TriggerEventWitness::AbilityActivated {
+        activation: Box::new(ActivationOccurrence {
+            stack_id: activation,
+            player,
+            source: entry
+                .source_facts
+                .clone()
+                .ok_or("missing activation source facts")?,
+            from: entry.cast_from,
+        }),
+    };
+    txn.collect_trigger_witness(
+        None,
+        TriggerOccurrenceId::Activation(ActivationOccurrenceId { activation }),
         witness,
     )
 }

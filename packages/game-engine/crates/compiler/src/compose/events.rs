@@ -1005,6 +1005,51 @@ pub(super) fn pattern(
                 kind,
             }))
         }),
+        // CR 602.2, 605.1a: a player activates an ability of a filtered
+        // source. A source "on the battlefield", or a permanent (CR 110.1),
+        // is matched there; otherwise every zone matches.
+        T::Activate(activated) => tiers(None, Err(unbound()), &|| {
+            if let Some(field) = trigger.first_unread_field(&["who", "what"]) {
+                return activate_reject(field);
+            }
+            let Some(player) = player_match(&activated.who) else {
+                return activate_reject("who");
+            };
+            let what = &activated.what;
+            if what.cls != Some(ast::ObjectFilterCls::Ability)
+                || present_fields(what)
+                    .iter()
+                    .any(|field| !["cls", "ability_source", "mana_ability"].contains(field))
+            {
+                return activate_reject("what");
+            }
+            // A mana ability is a mana activation (CR 605.1a), which this
+            // event never sees, so the trigger must print "isn't a mana ability".
+            if what.mana_ability != Some(false) {
+                return activate_reject("mana_ability");
+            }
+            let Some(mut source) = what.ability_source.as_deref().and_then(one).cloned() else {
+                return activate_reject("source");
+            };
+            let from = match source.zone.take().as_deref() {
+                None if source.cls == Some(ast::ObjectFilterCls::Permanent) => {
+                    Some(kir::HistoryZone::Battlefield)
+                }
+                None => None,
+                Some(ast::ZoneRef {
+                    zone: ast::Zone::Battlefield,
+                    position: None,
+                    depth: None,
+                    owner: None,
+                }) => Some(kir::HistoryZone::Battlefield),
+                Some(_) => return activate_reject("source_zone"),
+            };
+            Ok(Some(EventPattern::Activates {
+                player,
+                source: lower_event_filter(&source)?,
+                from,
+            }))
+        }),
         T::GainsLife(gains) => tiers(None, Err(unbound()), &|| {
             Ok(gains_life(gains, only(trigger, &["who"])))
         }),
@@ -1227,6 +1272,13 @@ fn one(what: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
         } if matches!(count.as_ref(), ast::Amount::Fixed(n) if n.value == 1) => Some(filter),
         _ => None,
     }
+}
+
+fn activate_reject<T>(detail: &str) -> Result<T, Failure> {
+    Err(unsupported(
+        "compose.block",
+        format!("trigger:activate:{detail}"),
+    ))
 }
 
 fn moves_reject<T>(detail: &str) -> Result<T, Failure> {

@@ -335,6 +335,22 @@ fn valid_entry_subject(
             .is_some_and(|c| c.owner == entrant.owner))
 }
 
+/// CR 602.2: a completed activation by its player, from the zone its
+/// history row records.
+fn valid_activation_facts(
+    txn: &RulesTxn,
+    activation: &ActivationOccurrence,
+) -> Result<bool, String> {
+    txn.validate_fact_identity(&activation.source)?;
+    let rules = &txn.state.rules;
+    Ok(activation.stack_id.0 < rules.next_stack_id
+        && rules.history.records.iter().any(|record| {
+            record.id == history_query::HistoryId::Activation(activation.stack_id)
+                && record.player == activation.player
+                && matches!(record.fact, history_query::HistoryFact::Activated { from } if from == activation.from)
+        }))
+}
+
 /// CR 707.10: the copy was a spell copy on the stack under its copier,
 /// made by this copy event; while it is still there, X is its copied X.
 fn valid_copy_facts(txn: &RulesTxn, copy: &CopyOccurrence) -> Result<bool, String> {
@@ -819,6 +835,14 @@ fn validate_trigger_branch(
                     .is_some_and(|card| card.owner == attacker.owner)
                 && matches!(pattern, EventPattern::AttacksUnblocked { attacker: pred }
                         if holds(pred, Some(&frozen(attacker)), controller, attacker.object, &identity(attacker.object)))
+        }
+        TriggerEventWitness::AbilityActivated { activation } => {
+            valid_activation_facts(txn, activation)?
+                && matches!(pattern, EventPattern::Activates { player, source, from }
+                    if player_in(player, Some(activation.player), controller)
+                        && from.is_none_or(|from| history_query::zone_matches(from, Some(activation.from), controller))
+                        && holds(source, Some(&frozen(&activation.source)), controller, activation.source.object, &identity(activation.source.object)))
+                && death_controller.is_none()
         }
         TriggerEventWitness::CardDrawn {
             player,
@@ -1383,6 +1407,13 @@ fn check_trigger_occurrence(
                                 })
                     })
         }
+        (
+            TriggerOccurrenceId::Activation(id),
+            TriggerEventWitness::AbilityActivated { activation },
+        ) => {
+            id.activation == activation.stack_id
+                && id.activation.0 < txn.state.rules.next_stack_id
+        }
         (TriggerOccurrenceId::Copy(id), TriggerEventWitness::SpellCopied { copy }) => {
             id.copy == copy.stack_id && id.copy.0 < txn.state.rules.next_stack_id
         }
@@ -1473,6 +1504,7 @@ fn check_trigger_occurrence(
                 w,
                 TriggerEventWitness::SpellCast { .. }
                     | TriggerEventWitness::SpellCopied { .. }
+                    | TriggerEventWitness::AbilityActivated { .. }
                     | TriggerEventWitness::BecameTarget { .. }
             ) && id.batch < txn.state.rules.next_batch_id
         }

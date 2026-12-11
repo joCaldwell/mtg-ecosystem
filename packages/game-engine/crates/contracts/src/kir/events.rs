@@ -169,6 +169,18 @@ pub enum EventPattern {
     /// as for [`Self::Cast`], and supplies the same roles: the copy as
     /// `CastSpell` and its controller as `Caster`.
     Copy { copier: PlayerExpr, spell: Pred },
+    /// CR 602.2, 605.1a: a player activates an ability that isn't a mana
+    /// ability; each activation is one occurrence (CR 603.2c). (D) The
+    /// source is matched on its facts as the activation was announced, or
+    /// last known once a cost moved it (CR 602.2b, 608.2h); `from` is the
+    /// zone the ability was activated from, and `None` matches every zone.
+    Activates {
+        player: PlayerExpr,
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        source: Pred,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<HistoryZone>,
+    },
     /// CR 106.6, 603.7: the delayed trigger a mana ability created for each
     /// unit, "when that mana is spent to cast [spell]". Only spending a unit
     /// whose rule names this ability raises it (see
@@ -329,6 +341,7 @@ impl EventPattern {
             | Self::LandPlayed { land: object, .. }
             | Self::Discards { card: object, .. }
             | Self::Moves { object, .. }
+            | Self::Activates { source: object, .. }
             | Self::LeavesBattlefield { object, .. }
             | Self::Blocks { blocker: object }
             | Self::BecomesBlocked { attacker: object }
@@ -434,6 +447,7 @@ impl EventPattern {
             | Self::TurnedFaceUp { .. }
             | Self::Cast { .. }
             | Self::Copy { .. }
+            | Self::Activates { .. }
             | Self::ManaSpent { .. }
             | Self::BecomesTarget { .. }
             | Self::Draws { .. }
@@ -478,6 +492,7 @@ impl EventPattern {
             Self::AttacksUnblocked { .. } => "attacks_unblocked",
             Self::Cast { .. } => "cast",
             Self::Copy { .. } => "copy",
+            Self::Activates { .. } => "activates",
             Self::ManaSpent { .. } => "mana_spent",
             Self::BecomesTarget { .. } => "becomes_target",
             Self::Draws { .. } => "draws",
@@ -519,7 +534,7 @@ impl EventPattern {
             && !self.observes_cast()
             && !self
                 .alternatives()
-                .any(|event| matches!(event, Self::Copy { .. }))
+                .any(|event| matches!(event, Self::Copy { .. } | Self::Activates { .. }))
     }
 
     /// CR 601.2i: an alternative, or a "one or more" group, of spells cast.
@@ -656,7 +671,9 @@ impl EventPattern {
                 event,
                 Self::Cast { .. } | Self::Copy { .. } | Self::LandPlayed { .. }
             ),
-            Role::ActivatingPlayer => event.taps_for_mana(),
+            Role::ActivatingPlayer => {
+                event.taps_for_mana() || matches!(event, Self::Activates { .. })
+            }
             Role::DamagedPlayer => matches!(
                 event,
                 Self::DealsDamage {
@@ -766,6 +783,7 @@ impl EventPattern {
             | Self::Discards { card: object, .. }
             | Self::LandPlayed { land: object, .. }
             | Self::Moves { object, .. }
+            | Self::Activates { source: object, .. }
             | Self::LeavesBattlefield { object, .. }
             | Self::IsDealtDamage { object, .. } => Some(object),
             Self::Blocks { blocker }
@@ -1207,6 +1225,7 @@ fn check_event_branches(
         } => &[player],
         EventPattern::StepBegins { active, .. } => &[active],
         EventPattern::Draws { player, .. }
+        | EventPattern::Activates { player, .. }
         | EventPattern::AttackDeclaration { player, .. }
         | EventPattern::GainsLife { player, .. }
         | EventPattern::Sacrifices { player, .. }
@@ -1361,6 +1380,7 @@ fn check_event_branches(
             EventPattern::Cast { .. }
                 | EventPattern::Copy { .. }
                 | EventPattern::ManaSpent { .. }
+                | EventPattern::Activates { .. }
                 | EventPattern::Attacks { .. }
                 | EventPattern::AttackDeclaration { .. }
                 | EventPattern::AttacksAlone { .. }
