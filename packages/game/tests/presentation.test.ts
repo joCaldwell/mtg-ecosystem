@@ -90,6 +90,17 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   assert.equal(hidden.hiddenFace?.name, printed.get(obj.oracle_id)?.name, 'its controller sees a face-down card (CR 708.5)');
   assert.equal(decisionImage(hidden, printed.get(obj.oracle_id)), null);
   assert.ok(decisionImage(undefined, printed.get(obj.oracle_id))?.startsWith('/api/card-images/'));
+  // CR 406.3, 702.143a: a foretold card is a card back to every seat, its face only to its owner, marked for all.
+  const ex = structuredClone(fd);
+  if (ex.state.status !== 'available') assert.fail();
+  const exView = ex.state.observation.view, foretold = exView.objects.find(o => o.handle === obj.handle)!;
+  Object.assign(foretold, { zone: { zone: 'exile' }, exile_permission: { player: foretold.owner, designation: 'foretold', after_turn: exView.turn.number } });
+  const exiled = () => livePlayModel(ex, metadata, route)!.pileCards.get('exile')!.find(c => c.id === obj.handle)!;
+  assert.deepEqual([exiled().face, exiled().hiddenFace?.name, exiled().marks?.map(m => [m.short, m.tone])],
+    [{ name: 'Face-down card' }, printed.get(obj.oracle_id)?.name, [['Foretold', 'neutral']]]);
+  Object.assign(foretold, { oracle_id: '', names: [] });
+  exView.turn.number += 1;
+  assert.deepEqual([exiled().hiddenFace, exiled().marks?.map(m => m.tone)], [undefined, ['accent']], 'an opponent sees only the mark, ready from the next turn');
   // CR 707.9: a copy shows the copied card as its exceptions change it.
   const legend = metadata.cards.find(c => c.faces.length === 1 && c.faces[0]!.type_line?.startsWith('Legendary Creature — '))!;
   Object.assign(obj, { face_down: false, copied_oracle_id: legend.oracle_id, copy_exceptions: [

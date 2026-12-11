@@ -18,7 +18,8 @@ pub(super) struct SpellCostChoices<'a> {
     pub mode_mask: Option<u8>,
     /// CR 608.2g, 118.9: the effect casting this spell pays no mana cost.
     pub without_mana_cost: bool,
-    pub ordinary_graveyard: bool,
+    /// CR 611.2a, 702.143a: the permission it is cast under, if any.
+    pub permission: Option<casting::PlayPermissionId>,
 }
 /// Pure construction: substitute only base, then the X part
 /// ([`mtg_contracts::x_part`]), additionals and increases.
@@ -447,6 +448,18 @@ fn construct_spell_cost(
                 }),
         );
     }
+    let ordinary_graveyard = choices.permission.is_some();
+    // CR 118.9, 702.143a: a foretold card cast from exile pays its
+    // foretell cost rather than its mana cost.
+    let granted = match choices.permission {
+        Some(casting::PlayPermissionId::Exile(designation)) if from == Zone::Exile => txn
+            .physical_definition(source.card)?
+            .hand_exile
+            .as_ref()
+            .filter(|action| action.designation == designation)
+            .map(|action| action.cast_cost.clone()),
+        _ => None,
+    };
     // CR 118.9, 702.74a: an announced alternative cost replaces the
     // mana cost of a hand or command-zone cast.
     let mut alternative = None;
@@ -456,12 +469,9 @@ fn construct_spell_cost(
             .as_ref()
             .filter(|c| c.identity == *identity)
         {
-            if optional_costs::alternative_cost_in_zone(
-                definition,
-                from,
-                choices.ordinary_graveyard,
-            )
-            .is_none()
+            if optional_costs::alternative_cost_in_zone(definition, from, ordinary_graveyard)
+                .is_none()
+                || granted.is_some()
                 || choices.without_mana_cost
                 || x.is_some()
                 || hybrid.is_some()
@@ -517,7 +527,7 @@ fn construct_spell_cost(
                     }
                     FaceDownCast::cast_cost()
                 }
-                Zone::Graveyard { .. } if choices.ordinary_graveyard => {
+                Zone::Graveyard { .. } if ordinary_graveyard => {
                     alternative.unwrap_or_else(|| definition.characteristics.mana_cost.clone())
                 }
                 // CR 702.81a, 702.133a: retrace and jump-start use the
@@ -559,7 +569,9 @@ fn construct_spell_cost(
                         .clone()
                         .ok_or("graveyard cast without flashback")?
                 }
-                _ => alternative.unwrap_or_else(|| definition.characteristics.mana_cost.clone()),
+                _ => granted
+                    .or(alternative)
+                    .unwrap_or_else(|| definition.characteristics.mana_cost.clone()),
             };
             if let Some(colors) = hybrid {
                 txn.validate_hybrid_colors(source, colors)?;
@@ -648,7 +660,7 @@ fn spell_lock_at(
             optional: entry.selected_additional_costs.as_deref().unwrap_or(&[]),
             mode_mask: entry.mode_mask,
             without_mana_cost: entry.without_mana_cost,
-            ordinary_graveyard: entry.play_permission.is_some(),
+            permission: entry.play_permission,
         },
         (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
         &lock,
@@ -745,7 +757,7 @@ fn validate_cost_lock(txn: &RulesTxn, entry: &StackInstance) -> Result<(), Strin
                         optional: entry.selected_additional_costs.as_deref().unwrap_or(&[]),
                         mode_mask: entry.mode_mask,
                         without_mana_cost: entry.without_mana_cost,
-                        ordinary_graveyard: entry.play_permission.is_some(),
+                        permission: entry.play_permission,
                     },
                     (!entry.hybrid_colors.is_empty()).then_some(entry.hybrid_colors.as_slice()),
                     lock,

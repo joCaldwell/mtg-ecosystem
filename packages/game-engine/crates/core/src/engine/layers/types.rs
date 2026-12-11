@@ -275,7 +275,9 @@ pub(in crate::engine) fn zone_reaches(zone: &ZoneExpr, object: &Object) -> bool 
     match zone {
         ZoneExpr::Battlefield => object.present_on_battlefield(),
         ZoneExpr::Stack => object.zone == Zone::Stack,
-        ZoneExpr::NotBattlefield => object.zone != Zone::Battlefield && object.hideaway.is_none(),
+        ZoneExpr::NotBattlefield => {
+            object.zone != Zone::Battlefield && object.exiled_face_down.is_none()
+        }
         _ => false,
     }
 }

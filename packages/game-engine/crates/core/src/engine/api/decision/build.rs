@@ -485,13 +485,27 @@ fn beginning_candidates(
             }
         }
         // CR 116.2b, 702.37e: the turn-face-up special action.
-        if priority && controlled && txn.validate_turn_face_up(player, id).is_ok() {
+        if priority
+            && controlled
+            && txn
+                .validate_special_action(face_down::SpecialActionKind::TurnFaceUp, player, id)
+                .is_ok()
+        {
             actions.push(Action::TurnFaceUp { object: id });
+        }
+        // CR 116.2b, 702.143a: the exile-from-hand special action.
+        if priority
+            && hand
+            && txn
+                .validate_special_action(face_down::SpecialActionKind::ExileFromHand, player, id)
+                .is_ok()
+        {
+            actions.push(Action::ExileFromHand { card: id });
         }
         if controlled && txn.validate_mana_activation(player, id).is_ok() {
             actions.push(Action::ActivateMana { object: id });
         }
-        if priority && (controlled || hand || graveyard) && obj.hideaway.is_none() {
+        if priority && (controlled || hand || graveyard) && obj.exiled_face_down.is_none() {
             for (index, _) in txn.copiable_definition(id)?.activated.iter().enumerate() {
                 let ability = ActivatedAbilityIdentity::Printed {
                     index: u32::try_from(index).map_err(|_| "activated ability index limit")?,

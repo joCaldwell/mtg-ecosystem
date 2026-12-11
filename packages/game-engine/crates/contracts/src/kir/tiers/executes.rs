@@ -817,16 +817,6 @@ fn validate_target_bindings(
     {
         return cell("target", "another_requires_one_ability_occurrence");
     }
-    // CR 702.134a, 608.2b: "power less than this creature's power" reads
-    // the source of a triggered ability with one target occurrence.
-    if p.targets.iter().any(TargetSpec::requires_source_power)
-        && !(context == Some(Context::Triggered) && p.targets.len() == 1 && !modal)
-    {
-        return cell(
-            "target",
-            "source_relative_power_requires_one_trigger_occurrence",
-        );
-    }
     let mut ids = BTreeSet::new();
     for (index, target) in p.targets.iter().enumerate() {
         if usize::try_from(target.slot).ok() != Some(index)
@@ -921,11 +911,7 @@ fn validate_target_bindings(
                 || (matches!(t.domain, TargetDomain::OwnGraveyardCreatureCard)
                     && (!f.types.is_empty() || f.predicate.is_none()))
                 || f.predicate.as_ref().is_some_and(|predicate| {
-                    // CR 702.134a: a source-relative power bound is
-                    // independent of the predicate's fixed terms.
-                    f.power
-                        .as_ref()
-                        .is_some_and(|power| *power != CreaturePowerFilter::LessThanSource {})
+                    f.power.is_some()
                         || kir::audit_target_predicate(
                             predicate,
                             matches!(
@@ -2172,6 +2158,22 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
             || face_down.cost.colored.contains(&Color::C))
     {
         return cell("keyword", "morph");
+    }
+    // CR 702.143a, 118.9: a one-face spell card foretold for fixed mana and
+    // cast from exile for fixed mana in place of a cost with no X or hybrid
+    // choice, and no other alternative cost to announce with it.
+    if let Some(action) = &d.hand_exile
+        && (d.spell.is_none()
+            || d.back_face.is_some()
+            || d.cost_announces_x()
+            || !c.hybrid_mana.is_empty()
+            || d.alternative_cost.is_some()
+            || action.designation != ExileDesignation::Foretold
+            || [&action.cost, &action.cast_cost]
+                .into_iter()
+                .any(|cost| cost.generic.is_negative() || cost.colored.contains(&Color::C)))
+    {
+        return cell("keyword", "foretell");
     }
     // CR 702.81a: retrace is a graveyard permission of an instant or sorcery
     // without another graveyard route; its cast announces no X.

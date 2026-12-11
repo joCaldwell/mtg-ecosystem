@@ -283,7 +283,7 @@ fn enchant_allows(
     if !spec.is_enchant_restriction() {
         return Err("unadmitted enchant restriction".into());
     }
-    match txn.permanent_spec_matches(candidate, you, None, None, spec)? {
+    match txn.permanent_spec_matches(candidate, you, None, spec)? {
         crate::query::Tri::Yes => Ok(true),
         crate::query::Tri::No => Ok(false),
         crate::query::Tri::Unknown => Err("undecided enchant restriction".into()),
@@ -396,7 +396,10 @@ fn current_keywords_with_sources(
     sources: Option<&[CardId]>,
 ) -> Result<Vec<KeywordAbility>, String> {
     use ability_layers::AbilityRow;
-    if txn.current(object).is_ok_and(|o| o.hideaway.is_some()) {
+    if txn
+        .current(object)
+        .is_ok_and(|o| o.exiled_face_down.is_some())
+    {
         return Ok(vec![]);
     }
     let present = txn

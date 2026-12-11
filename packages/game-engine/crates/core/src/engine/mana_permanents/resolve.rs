@@ -526,9 +526,9 @@ pub(super) fn abandon_mana_resume(txn: &mut RulesTxn, resume: &Frame) -> Result<
         txn.rules_mut().frame = frame.clone();
         return txn.revalidate_resolution_payment_departure();
     }
-    if let frame @ Frame::TurnFaceUp { .. } = txn.underlying_mana_frame(resume)? {
+    if let frame @ Frame::SpecialAction { .. } = txn.underlying_mana_frame(resume)? {
         txn.rules_mut().frame = frame.clone();
-        return txn.revalidate_face_up_departure();
+        return txn.revalidate_special_action_departure();
     }
     if let frame @ Frame::AttackPayment { .. } = txn.underlying_mana_frame(resume)? {
         txn.rules_mut().frame = frame.clone();
@@ -555,8 +555,8 @@ pub(super) fn mana_resume_available(
             Frame::ResolutionPayment { payment, .. } => {
                 payment.payer == player && payment.stage == ResolutionPaymentStage::Mana
             }
-            Frame::TurnFaceUp { payment } => {
-                payment.player == player && payment.stage == face_down::FaceUpStage::Mana
+            Frame::SpecialAction { payment } => {
+                payment.player == player && payment.stage == face_down::SpecialStage::Mana
             }
             Frame::AttackPayment { payment } => {
                 payment.player == player && payment.stage == attack_cost::AttackPaymentStage::Mana
@@ -625,7 +625,7 @@ fn resume_mana(
         {
             payment.receipts.extend(receipts)
         }
-        Frame::TurnFaceUp { payment } if payment.stage == face_down::FaceUpStage::Mana => {
+        Frame::SpecialAction { payment } if payment.stage == face_down::SpecialStage::Mana => {
             payment.receipts.extend(receipts)
         }
         Frame::AttackPayment { payment }
@@ -644,7 +644,7 @@ fn resume_mana(
     if matches!(txn.state.rules.frame, Frame::Priority) {
         return Ok(txn.stabilize()?);
     }
-    txn.revalidate_face_up_departure()?;
+    txn.revalidate_special_action_departure()?;
     txn.revalidate_attack_payment_departure()?;
     txn.revalidate_resolution_payment_departure()
 }

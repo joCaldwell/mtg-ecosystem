@@ -400,6 +400,9 @@ pub enum Capability {
     FaceDownCastV1,
     /// CR 103.6: an action taken from the opening hand before the first turn.
     OpeningHandActionV1,
+    /// CR 116.2h, 702.143a: a special action exiling this card from its
+    /// owner's hand, to be cast from exile on a later turn.
+    HandExileV1,
     /// CR 707.5, 614.1c: a permanent may enter as a copy of one on the
     /// battlefield.
     EnterAsCopyV1,
@@ -566,7 +569,6 @@ pub enum Capability {
     FlankingV1,
     /// CR 702.134a, 608.2b: a target whose power must be less than the
     /// triggering source's, current or last known.
-    SourceRelativePowerTargetV1,
     PlayerCountersV1,
     ProliferateV1,
     CreatureTokensV1,
@@ -865,17 +867,8 @@ impl PermanentFilter {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "comparison", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CreaturePowerFilter {
-    AtLeast {
-        value: Quantity,
-    },
-    AtMost {
-        value: Quantity,
-    },
-    /// CR 702.134a, 608.2b: power less than the targeting ability's source's
-    /// power, read from its current derived power at announcement and again
-    /// at resolution, or from its last known information once it has left
-    /// the battlefield. Admitted only for a triggered ability's one target.
-    LessThanSource {},
+    AtLeast { value: Quantity },
+    AtMost { value: Quantity },
 }
 /// CR 111.3–4: precisely defined creature tokens, never copied card definitions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -2318,6 +2311,34 @@ pub enum FaceDownKind {
     Megamorph,
 }
 
+/// CR 702.143c, 716.3d: the designation of a card exiled with a permission
+/// to play it, which effects and players refer to. It names the permission's
+/// origin; what the permission allows comes from the card's definition.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ExileDesignation {
+    /// CR 716.3d: on an adventure; its owner may cast the creature or play
+    /// the card, never as the Adventure.
+    Adventure,
+    /// CR 702.143c-d: foretold; its owner may cast it for its foretell cost
+    /// on a later turn.
+    Foretold,
+}
+
+/// CR 116.2h, 702.143a: "Foretell [cost]": while this card is in its
+/// owner's hand, they may pay `cost` during their turn any time they have
+/// priority to exile it face down (CR 406.3). On a later turn they may cast
+/// it from exile for `cast_cost` rather than its mana cost (CR 118.9).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HandExileAction {
+    pub cost: ManaCost,
+    pub designation: ExileDesignation,
+    pub cast_cost: ManaCost,
+}
+
 /// CR 702.37a-b, e: "[Morph] [cost]": the card may be cast as a 2/2
 /// face-down creature for {3} (CR 708.2a), and its controller may turn the
 /// face-down permanent face up any time they have priority by paying `cost`.
@@ -2402,6 +2423,9 @@ pub struct Definition {
     /// their opening hand once the mulligans are done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opening_hand_action: Option<OpeningHandAction>,
+    /// CR 116.2h: the special action exiling this card from its owner's hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand_exile: Option<HandExileAction>,
     pub oracle_id: String,
     pub name: String,
     pub characteristics: Characteristics,
@@ -2917,6 +2941,9 @@ impl Definition {
         if self.face_down.is_some() {
             set.insert(Capability::FaceDownCastV1);
         }
+        if self.hand_exile.is_some() {
+            set.insert(Capability::HandExileV1);
+        }
         if let Some(action) = &self.opening_hand_action {
             set.insert(Capability::OpeningHandActionV1);
             if let OpeningHandAction::Reveal { program } = action {
@@ -3318,18 +3345,12 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
         {
             set.insert(Capability::PermanentRemovalV1);
         }
-        match target
+        if target
             .filter
             .as_ref()
-            .and_then(|filter| filter.power.as_ref())
+            .is_some_and(|filter| filter.power.is_some())
         {
-            Some(CreaturePowerFilter::LessThanSource {}) => {
-                set.insert(Capability::SourceRelativePowerTargetV1);
-            }
-            Some(_) => {
-                set.insert(Capability::PowerFilteredRemovalV1);
-            }
-            None => {}
+            set.insert(Capability::PowerFilteredRemovalV1);
         }
         if target
             .filter

@@ -2,6 +2,7 @@
 //! 701.8a-b, 701.23a-b/e, 701.24a-b and 903.9a-b:
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
+use mtg_contracts::kir::{AbsentReason, Amount, Ref, Resolved, Stat};
 
 impl RulesTxn {
     #[inline]
@@ -53,10 +54,11 @@ impl RulesTxn {
 
     /// CR 115.1, 601.2c, 608.2b: whether `object` is a legal target of an
     /// object domain for `controller`, with `source` the targeting
-    /// characteristics and `source_object` its identity, which a
-    /// controlled-creature target and "another" exclude. Announcement before
-    /// the stack entry exists and the resolution recheck share this test.
-    /// A missing object is not legal; a failed layer read is an error.
+    /// characteristics (last known once the source has left) and
+    /// `source_object` its identity, which a controlled-creature target and
+    /// "another" exclude. Announcement before the stack entry exists and
+    /// the resolution recheck share this test. A missing object is not
+    /// legal; a failed layer read is an error.
     #[inline]
     pub(super) fn object_target_legal_by(
         &self,
@@ -116,7 +118,7 @@ fn entry_target_legal(
     spec: &mtg_contracts::TargetSpec,
     x: XBound<'_>,
 ) -> Result<bool, String> {
-    let Ok(source) = txn.targeting_source(entry, spec.requires_source_power()) else {
+    let Ok(source) = txn.targeting_characteristics(entry) else {
         return Ok(false);
     };
     txn.object_target_legal_by(
@@ -140,21 +142,36 @@ fn object_target_legal_by(
     if txn.protected_from(object, source) != Ok(false) {
         return Ok(false);
     }
+    let measured;
+    let spec = match spec.filter.as_ref().and_then(|f| f.predicate.as_ref()) {
+        Some(predicate) if predicate.computed_bounds().next().is_some() => {
+            match predicate
+                .measured(&mut |value| target_bound(txn, source_object, source, x, value))?
+            {
+                Resolved::Present(predicate) => {
+                    let mut fixed = spec.clone();
+                    if let Some(filter) = &mut fixed.filter {
+                        filter.predicate = Some(predicate);
+                    }
+                    measured = fixed;
+                    &measured
+                }
+                Resolved::Absent(_) => return Ok(false),
+            }
+        }
+        _ => spec,
+    };
     Ok(match spec.domain {
         TargetDomain::BattlefieldPermanent
         | TargetDomain::ControlledBattlefieldPermanent
-        | TargetDomain::StackOrBattlefield => txn.permanent_target_legal(
-            object,
-            controller,
-            source_object,
-            source.power.as_ref(),
-            spec,
-        )?,
+        | TargetDomain::StackOrBattlefield => {
+            txn.permanent_target_legal(object, controller, source_object, spec)?
+        }
         TargetDomain::GraveyardCard { .. }
         | TargetDomain::OwnGraveyardCreatureCard
         | TargetDomain::OwnGraveyardCard => txn
             .current(object)
-            .is_ok_and(|o| txn.graveyard_target_legal_for(o, controller, spec, x)),
+            .is_ok_and(|o| txn.graveyard_target_legal_for(o, controller, spec)),
         TargetDomain::AnyDamageTarget => {
             txn.creature_or_planeswalker(object)? && txn.targetable_by(object, controller)?
         }
@@ -163,4 +180,71 @@ fn object_target_legal_by(
         }
         _ => false,
     })
+}
+
+/// CR 601.2b-c, 608.2b: a target bound read when the target is chosen and
+/// again as the entry starts to resolve: X as announced (`None` before
+/// it is), or the source's own stat, as it is now or, once it has left,
+/// from `source`, its last known characteristics (CR 113.7a). A source
+/// with no identity (a copy not yet on the stack) reads `source`. CR 107.2:
+/// an object with no power or toughness has 0.
+fn target_bound(
+    txn: &RulesTxn,
+    source_object: Option<ObjectId>,
+    source: &Characteristics,
+    x: XBound<'_>,
+    value: &Amount,
+) -> Result<Option<Resolved<Quantity>>, String> {
+    if let Some(fixed) = value.as_fixed() {
+        return Ok(Some(Resolved::Present(fixed.clone())));
+    }
+    Ok(Some(Resolved::Present(match value {
+        value if value.is_announced_x() => match x {
+            XBound::Unannounced => return Ok(None),
+            XBound::Entry(None) => return Ok(Some(Resolved::Absent(AbsentReason::NotPerformed))),
+            XBound::Entry(Some(x)) => x.clone(),
+        },
+        Amount::StatOf {
+            object: Ref::Source,
+            stat,
+        } => {
+            let current = source_object.and_then(|id| txn.current_source_facts(id).ok());
+            let c = current
+                .as_ref()
+                .map_or(source, |facts| &facts.characteristics);
+            match stat {
+                Stat::Power => c.power.clone().unwrap_or_default(),
+                Stat::Toughness => c.toughness.clone().unwrap_or_default(),
+                Stat::ManaValue => source_object
+                    .map_or_else(|| c.printed_mana_value(), |id| txn.mana_value_of(id, c)),
+            }
+        }
+        Amount::Sum { terms } => {
+            let mut total = Quantity::zero();
+            for term in terms {
+                match target_bound(txn, source_object, source, x, term)? {
+                    Some(Resolved::Present(term)) => total.add(&term),
+                    other => return Ok(other),
+                }
+            }
+            total
+        }
+        Amount::Difference {
+            minuend,
+            subtrahend,
+        } => match (
+            target_bound(txn, source_object, source, x, minuend)?,
+            target_bound(txn, source_object, source, x, subtrahend)?,
+        ) {
+            (Some(Resolved::Present(mut total)), Some(Resolved::Present(less))) => {
+                total.subtract(&less);
+                total
+            }
+            (Some(Resolved::Absent(reason)), _) | (_, Some(Resolved::Absent(reason))) => {
+                return Ok(Some(Resolved::Absent(reason)));
+            }
+            _ => return Ok(None),
+        },
+        _ => return Err("unaudited target bound".into()),
+    })))
 }

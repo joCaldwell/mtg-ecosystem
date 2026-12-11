@@ -14,8 +14,6 @@
 //!   that owns the one-use paid exile cast or sends the card to its graveyard.
 //! - Bestow (702.103) needs alternative stack characteristics, Aura entry
 //!   and the fallback to the creature when attachment becomes illegal.
-//! - Foretell (702.143) needs a private face-down exile special action and
-//!   incarnation-scoped paid permission starting on a later turn.
 //! - Rebound (702.88) needs a successful hand-cast departure replacement
 //!   linked to the exact card's one-use next-upkeep free-cast offer.
 //! - Suspend (702.62) needs a hand-to-exile special action, time-counter
@@ -46,7 +44,6 @@ pub(super) fn missing_machinery(name: &str) -> Option<&'static str> {
     match name {
         "madness" => Some("keyword:madness:discard-replacement-and-exile-cast-trigger"),
         "bestow" => Some("keyword:bestow:cast-characteristics-and-aura-fallback"),
-        "foretell" => Some("keyword:foretell:private-exile-and-later-turn-cast"),
         "rebound" => Some("keyword:rebound:hand-cast-replacement-and-next-upkeep-cast"),
         "suspend" => Some("keyword:suspend:exile-special-action-and-last-counter-cast"),
         "miracle" => Some("keyword:miracle:first-draw-reveal-and-triggered-cast"),
@@ -348,6 +345,7 @@ pub(crate) fn basic_landwalk(filter: &ast::ObjectFilter) -> Option<KeywordAbilit
 /// [`KeywordAbility`] names; any other keyword rejects by name.
 const NAMED: &[&str] = &[
     "equip",
+    "foretell",
     "enchant",
     "devoid",
     "entwine",
@@ -482,7 +480,7 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
     let allowed: &[&str] = match name {
         "kicker" | "multikicker" | "buyback" | "evoke" | "echo" | "entwine" | "escalate"
         | "overload" | "unearth" | "encore" | "dash" | "escape" | "cycling" | "flashback"
-        | "morph" | "megamorph" | "outlast" | "spectacle" | "disturb" => &["cost"],
+        | "morph" | "megamorph" | "outlast" | "spectacle" | "disturb" | "foretell" => &["cost"],
         "enchant" if keyword.enchant_player.is_some() => &["enchantPlayer"],
         "enchant" | "affinity" | "landwalk" => &["filter"],
         "equip" if keyword.filter.is_none() => &["cost"],
@@ -1051,6 +1049,23 @@ fn keyword_mana(
         return Err(reject());
     }
     Ok(mana)
+}
+
+/// CR 702.143a: "Foretell [cost]" means "During your turn, you may pay {2}
+/// and exile this card from your hand face down. Cast it on a later turn for
+/// [cost] rather than its mana cost."
+pub(super) fn foretell(
+    keyword: &ast::KeywordInstance,
+    text: &str,
+) -> Result<HandExileAction, Failure> {
+    Ok(HandExileAction {
+        cost: ManaCost {
+            generic: Quantity::from(2),
+            colored: vec![],
+        },
+        designation: ExileDesignation::Foretold,
+        cast_cost: keyword_mana(keyword, "Foretell", text)?,
+    })
 }
 
 /// CR 702.29a: "Cycling [cost]" means "[Cost], Discard this card: Draw a
@@ -3032,11 +3047,22 @@ pub(super) fn triggered(
                 TargetSpec::new(0, "mentor-creature", TargetDomain::BattlefieldPermanent)
                     .with_filter(
                         PermanentFilter {
-                            predicate: Some(Pred(vec![Atom::Attacking])),
+                            predicate: Some(Pred(vec![
+                                Atom::Attacking,
+                                Atom::Power {
+                                    cmp: kir::Cmp::AtMost,
+                                    value: kir::Amount::Difference {
+                                        minuend: Box::new(kir::Amount::StatOf {
+                                            object: kir::Ref::Source,
+                                            stat: kir::Stat::Power,
+                                        }),
+                                        subtrahend: Box::new(kir::Amount::fixed(1)),
+                                    },
+                                },
+                            ])),
                             ..PermanentFilter::any()
                         }
-                        .with_types([CardKind::Creature])
-                        .with_power(CreaturePowerFilter::LessThanSource {}),
+                        .with_types([CardKind::Creature]),
                     ),
             );
             program.instructions.push(kernel(

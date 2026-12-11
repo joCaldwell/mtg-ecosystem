@@ -53,10 +53,13 @@ impl PermanentFilter {
 }
 
 impl TargetSpec {
-    pub fn requires_source_power(&self) -> bool {
+    /// The target filter's power, toughness and mana value bounds that
+    /// are measured when the target is chosen and rechecked.
+    pub fn computed_bounds(&self) -> impl Iterator<Item = &kir::Amount> {
         self.filter
-            .as_ref()
-            .is_some_and(|filter| filter.power == Some(CreaturePowerFilter::LessThanSource {}))
+            .iter()
+            .filter_map(|filter| filter.predicate.as_ref())
+            .flat_map(kir::Pred::computed_bounds)
     }
 
     pub fn mana_value_at_most_announced_x(&self) -> bool {

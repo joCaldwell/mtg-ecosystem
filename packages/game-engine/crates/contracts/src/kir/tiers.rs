@@ -256,7 +256,6 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::PopulateV1
         | C::PermanentCopyTokensV1
         | C::FlankingV1
-        | C::SourceRelativePowerTargetV1
         | C::PlayerCountersV1
         | C::RegenerationShieldV1
         | C::ResolvedMoveReplacementV1
@@ -297,7 +296,8 @@ pub fn surface_tiers(capability: Capability) -> Tiers {
         | C::TriggerTurnHistoryV1
         | C::TriggerEventConditionV1
         | C::SacrificeSourceV1
-        | C::OpeningHandActionV1 => Tiers::EXECUTES,
+        | C::OpeningHandActionV1
+        | C::HandExileV1 => Tiers::EXECUTES,
     }
 }
 
