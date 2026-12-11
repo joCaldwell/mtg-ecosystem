@@ -1122,7 +1122,7 @@ pub(crate) fn lower_filter_for(
     }
     lower_color_cardinality(filter, &mut atoms)?;
     if let Some(control) = &filter.control {
-        atoms.push(lower_control(control, &you)?);
+        atoms.push(lower_control(control, you)?);
     }
     for status in listed(&filter.status, "status")? {
         atoms.push(match status.as_str() {
