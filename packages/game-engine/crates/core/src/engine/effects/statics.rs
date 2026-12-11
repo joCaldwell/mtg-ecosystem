@@ -468,6 +468,15 @@ impl RulesTxn {
         player_restrictions(self, player, sources)
     }
 
+    /// CR 702.11c, 702.18a: the keywords statics give `player` now.
+    #[inline]
+    pub(in crate::engine) fn player_keywords(
+        &self,
+        player: PlayerId,
+    ) -> Result<Vec<KeywordAbility>, String> {
+        player_keywords(self, player)
+    }
+
     /// CR 101.2: whether `player` can't take `action` now. Every place the
     /// action would happen reads this.
     #[inline]
@@ -1655,6 +1664,23 @@ fn player_restrictions(
     actions.sort_unstable();
     actions.dedup();
     Ok(actions)
+}
+
+fn player_keywords(txn: &RulesTxn, player: PlayerId) -> Result<Vec<KeywordAbility>, String> {
+    Ok(txn
+        .live_static_rules(txn.battlefield_statics(None)?, |r| {
+            matches!(r, StaticRule::PlayerKeywords { .. })
+        })?
+        .into_iter()
+        .filter_map(|(source, rule)| match rule {
+            StaticRule::PlayerKeywords {
+                player: who,
+                keywords,
+            } if txn.static_player(who, source.controller, player) => Some(keywords.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect())
 }
 
 fn player_restricted(

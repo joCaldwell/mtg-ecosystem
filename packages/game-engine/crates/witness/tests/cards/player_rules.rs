@@ -2,7 +2,7 @@
 //! CR 101.2, 104.2-3, 119.7-8, 702.15b, 704.5a, 800.4a.
 use mtg_contracts::kir::PlayerAction;
 use mtg_core::testkit::*;
-use mtg_witness::{check, exec, record, setup};
+use mtg_witness::{check, exec, record, run_cases, setup};
 
 const PLATINUM_EMPERION: &str = record!("bcd2f70c-36c2-44b2-9d4b-1000e9bb62b6");
 const EREBOS: &str = record!("1cfc7b12-a595-492d-81ee-bd100ba7de6a");
@@ -10,6 +10,7 @@ const PLATINUM_ANGEL: &str = record!("b148578c-c0bf-4785-b97c-4b6f83028008");
 const FELIDAR_SOVEREIGN: &str = record!("5ae3cbb9-9f0c-4077-ae7c-fba660d7fb4b");
 const DOOR_TO_NOTHINGNESS: &str = record!("b919cca5-88c0-4104-b54e-49644fbf78a5");
 const SWORDS: &str = record!("b1544f21-7e98-461b-aed5-e748b0168c52");
+const SIGARDA: &str = record!("79b56cf8-d573-40cf-b797-6b4eef2bed23");
 
 fn restrictions(g: &Game) -> Vec<Vec<PlayerAction>> {
     g.observe_seat(0)
@@ -204,4 +205,17 @@ fn player_life_win_and_loss_restrictions() {
         Some(PlayerId(0))
     );
     check(&g, "live 1=n");
+}
+
+/// CR 702.11c: Sigarda's controller has hexproof, so their own spell can
+/// target them and an opponent's can't.
+#[test]
+fn player_hexproof_blocks_only_opponents() {
+    run_cases(&[(
+        "sigarda player hexproof",
+        &[SIGARDA],
+        "any; 0B Sigarda, Heron's Grace; 0H Lightning Bolt; 0B Mountain; 1H Lightning Bolt; 1B Mountain; libs Forest*8",
+        "cast 1; req; chk reason=Targets; chk has_offer=p0; t p1; pay 2; pass; cast 3; req; chk reason=Targets; chk no_offer=p0; chk has_offer=p1",
+        "stack=2",
+    )]);
 }
