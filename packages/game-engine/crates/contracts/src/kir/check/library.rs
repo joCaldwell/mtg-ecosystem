@@ -116,9 +116,10 @@ impl VerbDesc for Library {
 }
 
 impl Walk<'_, '_> {
-    /// A library operation acts on the controller's or the
-    /// last-known controller of a filtered target whose facts the frame
-    /// captures (CR 608.2h). Returns true for the target controller.
+    /// A library operation acts on the controller's library, a target
+    /// player's (CR 115.1), or the last-known controller's of a filtered
+    /// target whose facts the frame captures (CR 608.2h). Returns true for
+    /// a targeted player or target controller.
     pub(super) fn library_player(&self, player: &PlayerExpr) -> Result<bool, KirError> {
         match player {
             PlayerExpr::Is {
@@ -127,16 +128,37 @@ impl Walk<'_, '_> {
             PlayerExpr::ControllerOf {
                 object: Ref::Target { slot },
             } if self.target_controller_facts(*slot) => Ok(true),
+            PlayerExpr::Is {
+                who: Ref::Target { slot },
+            } if self.target_player(*slot) => Ok(true),
             _ => unaudited("library player"),
         }
     }
 
     /// CR 608.2h: the last-known controller of a filtered target, the
-    /// chooser Path to Exile-style text calls "its controller".
-    pub(super) fn target_controller_chooser(&self, chooser: &PlayerExpr) -> bool {
-        matches!(chooser, PlayerExpr::ControllerOf {
-            object: Ref::Target { slot },
-        } if self.target_controller_facts(*slot))
+    /// chooser Path to Exile-style text calls "its controller"; or a target
+    /// player, who chooses for their own library (CR 701.23a).
+    pub(super) fn library_target_chooser(&self, chooser: &PlayerExpr) -> bool {
+        match chooser {
+            PlayerExpr::ControllerOf {
+                object: Ref::Target { slot },
+            } => self.target_controller_facts(*slot),
+            PlayerExpr::Is {
+                who: Ref::Target { slot },
+            } => self.target_player(*slot),
+            _ => false,
+        }
+    }
+
+    /// CR 115.1: `slot` targets a player, whose library the player searches
+    /// and shuffles; an illegal target at resolution does nothing (608.2b).
+    pub(super) fn target_player(&self, slot: u32) -> bool {
+        self.env.targets.get(slot as usize).is_some_and(|target| {
+            matches!(
+                target.domain,
+                TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
+            )
+        })
     }
 
     /// Every verb of `node` searches or shuffles `player`'s own library.

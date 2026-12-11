@@ -1371,7 +1371,11 @@ fn keyword_printing(keyword: &ast::KeywordInstance) -> Proof<()> {
         ),
         ("gift", gift.is_some()),
         ("materials", materials.is_some()),
-        ("paired-with", paired_with.is_some()),
+        // CR 702.124j: a pairing names a card, not an object.
+        (
+            "paired-with",
+            paired_with.is_some() && keyword.keyword != "partner with",
+        ),
         ("prototype", prototype.is_some()),
         ("variable-constraints", variable_constraints.is_some()),
     ] {

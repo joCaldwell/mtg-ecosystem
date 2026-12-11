@@ -25,6 +25,9 @@ const HALLOWED_FOUNTAIN: &str = record!("f1750962-a87c-49f6-b731-02ae971ac6ea");
 const ZUR_THE_ENCHANTER: &str = record!("d7950018-d744-48a8-81aa-0d8384703f48");
 const PACIFISM: &str = record!("5f5e0b10-c8cf-450c-bfd3-bcb0528ec330");
 const STOCK_UP: &str = record!("2251e34e-4ce8-4452-9dc6-d8cce8583996");
+const LEY_WEAVER: &str = record!("24f1f0e9-8c9b-4f32-95ec-7af883bbeef4");
+const LORE_WEAVER: &str = record!("040f6f11-7fbe-4635-b935-442e41f1e704");
+const ICH_TEKIK: &str = record!("fcbada94-54fe-4330-8303-c46162420228");
 
 fn identity(name: &str) -> String {
     oracle_id(FixtureCatalog::Witness.get(), name).to_owned()
@@ -192,6 +195,30 @@ fn library_search_scry_surveil_and_shuffle_scenarios() {
             "profile=r4-library-witness; unstarted; empty; 0H Farseek; 0B Forest*2; 0L Hallowed Fountain; 1L Forest",
             "cast 0; pay 1,2; choice; pickc 3; choice; chk reason=0:OptionalEffect; opt n; settle",
             "zone 3=B; tap 3=y; life 0=40; shuffles 0=1",
+        ),
+        // CR 702.124j, 701.23b: Partner with's enter trigger; declining
+        // searches and shuffles nothing.
+        (
+            "partner with finds its partner for an opponent",
+            &[LEY_WEAVER, LORE_WEAVER],
+            "profile=r4-library-witness; unstarted; empty; 0H Ley Weaver; 0B Forest*4; 1L Lore Weaver; 1L Island",
+            "cast 0; pay 1..=4; to_choice; t p1; choice; chk reason=1:OptionalEffect; opt y; choice; chk reason=1:SearchLibrary; chk private 1=2; pickc 5; settle",
+            "zone 5=H1; zone 6=L1; shuffles 1=1; shuffles 0=0; known 0=1; known 2=1",
+        ),
+        (
+            "partner with declined",
+            &[LEY_WEAVER, LORE_WEAVER],
+            "profile=r4-library-witness; unstarted; empty; 0H Ley Weaver; 0B Forest*4; 0L Lore Weaver; 0L Island",
+            "cast 0; pay 1..=4; to_choice; t p0; choice; chk reason=0:OptionalEffect; opt n; settle",
+            "zone 0=B; zone 5=L0; shuffles 0=0",
+        ),
+        // CR 702.124a: partner has no game effect.
+        (
+            "partner alone does nothing in play",
+            &[ICH_TEKIK],
+            "profile=r4-library-witness; unstarted; empty; 0H Ich-Tekik, Salvage Splicer; 0B Forest*5",
+            "cast 0; pay 1..=5; settle",
+            "zone 0=B; tok 0=1; stack=0",
         ),
     ]);
 }

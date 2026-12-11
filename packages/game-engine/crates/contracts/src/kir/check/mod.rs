@@ -2513,10 +2513,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                     if player == chooser);
                 let own_copy = matches!(child.verb(), Some(Verb::CopyStackObject { copier, .. })
                     if copier == chooser);
-                if self.target_controller_chooser(chooser) {
-                    // CR 608.2h, 800.4a, 800.4g: the last-known controller
-                    // of a filtered target may only search or shuffle their
-                    // own library. Once they leave, that library left with
+                if self.library_target_chooser(chooser) {
+                    // CR 608.2h, 800.4a, 800.4g: a target player or the
+                    // last-known controller of a filtered target may only
+                    // search or shuffle their own library. Once they leave, that library left with
                     // them, so skipping the choice deprives no live player.
                     self.player(chooser)?;
                     if !self.scan && !own_draw && !own_copy && !Self::own_library(child, chooser) {
