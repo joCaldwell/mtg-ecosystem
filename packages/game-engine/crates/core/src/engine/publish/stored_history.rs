@@ -255,6 +255,8 @@ pub struct StoredViewData {
     random_outcomes: Vec<RandomOutcome>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     votes: Vec<Vote>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    emblems: Vec<VisibleEmblem>,
     pub(in crate::engine) combat: Vec<VisibleAttacker<super::StoredObjectHandle>>,
     pub(in crate::engine) viewer: PlayerId,
     pub(in crate::engine) active: Option<PlayerId>,
@@ -359,6 +361,7 @@ impl From<PermittedView> for StoredPermittedView {
             revealed_face_down,
             random_outcomes,
             votes,
+            emblems,
             sacrifice_choices,
             setup,
             effects,
@@ -395,6 +398,7 @@ impl From<PermittedView> for StoredPermittedView {
                 revealed_face_down,
                 random_outcomes,
                 votes,
+                emblems,
                 sacrifice_choices: sacrifice_choices
                     .iter()
                     .map(|(p, h)| (*p, h.into()))
@@ -448,6 +452,7 @@ impl StoredPermittedView {
             revealed_face_down,
             random_outcomes,
             votes,
+            emblems,
             sacrifice_choices,
             setup,
             effects: _,
@@ -528,6 +533,7 @@ impl StoredPermittedView {
                 revealed_face_down,
                 random_outcomes,
                 votes,
+                emblems,
                 sacrifice_choices,
                 setup,
                 effects,
@@ -573,6 +579,7 @@ impl StoredPermittedView {
             revealed_face_down,
             random_outcomes,
             votes,
+            emblems,
             sacrifice_choices,
             setup,
             effects,
@@ -595,6 +602,7 @@ impl StoredPermittedView {
             revealed_face_down: revealed_face_down.clone(),
             random_outcomes: random_outcomes.clone(),
             votes: votes.clone(),
+            emblems: emblems.clone(),
             sacrifice_choices: sacrifice_choices
                 .iter()
                 .map(|(p, h)| (*p, h.into()))
@@ -638,6 +646,7 @@ impl StoredPermittedView {
             revealed_face_down,
             random_outcomes,
             votes,
+            emblems,
             sacrifice_choices,
             setup,
             effects,
@@ -660,6 +669,7 @@ impl StoredPermittedView {
             revealed_face_down: departed,
             random_outcomes: flips,
             votes: polls,
+            emblems: stored_emblems,
             sacrifice_choices: sc,
             setup: s,
             effects: e,
@@ -681,6 +691,7 @@ impl StoredPermittedView {
             && departed == revealed_face_down
             && flips == random_outcomes
             && polls == votes
+            && stored_emblems == emblems
             && sc
                 .iter()
                 .map(|(p, h)| (*p, ObjectHandle::from(h)))

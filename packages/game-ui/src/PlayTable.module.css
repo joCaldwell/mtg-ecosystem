@@ -396,6 +396,16 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-accent) 25%, transparent);
 }
 .stack[data-target] .stackHead { color: var(--game-text); }
+.emblem {
+  font: 500 var(--game-text-small)/1.35 var(--game-sans);
+  color: var(--game-text);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.emblem summary { cursor: pointer; color: var(--game-muted); }
+.emblem strong { display: block; color: var(--game-text); }
+.emblem div, .emblem button { margin-block-start: var(--game-space-2); }
+.emblem button { font: inherit; color: var(--game-text); background: var(--game-panel); border: 1px solid var(--game-line); cursor: pointer; }
 .cascade { display: flex; flex-direction: column; }
 .cascade > [data-play-slot] + [data-play-slot] { margin-block-start: calc(var(--game-title) - var(--game-pile-w) * 1.396); }
 .cascade > [data-play-slot]:hover { z-index: 3; }

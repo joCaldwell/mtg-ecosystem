@@ -1083,8 +1083,8 @@ pub enum Verb {
         result: PlayerResult,
     },
     /// CR 114.1-4: `player` gets an emblem with these abilities, which
-    /// function in the command zone. It is no object a filter matches
-    /// (CR 114.5); its triggers' programs are found by the instruction path.
+    /// function in the command zone. Card and permanent filters cannot
+    /// match it (CR 114.5).
     CreateEmblem {
         player: PlayerExpr,
         triggered: Vec<crate::TriggeredAbility>,

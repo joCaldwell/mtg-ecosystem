@@ -224,6 +224,12 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   };
   const inZone = (zone: ZoneName, owner: number) => view.objects.filter((object) => object.zone.zone === zone && object.owner === owner);
   const zone = (id: string, label: string, objects: readonly VisibleObject[]): PlayZone => ({ id, label, cards: objects.map(card) });
+  const command = (id: string, owner: number): PlayZone => {
+    const emblems = (view.emblems ?? []).filter((e) => e.owner === owner).map((e, index) => ({
+      id: `emblem:${owner}:${index}`, name: printed.get(e.creator)?.faces[0]?.name ?? 'Unknown creator', text: e.abilities.join('\n'),
+    }));
+    return { ...zone(id, 'Command', inZone('command', owner)), ...(emblems.length ? { emblems } : {}) };
+  };
   const viewer = view.players.find((player) => player.player === view.viewer);
   const badges = (player: View['players'][number]): PlayBadge[] => [
     ...(player.poison_counters && player.poison_counters !== '0' ? [{ key: 'poison', short: 'Poison', label: 'Poison counters', value: player.poison_counters, icon: 'poison' as const, tone: 'bad' as const }] : []),
@@ -237,7 +243,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
       id: seatHandle(player.player), name: name(player.player), ...commander(player.player), life: player.life, counters: badges(player), damage: damage(player.player),
       designations: designations(player), cards: rows.flat().flatMap((lane) => lane.cards), battlefield: rows,
       // A command zone is public (CR 408.2): shown in the rail with this seat's board.
-      zones: [{ ...zone(`command:${seatHandle(player.player)}`, 'Command', inZone('command', player.player)), seat: seatHandle(player.player) }],
+      zones: [{ ...command(`command:${seatHandle(player.player)}`, player.player), seat: seatHandle(player.player) }],
       tone: tones.get(player.player)!, active: view.active === player.player, ...(i < 5 ? { hint: String(i + 1) } : {}),
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
       ...(player.status === 'left' ? { out: { label: `${name(player.player)} left the game`, short: `Seat ${player.player + 1}, out` } } : {}),
@@ -249,7 +255,8 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const entry = view.stack.find((e) => e.handle === handle);
     if (!entry) return 'A stack entry';
     if (entry.spell) return named(entry.spell);
-    if (entry.triggered?.ability.origin === 'rule') return entry.triggered.ability.label;
+    const label = triggerLabel(entry);
+    if (label) return label;
     const source = sourceFace(entry, byHandle, printed, images);
     const kind = entry.ability ? 'ability' : 'trigger';
     return source ? `${source.name}: ${kind}` : entry.ability ? 'An ability' : 'A trigger';
@@ -311,7 +318,7 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
   return {
     player: {
       id: seatHandle(view.viewer), name: name(view.viewer), ...commander(view.viewer), life: viewer?.life ?? '0', counters: viewer ? badges(viewer) : [],
-      designations: viewer ? designations(viewer) : [], zones: [zone('command', 'Command', inZone('command', view.viewer))], damage: damage(view.viewer),
+      designations: viewer ? designations(viewer) : [], zones: [command('command', view.viewer)], damage: damage(view.viewer),
       attackers: view.combat.filter((attack) => attack.defender === view.viewer).length, active: view.active === view.viewer, hint: '0',
       ...(viewer ? { pool: livePool(viewer, names) } : {}),
     },
@@ -512,6 +519,12 @@ export function stackAliases(view: Pick<View, 'stack'>): ReadonlyMap<string, str
   return new Map(view.stack.flatMap((entry) => entry.handle && entry.spell && entry.handle !== entry.spell ? [[entry.spell, entry.handle] as const] : []));
 }
 
+function triggerLabel(entry: View['stack'][number]) {
+  const ability = entry.triggered?.ability;
+  if (ability?.origin === 'emblem') return `Emblem — ${ability.label}`;
+  return ability?.origin === 'rule' ? ability.label : null;
+}
+
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
   printed: ReadonlyMap<string, Printed>, images: CardImages, card: (object: VisibleObject) => PlayCard, targetNames: readonly string[]): PlayCard {
   const object = entry.spell ? byHandle.get(entry.spell) : undefined;
@@ -534,7 +547,7 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
     return { ...shown, id, facts: [...facts, ...(shown.facts ?? [])] };
   }
   const source = sourceFace(entry, byHandle, printed, images);
-  const rule = entry.triggered?.ability.origin === 'rule' ? entry.triggered.ability.label : null;
+  const rule = triggerLabel(entry);
   return {
     id, seat: seatHandle(entry.controller),
     face: {

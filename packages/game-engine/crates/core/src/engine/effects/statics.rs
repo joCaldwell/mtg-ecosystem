@@ -1475,6 +1475,10 @@ fn static_changes_bound<'a>(
     // CR 114.4: an emblem's static applies to battlefield permanents with
     // no condition, and nothing removes it (`kir::emblem_static_supported`).
     for (emblem, key, effect) in txn.emblem_statics()? {
+        // Player rules are read by player_keywords, outside the layers.
+        if matches!(effect, StaticEffect::Rule { .. }) {
+            continue;
+        }
         let StaticEffect::Continuous {
             affects:
                 affects @ Scope::Matching {

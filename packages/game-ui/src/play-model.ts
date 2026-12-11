@@ -131,6 +131,8 @@ export interface PlayPile {
 }
 
 export interface PlayZone {
+  /** Public command-zone markers, separate from cards and commander tax. */
+  readonly emblems?: readonly { readonly id: string; readonly name: string; readonly text: string }[];
   readonly id: string;
   readonly label: string;
   readonly cards: readonly PlayCard[];

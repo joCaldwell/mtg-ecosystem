@@ -498,6 +498,20 @@ fn counts_distinct(amount: &Amount) -> bool {
     }
 }
 
+/// Whether a filter reads its source object: names it, or reads the
+/// choice it made on entry. Emblems and resolved rules without a card
+/// source cannot evaluate these atoms, even inside alternatives.
+pub(super) fn names_object(filter: &Pred) -> bool {
+    filter.0.iter().any(|atom| match atom {
+        Atom::Is { .. }
+        | Atom::IsNot { .. }
+        | Atom::SourceChosenColor {}
+        | Atom::SourceChosenCreatureType {} => true,
+        Atom::AnyOf { alternatives } => alternatives.iter().any(names_object),
+        _ => false,
+    })
+}
+
 /// Whether a program can distinguish the subjects of a grouped trigger
 /// (CR 603.2c). If an operand could not be inspected, the fold has no proof.
 pub fn reads_event_subject(program: &SpellProgram) -> bool {

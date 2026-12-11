@@ -299,11 +299,12 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
         if matches!(
             entry.kind,
             StackKind::Triggered {
-                ability: EffectiveTriggerAbility::Rule { .. },
+                ability: EffectiveTriggerAbility::Rule { .. }
+                    | EffectiveTriggerAbility::Emblem { .. },
                 ..
             }
         ) {
-            continue; // Source-independent entries are checked by validate_trigger_state.
+            continue; // validate_trigger_state checks entries with no card source.
         }
         let definition = txn.physical_definition(entry.source_id()?.card)?;
         let invalid = if entry.kind.is_spell() {

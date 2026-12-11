@@ -64,11 +64,7 @@ impl RulesTxn {
         &self,
         stack_id: StackId,
     ) -> Result<crate::engine::copiable_identity::ValuesKey, String> {
-        let entry = self.entry(stack_id)?;
-        match entry.kind.grantor_key() {
-            Some(key) => Ok(key),
-            None => entry.program_key(),
-        }
+        grant_face(self, stack_id)
     }
 
     /// CR 707.2, 707.2b, 611.2c: the one recipient becomes a copy of
@@ -109,6 +105,18 @@ impl RulesTxn {
         source_block: u32,
     ) -> Result<(), String> {
         kernel_continuous(self, frame, verb, source_block)
+    }
+}
+
+#[inline]
+fn grant_face(
+    txn: &RulesTxn,
+    stack_id: StackId,
+) -> Result<crate::engine::copiable_identity::ValuesKey, String> {
+    let entry = txn.entry(stack_id)?;
+    match entry.kind.grantor_key() {
+        Some(key) => Ok(key),
+        None => entry.program_key(),
     }
 }
 

@@ -423,6 +423,10 @@ fn stable_production(
     offered: &BTreeSet<&String>,
     work: &mut Work,
 ) -> Option<bool> {
+    // CR 114.4: card rows alone cannot prove that production is stable.
+    if !view.emblems.is_empty() {
+        return None;
+    }
     for object in &view.objects {
         work.charge(1)?;
         if !relevant_zone(&object.zone)

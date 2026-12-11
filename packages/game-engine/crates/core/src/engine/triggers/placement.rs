@@ -329,7 +329,7 @@ fn enqueue_trigger(
         EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
             !matches!(occurrence, TriggerOccurrenceId::ManaSpent(_))
         }
-        // A game rule's or an emblem's trigger has no source object; an
+        // A rule or emblem trigger has no card or permanent source. An
         // emblem's owner controls it (CR 109.4c).
         EffectiveTriggerAbility::Rule { .. } | EffectiveTriggerAbility::Emblem { .. } => false,
     };

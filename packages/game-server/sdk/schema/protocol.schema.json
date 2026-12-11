@@ -6061,6 +6061,11 @@
             "type": "string"
           },
           {
+            "const": "emblems_v1",
+            "description": "CR 114: a player gets an emblem whose abilities function in the\ncommand zone.",
+            "type": "string"
+          },
+          {
             "const": "characteristic_power_toughness_v1",
             "description": "CR 604.3, 613.4a: a characteristic-defining ability that defines the\nsource's power and/or toughness in every zone.",
             "type": "string"
@@ -10073,6 +10078,11 @@
               "battlefield",
               "stack"
             ],
+            "type": "string"
+          },
+          {
+            "const": "command",
+            "description": "CR 114.4: an emblem's abilities, admitted only inside\n`Verb::CreateEmblem`.",
             "type": "string"
           },
           {
@@ -16046,6 +16056,38 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 114.1-4: `player` gets an emblem with these abilities, which\nfunction in the command zone. Card and permanent filters cannot\nmatch it (CR 114.5).",
+            "properties": {
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "statics": {
+                "items": {
+                  "$ref": "#/definitions/StaticAbility"
+                },
+                "type": "array"
+              },
+              "triggered": {
+                "items": {
+                  "$ref": "#/definitions/TriggeredAbility"
+                },
+                "type": "array"
+              },
+              "verb": {
+                "const": "create_emblem",
+                "type": "string"
+              }
+            },
+            "required": [
+              "verb",
+              "player",
+              "triggered",
+              "statics"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 500.8: `phases`, in order, directly after the current phase.\nWith `during`, only while the current phase is of that kind (\"after\nthis main phase\"); otherwise nothing is added.",
             "properties": {
               "during": {
@@ -21565,6 +21607,37 @@
           }
         ]
       },
+      "Allowance": {
+        "oneOf": [
+          {
+            "enum": [
+              "unlimited"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "additional": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  }
+                },
+                "required": [
+                  "count"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "additional"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Amount": {
         "oneOf": [
           {
@@ -22829,6 +22902,97 @@
           "second_main"
         ],
         "type": "string"
+      },
+      "BlockRestriction": {
+        "description": "CR 509.1b: per-pair and per-attacker block restrictions.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "The affected attacker can't be blocked by creatures matching\n`filter` or, with `only`, except by them.",
+            "properties": {
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "only": {
+                "type": "boolean"
+              },
+              "restriction": {
+                "const": "blockers",
+                "type": "string"
+              }
+            },
+            "required": [
+              "restriction",
+              "only",
+              "filter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The affected creature can't block attackers matching `filter` or,\nwith `only`, can block only them.",
+            "properties": {
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "only": {
+                "type": "boolean"
+              },
+              "restriction": {
+                "const": "attackers",
+                "type": "string"
+              }
+            },
+            "required": [
+              "restriction",
+              "only",
+              "filter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A nonempty block of the affected attacker uses at most `count`\ncreatures (\"can't be blocked by more than one creature\").",
+            "properties": {
+              "count": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "restriction": {
+                "const": "at_most",
+                "type": "string"
+              }
+            },
+            "required": [
+              "restriction",
+              "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A nonempty block of the affected attacker uses at least `count`\ncreatures (\"can't be blocked except by three or more creatures\").",
+            "properties": {
+              "count": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "restriction": {
+                "const": "at_least",
+                "type": "string"
+              }
+            },
+            "required": [
+              "restriction",
+              "count"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "BlockingSubject": {
         "enum": [
@@ -25312,6 +25476,14 @@
           }
         ]
       },
+      "CounterRecipients": {
+        "description": "CR 122.1: the permanents whose counters a quantity replacement watches,\nalways among those the static's controller controls.",
+        "enum": [
+          "permanents",
+          "creatures"
+        ],
+        "type": "string"
+      },
       "CreaturePowerFilter": {
         "oneOf": [
           {
@@ -25482,6 +25654,45 @@
           "noncombat"
         ],
         "type": "string"
+      },
+      "DamageModification": {
+        "description": "CR 614.1a: the replaced damage amount.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "multiply",
+                "type": "string"
+              },
+              "factor": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "required": [
+              "change",
+              "factor"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "change": {
+                "const": "add",
+                "type": "string"
+              }
+            },
+            "required": [
+              "change",
+              "amount"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "DamageRecipients": {
         "additionalProperties": false,
@@ -25699,6 +25910,14 @@
           "triggered",
           "mana_ability",
           "effect"
+        ],
+        "type": "string"
+      },
+      "Declaration": {
+        "description": "The declaration a `StaticRule::DeclarationLimit` counts.",
+        "enum": [
+          "attack",
+          "block"
         ],
         "type": "string"
       },
@@ -25957,6 +26176,85 @@
             "type": "object"
           }
         ]
+      },
+      "Duration": {
+        "description": "Fixed-turn effects expire in the atomic cleanup action (CR 514.2).",
+        "enum": [
+          "until_end_of_turn"
+        ],
+        "type": "string"
+      },
+      "EntryChoiceSpec": {
+        "description": "CR 614.1c, 614.12: a public value chosen by the entering controller.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 105.1: one of the five colors other than those in `excluding`\n(\"choose a color other than green\").",
+            "properties": {
+              "choose": {
+                "const": "color",
+                "type": "string"
+              },
+              "excluding": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "choose"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "choose": {
+                "const": "creature_type",
+                "type": "string"
+              }
+            },
+            "required": [
+              "choose"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "choose": {
+                "const": "player",
+                "type": "string"
+              },
+              "opponent": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "choose",
+              "opponent"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "EntryCopyCounter": {
+        "additionalProperties": false,
+        "description": "CR 707.9e, 707.9f, 122.6: counters an entry copy enters with when the\ncopy, read without them, has card type `if_type`. They join the\nentrant's one placement of each kind.",
+        "properties": {
+          "entry": {
+            "$ref": "#/definitions/EntryCounter"
+          },
+          "if_type": {
+            "$ref": "#/definitions/CardKind"
+          }
+        },
+        "required": [
+          "entry",
+          "if_type"
+        ],
+        "type": "object"
       },
       "EntryCounter": {
         "additionalProperties": false,
@@ -27240,6 +27538,11 @@
             "type": "string"
           },
           {
+            "const": "command",
+            "description": "CR 114.4: an emblem's abilities, admitted only inside\n`Verb::CreateEmblem`.",
+            "type": "string"
+          },
+          {
             "const": "any",
             "description": "Reserved for the source card's own graveyard-move replacement and\ncharacteristic-defining abilities (CR 604.3).",
             "type": "string"
@@ -27403,6 +27706,58 @@
               "effect",
               "step",
               "change"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "HandSizeChange": {
+        "oneOf": [
+          {
+            "enum": [
+              "unlimited"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "set": {
+                "additionalProperties": false,
+                "properties": {
+                  "size": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  }
+                },
+                "required": [
+                  "size"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "set"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "adjust": {
+                "additionalProperties": false,
+                "properties": {
+                  "delta": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  }
+                },
+                "required": [
+                  "delta"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "adjust"
             ],
             "type": "object"
           }
@@ -29990,6 +30345,13 @@
             },
             "type": "array"
           },
+          "emblems": {
+            "description": "CR 114.2, 400.2: public command-zone emblems in creation order.",
+            "items": {
+              "$ref": "#/definitions/VisibleEmblem"
+            },
+            "type": "array"
+          },
           "known_library_positions": {
             "items": {
               "$ref": "#/definitions/KnownLibraryPosition"
@@ -30524,6 +30886,58 @@
         ],
         "type": "string"
       },
+      "PreventionAmount": {
+        "description": "CR 615.1, 615.10: how much of one damage event a prevention prevents.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "prevent": {
+                "const": "all",
+                "type": "string"
+              }
+            },
+            "required": [
+              "prevent"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "prevent": {
+                "const": "up_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "prevent",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "prevent": {
+                "const": "half",
+                "type": "string"
+              },
+              "round_up": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "prevent",
+              "round_up"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PreventionShield": {
         "oneOf": [
           {
@@ -30594,6 +31008,199 @@
             "required": [
               "sources",
               "filter"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "QuantityEvent": {
+        "description": "The event a quantity replacement watches (CR 111.1, 121.2a, 122.6, 614.1a).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "The number of cards the controller is instructed to draw. The hand\nlimit, when present, is checked before the individual draws.",
+            "properties": {
+              "event": {
+                "const": "draw_cards",
+                "type": "string"
+              },
+              "max_hand_size": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One draw the controller would attempt when their library is empty.",
+            "properties": {
+              "event": {
+                "const": "draw_from_empty_library",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Positive life a single source would cause the controller to gain.",
+            "properties": {
+              "event": {
+                "const": "gain_life",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Tokens created under the static's controller's control.",
+            "properties": {
+              "event": {
+                "const": "create_tokens",
+                "type": "string"
+              },
+              "origin": {
+                "$ref": "#/definitions/ReplacementOrigin"
+              }
+            },
+            "required": [
+              "event",
+              "origin"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Counters put on a controlled permanent: one kind, or any kind when\n`counter` is absent. An entering permanent's counters count (CR 122.6).",
+            "properties": {
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "event": {
+                "const": "put_counters",
+                "type": "string"
+              },
+              "origin": {
+                "$ref": "#/definitions/ReplacementOrigin"
+              },
+              "recipients": {
+                "$ref": "#/definitions/CounterRecipients"
+              }
+            },
+            "required": [
+              "event",
+              "recipients",
+              "origin"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Mana produced when the static's controller taps a permanent for mana\n(CR 106.12a–b). A resolving mana effect or triggered child has no tap.",
+            "properties": {
+              "event": {
+                "const": "produce_mana",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "QuantityModification": {
+        "description": "CR 614.1a, 614.5: a quantity change a replacement makes to the\nnumber of cards drawn, tokens created, counters put or life gained.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "\"that many plus N\"",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "operation": {
+                "const": "add",
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.1b, 614.6: \"that many minus N\", with a floor of zero.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "operation": {
+                "const": "subtract",
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"twice/three times that many\"",
+            "properties": {
+              "factor": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "operation": {
+                "const": "multiply",
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation",
+              "factor"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Skip the individual draw that would otherwise be attempted.",
+            "properties": {
+              "operation": {
+                "const": "skip",
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation"
             ],
             "type": "object"
           }
@@ -31848,6 +32455,14 @@
           }
         ]
       },
+      "ReplacementOrigin": {
+        "description": "CR 614.16: whether a quantity replacement watches only events a resolving\nspell or ability, or another replacement, produces, or any event\nincluding costs and rules actions.",
+        "enum": [
+          "effect",
+          "any"
+        ],
+        "type": "string"
+      },
       "ReplacementRule": {
         "description": "A replacement effect installed by a resolving instruction.",
         "oneOf": [
@@ -33039,6 +33654,1015 @@
         ],
         "type": "string"
       },
+      "StaticAbility": {
+        "additionalProperties": false,
+        "properties": {
+          "effect": {
+            "$ref": "#/definitions/StaticEffect"
+          },
+          "functioning_zone": {
+            "$ref": "#/definitions/FunctioningZone"
+          }
+        },
+        "required": [
+          "functioning_zone",
+          "effect"
+        ],
+        "type": "object"
+      },
+      "StaticEffect": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "choose_on_entry": {
+                "additionalProperties": false,
+                "properties": {
+                  "choice": {
+                    "$ref": "#/definitions/EntryChoiceSpec"
+                  }
+                },
+                "required": [
+                  "choice"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "choose_on_entry"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.5, 614.1c: as this permanent enters, its controller has it\nenter as a copy of a permanent matching `choices` on the battlefield\nas it was before the entry; with `optional`, they may decline.\n`exceptions` modify the copied values (CR 707.9b). When a copy is\nchosen it enters `tapped` and with `counters` (CR 707.9e), and with a\n`duration` the copy ends then (CR 611.2a, 514.2); none of these is\ncopiable.",
+            "properties": {
+              "enter_as_copy": {
+                "additionalProperties": false,
+                "properties": {
+                  "choices": {
+                    "$ref": "#/definitions/Pred"
+                  },
+                  "counters": {
+                    "items": {
+                      "$ref": "#/definitions/EntryCopyCounter"
+                    },
+                    "type": "array"
+                  },
+                  "duration": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/Duration"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "exceptions": {
+                    "items": {
+                      "$ref": "#/definitions/CopyException"
+                    },
+                    "type": "array"
+                  },
+                  "optional": {
+                    "type": "boolean"
+                  },
+                  "tapped": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "choices",
+                  "optional"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "enter_as_copy"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.1d, 614.12: the entrant matching this scope enters tapped.\nA self-entry condition reads the common prior battlefield.",
+            "properties": {
+              "enters_tapped": {
+                "additionalProperties": false,
+                "properties": {
+                  "affects": {
+                    "$ref": "#/definitions/Scope"
+                  },
+                  "condition": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/Cond"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "affects"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "enters_tapped"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "pay_life_or_enter_tapped": {
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  }
+                },
+                "required": [
+                  "amount"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "pay_life_or_enter_tapped"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.12, 701.20a: the entering controller may reveal one card\nmatching `filter` from their hand; otherwise it enters tapped.",
+            "properties": {
+              "reveal_or_enter_tapped": {
+                "additionalProperties": false,
+                "properties": {
+                  "filter": {
+                    "$ref": "#/definitions/Pred"
+                  }
+                },
+                "required": [
+                  "filter"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "reveal_or_enter_tapped"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.6, 614.1c: the placement is part of the modified entry.",
+            "properties": {
+              "enters_with_counters": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "kind": {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  "per": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/SetExpr"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "count"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "enters_with_counters"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.3m, 122.6: X comes from the resolving permanent spell.",
+            "properties": {
+              "enters_with_announced_x_counters": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "$ref": "#/definitions/CounterKind"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "enters_with_announced_x_counters"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7d, 614.12: read one declared cost on the spell this\npermanent resolves from. Other entries have no payment to read.",
+            "properties": {
+              "enters_with_cost_counters": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "identity": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  "per_payment": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "count",
+                  "identity",
+                  "per_payment"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "enters_with_cost_counters"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "continuous": {
+                "additionalProperties": false,
+                "properties": {
+                  "affects": {
+                    "$ref": "#/definitions/Scope"
+                  },
+                  "changes": {
+                    "items": {
+                      "$ref": "#/definitions/Change"
+                    },
+                    "type": "array"
+                  },
+                  "condition": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/Cond"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "affects",
+                  "changes"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "continuous"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "rule": {
+                "additionalProperties": false,
+                "properties": {
+                  "condition": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/Cond"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "rule": {
+                    "$ref": "#/definitions/StaticRule"
+                  }
+                },
+                "required": [
+                  "rule"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "rule"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 604.3, 613.4a, 208.2a: a characteristic-defining ability that\nsets the source's power and/or toughness in layer 7a. It functions\nin every zone (`FunctioningZone::Any`) and is read whenever the value\nis looked at, never locked in. An absent stat keeps its printed value.",
+            "properties": {
+              "define_power_toughness": {
+                "additionalProperties": false,
+                "properties": {
+                  "power": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/Amount"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "toughness": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/Amount"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "define_power_toughness"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "StaticRule": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "requirement": {
+                "$ref": "#/definitions/CombatRequirement"
+              },
+              "rule": {
+                "const": "combat",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "affects",
+              "requirement"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "rule": {
+                "const": "cant_be_countered",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "affects"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "rule": {
+                "const": "restrict_stack_actions",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "effect": {
+                "$ref": "#/definitions/ReplacementRule"
+              },
+              "rule": {
+                "const": "replacement",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "effect"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "caster": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "change": {
+                "$ref": "#/definitions/SpellCostChange"
+              },
+              "multiplier": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Amount"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "rule": {
+                "const": "spell_cost",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "affects",
+              "caster",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/HandSizeChange"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "maximum_hand_size",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "allowance": {
+                "$ref": "#/definitions/Allowance"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "additional_land_plays",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "allowance"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 603.2d: when `cause` causes a triggered ability of a permanent\nin `affects` to trigger, that ability triggers `count` additional\ntimes. `cause` is read as a trigger's event is, with \"you\" this\nstatic's controller.",
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "cause": {
+                "$ref": "#/definitions/EventPattern"
+              },
+              "count": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "rule": {
+                "const": "additional_triggers",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "affects",
+              "cause",
+              "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 113.6m, 611.3: permit playing cards in the stated zone.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/PlayAction"
+              },
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "rule": {
+                "const": "play_permission",
+                "type": "string"
+              },
+              "use_limit": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/TurnUseLimit"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "zone": {
+                "$ref": "#/definitions/PlayZone"
+              }
+            },
+            "required": [
+              "rule",
+              "zone",
+              "affects",
+              "action"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "caster": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "cast_as_though_flash",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "affects",
+              "caster"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 509.1b, 613.11: a block restriction on the affected creatures,\nread from current characteristics (including keywords and power) of\nthe affected creature and its counterpart at each declaration.",
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "restriction": {
+                "$ref": "#/definitions/BlockRestriction"
+              },
+              "rule": {
+                "const": "block",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "affects",
+              "restriction"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 508.1b-c: the affected creatures can't attack `defender` or,\nwhen printed, planeswalkers that player controls.",
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "defender": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "planeswalkers": {
+                "type": "boolean"
+              },
+              "rule": {
+                "const": "attack_restriction",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "affects",
+              "defender"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 508.1c, 509.1b: no more than `maximum` creatures can be declared\nattacking or blocking in each player's declaration. With `defender`\n(attacks only), it counts only creatures attacking that player, not\nthat player's planeswalkers (CR 802.3a). CR 802.4b: a block limit\ncounts one defending player's blockers, each creature once.",
+            "properties": {
+              "declaration": {
+                "$ref": "#/definitions/Declaration"
+              },
+              "defender": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PlayerExpr"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "maximum": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "rule": {
+                "const": "declaration_limit",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "declaration",
+              "maximum"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 508.1d, 508.1h-j: the affected creatures can't attack `defender`\nor, when printed, a planeswalker that player controls, unless the\nattacking player pays `mana` (times `multiplier`, read as the cost is\ndetermined) for each such creature. The declaration's total is locked\nin once determined and paid before any creature becomes an attacker.",
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "defender": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "mana": {
+                "$ref": "#/definitions/ManaCost"
+              },
+              "multiplier": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Amount"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "planeswalkers": {
+                "type": "boolean"
+              },
+              "rule": {
+                "const": "attack_cost",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "affects",
+              "defender",
+              "mana"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 615.1, 615.10: a static prevention effect applied to each matching\ndamage event once, under the affected recipient's choice (CR 616.1).",
+            "properties": {
+              "event": {
+                "$ref": "#/definitions/DamageEvent"
+              },
+              "prevent": {
+                "$ref": "#/definitions/PreventionAmount"
+              },
+              "rule": {
+                "const": "prevent_damage",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "event",
+              "prevent"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.9: redirect the whole event to the source or its attached host.",
+            "properties": {
+              "event": {
+                "$ref": "#/definitions/DamageEvent"
+              },
+              "rule": {
+                "const": "redirect_damage",
+                "type": "string"
+              },
+              "to": {
+                "$ref": "#/definitions/Ref"
+              }
+            },
+            "required": [
+              "rule",
+              "event",
+              "to"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.1a, 120.8: \"deals double/that much plus N damage instead\" for\neach matching nonzero damage event, ordered with prevention under\nCR 616.1.",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/DamageModification"
+              },
+              "event": {
+                "$ref": "#/definitions/DamageEvent"
+              },
+              "rule": {
+                "const": "modify_damage",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "event",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.1a, 614.16: \"If [an effect] would create one or more tokens\n/ put one or more counters ..., [it creates/puts] [changed] that many\ninstead.\" Each instance applies once to each event (CR 614.5); the\naffected player or controller orders several (CR 616.1).",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/QuantityModification"
+              },
+              "event": {
+                "$ref": "#/definitions/QuantityEvent"
+              },
+              "rule": {
+                "const": "modify_quantity",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "event",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 615.12: matching damage can't be prevented. No admitted\nprevention effect has an additional effect, so none applies and no\nprevention shield is reduced.",
+            "properties": {
+              "event": {
+                "$ref": "#/definitions/DamageEvent"
+              },
+              "rule": {
+                "const": "damage_cant_be_prevented",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "event"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 602.5, 101.2: activated abilities of the affected permanents\ncan't be activated.",
+            "properties": {
+              "abilities": {
+                "$ref": "#/definitions/ActivationBan"
+              },
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "rule": {
+                "const": "activation_prohibition",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "affects",
+              "abilities"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2f, 602.2b, 605.1a: activated abilities of the affected\npermanents (`abilities` says whether mana abilities are in) cost\n`change` less when `activator` activates them. The change joins the\nability's own changes in its cost lock. A `keyword` rule (\"equip\nabilities you activate\") reaches only abilities of that keyword, and\nits scope may name no permanent (`Anywhere`, empty filter), reaching\nthe ability wherever it functions. A `targets` rule (\"that target\nthis creature\") applies only when the activation targets an object\nin that scope, read as its total locks after targets.",
+            "properties": {
+              "abilities": {
+                "$ref": "#/definitions/ActivationBan"
+              },
+              "activator": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "change": {
+                "$ref": "#/definitions/SpellCostChange"
+              },
+              "keyword": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ActivationKeyword"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "rule": {
+                "const": "activation_cost",
+                "type": "string"
+              },
+              "targets": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Scope"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "rule",
+              "affects",
+              "abilities",
+              "activator",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 101.2: the affected players can't take an action.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/PlayerAction"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "player_restriction",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "action"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.11c, 702.18a: the affected players have hexproof or shroud.",
+            "properties": {
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "player_keywords",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 113.10, 601.2i: matching spells have a cast-trigger ability.",
+            "properties": {
+              "ability": {
+                "$ref": "#/definitions/TriggeredAbility"
+              },
+              "caster": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "nth": {
+                "description": "\"The first spell [caster] casts [from zone] each turn\": the spell is\nthe caster's `nth` cast this turn from `from`, counting every cast\nof the turn (CR 611.3a).",
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "rule": {
+                "const": "spell_ability",
+                "type": "string"
+              },
+              "spells": {
+                "$ref": "#/definitions/Pred"
+              }
+            },
+            "required": [
+              "rule",
+              "caster",
+              "spells",
+              "ability"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 502.3: a rule the untap step reads as the active player\ndetermines which of their permanents untap. Only the untap step reads\nit; an untap by an effect or a cost does not.",
+            "properties": {
+              "rule": {
+                "const": "untap_step",
+                "type": "string"
+              },
+              "step": {
+                "$ref": "#/definitions/UntapStepRule"
+              }
+            },
+            "required": [
+              "rule",
+              "step"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "StepDecision": {
         "description": "CR 118.3, 118.12: the decision a resolving optional action or cost\nrecorded. \"Does\" is `Accepted`; \"doesn't\" is anything else (for a\nmandatory cost, the player could not start it); \"can't\" is `Unable`.",
         "oneOf": [
@@ -33628,6 +35252,97 @@
         ],
         "type": "string"
       },
+      "TurnUseLimit": {
+        "additionalProperties": false,
+        "description": "CR 601.2i: an allowance is used when the authorized action completes.",
+        "properties": {
+          "maximum": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "only_your_turn": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "maximum",
+          "only_your_turn"
+        ],
+        "type": "object"
+      },
+      "UntapStepRule": {
+        "description": "CR 502.3: \"effects can keep one or more of a player's permanents from\nuntapping\". Read once as the step builds its set, from current control\nand characteristics.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "The affected permanents don't untap during their controller's untap\nstep. \"Your untap step\" on the source is that same step.",
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "untap": {
+                "const": "skip",
+                "type": "string"
+              }
+            },
+            "required": [
+              "untap",
+              "affects"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The affected permanents also untap during the untap step of each of\n`players`, whoever controls them.",
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "players": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "untap": {
+                "const": "join",
+                "type": "string"
+              }
+            },
+            "required": [
+              "untap",
+              "affects",
+              "players"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "During the untap step of each of `players`, at most `maximum` of\nthat player's permanents matching `filter` untap; the player picks\nwhich (CR 101.2: the \"can't\" wins over the normal untap).",
+            "properties": {
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "maximum": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "players": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "untap": {
+                "const": "limit",
+                "type": "string"
+              }
+            },
+            "required": [
+              "untap",
+              "players",
+              "filter",
+              "maximum"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Until": {
         "description": "How long a continuous effect lasts (CR 611.2a-b).",
         "oneOf": [
@@ -34019,6 +35734,38 @@
               "verb",
               "player",
               "result"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 114.1-4: `player` gets an emblem with these abilities, which\nfunction in the command zone. Card and permanent filters cannot\nmatch it (CR 114.5).",
+            "properties": {
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "statics": {
+                "items": {
+                  "$ref": "#/definitions/StaticAbility"
+                },
+                "type": "array"
+              },
+              "triggered": {
+                "items": {
+                  "$ref": "#/definitions/TriggeredAbility"
+                },
+                "type": "array"
+              },
+              "verb": {
+                "const": "create_emblem",
+                "type": "string"
+              }
+            },
+            "required": [
+              "verb",
+              "player",
+              "triggered",
+              "statics"
             ],
             "type": "object"
           },
@@ -35920,6 +37667,34 @@
         ],
         "type": "object"
       },
+      "VisibleEmblem": {
+        "additionalProperties": false,
+        "properties": {
+          "abilities": {
+            "description": "Printed text of the creating ability, including the emblem's quotes.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "creator": {
+            "description": "Oracle identity of the face that created the emblem.",
+            "type": "string"
+          },
+          "owner": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "owner",
+          "creator",
+          "abilities"
+        ],
+        "type": "object"
+      },
       "VisibleEntityTarget": {
         "oneOf": [
           {
@@ -36806,6 +38581,24 @@
               },
               "origin": {
                 "const": "rule",
+                "type": "string"
+              }
+            },
+            "required": [
+              "origin",
+              "label"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 114.4: an emblem's triggered ability, labelled by the line that\ncreated the emblem.",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "origin": {
+                "const": "emblem",
                 "type": "string"
               }
             },
@@ -37774,6 +39567,37 @@
             "const": "main",
             "description": "CR 505.1a: an added main phase is a postcombat main phase.",
             "type": "string"
+          }
+        ]
+      },
+      "Allowance": {
+        "oneOf": [
+          {
+            "enum": [
+              "unlimited"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "additional": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  }
+                },
+                "required": [
+                  "count"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "additional"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -39041,6 +40865,97 @@
           "second_main"
         ],
         "type": "string"
+      },
+      "BlockRestriction": {
+        "description": "CR 509.1b: per-pair and per-attacker block restrictions.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "The affected attacker can't be blocked by creatures matching\n`filter` or, with `only`, except by them.",
+            "properties": {
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "only": {
+                "type": "boolean"
+              },
+              "restriction": {
+                "const": "blockers",
+                "type": "string"
+              }
+            },
+            "required": [
+              "restriction",
+              "only",
+              "filter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The affected creature can't block attackers matching `filter` or,\nwith `only`, can block only them.",
+            "properties": {
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "only": {
+                "type": "boolean"
+              },
+              "restriction": {
+                "const": "attackers",
+                "type": "string"
+              }
+            },
+            "required": [
+              "restriction",
+              "only",
+              "filter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A nonempty block of the affected attacker uses at most `count`\ncreatures (\"can't be blocked by more than one creature\").",
+            "properties": {
+              "count": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "restriction": {
+                "const": "at_most",
+                "type": "string"
+              }
+            },
+            "required": [
+              "restriction",
+              "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A nonempty block of the affected attacker uses at least `count`\ncreatures (\"can't be blocked except by three or more creatures\").",
+            "properties": {
+              "count": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "restriction": {
+                "const": "at_least",
+                "type": "string"
+              }
+            },
+            "required": [
+              "restriction",
+              "count"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "BlockingSubject": {
         "enum": [
@@ -41524,6 +43439,14 @@
           }
         ]
       },
+      "CounterRecipients": {
+        "description": "CR 122.1: the permanents whose counters a quantity replacement watches,\nalways among those the static's controller controls.",
+        "enum": [
+          "permanents",
+          "creatures"
+        ],
+        "type": "string"
+      },
       "CreaturePowerFilter": {
         "oneOf": [
           {
@@ -41694,6 +43617,45 @@
           "noncombat"
         ],
         "type": "string"
+      },
+      "DamageModification": {
+        "description": "CR 614.1a: the replaced damage amount.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "const": "multiply",
+                "type": "string"
+              },
+              "factor": {
+                "$ref": "#/definitions/ExactQuantity"
+              }
+            },
+            "required": [
+              "change",
+              "factor"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "change": {
+                "const": "add",
+                "type": "string"
+              }
+            },
+            "required": [
+              "change",
+              "amount"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "DamageRecipients": {
         "additionalProperties": false,
@@ -41911,6 +43873,14 @@
           "triggered",
           "mana_ability",
           "effect"
+        ],
+        "type": "string"
+      },
+      "Declaration": {
+        "description": "The declaration a `StaticRule::DeclarationLimit` counts.",
+        "enum": [
+          "attack",
+          "block"
         ],
         "type": "string"
       },
@@ -42169,6 +44139,85 @@
             "type": "object"
           }
         ]
+      },
+      "Duration": {
+        "description": "Fixed-turn effects expire in the atomic cleanup action (CR 514.2).",
+        "enum": [
+          "until_end_of_turn"
+        ],
+        "type": "string"
+      },
+      "EntryChoiceSpec": {
+        "description": "CR 614.1c, 614.12: a public value chosen by the entering controller.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 105.1: one of the five colors other than those in `excluding`\n(\"choose a color other than green\").",
+            "properties": {
+              "choose": {
+                "const": "color",
+                "type": "string"
+              },
+              "excluding": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "choose"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "choose": {
+                "const": "creature_type",
+                "type": "string"
+              }
+            },
+            "required": [
+              "choose"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "choose": {
+                "const": "player",
+                "type": "string"
+              },
+              "opponent": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "choose",
+              "opponent"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "EntryCopyCounter": {
+        "additionalProperties": false,
+        "description": "CR 707.9e, 707.9f, 122.6: counters an entry copy enters with when the\ncopy, read without them, has card type `if_type`. They join the\nentrant's one placement of each kind.",
+        "properties": {
+          "entry": {
+            "$ref": "#/definitions/EntryCounter"
+          },
+          "if_type": {
+            "$ref": "#/definitions/CardKind"
+          }
+        },
+        "required": [
+          "entry",
+          "if_type"
+        ],
+        "type": "object"
       },
       "EntryCounter": {
         "additionalProperties": false,
@@ -43452,6 +45501,11 @@
             "type": "string"
           },
           {
+            "const": "command",
+            "description": "CR 114.4: an emblem's abilities, admitted only inside\n`Verb::CreateEmblem`.",
+            "type": "string"
+          },
+          {
             "const": "any",
             "description": "Reserved for the source card's own graveyard-move replacement and\ncharacteristic-defining abilities (CR 604.3).",
             "type": "string"
@@ -43615,6 +45669,58 @@
               "effect",
               "step",
               "change"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "HandSizeChange": {
+        "oneOf": [
+          {
+            "enum": [
+              "unlimited"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "set": {
+                "additionalProperties": false,
+                "properties": {
+                  "size": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  }
+                },
+                "required": [
+                  "size"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "set"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "adjust": {
+                "additionalProperties": false,
+                "properties": {
+                  "delta": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  }
+                },
+                "required": [
+                  "delta"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "adjust"
             ],
             "type": "object"
           }
@@ -46202,6 +48308,13 @@
             },
             "type": "array"
           },
+          "emblems": {
+            "description": "CR 114.2, 400.2: public command-zone emblems in creation order.",
+            "items": {
+              "$ref": "#/definitions/VisibleEmblem"
+            },
+            "type": "array"
+          },
           "known_library_positions": {
             "items": {
               "$ref": "#/definitions/KnownLibraryPosition"
@@ -46736,6 +48849,58 @@
         ],
         "type": "string"
       },
+      "PreventionAmount": {
+        "description": "CR 615.1, 615.10: how much of one damage event a prevention prevents.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "prevent": {
+                "const": "all",
+                "type": "string"
+              }
+            },
+            "required": [
+              "prevent"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "prevent": {
+                "const": "up_to",
+                "type": "string"
+              }
+            },
+            "required": [
+              "prevent",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "prevent": {
+                "const": "half",
+                "type": "string"
+              },
+              "round_up": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "prevent",
+              "round_up"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "PreventionShield": {
         "oneOf": [
           {
@@ -46887,6 +49052,199 @@
             "required": [
               "kind",
               "status"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "QuantityEvent": {
+        "description": "The event a quantity replacement watches (CR 111.1, 121.2a, 122.6, 614.1a).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "The number of cards the controller is instructed to draw. The hand\nlimit, when present, is checked before the individual draws.",
+            "properties": {
+              "event": {
+                "const": "draw_cards",
+                "type": "string"
+              },
+              "max_hand_size": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One draw the controller would attempt when their library is empty.",
+            "properties": {
+              "event": {
+                "const": "draw_from_empty_library",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Positive life a single source would cause the controller to gain.",
+            "properties": {
+              "event": {
+                "const": "gain_life",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Tokens created under the static's controller's control.",
+            "properties": {
+              "event": {
+                "const": "create_tokens",
+                "type": "string"
+              },
+              "origin": {
+                "$ref": "#/definitions/ReplacementOrigin"
+              }
+            },
+            "required": [
+              "event",
+              "origin"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Counters put on a controlled permanent: one kind, or any kind when\n`counter` is absent. An entering permanent's counters count (CR 122.6).",
+            "properties": {
+              "counter": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "event": {
+                "const": "put_counters",
+                "type": "string"
+              },
+              "origin": {
+                "$ref": "#/definitions/ReplacementOrigin"
+              },
+              "recipients": {
+                "$ref": "#/definitions/CounterRecipients"
+              }
+            },
+            "required": [
+              "event",
+              "recipients",
+              "origin"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Mana produced when the static's controller taps a permanent for mana\n(CR 106.12a–b). A resolving mana effect or triggered child has no tap.",
+            "properties": {
+              "event": {
+                "const": "produce_mana",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "QuantityModification": {
+        "description": "CR 614.1a, 614.5: a quantity change a replacement makes to the\nnumber of cards drawn, tokens created, counters put or life gained.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "\"that many plus N\"",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "operation": {
+                "const": "add",
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.1b, 614.6: \"that many minus N\", with a floor of zero.",
+            "properties": {
+              "amount": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "operation": {
+                "const": "subtract",
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation",
+              "amount"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "\"twice/three times that many\"",
+            "properties": {
+              "factor": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "operation": {
+                "const": "multiply",
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation",
+              "factor"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Skip the individual draw that would otherwise be attempted.",
+            "properties": {
+              "operation": {
+                "const": "skip",
+                "type": "string"
+              }
+            },
+            "required": [
+              "operation"
             ],
             "type": "object"
           }
@@ -48141,6 +50499,14 @@
           }
         ]
       },
+      "ReplacementOrigin": {
+        "description": "CR 614.16: whether a quantity replacement watches only events a resolving\nspell or ability, or another replacement, produces, or any event\nincluding costs and rules actions.",
+        "enum": [
+          "effect",
+          "any"
+        ],
+        "type": "string"
+      },
       "ReplacementRule": {
         "description": "A replacement effect installed by a resolving instruction.",
         "oneOf": [
@@ -49298,6 +51664,1015 @@
         ],
         "type": "string"
       },
+      "StaticAbility": {
+        "additionalProperties": false,
+        "properties": {
+          "effect": {
+            "$ref": "#/definitions/StaticEffect"
+          },
+          "functioning_zone": {
+            "$ref": "#/definitions/FunctioningZone"
+          }
+        },
+        "required": [
+          "functioning_zone",
+          "effect"
+        ],
+        "type": "object"
+      },
+      "StaticEffect": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "choose_on_entry": {
+                "additionalProperties": false,
+                "properties": {
+                  "choice": {
+                    "$ref": "#/definitions/EntryChoiceSpec"
+                  }
+                },
+                "required": [
+                  "choice"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "choose_on_entry"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 707.5, 614.1c: as this permanent enters, its controller has it\nenter as a copy of a permanent matching `choices` on the battlefield\nas it was before the entry; with `optional`, they may decline.\n`exceptions` modify the copied values (CR 707.9b). When a copy is\nchosen it enters `tapped` and with `counters` (CR 707.9e), and with a\n`duration` the copy ends then (CR 611.2a, 514.2); none of these is\ncopiable.",
+            "properties": {
+              "enter_as_copy": {
+                "additionalProperties": false,
+                "properties": {
+                  "choices": {
+                    "$ref": "#/definitions/Pred"
+                  },
+                  "counters": {
+                    "items": {
+                      "$ref": "#/definitions/EntryCopyCounter"
+                    },
+                    "type": "array"
+                  },
+                  "duration": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/Duration"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "exceptions": {
+                    "items": {
+                      "$ref": "#/definitions/CopyException"
+                    },
+                    "type": "array"
+                  },
+                  "optional": {
+                    "type": "boolean"
+                  },
+                  "tapped": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "choices",
+                  "optional"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "enter_as_copy"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.1d, 614.12: the entrant matching this scope enters tapped.\nA self-entry condition reads the common prior battlefield.",
+            "properties": {
+              "enters_tapped": {
+                "additionalProperties": false,
+                "properties": {
+                  "affects": {
+                    "$ref": "#/definitions/Scope"
+                  },
+                  "condition": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/Cond"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "affects"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "enters_tapped"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "pay_life_or_enter_tapped": {
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  }
+                },
+                "required": [
+                  "amount"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "pay_life_or_enter_tapped"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.12, 701.20a: the entering controller may reveal one card\nmatching `filter` from their hand; otherwise it enters tapped.",
+            "properties": {
+              "reveal_or_enter_tapped": {
+                "additionalProperties": false,
+                "properties": {
+                  "filter": {
+                    "$ref": "#/definitions/Pred"
+                  }
+                },
+                "required": [
+                  "filter"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "reveal_or_enter_tapped"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 122.6, 614.1c: the placement is part of the modified entry.",
+            "properties": {
+              "enters_with_counters": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "kind": {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  "per": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/SetExpr"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "count"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "enters_with_counters"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.3m, 122.6: X comes from the resolving permanent spell.",
+            "properties": {
+              "enters_with_announced_x_counters": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "$ref": "#/definitions/CounterKind"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "enters_with_announced_x_counters"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 400.7d, 614.12: read one declared cost on the spell this\npermanent resolves from. Other entries have no payment to read.",
+            "properties": {
+              "enters_with_cost_counters": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "$ref": "#/definitions/ExactQuantity"
+                  },
+                  "identity": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "$ref": "#/definitions/CounterKind"
+                  },
+                  "per_payment": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "count",
+                  "identity",
+                  "per_payment"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "enters_with_cost_counters"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "continuous": {
+                "additionalProperties": false,
+                "properties": {
+                  "affects": {
+                    "$ref": "#/definitions/Scope"
+                  },
+                  "changes": {
+                    "items": {
+                      "$ref": "#/definitions/Change"
+                    },
+                    "type": "array"
+                  },
+                  "condition": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/Cond"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "affects",
+                  "changes"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "continuous"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "rule": {
+                "additionalProperties": false,
+                "properties": {
+                  "condition": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/Cond"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "rule": {
+                    "$ref": "#/definitions/StaticRule"
+                  }
+                },
+                "required": [
+                  "rule"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "rule"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 604.3, 613.4a, 208.2a: a characteristic-defining ability that\nsets the source's power and/or toughness in layer 7a. It functions\nin every zone (`FunctioningZone::Any`) and is read whenever the value\nis looked at, never locked in. An absent stat keeps its printed value.",
+            "properties": {
+              "define_power_toughness": {
+                "additionalProperties": false,
+                "properties": {
+                  "power": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/Amount"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "toughness": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/definitions/Amount"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "define_power_toughness"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "StaticRule": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "requirement": {
+                "$ref": "#/definitions/CombatRequirement"
+              },
+              "rule": {
+                "const": "combat",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "affects",
+              "requirement"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "rule": {
+                "const": "cant_be_countered",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "affects"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "rule": {
+                "const": "restrict_stack_actions",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "effect": {
+                "$ref": "#/definitions/ReplacementRule"
+              },
+              "rule": {
+                "const": "replacement",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "effect"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "caster": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "change": {
+                "$ref": "#/definitions/SpellCostChange"
+              },
+              "multiplier": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Amount"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "rule": {
+                "const": "spell_cost",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "affects",
+              "caster",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/HandSizeChange"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "maximum_hand_size",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "allowance": {
+                "$ref": "#/definitions/Allowance"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "additional_land_plays",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "allowance"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 603.2d: when `cause` causes a triggered ability of a permanent\nin `affects` to trigger, that ability triggers `count` additional\ntimes. `cause` is read as a trigger's event is, with \"you\" this\nstatic's controller.",
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "cause": {
+                "$ref": "#/definitions/EventPattern"
+              },
+              "count": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "rule": {
+                "const": "additional_triggers",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "affects",
+              "cause",
+              "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 113.6m, 611.3: permit playing cards in the stated zone.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/PlayAction"
+              },
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "rule": {
+                "const": "play_permission",
+                "type": "string"
+              },
+              "use_limit": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/TurnUseLimit"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "zone": {
+                "$ref": "#/definitions/PlayZone"
+              }
+            },
+            "required": [
+              "rule",
+              "zone",
+              "affects",
+              "action"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "caster": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "cast_as_though_flash",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "affects",
+              "caster"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 509.1b, 613.11: a block restriction on the affected creatures,\nread from current characteristics (including keywords and power) of\nthe affected creature and its counterpart at each declaration.",
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "restriction": {
+                "$ref": "#/definitions/BlockRestriction"
+              },
+              "rule": {
+                "const": "block",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "affects",
+              "restriction"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 508.1b-c: the affected creatures can't attack `defender` or,\nwhen printed, planeswalkers that player controls.",
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "defender": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "planeswalkers": {
+                "type": "boolean"
+              },
+              "rule": {
+                "const": "attack_restriction",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "affects",
+              "defender"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 508.1c, 509.1b: no more than `maximum` creatures can be declared\nattacking or blocking in each player's declaration. With `defender`\n(attacks only), it counts only creatures attacking that player, not\nthat player's planeswalkers (CR 802.3a). CR 802.4b: a block limit\ncounts one defending player's blockers, each creature once.",
+            "properties": {
+              "declaration": {
+                "$ref": "#/definitions/Declaration"
+              },
+              "defender": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/PlayerExpr"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "maximum": {
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "rule": {
+                "const": "declaration_limit",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "declaration",
+              "maximum"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 508.1d, 508.1h-j: the affected creatures can't attack `defender`\nor, when printed, a planeswalker that player controls, unless the\nattacking player pays `mana` (times `multiplier`, read as the cost is\ndetermined) for each such creature. The declaration's total is locked\nin once determined and paid before any creature becomes an attacker.",
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "defender": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "mana": {
+                "$ref": "#/definitions/ManaCost"
+              },
+              "multiplier": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Amount"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "planeswalkers": {
+                "type": "boolean"
+              },
+              "rule": {
+                "const": "attack_cost",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "affects",
+              "defender",
+              "mana"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 615.1, 615.10: a static prevention effect applied to each matching\ndamage event once, under the affected recipient's choice (CR 616.1).",
+            "properties": {
+              "event": {
+                "$ref": "#/definitions/DamageEvent"
+              },
+              "prevent": {
+                "$ref": "#/definitions/PreventionAmount"
+              },
+              "rule": {
+                "const": "prevent_damage",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "event",
+              "prevent"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.9: redirect the whole event to the source or its attached host.",
+            "properties": {
+              "event": {
+                "$ref": "#/definitions/DamageEvent"
+              },
+              "rule": {
+                "const": "redirect_damage",
+                "type": "string"
+              },
+              "to": {
+                "$ref": "#/definitions/Ref"
+              }
+            },
+            "required": [
+              "rule",
+              "event",
+              "to"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.1a, 120.8: \"deals double/that much plus N damage instead\" for\neach matching nonzero damage event, ordered with prevention under\nCR 616.1.",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/DamageModification"
+              },
+              "event": {
+                "$ref": "#/definitions/DamageEvent"
+              },
+              "rule": {
+                "const": "modify_damage",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "event",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 614.1a, 614.16: \"If [an effect] would create one or more tokens\n/ put one or more counters ..., [it creates/puts] [changed] that many\ninstead.\" Each instance applies once to each event (CR 614.5); the\naffected player or controller orders several (CR 616.1).",
+            "properties": {
+              "change": {
+                "$ref": "#/definitions/QuantityModification"
+              },
+              "event": {
+                "$ref": "#/definitions/QuantityEvent"
+              },
+              "rule": {
+                "const": "modify_quantity",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "event",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 615.12: matching damage can't be prevented. No admitted\nprevention effect has an additional effect, so none applies and no\nprevention shield is reduced.",
+            "properties": {
+              "event": {
+                "$ref": "#/definitions/DamageEvent"
+              },
+              "rule": {
+                "const": "damage_cant_be_prevented",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "event"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 602.5, 101.2: activated abilities of the affected permanents\ncan't be activated.",
+            "properties": {
+              "abilities": {
+                "$ref": "#/definitions/ActivationBan"
+              },
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "rule": {
+                "const": "activation_prohibition",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "affects",
+              "abilities"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 601.2f, 602.2b, 605.1a: activated abilities of the affected\npermanents (`abilities` says whether mana abilities are in) cost\n`change` less when `activator` activates them. The change joins the\nability's own changes in its cost lock. A `keyword` rule (\"equip\nabilities you activate\") reaches only abilities of that keyword, and\nits scope may name no permanent (`Anywhere`, empty filter), reaching\nthe ability wherever it functions. A `targets` rule (\"that target\nthis creature\") applies only when the activation targets an object\nin that scope, read as its total locks after targets.",
+            "properties": {
+              "abilities": {
+                "$ref": "#/definitions/ActivationBan"
+              },
+              "activator": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "change": {
+                "$ref": "#/definitions/SpellCostChange"
+              },
+              "keyword": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/ActivationKeyword"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "rule": {
+                "const": "activation_cost",
+                "type": "string"
+              },
+              "targets": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Scope"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "rule",
+              "affects",
+              "abilities",
+              "activator",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 101.2: the affected players can't take an action.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/PlayerAction"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "player_restriction",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "action"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.11c, 702.18a: the affected players have hexproof or shroud.",
+            "properties": {
+              "keywords": {
+                "items": {
+                  "$ref": "#/definitions/KeywordAbility"
+                },
+                "type": "array"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "rule": {
+                "const": "player_keywords",
+                "type": "string"
+              }
+            },
+            "required": [
+              "rule",
+              "player",
+              "keywords"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 113.10, 601.2i: matching spells have a cast-trigger ability.",
+            "properties": {
+              "ability": {
+                "$ref": "#/definitions/TriggeredAbility"
+              },
+              "caster": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "nth": {
+                "description": "\"The first spell [caster] casts [from zone] each turn\": the spell is\nthe caster's `nth` cast this turn from `from`, counting every cast\nof the turn (CR 611.3a).",
+                "format": "uint32",
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "rule": {
+                "const": "spell_ability",
+                "type": "string"
+              },
+              "spells": {
+                "$ref": "#/definitions/Pred"
+              }
+            },
+            "required": [
+              "rule",
+              "caster",
+              "spells",
+              "ability"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 502.3: a rule the untap step reads as the active player\ndetermines which of their permanents untap. Only the untap step reads\nit; an untap by an effect or a cost does not.",
+            "properties": {
+              "rule": {
+                "const": "untap_step",
+                "type": "string"
+              },
+              "step": {
+                "$ref": "#/definitions/UntapStepRule"
+              }
+            },
+            "required": [
+              "rule",
+              "step"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "StepDecision": {
         "description": "CR 118.3, 118.12: the decision a resolving optional action or cost\nrecorded. \"Does\" is `Accepted`; \"doesn't\" is anything else (for a\nmandatory cost, the player could not start it); \"can't\" is `Unable`.",
         "oneOf": [
@@ -49903,6 +53278,97 @@
         ],
         "type": "string"
       },
+      "TurnUseLimit": {
+        "additionalProperties": false,
+        "description": "CR 601.2i: an allowance is used when the authorized action completes.",
+        "properties": {
+          "maximum": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "only_your_turn": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "maximum",
+          "only_your_turn"
+        ],
+        "type": "object"
+      },
+      "UntapStepRule": {
+        "description": "CR 502.3: \"effects can keep one or more of a player's permanents from\nuntapping\". Read once as the step builds its set, from current control\nand characteristics.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "The affected permanents don't untap during their controller's untap\nstep. \"Your untap step\" on the source is that same step.",
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "untap": {
+                "const": "skip",
+                "type": "string"
+              }
+            },
+            "required": [
+              "untap",
+              "affects"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The affected permanents also untap during the untap step of each of\n`players`, whoever controls them.",
+            "properties": {
+              "affects": {
+                "$ref": "#/definitions/Scope"
+              },
+              "players": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "untap": {
+                "const": "join",
+                "type": "string"
+              }
+            },
+            "required": [
+              "untap",
+              "affects",
+              "players"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "During the untap step of each of `players`, at most `maximum` of\nthat player's permanents matching `filter` untap; the player picks\nwhich (CR 101.2: the \"can't\" wins over the normal untap).",
+            "properties": {
+              "filter": {
+                "$ref": "#/definitions/Pred"
+              },
+              "maximum": {
+                "$ref": "#/definitions/ExactQuantity"
+              },
+              "players": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "untap": {
+                "const": "limit",
+                "type": "string"
+              }
+            },
+            "required": [
+              "untap",
+              "players",
+              "filter",
+              "maximum"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Until": {
         "description": "How long a continuous effect lasts (CR 611.2a-b).",
         "oneOf": [
@@ -50294,6 +53760,38 @@
               "verb",
               "player",
               "result"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 114.1-4: `player` gets an emblem with these abilities, which\nfunction in the command zone. Card and permanent filters cannot\nmatch it (CR 114.5).",
+            "properties": {
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "statics": {
+                "items": {
+                  "$ref": "#/definitions/StaticAbility"
+                },
+                "type": "array"
+              },
+              "triggered": {
+                "items": {
+                  "$ref": "#/definitions/TriggeredAbility"
+                },
+                "type": "array"
+              },
+              "verb": {
+                "const": "create_emblem",
+                "type": "string"
+              }
+            },
+            "required": [
+              "verb",
+              "player",
+              "triggered",
+              "statics"
             ],
             "type": "object"
           },
@@ -51196,6 +54694,13 @@
               "effects": {
                 "items": {
                   "$ref": "#/definitions/VisibleEffect"
+                },
+                "type": "array"
+              },
+              "emblems": {
+                "description": "CR 114.2, 400.2: public command-zone emblems in creation order.",
+                "items": {
+                  "$ref": "#/definitions/VisibleEmblem"
                 },
                 "type": "array"
               },
@@ -52449,6 +55954,34 @@
         ],
         "type": "object"
       },
+      "VisibleEmblem": {
+        "additionalProperties": false,
+        "properties": {
+          "abilities": {
+            "description": "Printed text of the creating ability, including the emblem's quotes.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "creator": {
+            "description": "Oracle identity of the face that created the emblem.",
+            "type": "string"
+          },
+          "owner": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "owner",
+          "creator",
+          "abilities"
+        ],
+        "type": "object"
+      },
       "VisibleEntityTarget": {
         "oneOf": [
           {
@@ -53335,6 +56868,24 @@
               },
               "origin": {
                 "const": "rule",
+                "type": "string"
+              }
+            },
+            "required": [
+              "origin",
+              "label"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 114.4: an emblem's triggered ability, labelled by the line that\ncreated the emblem.",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "origin": {
+                "const": "emblem",
                 "type": "string"
               }
             },

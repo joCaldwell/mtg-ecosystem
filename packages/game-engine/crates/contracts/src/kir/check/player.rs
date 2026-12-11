@@ -60,6 +60,45 @@ impl VerbDesc for Player {
                 {
                     return kind("emblem triggered ability");
                 }
+                // CR 114.5: no card source or card program key exists
+                // for an emblem. Token origins require the latter.
+                for ability in triggered {
+                    let env = scan_env();
+                    let mut scan = Walk::scan(&env, None);
+                    scan.program(&ability.program)?;
+                    if scan.reads.contains(&Ref::Source) || scan.reads.contains(&Ref::Grantor) {
+                        return kind("emblem trigger reads card source");
+                    }
+                    // CR 114.3: only effects on players whose execution
+                    // and targeting need no source characteristics or
+                    // card identity can resolve from the command zone.
+                    if ability.program.targets.iter().any(|t| {
+                        !matches!(
+                            t.domain,
+                            TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
+                        )
+                    }) {
+                        return kind("emblem trigger needs card targeting source");
+                    }
+                    if ability.program.instructions.iter().any(
+                        |Instruction::Kernel { node, .. }| {
+                            node.any_verb(&mut |verb| {
+                                !matches!(
+                                    verb,
+                                    Verb::Draw { .. }
+                                        | Verb::GainLife { .. }
+                                        | Verb::LoseLife { .. }
+                                        | Verb::GameResult { .. }
+                                        | Verb::Discard { .. }
+                                        | Verb::SetDesignation { .. }
+                                        | Verb::AddPhases { .. }
+                                )
+                            })
+                        },
+                    ) {
+                        return kind("emblem trigger requires card instruction source");
+                    }
+                }
                 if !statics
                     .iter()
                     .all(crate::kir::statics::emblem_static_supported)

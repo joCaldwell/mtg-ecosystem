@@ -481,6 +481,15 @@ impl<H, E> VisibleObject<H, E> {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct VisibleEmblem {
+    pub owner: PlayerId,
+    /// Oracle identity of the face that created the emblem.
+    pub creator: String,
+    /// Printed text of the creating ability, including the emblem's quotes.
+    pub abilities: Vec<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct VisibleCommander {
     pub designation: String,
     pub oracle_id: String,
@@ -710,6 +719,9 @@ pub struct PermittedView<O = ObjectHandle> {
     /// first, for every seat alike; each shows its ballots as they are cast.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub votes: Vec<Vote>,
+    /// CR 114.2, 400.2: public command-zone emblems in creation order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub emblems: Vec<VisibleEmblem>,
     pub combat: Vec<VisibleAttacker<O>>,
     pub viewer: PlayerId,
     pub active: Option<PlayerId>,

@@ -775,14 +775,30 @@ function StackHead({ label, count }: { label: string; count: number }) {
  * raises it whole); empty, a faint card-sized space. */
 function ZoneView({ zone }: { zone: PlayZone }) {
   const drop = useDrop({ zone: zone.id }, false);
-  const count = zone.cards.length;
-  return <div ref={drop.ref} className={styles.stack} role="group" aria-label={`${zone.label}, ${count} ${count === 1 ? 'card' : 'cards'}`}
+  const emblems = zone.emblems ?? [];
+  const count = zone.cards.length + emblems.length;
+  const label = `${zone.label}, ${zone.cards.length} ${zone.cards.length === 1 ? 'card' : 'cards'}`;
+  return <div ref={drop.ref} className={styles.stack} role="group" aria-label={emblems.length ? `${label}, ${emblems.length} ${emblems.length === 1 ? 'emblem' : 'emblems'}` : label}
     data-empty={count === 0 || undefined} {...drop.state} {...drop.handlers}>
     <StackHead label={zone.label} count={count} />
-    {count ? <div className={styles.cascade}>
+    {zone.cards.length > 0 && <div className={styles.cascade}>
       {zone.cards.map((card) => <PlayCardView key={card.id} card={card} zone={zone.id} size="mini" />)}
-    </div> : <span className={styles.ghost} aria-hidden="true" />}
+    </div>}
+    {emblems.map((emblem) => <EmblemView key={emblem.id} emblem={emblem} zone={zone.id} />)}
+    {!count && <span className={styles.ghost} aria-hidden="true" />}
   </div>;
+}
+
+/** Public text stays readable by keyboard and touch, without making the emblem a card target. */
+function EmblemView({ emblem, zone }: { emblem: NonNullable<PlayZone['emblems']>[number]; zone: string }) {
+  const { adapter, actable } = usePlay();
+  const { id, name, text } = emblem;
+  const actions = actable(id) ? adapter.menu({ id, ids: [id], group: [id], zone }) : [];
+  return <details className={styles.emblem}>
+    <summary>Emblem <strong>{name}</strong></summary>
+    <div>{text}</div>
+    {actions.map((action) => <button key={action.id} type="button" disabled={action.disabled} onClick={() => action.onSelect?.()}>{action.label}</button>)}
+  </details>;
 }
 
 /** In play the hand fans on a gentle arc, flattening from 8 cards to flat at

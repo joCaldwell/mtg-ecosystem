@@ -106,6 +106,10 @@ fn trigger_order_source_label(
     let source = trigger_candidate_source(txn, viewer, trigger);
     let fallback = match trigger.ability {
         EffectiveTriggerAbility::Rule { ability } => ability.label(),
+        EffectiveTriggerAbility::Emblem { emblem, .. } => txn
+            .emblem(emblem)
+            .and_then(|row| txn.emblem_line(row))
+            .unwrap_or("Emblem"),
         _ => "Triggered ability",
     };
     CandidateLabel {

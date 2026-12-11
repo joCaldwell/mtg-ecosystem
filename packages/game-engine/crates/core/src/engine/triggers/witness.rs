@@ -129,6 +129,10 @@ fn collect_pass(
     // into the object table's slots would expose their former private IDs
     // through the positions of already public observers.
     let turned_face_up = matches!(&witness, TriggerEventWitness::TurnedFaceUp { .. });
+    enum Holder<'a> {
+        Card(&'a Object),
+        Emblem(&'a emblems::Emblem),
+    }
     let objects = observers
         .state
         .rules
@@ -137,7 +141,7 @@ fn collect_pass(
         .filter(|object| !public_order.contains(&object.id))
         .chain(wave)
         .filter(|o| !turned_face_up || Some(o.id) == subject)
-        .map(Ok);
+        .map(Holder::Card);
     // CR 114.4: each emblem observes from the command zone.
     let emblems = observers
         .state
@@ -145,14 +149,13 @@ fn collect_pass(
         .emblems
         .iter()
         .filter(|_| !turned_face_up)
-        .map(Err);
+        .map(Holder::Emblem);
     for holder in objects.chain(emblems) {
-        let object = holder.ok();
-        let (you, abilities) = match holder {
+        let (object, you, abilities) = match holder {
             // CR 113.6m, 702.29c: a card in a graveyard observes through its
             // graveyard abilities (a discarded card's among them), under its
             // owner's control (CR 108.4a, 603.3a).
-            Ok(object) => {
+            Holder::Card(object) => {
                 let you = match object.zone {
                     Zone::Graveyard { owner }
                         if observers
@@ -172,10 +175,18 @@ fn collect_pass(
                 };
                 // CR 113.10, 603.10: the abilities the object has when the
                 // observers read it, printed and granted.
-                (you, observers.object_triggered_abilities(object.id)?)
+                (
+                    Some(object),
+                    you,
+                    observers.object_triggered_abilities(object.id)?,
+                )
             }
             // CR 109.4c: an emblem's owner controls its abilities.
-            Err(emblem) => (emblem.owner, observers.emblem_triggered_abilities(emblem)?),
+            Holder::Emblem(emblem) => (
+                None,
+                emblem.owner,
+                observers.emblem_triggered_abilities(emblem)?,
+            ),
         };
         let attached_player = match object.and_then(|object| object.attached_to) {
             Some(AttachmentHost::Player { player }) => Some(player),
@@ -492,7 +503,7 @@ fn collect_pass(
                         txn.record_event(Event::TriggerConditionChecked {
                             source: source_facts
                                 .as_ref()
-                                .ok_or("sourceless trigger match condition")?
+                                .ok_or("trigger match condition needs a card source")?
                                 .object,
                             controller: you,
                             ability,

@@ -377,7 +377,9 @@ fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<Trigge
             static_ability: *static_ability,
             change: *change,
         }),
-        VisibleTriggerAbility::Followup {} => None,
+        // The public label identifies the creating line, not a unique
+        // trigger on it. As in priority-stops.ts, offer no pass key.
+        VisibleTriggerAbility::Followup {} | VisibleTriggerAbility::Emblem { .. } => None,
     }
 }
 fn matching_rule<'a>(item: &Item, viewer: PlayerId, rules: &'a [PassRule]) -> Option<&'a PassRule> {

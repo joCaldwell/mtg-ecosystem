@@ -1,4 +1,4 @@
-//! CR 114: emblems, which are no objects; their abilities function in the
+//! CR 114: emblems are noncard objects. Their abilities function in the
 //! command zone.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
@@ -47,18 +47,7 @@ impl RulesTxn {
     pub(super) fn emblem_statics(
         &self,
     ) -> Result<Vec<(&Emblem, ability_layers::StaticKey, &StaticEffect)>, String> {
-        let mut statics = vec![];
-        for emblem in &self.state.rules.emblems {
-            for (index, ability) in (0u32..).zip(self.emblem_abilities(emblem)?.1) {
-                let source = ability_layers::StaticSource::Emblem(emblem.timestamp);
-                statics.push((
-                    emblem,
-                    ability_layers::StaticKey { source, index },
-                    &ability.effect,
-                ));
-            }
-        }
-        Ok(statics)
+        emblem_statics(self)
     }
 
     /// CR 114.4: the `index`th triggered ability of the emblem `timestamp`
@@ -69,26 +58,13 @@ impl RulesTxn {
         timestamp: u64,
         index: u32,
     ) -> Result<&TriggeredAbility, String> {
-        self.emblem_abilities(self.emblem(timestamp)?)?
-            .0
-            .get(index as usize)
-            .ok_or_else(|| "missing emblem trigger".into())
+        emblem_trigger(self, timestamp, index)
     }
 
     /// The printed line of the ability that created `emblem`.
     #[inline]
     pub(super) fn emblem_line(&self, emblem: &Emblem) -> Result<&str, String> {
-        let definition = self.face_definition(emblem.face)?;
-        let (block, _) = *definition
-            .grant_steps()
-            .get(emblem.step as usize)
-            .ok_or("emblem names no emblem step")?;
-        definition
-            .source_labels
-            .as_ref()
-            .and_then(|labels| labels.blocks.get(block as usize))
-            .map(String::as_str)
-            .ok_or_else(|| "emblem line has no label".into())
+        emblem_line(self, emblem)
     }
 
     /// CR 114.4: the triggered abilities of `emblem`, as an object's are
@@ -98,27 +74,13 @@ impl RulesTxn {
         &self,
         emblem: &Emblem,
     ) -> Result<Vec<(triggers::EffectiveTriggerAbility, &TriggeredAbility)>, String> {
-        Ok((0u32..)
-            .zip(self.emblem_abilities(emblem)?.0)
-            .map(|(index, ability)| {
-                let emblem = emblem.timestamp;
-                (
-                    triggers::EffectiveTriggerAbility::Emblem { emblem, index },
-                    ability,
-                )
-            })
-            .collect())
+        emblem_triggered_abilities(self, emblem)
     }
 
     /// CR 114.2: the emblem named by `timestamp`.
     #[inline]
     pub(super) fn emblem(&self, timestamp: u64) -> Result<&Emblem, String> {
-        self.state
-            .rules
-            .emblems
-            .iter()
-            .find(|emblem| emblem.timestamp == timestamp)
-            .ok_or_else(|| "missing emblem".into())
+        emblem(self, timestamp)
     }
 
     /// Restore: each emblem's owner is live, its timestamp allocated and
@@ -127,6 +89,71 @@ impl RulesTxn {
     pub(super) fn validate_emblems_state(&self) -> Result<(), String> {
         validate_emblems_state(self)
     }
+}
+
+fn emblem_statics(
+    txn: &RulesTxn,
+) -> Result<Vec<(&Emblem, ability_layers::StaticKey, &StaticEffect)>, String> {
+    let mut statics = vec![];
+    for emblem in &txn.state.rules.emblems {
+        for (index, ability) in (0u32..).zip(txn.emblem_abilities(emblem)?.1) {
+            let source = ability_layers::StaticSource::Emblem(emblem.timestamp);
+            statics.push((
+                emblem,
+                ability_layers::StaticKey { source, index },
+                &ability.effect,
+            ));
+        }
+    }
+    Ok(statics)
+}
+
+fn emblem_trigger(txn: &RulesTxn, timestamp: u64, index: u32) -> Result<&TriggeredAbility, String> {
+    txn.emblem_abilities(txn.emblem(timestamp)?)?
+        .0
+        .get(index as usize)
+        .ok_or_else(|| "missing emblem trigger".into())
+}
+
+fn emblem_line<'txn>(txn: &'txn RulesTxn, emblem: &Emblem) -> Result<&'txn str, String> {
+    let definition = txn.face_definition(emblem.face)?;
+    let (block, _) = *definition
+        .grant_steps()
+        .get(emblem.step as usize)
+        .ok_or("emblem names no emblem step")?;
+    let Some(labels) = &definition.source_labels else {
+        return Ok(&definition.name);
+    };
+    labels
+        .blocks
+        .get(block as usize)
+        .map(String::as_str)
+        .ok_or_else(|| "emblem line has no label".into())
+}
+
+fn emblem_triggered_abilities<'txn>(
+    txn: &'txn RulesTxn,
+    emblem: &Emblem,
+) -> Result<Vec<(triggers::EffectiveTriggerAbility, &'txn TriggeredAbility)>, String> {
+    Ok((0u32..)
+        .zip(txn.emblem_abilities(emblem)?.0)
+        .map(|(index, ability)| {
+            let emblem = emblem.timestamp;
+            (
+                triggers::EffectiveTriggerAbility::Emblem { emblem, index },
+                ability,
+            )
+        })
+        .collect())
+}
+
+fn emblem(txn: &RulesTxn, timestamp: u64) -> Result<&Emblem, String> {
+    txn.state
+        .rules
+        .emblems
+        .iter()
+        .find(|emblem| emblem.timestamp == timestamp)
+        .ok_or_else(|| "missing emblem".into())
 }
 
 fn create_emblems(
@@ -172,15 +199,16 @@ fn emblem_abilities<'a>(
 }
 
 fn validate_emblems_state(txn: &RulesTxn) -> Result<(), String> {
-    let mut seen = BTreeSet::new();
+    let mut previous = 0;
     for emblem in &txn.state.rules.emblems {
         if !txn.is_live(emblem.owner)
             || !txn.state.rules.timestamps.contains(emblem.timestamp)
-            || !seen.insert(emblem.timestamp)
+            || emblem.timestamp <= previous
         {
             return Err("invalid emblem".into());
         }
         txn.emblem_abilities(emblem)?;
+        previous = emblem.timestamp;
     }
     Ok(())
 }

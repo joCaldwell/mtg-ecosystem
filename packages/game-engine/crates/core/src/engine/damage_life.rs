@@ -344,17 +344,12 @@ fn player_target_legal(
     slot: usize,
     player: PlayerId,
 ) -> Result<bool, String> {
-    let Some(spec) = txn
-        .program_for(entry)
-        .ok()
-        .and_then(|p| p.targets.get(slot))
-        .filter(|spec| {
-            matches!(
-                spec.domain,
-                TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
-            )
-        })
-    else {
+    let Some(spec) = txn.program_for(entry)?.targets.get(slot).filter(|spec| {
+        matches!(
+            spec.domain,
+            TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
+        )
+    }) else {
         return Ok(false);
     };
     Ok(txn

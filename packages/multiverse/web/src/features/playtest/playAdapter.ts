@@ -424,6 +424,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const ids = target.ids.filter(exists);
       if (!ids.length) return [];
       const zone = zoneOf(target.id);
+      if (zone === "command" && f.objects[target.id]?.token)
+        return [{ id: "remove-token", label: "Remove emblem", tone: "cut", onSelect: () => act({ type: "remove-token", ids: [target.id] }) }];
       const items = actionsFor(ids, zone);
       const group = target.group.filter(exists);
       if (ids.length === 1 && group.length > 1) items.push({ id: "all", label: `All ${group.length}`, separated: true, items: actionsFor(group, zone) });

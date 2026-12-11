@@ -77,6 +77,7 @@ function tokenSource(db: Database, actor: Actor, oracleId: string): TableCard {
   if (!row) return tableCard(db, actor, oracleId);
   const t = JSON.parse(row.facts_json) as TokenFacts;
   return {
+    ...(t.kind === "emblem" ? { emblem: true } : {}),
     image_small: t.image_small, image_normal: t.image_normal, image_art_crop: t.image_art_crop,
     oracle_id: t.oracle_id, name: t.name, mana_cost: null, type_line: t.type_line, oracle_text: t.oracle_text,
     power: t.power, toughness: t.toughness, loyalty: null, faces: [],
