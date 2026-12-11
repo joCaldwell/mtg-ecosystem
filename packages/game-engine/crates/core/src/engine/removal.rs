@@ -105,14 +105,16 @@ impl RulesTxn {
         controller: PlayerId,
         source: Option<ObjectId>,
         spec: &TargetSpec,
+        event: Option<&triggers::EventBinding>,
     ) -> Result<bool, String> {
-        permanent_target_legal(self, object, controller, source, spec)
+        permanent_target_legal(self, object, controller, source, spec, event)
     }
 
     /// CR 115.1, 303.4a/c, 601.2c, 608.2b: whether `object` meets the
     /// battlefield domain and criteria of `spec` for `controller` ("you"),
     /// apart from targetability. A target and an Aura's enchant restriction
-    /// read the same criteria.
+    /// read the same criteria. `event` is a trigger's binding, which a
+    /// bound controller term reads (CR 603.3d, 608.2b).
     #[inline]
     pub(crate) fn permanent_spec_matches(
         &self,
@@ -120,8 +122,9 @@ impl RulesTxn {
         controller: PlayerId,
         source: Option<ObjectId>,
         spec: &TargetSpec,
+        event: Option<&triggers::EventBinding>,
     ) -> Result<crate::query::Tri, String> {
-        permanent_spec_matches(self, object, controller, source, spec)
+        permanent_spec_matches(self, object, controller, source, spec, event)
     }
 
     #[inline]
@@ -266,10 +269,11 @@ fn permanent_target_legal(
     controller: PlayerId,
     source: Option<ObjectId>,
     spec: &TargetSpec,
+    event: Option<&triggers::EventBinding>,
 ) -> Result<bool, String> {
     Ok(txn.targetable_by(object, controller)?
         && txn
-            .permanent_spec_matches(object, controller, source, spec)?
+            .permanent_spec_matches(object, controller, source, spec, event)?
             .is_yes())
 }
 fn permanent_spec_matches(
@@ -278,6 +282,7 @@ fn permanent_spec_matches(
     controller: PlayerId,
     source: Option<ObjectId>,
     spec: &TargetSpec,
+    event: Option<&triggers::EventBinding>,
 ) -> Result<crate::query::Tri, String> {
     use crate::query::Tri;
     let (Some(filter), Ok(current)) = (&spec.filter, txn.current(object)) else {
@@ -293,16 +298,31 @@ fn permanent_spec_matches(
         controller,
         filter,
         Some(source == Some(object)),
-        |query, cmp, value| {
-            let observed = txn.read_history(
-                query,
-                history_query::HistoryContext {
-                    candidate: Some(object),
-                    source,
-                    ..history_query::HistoryContext::for_controller(controller)
-                },
-            )?;
-            Ok::<_, String>(condition::compare(&observed, cmp, value).into())
+        |atom| match atom {
+            mtg_contracts::kir::Atom::History { query, cmp, value } => {
+                let observed = txn.read_history(
+                    query,
+                    history_query::HistoryContext {
+                        candidate: Some(object),
+                        source,
+                        ..history_query::HistoryContext::for_controller(controller)
+                    },
+                )?;
+                Ok(Some(condition::compare(&observed, *cmp, value).into()))
+            }
+            // CR 603.3d, 608.2b: the player the trigger bound, frozen with it.
+            mtg_contracts::kir::Atom::ControlledBy {
+                player:
+                    mtg_contracts::kir::PlayerExpr::Is {
+                        who: mtg_contracts::kir::Ref::EventPlayer { role },
+                    },
+            } => {
+                let player = event
+                    .and_then(|event| event.role_player(*role))
+                    .ok_or_else(|| format!("target controller {role:?} outside its trigger"))?;
+                Ok(Some((current.controller == player).into()))
+            }
+            _ => Ok(None),
         },
     )
 }

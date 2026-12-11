@@ -214,7 +214,7 @@ impl Walk<'_, '_> {
                 continue;
             }
             // Top-level source exclusion is evaluated by exact object ID.
-            battlefield_target_atom(atom, true)?;
+            battlefield_target_atom(atom, true, None)?;
         }
         if greatest_power && *filter != Pred::creatures() {
             return unaudited("sacrifice greatest power");

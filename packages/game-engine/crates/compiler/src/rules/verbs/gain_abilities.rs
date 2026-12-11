@@ -128,11 +128,6 @@ fn object_recipient(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExp
     } else if let Some(set) = referent::pronoun(cx, what)? {
         set
     } else {
-        SetExpr::target(bind_printed_target(
-            cx.program,
-            cx.slots,
-            what,
-            TargetRequirement::Permanent,
-        )?)
+        SetExpr::target(printed_target(cx, what, TargetRequirement::Permanent)?)
     })
 }
