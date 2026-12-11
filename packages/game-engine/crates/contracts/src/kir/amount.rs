@@ -232,6 +232,19 @@ impl Amount {
             _ => false,
         }
     }
+    /// Whether this number reads `object`'s stat, through sums and
+    /// differences.
+    pub fn reads_stat_of(&self, object: &Ref) -> bool {
+        match self {
+            Self::StatOf { object: of, .. } => of == object,
+            Self::Sum { terms } => terms.iter().any(|term| term.reads_stat_of(object)),
+            Self::Difference {
+                minuend,
+                subtrahend,
+            } => minuend.reads_stat_of(object) || subtrahend.reads_stat_of(object),
+            _ => false,
+        }
+    }
     pub fn is_announced_x(&self) -> bool {
         matches!(
             self,

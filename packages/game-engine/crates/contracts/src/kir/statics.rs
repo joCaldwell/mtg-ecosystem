@@ -1285,6 +1285,9 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
                 && counter.as_ref().is_some_and(CounterKind::admitted)
                 && !value.is_negative()
         }
+        // CR 700.9, 613.8: counters, and attachments' subtypes and
+        // controllers, settle before the ability layer applies.
+        Atom::Modified => layer >= Layer::Ability,
         Atom::IsNot { object } => *object == Ref::Source,
         Atom::AnyOf { alternatives } => {
             !alternatives.is_empty() && alternatives.iter().all(|p| predicate_in_layer(p, layer))
@@ -1351,7 +1354,7 @@ fn graveyard_other(set: &SetExpr) -> bool {
 pub(super) fn condition_amount(amount: &Amount) -> bool {
     match amount {
         Amount::Fixed { .. } => true,
-        Amount::History { query } => query.command_zone_casts(),
+        Amount::History { query } => query.static_read(),
         // CR 122.1: counters of one kind on the source are public. A count of
         // all kinds is rejected first by `counts_all_counter_kinds`.
         Amount::CountersOn {
@@ -1403,6 +1406,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         | Atom::NotKeyword { .. }
         | Atom::Is { .. }
         | Atom::Counters { .. }
+        | Atom::Modified
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
         | Atom::ChosenValue { .. }
@@ -1520,7 +1524,7 @@ pub(super) fn cda_amount(amount: &Amount) -> bool {
 
 pub(super) fn pt_modifier_amount(amount: &Amount) -> bool {
     match amount {
-        Amount::History { query } => query.command_zone_casts(),
+        Amount::History { query } => query.static_read(),
         Amount::Times { factor, of } => *factor > Quantity::zero() && pt_modifier_amount(of),
         other => cda_amount(other),
     }
@@ -1648,6 +1652,7 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
             !alternatives.is_empty() && alternatives.iter().all(declaration_pred_valid)
         }
         Atom::Is { .. }
+        | Atom::Modified
         | Atom::ChosenValue { .. }
         | Atom::SharesCreatureTypeWith { .. }
         | Atom::AttachedTo { .. }

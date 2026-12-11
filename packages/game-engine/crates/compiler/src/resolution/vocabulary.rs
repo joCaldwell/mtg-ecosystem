@@ -81,6 +81,14 @@ pub struct ResolvedRefTarget {
     pub slot: i64,
 }
 
+/// CR 601.2c, 608.2c: a target an earlier paragraph of the same spell
+/// ability announced, by its face-unique selection id.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolvedRefSpellTarget {
+    pub selection: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResolvedRefAttachedTo {}
@@ -150,6 +158,7 @@ pub enum ResolvedRef {
     Source(Box<ResolvedRefSource>),
     Controller(Box<ResolvedRefController>),
     Target(Box<ResolvedRefTarget>),
+    SpellTarget(Box<ResolvedRefSpellTarget>),
     AttachedTo(Box<ResolvedRefAttachedTo>),
     EventObject(Box<ResolvedRefEventObject>),
     EventMembers(Box<ResolvedRefEventMembers>),
@@ -167,6 +176,9 @@ impl Serialize for ResolvedRef {
                 tagged(member, &[("ref", "\"controller\"")], serializer)
             }
             ResolvedRef::Target(member) => tagged(member, &[("ref", "\"target\"")], serializer),
+            ResolvedRef::SpellTarget(member) => {
+                tagged(member, &[("ref", "\"spell-target\"")], serializer)
+            }
             ResolvedRef::AttachedTo(member) => {
                 tagged(member, &[("ref", "\"attached-to\"")], serializer)
             }
@@ -216,6 +228,12 @@ impl<'de> Deserialize<'de> for ResolvedRef {
                     strict(Value::Object(object))
                         .map(ResolvedRef::Target)
                         .map_err(|e| format!("ResolvedRef::Target: {e}"))
+                }
+                Some("\"spell-target\"") => {
+                    object.remove("ref");
+                    strict(Value::Object(object))
+                        .map(ResolvedRef::SpellTarget)
+                        .map_err(|e| format!("ResolvedRef::SpellTarget: {e}"))
                 }
                 Some("\"attached-to\"") => {
                     object.remove("ref");

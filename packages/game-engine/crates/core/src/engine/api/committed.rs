@@ -16,6 +16,9 @@ pub struct EventFacts {
     pub movements: Vec<MoveOutcome>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<ZoneAction>,
+    /// CR 701.25c-d: the keyword action `player` completed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keyword_action: Option<mtg_contracts::kir::KeywordAction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub creation: Option<TokenCreation>,
     #[serde(skip_serializing_if = "Option::is_none")]

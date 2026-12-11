@@ -380,8 +380,10 @@ fn damage_fact_matches(
         Atom::AnyOf { alternatives } => alternatives
             .iter()
             .any(|p| txn.damage_fact_matches(p, you, holder, fact)),
+        // CR 700.9: the damage-time facts keep no attachments.
         Atom::Is { .. }
         | Atom::AttachedTo { .. }
+        | Atom::Modified
         | Atom::SourceChosenColor {}
         | Atom::SourceChosenCreatureType {}
         | Atom::ChosenValue { .. }

@@ -15,6 +15,8 @@ const AWAKEN: &str = r7!("06fa6719-aa4f-4857-8029-e42d01232645");
 const DOUBLING_SEASON: &str = r7!("01546b7d-a233-4176-8843-d732074dc5b6");
 const PLAGUECRAFTER: &str = r7!("2e3ee458-fa3f-4452-ab95-5a7fb5a0483b");
 const WINDFALL: &str = r7!("08becc07-28bc-4a2f-a6b0-28a2998d2f50");
+const DEADLY_TEMPEST: &str = r7!("b5516bc9-ec8d-4323-8748-96c49d7d0622");
+const HELLION_ERUPTION: &str = r7!("e1894a57-0faa-4e0d-8ab9-e4785f0457a4");
 
 #[test]
 fn tolarian_winds_and_victimize_counted_and_conditional_results() {
@@ -40,6 +42,21 @@ fn tolarian_winds_and_victimize_counted_and_conditional_results() {
             "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Windfall; 0B Island*3; 0H Grizzly Bears; 1H Grizzly Bears*3; libs Swamp*6",
             "cast 0; pay 1..=3; settle",
             "hand 0=3; hand 1=3; zone 4=G0; zone 7=G1",
+        ),
+        (
+            // CR 608.2c, 608.2h: each player counts the destroyed creatures they last controlled.
+            "deadly tempest charges a stolen creature to its controller",
+            &[DEADLY_TEMPEST],
+            "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Deadly Tempest; 0B Swamp*6; 0B Grizzly Bears; 0>1B Grizzly Bears; 1B Grizzly Bears*2; libs Swamp*4",
+            "cast 0; pay 1..=6; settle",
+            "life 0=19; life 1=17; zone 8=G0",
+        ),
+        (
+            "hellion eruption creates one token per creature sacrificed",
+            &[HELLION_ERUPTION],
+            "seed=23; life 0=20; life 1=20; profile=counted-results; 0H Hellion Eruption; 0B Mountain*6; 0B Grizzly Bears*2; 1B Grizzly Bears; libs Swamp*4",
+            "cast 0; pay 1..=6; settle",
+            "tok 0=2; zone 7=G0; zone 8=G0; zone 9=B",
         ),
         (
             "victimize returns targets when creature sacrificed",

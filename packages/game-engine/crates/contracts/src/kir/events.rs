@@ -72,6 +72,16 @@ pub enum AttackPlayerTest {
     MostLife,
 }
 
+/// A keyword action a player performs (CR 701.1). Scry is CAP-102.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum KeywordAction {
+    /// CR 701.25a.
+    Surveil,
+}
+
 /// One event an ordinary triggered ability triggers on (CR 603.2).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
@@ -101,13 +111,18 @@ pub enum EventPattern {
     /// battlefield. Its object is matched on the battlefield immediately
     /// before the event, including a source that dies at the same time.
     Dies { object: Pred },
-    /// CR 701.26a: a permanent actually changes from untapped to tapped.
+    /// CR 701.26a-b: a permanent actually changes from untapped to tapped,
+    /// or, when `untapped`, from tapped to untapped. Entering the
+    /// battlefield in either status is no change (CR 603.2e).
     BecomesTapped {
         object: Pred,
         /// CR 106.12, 106.12a: qualify the tap by the mana it produced
         /// as its own ability's cost. Match at production, after the tap.
+        /// Never set together with `untapped`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         activator: Option<PlayerExpr>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        untapped: bool,
     },
     /// CR 702.37e, 708.8: a face-down permanent is turned face up. It is
     /// matched on its face-up characteristics.
@@ -169,6 +184,18 @@ pub enum EventPattern {
     /// as for [`Self::Cast`], and supplies the same roles: the copy as
     /// `CastSpell` and its controller as `Caster`.
     Copy { copier: PlayerExpr, spell: Pred },
+    /// CR 602.2, 605.1a: a player activates an ability that isn't a mana
+    /// ability; each activation is one occurrence (CR 603.2c). (D) The
+    /// source is matched on its facts as the activation was announced, or
+    /// last known once a cost moved it (CR 602.2b, 608.2h); `from` is the
+    /// zone the ability was activated from, and `None` matches every zone.
+    Activates {
+        player: PlayerExpr,
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        source: Pred,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<HistoryZone>,
+    },
     /// CR 106.6, 603.7: the delayed trigger a mana ability created for each
     /// unit, "when that mana is spent to cast [spell]". Only spending a unit
     /// whose rule names this ability raises it (see
@@ -215,6 +242,22 @@ pub enum EventPattern {
         card: Pred,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         cycled: bool,
+    },
+    /// CR 701.17a, 603.2c: a player mills one or more cards; each player's
+    /// mill action is one occurrence, and one that moved no card is none.
+    /// It matches when any milled card matches `card`, read where it was
+    /// put (CR 701.17c). (D) "Mills a card" per card has no lowering.
+    Mills {
+        player: PlayerExpr,
+        #[serde(default, skip_serializing_if = "Pred::is_empty")]
+        card: Pred,
+    },
+    /// CR 701.25c-d: a player completes a keyword action, once the process
+    /// completes even if some or all of it was impossible. An instruction
+    /// of 0 is no event.
+    PlayerKeywordAction {
+        player: PlayerExpr,
+        action: KeywordAction,
     },
     /// CR 603.6c, 603.2: a card moves between zones other than the
     /// battlefield: "a card leaves your graveyard", "a card is put into a
@@ -328,7 +371,9 @@ impl EventPattern {
             | Self::Sacrifices { object, .. }
             | Self::LandPlayed { land: object, .. }
             | Self::Discards { card: object, .. }
+            | Self::Mills { card: object, .. }
             | Self::Moves { object, .. }
+            | Self::Activates { source: object, .. }
             | Self::LeavesBattlefield { object, .. }
             | Self::Blocks { blocker: object }
             | Self::BecomesBlocked { attacker: object }
@@ -356,7 +401,10 @@ impl EventPattern {
                 first.each_pred(f);
                 second.each_pred(f);
             }
-            Self::StepBegins { .. } | Self::Draws { .. } | Self::GainsLife { .. } => {}
+            Self::StepBegins { .. }
+            | Self::Draws { .. }
+            | Self::GainsLife { .. }
+            | Self::PlayerKeywordAction { .. } => {}
         }
     }
 
@@ -434,12 +482,15 @@ impl EventPattern {
             | Self::TurnedFaceUp { .. }
             | Self::Cast { .. }
             | Self::Copy { .. }
+            | Self::Activates { .. }
             | Self::ManaSpent { .. }
             | Self::BecomesTarget { .. }
             | Self::Draws { .. }
             | Self::GainsLife { .. }
             | Self::Sacrifices { .. }
             | Self::Discards { .. }
+            | Self::Mills { .. }
+            | Self::PlayerKeywordAction { .. }
             | Self::LandPlayed { .. }
             | Self::Moves { .. }
             | Self::LeavesBattlefield { .. } => false,
@@ -469,6 +520,7 @@ impl EventPattern {
             Self::BecomesTapped {
                 activator: Some(_), ..
             } => "taps_for_mana",
+            Self::BecomesTapped { untapped: true, .. } => "becomes_untapped",
             Self::BecomesTapped { .. } => "becomes_tapped",
             Self::TurnedFaceUp { .. } => "turned_face_up",
             Self::Attacks { .. } => "attacks",
@@ -478,12 +530,15 @@ impl EventPattern {
             Self::AttacksUnblocked { .. } => "attacks_unblocked",
             Self::Cast { .. } => "cast",
             Self::Copy { .. } => "copy",
+            Self::Activates { .. } => "activates",
             Self::ManaSpent { .. } => "mana_spent",
             Self::BecomesTarget { .. } => "becomes_target",
             Self::Draws { .. } => "draws",
             Self::GainsLife { .. } => "gains_life",
             Self::Sacrifices { .. } => "sacrifices",
             Self::Discards { .. } => "discards",
+            Self::Mills { .. } => "mills",
+            Self::PlayerKeywordAction { .. } => "player_keyword_action",
             Self::LandPlayed { .. } => "land_played",
             Self::Moves { .. } => "moves",
             Self::LeavesBattlefield { .. } => "leaves_battlefield",
@@ -519,7 +574,7 @@ impl EventPattern {
             && !self.observes_cast()
             && !self
                 .alternatives()
-                .any(|event| matches!(event, Self::Copy { .. }))
+                .any(|event| matches!(event, Self::Copy { .. } | Self::Activates { .. }))
     }
 
     /// CR 601.2i: an alternative, or a "one or more" group, of spells cast.
@@ -547,6 +602,7 @@ impl EventPattern {
                 Self::BecomesTapped {
                     object,
                     activator: Some(_),
+                    ..
                 },
                 Role::ManaProducer,
             )
@@ -656,7 +712,9 @@ impl EventPattern {
                 event,
                 Self::Cast { .. } | Self::Copy { .. } | Self::LandPlayed { .. }
             ),
-            Role::ActivatingPlayer => event.taps_for_mana(),
+            Role::ActivatingPlayer => {
+                event.taps_for_mana() || matches!(event, Self::Activates { .. })
+            }
             Role::DamagedPlayer => matches!(
                 event,
                 Self::DealsDamage {
@@ -692,10 +750,7 @@ impl EventPattern {
             Role::ControllerOfEventObject => matches!(
                 event,
                 Self::Enters { .. }
-                    | Self::BecomesTapped {
-                        activator: Some(_),
-                        ..
-                    }
+                    | Self::BecomesTapped { .. }
                     | Self::Dies { .. }
                     | Self::LeavesBattlefield { .. }
                     | Self::Sacrifices { .. }
@@ -764,8 +819,10 @@ impl EventPattern {
             | Self::BecomesTarget { object, .. }
             | Self::Sacrifices { object, .. }
             | Self::Discards { card: object, .. }
+            | Self::Mills { card: object, .. }
             | Self::LandPlayed { land: object, .. }
             | Self::Moves { object, .. }
+            | Self::Activates { source: object, .. }
             | Self::LeavesBattlefield { object, .. }
             | Self::IsDealtDamage { object, .. } => Some(object),
             Self::Blocks { blocker }
@@ -795,6 +852,7 @@ impl EventPattern {
             Self::StepBegins { .. }
             | Self::Draws { .. }
             | Self::GainsLife { .. }
+            | Self::PlayerKeywordAction { .. }
             | Self::Grouped { .. }
             | Self::AnyOf { .. } => None,
         }
@@ -960,6 +1018,7 @@ fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirEr
         | Atom::Attacking
         | Atom::Blocking
         | Atom::Counters { .. }
+        | Atom::Modified
         | Atom::SourceChosenColor {}
         | Atom::ChosenValue { .. }
         | Atom::AttachedTo { .. }
@@ -1214,10 +1273,13 @@ fn check_event_branches(
         } => &[player],
         EventPattern::StepBegins { active, .. } => &[active],
         EventPattern::Draws { player, .. }
+        | EventPattern::Activates { player, .. }
         | EventPattern::AttackDeclaration { player, .. }
         | EventPattern::GainsLife { player, .. }
         | EventPattern::Sacrifices { player, .. }
         | EventPattern::Discards { player, .. }
+        | EventPattern::Mills { player, .. }
+        | EventPattern::PlayerKeywordAction { player, .. }
         | EventPattern::LandPlayed { player, .. } => &[player],
         EventPattern::BecomesTarget { by, .. } => &[by],
         EventPattern::CountersPlaced {
@@ -1368,6 +1430,7 @@ fn check_event_branches(
             EventPattern::Cast { .. }
                 | EventPattern::Copy { .. }
                 | EventPattern::ManaSpent { .. }
+                | EventPattern::Activates { .. }
                 | EventPattern::Attacks { .. }
                 | EventPattern::AttackDeclaration { .. }
                 | EventPattern::AttacksAlone { .. }
@@ -1397,7 +1460,10 @@ fn check_event_branches(
         // which functions from the graveyard (CR 702.29c); otherwise only
         // "another" names the source.
         if (matches!(pattern, EventPattern::Discards { .. }) && *object != Pred::source()
-            || matches!(pattern, EventPattern::Moves { .. }))
+            || matches!(
+                pattern,
+                EventPattern::Moves { .. } | EventPattern::Mills { .. }
+            ))
             && any_atom(object, &|a| {
                 !matches!(
                     a,
@@ -1422,7 +1488,10 @@ fn check_event_branches(
         {
             // A moved card is never "this card" (only "another" names it).
             return Err(KirError::Unaudited(
-                if matches!(pattern, EventPattern::Moves { .. }) {
+                if matches!(
+                    pattern,
+                    EventPattern::Moves { .. } | EventPattern::Mills { .. }
+                ) {
                     "moved card atom"
                 } else {
                     "discarded card atom"
@@ -1430,16 +1499,16 @@ fn check_event_branches(
                 .into(),
             ));
         }
-        // CR 701.26a: the collector observes only the source's own tap.
+        // CR 106.12a: only a tap pays a mana ability's cost.
         if matches!(
             pattern,
             EventPattern::BecomesTapped {
-                activator: None,
+                activator: Some(_),
+                untapped: true,
                 ..
             }
-        ) && *object != Pred::source()
-        {
-            return Err(KirError::Unaudited("becomes-tapped object".into()));
+        ) {
+            return Err(KirError::Unaudited("untapped mana producer".into()));
         }
         // CR 702.37e: the collector observes only the source turning face up.
         if matches!(pattern, EventPattern::TurnedFaceUp { .. }) && *object != Pred::source() {

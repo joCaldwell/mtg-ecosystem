@@ -30,13 +30,18 @@ pub enum HistoryWindow {
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoryPlayer {
     Any,
     Controller,
     Opponents,
     EventPlayer,
     CandidateController,
+    /// CR 608.2h: the one member an enclosing [`PlayerExpr::Where`] binds
+    /// while its condition is tested. No other node binds it.
+    BoundVar {
+        id: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
@@ -52,6 +57,9 @@ pub enum HistoryEvent {
         from: HistoryZone,
         to: HistoryZone,
         object: Pred,
+        /// CR 400.7: the bound candidate is the incarnation that entered.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        candidate: bool,
     },
     CombatDeclaration {
         role: HistoryCombatRole,
@@ -85,6 +93,10 @@ pub enum HistoryEvent {
     /// the permanent goes leaves it sacrificed.
     Sacrifice {
         object: Pred,
+    },
+    /// CR 701.25c-d: the player completed the keyword action.
+    KeywordAction {
+        action: KeywordAction,
     },
 }
 
@@ -212,6 +224,22 @@ impl HistoryEvent {
     }
 }
 
+impl HistoryEvent {
+    /// CR 400.7: the occurrence names the bound candidate itself.
+    pub fn binds_candidate(&self) -> bool {
+        matches!(
+            self,
+            Self::Move {
+                candidate: true,
+                ..
+            } | Self::CombatDeclaration {
+                candidate: true,
+                ..
+            }
+        )
+    }
+}
+
 impl HistoryQuery {
     pub fn count(window: HistoryWindow, event: HistoryEvent, player: HistoryPlayer) -> Self {
         Self {
@@ -261,6 +289,11 @@ impl HistoryQuery {
                 && !card.is_ref(Ref::Source) =>
             {
                 HistoryEvent::Discard { cycled: true }
+            }
+            EventPattern::PlayerKeywordAction { action, .. }
+                if player == HistoryPlayer::EventPlayer =>
+            {
+                HistoryEvent::KeywordAction { action: *action }
             }
             _ => return None,
         };
@@ -385,6 +418,17 @@ impl HistoryQuery {
         }
     }
 
+    /// CR 611.3a, 903.8: a history a static reads continuously: its
+    /// controller's commander casts from the command zone, or its
+    /// controller's occurrences this turn that the sampled world keeps.
+    pub fn static_read(&self) -> bool {
+        self.command_zone_casts()
+            || self.window == HistoryWindow::Turn
+                && self.player == HistoryPlayer::Controller
+                && self.event.sampled()
+                && self.check().is_ok()
+    }
+
     pub fn command_zone_casts(&self) -> bool {
         self.window == HistoryWindow::Game
             && self.player == HistoryPlayer::Controller
@@ -493,11 +537,30 @@ impl HistoryQuery {
                 }
                 Some(&filter.spell)
             }
-            Move { from, to, object } => {
+            Move {
+                from,
+                to,
+                object,
+                candidate,
+            } => {
                 // CR 603.6a, 603.10a: only battlefield movements retain
                 // their appropriate before/after appearance.
                 if (*from == HistoryZone::Battlefield) == (*to == HistoryZone::Battlefield) {
                     return Err(error("move must enter or leave the battlefield"));
+                }
+                // CR 400.7: the bound candidate is the incarnation that
+                // entered this turn. A departure would need the new object's
+                // link to the one that left, which no record keeps.
+                if *candidate
+                    && (!binds_candidate
+                        || *from != HistoryZone::Any
+                        || *to != HistoryZone::Battlefield
+                        || !object.0.is_empty()
+                        || self.player != HistoryPlayer::Any
+                        || !matches!(self.aggregate, Exists {})
+                        || self.window != Turn)
+                {
+                    return Err(error("candidate move must be a bound entry this turn"));
                 }
                 Some(object)
             }
@@ -538,6 +601,9 @@ impl HistoryQuery {
                         "candidate declaration requires a bound candidate this turn",
                     ));
                 }
+                if matches!(defender, Some(HistoryPlayer::BoundVar { .. })) {
+                    return Err(error("bound player as a defender selector"));
+                }
                 if defender.is_some() && *role != HistoryCombatRole::Attacker
                     || matches!(
                         defender,
@@ -551,7 +617,12 @@ impl HistoryQuery {
             Damage { source, .. } => Some(source),
             CountersPlaced { holder } => Some(holder),
             Sacrifice { object } => Some(object),
-            Activate { .. } | Life { .. } | Draw {} | Discard { .. } | CreateToken {} => None,
+            Activate { .. }
+            | Life { .. }
+            | Draw {}
+            | Discard { .. }
+            | CreateToken {}
+            | KeywordAction { .. } => None,
         };
         if let Some(atom) = appearance.and_then(|pred| first_uncaptured(pred, true)) {
             return Err(error(&format!(

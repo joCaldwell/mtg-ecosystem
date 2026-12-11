@@ -236,7 +236,7 @@ fn result_cards(
     filter: &Pred,
     destination: Option<&ZoneExpr>,
 ) -> Result<Resolved<Vec<ObjectId>>, String> {
-    let (Some(result), verb) = txn.read_step_result_by(task, step)? else {
+    let (Some(result), verb) = txn.read_result_set_by(task, step)? else {
         return Ok(Resolved::Absent(AbsentReason::NotPerformed));
     };
     // CR 608.2h: only a destroy or sacrifice result counts permanents as

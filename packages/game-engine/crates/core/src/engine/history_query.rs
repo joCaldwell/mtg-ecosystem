@@ -124,6 +124,10 @@ pub enum HistoryFact {
     Sacrificed {
         appearance: Box<HistoryAppearance>,
     },
+    /// CR 701.25c-d: the record's player completed this keyword action.
+    KeywordAction {
+        action: mtg_contracts::kir::KeywordAction,
+    },
 }
 
 /// CR 107.3m, 400.7d, 608.3f, 707.10: the resolving spell that became a
@@ -381,6 +385,8 @@ pub(super) struct HistoryContext<'a> {
     pub candidate: Option<ObjectId>,
     pub candidate_controller: Option<PlayerId>,
     pub event_player: Option<PlayerId>,
+    /// CR 608.2h: the member a player filter is testing.
+    pub bound_player: Option<PlayerId>,
     pub event: Option<&'a HistoryId>,
     pub cast: Option<StackId>,
     pub staged_cast: Option<&'a StackInstance>,
@@ -394,6 +400,7 @@ impl HistoryContext<'_> {
             candidate: None,
             candidate_controller: None,
             event_player: None,
+            bound_player: None,
             event: None,
             cast: None,
             staged_cast: None,
@@ -408,6 +415,7 @@ impl HistoryContext<'_> {
             HistoryPlayer::Opponents => player != self.controller,
             HistoryPlayer::EventPlayer => Some(player) == self.event_player,
             HistoryPlayer::CandidateController => Some(player) == self.candidate_controller,
+            HistoryPlayer::BoundVar { .. } => Some(player) == self.bound_player,
         }
     }
 }
@@ -462,6 +470,14 @@ impl RulesTxn {
         history_cast_facts(self, entry, spent, completed)
     }
 
+    /// CR 400.7, 603.6a, 702.26d: whether this incarnation entered the
+    /// battlefield this turn and is there now. Phasing in is not entering,
+    /// and leaves the entry turn alone. The one "entered this turn" reader.
+    #[inline]
+    pub(super) fn entered_this_turn(&self, object: ObjectId) -> Result<bool, String> {
+        entered_this_turn(self, object)
+    }
+
     #[inline]
     pub(super) fn read_history(
         &self,
@@ -480,6 +496,12 @@ impl RulesTxn {
     ) -> bool {
         history_matches(self, event, record, context)
     }
+}
+
+fn entered_this_turn(txn: &RulesTxn, object: ObjectId) -> Result<bool, String> {
+    let current = txn.current(object)?;
+    Ok(current.present_on_battlefield()
+        && current.battlefield_entry_turn == Some(txn.state.rules.turn.number))
 }
 
 fn validate_history_appearance(
@@ -788,6 +810,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                     HistoryFact::Drew {} => 3,
                     HistoryFact::Discarded { .. } => 4,
                     HistoryFact::CreatedToken {} => 5,
+                    HistoryFact::KeywordAction { .. } => 7,
                     HistoryFact::CountersPlaced {
                         change,
                         holder,
@@ -1005,15 +1028,16 @@ fn read_history(
     query: &HistoryQuery,
     context: HistoryContext<'_>,
 ) -> Result<Quantity, String> {
-    if matches!(
-        query.event,
-        HistoryEvent::CombatDeclaration {
-            candidate: true,
-            ..
-        }
-    ) && context.candidate.is_none()
+    if query.event.binds_candidate() && context.candidate.is_none() {
+        return Err("candidate history requires an object candidate".into());
+    }
+    // The checker admits a candidate entry only as existence this turn.
+    if let HistoryEvent::Move {
+        candidate: true, ..
+    } = query.event
     {
-        return Err("block history requires an object candidate".into());
+        let entered = txn.entered_this_turn(context.candidate.ok_or("no candidate")?)?;
+        return Ok(Quantity::from(i64::from(entered)));
     }
     let rules = &txn.state.rules;
     if query.window == HistoryWindow::Game {
@@ -1203,7 +1227,12 @@ fn history_matches(
             zone_matches(*from, Some(*actual), actor)
         }
         (
-            HistoryEvent::Move { from, to, object },
+            HistoryEvent::Move {
+                from,
+                to,
+                object,
+                candidate: false,
+            },
             HistoryFact::Moved {
                 from: prior,
                 to: current,
@@ -1289,6 +1318,9 @@ fn history_matches(
         | (HistoryEvent::CreateToken {}, HistoryFact::CreatedToken {}) => true,
         (HistoryEvent::Discard { cycled }, HistoryFact::Discarded { cycled: actual }) => {
             !cycled || *actual
+        }
+        (HistoryEvent::KeywordAction { action }, HistoryFact::KeywordAction { action: actual }) => {
+            action == actual
         }
         // CR 122.1, 608.2i: the holder as it was just after the placement;
         // a player holding counters is no permanent.

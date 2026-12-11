@@ -962,6 +962,7 @@ fn names_only_the_originals(refs: &[RefEntry], base: &str) -> bool {
         | ResolvedRef::EventPlayer(_) => true,
         ResolvedRef::StepResult(result) if result.step.starts_with(&inside) => false,
         ResolvedRef::Target(_)
+        | ResolvedRef::SpellTarget(_)
         | ResolvedRef::StepResult(_)
         | ResolvedRef::BoundVar(_)
         | ResolvedRef::LinkedResult(_)

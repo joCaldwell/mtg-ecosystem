@@ -753,10 +753,13 @@ pub(crate) fn board_filter(
         Some(false) => return Err(operand("filter", "other:false")),
     };
     // The history clause is lowered first, so its own refusals name it.
-    let history = match plain.combat_history.take() {
-        Some(history) => Some(combat_history(&history, "filter")?),
-        None => None,
-    };
+    let mut history = Vec::new();
+    if let Some(clause) = plain.combat_history.take() {
+        history.push(combat_history(&clause, "filter")?);
+    }
+    if let Some(clause) = plain.zone_change_history.take() {
+        history.push(entered_this_turn(&clause, "filter")?);
+    }
     let site = FilterSite {
         announced: announced_bound,
         ..FilterSite::new(PlayerExpr::you(context))
@@ -1129,6 +1132,7 @@ pub(crate) fn lower_filter_for(
             "tapped" => Atom::Tapped,
             "untapped" => Atom::Untapped,
             "attacking" => Atom::Attacking,
+            "modified" => Atom::Modified,
             other => return Err(operand("filter", format!("status:{other}"))),
         });
     }
@@ -1376,8 +1380,10 @@ pub(crate) fn lower_player_count(
     else {
         return Err(operand("player_count", "random"));
     };
-    if let Some(code) = turn_history_player(filter) {
-        return Err(operand("player_count", code));
+    if crate::compose::reads_player_history(filter) {
+        return Ok(Amount::CountPlayers {
+            players: history_player_set(filtered, context, vars)?,
+        });
     }
     let fields = player_filter_fields(filter);
     let member = vars.bind();
@@ -2345,7 +2351,7 @@ pub(crate) fn lower_target_filter(
 ) -> Result<(TargetDomain, PermanentFilter), Failure> {
     // Check a shared qualifier before projecting any field onto the permanent arm.
     cross_zone_arms(filter)?;
-    const TERMS: [&str; 25] = [
+    const TERMS: [&str; 26] = [
         "cls",
         "name",
         "not_name",
@@ -2371,6 +2377,7 @@ pub(crate) fn lower_target_filter(
         "other",
         "counter_constraints",
         "combat_history",
+        "zone_change_history",
     ];
     if let Some(field) = present_fields(filter)
         .into_iter()
@@ -2444,11 +2451,18 @@ pub(crate) fn lower_target_filter(
             atom => atoms.push(atom),
         }
     }
+    // CR 601.2c, 608.2b: a bound may read the source's own stat, measured
+    // as the target is chosen and again at resolution.
     let mut properties = listed(&filter.properties, "properties")?
         .iter()
-        .map(lower_fixed_property)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| operand("target_filter", "properties"))?;
+        .map(|property| {
+            lower_fixed_property(property).or_else(|_| {
+                source_stat(&property.comparison.value)
+                    .ok_or_else(|| operand("target_filter", "properties"))
+                    .and_then(|value| measured_property(property, value))
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     // Stat bounds keep their place at the front of the predicate.
     properties.append(&mut atoms);
     let mut atoms = properties;
@@ -2458,6 +2472,9 @@ pub(crate) fn lower_target_filter(
     lower_counter_constraints(filter, "target_filter", &mut atoms)?;
     if let Some(history) = &filter.combat_history {
         atoms.push(combat_history(history, "target_filter")?);
+    }
+    if let Some(history) = &filter.zone_change_history {
+        atoms.push(entered_this_turn(history, "target_filter")?);
     }
     if token {
         atoms.push(Atom::Token);
@@ -2601,6 +2618,57 @@ fn target_alternative(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     Ok(Pred(atoms))
 }
 
+/// CR 400.7, 603.6a: whether the candidate itself entered the battlefield
+/// this turn, from anywhere. One lowering for a target and a set; `name`
+/// is the operand that reports a refusal.
+pub(crate) fn entered_this_turn(
+    history: &ast::ObjectFilterZoneChangeHistory,
+    name: &str,
+) -> Result<Atom, Failure> {
+    use kir::{
+        HistoryAggregate, HistoryEvent, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone,
+    };
+    let ast::ObjectFilterZoneChangeHistory {
+        event,
+        from,
+        to,
+        controller_at_move,
+        during: ast::LitThisTurn::ThisTurn,
+    } = history;
+    let unsupported = |why: &str| operand(name, format!("zone_change_history:{why}"));
+    if *event != ast::ObjectFilterZoneChangeHistoryEvent::Enters {
+        return Err(unsupported("departure"));
+    }
+    if from.is_some()
+        || to.as_deref().is_some_and(|zone| {
+            zone.zone != ast::Zone::Battlefield
+                || zone.position.is_some()
+                || zone.depth.is_some()
+                || zone.owner.is_some()
+        })
+    {
+        return Err(unsupported("route"));
+    }
+    if controller_at_move.is_some() {
+        return Err(unsupported("controller_at_move"));
+    }
+    Ok(Atom::History {
+        query: Box::new(HistoryQuery {
+            window: HistoryWindow::Turn,
+            event: HistoryEvent::Move {
+                from: HistoryZone::Any,
+                to: HistoryZone::Battlefield,
+                object: Pred::default(),
+                candidate: true,
+            },
+            player: HistoryPlayer::Any,
+            aggregate: HistoryAggregate::Exists {},
+        }),
+        cmp: kir::Cmp::AtLeast,
+        value: Quantity::from(1),
+    })
+}
+
 /// CR 509.1g–h, 601.2c, 608.2b: read the committed pair in either role;
 /// with no counterpart, CR 400.7, 508.1, 509.1: whether the candidate itself
 /// attacked or blocked this turn. One lowering for a target and a set;
@@ -2688,6 +2756,7 @@ fn status_atom(status: &str) -> Result<Atom, Failure> {
         "untapped" => Atom::Untapped,
         "attacking" => Atom::Attacking,
         "blocking" => Atom::Blocking,
+        "modified" => Atom::Modified,
         other => return Err(operand("target_filter", format!("status:{other}"))),
     })
 }
@@ -3435,29 +3504,40 @@ pub(crate) fn lower_x_binding(
         ast::Amount::PlayerCount(count) => lower_player_count(count, context, vars).map(Some),
         // CR 208.3, 202.3: the source's own power, toughness or mana value
         // as the reading step is performed.
-        ast::Amount::Attribute(attribute)
-            if matches!(
-                *attribute.of,
-                ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
-            ) =>
-        {
-            use ast::PropertyConstraintProperty as Property;
-            let stat = match attribute.attribute {
-                Property::Power => kir::Stat::Power,
-                Property::Toughness => kir::Stat::Toughness,
-                Property::ManaValue => kir::Stat::ManaValue,
-                _ => return Err(operand("bindings", "attribute")),
-            };
-            Ok(Some(Amount::StatOf {
-                object: Ref::Source,
-                stat,
-            }))
-        }
+        amount @ ast::Amount::Attribute(_) => source_stat(amount)
+            .map(Some)
+            .ok_or_else(|| operand("bindings", "attribute")),
         amount @ (ast::Amount::CastCount(_)
         | ast::Amount::LifeChange(_)
-        | ast::Amount::ManaSpent(_)) => lower_history_amount(amount, "bindings").map(Some),
+        | ast::Amount::ManaSpent(_)
+        | ast::Amount::PlayerActionCount(_)) => lower_history_amount(amount, "bindings").map(Some),
         other => Err(operand("bindings", variant(other))),
     }
+}
+
+/// CR 208.3, 202.3: "this creature's power", toughness or mana value: the
+/// source's own stat, current or last known.
+fn source_stat(amount: &ast::Amount) -> Option<Amount> {
+    use ast::PropertyConstraintProperty as Property;
+    let ast::Amount::Attribute(attribute) = amount else {
+        return None;
+    };
+    if !matches!(
+        *attribute.of,
+        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+    ) {
+        return None;
+    }
+    let stat = match attribute.attribute {
+        Property::Power => kir::Stat::Power,
+        Property::Toughness => kir::Stat::Toughness,
+        Property::ManaValue => kir::Stat::ManaValue,
+        _ => return None,
+    };
+    Some(Amount::StatOf {
+        object: Ref::Source,
+        stat,
+    })
 }
 
 /// CR 119.3, 601.2h, 903.8: a number read from committed history
@@ -3581,17 +3661,44 @@ pub(crate) fn lower_zone_destination(zone: &ast::ZoneRef) -> Result<kir::Destina
     }
 }
 
-/// A player filter read from the turn's event history ("who drew two or more
-/// cards this turn", "who had two or more lands enter under their control
-/// this turn"). No lowering reads a player's own turn history yet.
-pub(crate) fn turn_history_player(filter: &ast::PlayerFilter) -> Option<&'static str> {
-    if filter.zone_change_history.is_some() {
-        return Some("zone_change_history");
-    }
-    let results = filter.event_results.as_ref()?;
-    matches!(results.of.relation.as_deref(), Some(ast::ObjectRelation::EventResult(event))
-        if event.scope == ast::ObjectRelationEventResultScope::ThisTurn)
-    .then_some("event_results:this_turn")
+/// CR 608.2h, 102.1: "each opponent who drew two or more cards this turn":
+/// the base's players in the game for whom the member's own history test
+/// holds as the instruction reads it.
+pub(crate) fn history_player_set(
+    filtered: &ast::PlayerRefFiltered,
+    context: Context,
+    vars: &crate::compose::vars::VarIds,
+) -> Result<PlayerExpr, Failure> {
+    let ast::PlayerRefFiltered {
+        base,
+        filter,
+        random: None,
+    } = filtered
+    else {
+        return Err(operand("player", "history:random"));
+    };
+    let players = match base.as_ref() {
+        ast::PlayerRef::EachOpponent(_) => PlayerExpr::opponents(context),
+        ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
+        other => {
+            return Err(operand(
+                "player",
+                format!("history:base:{}", variant(other)),
+            ));
+        }
+    };
+    let member = vars.bind();
+    let var = member.id();
+    let condition = crate::compose::player_history(
+        filter,
+        kir::HistoryPlayer::BoundVar { id: var },
+        &|detail| operand("player", detail),
+    )?;
+    Ok(PlayerExpr::Where {
+        players: Box::new(players),
+        var,
+        condition: Box::new(condition),
+    })
 }
 
 /// The archive spellings of a player filter's present fields, in spelling

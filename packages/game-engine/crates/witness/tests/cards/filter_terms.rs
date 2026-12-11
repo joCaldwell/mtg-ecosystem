@@ -9,6 +9,10 @@ const HERALDS_HORN: &str = record!("c02c5547-b9c9-4b2d-9d12-e87bfba8f2d2");
 const CRIPPLING_FEAR: &str = record!("e7a7ba65-ad14-41d5-889b-9bbeae9ab3f7");
 const KNOW_NO_FEAR: &str = record!("0ea6d165-2c30-41a4-8829-6d0510afc03f");
 const FELL_THE_MIGHTY: &str = record!("1fbb2a7c-8093-4729-b8fe-cf032d99470f");
+const UNLIVING_PSYCHOPATH: &str = record!("038463c8-d2e1-4e7b-829d-67a744ae2660");
+const NOVIJEN: &str = record!("b3b5137d-0225-4dba-9231-d235ab0f137c");
+const CHISHIRO: &str = record!("c98a4af3-3e58-4927-9a60-d2664cf0b139");
+const BOOTS: &str = record!("c8b143ad-43ec-4e0d-a440-e348daa31391");
 
 /// CR 903.3, 611.3a: "commander creatures" in a static's scope; CR 608.2c-d:
 /// "that aren't of the chosen type" reads the resolution's choice.
@@ -95,5 +99,40 @@ fn comparison_with_a_target() {
          0B Plains*5; libs Forest*8",
         "play 0 t=1 pay=4..=8 prio; settle",
         "zone 1=B; zone 2=G1; zone 3=B",
+    );
+}
+
+/// CR 601.2c, 608.2b: "power less than this creature's power" reads the
+/// source's current power as the target is chosen; an equal power is not
+/// offered.
+#[test]
+fn bound_by_the_source() {
+    mtg_witness::run(
+        &[UNLIVING_PSYCHOPATH],
+        "0B Unliving Psychopath; 0B Swamp*3; 1B Llanowar Elves; 1B Grizzly Bears; libs Forest*8",
+        "act 0; pay 1; settle; act 0; pay 2; settle; act 0.1; chk has_offer=4; chk no_offer=5; \
+         t 4; pay 3; settle",
+        "pt 0=2/2; zone 4=G1; zone 5=B",
+    );
+}
+
+/// CR 400.7, 603.6a: "each creature that entered this turn" is this
+/// incarnation's own entry. CR 700.9: an equipped creature, then one with
+/// a counter but no Equipment, is modified; a bare creature is not.
+#[test]
+fn entered_this_turn_and_modified() {
+    mtg_witness::run(
+        &[NOVIJEN],
+        "0B Novijen, Heart of Progress; 0B Forest*2; 0B Island; 0B Grizzly Bears; 0H Llanowar Elves",
+        "cast 5; pay 1; settle; act 0; pay 2,3; settle",
+        "pt 5=2/2; pt 4=2/2",
+    );
+    mtg_witness::run(
+        &[CHISHIRO, BOOTS],
+        "profile=attachment-witness; 0B Chishiro, the Shattered Blade; 0B Swiftfoot Boots; 0B Grizzly Bears*2; 0B Forest*2; \
+         libs Forest*8",
+        "use 1 t=2 check; to End; settle; chk pt 2=3/3; chk pt 3=2/2; to_turn 0; to Main; \
+         use 1 t=3 check; to End; settle",
+        "pt 2=4/4; pt 3=3/3",
     );
 }

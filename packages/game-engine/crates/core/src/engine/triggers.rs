@@ -132,6 +132,13 @@ pub enum TriggerOccurrenceId {
     /// CR 603.7a: one unit of a cast's mana; each carries its own delayed
     /// trigger, so the spent units are counted apart.
     ManaSpent(ManaSpentOccurrenceId),
+    /// CR 602.2, 603.2c: one completed activation of a non-mana ability.
+    Activation(ActivationOccurrenceId),
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActivationOccurrenceId {
+    pub activation: StackId,
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -267,6 +274,20 @@ testkit_fields! {
         /// the spell with them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub(crate) comparison_types: Vec<CreatureTypeSet>,
+    }
+}
+
+testkit_fields! {
+    /// CR 602.2, 605.1a: a completed activation of a non-mana ability. The
+    /// source is as announced, or last known once a cost moved it
+    /// (CR 602.2b, 608.2h); `from` is the zone it was activated from.
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct ActivationOccurrence {
+        pub stack_id: StackId,
+        pub player: PlayerId,
+        pub source: ObjectBefore,
+        pub from: Zone,
     }
 }
 
@@ -911,6 +932,24 @@ pub enum TriggerEventWitness {
         /// The cycle's count this turn, recorded for a turn-ordinal observer.
         member: EventId,
     },
+    /// CR 701.17a, 701.17c: one player's mill action and its moves. `card`
+    /// is the first milled card the pattern matched where it was put,
+    /// retained only when the pattern read its characteristics.
+    Milled {
+        player: PlayerId,
+        movements: Vec<MoveOutcome>,
+        controller_at_match: PlayerId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card: Option<Box<ObjectBefore>>,
+        member: EventId,
+    },
+    /// CR 701.25c-d: one player's completed keyword action.
+    KeywordAction {
+        player: PlayerId,
+        action: mtg_contracts::kir::KeywordAction,
+        controller_at_match: PlayerId,
+        member: EventId,
+    },
     /// CR 116.2a, 305.4: a land played to the battlefield; `movement` is
     /// its entry move in the same batch.
     LandPlayed {
@@ -971,6 +1010,10 @@ pub enum TriggerEventWitness {
     SpellCopied {
         copy: Box<CopyOccurrence>,
     },
+    /// CR 602.2, 603.2c: one activation of a non-mana ability by `player`.
+    AbilityActivated {
+        activation: Box<ActivationOccurrence>,
+    },
     ZoneChange {
         member: EventId,
         change: MoveOutcome,
@@ -982,9 +1025,11 @@ pub enum TriggerEventWitness {
     TokenEntered {
         object: ObjectId,
     },
+    /// CR 701.26a-b: a permanent's tap status changed in one direction; its
+    /// facts are read as it is after the change.
     Tapped {
-        object: ObjectId,
-        controller: PlayerId,
+        object: Box<ObjectBefore>,
+        untapped: bool,
     },
     /// CR 702.37e, 708.8: the source was turned face up under `controller`.
     TurnedFaceUp {
@@ -1118,7 +1163,8 @@ impl TriggerEventWitness {
             Self::SpellCast { cast } => Some(HistoryId::Cast(cast.stack_id)),
             Self::CardDrawn { member, .. }
             | Self::LifeGained { member, .. }
-            | Self::Discarded { member, .. } => Some(HistoryId::Actual(member.clone())),
+            | Self::Discarded { member, .. }
+            | Self::KeywordAction { member, .. } => Some(HistoryId::Actual(member.clone())),
             _ => None,
         }
     }
@@ -1142,6 +1188,8 @@ impl TriggerEventWitness {
             Self::ZoneChange { member, .. }
             | Self::ManaProduced { member, .. }
             | Self::Discarded { member, .. }
+            | Self::Milled { member, .. }
+            | Self::KeywordAction { member, .. }
             | Self::LandPlayed { member, .. } => Some(WitnessMember::Actual(member.clone())),
             Self::Entered { .. }
             | Self::TokenEntered { .. }
@@ -1199,8 +1247,8 @@ impl TriggerEventWitness {
             } else {
                 m.previous
             }),
+            Self::Tapped { object, .. } => Some(object.object),
             Self::TokenEntered { object }
-            | Self::Tapped { object, .. }
             | Self::TurnedFaceUp { object, .. }
             | Self::PermanentLeftGame { object, .. } => Some(*object),
             Self::CreatureAttacked { attacker, .. } | Self::AttackerUnblocked { attacker, .. } => {
@@ -1216,11 +1264,14 @@ impl TriggerEventWitness {
             Self::Discarded { movement, .. } => Some(movement.previous),
             Self::LandPlayed { movement, .. } => Some(movement.successor),
             Self::LifeGained { .. }
+            | Self::Milled { .. }
+            | Self::KeywordAction { .. }
             | Self::Grouped { .. }
             | Self::AttackDeclared { .. }
             | Self::StepBegan { .. }
             | Self::SpellCast { .. }
             | Self::SpellCopied { .. }
+            | Self::AbilityActivated { .. }
             | Self::CardDrawn { .. }
             | Self::ResolutionPaid { .. }
             | Self::ResolutionPerformed { .. } => None,
@@ -1371,7 +1422,7 @@ impl TriggerEventWitness {
             }
             Self::BecameTarget { target, .. } => Some(target),
             Self::PermanentDamaged { recipient, .. } => Some(recipient),
-            Self::Sacrificed { object, .. } => Some(object),
+            Self::Sacrificed { object, .. } | Self::Tapped { object, .. } => Some(object),
             Self::SpellCast { cast } => Some(&cast.spell),
             Self::SpellCopied { copy } => Some(&copy.spell),
             Self::DamageDealt {
@@ -1410,6 +1461,9 @@ impl TriggerEventWitness {
             (Self::StepBegan { active, .. }, Role::ActivePlayer) => *active,
             (Self::SpellCast { cast }, Role::Caster) => Some(cast.caster),
             (Self::SpellCopied { copy }, Role::Caster) => Some(copy.copier),
+            (Self::AbilityActivated { activation }, Role::ActivatingPlayer) => {
+                Some(activation.player)
+            }
             (Self::LandPlayed { player, .. }, Role::Caster) => Some(*player),
             (Self::CardDrawn { player, .. }, Role::DrawingPlayer) => Some(*player),
             (Self::BecameTarget { actor, .. }, Role::TargetingPlayer) => Some(*actor),
@@ -1482,6 +1536,7 @@ impl TriggerEventWitness {
             Self::CardDrawn { player, .. }
             | Self::LifeGained { player, .. }
             | Self::Discarded { player, .. }
+            | Self::KeywordAction { player, .. }
             | Self::LandPlayed { player, .. }
             | Self::Sacrificed { player, .. } => Some(*player),
             // CR 508.5: the defending player for this attack occurrence.
@@ -1492,6 +1547,7 @@ impl TriggerEventWitness {
             Self::AttackDeclared { player, .. } => Some(*player),
             Self::SpellCast { cast } => Some(cast.caster),
             Self::SpellCopied { copy } => Some(copy.copier),
+            Self::AbilityActivated { activation } => Some(activation.player),
             _ => None,
         }
     }

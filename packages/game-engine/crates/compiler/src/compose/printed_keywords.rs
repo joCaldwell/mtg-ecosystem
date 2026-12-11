@@ -56,6 +56,18 @@ pub(super) fn proved(block: &ast::AbilityKeywords, line: &SourceLine) -> Result<
     {
         return Ok(true);
     }
+    if ability_word.is_none()
+        && let [keyword] = keywords.as_slice()
+        && keywords::deck_construction(keyword)
+    {
+        if !keywords::deck_construction_line(keyword, text) {
+            return Err(unsupported(
+                "compose.printed_keywords",
+                "printed keyword line differs from its keywords",
+            ));
+        }
+        return Ok(true);
+    }
     let text = if ability_word.is_some() {
         if !matches!(keywords.as_slice(), [keyword] if keyword.keyword == "equip") {
             return Ok(false);

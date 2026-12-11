@@ -659,14 +659,6 @@ fn triggered_combat_and_printed_keywords() {
     ] {
         has(&dbg(&lc(raw).unwrap().triggered[0]), want);
     }
-    assert!(
-        lc(fx!("088c9fa7-65ec-48c6-90cc-9087bc9df43e"))
-            .unwrap()
-            .triggered[0]
-            .program
-            .targets[0]
-            .requires_source_power()
-    );
 
     for bad in [
         patch(JADE, r#"0|/keywords/0/amount|"x""#),
@@ -818,7 +810,10 @@ fn turn_history_condition_sites_and_resolving_life_gain() {
             read_rest(Some(json!({"restriction":"condition","condition":c})), true).is_ok() == sh
         );
         assert!(!ok(anim, "0|/effects/0/steps/0/duration/condition", &c));
-        assert!(!ok(REGENT, "1|/effect/condition", &c) && !ok(fort, "0|/effect/condition", &c));
+        // CR 611.3a: a static reads your sampled turn counts on each check.
+        assert!(
+            ok(REGENT, "1|/effect/condition", &c) == sh && !ok(fort, "0|/effect/condition", &c)
+        );
     }
 
     let gained = |minimum: i64| {

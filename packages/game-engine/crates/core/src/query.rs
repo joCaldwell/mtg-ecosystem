@@ -89,6 +89,11 @@ pub trait ObjectFacts {
     fn counters(&self, _kind: Option<&CounterKind>) -> Option<Quantity> {
         None
     }
+    /// CR 700.9: whether the permanent is modified. Only the rules core's
+    /// live reader knows its attachments; views and last-known facts don't.
+    fn modified(&self) -> Tri {
+        Tri::Unknown
+    }
     /// CR 201.2: the object's names; empty when it has none (CR 708.2a).
     /// None means this reader cannot see them.
     fn names(&self) -> Option<Vec<&str>>;
@@ -150,26 +155,15 @@ pub fn matches_permanent_filter(
     .unwrap_or_else(|never| match never {})
 }
 
-/// The targeting invocation's source facts a permanent filter can read.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct TargetSource<'a> {
-    /// The candidate is the targeting object itself (CR 201.5).
-    pub is_source: bool,
-    /// CR 702.134a, 608.2b: the source's derived power, current or last
-    /// known; `None` when it has no power.
-    pub power: Option<&'a Quantity>,
-}
-
-/// The caller can bind the source facts for a targeting invocation; without
-/// them, source-relative terms are unknown.
+/// `is_source`: whether the candidate is the targeting object itself
+/// (CR 201.5); without it, "another" is unknown.
 pub(crate) fn matches_permanent_filter_with_source<E>(
     object: &impl ObjectFacts,
     you: PlayerId,
     filter: &PermanentFilter,
-    source: Option<TargetSource<'_>>,
+    is_source: Option<bool>,
     history: impl Fn(&HistoryQuery, Cmp, &Quantity) -> Result<Tri, E>,
 ) -> Result<Tri, E> {
-    let is_source = source.map(|source| source.is_source);
     if !present(object)
         || (filter.opponent && object.controller() == you)
         || (filter.tapped && !object.tapped())
@@ -207,21 +201,12 @@ pub(crate) fn matches_permanent_filter_with_source<E>(
     let Some(bound) = &filter.power else {
         return Ok(typed);
     };
-    let source_power = match (bound, source) {
-        (CreaturePowerFilter::LessThanSource {}, None) => return Ok(typed.and(Tri::Unknown)),
-        (_, source) => source.and_then(|source| source.power),
-    };
     // CR 208.3: a noncreature permanent has no power, so a power bound matches only creatures.
     Ok(typed.and(known(object.derived(), |c| {
         c.has_type(CardKind::Creature)
             && c.power.as_ref().is_some_and(|power| match bound {
                 CreaturePowerFilter::AtLeast { value } => power >= value,
                 CreaturePowerFilter::AtMost { value } => power <= value,
-                CreaturePowerFilter::LessThanSource {} => {
-                    // CR 107.2, 208.3: a known source that stopped being
-                    // a creature has no power. Use zero for that number.
-                    source_power.map_or_else(|| power.is_negative(), |source| power < source)
-                }
             })
     })))
 }
@@ -330,6 +315,7 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
             .map_or(Tri::Unknown, |actual| {
                 compare_quantities(&actual, *cmp, value).into()
             }),
+        Atom::Modified => object.modified(),
         // Identity against an invocation's reference, and the host an
         // attachment names, are the caller's facts.
         Atom::Is { .. }

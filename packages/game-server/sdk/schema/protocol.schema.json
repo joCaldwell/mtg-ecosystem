@@ -1619,6 +1619,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 700.9: a permanent with a counter on it, an Equipment attached\nto it, or an Aura attached to it that its controller controls.",
+            "properties": {
+              "atom": {
+                "const": "modified",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.5: the referenced object itself. Only an event pattern\ncompares its object with a reference this way.",
             "properties": {
               "atom": {
@@ -2480,6 +2494,10 @@
           {
             "additionalProperties": false,
             "properties": {
+              "candidate": {
+                "description": "CR 400.7: the bound candidate is the incarnation that entered.",
+                "type": "boolean"
+              },
               "event": {
                 "const": "move",
                 "type": "string"
@@ -2662,6 +2680,24 @@
               "object"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.25c-d: the player completed the keyword action.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/KeywordAction"
+              },
+              "event": {
+                "const": "keyword_action",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "action"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -2731,14 +2767,42 @@
         "type": "string"
       },
       "HistoryPlayer": {
-        "enum": [
-          "any",
-          "controller",
-          "opponents",
-          "event_player",
-          "candidate_controller"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "any",
+              "controller",
+              "opponents",
+              "event_player",
+              "candidate_controller"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2h: the one member an enclosing [`PlayerExpr::Where`] binds\nwhile its condition is tested. No other node binds it.",
+            "properties": {
+              "bound_var": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "bound_var"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "HistoryQuery": {
         "additionalProperties": false,
@@ -2841,6 +2905,16 @@
           "flanking"
         ],
         "type": "string"
+      },
+      "KeywordAction": {
+        "description": "A keyword action a player performs (CR 701.1). Scry is CAP-102.",
+        "oneOf": [
+          {
+            "const": "surveil",
+            "description": "CR 701.25a.",
+            "type": "string"
+          }
+        ]
       },
       "ManaOrigin": {
         "additionalProperties": false,
@@ -5484,6 +5558,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 700.9: a permanent with a counter on it, an Equipment attached\nto it, or an Aura attached to it that its controller controls.",
+            "properties": {
+              "atom": {
+                "const": "modified",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.5: the referenced object itself. Only an event pattern\ncompares its object with a reference this way.",
             "properties": {
               "atom": {
@@ -6040,11 +6128,6 @@
           {
             "const": "flanking_v1",
             "description": "CR 702.25a: the flanking marker and its block-pair trigger.",
-            "type": "string"
-          },
-          {
-            "const": "source_relative_power_target_v1",
-            "description": "CR 702.134a, 608.2b: a target whose power must be less than the\ntriggering source's, current or last known.",
             "type": "string"
           },
           {
@@ -8029,20 +8112,6 @@
               "value"
             ],
             "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "CR 702.134a, 608.2b: power less than the targeting ability's source's\npower, read from its current derived power at announcement and again\nat resolution, or from its last known information once it has left\nthe battlefield. Admitted only for a triggered ability's one target.",
-            "properties": {
-              "comparison": {
-                "const": "less_than_source",
-                "type": "string"
-              }
-            },
-            "required": [
-              "comparison"
-            ],
-            "type": "object"
           }
         ]
       },
@@ -9086,7 +9155,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 701.26a: a permanent actually changes from untapped to tapped.",
+            "description": "CR 701.26a-b: a permanent actually changes from untapped to tapped,\nor, when `untapped`, from tapped to untapped. Entering the\nbattlefield in either status is no change (CR 603.2e).",
             "properties": {
               "activator": {
                 "anyOf": [
@@ -9097,7 +9166,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "CR 106.12, 106.12a: qualify the tap by the mana it produced\nas its own ability's cost. Match at production, after the tap."
+                "description": "CR 106.12, 106.12a: qualify the tap by the mana it produced\nas its own ability's cost. Match at production, after the tap.\nNever set together with `untapped`."
               },
               "event": {
                 "const": "becomes_tapped",
@@ -9105,6 +9174,9 @@
               },
               "object": {
                 "$ref": "#/definitions/Pred"
+              },
+              "untapped": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -9338,6 +9410,37 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 602.2, 605.1a: a player activates an ability that isn't a mana\nability; each activation is one occurrence (CR 603.2c). (D) The\nsource is matched on its facts as the activation was announced, or\nlast known once a cost moved it (CR 602.2b, 608.2h); `from` is the\nzone the ability was activated from, and `None` matches every zone.",
+            "properties": {
+              "event": {
+                "const": "activates",
+                "type": "string"
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "source": {
+                "$ref": "#/definitions/Pred"
+              }
+            },
+            "required": [
+              "event",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 106.6, 603.7: the delayed trigger a mana ability created for each\nunit, \"when that mana is spent to cast [spell]\". Only spending a unit\nwhose rule names this ability raises it (see\n[`crate::ManaSpendEffect::Trigger`]); no other event matches. The spell\nis matched on its frozen characteristics on the stack, as for\n[`Self::Cast`].",
             "properties": {
               "event": {
@@ -9500,6 +9603,49 @@
             "required": [
               "event",
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.17a, 603.2c: a player mills one or more cards; each player's\nmill action is one occurrence, and one that moved no card is none.\nIt matches when any milled card matches `card`, read where it was\nput (CR 701.17c). (D) \"Mills a card\" per card has no lowering.",
+            "properties": {
+              "card": {
+                "$ref": "#/definitions/Pred"
+              },
+              "event": {
+                "const": "mills",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "event",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.25c-d: a player completes a keyword action, once the process\ncompletes even if some or all of it was impossible. An instruction\nof 0 is no event.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/KeywordAction"
+              },
+              "event": {
+                "const": "player_keyword_action",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "event",
+              "player",
+              "action"
             ],
             "type": "object"
           },
@@ -10249,6 +10395,10 @@
           {
             "additionalProperties": false,
             "properties": {
+              "candidate": {
+                "description": "CR 400.7: the bound candidate is the incarnation that entered.",
+                "type": "boolean"
+              },
               "event": {
                 "const": "move",
                 "type": "string"
@@ -10432,6 +10582,24 @@
               "object"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.25c-d: the player completed the keyword action.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/KeywordAction"
+              },
+              "event": {
+                "const": "keyword_action",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "action"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -10501,14 +10669,42 @@
         "type": "string"
       },
       "HistoryPlayer": {
-        "enum": [
-          "any",
-          "controller",
-          "opponents",
-          "event_player",
-          "candidate_controller"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "any",
+              "controller",
+              "opponents",
+              "event_player",
+              "candidate_controller"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2h: the one member an enclosing [`PlayerExpr::Where`] binds\nwhile its condition is tested. No other node binds it.",
+            "properties": {
+              "bound_var": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "bound_var"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "HistoryQuery": {
         "additionalProperties": false,
@@ -10876,6 +11072,16 @@
           "flanking"
         ],
         "type": "string"
+      },
+      "KeywordAction": {
+        "description": "A keyword action a player performs (CR 701.1). Scry is CAP-102.",
+        "oneOf": [
+          {
+            "const": "surveil",
+            "description": "CR 701.25a.",
+            "type": "string"
+          }
+        ]
       },
       "LibraryPartitionDestination": {
         "enum": [
@@ -17976,6 +18182,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 700.9: a permanent with a counter on it, an Equipment attached\nto it, or an Aura attached to it that its controller controls.",
+            "properties": {
+              "atom": {
+                "const": "modified",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.5: the referenced object itself. Only an event pattern\ncompares its object with a reference this way.",
             "properties": {
               "atom": {
@@ -18868,6 +19088,10 @@
           {
             "additionalProperties": false,
             "properties": {
+              "candidate": {
+                "description": "CR 400.7: the bound candidate is the incarnation that entered.",
+                "type": "boolean"
+              },
               "event": {
                 "const": "move",
                 "type": "string"
@@ -19051,6 +19275,24 @@
               "object"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.25c-d: the player completed the keyword action.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/KeywordAction"
+              },
+              "event": {
+                "const": "keyword_action",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "action"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -19120,14 +19362,43 @@
         "type": "string"
       },
       "HistoryPlayer": {
-        "enum": [
-          "any",
-          "controller",
-          "opponents",
-          "event_player",
-          "candidate_controller"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "any",
+              "controller",
+              "opponents",
+              "event_player",
+              "candidate_controller"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2h: the one member an enclosing [`PlayerExpr::Where`] binds\nwhile its condition is tested. No other node binds it.",
+            "properties": {
+              "bound_var": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "bound_var"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "HistoryQuery": {
         "additionalProperties": false,
@@ -19230,6 +19501,16 @@
           "flanking"
         ],
         "type": "string"
+      },
+      "KeywordAction": {
+        "description": "A keyword action a player performs (CR 701.1). Scry is CAP-102.",
+        "oneOf": [
+          {
+            "const": "surveil",
+            "description": "CR 701.25a.",
+            "type": "string"
+          }
+        ]
       },
       "ManaAbilityIdentity": {
         "description": "The intrinsic ability for a basic land type, an index into this source's\nprinted mana abilities, or a mana ability a battlefield static grants it\nnow, named by its grant (`VisibleObject::granted_abilities`, CR 113.10a).",
@@ -22318,6 +22599,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 700.9: a permanent with a counter on it, an Equipment attached\nto it, or an Aura attached to it that its controller controls.",
+            "properties": {
+              "atom": {
+                "const": "modified",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.5: the referenced object itself. Only an event pattern\ncompares its object with a reference this way.",
             "properties": {
               "atom": {
@@ -25022,20 +25317,6 @@
               "value"
             ],
             "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "CR 702.134a, 608.2b: power less than the targeting ability's source's\npower, read from its current derived power at announcement and again\nat resolution, or from its last known information once it has left\nthe battlefield. Admitted only for a triggered ability's one target.",
-            "properties": {
-              "comparison": {
-                "const": "less_than_source",
-                "type": "string"
-              }
-            },
-            "required": [
-              "comparison"
-            ],
-            "type": "object"
           }
         ]
       },
@@ -25880,7 +26161,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 701.26a: a permanent actually changes from untapped to tapped.",
+            "description": "CR 701.26a-b: a permanent actually changes from untapped to tapped,\nor, when `untapped`, from tapped to untapped. Entering the\nbattlefield in either status is no change (CR 603.2e).",
             "properties": {
               "activator": {
                 "anyOf": [
@@ -25891,7 +26172,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "CR 106.12, 106.12a: qualify the tap by the mana it produced\nas its own ability's cost. Match at production, after the tap."
+                "description": "CR 106.12, 106.12a: qualify the tap by the mana it produced\nas its own ability's cost. Match at production, after the tap.\nNever set together with `untapped`."
               },
               "event": {
                 "const": "becomes_tapped",
@@ -25899,6 +26180,9 @@
               },
               "object": {
                 "$ref": "#/definitions/Pred"
+              },
+              "untapped": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -26133,6 +26417,37 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 602.2, 605.1a: a player activates an ability that isn't a mana\nability; each activation is one occurrence (CR 603.2c). (D) The\nsource is matched on its facts as the activation was announced, or\nlast known once a cost moved it (CR 602.2b, 608.2h); `from` is the\nzone the ability was activated from, and `None` matches every zone.",
+            "properties": {
+              "event": {
+                "const": "activates",
+                "type": "string"
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "source": {
+                "$ref": "#/definitions/Pred"
+              }
+            },
+            "required": [
+              "event",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 106.6, 603.7: the delayed trigger a mana ability created for each\nunit, \"when that mana is spent to cast [spell]\". Only spending a unit\nwhose rule names this ability raises it (see\n[`crate::ManaSpendEffect::Trigger`]); no other event matches. The spell\nis matched on its frozen characteristics on the stack, as for\n[`Self::Cast`].",
             "properties": {
               "event": {
@@ -26295,6 +26610,49 @@
             "required": [
               "event",
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.17a, 603.2c: a player mills one or more cards; each player's\nmill action is one occurrence, and one that moved no card is none.\nIt matches when any milled card matches `card`, read where it was\nput (CR 701.17c). (D) \"Mills a card\" per card has no lowering.",
+            "properties": {
+              "card": {
+                "$ref": "#/definitions/Pred"
+              },
+              "event": {
+                "const": "mills",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "event",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.25c-d: a player completes a keyword action, once the process\ncompletes even if some or all of it was impossible. An instruction\nof 0 is no event.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/KeywordAction"
+              },
+              "event": {
+                "const": "player_keyword_action",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "event",
+              "player",
+              "action"
             ],
             "type": "object"
           },
@@ -27206,6 +27564,10 @@
           {
             "additionalProperties": false,
             "properties": {
+              "candidate": {
+                "description": "CR 400.7: the bound candidate is the incarnation that entered.",
+                "type": "boolean"
+              },
               "event": {
                 "const": "move",
                 "type": "string"
@@ -27389,6 +27751,24 @@
               "object"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.25c-d: the player completed the keyword action.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/KeywordAction"
+              },
+              "event": {
+                "const": "keyword_action",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "action"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -27458,14 +27838,43 @@
         "type": "string"
       },
       "HistoryPlayer": {
-        "enum": [
-          "any",
-          "controller",
-          "opponents",
-          "event_player",
-          "candidate_controller"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "any",
+              "controller",
+              "opponents",
+              "event_player",
+              "candidate_controller"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2h: the one member an enclosing [`PlayerExpr::Where`] binds\nwhile its condition is tested. No other node binds it.",
+            "properties": {
+              "bound_var": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "bound_var"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "HistoryQuery": {
         "additionalProperties": false,
@@ -27989,6 +28398,16 @@
           "flanking"
         ],
         "type": "string"
+      },
+      "KeywordAction": {
+        "description": "A keyword action a player performs (CR 701.1). Scry is CAP-102.",
+        "oneOf": [
+          {
+            "const": "surveil",
+            "description": "CR 701.25a.",
+            "type": "string"
+          }
+        ]
       },
       "KnownLibraryPosition": {
         "additionalProperties": false,
@@ -38392,6 +38811,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 700.9: a permanent with a counter on it, an Equipment attached\nto it, or an Aura attached to it that its controller controls.",
+            "properties": {
+              "atom": {
+                "const": "modified",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.5: the referenced object itself. Only an event pattern\ncompares its object with a reference this way.",
             "properties": {
               "atom": {
@@ -41096,20 +41529,6 @@
               "value"
             ],
             "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "CR 702.134a, 608.2b: power less than the targeting ability's source's\npower, read from its current derived power at announcement and again\nat resolution, or from its last known information once it has left\nthe battlefield. Admitted only for a triggered ability's one target.",
-            "properties": {
-              "comparison": {
-                "const": "less_than_source",
-                "type": "string"
-              }
-            },
-            "required": [
-              "comparison"
-            ],
-            "type": "object"
           }
         ]
       },
@@ -41954,7 +42373,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 701.26a: a permanent actually changes from untapped to tapped.",
+            "description": "CR 701.26a-b: a permanent actually changes from untapped to tapped,\nor, when `untapped`, from tapped to untapped. Entering the\nbattlefield in either status is no change (CR 603.2e).",
             "properties": {
               "activator": {
                 "anyOf": [
@@ -41965,7 +42384,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "CR 106.12, 106.12a: qualify the tap by the mana it produced\nas its own ability's cost. Match at production, after the tap."
+                "description": "CR 106.12, 106.12a: qualify the tap by the mana it produced\nas its own ability's cost. Match at production, after the tap.\nNever set together with `untapped`."
               },
               "event": {
                 "const": "becomes_tapped",
@@ -41973,6 +42392,9 @@
               },
               "object": {
                 "$ref": "#/definitions/Pred"
+              },
+              "untapped": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -42207,6 +42629,37 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 602.2, 605.1a: a player activates an ability that isn't a mana\nability; each activation is one occurrence (CR 603.2c). (D) The\nsource is matched on its facts as the activation was announced, or\nlast known once a cost moved it (CR 602.2b, 608.2h); `from` is the\nzone the ability was activated from, and `None` matches every zone.",
+            "properties": {
+              "event": {
+                "const": "activates",
+                "type": "string"
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              },
+              "source": {
+                "$ref": "#/definitions/Pred"
+              }
+            },
+            "required": [
+              "event",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 106.6, 603.7: the delayed trigger a mana ability created for each\nunit, \"when that mana is spent to cast [spell]\". Only spending a unit\nwhose rule names this ability raises it (see\n[`crate::ManaSpendEffect::Trigger`]); no other event matches. The spell\nis matched on its frozen characteristics on the stack, as for\n[`Self::Cast`].",
             "properties": {
               "event": {
@@ -42369,6 +42822,49 @@
             "required": [
               "event",
               "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.17a, 603.2c: a player mills one or more cards; each player's\nmill action is one occurrence, and one that moved no card is none.\nIt matches when any milled card matches `card`, read where it was\nput (CR 701.17c). (D) \"Mills a card\" per card has no lowering.",
+            "properties": {
+              "card": {
+                "$ref": "#/definitions/Pred"
+              },
+              "event": {
+                "const": "mills",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "event",
+              "player"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.25c-d: a player completes a keyword action, once the process\ncompletes even if some or all of it was impossible. An instruction\nof 0 is no event.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/KeywordAction"
+              },
+              "event": {
+                "const": "player_keyword_action",
+                "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
+              }
+            },
+            "required": [
+              "event",
+              "player",
+              "action"
             ],
             "type": "object"
           },
@@ -43280,6 +43776,10 @@
           {
             "additionalProperties": false,
             "properties": {
+              "candidate": {
+                "description": "CR 400.7: the bound candidate is the incarnation that entered.",
+                "type": "boolean"
+              },
               "event": {
                 "const": "move",
                 "type": "string"
@@ -43463,6 +43963,24 @@
               "object"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 701.25c-d: the player completed the keyword action.",
+            "properties": {
+              "action": {
+                "$ref": "#/definitions/KeywordAction"
+              },
+              "event": {
+                "const": "keyword_action",
+                "type": "string"
+              }
+            },
+            "required": [
+              "event",
+              "action"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -43532,14 +44050,43 @@
         "type": "string"
       },
       "HistoryPlayer": {
-        "enum": [
-          "any",
-          "controller",
-          "opponents",
-          "event_player",
-          "candidate_controller"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "any",
+              "controller",
+              "opponents",
+              "event_player",
+              "candidate_controller"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2h: the one member an enclosing [`PlayerExpr::Where`] binds\nwhile its condition is tested. No other node binds it.",
+            "properties": {
+              "bound_var": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "bound_var"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "HistoryQuery": {
         "additionalProperties": false,
@@ -44063,6 +44610,16 @@
           "flanking"
         ],
         "type": "string"
+      },
+      "KeywordAction": {
+        "description": "A keyword action a player performs (CR 701.1). Scry is CAP-102.",
+        "oneOf": [
+          {
+            "const": "surveil",
+            "description": "CR 701.25a.",
+            "type": "string"
+          }
+        ]
       },
       "KnownLibraryPosition": {
         "additionalProperties": false,

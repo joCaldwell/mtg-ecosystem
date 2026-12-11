@@ -696,11 +696,11 @@ mod tests {
 mod cut_tests {
     use super::*;
 
-    /// CAP-105: an unparsed line reports its failing construct; turn-history
-    /// player qualifiers, pooled play permissions, secret choices, seat
-    /// directions and extremum tie choices parse and refuse by name.
+    /// CAP-105: an unparsed line reports its failing construct; pooled play
+    /// permissions, secret choices, seat directions and extremum tie choices
+    /// parse and refuse by name.
     #[test]
-    fn unparsed_constructs_and_turn_history_refusals() {
+    fn unparsed_constructs_and_named_refusals() {
         let arc = mtg_contracts::accepted_manifest(crate::tests::CURRENT).unwrap();
         let row = |raw: &str| crate::ingest::verify_current_fixture(arc, raw).unwrap();
         let specter = row(include_str!(
@@ -717,13 +717,6 @@ mod cut_tests {
             [(Some(0), Some(1), "unparsed:refs.parseObjectRelation".into())]
         );
         for (raw, block, code) in [
-            (
-                include_str!(
-                    "../../../tests/fixtures/cards/17b29350-4f37-4552-8192-4856b15345f9.json"
-                ),
-                0,
-                "operand:player_count:event_results:this_turn",
-            ),
             (
                 include_str!(
                     "../../../tests/fixtures/cards/51c511c0-783a-456d-a7e2-959f6e8ddfc8.json"

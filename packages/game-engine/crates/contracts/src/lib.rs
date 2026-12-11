@@ -567,9 +567,6 @@ pub enum Capability {
     PopulateV1,
     /// CR 702.25a: the flanking marker and its block-pair trigger.
     FlankingV1,
-    /// CR 702.134a, 608.2b: a target whose power must be less than the
-    /// triggering source's, current or last known.
-    SourceRelativePowerTargetV1,
     PlayerCountersV1,
     ProliferateV1,
     CreatureTokensV1,
@@ -868,17 +865,8 @@ impl PermanentFilter {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "comparison", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CreaturePowerFilter {
-    AtLeast {
-        value: Quantity,
-    },
-    AtMost {
-        value: Quantity,
-    },
-    /// CR 702.134a, 608.2b: power less than the targeting ability's source's
-    /// power, read from its current derived power at announcement and again
-    /// at resolution, or from its last known information once it has left
-    /// the battlefield. Admitted only for a triggered ability's one target.
-    LessThanSource {},
+    AtLeast { value: Quantity },
+    AtMost { value: Quantity },
 }
 /// CR 111.3–4: precisely defined creature tokens, never copied card definitions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -3133,6 +3121,7 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
         E::BecomesTapped {
             object,
             activator: None,
+            untapped: false,
         } if *object == Pred::source() => Capability::SourceTapTriggerV1,
         E::Attacks { .. }
         | E::AttackDeclaration { .. }
@@ -3355,18 +3344,12 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
         {
             set.insert(Capability::PermanentRemovalV1);
         }
-        match target
+        if target
             .filter
             .as_ref()
-            .and_then(|filter| filter.power.as_ref())
+            .is_some_and(|filter| filter.power.is_some())
         {
-            Some(CreaturePowerFilter::LessThanSource {}) => {
-                set.insert(Capability::SourceRelativePowerTargetV1);
-            }
-            Some(_) => {
-                set.insert(Capability::PowerFilteredRemovalV1);
-            }
-            None => {}
+            set.insert(Capability::PowerFilteredRemovalV1);
         }
         if target
             .filter

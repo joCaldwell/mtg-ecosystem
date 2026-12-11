@@ -6,6 +6,18 @@ use super::*;
 // each enter the graveyard once per episode; recasting requires an empty stack.
 
 impl RulesTxn {
+    /// CR 700.9: the one "modified" reader, shared by the query, static and
+    /// resolution readers. `controller` is the permanent's controller as
+    /// the caller reads it.
+    #[inline]
+    pub(crate) fn is_modified(
+        &self,
+        object: &Object,
+        controller: PlayerId,
+    ) -> Result<bool, String> {
+        is_modified(self, object, controller)
+    }
+
     /// Only the inner permanent-completion movement changes; the caller still
     /// owns stack removal, completion history, priority and stabilization.
     #[inline]
@@ -283,7 +295,7 @@ fn enchant_allows(
     if !spec.is_enchant_restriction() {
         return Err("unadmitted enchant restriction".into());
     }
-    match txn.permanent_spec_matches(candidate, you, None, None, spec)? {
+    match txn.permanent_spec_matches(candidate, you, None, spec)? {
         crate::query::Tri::Yes => Ok(true),
         crate::query::Tri::No => Ok(false),
         crate::query::Tri::Unknown => Err("undecided enchant restriction".into()),
@@ -583,4 +595,31 @@ fn attachment_sbas(txn: &RulesTxn, occurrences: &mut Vec<ProposedEvent>) -> Resu
         }
     }
     Ok(())
+}
+
+/// CR 700.9, 122.1, 301.5a, 303.4e: a permanent with any counter on it
+/// (loyalty included), an Equipment attached to it whoever controls it, or
+/// an Aura attached to it that its controller controls. Attachments are
+/// classified by their layer-4 subtypes (CR 704.5m-p reads the same). No
+/// static below the ability layer reads `Modified` (contracts
+/// `kir::statics`), so reading layers 1-4 here never re-enters a pass
+/// that asks it.
+fn is_modified(txn: &RulesTxn, object: &Object, controller: PlayerId) -> Result<bool, String> {
+    if object.zone != Zone::Battlefield {
+        return Ok(false);
+    }
+    if object.counters_of(None) > Quantity::zero() {
+        return Ok(true);
+    }
+    for attachment in txn.state.rules.objects.values() {
+        if !attachment.present_on_battlefield() || !attachment.is_attached_to(object.id) {
+            continue;
+        }
+        let current = txn.structural_characteristics(attachment.id)?;
+        let has = |name: &str| current.subtypes.iter().any(|s| s == name);
+        if has("Equipment") || has("Aura") && attachment.controller == controller {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
