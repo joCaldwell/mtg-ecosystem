@@ -41,6 +41,8 @@ FIXTURES = inputs.FIXTURES
 LOCK = ROOT / 'inputs.lock.json'
 BUILDS = ROOT / 'generated/archive-cuts'
 NAME = re.compile(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*')
+# Fixture sets, each with its own archive pins, provenance and cards/.
+FIXTURE_SETS = (FIXTURES, FIXTURES / 'witness-only')
 ORACLE_ID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 # The writer's own sources; a build must come from a committed parser.
 PARSER_SOURCES = ['packages/oracle-parser', 'scripts/archive-parser.ts', 'scripts/archive-r7.ts', 'scripts/lib',
@@ -217,18 +219,6 @@ def register_cut(args, name):
 
     with tempfile.TemporaryDirectory(prefix='.register-', dir=BUILDS) as scratch:
         staged = Path(scratch)
-        provenance = json.loads((FIXTURES / 'provenance.json').read_bytes())
-        before = {row['oracle_id']: row for row in provenance['records']}
-        require(len(before) == len(provenance['records']) and all(
-            ORACLE_ID.fullmatch(i) and row['file'] == f'cards/{i}.json' and row['archive'] == predecessor['manifest_file']
-            for i, row in before.items()), 'predecessor provenance is not a flat current-cut witness set')
-        require(sorted(row['record_sha256'] for row in before.values()) == predecessor['record_sha256'],
-                'predecessor fixture pins disagree with provenance')
-        ids = sorted(before.keys() | set(args.fixture))
-        pretty(staged / 'accepted-archives.json', [entry])
-        pretty(staged / 'provenance.json', {**provenance, 'rules_edition': header['rules']['edition'],
-                                            'rules_sha256': header['rules']['sha256'], 'records': []})
-        (staged / entry['manifest_file']).write_bytes(raw)
 
         def sim(*command):
             done = subprocess.run([str(args.sim.resolve()), 'catalog', *map(str, command)],
@@ -236,34 +226,54 @@ def register_cut(args, name):
             require(done.returncode == 0, f'{command[0]} refused the archive: {done.stderr.decode(errors="replace").strip()}')
             return json.loads(done.stdout)
 
-        archive_and_provenance = [archive, staged / 'provenance.json']
-        extracted = sim('extract', '--promotion', *archive_and_provenance, *ids)
-        verified = sim('verify', '--promotion', *archive_and_provenance)
-        require(len(extracted['extracted']) == verified['verified_records'] == len(ids),
-                'fixture extraction or verification omitted rows')
-        rows = json.loads((staged / 'provenance.json').read_bytes())['records']
-        require({row['oracle_id'] for row in rows} == set(ids)
-                and all(row['archive'] == entry['manifest_file'] and row['file'] == f"cards/{row['oracle_id']}.json"
-                        for row in rows), 'fixture rows have the wrong identities or paths')
-        [pinned] = json.loads((staged / 'accepted-archives.json').read_bytes())
-        require(pinned == {**entry, 'record_sha256': sorted(row['record_sha256'] for row in rows)},
-                'registration altered the staged archive or failed to pin the new rows')
-
+        # Every fixture set pinning the predecessor moves to the new cut in
+        # this one install, or registration refuses before writing anything.
+        sets = [(root, *predecessor_set(root, predecessor)) for root in FIXTURE_SETS]
+        claimed = [i for _, _, before in sets for i in before]
+        require(len(claimed) == len(set(claimed)) and not set(args.fixture) & set(claimed),
+                'fixture sets overlap or a new witness is already pinned')
         changes = {row['sourceIndex'] + 2 for row in receipt['changedRows']}
-        card_updates = {}
-        for row in rows:
-            target = FIXTURES / row['file']
-            source = staged / row['file']
-            prior = before.get(row['oracle_id'])
-            if prior is None:
-                require(not os.path.lexists(target), f'untracked witness already exists: {target}')
-                card_updates[target] = source
-                continue
-            require(sha(target.read_bytes().removesuffix(b'\n')) == prior['record_sha256'],
-                    f'predecessor fixture bytes differ from provenance: {target}')
-            if source.read_bytes() != target.read_bytes():
-                require(row['archive_line'] in changes, f'witness change was not listed by D0: {target}')
-                card_updates[target] = source
+        card_updates, set_updates = {}, {}
+        for root, provenance, before in sets:
+            out = staged / root.relative_to(FIXTURES)
+            out.mkdir(exist_ok=True)
+            ids = sorted(before.keys() | (set(args.fixture) if root == FIXTURES else set()))
+            pretty(out / 'accepted-archives.json', [entry])
+            pretty(out / 'provenance.json', {**provenance, 'rules_edition': header['rules']['edition'],
+                                              'rules_sha256': header['rules']['sha256'], 'records': []})
+            (out / entry['manifest_file']).write_bytes(raw)
+            extracted = sim('extract', '--promotion', archive, out / 'provenance.json', *ids)
+            verified = sim('verify', '--promotion', archive, out / 'provenance.json')
+            require(len(extracted['extracted']) == verified['verified_records'] == len(ids),
+                    'fixture extraction or verification omitted rows')
+            rows = json.loads((out / 'provenance.json').read_bytes())['records']
+            require({row['oracle_id'] for row in rows} == set(ids)
+                    and all(row['archive'] == entry['manifest_file'] and row['file'] == f"cards/{row['oracle_id']}.json"
+                            for row in rows), 'fixture rows have the wrong identities or paths')
+            [pinned] = json.loads((out / 'accepted-archives.json').read_bytes())
+            require(pinned == {**entry, 'record_sha256': sorted(row['record_sha256'] for row in rows)},
+                    'registration altered the staged archive or failed to pin the new rows')
+            for row in rows:
+                target = root / row['file']
+                source = out / row['file']
+                prior = before.get(row['oracle_id'])
+                if prior is None:
+                    require(not os.path.lexists(target), f'untracked witness already exists: {target}')
+                    card_updates[target] = source
+                    continue
+                require(sha(target.read_bytes().removesuffix(b'\n')) == prior['record_sha256'],
+                        f'predecessor fixture bytes differ from provenance: {target}')
+                if source.read_bytes() != target.read_bytes():
+                    require(row['archive_line'] in changes, f'witness change was not listed by D0: {target}')
+                    card_updates[target] = source
+            if root == FIXTURES:
+                fixtures = len(rows)
+            set_updates |= {
+                root / entry['manifest_file']: out / entry['manifest_file'],
+                root / predecessor['manifest_file']: None,
+                root / 'provenance.json': out / 'provenance.json',
+                root / 'accepted-archives.json': out / 'accepted-archives.json',
+            }
 
         # Every definition embeds the archive and parser identities, so each
         # catalog is regenerated even if its witness records kept their bytes.
@@ -293,16 +303,32 @@ def register_cut(args, name):
             FIXTURES / entry['manifest_file']: staged / entry['manifest_file'],
             FIXTURES / inputs_name: staged / inputs_name,
             **card_updates, **goldens,
-            FIXTURES / predecessor['manifest_file']: None,
             predecessor_inputs: None,
             LOCK: staged / 'inputs.lock.json',
-            FIXTURES / 'provenance.json': staged / 'provenance.json',
-            FIXTURES / 'accepted-archives.json': staged / 'accepted-archives.json',
+            **set_updates,
         }
         install_registration(staged, updates)
     return {'cut': args.name, 'archive': name, 'archive_sha256': entry['file_sha256'],
             'header_sha256': entry['manifest_sha256'], 'producer_revision': entry['parser_revision'],
-            'archive_rows': header['inputRecords'], 'fixtures': len(rows), 'compile_inputs': inputs_name}
+            'archive_rows': header['inputRecords'], 'fixtures': fixtures, 'compile_inputs': inputs_name}
+
+
+def predecessor_set(root, predecessor):
+    """A fixture set's provenance and rows by Oracle ID, refused unless every
+    pin names the predecessor archive."""
+    [pinned] = json.loads((root / 'accepted-archives.json').read_bytes())
+    require({**pinned, 'record_sha256': []} == {**predecessor, 'record_sha256': []}
+            and (root / predecessor['manifest_file']).read_bytes()
+            == (FIXTURES / predecessor['manifest_file']).read_bytes(),
+            f'{root} pins another archive than the predecessor')
+    provenance = json.loads((root / 'provenance.json').read_bytes())
+    before = {row['oracle_id']: row for row in provenance['records']}
+    require(len(before) == len(provenance['records']) and all(
+        ORACLE_ID.fullmatch(i) and row['file'] == f'cards/{i}.json' and row['archive'] == predecessor['manifest_file']
+        for i, row in before.items()), f'{root} provenance is not a flat current-cut witness set')
+    require(sorted(row['record_sha256'] for row in before.values()) == pinned['record_sha256'],
+            f'{root} fixture pins disagree with provenance')
+    return provenance, before
 
 
 def install_registration(staged, updates):
