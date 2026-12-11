@@ -473,8 +473,9 @@ impl RulesTxn {
     pub(in crate::engine) fn player_keywords(
         &self,
         player: PlayerId,
+        sources: Option<&[CardId]>,
     ) -> Result<Vec<KeywordAbility>, String> {
-        player_keywords(self, player)
+        player_keywords(self, player, sources)
     }
 
     /// CR 101.2: whether `player` can't take `action` now. Every place the
@@ -1717,9 +1718,13 @@ fn player_restrictions(
     Ok(actions)
 }
 
-fn player_keywords(txn: &RulesTxn, player: PlayerId) -> Result<Vec<KeywordAbility>, String> {
+fn player_keywords(
+    txn: &RulesTxn,
+    player: PlayerId,
+    sources: Option<&[CardId]>,
+) -> Result<Vec<KeywordAbility>, String> {
     let objects = txn
-        .live_static_rules(txn.battlefield_statics(None)?, |r| {
+        .live_static_rules(txn.battlefield_statics(sources)?, |r| {
             matches!(r, StaticRule::PlayerKeywords { .. })
         })?
         .into_iter()
@@ -1733,17 +1738,20 @@ fn player_keywords(txn: &RulesTxn, player: PlayerId) -> Result<Vec<KeywordAbilit
                 StaticEffect::Rule { rule, .. } => Some((emblem.owner, rule)),
                 _ => None,
             });
-    Ok(objects
-        .chain(emblems)
-        .filter_map(|(you, rule)| match rule {
-            StaticRule::PlayerKeywords {
-                player: who,
-                keywords,
-            } if txn.static_player(who, you, player) => Some(keywords.clone()),
-            _ => None,
-        })
-        .flatten()
-        .collect())
+    let mut abilities = Vec::new();
+    for (you, rule) in objects.chain(emblems) {
+        if let StaticRule::PlayerKeywords {
+            player: who,
+            keywords,
+        } = rule
+            && txn.static_player(who, you, player)
+        {
+            abilities.extend_from_slice(keywords);
+        }
+    }
+    abilities.sort_unstable();
+    abilities.dedup();
+    Ok(abilities)
 }
 
 fn player_restricted(
