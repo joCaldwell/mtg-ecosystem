@@ -39,7 +39,7 @@ export type { PlaytestView, PlaytestAction, PlaytestUiPatch, PlaytestReply, Lean
 // a contract change fails typechecking instead of failing at runtime.
 
 
-export type { GameAdmission, GameRecord, GameLaunchResult, GameServersView, GameServerView, GameServerStatus };
+export type { GameAdmission, GameRecord, GameLaunchResult, GameServersView, GameServerView, GameServerStatus, PreconSummary, SeatChoice };
 export type { GameServerRecord, PairingDetails };
 export type { Currency, Store, PriceSource, CardRow };
 

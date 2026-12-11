@@ -339,6 +339,8 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       if (flipping) items.push(flipping);
       return items;
     }
+    if (card?.emblem && zone === "command")
+      return [{ id: "remove-token", label: "Remove emblem", tone: "cut", onSelect: () => act({ type: "remove-token", ids }) }];
     // An ability on the stack resolves, is copied or leaves; it is no card.
     const ability = single?.ability;
     if (single && ability) return [

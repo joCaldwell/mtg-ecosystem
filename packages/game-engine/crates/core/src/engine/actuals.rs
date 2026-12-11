@@ -1693,7 +1693,7 @@ fn exiling_instruction(txn: &RulesTxn, actual: &Actual) -> Option<ExilingInstruc
         stack_id,
         cursor,
         source_block,
-        source,
+        source: Some(source),
         ..
     } = actual.cause
     else {

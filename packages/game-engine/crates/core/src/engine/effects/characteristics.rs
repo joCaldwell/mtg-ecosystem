@@ -255,7 +255,7 @@ fn color_layer_with_sources<'txn>(
         let Change::Colors { op, colors: value } = change else {
             continue;
         };
-        let Some(set) = static_colors(txn.current(source)?, value)? else {
+        let Some(set) = static_colors(txn.current(source.object()?)?, value)? else {
             continue;
         };
         colors.push(((time, Some(txn.source_rank(source))), *op, set));
@@ -334,7 +334,11 @@ fn proposal_characteristics<'a>(
             {
                 let stamp = (
                     source.keyword_timestamp.unwrap_or(0),
-                    Some(txn.source_rank(source.id)),
+                    Some(
+                        txn.source_rank(crate::engine::ability_layers::StaticSource::Object(
+                            source.id,
+                        )),
+                    ),
                 );
                 colors.push((stamp, *op, set));
             }
@@ -623,7 +627,7 @@ fn derived_characteristics_with_sources(
                 let value = match amount.as_fixed() {
                     Some(value) => value.clone(),
                     None => txn.characteristic_amount(
-                        txn.current(*source)?,
+                        txn.current(source.object()?)?,
                         amount,
                         member.map(|member| (member, object)),
                     )?,
@@ -675,12 +679,14 @@ fn derived_characteristics_with_sources(
             // for each ...") is recounted whenever the stat is read. Its
             // count reads only layers 1-5 of the counted objects
             // (`kir::statics`), so it never reads a layer-7 result.
-            let source = txn.current(source)?;
+            // An emblem's modification is fixed (`kir::emblem_static_supported`).
             let delta = |amount: &Amount| match amount.as_fixed() {
                 Some(value) => Ok(value.clone()),
-                None => {
-                    txn.characteristic_amount(source, amount, member.map(|member| (member, object)))
-                }
+                None => txn.characteristic_amount(
+                    txn.current(source.object()?)?,
+                    amount,
+                    member.map(|member| (member, object)),
+                ),
             };
             c.power.as_mut().ok_or("static power")?.add(&delta(power)?);
             c.toughness

@@ -164,3 +164,45 @@ fn planeswalker_combat_damage_death_and_trample_excess() {
         }
     }
 }
+
+/// CR 114.2–5, 800.4a: each emblem functions after its creator leaves, until its owner leaves.
+#[test]
+fn command_zone_emblems() {
+    const OB: &str = record!("65481ae1-54b2-44d2-91e1-20cd486386da");
+    const ELSPETH: &str = record!("05e6b243-48a6-4a42-bc5f-413441de9c33");
+    let mut g = setup(
+        &[OB],
+        "0B Ob Nixilis Reignited; 1B Ob Nixilis Reignited; libs Island*12",
+    );
+    exec(&mut g, "concede 3; req");
+    for _ in 0..3 {
+        exec(&mut g, "use 0.0; to_main 1; use 1.0; to_main 0");
+    }
+    exec(
+        &mut g,
+        "use 0.2 t=p2; to_main 1; use 1.2 t=p2; to Upkeep; choice",
+    );
+    check(&g, "zone 0=G0; zone 1=G1; life 2=38; triggers=2");
+    let emblems = g.observe_seat(0).view.emblems;
+    assert_eq!(emblems.len(), 2);
+    assert!(emblems.iter().all(|row| {
+        row.owner == PlayerId(2)
+            && row.creator == "65481ae1-54b2-44d2-91e1-20cd486386da"
+            && row
+                .abilities
+                .iter()
+                .any(|line| line.contains("Whenever a player draws a card, you lose 2 life."))
+    }));
+    exec(&mut g, "restore; order 0,1; req; recover; settle_stack");
+    check(&g, "life 0=37; life 1=37; life 2=34");
+    exec(&mut g, "concede 2; to_main 0");
+    check(&g, "life 0=37; life 1=37; triggers=0");
+    assert!(g.observe_seat(1).view.emblems.is_empty());
+
+    mtg_witness::run(
+        &[ELSPETH],
+        "0B Elspeth, Sun's Champion; 0B Grizzly Bears",
+        "use 0.0; to_main 0; use 0.0; to_main 0; use 0.0; to_main 0; use 0.2",
+        "zone 0=G0; pt 1=4/4; has_kw 1=Flying",
+    );
+}

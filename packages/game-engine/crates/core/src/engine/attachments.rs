@@ -554,7 +554,7 @@ fn entity_target_legal(
         .is_ok_and(|p| p.uses_mixed_entity_targets())
     {
         return match target {
-            TargetEntity::Player { player } => Ok(txn.player_target_legal(entry, slot, player)),
+            TargetEntity::Player { player } => txn.player_target_legal(entry, slot, player),
             TargetEntity::Object { object } => txn.object_target_legal(entry, slot, object),
         };
     }

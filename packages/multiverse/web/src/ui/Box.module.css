@@ -1,25 +1,16 @@
 .box {
   display: grid;
   gap: var(--s-3);
-  border: 1px solid var(--overlay-border);
   border-radius: var(--r-lg);
-  background: var(--overlay);
-}
-
-.agent {
-  border-color: var(--agent-line);
-}
-
-.warn {
-  border-color: var(--warn-line);
+  background: var(--surface);
 }
 
 .dashed {
-  border-style: dashed;
+  border: 1px dashed var(--line-strong);
 }
 
-.dashed.neutral {
-  border-color: var(--line-strong);
+.warn {
+  border: 1px solid var(--warn-line);
 }
 
 .pad-none {

@@ -78,7 +78,7 @@ export function DocumentEditCard({
   }
 
   return (
-    <Box tone="agent" className={styles.card}>
+    <Box className={styles.card}>
       <Stack gap={2}>
         <ProposalEyebrow
           proposal={edit}

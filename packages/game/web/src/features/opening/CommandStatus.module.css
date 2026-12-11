@@ -7,9 +7,8 @@
   padding: 6px 12px;
   border: 0;
   border-radius: .5rem;
-  background: rgb(255 255 255 / .04);
+  background: var(--game-control-bg);
   color: var(--game-text);
-  box-shadow: var(--game-edge);
   font: 500 .8125rem/1 var(--game-sans);
   cursor: pointer;
 }

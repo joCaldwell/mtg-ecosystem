@@ -204,6 +204,15 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(in crate::engine) fn nested_create_emblems(
+        &mut self,
+        task: Task,
+        verb: &mtg_contracts::kir::Verb,
+    ) -> Result<(), String> {
+        nested_create_emblems(self, task, verb)
+    }
+
+    #[inline]
     pub(in crate::engine) fn nested_attach(
         &mut self,
         task: Task,
@@ -1251,6 +1260,20 @@ fn nested_add_phases(
     phases: &[mtg_contracts::kir::AddedPhase],
 ) -> Result<(), String> {
     txn.add_phases(during, phases);
+    txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
+}
+
+/// CR 114.2: an enclosed emblem creation, read in the root frame.
+fn nested_create_emblems(
+    txn: &mut RulesTxn,
+    task: Task,
+    verb: &mtg_contracts::kir::Verb,
+) -> Result<(), String> {
+    let mtg_contracts::kir::Verb::CreateEmblem { player, .. } = verb else {
+        return Err("nested emblem requires an emblem step".into());
+    };
+    let frame = txn.kernel_root()?.clone();
+    txn.create_emblems(&frame, player, verb)?;
     txn.complete_evaluated(&task, None, [InstructionOutcome::Effect { actual: None }])
 }
 

@@ -19,9 +19,8 @@ export interface ErrorPanelProps {
 }
 
 /**
- * Error form B: a neutral panel. The standard surface with the hairline
- * `--edge`; red appears only in the icon. A bold line says what happened, a
- * muted line says why, and the button on the right fixes it.
+ * Error form B uses a neutral panel with red only in the icon. A bold line
+ * says what happened, a muted line says why, and the button fixes it.
  *
  * For agents choosing an error form:
  * - Use ErrorPanel when the error belongs to a page or a section: a list,

@@ -68,7 +68,7 @@ export function HomeShowcase(props: (OwnerProps | VisitorProps) & { onNew: () =>
       <h1 className="visually-hidden">Home</h1>
       <Toolbar label="Create" className={styles.bar}>
         <Button variant="ghost" icon={<Icon name="import" />} onClick={props.onImport}>Import</Button>
-        <Button variant="primary" icon={<Icon name="plus" />} onClick={props.onNew}>New deck</Button>
+        <Button variant="ghost" icon={<Icon name="plus" />} onClick={props.onNew}>New deck</Button>
       </Toolbar>
     </header>
     <section className={styles.stage} aria-labelledby="featured-title">

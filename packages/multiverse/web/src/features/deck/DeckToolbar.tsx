@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { Icon, IconButton, Select, Text, TextField } from "../../ui/index.ts";
+import { Icon, IconButton, Select, TextField } from "../../ui/index.ts";
 import type { SortBy } from "../../domain/cards.ts";
 import type { GroupBy } from "../../domain/grouping.ts";
 import { LIVE_FILTER_LABEL, type LiveFilter } from "../../domain/liveFilter.ts";
@@ -72,13 +72,13 @@ export function DeckToolbar() {
           <DeckTagFilter />
         </div>
         <div className={styles.layout}>
-          <label className={styles.choice}><Text size="sm" tone="muted">Group</Text>
+          <label className={styles.choice}>Group
             <Select fitLabel aria-label="Group the list" options={GROUP_OPTIONS} value={ui.groupBy} onChange={value => ui.setGroupBy(value as GroupBy)} />
           </label>
-          <label className={styles.choice}><Text size="sm" tone="muted">Sort</Text>
+          <label className={styles.choice}>Sort
             <Select fitLabel aria-label="Sort cards in each group" options={SORT_OPTIONS} value={ui.sortBy} onChange={value => ui.setSortBy(value as SortBy)} />
           </label>
-          {playable && live && <label className={styles.choice}><Text size="sm" tone="muted">Live games</Text>
+          {playable && live && <label className={styles.choice}>Live games
             <Select fitLabel filterActive={live.value !== "all"} aria-label="Show cards by whether live games play them now" options={LIVE_OPTIONS} value={live.value} onChange={value => live.set(value as LiveFilter)} />
           </label>}
         </div>

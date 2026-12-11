@@ -2,9 +2,8 @@
 .join h1 { font-size: clamp(1.5rem, 1rem + 2.4vw, 2.875rem); margin: 0 0 var(--space-5); letter-spacing: -.04em; }
 .import {
   padding: var(--space-5);
-  border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: radial-gradient(ellipse at 85% 0%, rgb(124 109 63 / .17), transparent 70%), var(--surface);
+  background: var(--surface);
 }
 .import label { display: block; font-weight: 600; margin-block-end: var(--space-3); }
 .import input { inline-size: 100%; color: var(--muted); font-size: max(1rem, 1em); }

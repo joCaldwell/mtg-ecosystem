@@ -1,5 +1,4 @@
 .diff {
-  border: 1px solid var(--line);
   border-radius: var(--r-lg);
   background: var(--bg);
   font-size: var(--text-md);

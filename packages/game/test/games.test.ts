@@ -6,7 +6,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createGameCoordinator } from "../server/games.ts";
 import { openGame } from "../shared/open-game.ts";
-import { precons } from "../server/precons.ts";
 import type { GameDiagnosticSink, GameIdentity, GameRecord, NativeGameAdapter, NativeGameStatus } from "../shared/contracts.ts";
 import { newDeck, testDb, add } from "../../deck-builder/test/helpers.ts";
 import { OWNER, agent } from "../../deck-builder/test/actors.ts";
@@ -85,7 +84,7 @@ test("request retries and concurrent retries deduplicate; changed input conflict
 test("a bot seat plays a filled precon, and a seat's unplayable cards come back named", async () => {
   const f = fixture();
   try {
-    const id = precons()[0].id, filled = [{ oracle_id: "id-atraxa", role: "commander" as const, quantity: 1 }];
+    const id = (await f.coordinator.precons())[0].id, filled = [{ oracle_id: "id-atraxa", role: "commander" as const, quantity: 1 }];
     const seats = [f.seats()[0], { precon: id }, ...f.seats().slice(2)];
     let fills: boolean[] = [];
     f.adapter.admit = async decks => { fills = decks.map(d => d.fill); return { state: "supported", identity, decks: decks.map((d, i) => i === 1 ? filled : d.cards) }; };

@@ -497,7 +497,8 @@ fn zone_source_payable(
         FunctioningZone::Battlefield
         | FunctioningZone::Stack
         | FunctioningZone::Exile
-        | FunctioningZone::Any => false,
+        | FunctioningZone::Any
+        | FunctioningZone::Command => false,
     }
 }
 fn hand_activation_source_payable(txn: &RulesTxn, player: PlayerId, source: ObjectId) -> bool {
@@ -944,7 +945,10 @@ fn validate_activated_entry(
                 FunctioningZone::Hand => Zone::Hand { owner: activator },
                 FunctioningZone::Graveyard => Zone::Graveyard { owner: activator },
                 FunctioningZone::Battlefield => Zone::Battlefield,
-                FunctioningZone::Stack | FunctioningZone::Exile | FunctioningZone::Any => {
+                FunctioningZone::Stack
+                | FunctioningZone::Exile
+                | FunctioningZone::Any
+                | FunctioningZone::Command => {
                     return Err("invalid activation functioning zone".into());
                 }
             }

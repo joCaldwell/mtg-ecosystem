@@ -376,11 +376,13 @@ impl EventSink for AnalyticsSink<'_> {
                                         {
                                             DrawKind::Draw
                                         }
-                                        BatchCause::Instruction { source, .. }
-                                            if matches!(
-                                                batch.group,
-                                                EventGroup::Occurrence { .. }
-                                            ) =>
+                                        BatchCause::Instruction {
+                                            source: Some(source),
+                                            ..
+                                        } if matches!(
+                                            batch.group,
+                                            EventGroup::Occurrence { .. }
+                                        ) =>
                                         {
                                             match self.cards.get(&source.card).and_then(|card| {
                                                 self.catalog

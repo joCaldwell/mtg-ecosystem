@@ -18,8 +18,6 @@
   position: relative;
 }
 
-/* The opening hand's row is game-ui's TableActions. The mulligan rule leads
-   it: a plain menu button with one chevron. */
 /* The shared Chevron rule (button:has(> .chevron)) narrows a menu button's end;
    the row keeps its even padding. */
 .ruleSlot .rule { padding-right: var(--s-6); }

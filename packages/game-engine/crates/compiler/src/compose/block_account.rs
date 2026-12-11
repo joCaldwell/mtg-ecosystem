@@ -60,8 +60,8 @@
 //! keyword cost of a static keyword; a payer chosen at resolution ("unless
 //! any player pays"); intrinsic payment choices; an entry, alternative-cost
 //! or permission static that names its player. "Other" excludes the source
-//! only in a permanent's ability (CR 110.4), before any instruction or other
-//! named object, while the source has not left (CR 400.7); in a cost, only
+//! only in a permanent's ability (CR 110.4), including repeated recipient
+//! sets with no competing antecedent (CR 113.7, 608.2c); in a cost, only
 //! as a sacrifice cost's own exclusion. A pronoun with no antecedent above,
 //! or more than one, rejects, as does one named in its own instruction's
 //! amount; the account names none once an instruction has moved an object
@@ -1031,6 +1031,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
         _ => matches!(
             effect,
             E::AddMana(_)
+                | E::GetEmblem(_)
                 | E::AdditionalLandPlays(_)
                 | E::Amass(_)
                 | E::Become(_)
@@ -2553,8 +2554,12 @@ impl<'a> Walker<'a> {
             Some(ast::AbilityNode::Object(ast::ObjectRef::This(_))) => Some(false),
             _ => None,
         };
-        // CR 107.5, 107.6: {T} and {Q} name the object that has the ability.
-        let cost_source = |at: &str| {
+        // CR 107.5, 107.6, 113.7: {T}, {Q} and a source exclusion
+        // identify the holder even when the quote names the grantor.
+        let holder = |at: &str| {
+            if at.ends_with("/filter/other") {
+                return Some(false);
+            }
             at.strip_suffix("/source")
                 .and_then(|cost| cost.strip_prefix("/costs/"))
                 .is_some_and(|index| index.bytes().all(|b| b.is_ascii_digit()))
@@ -2583,7 +2588,7 @@ impl<'a> Walker<'a> {
                     reroot(&mut row.r#ref, path);
                     match &*row.r#ref {
                         ResolvedRef::Source(_) => match mentioned(&row.path)
-                            .or_else(|| cost_source(&row.path))
+                            .or_else(|| holder(&row.path))
                             .or(pronoun)
                         {
                             Some(true) => None,
@@ -2686,6 +2691,25 @@ impl<'a> Walker<'a> {
                 matches!(named, Named::TriggerRole { .. })
                     || (matches!(named, Named::Source) && at == "/trigger/what")
             });
+            // CR 603.12, 608.2h: after "you may sacrifice [an object]",
+            // the payment is the body's event, and its sacrificed
+            // permanent is that event's object.
+            if let Some(index) = sentence {
+                let paid = format!("/effects/{}", index - 1);
+                if let (Some(payment), Some(reader)) = (
+                    self.paths.sentence(&paid),
+                    self.paths.sentence(&format!("/effects/{index}")),
+                ) && super::control::reflexive_sacrifice(payment, reader)
+                {
+                    body.named.push((
+                        Named::TriggerRole {
+                            role: EventObjectRole::Sacrificed,
+                            alias: false,
+                        },
+                        format!("{paid}/steps/0/what"),
+                    ));
+                }
+            }
             let before = body.out.len();
             body.object(index, you)?;
             body.resolve_players()?;
@@ -2787,7 +2811,9 @@ impl<'a> Walker<'a> {
     }
 
     /// CR 110.2a, 400.7j, 603.7c: a return may read the owner of the
-    /// very object result it moves. Other derived reads stay unproved.
+    /// very object it moves: a step result put onto the battlefield, or
+    /// the event object returned to its owner's hand (CR 400.3, 400.7e).
+    /// Other derived reads stay unproved.
     fn delayed_result_owner(
         &self,
         path: &str,
@@ -2798,18 +2824,28 @@ impl<'a> Walker<'a> {
         let [sentence] = delayed.effects.as_slice() else {
             return false;
         };
-        let [ast::Effect::MoveZone(movement)] = sentence.steps.as_slice() else {
-            return false;
-        };
         let step = format!("{path}/effects/0/steps/0");
-        if movement.to.zone != ast::Zone::Battlefield || owner.path != format!("{step}/controller")
-        {
-            return false;
-        }
+        let hand = match sentence.steps.as_slice() {
+            [ast::Effect::MoveZone(movement)]
+                if movement.to.zone == ast::Zone::Battlefield
+                    && owner.path == format!("{step}/controller") =>
+            {
+                false
+            }
+            [ast::Effect::ReturnToHand(_)] if owner.path == format!("{step}/to") => true,
+            _ => return false,
+        };
         let what = format!("{step}/what");
-        self.out[before..]
-            .iter()
-            .any(|object| entry_path(object) == what && owner.owns_objects_result(object))
+        self.out[before..].iter().any(|object| {
+            entry_path(object) == what
+                && (owner.owns_objects_result(object)
+                    || hand
+                        && owner.scope.is_none()
+                        && owner.derived.relation == PlayerRelation::Owner
+                        && matches!(object, RefEntry::Ref(row)
+                            if row.scope.is_none() && row.r#ref == owner.derived.of
+                                && matches!(row.r#ref.as_ref(), ResolvedRef::EventObject(_))))
+        })
     }
 
     /// CR 608.2c: the order the walk reads an object's members in, so that

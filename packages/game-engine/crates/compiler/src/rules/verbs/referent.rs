@@ -304,8 +304,12 @@ pub(super) fn pronoun(
 
 /// Whether the account identifies this mention as the delayed capture (CR 603.7c).
 pub(super) fn captured_event_object(cx: &StepCx<'_>, object: &ast::ObjectRef) -> bool {
+    let mention = references::object(object).and_then(|entry| entry.event_object_role());
     cx.captured_event_object.is_some_and(|role| {
-        references::object(object).and_then(|entry| entry.event_object_role()) == Some(role)
+        mention == Some(role)
+            // CR 400.7e: the captured card the dead permanent became.
+            || role == kir::EventObjectRole::ZoneChangeSuccessor
+                && mention == Some(kir::EventObjectRole::Died)
     })
 }
 
@@ -335,6 +339,10 @@ pub(super) fn successor(
     let Ok(ResolvedRef::EventObject(row)) = referent(&resolved) else {
         return Ok(None);
     };
+    // CR 603.7c: a delayed ability reads the successor it captured.
+    if captured_event_object(cx, object) {
+        return Ok(None);
+    }
     let role = accounted_event_object(cx, row)?;
     if !departed(role) {
         return Ok(None);

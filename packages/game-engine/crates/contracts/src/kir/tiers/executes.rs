@@ -1391,13 +1391,17 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
     let source_kind = match zone {
         // CR 702.85a, 305.9: any spell, never a land.
         FunctioningZone::Stack => kind != CardKind::Land,
-        FunctioningZone::Battlefield | FunctioningZone::Graveyard => !matches!(
+        // CR 113.6k/m, 702.29c: self-discard and own-graveyard moves
+        // also function on instant and sorcery cards.
+        FunctioningZone::Graveyard => kind != CardKind::Planeswalker,
+        FunctioningZone::Battlefield => !matches!(
             kind,
             CardKind::Instant | CardKind::Sorcery | CardKind::Planeswalker
         ),
         // CR 702.62a: a card in exile, of any kind.
         FunctioningZone::Exile => true,
-        FunctioningZone::Hand | FunctioningZone::Any => false,
+        // CR 114.4: only an emblem's ability functions in the command zone.
+        FunctioningZone::Hand | FunctioningZone::Any | FunctioningZone::Command => false,
     };
     if a.functioning_zone != zone || !source_kind {
         return cell("trigger", format!("{key}:source"));
@@ -2103,10 +2107,6 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
                         FunctioningZone::Hand | FunctioningZone::Graveyard
                     )
                 })
-                && d.triggered.iter().all(|ability| {
-                    ability.condition.pattern().casts_source()
-                        || ability.functioning_zone == FunctioningZone::Exile
-                })
                 && d.mana_abilities.is_empty()
                 && d.spell.as_ref().is_some_and(|p| p.timing == cast_timing)
         }
@@ -2492,6 +2492,15 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     }
     for a in &d.static_abilities {
         a.validate_static(d)?;
+    }
+    // CR 114.4: an emblem's static is checked as the same static of its
+    // creator on the battlefield would be.
+    for a in d.emblem_statics() {
+        crate::StaticAbility {
+            functioning_zone: FunctioningZone::Battlefield,
+            effect: a.effect.clone(),
+        }
+        .validate_static(d)?;
     }
     activation_surfaces(d)?;
     u32::try_from(d.triggered.len()).map_err(|_| "trigger ability index limit")?;

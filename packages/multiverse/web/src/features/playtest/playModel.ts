@@ -414,7 +414,15 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
   // The companion zone stays a destination once the deck has a companion.
   const smallZones = (seat: number, suffix: string): PlayZone[] => (["command", "companion"] as const)
     .filter((zone) => zone === "command" || hasCompanion(view, seat))
-    .map((zone) => ({ id: `${zone}${suffix}`, label: zone === "command" ? "Command" : "Companion", cards: ownedIds(view, zone, seat).map(card) }));
+    .map((zone) => {
+      const cards: PlayCard[] = [], emblems = [];
+      for (const id of ownedIds(view, zone, seat)) {
+        const printed = view.session.cards[f.objects[id].oracle_id];
+        if (printed.emblem) emblems.push({ id, name: printed.name, text: printed.oracle_text ?? "" });
+        else cards.push(card(id));
+      }
+      return { id: `${zone}${suffix}`, label: zone === "command" ? "Command" : "Companion", cards, ...(emblems.length ? { emblems } : {}) };
+    });
   const attackersOn = (seat: number) => f.zones.battlefield.filter((id) => f.objects[id].attacking === seat).length;
   // Every other player, you among them while another seat's side shows.
   const others = [0, ...opponentsOf(view).map((_, i) => i + 1)].filter((seat) => seat !== side);

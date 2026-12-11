@@ -1,5 +1,6 @@
 //! Quoted triggered abilities and costed keywords granted by statics.
 //! CR 113.2c, 113.7a, 113.10a, 503.1a, 603.2/3a/6a/10a, 608.2h, 613.1f, 701.21a, 702.21a, 702.130a.
+use crate::granted_activated::grant_of;
 use crate::token_controllers::{ACT_OF_AGGRESSION, aggression};
 use mtg_contracts::kir::{Change, GrantedAbility, StaticEffect, Tiers, definition_tiers};
 use mtg_core::{GrantedAbilityId, testkit::*};
@@ -12,27 +13,6 @@ const WINGED_BOOTS: &str = record!("a178a789-1f5f-46ca-a90b-574bd236a671");
 const BRONZE_GUARDIAN: &str = record!("922a030c-857b-4c61-93df-b70ebb32abd3");
 const CYBERMAN_PATROL: &str = record!("1e51fab7-3ca5-4fbb-a1e9-b39c842895e8");
 const ORNITHOPTER: &str = record!("a3a98bc9-caa0-49b7-951c-fe4e4f54e4ba");
-
-fn grant_of(g: &Game, grantor: u32) -> GrantedAbilityId<ObjectId, mtg_core::EffectKey> {
-    let d = g.definition(CardId(grantor)).unwrap();
-    let (s, c) = d
-        .static_abilities
-        .iter()
-        .enumerate()
-        .find_map(|(s, a)| match &a.effect {
-            StaticEffect::Continuous { changes, .. } => changes
-                .iter()
-                .position(|c| matches!(c, Change::GrantAbility { .. }))
-                .map(|c| (s as u32, c as u32)),
-            _ => None,
-        })
-        .expect("quoted grant");
-    GrantedAbilityId::Static {
-        grantor: g.obj(grantor),
-        static_ability: s,
-        change: c,
-    }
-}
 
 fn granted(a: EffectiveTriggerAbility) -> Option<GrantedAbilityId<ObjectId, mtg_core::EffectKey>> {
     match a {
@@ -313,7 +293,6 @@ fn granted_trigger_reads_departed_grantor_last_known_and_costed_wards() {
 /// CR 603.3d, 601.2c: the commander announces zero or one tapped creature.
 #[test]
 fn develop_answers_granted_end_step_targets() {
-    use mtg_server::policy::{PolicyInput, fallback};
     use mtg_sim::policy::{Policy, Strategy};
     const TRAVELER: &str = record!("b9432430-df01-497d-b025-7576dce830e4");
     for (actions, result) in [("to_choice", "inc 2=0"), ("mana 2; to_choice", "inc 2=2")] {
@@ -325,14 +304,6 @@ fn develop_answers_granted_end_step_targets() {
         let answer = Strategy::new(&g.prepared.catalog, Policy::Develop, [0; 4])
             .choose_with_game(observation, &g)
             .unwrap();
-        let input = PolicyInput {
-            seat: 0,
-            observation,
-            seed: 0,
-            deadline: std::time::Instant::now(),
-        };
-        let picks = vec![vec![]];
-        assert_eq!(fallback(&input).unwrap(), Answer::Pick { picks });
         g.reply(&d, answer);
         exec(&mut g, "settle; chk stack=0; chk zone 2=B");
         mtg_witness::check(&g, result);

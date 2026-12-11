@@ -1,5 +1,34 @@
 use super::*;
 
+impl TriggerInstance<'_> {
+    /// CR 114.2, 603.3a: a noncard trigger has no card facts. Check
+    /// the emblem owner and event against its original printed ability.
+    fn validate_noncard_trigger(&self, txn: &RulesTxn) -> Result<bool, String> {
+        match self.ability {
+            EffectiveTriggerAbility::Rule { ability } => {
+                txn.validate_rule_trigger(ability, self.controller, self.witness)?;
+            }
+            EffectiveTriggerAbility::Emblem { emblem, index } => {
+                let definition = txn.emblem_trigger(emblem, index)?;
+                if txn.emblem(emblem)?.owner != self.controller {
+                    return Err("snapshot emblem trigger invariant".into());
+                }
+                validate_trigger_pattern(
+                    txn,
+                    None,
+                    self.controller,
+                    None,
+                    definition,
+                    definition.condition.pattern(),
+                    (self.witness, &self.binding.handle_roles()),
+                )?;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+}
+
 impl RulesTxn {
     #[inline]
     pub(in crate::engine) fn revalidate_trigger_departure(&mut self) -> Result<(), String> {
@@ -61,7 +90,7 @@ impl RulesTxn {
     #[inline]
     pub(super) fn validate_trigger_branch(
         &self,
-        source: ObjectId,
+        source: Option<ObjectId>,
         controller: PlayerId,
         death_controller: Option<PlayerId>,
         arg3: (
@@ -208,8 +237,8 @@ fn validate_trigger_source(
             Some(txn.effective_trigger(key, ability)?)
         }
         EffectiveTriggerAbility::Followup { .. } => None,
-        EffectiveTriggerAbility::Rule { .. } => {
-            return Err("object source on a rule trigger".into());
+        EffectiveTriggerAbility::Rule { .. } | EffectiveTriggerAbility::Emblem { .. } => {
+            return Err("object source on a rule or emblem trigger".into());
         }
     };
     // The source facts are refreshed as last known on departure (CR
@@ -462,6 +491,26 @@ fn validate_trigger_witness(
                 .with_source_choice(Some(&chosen))
         });
     let pattern = linked.as_ref().unwrap_or(definition.condition.pattern());
+    validate_trigger_pattern(
+        txn,
+        Some(source),
+        controller,
+        death_controller,
+        &definition,
+        pattern,
+        evidence,
+    )
+}
+
+fn validate_trigger_pattern(
+    txn: &RulesTxn,
+    source: Option<ObjectId>,
+    controller: PlayerId,
+    death_controller: Option<PlayerId>,
+    definition: &TriggeredAbility,
+    pattern: &EventPattern,
+    evidence: (&TriggerEventWitness, &BTreeSet<EventObjectRole>),
+) -> Result<(), String> {
     let mut alternatives = pattern.alternatives();
     let first = alternatives.next().ok_or("missing trigger event")?;
     let check = |pattern| {
@@ -469,7 +518,7 @@ fn validate_trigger_witness(
             source,
             controller,
             death_controller,
-            (&definition, pattern, evidence),
+            (definition, pattern, evidence),
         )
     };
     let result = check(first);
@@ -482,7 +531,7 @@ fn validate_trigger_witness(
 
 fn validate_trigger_branch(
     txn: &RulesTxn,
-    source: ObjectId,
+    source: Option<ObjectId>,
     controller: PlayerId,
     death_controller: Option<PlayerId>,
     (definition, pattern, (witness, handle_roles)): (
@@ -501,8 +550,8 @@ fn validate_trigger_branch(
     // so a host is any object other than the source itself.
     let identity = |subject: ObjectId| {
         move |r: &Ref| match r {
-            Ref::Source => Some(source),
-            Ref::AttachedTo => (subject != source).then_some(subject),
+            Ref::Source => source,
+            Ref::AttachedTo => source.filter(|&id| id != subject).map(|_| subject),
             _ => None,
         }
     };
@@ -726,7 +775,7 @@ fn validate_trigger_branch(
         } => {
             // CR 603.3a: the controller of the attacking source at the
             // event controls its own attack trigger.
-            if attacker.object == source && attacker.controller != controller {
+            if Some(attacker.object) == source && attacker.controller != controller {
                 return Err("snapshot invalid self-attack trigger controller".into());
             }
             txn.validate_fact_identity(attacker)?;
@@ -798,7 +847,7 @@ fn validate_trigger_branch(
         } => {
             *controller_at_match == controller
                 && txn.valid_target_match(
-                    source,
+                    source.ok_or("missing target observer")?,
                     controller,
                     pattern,
                     Frozen {
@@ -831,7 +880,7 @@ fn validate_trigger_branch(
                     .original_seating
                     .contains(&attacker.default_controller)
                 && *defender != attacker.controller
-                && (attacker.object != source || attacker.controller == controller)
+                && (Some(attacker.object) != source || attacker.controller == controller)
                 && txn
                     .state
                     .rules
@@ -1184,7 +1233,7 @@ fn validate_trigger_branch(
                             && matches!(pattern, EventPattern::Cast { caster, spell, targets_source, target, from, not_from }
                         if player_in(caster, Some(cast.caster), controller)
                             && cast_zone_holds(*from, *not_from, cast.cast_from, controller)
-                            && (!*targets_source || cast.targets.contains(&source))
+                            && (!*targets_source || source.is_some_and(|id| cast.targets.contains(&id)))
                             && (target.is_empty() || cast.target_facts.iter().any(|f| {
                                 f.zone == Zone::Battlefield
                                     && holds(target, Some(&frozen(f)), controller, f.object,
@@ -1261,7 +1310,7 @@ fn validate_trigger_branch(
             txn.validate_fact_identity(object)?;
             object.zone == Zone::Battlefield
                 && object.tapped != *untapped
-                && (object.object != source || object.controller == controller)
+                && (Some(object.object) != source || object.controller == controller)
                 && txn
                     .state
                     .rules
@@ -1280,7 +1329,7 @@ fn validate_trigger_branch(
         } => {
             matches!(pattern, EventPattern::TurnedFaceUp { object: pred }
                     if pred.is_ref(Ref::Source) && identity_holds(pred, *object, &identity(*object)))
-                && *object == source
+                && Some(*object) == source
                 && *at_turn == controller
                 && death_controller.is_none()
         }
@@ -1292,7 +1341,7 @@ fn validate_trigger_branch(
                 && entrant.zone == Zone::Battlefield
                 && matches!(pattern, EventPattern::Enters { object: pred }
                         if (pred.reads_characteristics() || binds_object)
-                            && (entrant.object != source || entrant.controller == controller)
+                            && (Some(entrant.object) != source || entrant.controller == controller)
                             && holds(pred, Some(&frozen(entrant)), controller, entrant.object,
                                 &identity(entrant.object)))
         }
@@ -1817,15 +1866,8 @@ fn check_trigger_entry(
         return Err("snapshot immediate mana trigger on stack".into());
     }
     validate_trigger_grantor(txn, *ability, grantor.as_deref())?;
-    if let EffectiveTriggerAbility::Rule { ability } = *ability {
-        txn.validate_rule_trigger(ability, controller, witness)?;
-        let occurrence = check_trigger_occurrence(
-            txn,
-            event,
-            witness,
-            entry.source,
-            EffectiveTriggerAbility::Rule { ability },
-        );
+    if instance.validate_noncard_trigger(txn)? {
+        let occurrence = check_trigger_occurrence(txn, event, witness, entry.source, *ability);
         if entry.source.is_some()
             || entry.source_facts.is_some()
             || !source_handles.is_empty()
@@ -1834,10 +1876,12 @@ fn check_trigger_entry(
             || entry.cast_from != Zone::Stack
             || entry.source_transforms != 0
             || entry.source_key.is_some()
-            || txn.bound_target_count(entry) != 0
+            || (matches!(ability, EffectiveTriggerAbility::Rule { .. })
+                && txn.bound_target_count(entry) != 0)
             || entry.total_cost.generic != Quantity::zero()
             || !entry.total_cost.colored.is_empty()
-            || entry.paid.as_ref() != Some(&entry.total_cost)
+            || (entry.paid.as_ref() != Some(&entry.total_cost)
+                && (entry.paid.is_some() || txn.program_for(entry)?.targets.is_empty()))
             || trigger_id.0 >= txn.state.rules.next_trigger_id
         {
             return Err("snapshot source-independent trigger invariant".into());
@@ -1981,8 +2025,7 @@ fn validate_trigger_state(txn: &RulesTxn) -> Result<(), String> {
         {
             return Err("snapshot pending trigger identity invariant".into());
         }
-        if let EffectiveTriggerAbility::Rule { ability } = trigger.ability {
-            txn.validate_rule_trigger(ability, trigger.controller, &trigger.witness)?;
+        if instance.validate_noncard_trigger(txn)? {
             if trigger.source.is_some()
                 || trigger.source_facts.is_some()
                 || !trigger.source_handles.is_empty()
@@ -2270,6 +2313,9 @@ fn effective_trigger(
             grant,
         )
         .map(std::borrow::Cow::Borrowed),
+        EffectiveTriggerAbility::Emblem { emblem, index } => txn
+            .emblem_trigger(emblem, index)
+            .map(std::borrow::Cow::Borrowed),
         EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => {
             Err("trigger has no intrinsic definition".into())
         }

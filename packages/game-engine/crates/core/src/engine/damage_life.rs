@@ -129,7 +129,7 @@ impl RulesTxn {
         entry: &StackInstance,
         slot: usize,
         player: PlayerId,
-    ) -> bool {
+    ) -> Result<bool, String> {
         player_target_legal(self, entry, slot, player)
     }
 
@@ -343,17 +343,18 @@ fn player_target_legal(
     entry: &StackInstance,
     slot: usize,
     player: PlayerId,
-) -> bool {
-    txn.program_for(entry).is_ok_and(|p| {
-        p.targets.get(slot).is_some_and(|spec| {
-            matches!(
-                spec.domain,
-                TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
-            ) && txn
-                .eligible_players(&spec.domain, entry.controller)
-                .is_ok_and(|players| players.contains(&player))
-        })
-    })
+) -> Result<bool, String> {
+    let Some(spec) = txn.program_for(entry)?.targets.get(slot).filter(|spec| {
+        matches!(
+            spec.domain,
+            TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer
+        )
+    }) else {
+        return Ok(false);
+    };
+    Ok(txn
+        .eligible_players(&spec.domain, entry.controller)?
+        .contains(&player))
 }
 fn apply_permanent_damage(
     txn: &mut RulesTxn,
@@ -387,20 +388,16 @@ fn entity_legal(txn: &RulesTxn, target: TargetEntity) -> Result<bool, String> {
     }
 }
 fn eligible_entities(txn: &RulesTxn, slot: usize) -> Result<Vec<TargetEntity>, String> {
-    let players = match txn.top() {
-        Ok(entry) => txn.targetable_players(entry.controller)?,
-        Err(_) => txn.live_players(),
-    };
-    let mut out: Vec<TargetEntity> = players
+    let entry = txn.top()?;
+    let mut out: Vec<TargetEntity> = txn
+        .targetable_players(entry.controller)?
         .into_iter()
         .map(|player| TargetEntity::Player { player })
         .collect();
-    if let Ok(entry) = txn.top() {
-        for o in txn.state.rules.objects.values() {
-            let target = TargetEntity::Object { object: o.id };
-            if txn.entity_target_legal(target, entry, slot)? {
-                out.push(target);
-            }
+    for o in txn.state.rules.objects.values() {
+        let target = TargetEntity::Object { object: o.id };
+        if txn.entity_target_legal(target, entry, slot)? {
+            out.push(target);
         }
     }
     Ok(out)

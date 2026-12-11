@@ -187,12 +187,15 @@ impl ResolvingQuotes {
     fn install(site: &QuotedSite<'_>) -> Self {
         let mut quotes = vec![];
         site.tree.visit_steps(|_, effect| {
-            if let ast::Effect::GainAbilities(e) = effect {
-                quotes.extend(e.abilities.iter().filter_map(|grant| match grant {
-                    ast::GainedAbility::Quoted(quoted) => Some(&*quoted.ability),
-                    _ => None,
-                }));
-            }
+            let grants = match effect {
+                ast::Effect::GainAbilities(e) => &e.abilities,
+                ast::Effect::GetEmblem(e) => &e.abilities,
+                _ => return,
+            };
+            quotes.extend(grants.iter().filter_map(|grant| match grant {
+                ast::GainedAbility::Quoted(quoted) => Some(&*quoted.ability),
+                _ => None,
+            }));
         });
         RESOLVING.with(|lowered| lowered.borrow_mut().clear());
         for ability in quotes.into_iter().rev() {
@@ -237,6 +240,49 @@ fn resolving_quote(
     crate::references::resolving_quoted(|| quoted_frame(ability, site))
 }
 
+/// CR 114.4, 113.6: a quoted static ability, which only an emblem's
+/// creation admits; it lowers as a printed static does. A quote inside it,
+/// or a keyword it grants that is a triggered or activated ability, is
+/// refused by name.
+fn quoted_static(
+    ability: &ast::AbilityStatic,
+    site: &QuotedSite<'_>,
+) -> Result<Vec<mtg_contracts::StaticAbility>, Failure> {
+    let ast::AbilityStatic {
+        ability_word: None,
+        effect,
+    } = ability
+    else {
+        return Err(unsupported("static", "static:quoted:ability-word"));
+    };
+    let quoted = |_: &ast::Ability| Err(unsupported("static", "static:quoted:nested-quote"));
+    let keyword = |grant: &ast::GainedAbility, affects: &kir::Scope| match granted_keyword(
+        grant,
+        affects,
+        site.block as u32,
+        site,
+    )? {
+        None => Ok(None),
+        Some(_) => Err(unsupported("static", "static:quoted:keyword-ability")),
+    };
+    let cause = |trigger: &ast::Trigger| match events::pattern(site.card, trigger)? {
+        (event, None) => Ok(event),
+        (_, Some(_)) => Err(unsupported(
+            "static",
+            "static:additional-triggers:gated-cause",
+        )),
+    };
+    lower_static(
+        effect,
+        &StaticSite {
+            quoted: &quoted,
+            keyword: &keyword,
+            block: site.block as u32,
+            cause: &cause,
+        },
+    )
+}
+
 /// The lowered quoted ability a resolving step of the block grants.
 pub(crate) fn resolving_quoted(ability: &ast::Ability) -> Result<QuotedAbility, Failure> {
     RESOLVING
@@ -255,6 +301,9 @@ pub(crate) fn resolving_quoted(ability: &ast::Ability) -> Result<QuotedAbility, 
 
 fn quoted_frame(ability: &ast::Ability, site: &QuotedSite<'_>) -> Result<QuotedAbility, Failure> {
     let quoted = || unsupported("static", "static:modifier:grant:quoted");
+    if let ast::Ability::Static(ability) = ability {
+        return quoted_static(ability, site).map(QuotedAbility::Static);
+    }
     if let ast::Ability::Triggered(triggered) = ability {
         return quoted_trigger(triggered, ability, site).map(QuotedAbility::Triggered);
     }
@@ -933,10 +982,23 @@ fn trigger_limit(limit: Option<&ast::TriggerLimit>) -> Result<bool, Failure> {
     }
 }
 
+/// CR 113.6, 603.7a: refuse the default battlefield zone on a spell card.
+/// A delayed trigger must be created by resolution.
 /// CR 603.2c: a grouped event capped at once each turn has the same first
 /// occurrence as its per-object form. A condition or an event subject read
 /// can distinguish the occurrences and precludes that fold.
-fn limit_trigger(ability: &mut TriggeredAbility, once: bool, grouped: bool) -> Result<(), Failure> {
+fn finish_printed_trigger(
+    ability: &mut TriggeredAbility,
+    once: bool,
+    grouped: bool,
+    spell_kind: bool,
+) -> Result<(), Failure> {
+    if spell_kind && ability.functioning_zone == FunctioningZone::Battlefield {
+        return Err(unsupported(
+            "compose.block",
+            "battlefield trigger on a spell card",
+        ));
+    }
     if grouped
         && (ability.condition.intervening_if().is_some()
             || ability.programs().any(kir::reads_event_subject))
@@ -1306,7 +1368,7 @@ fn compose_face(
             // read apart from its event, before the account table borrows
             // the block.
             let trigger_modifiers = match &mut ability {
-                ast::Ability::Triggered(ability) if !spell_kind => Some(
+                ast::Ability::Triggered(ability) => Some(
                     trigger_limit(ability.limit.as_deref()).map(|once_each_turn| {
                         (
                             once_each_turn,
@@ -2314,7 +2376,7 @@ fn compose_face(
                         .extend(std::iter::repeat_n(label, abilities.len()));
                     definition.triggered.extend(abilities);
                 }
-                ast::Ability::Triggered(ability) if !spell_kind => {
+                ast::Ability::Triggered(ability) => {
                     let ast::AbilityTriggered {
                         ability_word: word,
                         condition,
@@ -2364,7 +2426,12 @@ fn compose_face(
                             |a: &mut TriggeredAbility| &mut a.program,
                         )?;
                         ability.modal = Some(modal);
-                        limit_trigger(&mut ability, once_each_turn, modifiers.grouped)?;
+                        finish_printed_trigger(
+                            &mut ability,
+                            once_each_turn,
+                            modifiers.grouped,
+                            spell_kind,
+                        )?;
                         labels.triggered.push(label);
                         definition.triggered.push(ability);
                         return printed::choices_printed(
@@ -2422,7 +2489,12 @@ fn compose_face(
                     if producer {
                         linked_exile::mark_producer(&mut ability.program.instructions)?;
                     }
-                    limit_trigger(&mut ability, once_each_turn, modifiers.grouped)?;
+                    finish_printed_trigger(
+                        &mut ability,
+                        once_each_turn,
+                        modifiers.grouped,
+                        spell_kind,
+                    )?;
                     labels.triggered.push(label);
                     definition.triggered.push(ability);
                 }

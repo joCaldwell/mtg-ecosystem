@@ -33,20 +33,39 @@ use mtg_contracts::kir::{
     Layer, Scope, SpellAbilityGrant, SpellRuleGift, StaticRule, SubtypeFamily,
 };
 
-/// One battlefield static ability of one incarnation.
+/// One static ability of one incarnation on the battlefield, or of one
+/// emblem in the command zone (CR 114.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::engine) struct StaticKey {
-    pub source: ObjectId,
+    pub source: StaticSource,
     pub index: u32,
 }
+
+/// What has a static ability: a battlefield incarnation, or the emblem
+/// its timestamp names (CR 114.4, 613.7a).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::engine) enum StaticSource {
+    Object(ObjectId),
+    Emblem(u64),
+}
+impl StaticSource {
+    /// The incarnation, unless the source is an emblem.
+    pub(in crate::engine) fn object(self) -> Result<ObjectId, String> {
+        match self {
+            Self::Object(id) => Ok(id),
+            Self::Emblem(_) => Err("emblem static read as an object's".into()),
+        }
+    }
+}
 impl StaticKey {
-    /// The grant this static's `change`th change makes.
-    pub(in crate::engine) fn grant(self, change: u32) -> GrantKey {
-        GrantKey::Static {
-            grantor: self.source,
+    /// The grant this static's `change`th change makes. An emblem grants
+    /// no quoted ability (`kir::emblem_static_supported`).
+    pub(in crate::engine) fn grant(self, change: u32) -> Result<GrantKey, String> {
+        Ok(GrantKey::Static {
+            grantor: self.source.object()?,
             static_ability: self.index,
             change,
-        }
+        })
     }
 }
 
@@ -423,7 +442,7 @@ fn indexed_battlefield_statics<'a>(
                     (
                         source,
                         StaticKey {
-                            source: source.id,
+                            source: StaticSource::Object(source.id),
                             index: index as u32,
                         },
                         &a.effect,
@@ -436,9 +455,13 @@ fn any_static_change(
     sources: Option<&[CardId]>,
     pred: impl Fn(&Change) -> bool,
 ) -> bool {
-    txn.indexed_battlefield_statics(sources).any(|(_, _, e)| {
-            matches!(e, StaticEffect::Continuous { changes, .. } if changes.iter().any(&pred))
-        })
+    let changes = |e: &StaticEffect| matches!(e, StaticEffect::Continuous { changes, .. } if changes.iter().any(&pred));
+    // An unreadable emblem may change anything; its reader reports it.
+    txn.indexed_battlefield_statics(sources)
+        .any(|(_, _, e)| changes(e))
+        || txn
+            .emblem_statics()
+            .map_or(true, |statics| statics.iter().any(|(_, _, e)| changes(e)))
 }
 fn land_type_setters(txn: &RulesTxn, sources: Option<&[CardId]>) -> bool {
     txn.any_static_change(sources, |c| {
@@ -777,7 +800,7 @@ fn spell_granted_triggers(
             )
             && nth_cast(txn, grant, entry.id, caster, source.controller)?
         {
-            grants.push((key.grant(0), &grant.ability));
+            grants.push((key.grant(0)?, &grant.ability));
         }
     }
     Ok(grants)
@@ -991,14 +1014,14 @@ fn ability_rows<'a>(
     {
         // CR 613.7m: simultaneous sources go in APNAP order (one
         // controller's ties are rejected at stabilization).
-        let rank = u64::from(txn.current(key.source).map_or(0, |o| o.keyword_rank)) << 1;
+        let rank = u64::from(txn.source_rank(key.source)) << 1;
         match change {
             Change::AddKeywords { keywords } => {
                 rows.push(((timestamp, 0, rank | 1), AbilityRow::Grant(keywords)))
             }
             Change::GrantAbility { ability } => rows.push((
                 (timestamp, 0, rank | 1),
-                AbilityRow::GrantAbility(key.grant(change_index), ability),
+                AbilityRow::GrantAbility(key.grant(change_index)?, ability),
             )),
             Change::RemoveKeywords { keywords } => {
                 rows.push(((timestamp, 0, rank), AbilityRow::Remove(keywords)))
