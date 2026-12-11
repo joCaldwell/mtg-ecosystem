@@ -2444,11 +2444,18 @@ pub(crate) fn lower_target_filter(
             atom => atoms.push(atom),
         }
     }
+    // CR 601.2c, 608.2b: a bound may read the source's own stat, measured
+    // as the target is chosen and again at resolution.
     let mut properties = listed(&filter.properties, "properties")?
         .iter()
-        .map(lower_fixed_property)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| operand("target_filter", "properties"))?;
+        .map(|property| {
+            lower_fixed_property(property).or_else(|_| {
+                source_stat(&property.comparison.value)
+                    .ok_or_else(|| operand("target_filter", "properties"))
+                    .and_then(|value| measured_property(property, value))
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     // Stat bounds keep their place at the front of the predicate.
     properties.append(&mut atoms);
     let mut atoms = properties;
@@ -3435,29 +3442,39 @@ pub(crate) fn lower_x_binding(
         ast::Amount::PlayerCount(count) => lower_player_count(count, context, vars).map(Some),
         // CR 208.3, 202.3: the source's own power, toughness or mana value
         // as the reading step is performed.
-        ast::Amount::Attribute(attribute)
-            if matches!(
-                *attribute.of,
-                ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
-            ) =>
-        {
-            use ast::PropertyConstraintProperty as Property;
-            let stat = match attribute.attribute {
-                Property::Power => kir::Stat::Power,
-                Property::Toughness => kir::Stat::Toughness,
-                Property::ManaValue => kir::Stat::ManaValue,
-                _ => return Err(operand("bindings", "attribute")),
-            };
-            Ok(Some(Amount::StatOf {
-                object: Ref::Source,
-                stat,
-            }))
-        }
+        amount @ ast::Amount::Attribute(_) => source_stat(amount)
+            .map(Some)
+            .ok_or_else(|| operand("bindings", "attribute")),
         amount @ (ast::Amount::CastCount(_)
         | ast::Amount::LifeChange(_)
         | ast::Amount::ManaSpent(_)) => lower_history_amount(amount, "bindings").map(Some),
         other => Err(operand("bindings", variant(other))),
     }
+}
+
+/// CR 208.3, 202.3: "this creature's power", toughness or mana value: the
+/// source's own stat, current or last known.
+fn source_stat(amount: &ast::Amount) -> Option<Amount> {
+    use ast::PropertyConstraintProperty as Property;
+    let ast::Amount::Attribute(attribute) = amount else {
+        return None;
+    };
+    if !matches!(
+        *attribute.of,
+        ast::ObjectRef::SelfObject(_) | ast::ObjectRef::This(_)
+    ) {
+        return None;
+    }
+    let stat = match attribute.attribute {
+        Property::Power => kir::Stat::Power,
+        Property::Toughness => kir::Stat::Toughness,
+        Property::ManaValue => kir::Stat::ManaValue,
+        _ => return None,
+    };
+    Some(Amount::StatOf {
+        object: Ref::Source,
+        stat,
+    })
 }
 
 /// CR 119.3, 601.2h, 903.8: a number read from committed history
