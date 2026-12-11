@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GameSurface, PlayTable, TableAction, TableActionGroup, TableActionNote, TableActions, TableKeep, TableMulligan, TableSetAside } from "@multiverse/game-ui";
 import type { DeckState, PlaytestAction, PlaytestView, Zone } from "../../api/client.ts";
+import { useTokenPrintings } from "../../api/useTokenPrintings.ts";
 import { faceOf } from "../../domain/table.ts";
 import { pressesFocusedControl, useHotkeys, useLocalStorage, useToast } from "../../ui/index.ts";
 import { CountPrompt } from "./CountPrompt.tsx";
@@ -250,7 +251,10 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   useEffect(() => { if (focus !== null && !focusValid) setFocus(null); }, [focus, focusValid]);
   // A seat that left the game (or an undo that removed it) makes no tokens.
   const token = tokenSeat !== null && playing && (tokenSeat === 0 || opponentsOf(v)[tokenSeat - 1]?.defeated_turn === null) ? tokenSeat : null;
-  const play = playtestActions(v, act, { viewing: viewer, openViewer, openLibrary, openToken, tokenFor: token, askAttack, chooseDeck }, boardShown ? focusSeat : side, side);
+  // Each card's own tokens, for its menu's Create token.
+  const printings = useTokenPrintings(useMemo(() => [...new Set(Object.values(f.objects).flatMap((o) => o.token ? [] : [o.oracle_id]))], [f.objects]));
+  const play = playtestActions(v, act, { viewing: viewer, openViewer, openLibrary, openToken, tokenFor: token, askAttack, chooseDeck,
+    tokensOf: (oracleId) => printings.get(oracleId) }, boardShown ? focusSeat : side, side);
   /** Shows a seat by its number, or yours with 0. */
   const showSeat = (seat: number) => () => {
     if (seat === 0) setFocus(null);
