@@ -2747,6 +2747,7 @@
             "description": "CR 608.2h: the one member an enclosing [`PlayerExpr::Where`] binds\nwhile its condition is tested. No other node binds it.",
             "properties": {
               "bound_var": {
+                "additionalProperties": false,
                 "properties": {
                   "id": {
                     "format": "uint32",
@@ -10529,6 +10530,7 @@
             "description": "CR 608.2h: the one member an enclosing [`PlayerExpr::Where`] binds\nwhile its condition is tested. No other node binds it.",
             "properties": {
               "bound_var": {
+                "additionalProperties": false,
                 "properties": {
                   "id": {
                     "format": "uint32",
@@ -19175,6 +19177,7 @@
             "description": "CR 608.2h: the one member an enclosing [`PlayerExpr::Where`] binds\nwhile its condition is tested. No other node binds it.",
             "properties": {
               "bound_var": {
+                "additionalProperties": false,
                 "properties": {
                   "id": {
                     "format": "uint32",
@@ -27527,6 +27530,7 @@
             "description": "CR 608.2h: the one member an enclosing [`PlayerExpr::Where`] binds\nwhile its condition is tested. No other node binds it.",
             "properties": {
               "bound_var": {
+                "additionalProperties": false,
                 "properties": {
                   "id": {
                     "format": "uint32",
@@ -43615,6 +43619,7 @@
             "description": "CR 608.2h: the one member an enclosing [`PlayerExpr::Where`] binds\nwhile its condition is tested. No other node binds it.",
             "properties": {
               "bound_var": {
+                "additionalProperties": false,
                 "properties": {
                   "id": {
                     "format": "uint32",
