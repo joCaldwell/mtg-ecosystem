@@ -596,7 +596,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     if (!request || !asked || !draft || !binding || passing || forcing || catching) return setupRow();
     const title = decisionTitle(asked);
     const instruction = explanation?.instruction?.text ?? null;
-    const ballots = asked.reason.reason === 'choose_value' && asked.reason.kind === 'vote' ? voteProgress(view) : null;
+    const ballots = asked.reason.reason === 'choose_value' && asked.reason.kind === 'vote' ? voteProgress(view, chipNames) : null;
     if (running) return runRow(running);
     if (pairing) return pairRow();
     if (sources || payStack || asked.shape.shape === 'pay') return payRow(title, instruction);

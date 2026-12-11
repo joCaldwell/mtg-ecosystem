@@ -2,7 +2,7 @@ import type { Observation } from '@multiverse/game-server-sdk';
 import type { PlayFace, PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
 import { facePair } from '@multiverse/game-ui/badges';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
-import { faceOf, printedCards, publicZoneImages, seatTones, type CardImages, type TokenPrintings, type View } from './live-play.ts';
+import { faceOf, printedCards, publicZoneImages, seatHandle, seatTones, type CardImages, type TokenPrintings, type View } from './live-play.ts';
 
 /* The live table's log, read from the committed views this page saw. The wire
  * carries no event log (PermittedView), so each line is the difference between
@@ -167,12 +167,13 @@ function advance(log: LiveLog, cursor: string, view: View): LiveLog {
 }
 
 /** While a vote is open its record is last, even on a fresh resume. */
-export function voteProgress(view: View): string | null {
+export function voteProgress(view: View, names: ReadonlyMap<string, string>): string | null {
   const vote = view.votes?.at(-1);
   if (!vote?.ballots?.length) return null;
   return vote.ballots.flatMap(({ voter, choice }) => {
     const option = vote.options[choice];
-    return option === undefined ? [] : [`Seat ${voter + 1} → ${option}`];
+    const name = names.get(seatHandle(voter)) ?? `Seat ${voter + 1}`;
+    return option === undefined ? [] : [`${name} → ${option}`];
   }).join(' · ') || null;
 }
 
