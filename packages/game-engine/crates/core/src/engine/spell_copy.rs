@@ -850,14 +850,14 @@ fn target_alternatives(
     match spec.domain {
         TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => {
             candidates.extend(
-                txn.eligible_players(&spec.domain, controller)
+                txn.eligible_players(&spec.domain, controller)?
                     .into_iter()
                     .map(|player| Candidate::Player { player }),
             );
         }
         TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
             candidates.extend(
-                txn.live_players()
+                txn.targetable_players(controller)?
                     .into_iter()
                     .map(|player| Candidate::Player { player }),
             );

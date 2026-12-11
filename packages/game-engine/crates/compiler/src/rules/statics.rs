@@ -635,7 +635,7 @@ pub(crate) fn lower_static(
         S::AlternativeActivationCost(_) => return Err(gap("alternative-activation-cost")),
         S::PaymentRestriction(_) => return Err(gap("payment-restriction")),
         S::VariableConstraints(_) => return Err(gap("variable-constraints")),
-        S::PlayerAbilities(_) => return Err(gap("player-abilities")),
+        S::PlayerAbilities(x) => player_keywords(x)?,
         // CR 303.4, 613.1b: "You control enchanted …" is the Aura's
         // layer-2 effect; "you" is the Aura's controller.
         S::Control(x) => {
@@ -2017,6 +2017,28 @@ fn declaration_set(what: &ast::ObjectRef) -> Result<kir::Pred, Failure> {
 
 fn declaration_filter(filter: &ast::ObjectFilter) -> Result<kir::Pred, Failure> {
     lower_declaration_filter(filter).map_err(|e| gap(&format!("scope:{}", e.reason)))
+}
+
+/// CR 702.11c, 702.18a: "You have hexproof" / "Players have shroud". Only
+/// hexproof and shroud have a player runtime; any other player keyword,
+/// "hexproof from" included, is refused by name.
+fn player_keywords(value: &ast::StaticEffectPlayerAbilities) -> Result<StaticAbility, Failure> {
+    let keywords = value
+        .abilities
+        .iter()
+        .map(|grant| match keyword(grant)? {
+            k @ (KeywordAbility::Hexproof | KeywordAbility::Shroud) => Ok(k),
+            other => Err(gap(&format!("player-abilities:{other:?}"))),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rule(
+        FunctioningZone::Battlefield,
+        StaticRule::PlayerKeywords {
+            player: player(&value.who)?,
+            keywords,
+        },
+        None,
+    ))
 }
 
 /// CR 101.2: a rule about what players can or can't do. "Can't" rules
