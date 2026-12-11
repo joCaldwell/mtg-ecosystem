@@ -3709,6 +3709,7 @@ $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controlle
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,handle,keywords,marked_damage,names,oracle_id,owner,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,handle,loyalty_counters,loyalty_used_this_turn,marked_damage,names,oracle_id,owner,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,plus_one_counters,tapped,zone}
+$.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,statics,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,tapped,zone}
 $.state.visibility[].last_view.objects[].attack_ready: bool
 $.state.visibility[].last_view.objects[].characteristics {basic,color_identity,colors,kind,legendary,loyalty,mana_cost,power,subtypes,toughness}
@@ -3763,6 +3764,9 @@ $.state.visibility[].last_view.objects[].names[]: string
 $.state.visibility[].last_view.objects[].oracle_id: string
 $.state.visibility[].last_view.objects[].owner: number
 $.state.visibility[].last_view.objects[].plus_one_counters: string
+$.state.visibility[].last_view.objects[].statics[] {index,text}
+$.state.visibility[].last_view.objects[].statics[].index: number
+$.state.visibility[].last_view.objects[].statics[].text: string
 $.state.visibility[].last_view.objects[].tapped: bool
 $.state.visibility[].last_view.objects[].token {keywords,name}
 $.state.visibility[].last_view.objects[].token.keywords: []

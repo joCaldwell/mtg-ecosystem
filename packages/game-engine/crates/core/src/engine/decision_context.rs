@@ -50,7 +50,7 @@ impl RulesTxn {
 
     /// The granting static's printed line, named by its source.
     #[inline]
-    fn granted_line(
+    pub(in crate::engine) fn granted_line(
         &self,
         grant: ability_layers::GrantKey,
         key: Option<copiable_identity::ValuesKey>,

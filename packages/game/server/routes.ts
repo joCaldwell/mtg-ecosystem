@@ -1,5 +1,6 @@
 import { ServiceError, type ApplicationRequest } from "@mtg-ecosystem/deck-builder/application";
 import type { createGameCoordinator } from "./games.ts";
+import type { SeatChoice } from "../shared/contracts.ts";
 import { gzipSync } from "node:zlib";
 /** Gzip (RFC 9110 §8.4.1.3) when the client accepts it: a page of views shrinks many-fold. */
 function gzipped(accept: string | undefined, body: string): Buffer | null {
@@ -21,6 +22,15 @@ function server(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "string" || !/^[a-f0-9]{32}$/.test(value)) throw new ServiceError("That server is no longer connected to your account.", 404);
   return value;
+}
+/** Four seats: the human's deck first, then each bot's deck or precon. */
+function seats(value: unknown): SeatChoice[] {
+  if (!Array.isArray(value) || value.length !== 4) throw new ServiceError("Choose a deck for each of the four seats.");
+  return value.map((seat, index) => {
+    if (index > 0 && seat && typeof seat === "object" && "precon" in seat) return { precon: num(seat.precon, "precon", 1) };
+    if (!seat || typeof seat !== "object") throw new ServiceError("Choose a deck for each of the four seats.");
+    return { deck_id: num(seat.deck_id, "deck_id", 1), revision: num(seat.expected_revision, "expected_revision") };
+  });
 }
 export async function handleGameRequest(games: ReturnType<typeof createGameCoordinator>, { req, res, url, actor, json, readJson, readRequestBody }: ApplicationRequest): Promise<void> {
   const nativePath = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})\/native\/(client-config\.json|presentation\/[a-f0-9]{64}\.json|v1\/.*)$/);
@@ -55,8 +65,9 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
   }
   const body = req.method === "POST" ? await readJson(req) : {};
   const match = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})(\/(resume|seat|end))?$/);
-  if (req.method === "POST" && url.pathname === "/api/games/admission") return json(200, { admission: await games.admission(actor, num(body.deck_id, "deck_id", 1), num(body.expected_revision, "expected_revision"), server(body.server_id)) });
-  if (req.method === "POST" && url.pathname === "/api/games") return json(200, await games.launch(actor, num(body.deck_id, "deck_id", 1), num(body.expected_revision, "expected_revision"), body.request_id, server(body.server_id)));
+  if (req.method === "POST" && url.pathname === "/api/games/admission") return json(200, { admission: await games.admission(actor, seats(body.seats), server(body.server_id)) });
+  if (req.method === "POST" && url.pathname === "/api/games") return json(200, await games.launch(actor, seats(body.seats), body.request_id, server(body.server_id)));
+  if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: games.precons() });
   if (req.method === "GET" && url.pathname === "/api/games") return json(200, { games: await games.list(actor) });
   // The owner's self-hosted servers: status and games; pause and restart.
   if (req.method === "GET" && url.pathname === "/api/games/servers") return json(200, await games.servers(actor));

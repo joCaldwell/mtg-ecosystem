@@ -1,6 +1,6 @@
 import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
 import { commanderDamageBadge, commanderTaxMark, counterBadge, facePair } from '@multiverse/game-ui/badges';
-import type { PlayBadge, PlayCard, PlayFace, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
+import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { liveEffects, type EffectNames } from './live-effects.ts';
 import { livePool } from './live-mana.ts';
@@ -195,6 +195,8 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     return {
       id: seatHandle(player.player), name: name(player.player), ...commander(player.player), life: player.life, counters: badges(player), damage: damage(player.player),
       designations: designations(player), cards: rows.flat().flatMap((lane) => lane.cards), battlefield: rows,
+      // A command zone is public (CR 408.2): shown in the rail with this seat's board.
+      zones: [{ ...zone(`command:${seatHandle(player.player)}`, 'Command', inZone('command', player.player)), seat: seatHandle(player.player) }],
       tone: tones.get(player.player)!, active: view.active === player.player, ...(i < 5 ? { hint: String(i + 1) } : {}),
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
       ...(player.status === 'left' ? { out: { label: `${name(player.player)} left the game`, short: `Seat ${player.player + 1}, out` } } : {}),
@@ -228,15 +230,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     pileCards.set(`${prefix}graveyard`, yard.map(card).reverse());
     pileCards.set(`${prefix}exile`, exiled.map(card));
     const own = seat ? { seat } : {};
-    // Another player's command zone is public (CR 408.2): a pile on their
-    // board, as the viewer's own is a zone beside the hand.
-    const command = seat ? inZone('command', player.player) : [];
-    if (seat) pileCards.set(`${prefix}command`, command.map(card));
     return [
       { id: `${prefix}library`, label: 'Library', count: player.library_count, ...own },
       { id: `${prefix}graveyard`, label: 'Graveyard', count: yard.length, top: top ? card(top) : null, ...own },
       { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: exiled.length === 1 ? card(exiled[0]!) : null, ...own },
-      ...(seat ? [{ id: `${prefix}command`, label: 'Command zone', count: command.length, top: command[0] ? card(command[0]) : null, seat }] : []),
     ];
   };
   const seatPiles = new Map(others.map((player) => {
@@ -262,7 +259,14 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     },
     card: (handle) => aliases.get(handle) ?? handle,
   };
-  const effects = liveEffects(view.effects ?? [], names);
+  // Each permanent's printed static lines (CR 604.1), listed after the
+  // effects in force; a row never claims its condition holds.
+  const statics: PlayEffect[] = view.objects.flatMap((object) => (object.statics ?? []).map((line) => {
+    const face = faceOf(object, printed, images);
+    return { id: `${object.handle}:static:${line.index}`, text: line.text, ends: 'ongoing' as const, endsLabel: 'Static abilities', duration: 'printed',
+      source: { name: face.name, image: face.image ?? null, id: aliases.get(object.handle) ?? object.handle } };
+  }));
+  const effects = [...liveEffects(view.effects ?? [], names), ...statics];
   return {
     player: {
       id: seatHandle(view.viewer), name: name(view.viewer), ...commander(view.viewer), life: viewer?.life ?? '0', counters: viewer ? badges(viewer) : [],
@@ -303,11 +307,18 @@ const RESTRICTION_WORDS: Record<string, string> = {
 function objectState(object: VisibleObject, name: (player: number) => string): string[] {
   const live = object.zone.zone === 'battlefield' || object.zone.zone === 'stack';
   const keywords = live ? keywordText(object.keywords ?? []) : null;
+  // Core's granting lines (CR 113.10a); a count by kind while any lacks one.
+  const grants = object.granted_abilities ?? [];
+  // Identical lines (two grantors of one name) show once, counted.
+  const said = new Map<string, number>();
+  for (const grant of grants) if (grant.text) said.set(grant.text, (said.get(grant.text) ?? 0) + 1);
+  const lines = [...said].map(([text, n]) => n > 1 ? `${text} (×${n})` : text);
   const granted = new Map<string, number>();
-  for (const grant of object.granted_abilities ?? []) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
+  if ([...said.values()].reduce((a, n) => a + n, 0) < grants.length) for (const grant of grants) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
   const choice = object.entry_selection;
   return [
     keywords ? `Keywords now: ${keywords}` : null,
+    ...(granted.size ? [] : lines),
     granted.size ? `Granted: ${[...granted].map(([kind, n]) => `${n} ${kind} ${n === 1 ? 'ability' : 'abilities'}`).join(', ')}` : null,
     ...(object.restrictions ?? []).map((restriction) => RESTRICTION_WORDS[restriction] ?? words(restriction)),
     object.activation_ban === 'all' ? "Its activated abilities can't be activated"

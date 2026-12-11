@@ -107,6 +107,6 @@ export function validRemoteSeat(bytes: string, game: GameRecord, humanOrigin: st
   try {
     const seat = parseSeatBootstrap(bytes);
     return seat.viewer === 0 && seat.match_id === game.id && seat.server_origin === humanOrigin && seat.engine_build_id === game.identity.engine_build_id
-      && seat.server_build_id === game.identity.server_build_id && seat.catalog_sha256 === game.identity.catalog_sha256;
+      && seat.server_build_id === game.identity.server_build_id && seat.catalog_sha256 === game.catalog_sha256;
   } catch { return false; }
 }
