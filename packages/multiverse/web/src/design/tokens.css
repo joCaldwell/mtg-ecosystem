@@ -8,7 +8,7 @@
      cut    (red)    — a card going out; a rule that fails; a reject
      warn   (amber)  — off target, missing, draft
      brand  (gold)   — primary actions, current location and deck statistics
-     sel    (ivory)  — selection, focus and what waits
+     sel    (ivory)  — selection, navigation focus and what waits
    No colour means "agent": agents are named in words beside a square glyph
    (ui/Byline). Nothing interactive is blue; --mana-u is a mana colour only. */
 
@@ -92,16 +92,19 @@
   --warn-bg: rgba(226, 168, 75, 0.06);
   --warn-line: rgba(226, 168, 75, 0.32);
   /* Ivory. A selection is a quiet 4% tint (above it, nested agent and cut
-     text would drop below 4.5:1); focus is the solid ivory. */
+     text would drop below 4.5:1). */
   --sel: #f2efe6;
   --sel-bg: rgba(242, 239, 230, 0.04);
-  /* A focused input's soft ring outside its ivory border. */
-  --focus-halo: rgba(242, 239, 230, 0.14);
 
   /* Gold leaf. Keep colour on the action, the current location and the
      data itself. Only a deck title gets a wash, fading out before the art. */
   --brand: #ffd474;
   --brand-deep: #cc8936;
+  /* Editable fields have a quieter edge than solid actions. Compound
+     controls draw it inside the wrapper so the layout stays fixed. */
+  --field-focus-line: color-mix(in srgb, var(--brand) 60%, var(--surface));
+  --field-focus-halo: 0 0 0 2px color-mix(in srgb, var(--brand) 8%, transparent);
+  --field-focus-ring: inset 0 0 0 1px var(--field-focus-line), var(--field-focus-halo);
   --indicator: var(--brand);
   --curve-bar: var(--brand);
   --type-bar: var(--brand-deep);

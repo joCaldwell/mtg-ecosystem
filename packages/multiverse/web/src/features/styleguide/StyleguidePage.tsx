@@ -31,6 +31,7 @@ const SURFACES: Token[] = [
 const ACCENTS: Token[] = [
   { name: "--action", note: "Primary buttons and links" },
   { name: "--action-hover", note: "Primary action on hover" },
+  { name: "--field-focus-line", note: "Focused text, search and number fields" },
   { name: "--indicator", note: "Active tabs and phone navigation" },
   { name: "--deck-title-wash", note: "Expanded and folded deck headers" },
   { name: "--curve-bar", note: "Mana curve" },
@@ -49,7 +50,7 @@ const MEANINGS: Array<{ name: string; means: string; use: string }> = [
   { name: "add", means: "Coming in, passing, accepted", use: "proposed add, a passing check, Accept" },
   { name: "cut", means: "Going out, failing, rejected", use: "proposed cut, a rule violation, Reject" },
   { name: "warn", means: "Off target, missing, provisional", use: "slot under target, incomplete deck" },
-  { name: "sel", means: "The owner's selection and focus (ivory)", use: "selected rows, focus ring, focused field" },
+  { name: "sel", means: "Selection and navigation focus (ivory)", use: "selected rows, button and link focus" },
 ];
 
 const MANA: Token[] = [

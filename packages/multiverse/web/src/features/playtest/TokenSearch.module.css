@@ -24,7 +24,7 @@
   font-size: var(--text-sm);
 }
 .input::placeholder { color: var(--faint); }
-.input:focus-visible { outline: var(--focus-width) solid var(--sel); outline-offset: 1px; }
+.input:focus-visible { outline: var(--focus-width) solid var(--field-focus-line); outline-offset: 1px; }
 .results {
   min-block-size: 0;
   max-block-size: 24rem;
