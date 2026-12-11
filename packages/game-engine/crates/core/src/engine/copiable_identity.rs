@@ -451,6 +451,20 @@ impl RulesTxn {
         key_oracle_id(self, key)
     }
 
+    /// The printed card whose Related Card Objects list a recipe token
+    /// (Scryfall `all_parts`): the card whose program created it (its
+    /// origin's key, CR 111.1, 113.7a), or, for a token made by a recipe
+    /// token, that token's creator. A copy of a recipe token names its
+    /// original's (CR 707.2). A key names face-up values only (CR 708.2), so
+    /// a face-down creator names none. Display only (CR 203.1).
+    #[inline]
+    pub(crate) fn token_creator_oracle_id<'t>(
+        &'t self,
+        token: &'t tokens::TokenIdentity,
+    ) -> Result<Option<String>, String> {
+        token_creator_oracle_id(self, token)
+    }
+
     /// CR 707.2, 707.3, 708.2: the Oracle ID of the printed card a copy made
     /// from `values` shows, read from that one copiable-values read. Values
     /// from no card (face down) name none. Values from a token name what
@@ -554,6 +568,36 @@ fn copied_oracle_id(
 }
 fn key_oracle_id(txn: &RulesTxn, key: ValuesKey) -> Result<Option<String>, String> {
     card_oracle_id(txn, Some(key.card))
+}
+fn token_creator_oracle_id<'t>(
+    txn: &'t RulesTxn,
+    mut token: &'t tokens::TokenIdentity,
+) -> Result<Option<String>, String> {
+    // Earlier tokens only, so the walk ends; iterative for long chains.
+    loop {
+        let next = match &token.spec {
+            tokens::TokenTemplate::Created(_) | tokens::TokenTemplate::Predefined { .. } => {
+                let Some(origin) = &token.origin else {
+                    return Ok(None);
+                };
+                match txn.state.rules.tokens.get(&origin.key.card) {
+                    Some(maker) if maker.spec.copied_oracle_id().is_none() => maker,
+                    _ => return key_oracle_id(txn, origin.key),
+                }
+            }
+            tokens::TokenTemplate::TokenCopy {
+                original,
+                original_face_down: false,
+                original_copy: None,
+                copied_oracle_id: None,
+            } => match txn.state.rules.tokens.get(&original.card) {
+                Some(prior) => prior,
+                None => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        token = next;
+    }
 }
 
 fn card_oracle_id(txn: &RulesTxn, card: Option<CardId>) -> Result<Option<String>, String> {

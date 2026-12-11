@@ -35696,6 +35696,13 @@
       "VisibleToken": {
         "additionalProperties": false,
         "properties": {
+          "creator_oracle_id": {
+            "description": "The printed card whose Related Card Objects list this recipe token\n(Scryfall `all_parts`, https://scryfall.com/docs/api/cards#related-card-objects),\nso a client can show that token printing. Omitted for a copy of a card\n(see `copied_oracle_id`), a face-down token, or no known creator.\nDisplay only (CR 203.1).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "keywords": {
             "items": {
               "$ref": "#/definitions/KeywordAbility"
@@ -51968,6 +51975,13 @@
       "VisibleToken": {
         "additionalProperties": false,
         "properties": {
+          "creator_oracle_id": {
+            "description": "The printed card whose Related Card Objects list this recipe token\n(Scryfall `all_parts`, https://scryfall.com/docs/api/cards#related-card-objects),\nso a client can show that token printing. Omitted for a copy of a card\n(see `copied_oracle_id`), a face-down token, or no known creator.\nDisplay only (CR 203.1).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "keywords": {
             "items": {
               "$ref": "#/definitions/KeywordAbility"
