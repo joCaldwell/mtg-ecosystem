@@ -3,35 +3,82 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <!-- The brand mark (src/app/BrandMark.tsx), dark on light tabs and light on dark. -->
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0.5 0.8 24.6 23.2'%3E%3Cstyle%3E.c%7Bfill:%23111;stroke:%23111%7D%40media (prefers-color-scheme:dark)%7B.c%7Bfill:%23f5f5f5;stroke:%23f5f5f5%7D%7D%3C/style%3E%3Cdefs%3E%3Cmask id='m' maskUnits='userSpaceOnUse'%3E%3Crect x='-10' y='-10' width='44' height='44' fill='white'/%3E%3Crect x='2' y='8.5' width='10' height='14' rx='1.6' fill='black' stroke='black' stroke-width='2.6'/%3E%3C/mask%3E%3C/defs%3E%3Crect class='c' x='9' y='2.8' width='14' height='10' rx='1.6' fill='none' style='fill:none' stroke-width='1.8' mask='url(%23m)'/%3E%3Crect class='c' x='2' y='8.5' width='10' height='14' rx='1.6' style='stroke:none'/%3E%3C/svg%3E" />
+    <link rel="icon" type="image/svg+xml" href="/src/design/mark.svg" />
     <title>Multiverse</title>
     <!-- Start the session check while the app downloads; transport.ts's GET matches it. -->
     <link rel="preload" href="/api/session" as="fetch" crossorigin="anonymous" />
-    <!-- The first paint: the brand mark's back card tapping (BrandMark.tsx's geometry) on the
-         app's --bg, --text and --faint. ui/Loading.tsx fades it once nothing is loading. -->
+    <!-- The splash is visible before JS loads. Loading.tsx removes it, but the
+         shared SVG definitions stay for subsequent in-page waits. -->
     <style>
       html, body { margin: 0; background: #000; }
       #boot { position: fixed; inset: 0; z-index: 2147483647; display: grid; place-content: center; justify-items: center; gap: 14px;
         background: #000; transition: opacity .25s ease-out; }
       #boot[data-done] { opacity: 0; pointer-events: none; }
       #boot > * { animation: boot-in .3s ease-out .12s both; }
-      #boot svg { width: 60px; height: auto; overflow: visible; color: #f5f5f5; }
+      #boot svg { width: 60px; height: auto; overflow: visible; }
       #boot span { color: #a6a6a6; font: 500 15px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: .02em; }
-      .boot-tap { transform-box: fill-box; transform-origin: center; animation: boot-tap 1.8s cubic-bezier(.5, 0, .2, 1) infinite; }
       @keyframes boot-in { from { opacity: 0; } }
-      @keyframes boot-tap { 0%, 10%, 100% { transform: rotate(-90deg); } 45%, 70% { transform: rotate(0); } }
-      @media (prefers-reduced-motion: reduce) { #boot, #boot * { animation: none !important; transition: none !important; } }
+
+      /* Mirror the same opening around a pivot just below the stack. */
+      .mv-fan .wing, .mv-fan .front, #boot .star, #boot .shine { animation: 1.8s cubic-bezier(.65, 0, .35, 1) infinite; }
+      .mv-fan .wing { transform-origin: 50px 83px; transform: rotate(24deg); animation-name: mv-open; }
+      .mv-fan .left { scale: -1 1; }
+      .mv-fan .front { animation-name: mv-lift; }
+      #boot .star { animation-name: mv-spin; }
+      #boot .shine { transform: translateX(-55px); animation-name: mv-glint; }
+      @keyframes mv-glint {
+        0%, 20% { transform: translateX(-55px); }
+        56%, 100% { transform: translateX(55px); }
+      }
+      @keyframes mv-open {
+        0%, 5%, 95.5%, 100% { transform: translateY(1.5px) rotate(0); }
+        39.3% { transform: rotate(25.44deg); }
+        51.8%, 67.55% { transform: rotate(24deg); }
+      }
+      @keyframes mv-lift {
+        0%, 95.5%, 100% { transform: translateY(4.5px); }
+        19% { transform: translateY(-2px); }
+        42%, 67.55% { transform: translateY(0); }
+      }
+      @keyframes mv-spin {
+        0%, 11.5% { transform: rotate(0); }
+        39.4% { transform: rotate(175deg) scale(1.14); }
+        52.5%, 100% { transform: rotate(180deg); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot, #boot *, .mv-fan * { animation: none !important; transition: none !important; }
+      }
     </style>
   </head>
   <body>
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <defs>
+        <linearGradient id="mv-glint">
+          <stop stop-color="white" stop-opacity="0"/>
+          <stop offset=".5" stop-color="white" stop-opacity=".65"/>
+          <stop offset="1" stop-color="white" stop-opacity="0"/>
+        </linearGradient>
+        <clipPath id="mv-clip"><use href="#mv-face"/></clipPath>
+        <linearGradient id="mv-gold" x2="0" y2="1">
+          <stop stop-color="#ffd474"/><stop offset=".333" stop-color="#ffe5aa"/>
+          <stop offset=".667" stop-color="#f2bb5c"/><stop offset="1" stop-color="#ad6925"/>
+        </linearGradient>
+        <rect id="mv-card" x="28.5" y="5" width="43" height="63" rx="5.5" fill="url(#mv-gold)"/>
+        <rect id="mv-face" x="28.5" y="2" width="43" height="63" rx="5.5" fill="#fff9e5" stroke="black" paint-order="stroke"/>
+        <path id="mv-star" d="M0-16C2-6 4-3 12 0C4 2.6 2 5 0 16C-2 5-4 2.6-12 0C-4-3-2-6 0-16Z"/>
+      </defs>
+    </svg>
     <div id="boot" aria-hidden="true">
-      <svg viewBox="1.5 1.8 22.6 21.2" fill="currentColor">
-        <defs>
-          <mask id="boot-m" maskUnits="userSpaceOnUse"><rect x="-10" y="-10" width="44" height="44" fill="white" /><rect x="2" y="8.5" width="10" height="14" rx="1.6" fill="black" stroke="black" stroke-width="2.6" /></mask>
-        </defs>
-        <g mask="url(#boot-m)"><rect class="boot-tap" x="9" y="2.8" width="14" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6" /></g>
-        <rect x="2" y="8.5" width="10" height="14" rx="1.6" />
+      <svg viewBox="0 0 100 78" class="mv-fan">
+        <use class="wing" href="#mv-card"/>
+        <use class="wing left" href="#mv-card"/>
+        <g class="front">
+          <use href="#mv-face" stroke-width="7"/>
+          <g clip-path="url(#mv-clip)">
+            <path class="shine" fill="url(#mv-glint)" d="M48 2H76L52 65H24Z"/>
+          </g>
+          <g transform="translate(50 33.5)"><use class="star" href="#mv-star"/></g>
+        </g>
       </svg>
       <span>Multiverse</span>
     </div>

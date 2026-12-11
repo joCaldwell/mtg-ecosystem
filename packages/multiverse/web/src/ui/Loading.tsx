@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import styles from "./Loading.module.css";
 
 // The page's first paint is a splash (#boot in web/index.html). While the app
@@ -46,20 +46,16 @@ export function Loading({ example = false }: { example?: boolean }) {
   );
 }
 
-/** The brand mark's fan (app/BrandMark.tsx's geometry) opening and closing. */
+/** The splash geometry lives in index.html. Widen the gap and star at 28px. */
 function Fan() {
-  const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const card = { x: 7, y: 6, width: 10, height: 14, rx: 1.6 };
-  const cutter = { ...card, fill: "black", stroke: "black", strokeWidth: 2.6 };
   return (
-    <svg className={styles.fan} viewBox="0.5 5.5 23 16.3" fill="currentColor" aria-hidden="true" focusable="false">
-      <defs>
-        <mask id={`${id}-0`} maskUnits="userSpaceOnUse"><rect x="-10" y="-10" width="44" height="44" fill="white" /><rect {...cutter} /></mask>
-        <mask id={`${id}-1`} maskUnits="userSpaceOnUse"><rect x="-10" y="-10" width="44" height="44" fill="white" /><rect {...cutter} className={styles.right} /></mask>
-      </defs>
-      <g mask={`url(#${id}-0)`}><rect {...card} className={styles.left} /></g>
-      <g mask={`url(#${id}-1)`}><rect {...card} /></g>
-      <rect {...card} className={styles.right} />
+    <svg className={`mv-fan ${styles.fan}`} viewBox="0 0 100 78" aria-hidden="true" focusable="false">
+      <use className="wing" href="#mv-card" />
+      <use className="wing left" href="#mv-card" />
+      <g className="front">
+        <use href="#mv-face" strokeWidth={9} />
+        <use href="#mv-star" transform="translate(50 33.5) scale(1.27)" />
+      </g>
     </svg>
   );
 }
