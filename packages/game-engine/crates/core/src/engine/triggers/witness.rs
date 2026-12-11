@@ -201,7 +201,9 @@ fn collect_pass(
                     &identity,
                 )?;
                 // "Triggers only once each turn": this incarnation's use, read
-                // from the live ledger so simultaneous occurrences see it.
+                // from the live ledger so simultaneous occurrences see it. Its
+                // values are read where it was observed: a look-back observer
+                // may have left with the event (CR 603.10a).
                 // Use rows are keyed by printed index; a granted trigger
                 // with a limit is rejected before it is granted.
                 let use_key = definition
@@ -210,7 +212,7 @@ fn collect_pass(
                     .then(|| match ability {
                         EffectiveTriggerAbility::Intrinsic { index } => Ok(TriggerUse {
                             source: object.id,
-                            key: txn.values_key(object.id)?,
+                            key: observers.values_key(object.id)?,
                             ability: index,
                         }),
                         _ => Err("trigger limit outside a printed ability".to_string()),
