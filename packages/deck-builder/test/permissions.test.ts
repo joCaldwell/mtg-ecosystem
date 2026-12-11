@@ -309,6 +309,8 @@ test("views count unique non-owner, non-bot readers per UTC day without storing 
     const now = day(2), slugs = (q: discover.PublicDeckQuery) => discover.listPublicDecks(db, null, q, now).decks.map(d => d.slug);
     for (const [q, expected] of [
       [{}, [a, b]], [{ sort: "copies" }, [b, a]], [{ sort: "new" }, [b, a]], [{ q: "THEORY" }, [b]], [{ q: "forest" }, [a, b]],
+      [{ sort: "name" }, [a, b]], [{ name: "theory", include: ["Forest"], exclude: ["Sol Ring"] }, [b]], [{ exclude: ["Forest"] }, []],
+      [{ include: ["Forest", "Sol Ring"] }, []], [{ complete: true }, []], [{ creator: "@second" }, []],
       [{ colors: "C" }, [a, b]], [{ colors: "G" }, []], [{ max_cents: 0 }, [a, b]], [{ bracket: 3 }, []], [{ commander: "id-forest" }, []], [{ limit: 1, page: 2 }, [b]],
     ] as Array<[discover.PublicDeckQuery, typeof a[]]>) assert.deepEqual(slugs(q), expected.map(slugOf), JSON.stringify(q));
   } finally { db.close(); }

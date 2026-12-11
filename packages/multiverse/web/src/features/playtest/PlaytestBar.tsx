@@ -345,6 +345,8 @@ function GameMenu(p: TableBarProps & { disabled: boolean; mine: { seat?: number 
       { kind: "action", id: "effect", label: "Add effect…", disabled: p.disabled, onSelect: () => p.onDialog("effect") },
       { kind: "action", id: "clear-effects", label: "Clear this turn's effects", disabled: p.disabled || !p.view.session.frame.effects?.some((e) => e.ends === "turn"),
         onSelect: () => p.act({ type: "effect-clear" }) },
+      { kind: "action", id: "clear-damage", label: "Clear damage", disabled: p.disabled || !p.view.session.frame.zones.battlefield.some((id) => p.view.session.frame.objects[id]!.damage),
+        onSelect: () => p.act({ type: "clear-damage" }) },
       { kind: "action", id: "draw", label: "Draw several…", keys: ["⇧", "D"], disabled: p.disabled || !p.library, onSelect: p.onDrawSeveral },
       { kind: "action", id: "shuffle", label: "Shuffle library", keys: ["Ctrl", "S"], disabled: p.disabled,
         onSelect: () => p.act({ type: "shuffle", ...p.mine }) },

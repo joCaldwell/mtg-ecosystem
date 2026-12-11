@@ -164,4 +164,9 @@ test('a published lost call queues beside its source or under the seat strip', a
   await expect(page.getByRole('region', { name: 'Die roll' })).toContainText('14');
   await expect(toss).toHaveCSS('pointer-events', 'none');
   if (shots && info.project.name === 'chromium') await page.screenshot({ path: `${shots}/live-die.png` });
+  await page.clock.fastForward(5000);
+  await expect(page.getByRole('region', { name: 'Die roll' })).toHaveCount(0);
+  await expect(toss).toBeVisible();
+  await page.getByRole('button', { name: 'Clear dice' }).click();
+  await expect(toss).toHaveCount(0);
 });

@@ -368,6 +368,8 @@ export function createApp(db: Database, opts: AppOptions = {}) {
     const q = url.searchParams, int = (key: string, min = 0) => q.get(key) ? num(q.get(key), key, min) : undefined;
     return listPublicDecks(db, viewer, {
       q: q.get("q") ?? undefined, colors: q.get("colors") ?? undefined, commander: q.get("commander") ?? undefined,
+      name: q.get("name") ?? undefined, creator: q.get("creator") ?? undefined,
+      include: q.getAll("include"), exclude: q.getAll("exclude"), complete: q.get("complete") === "true",
       sort: (q.get("sort") ?? undefined) as PublicDeckSort | undefined,
       max_cents: int("max_cents"), bracket: int("bracket", 1), page: int("page", 1), limit: int("limit", 1),
     });

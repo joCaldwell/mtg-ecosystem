@@ -37,7 +37,7 @@ export interface TableCard extends CardFace {
   faces: CardFace[];
 }
 /** One table object. The fields an engine import would need (zone, owner,
- * controller, tapped, face, face-down, summoning sickness, counter kinds,
+ * controller, tapped, face, face-down, when it entered, counter kinds,
  * attachments, commander identity) are kept even where the manual table has
  * no behaviour for them yet (docs/play-table.md, phase 4). */
 export interface TableObject {
@@ -51,7 +51,6 @@ export interface TableObject {
   tapped: boolean;
   face: number;
   face_down: boolean;
-  summoning_sick: boolean;
   row: Row;
   /** Known kinds use COUNTER_KINDS keys; any other name is free text. */
   counters: Record<string, number>;
@@ -73,9 +72,18 @@ export interface TableObject {
   /** Phased out by hand: treated as though it does not exist until phased
    * back in (CR 702.26b). Absent unless phased out. */
   phased_out?: true;
+  /** When it last entered the battlefield, as your turn count and the active
+   * seat: shown as "Entered this turn", never enforced (CR 302.6). Absent
+   * off the battlefield. */
+  entered?: { turn: number; seat: number };
   /** An ability the player put on the stack, with its source's card and
    * face: only ever on the stack, and gone once it leaves (CR 113.7, 405.1). */
   ability?: { kind: "activated" | "triggered"; text: string };
+  /** The attackers this permanent is marked blocking (CR 509.1a); absent
+   * unless it blocks. Gone once it or every attacker leaves combat. */
+  blocking?: string[];
+  /** Damage marked on it (CR 120.6), until the player clears it; absent is none. */
+  damage?: number;
 }
 /** The most opponents a table seats. */
 export const MAX_OPPONENTS = 5;
@@ -262,7 +270,8 @@ const SHARED_ZONES: ReadonlySet<Zone> = new Set(["battlefield", "stack"]);
 export const LOG_KINDS = [
   "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up", "foretell", "phase-out", "phase-in",
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
-  "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat", "deck", "effect", "ability",
+  "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat", "deck", "effect", "ability", "roll",
+  "block", "damage",
 ] as const;
 export type PlaytestLogKind = (typeof LOG_KINDS)[number];
 /** One thing that happened, as data; the client words it. Cards are oracle
@@ -298,7 +307,14 @@ export interface PlaytestLogEntry {
   target?: number;
   /** Combat damage: each commander's part, in `cards` order. */
   amounts?: number[];
+  roll?: PlaytestRoll;
 }
+/** A coin flip, dice roll or random number from the tray, as it fell
+ * (CR 705, 706). */
+export type PlaytestRoll =
+  | { kind: "coin"; coins: { heads: boolean; won?: boolean }[] }
+  | { kind: "dice"; dice: { sides: number; value: number }[] }
+  | { kind: "number"; min: number; max: number; value: number };
 /** An entry is the acting seat's: you (0) unless it names another. */
 type LogDraft = Omit<PlaytestLogEntry, "step" | "turn" | "seat"> & { seat?: number };
 /** The longest log a session keeps; the oldest entries go first. */
@@ -353,6 +369,13 @@ const ids = z
 const integer = z.number().int().min(-1000000).max(1000000);
 /** A player: 0 is you, 1 to MAX_OPPONENTS a dummy opponent. */
 const seat = z.number().int().min(0).max(MAX_OPPONENTS);
+const bound = z.number().int().min(-1e9).max(1e9);
+const rollSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("coin"), coins: z.array(z.object({ heads: z.boolean(), won: z.boolean().optional() })).min(1).max(100) }),
+  z.object({ kind: z.literal("dice"), dice: z.array(z.object({ sides: z.number().int().min(2).max(1000), value: z.number().int().min(1).max(1000) })).min(1).max(100) }),
+  z.object({ kind: z.literal("number"), min: bound, max: bound, value: bound }),
+]).refine((r) => r.kind === "coin" || (r.kind === "dice" ? r.dice.every((d) => d.value <= d.sides) : r.min <= r.value && r.value <= r.max),
+  "A roll lands within its range");
 const opponentSeat = seat.min(1);
 const COUNTER_LIMIT = 1000000;
 const PAST_BOUND = "That would take a value past what the table can track";
@@ -467,6 +490,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   phasingAction,
   z.object({ type: z.literal("day-night"), value: z.enum(DAY_NIGHT) }),
   z.object({ type: z.literal("shuffle"), seat: seat.optional() }),
+  z.object({ type: z.literal("roll"), roll: rollSchema, seat: seat.optional() }),
   /** Untaps the new active seat's permanents unless `untap` is false. */
   z.object({ type: z.literal("next-turn"), untap: z.boolean().optional() }),
   /** Moves the turn to a step; `untap` also untaps the active seat's
@@ -518,6 +542,9 @@ export const actionSchema = z.discriminatedUnion("type", [
   // CR 508.1b: each attacker attacks one player; null removes it from combat.
   z.object({ type: z.literal("attack"), ids, defender: seat.nullable() }),
   z.object({ type: z.literal("combat-damage") }),
+  z.object({ type: z.literal("block"), ids, attackers: ids.nullable() }),
+  z.object({ type: z.literal("damage"), ids, delta: integer }),
+  z.object({ type: z.literal("clear-damage") }),
   z.object({ type: z.literal("commander-damage"), seat, id: z.string().min(1), delta: integer }),
   // Marks a seat out of the game by hand: the table enforces no losses.
   z.object({ type: z.literal("out"), seat: opponentSeat }),
@@ -586,7 +613,6 @@ export function makeObject(
     tapped: false,
     face: 0,
     face_down: false,
-    summoning_sick: false,
     row: defaultRow(card.faces[0] ?? card),
     counters: {},
     power: null,
@@ -779,9 +805,11 @@ function move(
       obj.controller = obj.owner;
       obj.control = [];
       obj.attacking = null;
+      delete obj.entered;
       for (const other of Object.values(frame.objects))
         if (other.attached_to === id) other.attached_to = null;
     }
+    if (zone === "battlefield" && source !== "battlefield") obj.entered = { turn: frame.turn, seat: frame.active };
     if (faceDown && source !== "battlefield") obj.face_down = true;
     if (foretold !== undefined) obj.foretold = foretold;
     if (row) obj.row = row;
@@ -858,6 +886,22 @@ function leave(frame: Frame, seat: number) {
     if (obj.attacking === seat) obj.attacking = null;
   }
 }
+/** Block marks and marked damage live on the battlefield: a permanent that
+ * leaves loses both (CR 400.7), a block on an attacker that left or stopped
+ * attacking goes, and an attacker blocks nothing. */
+function tidyCombat(f: Frame) {
+  const field = new Set(f.zones.battlefield);
+  for (const obj of Object.values(f.objects)) {
+    if (!field.has(obj.id)) {
+      delete obj.damage;
+      delete obj.blocking;
+    } else if (obj.blocking) {
+      const left = obj.attacking === null ? obj.blocking.filter((id) => field.has(id) && f.objects[id]!.attacking !== null) : [];
+      if (left.length) obj.blocking = left;
+      else delete obj.blocking;
+    }
+  }
+}
 /** An attacker's current power, as the table shows it: a set value, or the
  * printed one with +1/+1 and -1/-1 counters (CR 122.1a). */
 function combatPower(session: PlaytestSession, obj: TableObject): number {
@@ -911,6 +955,7 @@ export function applyAction(
   if (action.type === "batch")
     for (const one of action.actions) perform(session, one, undefined, entries);
   else perform(session, action, tokenCard, entries, deck, next);
+  tidyCombat(session.frame);
   if (action.type !== "reveal") session.frame.revealed = null;
   const stats = session.frame.stats;
   for (const entry of entries) {
@@ -1086,7 +1131,7 @@ function faceDownLabels(f: Frame, ids: readonly string[]): string[] | undefined 
 }
 type SingleAction = Exclude<PlaytestAction, { type: "batch" | "undo" | "redo" }>;
 /** Actions on one player's library, hand or opening, for `seat` or you. */
-const SEATED: ReadonlySet<string> = new Set(["draw", "mill", "reveal", "top-revealed", "arrange-top", "shuffle", "untap-all", "mulligan", "keep", "bottom"]);
+const SEATED: ReadonlySet<string> = new Set(["roll", "draw", "mill", "reveal", "top-revealed", "arrange-top", "shuffle", "untap-all", "mulligan", "keep", "bottom"]);
 /** What a new game takes from the account, as a fresh start does: the
  * player's chosen opponent count and the saved deck's revision. */
 export interface NextGame { opponents: number; deck_revision: number }
@@ -1112,6 +1157,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     action.type !== "opponents" &&
     action.type !== "seat-deck" &&
     action.type !== "new-game" &&
+    action.type !== "roll" &&
     !reorderingHand &&
     !(
       action.type === "edit" &&
@@ -1217,6 +1263,11 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     case "day-night":
       if (f.day_night !== action.value) log.push({ kind: "day-night", state: action.value });
       f.day_night = action.value;
+      break;
+    case "roll":
+      // The tray's result, recorded as the player rolled it (CR 705, 706).
+      livePlayer(f, seat);
+      log.push({ kind: "roll", roll: action.roll, ...mine });
       break;
     case "shuffle":
       library();
@@ -1433,6 +1484,45 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       for (const id of attackers) f.objects[id].attacking = null;
       break;
     }
+    case "block": {
+      // A block mark is the player's, like an attack mark: any permanent on
+      // the battlefield not itself attacking, on any attackers. Which may
+      // block is the engine's to judge (CR 509.1a).
+      for (const id of action.ids)
+        if (zoneOf(f, id) !== "battlefield" || object(f, id).attacking !== null) throw new ServiceError("Only a permanent on the battlefield that is not attacking blocks");
+      for (const id of action.attackers ?? [])
+        if (zoneOf(f, id) !== "battlefield" || object(f, id).attacking === null) throw new ServiceError("Only an attacking creature is blocked");
+      const changed = action.ids.filter((id) => (object(f, id).blocking ?? []).join() !== (action.attackers ?? []).join());
+      for (const id of changed) {
+        if (action.attackers) object(f, id).blocking = [...action.attackers];
+        else delete object(f, id).blocking;
+      }
+      const entry: LogDraft = action.attackers ? { kind: "block" } : { kind: "block", on: false };
+      for (const by of controllers(f, changed))
+        log.push(...byVisibility(f, changed.filter((id) => object(f, id).controller === by), unknown, { ...entry, ...(by ? { seat: by } : {}) }));
+      break;
+    }
+    case "damage": {
+      // Marked damage stays until the player clears it (CR 120.6, 514.2).
+      const changes = new Map<number, string[]>();
+      for (const id of action.ids) {
+        if (zoneOf(f, id) !== "battlefield") throw new ServiceError("Damage is marked on permanents on the battlefield");
+        const obj = object(f, id), was = obj.damage ?? 0, now = Math.min(COUNTER_LIMIT, Math.max(0, was + action.delta));
+        if (now) obj.damage = now;
+        else delete obj.damage;
+        if (now !== was) changes.set(now - was, [...(changes.get(now - was) ?? []), id]);
+      }
+      for (const [delta, ids] of changes) log.push(...byVisibility(f, ids, unknown, { kind: "damage", delta }));
+      break;
+    }
+    case "clear-damage": {
+      // Cleanup removes all marked damage at once (CR 514.2); the player presses it.
+      const marked = f.zones.battlefield.filter((id) => f.objects[id]!.damage);
+      if (!marked.length) throw new ServiceError("No permanent has damage marked");
+      for (const id of marked) delete f.objects[id]!.damage;
+      log.push({ kind: "damage", on: false, count: marked.length });
+      break;
+    }
     case "commander-damage": {
       const o = livePlayer(f, action.seat), obj = object(f, action.id);
       if (obj.role !== "commander") throw new ServiceError("Commander damage comes from a commander");
@@ -1514,7 +1604,6 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           token: true,
           attached_to: null,
           cast_count: 0,
-          summoning_sick: false,
           // Status and counters are not copiable values (CR 707.2).
           tapped: false,
           counters: {},
@@ -1535,6 +1624,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
         obj = { ...makeObject(tokenCard), token: true };
       }
       obj.owner = obj.controller = seat;
+      obj.entered = { turn: f.turn, seat: f.active };
       f.objects[obj.id] = obj;
       f.zones.battlefield.push(obj.id);
       log.push({ kind: "token", cards: [obj.oracle_id], count: 1, to: "battlefield", ...(seat ? { target: seat } : {}) });
@@ -1694,7 +1784,9 @@ const objectSchema = z.object({
   foretold: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0) }).optional(),
   phased_out: z.literal(true).optional(),
   ability: z.object({ kind: z.enum(["activated", "triggered"]), text: z.string().min(1).max(500) }).optional(),
-  summoning_sick: z.boolean(),
+  entered: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0).max(MAX_OPPONENTS) }).optional(),
+  blocking: z.array(z.string()).min(1).max(1000).optional(),
+  damage: z.number().int().min(1).max(COUNTER_LIMIT).optional(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged
   // value the table cannot store fails the parse, which takes the explicit
@@ -1807,6 +1899,7 @@ const logSchema = z.object({
   labels: z.array(z.string().max(60)).max(1000).optional(),
   target: z.number().int().min(1).max(MAX_OPPONENTS).optional(),
   amounts: z.array(z.number().int().min(0).max(COUNTER_LIMIT)).max(1000).optional(),
+  roll: rollSchema.optional(),
 });
 export const sessionSchema = z.object({
   format: z.literal(1),
