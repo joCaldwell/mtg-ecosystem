@@ -2683,6 +2683,25 @@ impl<'a> Walker<'a> {
                 matches!(named, Named::TriggerRole { .. })
                     || (matches!(named, Named::Source) && at == "/trigger/what")
             });
+            // CR 603.12, 608.2h: after "you may sacrifice [an object]",
+            // the payment is the body's event, and its sacrificed
+            // permanent is that event's object.
+            if let Some(index) = sentence {
+                let paid = format!("/effects/{}", index - 1);
+                if let (Some(payment), Some(reader)) = (
+                    self.paths.sentence(&paid),
+                    self.paths.sentence(&format!("/effects/{index}")),
+                ) && super::control::reflexive_sacrifice(payment, reader)
+                {
+                    body.named.push((
+                        Named::TriggerRole {
+                            role: EventObjectRole::Sacrificed,
+                            alias: false,
+                        },
+                        format!("{paid}/steps/0/what"),
+                    ));
+                }
+            }
             let before = body.out.len();
             body.object(index, you)?;
             body.resolve_players()?;

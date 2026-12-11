@@ -311,12 +311,22 @@ pub(crate) fn reflexive(
         direct_sentence(sentence)?;
     }
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
+    // CR 603.12, 608.2h: a paid sacrifice is the body's event; the block
+    // account names its permanent only after one, and the checker binds it
+    // only under that payment.
+    let mut scope = Scope::default();
+    if when == kir::ReflexiveWhen::Paid {
+        scope.event = crate::operands::EventRoles::of(&kir::EventPattern::Sacrifices {
+            player: PlayerExpr::you(cx.context),
+            object: kir::Pred::default(),
+        });
+    }
     append_spell_effects(
         &mut program,
         &trigger.effects,
         cx.source_block as usize,
         &mut BTreeMap::new(),
-        Scope::default(),
+        scope,
         Context::Triggered,
         // CR 603.7, 603.12: the created trigger is its own ability.
         &VarIds::default(),
