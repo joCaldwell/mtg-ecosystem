@@ -470,6 +470,7 @@ fn record_ability_activated(
         player,
         ability,
     })?;
+    txn.collect_activation_triggers(stack_id, player)?;
     txn.finish_target_triggers(stack_id)
 }
 fn graveyard_activation_source_payable(txn: &RulesTxn, player: PlayerId, source: ObjectId) -> bool {

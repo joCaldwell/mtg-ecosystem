@@ -138,7 +138,7 @@ pub(super) fn typed_fields(trigger: &ast::Trigger) -> Result<(), Failure> {
             reads(&["what"])?;
             object(&dies.what)?;
         }
-        T::Variant25(tapped) if tapped.trigger == ast::TriggerVariant25Trigger::BecomesTapped => {
+        T::Variant25(tapped) => {
             reads(&["what"])?;
             object(&tapped.what)?;
         }
@@ -431,6 +431,7 @@ pub(super) fn pattern(
             EventPattern::BecomesTapped {
                 object,
                 activator: Some(activator),
+                untapped: false,
             },
             None,
         ));
@@ -862,15 +863,27 @@ pub(super) fn pattern(
             };
             tiers(None, typed, &|| single(trigger))
         }
-        T::Variant25(tapped) => {
-            let attached = match object(&tapped.what) {
+        // CR 701.26a-b: a permanent's tap status changes in either direction.
+        T::Variant25(change) => {
+            let untapped = change.trigger == ast::TriggerVariant25Trigger::BecomesUntapped;
+            let attached = match object(&change.what) {
                 Some(Subject::Source) => Some(EventPattern::BecomesTapped {
                     object: Pred::source(),
                     activator: None,
+                    untapped,
                 }),
                 _ => None,
             };
-            tiers(attached, Err(unbound()), &none)
+            tiers(attached, Err(unbound()), &|| {
+                if !only(trigger, &["what"]) {
+                    return Ok(None);
+                }
+                Ok(Some(EventPattern::BecomesTapped {
+                    object: subject(card, &change.what)?,
+                    activator: None,
+                    untapped,
+                }))
+            })
         }
         T::Variant33(face_up) => {
             let attached = match object(&face_up.what) {
@@ -1005,6 +1018,51 @@ pub(super) fn pattern(
                 kind,
             }))
         }),
+        // CR 602.2, 605.1a: a player activates an ability of a filtered
+        // source. A source "on the battlefield", a permanent (CR 110.1) or
+        // a typed source with no zone and no "card" or "source" (CR 109.2)
+        // is matched there; otherwise every zone matches.
+        T::Activate(activated) => tiers(None, Err(unbound()), &|| {
+            if let Some(field) = trigger.first_unread_field(&["who", "what"]) {
+                return activate_reject(field);
+            }
+            let Some(player) = player_match(&activated.who) else {
+                return activate_reject("who");
+            };
+            let what = &activated.what;
+            if what.cls != Some(ast::ObjectFilterCls::Ability)
+                || present_fields(what)
+                    .iter()
+                    .any(|field| !["cls", "ability_source", "mana_ability"].contains(field))
+            {
+                return activate_reject("what");
+            }
+            // A mana ability is a mana activation (CR 605.1a), which this
+            // event never sees, so the trigger must print "isn't a mana ability".
+            if what.mana_ability != Some(false) {
+                return activate_reject("mana_ability");
+            }
+            let Some(mut source) = what.ability_source.as_deref().and_then(one).cloned() else {
+                return activate_reject("source");
+            };
+            let permanent = names_permanent(&source);
+            let from = match source.zone.take().as_deref() {
+                None if permanent => Some(kir::HistoryZone::Battlefield),
+                None => None,
+                Some(ast::ZoneRef {
+                    zone: ast::Zone::Battlefield,
+                    position: None,
+                    depth: None,
+                    owner: None,
+                }) => Some(kir::HistoryZone::Battlefield),
+                Some(_) => return activate_reject("source_zone"),
+            };
+            Ok(Some(EventPattern::Activates {
+                player,
+                source: lower_event_filter(&source)?,
+                from,
+            }))
+        }),
         T::GainsLife(gains) => tiers(None, Err(unbound()), &|| {
             Ok(gains_life(gains, only(trigger, &["who"])))
         }),
@@ -1027,6 +1085,45 @@ pub(super) fn pattern(
                 trigger.first_unread_field(&["who", "what"]),
             )
         }),
+        // CR 701.17a, 603.2c: "[player] mills one or more [cards]".
+        T::Mills(mill) => tiers(None, Err(unbound()), &|| {
+            let reject = |detail: &str| {
+                Err(unsupported(
+                    "compose.block",
+                    format!("trigger:mills:{detail}"),
+                ))
+            };
+            if let Some(field) = trigger.first_unread_field(&["who", "what", "grouping"]) {
+                return reject(field);
+            }
+            if mill.grouping.is_none() {
+                return reject("per_card");
+            }
+            let Some(player) = mill.who.as_deref().and_then(player_match) else {
+                return reject("player");
+            };
+            let Some(filter) = one(&mill.what).and_then(card_filter) else {
+                return reject("what");
+            };
+            Ok(Some(EventPattern::Mills {
+                player,
+                card: lower_event_filter(&filter)?,
+            }))
+        }),
+        // CR 701.25c-d: "[player] surveils". Scry is CAP-102.
+        T::Variant50(surveil) if surveil.trigger == ast::TriggerVariant50Trigger::Surveils => {
+            tiers(None, Err(unbound()), &|| {
+                if let Some(field) = trigger.first_unread_field(&["who"]) {
+                    return Err(trigger_field(name, field));
+                }
+                let player =
+                    player_match(&surveil.who).ok_or_else(|| trigger_field(name, "who"))?;
+                Ok(Some(EventPattern::PlayerKeywordAction {
+                    player,
+                    action: kir::KeywordAction::Surveil,
+                }))
+            })
+        }
         T::Recipient(_) => tiers(None, Err(unbound()), &|| single(trigger)),
         _ => tiers(None, Err(unbound()), &none),
     }
@@ -1227,6 +1324,13 @@ fn one(what: &ast::ObjectRef) -> Option<&ast::ObjectFilter> {
         } if matches!(count.as_ref(), ast::Amount::Fixed(n) if n.value == 1) => Some(filter),
         _ => None,
     }
+}
+
+fn activate_reject<T>(detail: &str) -> Result<T, Failure> {
+    Err(unsupported(
+        "compose.block",
+        format!("trigger:activate:{detail}"),
+    ))
 }
 
 fn moves_reject<T>(detail: &str) -> Result<T, Failure> {
@@ -1562,4 +1666,24 @@ pub(super) fn intervening(
         clause,
         kir::CondSite::Trigger { pattern },
     )
+}
+
+/// CR 109.2: a source description names a permanent when it names one
+/// ("permanent", "token") or a card type or subtype anywhere in its tree,
+/// and no part of it says "card", "spell", "source" or "ability".
+fn names_permanent(filter: &ast::ObjectFilter) -> bool {
+    use ast::ObjectFilterCls::{Permanent, Token};
+    fn nodes<'a>(filter: &'a ast::ObjectFilter, out: &mut Vec<&'a ast::ObjectFilter>) {
+        out.push(filter);
+        for child in filter.all_of.iter().chain(&filter.any_of).flatten() {
+            nodes(child, out);
+        }
+    }
+    let mut all = vec![];
+    nodes(filter, &mut all);
+    all.iter()
+        .all(|f| matches!(f.cls, None | Some(Permanent | Token)))
+        && all
+            .iter()
+            .any(|f| f.cls.is_some() || f.types.is_some() || f.subtypes.is_some())
 }
