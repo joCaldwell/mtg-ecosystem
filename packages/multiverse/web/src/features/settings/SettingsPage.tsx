@@ -28,7 +28,7 @@ export function SettingsPage() {
   return (
     <Page
       width="lg"
-      header={<PageHeader title="Settings" />}
+      header={<PageHeader hideTitle title="Settings" />}
     >
       {settings.error && !data && <ErrorPanel title="Couldn't load your settings" onRetry={settings.reload}>{settings.error}</ErrorPanel>}
       {settings.loading && <Loading />}

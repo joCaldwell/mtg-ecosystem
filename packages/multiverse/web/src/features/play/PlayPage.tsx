@@ -51,7 +51,7 @@ export function PlayPage({ deckId, server }: { deckId?: number; server?: string 
   const host = hosts.find(option => option.value === picked);
   const blocked = host?.disabled ? host.detail : undefined;
   const runOn = host && (!host.disabled || launching === host.value) ? { server: host.value === SITE ? undefined : host.value } : null;
-  return <Page width="lg" header={<PageHeader title="New game" />}>
+  return <Page width="lg" header={<PageHeader hideTitle title="New game" />}>
     <div className={styles.setup}>
       <div className={styles.controls}>
         {decks.error ? <ErrorLine action={{ label: "Try again", onAction: decks.reload }}>Couldn't load your decks.</ErrorLine> : decks.loading ? <Loading /> : decks.data && (decks.data.length === 0

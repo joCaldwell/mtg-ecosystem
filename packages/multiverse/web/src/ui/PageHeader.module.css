@@ -2,7 +2,7 @@
   flex: none;
 }
 
-.frame {
+.frame, .controls {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -13,8 +13,13 @@
   margin-inline: auto;
 }
 
+.controls {
+  padding-block: var(--s-6) var(--s-4);
+  justify-content: flex-end;
+}
+
 @media (max-width: 1099px) {
-  .frame { padding-inline: var(--page-gutter, var(--s-6)); }
+  .frame, .controls { padding-inline: var(--page-gutter, var(--s-6)); }
 }
 
 .text {

@@ -3,5 +3,5 @@
 .count { white-space: nowrap; }
 @media (max-width: 719px) {
   .search { flex-basis: 100%; max-width: none; }
-  .lifecycle { flex: 1; }
+  .lifecycle { flex: 1 1 40%; }
 }
