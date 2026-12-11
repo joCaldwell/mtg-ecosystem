@@ -33,9 +33,14 @@ export function GameLaunch({ deckId, revision, decks, server, host, onLaunching,
     const deck = kind === "deck" ? decks.find(d => d.id === Number(id)) : undefined;
     return kind === "precon" ? { precon: Number(id) } : deck ? { deck_id: deck.id, revision: deck.revision } : { deck_id: deckId, revision };
   };
-  const seats = [{ deck_id: deckId, revision }, ...opponents.map(choice)];
   const options = [{ value: "self", label: "Your deck" }, ...decks.filter(d => d.id !== deckId).map(d => ({ value: `deck:${d.id}`, label: d.name })),
     ...precons.map(p => ({ value: `precon:${p.id}`, label: `${p.name} · precon` }))];
+  // A choice whose deck is gone shows and plays as the human's deck.
+  const shown = opponents.map(v => options.some(o => o.value === v) ? v : "self");
+  const seats = [{ deck_id: deckId, revision }, ...shown.map(choice)];
+  // New seat decks or revisions are a new launch: their own check and request key.
+  const seatKey = JSON.stringify(seats);
+  useEffect(() => { requestId.current = null; setAdmission({ state: "not_checked" }); }, [seatKey]);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; report.current?.(false); }; }, []);
   useEffect(() => { report.current?.(launching); }, [launching]);
   async function perform(launch: boolean) {
@@ -71,11 +76,10 @@ export function GameLaunch({ deckId, revision, decks, server, host, onLaunching,
   }
   const ready = admission.state === "supported" && admission.launch_ready && !game;
   return <section className={styles.launch} aria-label="Game launch" aria-busy={busy}>
-    <div className={styles.seats}>{opponents.map((value, i) => <div key={i} className={styles.seat}>
+    <div className={styles.seats}>{shown.map((value, i) => <div key={i} className={styles.seat}>
       <label id={`opponent-${i + 1}`}>Opponent {i + 1}</label>
-      {/* A new choice is a new launch: it needs its own check and request key. */}
       <Select aria-labelledby={`opponent-${i + 1}`} value={value} options={options} disabled={busy || !!game}
-        onChange={next => { setOpponents(opponents.map((v, j) => j === i ? next : v)); setAdmission({ state: "not_checked" }); requestId.current = null; }} />
+        onChange={next => setOpponents(shown.map((v, j) => j === i ? next : v))} />
     </div>)}</div>
     <p id="game-admission" aria-live="polite">{admissionMessage(admission)}</p>
     {admission.state === "unsupported" && !!admission.unplayable?.length && <ul className={styles.unplayable} aria-label="Cards not playable yet">

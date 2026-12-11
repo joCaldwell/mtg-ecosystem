@@ -73,6 +73,7 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
     if (!row) throw new ServiceError("This game is no longer available.", 404);
     return JSON.parse(row.record_json);
   };
+  const sorted = (cards: GameCards) => JSON.stringify(cards.map(c => [c.oracle_id, c.role === "commander", c.quantity]).sort());
   const diagnostic = (event: GameDiagnosticEvent) => {
     if (!/^[a-f0-9]{32}$/.test(event.game_id)) return;
     try { void Promise.resolve(options.diagnostic?.(event)).catch(() => {}); } catch { /* observations cannot affect operations */ }
@@ -120,8 +121,13 @@ export function createGameCoordinator(ports: ApplicationPorts, options: GameCoor
       if (answer.state === "supported") {
         if (!validIdentity(answer.identity) || !sameIdentity(answer.identity, native.identity) || !Array.isArray(answer.decks) || answer.decks.length !== 4) return { admission: unavailable("identity_mismatch") };
         // Construct an allowlist: adapter fields and credentials never enter JSON.
-        return { admission: { state: "supported", identity: publicIdentity(native.identity), launch_ready: native.lifecycle_qualified === true && browserQualified({ server }, native) },
-          decks: answer.decks.map(cards => cards.map(c => ({ oracle_id: String(c.oracle_id), role: c.role === "commander" ? "commander" : "card", quantity: Number(c.quantity) }))) };
+        const admitted = answer.decks.map(cards => Array.isArray(cards) ? cards.map(c => ({ oracle_id: String(c?.oracle_id), role: c?.role === "commander" ? "commander" as const : "card" as const, quantity: Number(c?.quantity) })) : []);
+        // A server's admitted deck is the one stored and replayed: one
+        // commander, whole counts, and a seat not filled comes back as sent.
+        if (admitted.some((cards, i) => cards.some(c => !Number.isSafeInteger(c.quantity) || c.quantity < 1)
+          || cards.filter(c => c.role === "commander").length !== 1 || !request[i]!.fill && sorted(cards) !== sorted(request[i]!.cards)))
+          return { admission: unavailable("native_unavailable") };
+        return { admission: { state: "supported", identity: publicIdentity(native.identity), launch_ready: native.lifecycle_qualified === true && browserQualified({ server }, native) }, decks: admitted };
       }
       if (answer.state === "unsupported" && ["deck", "multiple_commanders", "companion", "catalog"].includes(answer.code) && [0, 1, 2, 3].includes(answer.seat)) return { admission: { state: "unsupported", code: answer.code, seat: answer.seat, ...await sql(() => unplayable(answer, ports.cardName)) } };
       if (answer.state === "unavailable" && answer.reason === "identity_mismatch") return { admission: unavailable("identity_mismatch") };
