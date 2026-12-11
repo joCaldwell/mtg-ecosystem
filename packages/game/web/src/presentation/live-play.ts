@@ -15,7 +15,44 @@ export function seatHandle(player: number): string {
 export type View = Observation['view'];
 type VisibleObject = View['objects'][number];
 type ZoneName = VisibleObject['zone']['zone'];
-export type Printed = PresentationArtifact['cards'][number];
+/** A printed card's faces: a match card from the producer, or a token
+ * printing (`printedCards`). */
+export type Printed = Pick<PresentationArtifact['cards'][number], 'oracle_id' | 'faces'>;
+
+/** A token printing the deck-builder's `/api/token-printings` returns:
+ * Scryfall Related Card Objects of a card, resolved by printing id
+ * (deck-builder `token-catalog.ts`). */
+export interface TokenPrinting {
+  readonly oracle_id: string;
+  readonly name: string;
+  readonly type_line: string;
+  readonly oracle_text: string;
+  readonly power: string | null;
+  readonly toughness: string | null;
+  readonly image_normal: string | null;
+}
+/** Each creator card's token printings, by its oracle id. */
+export type TokenPrintings = ReadonlyMap<string, readonly TokenPrinting[]>;
+const NO_TOKENS: TokenPrintings = new Map();
+const tokenKey = (creator: string, name: string) => `token-printing:${creator}:${name}`;
+
+/** Printed cards by oracle id, plus the one printing of each token name a
+ * creator's Related Card Objects list (`VisibleToken.creator_oracle_id`).
+ * Two different tokens of one name leave that name out: the token stays
+ * bare rather than guess. */
+export function printedCards(metadata: PresentationArtifact | null, tokens: TokenPrintings = NO_TOKENS): ReadonlyMap<string, Printed> {
+  const printed = new Map<string, Printed>(metadata?.cards.map((card) => [card.oracle_id, card]));
+  for (const [creator, printings] of tokens) {
+    const byName = new Map<string, TokenPrinting | null>();
+    for (const t of printings) byName.set(t.name, byName.has(t.name) && byName.get(t.name)?.oracle_id !== t.oracle_id ? null : t);
+    for (const [name, t] of byName) {
+      if (!t) continue;
+      printed.set(tokenKey(creator, name), { oracle_id: t.oracle_id, faces: [{ face_index: 0, name: t.name, oracle_text: t.oracle_text,
+        mana_cost: null, type_line: t.type_line, image_url: t.image_normal }] });
+    }
+  }
+  return printed;
+}
 
 /** Which image a face may show. The product maps every printing to its own
  * origin; a host without one keeps external images to public zones, so a
@@ -27,12 +64,13 @@ const SCRYFALL_IMAGE = /^https:\/\/cards\.scryfall\.io\/((?:small|normal|large)\
 // protocol-relative `//host` and `/\host` (browsers read both as a host),
 // queries, fragments and dot segments are refused.
 const OWN_ORIGIN_ROUTE = /^(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9._~-]+)+$/;
+export const isOwnOriginRoute = (route: string): boolean => OWN_ORIGIN_ROUTE.test(route);
 /** Every zone through the host's own-origin image route (deck-builder
  * `/api/card-images`), so no third party learns which cards a seat sees,
  * private hand included. Anything but an exact Scryfall card image stays text,
  * and a route that is not a same-origin path shows every card as text. */
 export function ownOriginImages(route: string): CardImages {
-  if (!OWN_ORIGIN_ROUTE.test(route)) return () => null;
+  if (!isOwnOriginRoute(route)) return () => null;
   return (url) => { const path = SCRYFALL_IMAGE.exec(url)?.[1]; return path ? `${route}/${path}` : null; };
 }
 
@@ -60,11 +98,11 @@ export interface LiveTableModel extends PlayTableModel {
   readonly objects: ReadonlyMap<string, PlayCard>;
 }
 
-export function livePlayModel(read: SeatResume, metadata: PresentationArtifact | null, images: CardImages = publicZoneImages): LiveTableModel | null {
+export function livePlayModel(read: SeatResume, metadata: PresentationArtifact | null, images: CardImages = publicZoneImages, tokens: TokenPrintings = NO_TOKENS): LiveTableModel | null {
   if (read.state.status !== 'available') return null;
   if (metadata && metadata.catalog_sha256 !== read.catalog_sha256) throw new Error('Presentation catalog mismatch');
   const { view } = read.state.observation;
-  const printed = new Map(metadata?.cards.map((card) => [card.oracle_id, card]));
+  const printed = printedCards(metadata, tokens);
   const others = view.players.filter((player) => player.player !== view.viewer);
   const tones = seatTones(view);
   // The band after the viewer's chip: the engine's live turn order from the
@@ -354,7 +392,8 @@ function counters(object: VisibleObject): PlayBadge[] {
  * object's names: a copy of a spell cast as its card's second part has only
  * that face (CR 707.10, 716.3c). An object core names as a copy of a
  * printed card (`copied_oracle_id`, CR 707.2) is drawn as that card, with the
- * face core names (CR 707.8a); any other token has no image. */
+ * face core names (CR 707.8a); a recipe token as its creator's one printing
+ * of its name (`printedCards`); any other token has no image. */
 export function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<string, Printed>, images: CardImages): PlayFace {
   return facesOf(object, printed, images).face;
 }
@@ -379,13 +418,15 @@ export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<
     return { face: { name: 'Face-down', typeLine, stats }, ...(hidden ? { hiddenFace: hidden } : {}) };
   }
   const copied = object.copied_oracle_id;
-  const card = printed.get(copied ?? object.oracle_id);
+  // A recipe token shows its creator's printing of that name, if exactly one.
+  const made = !copied && object.token?.creator_oracle_id ? printed.get(tokenKey(object.token.creator_oracle_id, object.token.name)) : undefined;
+  const card = made ?? printed.get(copied ?? object.oracle_id);
   const faces = object.faces ?? null;
   const active = faces ? (faces.active_face === 'back' ? faces.back_name : faces.front_name) : null;
   const named = card?.faces.filter((f) => object.names?.includes(f.name));
   const face = active !== null ? card?.faces.find((f) => f.name === active)
     : card?.faces.length === 1 ? card.faces[0] : named?.length === 1 ? named[0] : undefined;
-  const pictured = !object.token || !!copied;
+  const pictured = !object.token || !!copied || !!made;
   const shown = (f: Printed['faces'][number], own: boolean): PlayFace => ({
     name: own ? object.token?.name ?? f.name : f.name,
     image: pictured && f.image_url ? images(f.image_url, object.zone.zone) : null,

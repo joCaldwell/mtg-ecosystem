@@ -7,6 +7,8 @@ export interface GameBrowserHost {
   startRequestBudget?: () => () => void;
   /** Same-origin card image route (deck-builder `/api/card-images`). */
   cardImages?: string;
+  /** Same-origin token printings route (deck-builder `/api/token-printings`). */
+  tokenPrintings?: string;
   /** The signed-in product account, keying browser-local game preferences. */
   account?: string;
   api: {

@@ -1679,6 +1679,12 @@ fn object_core(
             name: token.definition.name.clone(),
             keywords: token.definition.keywords.clone(),
             mana_template,
+            // CR 708.2: a face-down token shows no printing.
+            creator_oracle_id: if object.face_down {
+                None
+            } else {
+                txn.token_creator_oracle_id(token)?
+            },
         })
     } else {
         None
