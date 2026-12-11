@@ -597,7 +597,7 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const instruction = explanation?.instruction?.text ?? null;
     if (running) return runRow(running);
     if (pairing) return pairRow();
-    if (sources || payStack) return payRow(title, instruction);
+    if (sources || payStack || asked.shape.shape === 'pay') return payRow(title, instruction);
     if (pick && asked.reason.reason === 'opening_hand') return openingRow(asked.reason, pick);
     if (pick && openingAction) return openingActionRow(pick);
     if (!pick) return { title, note: instruction, actions: [], busy: !current,
@@ -734,11 +734,11 @@ export function LivePlayTable({ model, view, draft, request, enabled, onIntent, 
     const stopped = note && note.stack === payStack ? note.text : null;
     const line = `${costText(shape.cost)}; pool ${poolText(shape.pool)}`;
     // A Spend with one possible answer is one press, Space included.
-    const only = auto.length ? null : onlySpend(shape);
+    const only = onlySpend(shape);
     const spend: RowAction[] = only?.answer === 'pay' && only.pay.step === 'spend'
       ? [{ id: 'spend', label: `Spend ${poolText({ unrestricted: only.pay.unrestricted })}`, disabled: !current, onSelect: () => respond(only) }] : [];
     if (!sources) return { title, note: line, about: instruction, alert: stopped, actions: [...auto, ...spend],
-      primary: auto.length ? 'auto' : spend.length ? 'spend' : null, busy: false,
+      primary: spend.length ? 'spend' : auto.length ? 'auto' : null, busy: false,
       form: <LiveDecision draft={draft} request={request} labels={labels} enabled={enabled} media={media} onIntent={onIntent} /> };
     const actions: RowAction[] = [
       ...auto,
