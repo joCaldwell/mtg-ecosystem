@@ -78,17 +78,6 @@ impl RulesTxn {
         targeting_characteristics(self, entry)
     }
 
-    /// CR 608.2b, 702.134a: mentor compares layer-7 power. Other target
-    /// restrictions need only the source's color layer for protection.
-    #[inline]
-    pub(super) fn targeting_source<'a>(
-        &'a self,
-        entry: &'a StackInstance,
-        needs_power: bool,
-    ) -> Result<std::borrow::Cow<'a, Characteristics>, String> {
-        targeting_source(self, entry, needs_power)
-    }
-
     #[inline]
     pub(crate) fn can_block(&self, blocker: ObjectId, attacker: ObjectId) -> Result<bool, String> {
         can_block(self, blocker, attacker)
@@ -163,26 +152,15 @@ fn protected_from(
                 && RulesTxn::has_color(source)
                 && txn.has_keyword(target, KeywordAbility::ProtectionFromEachColor)?)))
 }
+/// Protection needs only the source's color layer (CR 702.16).
 fn targeting_characteristics<'a>(
     txn: &'a RulesTxn,
     entry: &'a StackInstance,
-) -> Result<std::borrow::Cow<'a, Characteristics>, String> {
-    txn.targeting_source(entry, false)
-}
-fn targeting_source<'a>(
-    txn: &'a RulesTxn,
-    entry: &'a StackInstance,
-    needs_power: bool,
 ) -> Result<std::borrow::Cow<'a, Characteristics>, String> {
     if txn
         .current(entry.source_id()?)
         .is_ok_and(|o| o.phased_out.is_none())
     {
-        if needs_power {
-            return txn
-                .characteristics(entry.source_id()?)
-                .map(std::borrow::Cow::Owned);
-        }
         txn.color_layer(entry.source_id()?)
     } else {
         entry

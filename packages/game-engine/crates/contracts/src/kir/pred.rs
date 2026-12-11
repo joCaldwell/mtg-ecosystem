@@ -239,6 +239,66 @@ impl Pred {
         })
     }
 
+    /// The power, toughness and mana value bounds that are not fixed, at
+    /// any depth.
+    pub fn computed_bounds(&self) -> impl Iterator<Item = &Amount> {
+        self.0
+            .iter()
+            .flat_map(|atom| -> Box<dyn Iterator<Item = &Amount> + '_> {
+                match atom {
+                    Atom::Power { value, .. }
+                    | Atom::Toughness { value, .. }
+                    | Atom::ManaValue { value, .. }
+                        if value.as_fixed().is_none() =>
+                    {
+                        Box::new(std::iter::once(value))
+                    }
+                    Atom::AnyOf { alternatives } => {
+                        Box::new(alternatives.iter().flat_map(Pred::computed_bounds))
+                    }
+                    _ => Box::new(std::iter::empty()),
+                }
+            })
+    }
+
+    /// CR 601.2c, 608.2b, 608.2h: the predicate with each computed bound
+    /// fixed by `read`. `read` answers `None` for a bound not known yet
+    /// (X before it is announced), which drops that term; an absent bound
+    /// admits nothing, so the whole predicate is absent.
+    pub fn measured<E>(
+        &self,
+        read: &mut impl FnMut(&Amount) -> Result<Option<Resolved<Quantity>>, E>,
+    ) -> Result<Resolved<Pred>, E> {
+        let mut atoms = Vec::with_capacity(self.0.len());
+        for atom in &self.0 {
+            let mut atom = atom.clone();
+            match &mut atom {
+                Atom::Power { value, .. }
+                | Atom::Toughness { value, .. }
+                | Atom::ManaValue { value, .. }
+                    if value.as_fixed().is_none() =>
+                {
+                    match read(value)? {
+                        Some(Resolved::Present(bound)) => *value = Amount::fixed(bound),
+                        Some(Resolved::Absent(reason)) => return Ok(Resolved::Absent(reason)),
+                        None => continue,
+                    }
+                }
+                Atom::AnyOf { alternatives } => {
+                    for alternative in alternatives {
+                        match alternative.measured(read)? {
+                            Resolved::Present(fixed) => *alternative = fixed,
+                            Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
+                        }
+                    }
+                }
+                _ => {}
+            }
+            atoms.push(atom);
+        }
+        Ok(Resolved::Present(Pred(atoms)))
+    }
+
     /// Whether [`Self::matches_characteristics`] reads every atom.
     pub fn characteristics_only(&self) -> bool {
         self.0.iter().all(Atom::is_characteristic)

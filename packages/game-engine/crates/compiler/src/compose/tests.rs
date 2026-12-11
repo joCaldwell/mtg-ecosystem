@@ -659,14 +659,6 @@ fn triggered_combat_and_printed_keywords() {
     ] {
         has(&dbg(&lc(raw).unwrap().triggered[0]), want);
     }
-    assert!(
-        lc(fx!("088c9fa7-65ec-48c6-90cc-9087bc9df43e"))
-            .unwrap()
-            .triggered[0]
-            .program
-            .targets[0]
-            .requires_source_power()
-    );
 
     for bad in [
         patch(JADE, r#"0|/keywords/0/amount|"x""#),

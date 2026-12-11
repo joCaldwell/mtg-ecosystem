@@ -2,7 +2,7 @@
 //! and recheck the announced incarnations at resolution.
 use super::*;
 
-/// CR 601.2b-c: how a "mana value X or less" target term reads X.
+/// CR 601.2b-c: how a target bound reads X.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum XBound<'a> {
     /// Before X is announced, every other printed criterion applies.
@@ -35,9 +35,8 @@ impl RulesTxn {
         object: &Object,
         player: PlayerId,
         spec: &mtg_contracts::TargetSpec,
-        x: XBound<'_>,
     ) -> bool {
-        graveyard_target_legal_for(self, object, player, spec, x)
+        graveyard_target_legal_for(self, object, player, spec)
     }
 
     #[inline]
@@ -81,7 +80,6 @@ fn graveyard_target_legal_for(
     object: &Object,
     player: PlayerId,
     spec: &mtg_contracts::TargetSpec,
-    x: XBound<'_>,
 ) -> bool {
     txn.graveyard_target_legal(object, player, &spec.domain)
         && spec.filter.as_ref().is_none_or(|filter| {
@@ -90,20 +88,8 @@ fn graveyard_target_legal_for(
                     .structural_characteristics(object.id)
                     .is_ok_and(|facts| filter.types.iter().any(|kind| facts.has_type(*kind))))
                 && filter.predicate.as_ref().is_none_or(|predicate| {
-                    let facts = txn.object_facts(object);
-                    predicate.0.iter().all(|atom| {
-                        if mtg_contracts::kir::mana_value_at_most_announced_x(atom) {
-                            match x {
-                                XBound::Unannounced => true,
-                                XBound::Entry(chosen) => chosen.is_some_and(|chosen| {
-                                    txn.graveyard_mana_value(object.id)
-                                        .is_some_and(|value| value <= *chosen)
-                                }),
-                            }
-                        } else {
-                            crate::query::matches_atom(&facts, player, atom).is_yes()
-                        }
-                    })
+                    crate::query::matches_pred(&txn.object_facts(object), player, predicate)
+                        .is_yes()
                 })
         })
 }
