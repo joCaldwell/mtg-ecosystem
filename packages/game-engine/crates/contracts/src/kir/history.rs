@@ -123,6 +123,12 @@ pub enum HistoryZone {
     Command,
 }
 
+impl HistoryZone {
+    pub fn is_graveyard(self) -> bool {
+        matches!(self, Self::Graveyard | Self::OwnGraveyard)
+    }
+}
+
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]

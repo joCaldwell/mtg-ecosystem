@@ -1,6 +1,6 @@
 //! Combat-triggered keywords (exalted, vigilance+lifelink actuals, dethrone, afflict, melee,
-//! flanking) and forged event-object-handles snapshot rejection.
-//! CR 506.2, 508.1f, 702.15e, 702.20b, 702.25a, 702.83a-b, 702.105a, 702.121a, 702.130a.
+//! flanking, "whenever you attack") and forged event-object-handles snapshot rejection.
+//! CR 506.2, 508.1f, 508.3d, 702.15e, 702.20b, 702.25a, 702.83a-b, 702.105a, 702.121a, 702.130a.
 use super::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
 
@@ -12,6 +12,7 @@ const DEPUTIZED_PROTESTER: &str = record!("09947592-1730-4c1c-bfa5-be53a68d6919"
 const BENALISH_CAVALRY: &str = record!("0bf619f9-4b19-404c-995f-f23a4b859dd4");
 const SPEAKER_OF_THE_HEAVENS: &str = record!("e4bacf1b-0a45-4c73-857d-dffadb7e6fa5");
 const CAT_COLLECTOR: &str = record!("52f1b5a4-62ff-44de-80da-503d4e52d312");
+const BAST: &str = record!("e3233686-7703-460c-80ee-8cd37b3014ff");
 
 #[test]
 fn combat_keyword_triggers_exalted_dethrone_afflict_melee_flanking_and_actuals() {
@@ -92,6 +93,13 @@ fn combat_keyword_triggers_exalted_dethrone_afflict_melee_flanking_and_actuals()
             "step=BeginCombat; 0B Deputized Protester; 0B Grizzly Bears; libs Island*6",
             "atk 0->1; settle",
             "pt 0=3/2",
+        ),
+        (
+            "you attack: one trigger per declaration, X counts creatures you control",
+            &[BAST],
+            "step=BeginCombat; 0B Bast, Panther Goddess; 0B Grizzly Bears*2; 1B Grizzly Bears; libs Island*6",
+            "atk 1->1,2->1; t 1; settle",
+            "pt 1=5/5; pt 2=2/2",
         ),
         (
             "flanking non-flanking only",

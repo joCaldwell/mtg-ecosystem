@@ -2282,6 +2282,11 @@
             "const": "active_player",
             "description": "CR 102.1, 500: the player whose beginning step triggered the ability.",
             "type": "string"
+          },
+          {
+            "const": "targeting_player",
+            "description": "CR 115.1, 603.2: the controller of the spell or ability that made the\ntriggering object its target.",
+            "type": "string"
           }
         ]
       },
@@ -9481,6 +9486,53 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 603.6c, 603.2: a card moves between zones other than the\nbattlefield: \"a card leaves your graveyard\", \"a card is put into a\ngraveyard from anywhere other than the battlefield\". Each moved card\nis one occurrence (CR 603.2c). A move from a graveyard looks back\n(CR 603.10a) and `object` is matched on the card in that graveyard;\notherwise on the card in its public destination (CR 400.7e). Both read\nprinted characteristics only (CR 109.4). (D) The battlefield is never\n`from` or `to`, and without `from`, `not_from` is the battlefield:\n[`Self::Enters`], [`Self::Dies`] and [`Self::LeavesBattlefield`] own\nbattlefield moves. Without `from` a graveyard, `to` is a graveyard.",
+            "properties": {
+              "event": {
+                "const": "moves",
+                "type": "string"
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "not_from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "object": {
+                "$ref": "#/definitions/Pred"
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 603.6c, 603.10a: a permanent moves from the battlefield to another\nzone, matched on the battlefield immediately before the move.",
             "properties": {
               "event": {
@@ -9738,6 +9790,11 @@
           {
             "const": "active_player",
             "description": "CR 102.1, 500: the player whose beginning step triggered the ability.",
+            "type": "string"
+          },
+          {
+            "const": "targeting_player",
+            "description": "CR 115.1, 603.2: the controller of the spell or ability that made the\ntriggering object its target.",
             "type": "string"
           }
         ]
@@ -18491,6 +18548,11 @@
             "const": "active_player",
             "description": "CR 102.1, 500: the player whose beginning step triggered the ability.",
             "type": "string"
+          },
+          {
+            "const": "targeting_player",
+            "description": "CR 115.1, 603.2: the controller of the spell or ability that made the\ntriggering object its target.",
+            "type": "string"
           }
         ]
       },
@@ -26165,6 +26227,53 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 603.6c, 603.2: a card moves between zones other than the\nbattlefield: \"a card leaves your graveyard\", \"a card is put into a\ngraveyard from anywhere other than the battlefield\". Each moved card\nis one occurrence (CR 603.2c). A move from a graveyard looks back\n(CR 603.10a) and `object` is matched on the card in that graveyard;\notherwise on the card in its public destination (CR 400.7e). Both read\nprinted characteristics only (CR 109.4). (D) The battlefield is never\n`from` or `to`, and without `from`, `not_from` is the battlefield:\n[`Self::Enters`], [`Self::Dies`] and [`Self::LeavesBattlefield`] own\nbattlefield moves. Without `from` a graveyard, `to` is a graveyard.",
+            "properties": {
+              "event": {
+                "const": "moves",
+                "type": "string"
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "not_from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "object": {
+                "$ref": "#/definitions/Pred"
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 603.6c, 603.10a: a permanent moves from the battlefield to another\nzone, matched on the battlefield immediately before the move.",
             "properties": {
               "event": {
@@ -26422,6 +26531,11 @@
           {
             "const": "active_player",
             "description": "CR 102.1, 500: the player whose beginning step triggered the ability.",
+            "type": "string"
+          },
+          {
+            "const": "targeting_player",
+            "description": "CR 115.1, 603.2: the controller of the spell or ability that made the\ntriggering object its target.",
             "type": "string"
           }
         ]
@@ -42118,6 +42232,53 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 603.6c, 603.2: a card moves between zones other than the\nbattlefield: \"a card leaves your graveyard\", \"a card is put into a\ngraveyard from anywhere other than the battlefield\". Each moved card\nis one occurrence (CR 603.2c). A move from a graveyard looks back\n(CR 603.10a) and `object` is matched on the card in that graveyard;\notherwise on the card in its public destination (CR 400.7e). Both read\nprinted characteristics only (CR 109.4). (D) The battlefield is never\n`from` or `to`, and without `from`, `not_from` is the battlefield:\n[`Self::Enters`], [`Self::Dies`] and [`Self::LeavesBattlefield`] own\nbattlefield moves. Without `from` a graveyard, `to` is a graveyard.",
+            "properties": {
+              "event": {
+                "const": "moves",
+                "type": "string"
+              },
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "not_from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "object": {
+                "$ref": "#/definitions/Pred"
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/HistoryZone"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "event"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 603.6c, 603.10a: a permanent moves from the battlefield to another\nzone, matched on the battlefield immediately before the move.",
             "properties": {
               "event": {
@@ -42375,6 +42536,11 @@
           {
             "const": "active_player",
             "description": "CR 102.1, 500: the player whose beginning step triggered the ability.",
+            "type": "string"
+          },
+          {
+            "const": "targeting_player",
+            "description": "CR 115.1, 603.2: the controller of the spell or ability that made the\ntriggering object its target.",
             "type": "string"
           }
         ]

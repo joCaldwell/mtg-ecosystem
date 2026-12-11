@@ -162,6 +162,7 @@ fn actual_witness(actual: &Actual) -> Option<TriggerEventWitness> {
         Some(Facet::Moved { change, .. }) => Some(TriggerEventWitness::ZoneChange {
             member: actual.id.clone(),
             change: change.clone(),
+            card: None,
         }),
         Some(Facet::LeftGame {
             object,
@@ -605,6 +606,7 @@ fn collect_triggers(
                         | TriggerEventWitness::CounterChanged { .. }
                 )
                 || witness.leaves()
+                || witness.moves_off_battlefield()
             {
                 txn.collect_trigger_witness(
                     Some(ActualTriggerContext {
