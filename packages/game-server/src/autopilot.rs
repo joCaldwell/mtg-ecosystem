@@ -2,16 +2,17 @@
 //! decisions costs the client one round trip: finishing a spell's payment
 //! with core's payment advice (auto-pay), and the passes and empty combat
 //! declarations its priority stops make (packages/game/web/src/decisions/
-//! priority-stops.ts `autoPass` and `declareNothing`). The host passes only
-//! where those stops certainly pass; yields, trigger rules and everything
-//! else stay with the client. Volatile host memory: a restarted worker
-//! forgets it and the client answers as before. Every answer goes through
+//! priority-stops.ts `autoPass` and `declareNothing`), its yields and its
+//! Always pass rules. The host passes only where those certainly pass; Full
+//! control and everything else stay with the client. Volatile host memory:
+//! a restarted worker forgets it and the client answers as before. Every answer goes through
 //! the seat's own validated command path.
-use crate::protocol::{PassStops, StackRule};
+use crate::protocol::{PassRule, PassStops, RuleWhose, StackRule, TriggerKey, YieldUntil};
 use mtg_core::mana_advice::{PaymentAdvice, payment_advice};
 use mtg_core::{
-    Action, Answer, Candidate, Decision, DecisionToken, ManaAbilityIdentity, ObjectHandle,
-    Observation, PayAnswer, PayStep, Reason, Shape, StackHandle, TurnStep, Viewer,
+    Action, Answer, Candidate, Decision, DecisionToken, GrantedAbilityId, ManaAbilityIdentity,
+    ObjectHandle, Observation, PayAnswer, PayStep, PermittedView, PlayerId, Reason, Shape,
+    StackHandle, TurnStep, Viewer, VisibleEntityTarget, VisibleStackEntry, VisibleTriggerAbility,
 };
 
 #[derive(Default)]
@@ -55,13 +56,24 @@ impl Autopilot {
                 None => self.pay = None,
             }
         }
-        let stops = self.stops.as_ref()?;
+        let stops = self.stops.as_mut()?;
         match decision.reason {
             Reason::Priority => passes(stops, observation, decision)
                 .then(|| offered_pass(decision))
                 .flatten(),
             Reason::Attackers | Reason::Blockers => declare_nothing(stops, decision),
             _ => None,
+        }
+    }
+    /// Drops the yields whose condition ended in this view, as the client
+    /// does on every observation, so none revives at a later decision.
+    pub fn expire(&mut self, view: &PermittedView) {
+        if let Some(stops) = self.stops.as_mut().filter(|s| !s.yields.is_empty()) {
+            let items = stack_items(view);
+            let rules = &stops.rules;
+            stops
+                .yields
+                .retain(|y| yield_holds(&y.until, view, &items, rules));
         }
     }
 }
@@ -203,17 +215,37 @@ const COMBAT: [TurnStep; 6] = [
     TurnStep::EndCombat,
 ];
 
-/// priority-stops.ts `autoPass` without yields, trigger rules or the safety
-/// valve: the viewer's own top object under the Others' stack rule, or an
-/// empty stack at a step with no stop (or its condition unmet, or idle).
-fn passes(stops: &PassStops, observation: &Observation, decision: &Decision<Viewer>) -> bool {
+/// priority-stops.ts `autoPass` without Full control (the client sends no
+/// stops under it), in its order: the safety valve, a holding yield, a
+/// matching rule, the stack rule, then an empty stack at a step with no
+/// stop (or its condition unmet, or idle).
+fn passes(stops: &mut PassStops, observation: &Observation, decision: &Decision<Viewer>) -> bool {
     let view = &observation.view;
+    let items = stack_items(view);
+    let rules = &stops.rules;
+    stops
+        .yields
+        .retain(|y| yield_holds(&y.until, view, &items, rules));
     let step = view.turn.step;
     if matches!(step, TurnStep::Untap | TurnStep::Cleanup) {
         return false;
     }
     if let Some(top) = view.stack.last() {
-        return stops.stack == StackRule::Others && top.controller == view.viewer;
+        let item = items.last().expect("one item per entry");
+        let rule = matching_rule(item, view.viewer, &stops.rules);
+        if top.controller != view.viewer
+            && targets_viewer(top, view)
+            && rule.is_none_or(|r| r.stop_if_targeted)
+        {
+            stops.yields.retain(|y| y.at.as_ref() == Some(&decision.id));
+            return false;
+        }
+        return !stops.yields.is_empty()
+            || rule.is_some()
+            || (stops.stack == StackRule::Others && top.controller == view.viewer);
+    }
+    if !stops.yields.is_empty() {
+        return true;
     }
     let own = view.turn_owner == view.viewer;
     if !(if own { &stops.own } else { &stops.others }).contains(&step) {
@@ -270,4 +302,190 @@ fn declare_nothing(stops: &PassStops, decision: &Decision<Viewer>) -> Option<Ans
     let skip = matches!(decision.reason, Reason::Attackers)
         && !stops.own.iter().any(|step| COMBAT.contains(step));
     (nothing || skip).then_some(Answer::Pick { picks })
+}
+
+/// A stack entry as the stops see it (priority-stops.ts `StackItem`).
+struct Item {
+    id: Option<String>,
+    controller: PlayerId,
+    key: Option<TriggerKey>,
+}
+fn stack_items(view: &PermittedView) -> Vec<Item> {
+    view.stack
+        .iter()
+        .map(|e| Item {
+            id: e
+                .handle
+                .as_ref()
+                .map(|h| h.0.clone())
+                .or_else(|| e.spell.as_ref().map(|h| h.0.clone())),
+            controller: e.controller,
+            key: trigger_key(e, view),
+        })
+        .collect()
+}
+/// priority-stops.ts `triggerKey`: a granted trigger's grantor or installer
+/// keys it only while that object is visible.
+fn trigger_key(entry: &VisibleStackEntry, view: &PermittedView) -> Option<TriggerKey> {
+    let t = entry.triggered.as_ref()?;
+    let oracle_of = |handle: &ObjectHandle| {
+        view.objects
+            .iter()
+            .find(|o| o.handle == *handle)
+            .map(|o| o.oracle_id.clone())
+    };
+    match &t.ability {
+        VisibleTriggerAbility::Intrinsic { index } => Some(TriggerKey::Intrinsic {
+            oracle: t.oracle_id.clone()?,
+            index: *index,
+        }),
+        VisibleTriggerAbility::Rule { label } => Some(TriggerKey::Rule {
+            label: label.clone(),
+        }),
+        VisibleTriggerAbility::Granted {
+            grant: GrantedAbilityId::Effect { step, change, .. },
+            installer,
+        } => Some(TriggerKey::Effect {
+            oracle: oracle_of(installer.as_ref()?)?,
+            step: *step,
+            change: *change,
+        }),
+        VisibleTriggerAbility::Granted {
+            grant:
+                GrantedAbilityId::Static {
+                    grantor,
+                    static_ability,
+                    change,
+                },
+            ..
+        } => Some(TriggerKey::Granted {
+            oracle: oracle_of(grantor)?,
+            static_ability: *static_ability,
+            change: *change,
+        }),
+        VisibleTriggerAbility::Followup {} => None,
+    }
+}
+fn matching_rule<'a>(item: &Item, viewer: PlayerId, rules: &'a [PassRule]) -> Option<&'a PassRule> {
+    let key = item.key.as_ref()?;
+    let mine = item.controller == viewer;
+    rules.iter().find(|r| {
+        r.key == *key
+            && match r.whose {
+                RuleWhose::Anyone => true,
+                RuleWhose::Mine => mine,
+                RuleWhose::Opponents => !mine,
+            }
+    })
+}
+/// priority-stops.ts `targetsOf`: targets only (CR 115), each resolved to
+/// its current object's controller, or a stack object's controller.
+fn targets_viewer(entry: &VisibleStackEntry, view: &PermittedView) -> bool {
+    let viewer = view.viewer;
+    let controls = |handle: &str| {
+        view.objects
+            .iter()
+            .find(|o| o.handle.0 == handle)
+            .map(|o| o.controller)
+            .or_else(|| {
+                view.stack
+                    .iter()
+                    .find(|e| {
+                        e.handle.as_ref().is_some_and(|h| h.0 == handle)
+                            || e.spell.as_ref().is_some_and(|h| h.0 == handle)
+                    })
+                    .map(|e| e.controller)
+            })
+            == Some(viewer)
+    };
+    entry.player_targets.contains(&viewer)
+        || entry
+            .targets
+            .iter()
+            .filter_map(|t| t.current.as_ref())
+            .any(|h| controls(&h.0))
+        || entry
+            .stack_targets
+            .iter()
+            .filter_map(|t| t.current.as_ref())
+            .any(|h| controls(&h.0))
+        || entry.entity_targets.iter().any(|t| match t {
+            VisibleEntityTarget::Player { player } => *player == viewer,
+            VisibleEntityTarget::Object { object } => {
+                object.current.as_ref().is_some_and(|h| controls(&h.0))
+            }
+        })
+}
+/// priority-stops.ts `newSince`: where the items put on the stack since
+/// `covers` was taken begin.
+fn new_since(covers: &[Option<String>], items: &[Item]) -> usize {
+    let mut from = 0;
+    for (i, item) in items.iter().enumerate() {
+        match covers[from..].iter().position(|c| *c == item.id) {
+            Some(found) => from += found + 1,
+            None => return i,
+        }
+    }
+    items.len()
+}
+/// priority-stops.ts `yieldHolds`.
+fn yield_holds(
+    until: &YieldUntil,
+    view: &PermittedView,
+    items: &[Item],
+    rules: &[PassRule],
+) -> bool {
+    let (held, covers) = match until {
+        YieldUntil::Turn { turn } => return view.turn.number == *turn,
+        YieldUntil::Next { turn } => {
+            return view.turn.number == *turn || view.turn_owner != view.viewer;
+        }
+        YieldUntil::Stack { covers } => (!items.is_empty(), covers),
+        YieldUntil::Object { id, covers } => {
+            (items.iter().any(|i| i.id.as_ref() == Some(id)), covers)
+        }
+        YieldUntil::Run { key, covers, count } => (
+            items.last().is_some_and(|top| {
+                let run = &covers[covers.len().saturating_sub(*count as usize)..];
+                top.id.is_some() && run.contains(&top.id) && top.key.as_ref() == Some(key)
+            }),
+            covers,
+        ),
+    };
+    held && !items[new_since(covers, items)..]
+        .iter()
+        .any(|i| i.controller != view.viewer && matching_rule(i, view.viewer, rules).is_none())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    /// The moments in packages/game/fixtures/pass-moments.json pass here as
+    /// they do in the client's `autoPass` (table-decisions.test.ts).
+    #[test]
+    fn host_passes_match_the_client_moments() {
+        let opening: Value = serde_json::from_str(include_str!(
+            "../../game/fixtures/foundations-opening/opening-seat0.json"
+        ))
+        .unwrap();
+        let moments: Value =
+            serde_json::from_str(include_str!("../../game/fixtures/pass-moments.json")).unwrap();
+        let mut observation: Observation =
+            serde_json::from_value(opening["resume"]["state"]["observation"].clone()).unwrap();
+        observation.view.turn.step = TurnStep::End;
+        observation.view.turn_owner = PlayerId(1);
+        let decision = observation.decision.clone().unwrap();
+        for case in moments["cases"].as_array().unwrap() {
+            observation.view.stack = serde_json::from_value(case["stack"].clone()).unwrap();
+            let mut stops: PassStops = serde_json::from_value(moments["stops"].clone()).unwrap();
+            stops.yields = serde_json::from_value(case.get("yields").cloned().unwrap_or_default())
+                .unwrap_or_default();
+            stops.rules = serde_json::from_value(case.get("rules").cloned().unwrap_or_default())
+                .unwrap_or_default();
+            let pass = passes(&mut stops, &observation, &decision);
+            assert_eq!(pass, case["pass"].as_bool().unwrap(), "{}", case["name"]);
+        }
+    }
 }

@@ -102,10 +102,7 @@ fn nest_of_scarabs_and_hapatra_counter_placement_bindings() {
 
     let mut g = zenith_game(HAPATRA, "Hapatra, Vizier of Poisons");
     assert_eq!(g.state.rules.pending_triggers.len(), 3);
-    exec(
-        &mut g,
-        "req; chk reason=0:OrderTriggers; chk offer_count=3; order 0,1,2; settle",
-    );
+    exec(&mut g, "req; chk reason=Priority; chk stack=3; settle");
     assert_eq!(token_counts(&g), [1, 1, 1]);
 }
 
