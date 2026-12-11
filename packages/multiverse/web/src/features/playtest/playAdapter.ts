@@ -11,6 +11,8 @@ import {
 
 /** Counter rows every card's panel offers; other known kinds are suggested by name. */
 const COMMON_COUNTERS: readonly string[] = ["p1p1", "m1m1", "loyalty", "generic"];
+/** The counter panel's marked-damage row: counter names are trimmed, so no counter has this key. */
+const MARKED_DAMAGE = " damage";
 /** A printed foretell keyword line (CR 702.143a), on the card or any face. */
 const FORETELL = /^Foretell\b/m;
 /** A face's printed abilities by kind: a line with a cost and colon is
@@ -497,7 +499,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       const moving = dropping(ids, place);
       if (!moving.length) return false;
       // A drop on an attacker blocks it.
-      if (place.card) return canBlock(moving, place.card) && moving.some((id) => (f.objects[id].blocking ?? []).join() !== place.card);
+      if (place.card) return canBlock(moving, place.card);
       if (!playing) return place.zone === "hand" && moving.every((id) => own("hand").includes(id));
       // A drag onto a player's seat declares those creatures as its attackers.
       const seat = seatOf(place.zone);
@@ -544,7 +546,10 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
     move(ids, place: PlayPlace) {
       if (!adapter.canDrop!(ids, place)) return;
       const moving = dropping(ids, place);
-      if (place.card) { block(moving, [place.card]); return; }
+      if (place.card) {
+        if (moving.some((id) => (f.objects[id].blocking ?? []).join() !== place.card)) block(moving, [place.card]);
+        return;
+      }
       const seat = seatOf(place.zone);
       if (seat !== null) {
         // A whole stack may split between seats: the host asks how many.
@@ -604,13 +609,13 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         const own = Object.keys(counters).filter((key) => counters[key] !== 0);
         const keys = [...own, ...COMMON_COUNTERS.filter((key) => !own.includes(key))];
         // Marked damage steps beside the counters, on the battlefield only.
-        return [...(onBattlefield(id) ? [damageBadge(f.objects[id].damage ?? 0, true)] : []),
+        return [...(onBattlefield(id) ? [{ ...damageBadge(f.objects[id].damage ?? 0, true), key: MARKED_DAMAGE }] : []),
           ...keys.map((key) => ({ ...counterBadge(key, counters[key] ?? 0, true), short: counterLabel(key) }))];
       },
       otherCounters: (Object.keys(COUNTER_LABELS) as CounterKind[]).filter((key) => !COMMON_COUNTERS.includes(key))
         .map((key) => ({ key, label: COUNTER_LABELS[key] })),
       adjustCounter(ids: readonly string[], key: string, delta: number) {
-        if (key === "damage") {
+        if (key === MARKED_DAMAGE) {
           const marked = ids.filter((id) => exists(id) && onBattlefield(id) && (delta > 0 || f.objects[id].damage));
           if (marked.length) act({ type: "damage", ids: marked, delta });
           return;

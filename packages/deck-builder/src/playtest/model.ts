@@ -364,8 +364,7 @@ const COUNTER_LIMIT = 1000000;
 const PAST_BOUND = "That would take a value past what the table can track";
 export const UNREADABLE = "The saved playtest cannot be read. It was preserved; explicitly start a new session to replace it.";
 // "__proto__" is the one name a JSON object cannot keep as a plain key.
-// "damage" is marked damage, stepped beside the counters.
-const counterName = z.string().trim().min(1).max(60).refine((name) => name !== "__proto__" && name.toLowerCase() !== "damage", "Choose another counter name");
+const counterName = z.string().trim().min(1).max(60).refine((name) => name !== "__proto__", "Choose another counter name");
 const moveObject = z.object({
   type: z.literal("move"),
   ids,

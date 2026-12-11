@@ -553,7 +553,7 @@ test("a drop on an attacker blocks it, the blocker names it, and marked damage s
     { battlefield: ["x", "b", "c"] }, [opponent(1)]);
   const { play, sent } = recorder(view);
   play.adapter.move(["b"], { zone: "battlefield", card: "x" });
-  play.adapter.adjustCounter!(["b"], "damage", 1);
+  play.adapter.adjustCounter!(["b"], play.adapter.counterKinds!("b")[0]!.key, 1);
   assert.deepEqual(sent, [{ type: "block", ids: ["b"], attackers: ["x"] }, { type: "damage", ids: ["b"], delta: 1 }]);
   assert.deepEqual(cardMaker(view, options)("c").marks!.map((m) => m.label), ["Damage marked", "Blocking Test Creature"]);
 });
