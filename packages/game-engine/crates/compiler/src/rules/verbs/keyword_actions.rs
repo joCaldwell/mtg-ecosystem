@@ -2,6 +2,37 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 
+/// CR 701.41a: support defines its targets at announcement.
+pub(super) fn support(cx: &mut StepCx<'_>, amount: &ast::Amount) -> Result<Instruction, Failure> {
+    let count = crate::operands::fixed_count(amount).ok_or_else(|| step("support", "amount"))?;
+    let mut filter = mtg_contracts::PermanentFilter::any().with_types([CardKind::Creature]);
+    if cx.context != Context::Spell && !cx.spell_source {
+        filter.predicate = Some(Pred(vec![Atom::IsNot {
+            object: Ref::Source,
+        }]));
+    }
+    crate::operands::optional_targets(
+        cx.program,
+        cx.slots,
+        "support",
+        count,
+        TargetDomain::BattlefieldPermanent,
+        filter,
+    )?;
+    let on = if count == 1 {
+        SetExpr::target(0)
+    } else {
+        SetExpr::Targets {
+            slots: (0..count).collect(),
+        }
+    };
+    Ok(cx.act(Verb::put_counters(
+        on,
+        kir::CounterKind::PlusOnePlusOne,
+        Amount::fixed(1),
+    )))
+}
+
 pub(super) fn lower(
     cx: &mut StepCx<'_>,
     action: ast::EffectVariant52Action,

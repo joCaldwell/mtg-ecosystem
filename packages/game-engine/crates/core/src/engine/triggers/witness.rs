@@ -700,9 +700,19 @@ fn pattern_holds(
         // CR 106.6, 603.7a: only spending the unit raises it.
         EventPattern::ManaSpent { .. } => false,
         EventPattern::CounterThreshold { .. } | EventPattern::CountersPlaced { .. } => {
-            matches!(&witness, TriggerEventWitness::CounterChanged { change, holder, .. }
+            // CR 603.2c: "one or more counters" of any kind is one
+            // occurrence per recipient. Only an earlier matching placement
+            // in this same occurrence can have satisfied the pattern.
+            matches!(&witness, TriggerEventWitness::CounterChanged { member, change, holder, .. }
                 if counter_pattern_holds(pattern, change, &observers.frozen_event_fact(holder),
-                    you, &identity))
+                    you, &identity)
+                    && !(matches!(pattern, EventPattern::CountersPlaced { counter: None, .. })
+                        && before.is_some_and(|context| context.members.iter()
+                            .take_while(|other| other.id != *member)
+                            .filter_map(Actual::counters)
+                            .any(|earlier| earlier.holder == change.holder
+                                && counter_pattern_holds(pattern, earlier,
+                                    &observers.frozen_event_fact(holder), you, &identity)))))
         }
         EventPattern::Enters { object: pred } => {
             enters && {

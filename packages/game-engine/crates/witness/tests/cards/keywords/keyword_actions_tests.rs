@@ -16,6 +16,29 @@ const JIN_GITAXIAS: &str = record!("f5daadc1-98ff-480a-82bb-fe7bfaa7b60e");
 const THRABEN_GARGOYLE: &str = record!("9b5cf592-8385-4115-b27a-98f42bdf6329");
 
 #[test]
+fn object_keyword_actions() {
+    run_cases(&[
+        (
+            "support targets other creatures and rewards placing counters on an opponent's creature",
+            &[record!("fb084141-cb80-479e-b5d4-114c1f31eb6c")],
+            "any; 0H Generous Patron; 0B Forest*3; 0B Grizzly Bears; 1B Grizzly Bears; libs Forest*8",
+            "cast 0; pay 1..=3; choice; chk offer_objs=4,5; recover; t 4,5; settle",
+            "pt 4=3/3; pt 5=3/3; hand 0=1",
+        ),
+        (
+            "double reads each prior balance before the batch",
+            &[
+                record!("7bd36106-04fe-481f-b16e-e076dcbb183b"),
+                record!("fb084141-cb80-479e-b5d4-114c1f31eb6c"),
+            ],
+            "any; 0H Kalonian Hydra; 0H Generous Patron; 0B Forest*5; 0B Grizzly Bears; libs Forest*8",
+            "play 0 pay=2..=6; to_main 1; to_main 0; cast 1; pay 2..=4; choice; t 7; settle; atk 0->1; settle_stack",
+            "ctr 0:+1=8; ctr 7:+1=2; ctr 1:+1=0",
+        ),
+    ]);
+}
+
+#[test]
 fn investigate_and_fight_bounce_scenarios() {
     run_cases(&[(
         "investigate clue token sacrifices and draws",

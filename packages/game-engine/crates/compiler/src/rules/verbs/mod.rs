@@ -1702,6 +1702,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             reads_only(s, &["each", "effects", "processing"])?;
             for_each::lower(cx, &e.each, &e.effects)
         }
+        E::Variant76(e) if e.effect == ast::EffectVariant76Effect::Support => {
+            reads_only(s, &["amount"])?;
+            keyword_actions::support(cx, &e.amount)
+        }
         E::Variant52(e) => {
             reads_only(s, &["action", "who", "times"])?;
             keyword_actions::lower(cx, e.action, &e.who, e.times.as_deref())
@@ -1713,6 +1717,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::GetCounters(e) => {
             reads_only(s, &["who", "counter", "count"])?;
             counters::player(cx, &e.who, &e.counter, &e.count)
+        }
+        E::DoubleCounters(e) => {
+            reads_only(s, &["counter", "on"])?;
+            counters::double(cx, e)
         }
         E::RemoveCounters(e) => {
             reads_only(s, &["from", "counter", "count"])?;
@@ -1969,7 +1977,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::RemoveFromCombat(_)
         | E::Fateseal(_)
         | E::PutSticker(_)
-        | E::DoubleCounters(_)
         | E::PutCountersOf(_)
         | E::MoveCounters(_)
         | E::DistributeCounters(_)

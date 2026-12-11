@@ -53,9 +53,17 @@ impl VerbDesc for Counters {
                         return kind("repeated counter part");
                     }
                     walk.set(on)?;
-                    walk.amount(amount)?;
+                    if !amount.reads_recipient_balance(counter) {
+                        walk.amount(amount)?;
+                    }
                 }
-                walk.part_reads(&parts.iter().map(|part| &part.amount).collect::<Vec<_>>())
+                walk.part_reads(
+                    &parts
+                        .iter()
+                        .filter(|part| !part.amount.reads_recipient_balance(&part.counter))
+                        .map(|part| &part.amount)
+                        .collect::<Vec<_>>(),
+                )
             }
             _ => foreign(verb),
         }
@@ -78,7 +86,9 @@ impl VerbDesc for Counters {
                     amount,
                 } in parts
                 {
-                    walk.audit_quantity(amount)?;
+                    if !amount.reads_recipient_balance(counter) {
+                        walk.audit_quantity(amount)?;
+                    }
                     tiers = tiers.meet(walk.audit_evaluated_counters(on, counter, amount)?);
                 }
                 Ok(tiers)

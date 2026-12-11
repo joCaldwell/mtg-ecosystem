@@ -1,6 +1,29 @@
 //! "Put counters" (CR 122).
 use super::*;
 
+/// CR 701.10e: each recipient gets its own current balance again.
+pub(super) fn double(
+    cx: &mut StepCx<'_>,
+    effect: &ast::EffectDoubleCounters,
+) -> Result<Instruction, Failure> {
+    let ast::EffectDoubleCountersCounter::CounterSpec(kind) = effect.counter.as_ref() else {
+        return Err(step("double-counters", "each_kind"));
+    };
+    let counter = object_counter_kind(&kind.r#type)?;
+    let on = if is_set(&effect.on) {
+        pilot_board_set(cx, &effect.on, None)?
+    } else {
+        SetExpr::One {
+            object: pilot_object(cx, &effect.on)?,
+        }
+    };
+    let amount = Amount::CountersOn {
+        object: Ref::Recipient,
+        counter: Some(counter.clone()),
+    };
+    Ok(cx.act(Verb::put_counters(on, counter, amount)))
+}
+
 /// CR 122.1, 122.6: a positive fixed number of +1/+1 counters, or a fixed
 /// or announced-X number of -1/-1 counters (CR 122.1a), on the exact source,
 /// one announced creature or a matching creature set.

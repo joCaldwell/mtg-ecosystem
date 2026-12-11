@@ -266,6 +266,10 @@ impl Amount {
     pub fn is_recipient_signed_stat(&self, axis: Stat) -> bool {
         matches!(self, Self::SignedStatOf { object: Ref::Recipient, stat } if *stat == axis)
     }
+    /// CR 701.10e: number of these counters already on each placement recipient.
+    pub fn reads_recipient_balance(&self, kind: &CounterKind) -> bool {
+        matches!(self, Self::CountersOn { object: Ref::Recipient, counter: Some(counter) } if counter == kind)
+    }
     /// The magnitude of a signed delta and whether it is negated.
     pub fn sign_split(&self) -> (bool, &Self) {
         match self {

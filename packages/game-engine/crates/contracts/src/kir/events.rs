@@ -98,7 +98,8 @@ pub enum EventPattern {
     /// A placement supplies one occurrence, or one per counter placed.
     CountersPlaced {
         object: Pred,
-        counter: CounterKind,
+        /// None groups all kinds placed on the same holder in one occurrence.
+        counter: Option<CounterKind>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         placer: Option<PlayerExpr>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -782,7 +783,10 @@ impl EventPattern {
                         }
                         | Self::IsDealtDamage { .. }
                         | Self::GainsLife { .. }
-                        | Self::CountersPlaced { .. }
+                        | Self::CountersPlaced {
+                            counter: Some(_),
+                            ..
+                        }
                 )
             }),
         }
@@ -1248,12 +1252,18 @@ fn check_event_branches(
         }
         // CR 606.4: positive loyalty costs also place counters. Their kind
         // is authorized by the loyalty path, outside ordinary counter verbs.
-        EventPattern::CountersPlaced { counter, .. }
-            if !counter.admitted() && *counter != CounterKind::Loyalty =>
-        {
+        EventPattern::CountersPlaced {
+            counter: Some(counter),
+            ..
+        } if !counter.admitted() && *counter != CounterKind::Loyalty => {
             return Err(KirError::Unaudited("counter placement kind".into()));
         }
         EventPattern::CountersPlaced {
+            per_counter: true,
+            counter: None,
+            ..
+        }
+        | EventPattern::CountersPlaced {
             per_counter: true,
             placer: Some(_),
             ..

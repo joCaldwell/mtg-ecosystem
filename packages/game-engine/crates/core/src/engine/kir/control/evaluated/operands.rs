@@ -1791,6 +1791,15 @@ fn evaluated_performable(txn: &RulesTxn, task: &Task, verb: &Verb) -> Result<boo
     if let Evaluated::Counters { parts } = operands {
         let mut positive = vec![];
         for part in parts {
+            if part.amount.reads_recipient_balance(&part.counter) {
+                for id in txn.counter_recipients(task, &part.on)? {
+                    if txn.current(id)?.counter_count(&part.counter) > Quantity::zero() {
+                        positive.push(part);
+                        break;
+                    }
+                }
+                continue;
+            }
             let Resolved::Present(n) = txn.evaluated_amount(task, &part.amount)? else {
                 return Ok(false);
             };

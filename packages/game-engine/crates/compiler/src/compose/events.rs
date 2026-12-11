@@ -552,16 +552,19 @@ pub(super) fn pattern(
             let CounterChangeSingleRecipient::Object(object) = &**recipient else {
                 return Err(trigger_field(name, "on"));
             };
-            let PrintedCounter::CounterSpec(counter) = &*change.counter else {
-                return Err(trigger_field(name, "counter"));
+            let counter = match &*change.counter {
+                PrintedCounter::CounterSpec(counter) => Some(
+                    crate::operands::object_counter_kind(&counter.r#type)
+                        .map_err(|_| trigger_field(name, "counter"))?,
+                ),
+                PrintedCounter::Any if placement && !per_counter => None,
+                _ => return Err(trigger_field(name, "counter")),
             };
-            let counter = crate::operands::object_counter_kind(&counter.r#type)
-                .map_err(|_| trigger_field(name, "counter"))?;
             let object = subject(card, &object.what)?;
             if let Some((threshold, increasing)) = crossing {
                 return Ok(Some(EventPattern::CounterThreshold {
                     object,
-                    counter,
+                    counter: counter.ok_or_else(|| trigger_field(name, "counter"))?,
                     threshold,
                     increasing,
                 }));

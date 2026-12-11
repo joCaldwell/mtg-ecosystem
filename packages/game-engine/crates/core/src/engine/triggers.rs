@@ -557,7 +557,7 @@ impl EventBinding {
         pattern.alternatives().any(|event| match event {
             EventPattern::CountersPlaced {
                 counter, placer, ..
-            } if *counter == change.counter => {
+            } if counter.as_ref().is_none_or(|kind| *kind == change.counter) => {
                 let matched = change
                     .placed_by
                     .iter()
@@ -1795,7 +1795,7 @@ fn counter_pattern_holds(
             counter,
             threshold,
             increasing,
-        } if change.crosses(*threshold, *increasing) => (object, counter),
+        } if change.crosses(*threshold, *increasing) => (object, Some(counter)),
         EventPattern::CountersPlaced {
             object,
             counter,
@@ -1808,11 +1808,12 @@ fn counter_pattern_holds(
                     .is_none_or(|who| player_in(who, Some(player), you))
             }) =>
         {
-            (object, counter)
+            (object, counter.as_ref())
         }
         _ => return false,
     };
-    change.counter == *counter && holds(pred, Some(facts), you, facts.facts.object, identity)
+    counter.is_none_or(|kind| change.counter == *kind)
+        && holds(pred, Some(facts), you, facts.facts.object, identity)
 }
 
 pub(super) fn predicate_holds(

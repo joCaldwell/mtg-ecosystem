@@ -1039,8 +1039,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ref::Source => RefKind::Object,
             Ref::Grantor if self.env.granted => RefKind::Object,
             Ref::Grantor => return scope("grantor outside a granted ability"),
-            // Read only through `Amount::is_recipient_signed_stat`.
-            Ref::Recipient => return scope("recipient outside a P/T change's own delta"),
+            // Read only by its enclosing per-recipient change.
+            Ref::Recipient => return scope("recipient outside a per-recipient amount"),
             // Read only through a per-player slot's filter (`audit_target_predicate`).
             Ref::PickPlayer => return scope("pick player outside a per-player target filter"),
             Ref::ActivePlayer => RefKind::Player,

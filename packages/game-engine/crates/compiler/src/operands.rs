@@ -2326,6 +2326,22 @@ pub(crate) fn bind_optional_target_group(
         return Err(operand("target", "up_to"));
     }
     let (domain, filter) = lower_target_filter(filter, None)?;
+    optional_targets(program, slots, selection, count, domain, filter)?;
+    Ok(Some(count))
+}
+
+/// CR 115.3: counted optional targets, whether explicit or defined by an action.
+pub(crate) fn optional_targets(
+    program: &mut SpellProgram,
+    slots: &mut BTreeMap<String, u32>,
+    selection: &str,
+    count: u32,
+    domain: TargetDomain,
+    filter: PermanentFilter,
+) -> Result<(), Failure> {
+    if !(1..=7).contains(&count) || !program.targets.is_empty() {
+        return Err(operand("target", "up_to"));
+    }
     for index in 0..count {
         let identity = if index == 0 {
             selection.to_owned()
@@ -2336,7 +2352,7 @@ pub(crate) fn bind_optional_target_group(
         program.targets[slot as usize].filter = Some(filter.clone());
         program.targets[slot as usize].announcement.optional = true;
     }
-    Ok(Some(count))
+    Ok(())
 }
 
 /// CR 601.2c, 608.2b: the permanent criteria of a target. `types` lists
