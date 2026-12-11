@@ -79,7 +79,8 @@ export function MultiSelect({ label, placeholder = "Select…", options, value, 
     <div className={styles.control} aria-busy={busy}>
       <Button
         ref={setAnchor}
-        className={cx(listbox.trigger, styles.trigger, compact && selected.length > 0 && styles.active)}
+        className={cx(listbox.trigger, styles.trigger)}
+        data-filter-active={compact && selected.length > 0}
         aria-label={`${triggerText}, ${label}`}
         aria-expanded={open}
         aria-controls={open ? id : undefined}

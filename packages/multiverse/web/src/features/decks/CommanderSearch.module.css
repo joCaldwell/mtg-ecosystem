@@ -9,7 +9,6 @@
   border-radius: var(--r-md);
   background: var(--glass);
   backdrop-filter: var(--glass-filter);
-  box-shadow: var(--edge);
   color: var(--muted);
 }
 .field:focus-within { outline: var(--focus-width) solid var(--sel); outline-offset: 1px; }

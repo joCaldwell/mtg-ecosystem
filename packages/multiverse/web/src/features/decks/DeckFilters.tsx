@@ -3,7 +3,7 @@ import { api, type DeckSummary } from "../../api/client.ts";
 import { useQuery } from "../../api/useQuery.ts";
 import { DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
 import { familyOrder } from "../../domain/familyOrder.ts";
-import { Button, Select, Text, TextField } from "../../ui/index.ts";
+import { Button, Icon, Select, Text, TextField } from "../../ui/index.ts";
 import styles from "./DeckFilters.module.css";
 
 interface DeckFiltersProps {
@@ -34,10 +34,13 @@ export function useRosterFilters(decks: DeckSummary[] | null) {
 export function DeckFilters({ search, category, shown, total, playableOnly, onSearch, onCategory, onPlayableOnly }: DeckFiltersProps) {
   const filtered = search.trim() !== "" || category !== "all" || !!playableOnly;
   return <div className={styles.toolbar} role="group" aria-label="Deck filters">
-    <TextField className={styles.search} type="search" aria-label="Find a deck" value={search}
-      onChange={event => onSearch(event.target.value)} placeholder="Deck or commander name" />
-    <Select aria-label="Lifecycle" className={styles.lifecycle} options={[{ value: "all", label: "All lifecycles" }, ...DECK_CATEGORY_OPTIONS.map(({ value, label }) => ({ value, label }))]} value={category} onChange={onCategory} />
-    {playableOnly !== null && <Select aria-label="Live games" className={styles.lifecycle} options={[{ value: "all", label: "All decks" }, { value: "playable", label: "Playable now" }]}
+    <div className={styles.search}>
+      <Icon name="search" size={16} />
+      <TextField type="search" aria-label="Find a deck" value={search}
+        onChange={event => onSearch(event.target.value)} placeholder="Deck or commander name" />
+    </div>
+    <Select fitLabel filterActive={category !== "all"} aria-label="Lifecycle" options={[{ value: "all", label: "All lifecycles" }, ...DECK_CATEGORY_OPTIONS.map(({ value, label }) => ({ value, label }))]} value={category} onChange={onCategory} />
+    {playableOnly !== null && <Select fitLabel filterActive={playableOnly} aria-label="Live games" options={[{ value: "all", label: "All decks" }, { value: "playable", label: "Playable now" }]}
       value={playableOnly ? "playable" : "all"} onChange={value => onPlayableOnly(value === "playable")} />}
     <Text className={styles.count} size="sm" tone="muted" role="status">{filtered ? `${shown} of ${total} decks` : `${total} decks`}</Text>
     {filtered && <Button variant="ghost" onClick={() => { onSearch(""); onCategory("all"); onPlayableOnly(false); }}>Clear filters</Button>}

@@ -1,24 +1,40 @@
 /* The closed trigger and the open list shared by Select and MultiSelect. */
-
-/* A trigger looks like a secondary button (ring edge, faint fill) so it sits
-   quietly beside them; the chevron marks it as a choice. */
-.trigger {
-  border-radius: var(--r-lg);
-  font-weight: normal;
+.trigger[aria-expanded] {
   justify-content: space-between;
   text-align: left;
+  font-weight: normal;
+  padding-inline: var(--s-5);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-soft);
 }
 
-.trigger[aria-expanded="true"] {
-  background: var(--button-bg-hover);
-  box-shadow: var(--edge-hover);
+.trigger[aria-expanded="true"],
+.trigger[aria-expanded]:hover:not(:disabled) {
+  background: var(--raised);
+  color: var(--text);
 }
 
-@media (forced-colors: none) {
-  .trigger:focus-visible {
-    outline: none;
-    border-color: var(--sel);
-    box-shadow: 0 0 0 3px var(--focus-halo);
+.trigger[data-filter-active="true"],
+.trigger[data-filter-active="true"]:hover:not(:disabled) {
+  background: var(--on);
+  color: var(--on-ink);
+}
+
+.trigger:focus-visible {
+  outline: var(--focus-width) solid var(--sel);
+  outline-offset: var(--focus-width);
+}
+
+@media (max-width: 719px) {
+  .trigger[aria-expanded] { padding-inline: var(--s-4); }
+}
+
+@media (forced-colors: active) {
+  .trigger[data-filter-active="true"] {
+    forced-color-adjust: none;
+    --on: SelectedItem;
+    --on-ink: SelectedItemText;
   }
 }
 

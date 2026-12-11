@@ -5,7 +5,7 @@
   padding: 0 var(--s-5);
   border: 1px solid var(--control-line);
   border-radius: var(--r-xl);
-  background: var(--surface);
+  background: var(--field-bg);
   transition: border-color var(--fast), box-shadow var(--fast);
 }
 
