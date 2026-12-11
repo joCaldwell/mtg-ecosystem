@@ -69,7 +69,9 @@ export interface TableBarProps {
   drawer: "notes" | "log" | null;
   onDrawer: (drawer: "notes" | "log" | null) => void;
   act: (action: PlaytestAction) => void;
-  onDialog: (dialog: "roll" | "proliferate" | "hotkeys") => void;
+  rollButton: RefObject<HTMLButtonElement | null>;
+  trayOpen: boolean;
+  onDialog: (dialog: null | "roll" | "proliferate" | "hotkeys") => void;
   /** Deals a new game as one undo step. */
   onNewGame: () => void;
   onDrawSeveral: () => void;
@@ -105,7 +107,8 @@ export function PlaytestBar(p: TableBarProps) {
       <TableBarButton icon="redo" label="Redo" title="Redo (Shift+Z)" disabled={p.busy || !v.computed.can_redo}
         onClick={() => p.act({ type: "redo" })} />
       <TableBarRule />
-      <TableBarButton icon="dice" label="Roll dice" title="Roll dice (R)" onClick={() => p.onDialog("roll")} />
+      <TableBarButton icon="dice" label="Roll dice" title="Roll dice or flip coins (R)" aria-expanded={p.trayOpen}
+        ref={(el) => { p.rollButton.current = el; }} onClick={() => p.onDialog(p.trayOpen ? null : "roll")} />
       <TableBarButton icon="notes" label="Notes" aria-pressed={p.drawer === "notes"}
         onClick={() => p.onDrawer(p.drawer === "notes" ? null : "notes")} />
       <TableBarButton icon="log" label="Log" aria-pressed={p.drawer === "log"}

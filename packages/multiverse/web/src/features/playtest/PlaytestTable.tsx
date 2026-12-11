@@ -18,7 +18,7 @@ import { PlaytestBar, RuleMenu, type TableSettings } from "./PlaytestBar.tsx";
 import { PlaytestLog } from "./PlaytestLog.tsx";
 import { PlaytestNotes } from "./PlaytestNotes.tsx";
 import { ProliferateDialog } from "./ProliferateDialog.tsx";
-import { RollDialog, type TableRoll } from "./RollDialog.tsx";
+import { RollTray, type TableRoll } from "./RollTray.tsx";
 import { SeatDeckDialog } from "./SeatDeckDialog.tsx";
 import { TokenSearch } from "./TokenSearch.tsx";
 import type { PlaytestController } from "./usePlaytest.ts";
@@ -54,6 +54,8 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   // Only a change the table cannot show yet holds controls back: every
   // other change shows at once and queues in order behind the last.
   const busy = c.behind > 0;
+  const rollButton = useRef<HTMLButtonElement>(null);
+  const [throwState, setThrowState] = useState<"rolling" | "landed" | null>(null);
   const [dialog, setDialog] = useState<Dialogs>(null),
     [rolls, setRolls] = useState<TableRoll[]>([]),
     [alternate, setAlternate] = useState(false),
@@ -117,6 +119,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     setDeckSeat(null);
     setDialog(null);
     setDrawn([]);
+    setThrowState(null);
   }
   const hovered = useRef<string | null>(null);
   const { toast, dismiss } = useToast();
@@ -352,6 +355,13 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
     5: showSeat(5),
   });
 
+  const current = rolls[0];
+  const rollNotice = current && throwState && current.kind !== "number" ? {
+    outcome: current.kind === "coin" ? current : { ...current, coins: [] },
+    early: false,
+    onLand: () => setThrowState("landed"),
+    onDone: () => setThrowState(null),
+  } : null;
   const required = openingState?.bottom_required ?? 0;
   // The mulligan rule is the table's (Settings); each deck has its own opening.
   const mode = f.opening.mode;
@@ -400,12 +410,13 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
         side={side} live={live} busy={busy} status={c.status} error={c.error} failure={c.failure} landed={c.landed}
         onRetrySave={() => void c.retrySave()} onReload={() => void c.reload()} won={won}
         settings={settings} onSettings={setSettings} toggles={toggles} onToggles={setToggles}
-        drawer={drawer} onDrawer={setDrawer} act={act} onDialog={setDialog} onNewGame={newGame} gameMenuAt={gameMenuAt}
+        drawer={drawer} onDrawer={setDrawer} act={act} onDialog={setDialog} rollButton={rollButton} trayOpen={dialog === "roll"} onNewGame={newGame} gameMenuAt={gameMenuAt}
         onDrawSeveral={() => askCount("draw")} onCreateToken={() => openToken(side)}
         onOpponents={play.setOpponents} onDayNight={play.setDayNight} />
       <div className={styles.area}>
         <PlayTable
           label="Playtest table"
+          rollNotice={rollNotice}
           model={model}
           adapter={play.adapter}
           settings={settings}
@@ -464,11 +475,13 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
               : <PlaytestNotes controller={c} deck={deck} objectId={pinned} onDeckReload={onDeckReload} />,
           }}
         />
+        {dialog === "roll" && (
+          <RollTray anchor={rollButton.current} rolls={throwState === "rolling" ? rolls.slice(1) : rolls} onRoll={(roll) => {
+            setRolls((previous) => [roll, ...previous].slice(0, 12));
+            setThrowState(roll.kind === "number" ? null : "rolling");
+          }} onClose={() => setDialog(null)} />
+        )}
       </div>
-      {dialog === "roll" && (
-        <RollDialog rolls={rolls} onRoll={(roll) => setRolls((previous) => [roll, ...previous].slice(0, 12))}
-          onClose={() => setDialog(null)} />
-      )}
       {dialog === "proliferate" && (
         <ProliferateDialog view={v} side={side} onClose={() => setDialog(null)} onApply={(action) => { setDialog(null); act(action); }} />
       )}

@@ -1,13 +1,12 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
-import { DieShape, PlayCoins, coinSummary, coinTossDuration, type CoinFace, type CoinResult } from "@multiverse/game-ui";
-import { createPortal } from "react-dom";
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { DieShape, coinSummary, useDismiss, type CoinFace, type CoinResult } from "@multiverse/game-ui";
 import {
   addDie, decodePool, DIE_SIDES, poolDice, poolNotation, poolSize, removeDie, rollPool, subtotals,
   type DicePool, type Die, type DieSides,
 } from "../../domain/dice.ts";
 import { parseRange, rollInRange } from "../../domain/random.ts";
 import { ErrorLine, Icon, IconButton, pressesFocusedControl, useLocalStorage } from "../../ui/index.ts";
-import styles from "./RollDialog.module.css";
+import styles from "./RollTray.module.css";
 
 /** A table roll: dice, a coin flip or an inclusive number range. Rolls stay in the browser:
  * they are table aids, not game actions, so they are not saved with the
@@ -23,9 +22,6 @@ interface Saved { mode: Mode; pool: DicePool; call: CoinFace | null; count: numb
 const DEFAULT_SAVED: Saved = { mode: "dice", pool: { 6: 1 }, call: null, count: 1 };
 const DEFAULT_RANGE = { lower: "1", upper: "6" };
 
-/** How long one die tumbles, and the most the whole pool's stagger adds. */
-const TUMBLE_MS = 820;
-const STAGGER_SPAN_MS = 360;
 const NUMBER_MS = 620;
 
 let lastRollId = 0;
@@ -57,18 +53,6 @@ function decodeRange(raw: string | null) {
   }
 }
 
-/** A small deterministic generator for the animation's look only: where each
- * die enters and how it spins. Outcomes never come from here. */
-function scatter(seed: number) {
-  let t = seed >>> 0;
-  return () => {
-    t = (t + 0x6d2b79f5) >>> 0;
-    let x = Math.imul(t ^ (t >>> 15), 1 | t);
-    x ^= x + Math.imul(x ^ (x >>> 7), 61 | x);
-    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 function reducedMotion() {
   return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
@@ -89,99 +73,40 @@ function useRollClock(id: number | null, duration: number): number {
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [id, duration]);
-  return clock.id === id ? clock.elapsed : Infinity;
+  return id === null ? Infinity : clock.id === id ? clock.elapsed : 0;
 }
 
-interface Choreography {
-  delays: number[];
-  /** When each die first strikes the felt and shows its number. */
-  lands: number[];
-  duration: number;
-  style: CSSProperties[];
-}
-
-function choreograph(id: number, count: number): Choreography {
-  const random = scatter(id * 7919 + count);
-  const step = count > 1 ? Math.min(70, STAGGER_SPAN_MS / (count - 1)) : 0;
-  // Dice leave the hand in a shuffled order, not left to right.
-  const order = Array.from({ length: count }, (_, i) => i).sort(() => random() - 0.5);
-  const delays = new Array<number>(count);
-  order.forEach((die, rank) => { delays[die] = Math.round(rank * step); });
-  const lands = delays.map((d) => d + TUMBLE_MS * 0.45);
-  // Thrown from the player's side of the tray: in from below, high (large)
-  // and spinning, then down onto the felt.
-  const style = delays.map((delay) => {
-    const side = random() < 0.5 ? -1 : 1;
-    return {
-      "--delay": `${delay}ms`,
-      "--dx": `${Math.round(side * (40 + random() * 160))}%`,
-      "--dy": `${Math.round(150 + random() * 110)}%`,
-      "--turn": `${Math.round(-side * (360 + random() * 360))}deg`,
-      "--rz": `${((random() - 0.5) * 16).toFixed(1)}deg`,
-    } as CSSProperties;
-  });
-  return { delays, lands, duration: Math.max(0, ...delays) + TUMBLE_MS, style };
-}
-
-/** A face shown mid-tumble; changes every 70 ms. */
-function blur(id: number, index: number, elapsed: number, min: number, max: number) {
-  const random = scatter(id * 104729 + index * 7 + Math.floor(elapsed / 70));
-  return min + Math.floor(random() * (max - min + 1));
-}
-
-/** Rows and the largest die size for a pool, so the dice fill the felt in
- * balanced rows; the felt's width can shrink each die further (CSS). */
-function layout(count: number): CSSProperties {
-  const [rows, size] = count <= 4 ? [1, 5.5] : count <= 6 ? [1, 4] : count <= 12 ? [2, 3.5] : count <= 20 ? [3, 2.6] : [3, 2.35];
-  return { "--cols": Math.max(1, Math.ceil(count / rows)), "--die-max": `${size}rem` } as CSSProperties;
-}
-
-export function RollDialog({ rolls, onRoll, onClose }: {
+export function RollTray({ rolls, onRoll, onClose, anchor }: {
   rolls: TableRoll[];
   onRoll: (roll: TableRoll) => void;
   onClose: () => void;
+  anchor: HTMLButtonElement | null;
 }) {
-  const panel = useRef<HTMLDialogElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  useDismiss(panel, onClose, { toggle: anchor, exclusive: true });
+  function close() {
+    onClose();
+    anchor?.focus({ preventScroll: true });
+  }
   const rangeForm = useId();
-  const rollButton = useRef<HTMLButtonElement>(null);
   const addButtons = useRef(new Map<DieSides, HTMLButtonElement>());
-  const pressedOutside = useRef(false);
   const [saved, setSaved] = useLocalStorage("playtest.dice", decodeSaved, (v) => JSON.stringify(v));
   const [savedRange, setSavedRange] = useLocalStorage("playtest.randomRange", decodeRange, (v) => JSON.stringify(v));
   const [lower, setLower] = useState(savedRange.lower), [upper, setUpper] = useState(savedRange.upper);
-  const [rolling, setRolling] = useState<{ id: number; plan: Choreography } | null>(null);
+  const [numberId, setNumberId] = useState<number | null>(null);
   const { mode, pool, call, count } = saved;
   const range = parseRange(lower, upper);
   const notation = poolNotation(pool);
 
-  useLayoutEffect(() => {
-    const dialog = panel.current;
-    if (!dialog) return;
-    dialog.showModal();
-    // The tray itself takes focus: Enter, Space and R roll from anywhere in
-    // it, and no control wears a focus ring until the keyboard moves.
-    dialog.focus();
-    return () => dialog.close();
-  }, []);
+  useLayoutEffect(() => { panel.current?.focus({ preventScroll: true }); }, []);
 
-  // The roll on the felt: the latest of this mode's, while the pool or range
-  // still matches it. Anything else is only history.
-  const latest = rolls.find((r) => r.kind === mode);
-  const stage = !latest ? null
-    : latest.kind === "dice" ? (poolNotation(latest.pool) === notation ? latest : null)
-    : latest.kind === "coin" ? latest.coins.length === count && latest.call === call ? latest : null
-    : !("error" in range) && latest.min === range.min && latest.max === range.max ? latest : null;
-  const history = rolls.filter((r) => r !== stage);
-  const plan = rolling && stage?.id === rolling.id ? rolling.plan : null;
-  const elapsed = useRollClock(plan ? rolling!.id : null, plan?.duration ?? 0);
-  const landed = !plan || elapsed === Infinity;
-  // A finished throw is over: coming back to it later shows it at rest.
-  useEffect(() => {
-    if (plan && elapsed === Infinity) setRolling(null);
-  }, [plan, elapsed]);
+  const latest = rolls.find(r => r.kind === "number");
+  const stage = mode === "number" && latest && !("error" in range) && latest.min === range.min && latest.max === range.max ? latest : null;
+  const elapsed = useRollClock(stage?.id === numberId ? numberId : null, NUMBER_MS);
+  const history = rolls.filter(r => r !== stage);
 
   function setMode(next: Mode) {
-    if (next !== mode) setSaved({ ...saved, mode: next });
+    if (next !== mode) { setNumberId(null); setSaved({ ...saved, mode: next }); }
   }
   function setPool(next: DicePool) {
     if (next !== pool) setSaved({ ...saved, pool: next });
@@ -207,27 +132,18 @@ export function RollDialog({ rolls, onRoll, onClose }: {
     if (sides !== undefined) remove(sides);
   }
 
-  function start(roll: TableRoll, count: number) {
-    onRoll(roll);
-    if (reducedMotion()) {
-      setRolling(null);
-      return;
-    }
-    const plan = roll.kind === "dice" ? choreograph(roll.id, count)
-      : { delays: [0], lands: [], duration: roll.kind === "coin" ? coinTossDuration(count) : NUMBER_MS, style: [] };
-    setRolling({ id: roll.id, plan });
-  }
-
   function rollDice(next: DicePool = pool) {
     if (poolSize(next) === 0) return;
     if (next !== pool) added.current = [];
     if (next !== pool || mode !== "dice") setSaved({ ...saved, mode: "dice", pool: next });
     const result = rollPool(next);
-    start({ kind: "dice", id: ++lastRollId, ...result }, result.dice.length);
+    onRoll({ kind: "dice", id: ++lastRollId, ...result });
   }
 
   function rollNumber(min: number, max: number) {
-    start({ kind: "number", id: ++lastRollId, min, max, value: rollInRange({ min, max }) }, 1);
+    const id = ++lastRollId;
+    onRoll({ kind: "number", id, min, max, value: rollInRange({ min, max }) });
+    setNumberId(reducedMotion() ? null : id);
   }
 
   function flipCoins(amount = count, called = call) {
@@ -235,7 +151,7 @@ export function RollDialog({ rolls, onRoll, onClose }: {
       const heads = rollInRange({ min: 0, max: 1 }) === 1;
       return called ? { heads, call: called, won: heads === (called === "heads") } : { heads };
     });
-    start({ kind: "coin", id: ++lastRollId, call: called, coins }, amount);
+    onRoll({ kind: "coin", id: ++lastRollId, call: called, coins });
   }
 
   function roll() {
@@ -271,9 +187,12 @@ export function RollDialog({ rolls, onRoll, onClose }: {
     setPool(next);
   }
 
-  function onKeyDown(e: globalThis.KeyboardEvent) {
+  function onKeyDown(event: KeyboardEvent) {
+    event.stopPropagation();
+    const e = event.nativeEvent;
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Escape") { e.preventDefault(); close(); return; }
     if (e.target instanceof HTMLInputElement) return;
     if (e.key === "Enter" || e.key === " ") {
       // A focused control's own Enter/Space comes first (the Roll button rolls).
@@ -297,42 +216,9 @@ export function RollDialog({ rolls, onRoll, onClose }: {
     else return;
     e.preventDefault();
   }
-  // The dialog owns the keyboard while open, wherever focus sits within it.
-  const keys = useRef(onKeyDown);
-  useLayoutEffect(() => { keys.current = onKeyDown; });
-  useEffect(() => {
-    const listener = (e: globalThis.KeyboardEvent) => keys.current(e);
-    document.addEventListener("keydown", listener);
-    return () => document.removeEventListener("keydown", listener);
-  }, []);
-
-  function outside(event: PointerEvent<HTMLDialogElement>) {
-    const rect = event.currentTarget.getBoundingClientRect();
-    return event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
-  }
-
   const ready = mode === "dice" ? poolSize(pool) > 0 : mode === "coin" || !("error" in range);
-  const announce = !stage || !landed ? ""
-    : stage.kind === "dice" ? `${poolNotation(stage.pool)}: ${stage.total}`
-    : stage.kind === "coin" ? coinSummary(stage.coins).text : `${stage.min} to ${stage.max}: ${stage.value}`;
-
-  return createPortal(
-    <dialog
-      ref={panel}
-      aria-label={mode === "dice" ? "Dice" : mode === "coin" ? "Coin" : "Random number"}
-      {...({ closedby: "any" } as Record<string, string>)}
-      className={styles.tray}
-      data-mode={mode}
-      tabIndex={-1}
-      onCancel={(event) => { event.preventDefault(); onClose(); }}
-      onClose={(event) => { if (!event.currentTarget.open) onClose(); }}
-      onPointerDown={(event) => { pressedOutside.current = !("closedBy" in event.currentTarget) && outside(event); }}
-      onPointerUp={(event) => {
-        if (pressedOutside.current && outside(event)) onClose();
-        pressedOutside.current = false;
-      }}
-      onPointerCancel={() => { pressedOutside.current = false; }}
-    >
+  return (
+    <section ref={panel} aria-label="Roll tray" className={styles.tray} data-mode={mode} tabIndex={-1} onKeyDown={onKeyDown}>
       <div className={styles.top}>
         <div className={styles.modes} role="group" aria-label="Roll">
           <button type="button" className={styles.mode} aria-pressed={mode === "dice"} aria-keyshortcuts="D" onClick={() => setMode("dice")}>
@@ -357,51 +243,15 @@ export function RollDialog({ rolls, onRoll, onClose }: {
             Coin
           </button>
         </div>
-        <IconButton label="Close" size="sm" className={styles.close} onClick={onClose}>
+        <IconButton label="Close" size="sm" className={styles.close} onClick={close}>
           <Icon name="close" />
         </IconButton>
       </div>
 
-      <div className={styles.felt} data-mode={mode}>
-        {mode === "dice" ? (
-          stage?.kind === "dice" ? (
-            <div className={styles.result}>
-              <ul className={styles.dice} style={layout(stage.dice.length)} aria-label="Dice" aria-hidden={!landed || undefined}>
-                {stage.dice.map((die, i) => {
-                  const tumbling = plan && elapsed < plan.lands[i];
-                  return (
-                    <li key={`${stage.id}-${i}`} className={`${styles.die} ${plan ? styles.thrown : ""}`} style={plan?.style[i]}>
-                      <span className="visually-hidden">d{die.sides}: {die.value}</span>
-                      <span className={styles.shadow} />
-                      <span className={styles.spin}>
-                        <DieShape sides={die.sides} value={tumbling ? blur(stage.id, i, elapsed, 1, die.sides) : die.value} blurred={Boolean(tumbling)} />
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-              <Total roll={stage} landed={landed} />
-            </div>
-          ) : (
-            poolSize(pool) ? (
-              <ul className={`${styles.dice} ${styles.waiting}`} style={layout(poolSize(pool))} aria-hidden="true">
-                {poolDice(pool).map((sides, i) => (
-                  <li key={`${sides}-${i}`} className={styles.die}>
-                    <DieShape sides={sides} value={null} variant="outline" />
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <span className={styles.vacant} aria-hidden="true"><DieShape sides={20} value={null} variant="outline" /></span>
-            )
-          )
-        ) : mode === "coin" ? (
-          <PlayCoins key={stage?.id ?? "idle"} coins={stage?.kind === "coin" ? stage.coins : undefined}
-            count={count} animate={Boolean(plan)} landed={landed} />
-        ) : (
-          <NumberResult roll={stage?.kind === "number" ? stage : null} elapsed={plan ? elapsed : Infinity} />
-        )}
-      </div>
+      {mode === "number" && <div className={styles.felt}>
+        <NumberResult roll={stage} elapsed={elapsed} />
+        <span className="visually-hidden" role="status">{stage && elapsed === Infinity ? stage.value : ""}</span>
+      </div>}
 
       <div className={styles.controls}>
         <div className={styles.rack} role="group" aria-label="Dice pool" inert={mode !== "dice"}>
@@ -465,7 +315,7 @@ export function RollDialog({ rolls, onRoll, onClose }: {
         )}
         {/* In Number mode Roll is the range form's submit button, so Enter in
             either field rolls. */}
-        <button ref={rollButton} className={styles.roll} aria-disabled={!ready || undefined} aria-keyshortcuts="R"
+        <button className={styles.roll} aria-disabled={!ready || undefined} aria-keyshortcuts="R"
           {...(mode === "number" ? { type: "submit" as const, form: rangeForm } : { type: "button" as const, onClick: roll })}>
           <span>{mode === "coin" ? "Flip" : "Roll"}</span>
           <span className={styles.rollWhat}>
@@ -478,38 +328,23 @@ export function RollDialog({ rolls, onRoll, onClose }: {
         <ol className={styles.history} aria-label="Earlier rolls">
           {history.map((r) => {
             const what = r.kind === "dice" ? poolNotation(r.pool) : r.kind === "coin" ? coinNotation(r.coins.length, r.call) : `${r.min}–${r.max}`;
+            const parts = r.kind === "dice" ? subtotals(r.dice) : [];
             const value = r.kind === "dice" ? r.total : r.kind === "coin" ? coinSummary(r.coins).text : r.value;
             return (
               <li key={r.id}>
                 <button type="button" className={styles.past} aria-label={`${r.kind === "coin" ? "Flip" : "Roll"} ${what} again (last ${value})`} onClick={() => again(r)}>
                   <span className={styles.pastWhat}>{what}</span>
                   <span className={styles.pastValue}>{value}</span>
+                  {parts.length > 1 && <span className={styles.pastWhat}>
+                    {parts.map(p => `${p.count}d${p.sides}: ${p.total}`).join(", ")}
+                  </span>}
                 </button>
               </li>
             );
           })}
         </ol>
       )}
-
-      <p className="visually-hidden" role="status" aria-live="polite">{announce}</p>
-    </dialog>,
-    document.body,
-  );
-}
-
-function Total({ roll, landed }: { roll: Extract<TableRoll, { kind: "dice" }>; landed: boolean }) {
-  const parts = subtotals(roll.dice);
-  return (
-    <div className={styles.sum} data-landed={landed || undefined}>
-      <span className={styles.total}>{landed ? roll.total : ""}</span>
-      {parts.length > 1 && (
-        <span className={styles.parts}>
-          {parts.map((p) => (
-            <span key={p.sides}><span className={styles.partWhat}>{p.count}d{p.sides}</span> {p.total}</span>
-          ))}
-        </span>
-      )}
-    </div>
+    </section>
   );
 }
 
@@ -518,9 +353,9 @@ function NumberResult({ roll, elapsed }: { roll: Extract<TableRoll, { kind: "num
   const landed = elapsed === Infinity;
   const width = Math.max(String(roll.min).length, String(roll.max).length);
   return (
-    <span key={roll.id} className={`${styles.number} ${landed ? styles.numberLanded : styles.numberRolling}`}
+    <span key={roll.id} className={`${styles.number} ${landed ? "" : styles.numberRolling}`}
       style={{ "--digits": width } as CSSProperties} aria-hidden="true">
-      {landed ? roll.value : blur(roll.id, 0, elapsed, roll.min, roll.max)}
+      {landed ? roll.value : roll.min + (roll.id + Math.floor(elapsed / 70)) % (roll.max - roll.min + 1)}
     </span>
   );
 }
