@@ -550,10 +550,11 @@ fn validate_trigger_branch(
             ordinal,
         } => {
             txn.validate_fact_identity(holder)?;
-            holder.zone == Zone::Battlefield
+            matches!(holder.zone, Zone::Battlefield | Zone::Exile)
                 && ordinal.is_some() == pattern.matches_each_counter_placed()
-                && matches!(change.holder, CounterHolder::Permanent { object, controller }
+                && matches!(change.holder, CounterHolder::Object { object, controller }
                         if object == holder.object && controller.0 < 4
+                            && (holder.zone != Zone::Exile || (controller == holder.owner && holder.controller == holder.owner && change.counter.admitted()))
                             && (change.current > change.previous || controller == holder.controller))
                 && !change.previous.is_negative()
                 && !change.current.is_negative()

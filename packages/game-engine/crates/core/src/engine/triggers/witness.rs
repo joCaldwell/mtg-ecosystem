@@ -162,11 +162,12 @@ fn collect_pass(
                 owner
             }
             Zone::Exile
-                if observers
-                    .copiable_definition(object.id)?
-                    .triggered
-                    .iter()
-                    .any(|ability| ability.functioning_zone == FunctioningZone::Exile) =>
+                if object.exiled_face_down.is_none()
+                    && observers
+                        .copiable_definition(object.id)?
+                        .triggered
+                        .iter()
+                        .any(|ability| ability.functioning_zone == FunctioningZone::Exile) =>
             {
                 exile_owner().ok_or("missing exiled card")?
             }
@@ -414,7 +415,7 @@ fn collect_pass(
                         ..
                     } = pattern
                         && let Some(change) = matched_witness.shared_counter_change()
-                        && let CounterHolder::Permanent { object: holder, .. } = change.holder
+                        && let CounterHolder::Object { object: holder, .. } = change.holder
                     {
                         let occurrence = before
                             .as_deref()

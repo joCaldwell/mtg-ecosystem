@@ -1348,18 +1348,20 @@ fn validate_tokens_state(txn: &RulesTxn) -> Result<(), String> {
         // CR 122.1a, 122.2: counters remain on a permanent after a
         // layer-4 animation ends. Replay proves the original placement.
         if o.plus_one_counters.is_negative()
-            || (o.plus_one_counters > Quantity::zero() && o.zone != Zone::Battlefield)
+            || (o.plus_one_counters > Quantity::zero()
+                && !matches!(o.zone, Zone::Battlefield | Zone::Exile))
         {
             return Err("snapshot counter invariant".into());
         }
         // CR 122.1, 122.2: other kinds are positive, in kind order, and
-        // exist only on the battlefield; P/T counters need a creature.
+        // exist on permanents (even phased out) and exiled cards.
         if !counter_kinds_admitted(&o.counters) {
             return Err("snapshot counter kind admission".into());
         }
         if !counter_stacks_valid(&o.counters)
             || o.counters.iter().any(|stack| {
-                o.zone != Zone::Battlefield || !txn.state.rules.timestamps.contains(stack.timestamp)
+                !matches!(o.zone, Zone::Battlefield | Zone::Exile)
+                    || !txn.state.rules.timestamps.contains(stack.timestamp)
             })
         {
             return Err("snapshot counter invariant".into());

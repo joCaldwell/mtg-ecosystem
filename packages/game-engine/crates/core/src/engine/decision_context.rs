@@ -797,10 +797,21 @@ fn candidate_label(
                 source = describe(object, DecisionSourceKind::Spell, None);
                 "Turn face up".into()
             }
-            // CR 702.143a: the only exile-from-hand action is foretell.
+            // CR 702.62a, 702.143a: only the acting seat sees the hand action.
             Action::ExileFromHand { card } => {
                 source = describe(card, DecisionSourceKind::Spell, None);
-                "Foretell".into()
+                match txn
+                    .resolve_handle(viewer, card)
+                    .ok()
+                    .and_then(|id| txn.physical_definition(id.card).ok())
+                    .and_then(|definition| definition.hand_exile.as_ref())
+                    .map(|action| &action.exiled)
+                {
+                    Some(HandExiled::Foretold { .. }) => "Foretell",
+                    Some(HandExiled::WithCounters { .. }) => "Suspend",
+                    None => "Exile from hand",
+                }
+                .into()
             }
             Action::ActivateMana { object } => {
                 // A source with granted abilities is described whole.

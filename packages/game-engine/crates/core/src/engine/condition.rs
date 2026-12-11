@@ -617,6 +617,19 @@ impl Walk<'_, '_, '_> {
     fn read_leaf(&self, cond: &Cond) -> Result<Option<bool>, String> {
         let txn = self.txn;
         Ok(match (self.ctx, cond) {
+            // CR 400.7, 603.4, 702.26b: no LKI for existence.
+            (
+                CondCtx::Trigger(read),
+                Cond::Exists {
+                    set:
+                        SetExpr::One {
+                            object: Ref::Source,
+                        },
+                },
+            ) => Some(
+                txn.current(read.source)
+                    .is_ok_and(|o| o.phased_out.is_none()),
+            ),
             (CondCtx::Static { source, types }, Cond::Exists { set }) => {
                 Some(txn.static_count(source, set, *types)? > 0)
             }

@@ -2149,6 +2149,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 702.62a, 701.56a: suspend and time travel read and change them.",
+            "properties": {
+              "counter": {
+                "const": "time",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "counter": {
                 "const": "named",
@@ -2902,7 +2916,8 @@
           "horsemanship",
           "fear",
           "skulk",
-          "flanking"
+          "flanking",
+          "suspend"
         ],
         "type": "string"
       },
@@ -3694,11 +3709,20 @@
       },
       "ResultZone": {
         "description": "The public destination whose exact successor a later instruction names.",
-        "enum": [
-          "battlefield",
-          "exile"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "battlefield",
+              "exile"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "stack",
+            "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          }
+        ]
       },
       "SetExpr": {
         "oneOf": [
@@ -6026,7 +6050,17 @@
           },
           {
             "const": "hand_exile_v1",
-            "description": "CR 116.2h, 702.143a: a special action exiling this card from its\nowner's hand, to be cast from exile on a later turn.",
+            "description": "CR 116.2f-h, 702.143a, 702.62a: a special action exiling this card\nfrom its owner's hand, foretold or with counters.",
+            "type": "string"
+          },
+          {
+            "const": "suspend_v1",
+            "description": "CR 702.62: suspend's marker; its abilities need their own.",
+            "type": "string"
+          },
+          {
+            "const": "time_counters_v1",
+            "description": "CR 702.62a, 701.56a: time counters.",
             "type": "string"
           },
           {
@@ -8015,6 +8049,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 702.62a, 701.56a: suspend and time travel read and change them.",
+            "properties": {
+              "counter": {
+                "const": "time",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "counter": {
                 "const": "named",
@@ -8672,6 +8720,13 @@
           {
             "additionalProperties": false,
             "properties": {
+              "counters": {
+                "description": "CR 122.6, 702.62a: counters the card is exiled with (\"exile it\nwith three time counters on it\").",
+                "items": {
+                  "$ref": "#/definitions/EntryCounter"
+                },
+                "type": "array"
+              },
               "to": {
                 "const": "exile",
                 "type": "string"
@@ -9987,21 +10042,6 @@
         "pattern": "^(0|[1-9][0-9]*|-[1-9][0-9]*)$",
         "type": "string"
       },
-      "ExileDesignation": {
-        "description": "CR 702.143c, 716.3d: the designation of a card exiled with a permission\nto play it, which effects and players refer to. It names the permission's\norigin; what the permission allows comes from the card's definition.",
-        "oneOf": [
-          {
-            "const": "adventure",
-            "description": "CR 716.3d: on an adventure; its owner may cast the creature or play\nthe card, never as the Adventure.",
-            "type": "string"
-          },
-          {
-            "const": "foretold",
-            "description": "CR 702.143c-d: foretold; its owner may cast it for its foretell cost\non a later turn.",
-            "type": "string"
-          }
-        ]
-      },
       "FaceChange": {
         "oneOf": [
           {
@@ -10090,6 +10130,11 @@
             "type": "string"
           },
           {
+            "const": "exile",
+            "description": "CR 702.62a: the abilities of a card in exile, such as suspend's\ntriggered abilities.",
+            "type": "string"
+          },
+          {
             "const": "any",
             "description": "Reserved for the source card's own graveyard-move replacement and\ncharacteristic-defining abilities (CR 604.3).",
             "type": "string"
@@ -10157,24 +10202,86 @@
       },
       "HandExileAction": {
         "additionalProperties": false,
-        "description": "CR 116.2h, 702.143a: \"Foretell [cost]\": while this card is in its\nowner's hand, they may pay `cost` during their turn any time they have\npriority to exile it face down (CR 406.3). On a later turn they may cast\nit from exile for `cast_cost` rather than its mana cost (CR 118.9).",
+        "description": "CR 116.2f-h: a special action exiling this card from its owner's hand\nfor `cost`, taken any time they have priority and `timing` allows.",
         "properties": {
-          "cast_cost": {
-            "$ref": "#/definitions/ManaCost"
-          },
           "cost": {
             "$ref": "#/definitions/ManaCost"
           },
-          "designation": {
-            "$ref": "#/definitions/ExileDesignation"
+          "exiled": {
+            "$ref": "#/definitions/HandExiled"
+          },
+          "timing": {
+            "$ref": "#/definitions/HandExileTiming"
           }
         },
         "required": [
           "cost",
-          "designation",
-          "cast_cost"
+          "timing",
+          "exiled"
         ],
         "type": "object"
+      },
+      "HandExileTiming": {
+        "description": "When the owner may take a [`HandExileAction`].",
+        "oneOf": [
+          {
+            "const": "owners_turn",
+            "description": "CR 702.143a: during their own turn.",
+            "type": "string"
+          },
+          {
+            "const": "could_begin_to_cast",
+            "description": "CR 702.62a, c: only if they could begin to cast this card by\nputting it onto the stack from their hand.",
+            "type": "string"
+          }
+        ]
+      },
+      "HandExiled": {
+        "description": "How the card is exiled by a [`HandExileAction`].",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "CR 702.143a, c-d, 406.3: face down and foretold; on a later turn its\nowner may cast it from exile for `cast_cost` rather than its mana\ncost (CR 118.9).",
+            "properties": {
+              "cast_cost": {
+                "$ref": "#/definitions/ManaCost"
+              },
+              "exiled": {
+                "const": "foretold",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exiled",
+              "cast_cost"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 702.62a: face up, with `amount` counters of `counter` on it.",
+            "properties": {
+              "amount": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "counter": {
+                "$ref": "#/definitions/CounterKind"
+              },
+              "exiled": {
+                "const": "with_counters",
+                "type": "string"
+              }
+            },
+            "required": [
+              "exiled",
+              "counter",
+              "amount"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "HandSizeChange": {
         "oneOf": [
@@ -11088,7 +11195,8 @@
           "horsemanship",
           "fear",
           "skulk",
-          "flanking"
+          "flanking",
+          "suspend"
         ],
         "type": "string"
       },
@@ -13489,11 +13597,20 @@
       },
       "ResultZone": {
         "description": "The public destination whose exact successor a later instruction names.",
-        "enum": [
-          "battlefield",
-          "exile"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "battlefield",
+              "exile"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "stack",
+            "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          }
+        ]
       },
       "RetargetMode": {
         "enum": [
@@ -18760,6 +18877,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 702.62a, 701.56a: suspend and time travel read and change them.",
+            "properties": {
+              "counter": {
+                "const": "time",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "counter": {
                 "const": "named",
@@ -19582,7 +19713,8 @@
           "horsemanship",
           "fear",
           "skulk",
-          "flanking"
+          "flanking",
+          "suspend"
         ],
         "type": "string"
       },
@@ -20511,11 +20643,20 @@
       },
       "ResultZone": {
         "description": "The public destination whose exact successor a later instruction names.",
-        "enum": [
-          "battlefield",
-          "exile"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "battlefield",
+              "exile"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "stack",
+            "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          }
+        ]
       },
       "SetExpr": {
         "oneOf": [
@@ -25307,6 +25448,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 702.62a, 701.56a: suspend and time travel read and change them.",
+            "properties": {
+              "counter": {
+                "const": "time",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "counter": {
                 "const": "named",
@@ -25795,6 +25950,13 @@
           {
             "additionalProperties": false,
             "properties": {
+              "counters": {
+                "description": "CR 122.6, 702.62a: counters the card is exiled with (\"exile it\nwith three time counters on it\").",
+                "items": {
+                  "$ref": "#/definitions/EntryCounter"
+                },
+                "type": "array"
+              },
               "to": {
                 "const": "exile",
                 "type": "string"
@@ -27308,6 +27470,11 @@
             "type": "string"
           },
           {
+            "const": "exile",
+            "description": "CR 702.62a: the abilities of a card in exile, such as suspend's\ntriggered abilities.",
+            "type": "string"
+          },
+          {
             "const": "any",
             "description": "Reserved for the source card's own graveyard-move replacement and\ncharacteristic-defining abilities (CR 604.3).",
             "type": "string"
@@ -28493,7 +28660,8 @@
           "horsemanship",
           "fear",
           "skulk",
-          "flanking"
+          "flanking",
+          "suspend"
         ],
         "type": "string"
       },
@@ -32066,11 +32234,20 @@
       },
       "ResultZone": {
         "description": "The public destination whose exact successor a later instruction names.",
-        "enum": [
-          "battlefield",
-          "exile"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "battlefield",
+              "exile"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "stack",
+            "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          }
+        ]
       },
       "ResumeState": {
         "oneOf": [
@@ -41559,6 +41736,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 702.62a, 701.56a: suspend and time travel read and change them.",
+            "properties": {
+              "counter": {
+                "const": "time",
+                "type": "string"
+              }
+            },
+            "required": [
+              "counter"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "counter": {
                 "const": "named",
@@ -42047,6 +42238,13 @@
           {
             "additionalProperties": false,
             "properties": {
+              "counters": {
+                "description": "CR 122.6, 702.62a: counters the card is exiled with (\"exile it\nwith three time counters on it\").",
+                "items": {
+                  "$ref": "#/definitions/EntryCounter"
+                },
+                "type": "array"
+              },
               "to": {
                 "const": "exile",
                 "type": "string"
@@ -43560,6 +43758,11 @@
             "type": "string"
           },
           {
+            "const": "exile",
+            "description": "CR 702.62a: the abilities of a card in exile, such as suspend's\ntriggered abilities.",
+            "type": "string"
+          },
+          {
             "const": "any",
             "description": "Reserved for the source card's own graveyard-move replacement and\ncharacteristic-defining abilities (CR 604.3).",
             "type": "string"
@@ -44745,7 +44948,8 @@
           "horsemanship",
           "fear",
           "skulk",
-          "flanking"
+          "flanking",
+          "suspend"
         ],
         "type": "string"
       },
@@ -48399,11 +48603,20 @@
       },
       "ResultZone": {
         "description": "The public destination whose exact successor a later instruction names.",
-        "enum": [
-          "battlefield",
-          "exile"
-        ],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": [
+              "battlefield",
+              "exile"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "stack",
+            "description": "CR 400.7h: the spell a casting effect put onto the stack.",
+            "type": "string"
+          }
+        ]
       },
       "RetargetMode": {
         "enum": [

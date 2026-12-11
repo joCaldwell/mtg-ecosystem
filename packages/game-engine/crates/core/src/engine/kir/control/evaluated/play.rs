@@ -314,14 +314,14 @@ fn finish_plays(txn: &mut RulesTxn, task: &Task) -> Result<(), String> {
         ..StepResult::default()
     };
     for spell in &play.cast {
-        let Some(object) = txn.entry(*spell).ok().and_then(|entry| entry.source) else {
-            continue;
-        };
+        // This is the live spell itself, not a Move result with a
+        // second incarnation (CR 400.7h).
+        let object = txn.entry(*spell)?.source_id()?;
         result.objects.push(ResultObject {
             prior: object,
-            successor: Some(object),
+            successor: None,
             controller_before: play.chooser,
-            destination: Some(Zone::Stack),
+            destination: None,
             public_card: None,
             last_known: None,
         });

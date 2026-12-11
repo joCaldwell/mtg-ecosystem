@@ -190,3 +190,51 @@ fn resolution_free_casts_and_exile_card_copies() {
     );
     check(&g, "life 1=37; zone 0=E; zone 10=E");
 }
+
+/// CR 400.7a, 406.3, 603.4, 702.62: public exile, owner's upkeeps,
+/// optional free cast, haste on the permanent and a spell exiling itself.
+#[test]
+fn suspend_from_hand_and_resolving_spell() {
+    for (card, board, payment, upkeeps, outcome) in [
+        (
+            record!("9cdc9f99-c6fa-40cd-90b0-e47d43a8cc3c"),
+            "any; 0H Search for Tomorrow; 0B Forest; libs Island*7",
+            "pay 1",
+            "chk ctr 0:time=2; to_turn 0; chk ctr 0:time=1; recover",
+            "chk zone 0=S",
+        ),
+        (
+            record!("1732cd31-1393-426f-a2fe-9b6b3f27136b"),
+            "any; 0H Durkwood Baloth; 0B Forest; libs Island*7",
+            "pay 1",
+            "to_turn 0; to_turn 0; to_turn 0; to_turn 0",
+            "chk has_kw 0=haste; settle_stack; chk zone 0=B; chk has_kw 0=haste",
+        ),
+        (
+            record!("1773c4e8-dc08-482a-9f26-30ef96c5b200"),
+            "any; 0H Inspiring Refrain; 0B Island*3; libs Island*7",
+            "pay 1,2,3",
+            "to_turn 0; to_turn 0",
+            "settle_stack; chk zone 0=E; chk ctr 0:time=3",
+        ),
+    ] {
+        let mut g = setup(&[card], board);
+        exec(&mut g, "req; exile_hand 0");
+        exec(&mut g, payment);
+        exec(&mut g, "req; chk zone 0=E");
+        assert!(
+            g.observe_seat(1)
+                .view
+                .objects
+                .iter()
+                .any(|o| o.zone == Zone::Exile && !o.oracle_id.is_empty() && !o.face_down)
+        );
+        exec(&mut g, upkeeps);
+        exec(&mut g, "to_choice; chk step=Upkeep; chk ctr 0:time=0");
+        let d = offer(&mut g, &[0]);
+        cast_card(&mut g, &d, 0);
+        free(&mut g);
+        exec(&mut g, "req");
+        exec(&mut g, outcome);
+    }
+}

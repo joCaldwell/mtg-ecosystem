@@ -20,7 +20,7 @@ fn chapter(g: &Game, src: ObjectId, idx: u32, prev: i64, cur: i64) {
         witness: TriggerEventWitness::CounterChanged { change, .. },
         ..
     } if *i == idx
-        && matches!(change.holder, CounterHolder::Permanent { object, .. } if object == src)
+        && matches!(change.holder, CounterHolder::Object { object, .. } if object == src)
         && change.previous == prev.into() && change.current == cur.into()));
 }
 

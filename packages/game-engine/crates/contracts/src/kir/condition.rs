@@ -203,6 +203,12 @@ impl Checker<'_> {
             // CR 301.5a, 303.4b, 604.1: "as long as this is equipped": an
             // attachment to the source, read only by a static's own
             // battlefield Exists. The rest of the set is the static set.
+            // CR 400.7, 603.4: the same source object still exists.
+            Cond::Exists {
+                set: SetExpr::One {
+                    object: Ref::Source,
+                },
+            } if matches!(self.site, CondSite::Trigger { .. }) => Ok(()),
             Cond::Exists { set } => match (self.site, attached_to_source(set)) {
                 (CondSite::Static | CondSite::Rule { source: true }, Some(rest)) => self.set(&rest),
                 _ => self.set(set),

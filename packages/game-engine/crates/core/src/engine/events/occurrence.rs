@@ -98,6 +98,7 @@ fn apply_move(
         .ok_or("missing movement card")?
         .owner;
     let prior = movement.prior.unwrap_or(txn);
+    let intended_exile = destination == Zone::Exile;
     let mut draft = (destination == Zone::Battlefield)
         .then(|| move_draft(prior, &o, owner, destination, intent, &modifiers))
         .transpose()?;
@@ -230,7 +231,12 @@ fn apply_move(
             after_turn: None,
         });
     }
-    let mut exile_counters = modifiers.counters.to_vec();
+    let mut exile_counters = BTreeMap::<mtg_contracts::kir::CounterKind, Quantity>::new();
+    if intended_exile && *destination == Zone::Exile {
+        for (kind, count) in modifiers.counters {
+            exile_counters.entry(kind.clone()).or_default().add(count);
+        }
+    }
     // CR 406.3, 702.143a: a foretold card is face down; its owner may look
     // at it and cast it on a later turn by its designation. CR 702.62a: a
     // suspended card is exiled face up with its counters.
@@ -250,12 +256,26 @@ fn apply_move(
                 });
             }
             HandExiled::WithCounters { counter, amount } => {
-                exile_counters.push((counter, Quantity::from(i64::from(amount))));
+                exile_counters
+                    .entry(counter)
+                    .or_default()
+                    .add(&Quantity::from(i64::from(amount)));
             }
         }
     }
     if *destination == Zone::Exile && !exile_counters.is_empty() {
-        exile_entry_counters(txn, movement.prior, &o, &mut entering, &exile_counters)?;
+        let timestamp = txn.allocate_timestamp(movement.prior)?;
+        let placements = battlefield_entry::place_entry_counters(
+            movement.prior.unwrap_or(txn),
+            *object,
+            &mut entering,
+            None,
+            exile_counters,
+            timestamp,
+        );
+        for placed in txn.defer_replacement(placements)? {
+            txn.record_quantity(placed);
+        }
     }
     if *destination == Zone::Battlefield {
         let timestamp = txn.allocate_timestamp(movement.prior)?;
@@ -303,41 +323,6 @@ fn apply_move(
         destination: *destination,
         redirect,
     }))
-}
-
-/// CR 122.6, 702.62a: the counters a card is given as it enters exile, by
-/// the moving effect or its owner's special action, in one placement per
-/// kind that quantity replacements see.
-fn exile_entry_counters(
-    txn: &mut RulesTxn,
-    prior: Option<&RulesTxn>,
-    previous: &Object,
-    entering: &mut Object,
-    counters: &[(mtg_contracts::kir::CounterKind, Quantity)],
-) -> Result<(), String> {
-    let shown = (!previous.face_down
-        && !matches!(previous.zone, Zone::Hand { .. } | Zone::Library { .. })
-        && !txn.state.rules.tokens.contains_key(&previous.id.card))
-    .then_some(previous.id);
-    let timestamp = txn.allocate_timestamp(prior)?;
-    for (counter, amount) in counters {
-        let application = prior.unwrap_or(txn).replace_quantity(
-            replacement::QuantityMember::Counters {
-                holder: entering.id,
-                controller: entering.controller,
-                creature: false,
-                counter,
-                shown,
-                damage_source: None,
-            },
-            amount,
-            true,
-        );
-        let placed = txn.defer_replacement(application)?;
-        entering.add_counters(counter, &placed.amount, timestamp);
-        txn.record_quantity(placed);
-    }
-    Ok(())
 }
 
 fn move_draft(
@@ -862,7 +847,7 @@ fn apply_occurrence_leaf(
                 let result = _txn.replace_quantity(
                     replacement::QuantityMember::Counters {
                         holder: *object,
-                        controller: *player,
+                        controller: Some(*player),
                         creature: true,
                         counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,
                         shown: Some(*object),
@@ -1397,7 +1382,7 @@ fn apply_occurrence_leaf(
                 let application = _txn.replace_quantity(
                     replacement::QuantityMember::Counters {
                         holder: *object,
-                        controller,
+                        controller: Some(controller),
                         // `creature` answers the printed recipient noun (replacement::applies).
                         creature: face_up.is_battlefield_creature(*object)?,
                         counter: &mtg_contracts::kir::CounterKind::PlusOnePlusOne,

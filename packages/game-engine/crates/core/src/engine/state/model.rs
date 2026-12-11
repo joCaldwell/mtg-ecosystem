@@ -104,7 +104,7 @@ pub struct Object {
     pub loyalty_counters: Quantity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loyalty_used_turn: Option<u64>,
-    /// CR 122.1, 613.7c: the other counter kinds on this permanent, each
+    /// CR 122.1, 613.7c: the other counter kinds on this object, each
     /// positive, in kind order. A zone change starts a new object without
     /// them (CR 122.2, 400.7).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

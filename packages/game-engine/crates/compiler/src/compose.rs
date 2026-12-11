@@ -1366,6 +1366,19 @@ fn compose_face(
                             format!("keyword:{}", retired.keyword),
                         ));
                     }
+                    // CR 116.2f, 116.2h: this definition has one hand action.
+                    if keywords
+                        .iter()
+                        .filter(|k| matches!(k.keyword.as_str(), "foretell" | "suspend"))
+                        .count()
+                        + usize::from(definition.hand_exile.is_some())
+                        > 1
+                    {
+                        return Err(unsupported(
+                            "keyword",
+                            "keyword:multiple_hand_exile_actions",
+                        ));
+                    }
                     match keywords.as_slice() {
                         // CR 702.124a: a partner ability modifies deck
                         // construction and functions before the game
@@ -1684,7 +1697,7 @@ fn compose_face(
                         // CR 702.143a: foretell exiles this card from its
                         // owner's hand as a special action, to be cast later.
                         [one] if one.keyword == "foretell" => {
-                            if definition.spell.is_none() || definition.hand_exile.is_some() {
+                            if definition.spell.is_none() {
                                 return Err(unsupported("keyword", "keyword:foretell:source"));
                             }
                             definition.hand_exile = Some(keywords::foretell(one, text)?);
@@ -1692,7 +1705,7 @@ fn compose_face(
                         // CR 702.62a: suspend exiles this card from its
                         // owner's hand; its triggers function in exile.
                         [one] if one.keyword == "suspend" => {
-                            if definition.spell.is_none() || definition.hand_exile.is_some() {
+                            if definition.spell.is_none() {
                                 return Err(unsupported("keyword", "keyword:suspend:source"));
                             }
                             let (action, triggers) = keywords::suspend(one, label, text)?;

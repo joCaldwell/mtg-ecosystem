@@ -780,7 +780,12 @@ fn commit_moves(
                 };
             }
             group
-                .map(|group| txn.commit_batch(cause, group))
+                .map(|group| match &to {
+                    Destination::Exile { counters } => {
+                        crate::engine::kir::commit_exile_moves(txn, cause, group, &live, counters)
+                    }
+                    _ => txn.commit_batch(cause, group),
+                })
                 .transpose()
         }
     })?;

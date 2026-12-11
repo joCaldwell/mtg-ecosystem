@@ -582,6 +582,43 @@ fn priority_spell_announcement(
         _ => proposal,
     }
 }
+/// CR 601.3, 702.62c: permission to start casting precedes the
+/// proposal's targets, mode choices and payment (CR 601.2b-h).
+pub(super) fn begin_cast_values<'a>(
+    txn: &RulesTxn,
+    player: PlayerId,
+    object: &Object,
+    face: CardFace,
+    definition: &'a Definition,
+) -> Result<std::borrow::Cow<'a, Characteristics>, RuleError> {
+    let program = definition.spell.as_ref().ok_or("missing cast program")?;
+    let values = proposal_values(
+        txn,
+        object,
+        face,
+        false,
+        player,
+        &definition.characteristics,
+    )?;
+    if txn.cast_prohibited(player, &values)? {
+        return Err(RuleError::illegal(
+            "a rule says this player can't cast this spell",
+        ));
+    }
+    // CR 601.2/702.8a: only the permission authority supplies timing/zone
+    // access. Global prohibitions still apply to every eventual authority.
+    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
+    if program.timing == SpellTiming::MainPhase
+        && !txn.main_phase_action(player)
+        && !txn.has_flash_permission(object, face, false, player)?
+    {
+        return Err(RuleError::illegal(
+            "main-phase spell casting requires active-player main-phase priority and empty stack",
+        ));
+    }
+    Ok(values)
+}
+
 fn priority_spell_with_grant(
     txn: &RulesTxn,
     player: PlayerId,
@@ -652,30 +689,7 @@ fn priority_spell_with_grant(
         return Err(RuleError::illegal("invalid or unsupported cast"));
     }
     let program = definition.spell.as_ref().ok_or("missing cast program")?;
-    let values = proposal_values(
-        txn,
-        object,
-        face,
-        false,
-        player,
-        &definition.characteristics,
-    )?;
-    if txn.cast_prohibited(player, &values)? {
-        return Err(RuleError::illegal(
-            "a rule says this player can't cast this spell",
-        ));
-    }
-    // CR 601.2/702.8a: only the permission authority supplies timing/zone
-    // access. Global prohibitions still apply to every eventual authority.
-    // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-    if program.timing == SpellTiming::MainPhase
-        && !txn.main_phase_action(player)
-        && !txn.has_flash_permission(object, face, false, player)?
-    {
-        return Err(RuleError::illegal(
-            "main-phase spell casting requires active-player main-phase priority and empty stack",
-        ));
-    }
+    let values = begin_cast_values(txn, player, object, face, definition)?;
     if let Some(reason) = txn.spell_proposal_obstacle(program, player, &values)? {
         match &definition.alternative_spell {
             Some(alternate)

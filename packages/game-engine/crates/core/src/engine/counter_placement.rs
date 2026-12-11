@@ -346,11 +346,13 @@ fn counter_placement_application(
     effect: bool,
     damage_source: Option<ObjectId>,
 ) -> Result<replacement::QuantityApplication, RuleError> {
-    let controller = txn.current(object)?.controller;
+    let recipient = txn.current(object)?;
     txn.replace_quantity(
         replacement::QuantityMember::Counters {
             holder: object,
-            controller,
+            controller: recipient
+                .present_on_battlefield()
+                .then_some(recipient.controller),
             creature: txn.is_battlefield_creature(object)?,
             counter: &counter.counter,
             shown: Some(object),
@@ -501,8 +503,7 @@ fn has_object_counters(txn: &RulesTxn, object: ObjectId) -> bool {
         .is_ok_and(|o| o.present_on_battlefield() && o.counter_kinds().next().is_some())
 }
 fn counter_recipient(txn: &RulesTxn, object: ObjectId) -> bool {
-    txn.current(object)
-        .is_ok_and(Object::present_on_battlefield)
+    txn.current(object).is_ok_and(Object::holds_counters)
 }
 fn existing_object_counters(
     txn: &RulesTxn,

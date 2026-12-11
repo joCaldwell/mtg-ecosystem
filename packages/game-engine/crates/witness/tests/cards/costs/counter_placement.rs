@@ -21,11 +21,30 @@ fn placements(
     obj: ObjectId,
     kind: &CounterKind,
 ) -> Vec<(Quantity, Vec<PlayerId>, String)> {
-    g.state.rules.history.records.iter().filter_map(|r| {
-        let HistoryFact::CountersPlaced { change, route, .. } = &r.fact else { return None };
-        (&change.counter == kind && matches!(change.holder, CounterHolder::Permanent { object, .. } if object == obj))
-            .then(|| (change.delta(), change.placed_by.clone(), serde_json::to_value(route).unwrap().as_str().unwrap().to_owned()))
-    }).collect()
+    g.state
+        .rules
+        .history
+        .records
+        .iter()
+        .filter_map(|r| {
+            let HistoryFact::CountersPlaced { change, route, .. } = &r.fact else {
+                return None;
+            };
+            (&change.counter == kind
+                && matches!(change.holder, CounterHolder::Object { object, .. } if object == obj))
+            .then(|| {
+                (
+                    change.delta(),
+                    change.placed_by.clone(),
+                    serde_json::to_value(route)
+                        .unwrap()
+                        .as_str()
+                        .unwrap()
+                        .to_owned(),
+                )
+            })
+        })
+        .collect()
 }
 
 /// Checked stand-in for the creature placement part of Winding Constrictor.

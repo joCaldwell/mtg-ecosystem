@@ -369,8 +369,8 @@ impl TriggeredAbility {
 
     /// CR 702.62a: "When the last time counter is removed from this card,
     /// if it's exiled, you may play it without paying its mana cost if able.
-    /// ... If you play it this way and it's a creature, it gains haste until
-    /// you lose control of it." The exiled source is absent once it leaves
+    /// ... If you cast a creature spell this way, it gains haste until you
+    /// lose control of the spell or the permanent it becomes." The exiled source is absent once it leaves
     /// exile (CR 400.7). Haste goes to the spell it became (CR 400.7h) and
     /// follows it onto the battlefield (CR 400.7a).
     pub fn suspend_last_counter(block: u32) -> Self {
@@ -413,7 +413,11 @@ impl TriggeredAbility {
                 threshold: 1,
                 increasing: false,
             },
-            None,
+            // CR 400.7, 603.4: the source incarnation exists only while
+            // still in the zone in which the ability triggered.
+            Some(kir::Cond::Exists {
+                set: kir::SetExpr::source(),
+            }),
             program,
         )
     }

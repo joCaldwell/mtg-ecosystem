@@ -81,8 +81,9 @@ fn move_resolving_spell(
                 let owner = txn.state.rules.cards[&object.card].owner;
                 txn.move_and_shuffle_owner_library(object, Zone::Library { owner }, cause)?;
             }
-            Destination::Exile { .. } => {
-                txn.commit_batch(
+            Destination::Exile { counters } => {
+                commit_exile_moves(
+                    txn,
                     cause,
                     EventGroup::Occurrence {
                         proposed: ProposedEvent::Move {
@@ -90,6 +91,8 @@ fn move_resolving_spell(
                             destination: Zone::Exile,
                         },
                     },
+                    &[object],
+                    counters,
                 )?;
             }
             _ => return Err("resolving spell departure has no audited destination".into()),

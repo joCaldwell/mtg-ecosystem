@@ -944,7 +944,7 @@ pub(super) fn paid_counter_removal<'a>(
     count: &Quantity,
     occurrences: &'a [OccurrenceResult],
 ) -> Result<(&'a OccurrenceId, &'a ObjectBefore), String> {
-    let holder = CounterHolder::Permanent {
+    let holder = CounterHolder::Object {
         object: source,
         controller,
     };
