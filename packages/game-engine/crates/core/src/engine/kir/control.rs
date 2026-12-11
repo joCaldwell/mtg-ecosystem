@@ -469,6 +469,37 @@ impl Task {
     }
 
     pub(in crate::engine) fn candidate(&self, node: &Node) -> Option<ObjectId> {
+        // When every option acts on the same bound object, identify
+        // that recipient even after restoring the pending decision.
+        if let (
+            Stage::Ask(AskKind::Value { .. }),
+            Node::Choose {
+                domain: ChoiceDomain::Instructions { options },
+                ..
+            },
+        ) = (&self.stage, node)
+        {
+            let recipient = |option: &Node| match option.verb()? {
+                Verb::RemoveCounters { from, .. } => Some(*from),
+                verb => match verb.sole_counter_part()?.on {
+                    SetExpr::One { object } => Some(object),
+                    _ => None,
+                },
+            };
+            let object @ Ref::BoundVar { id } = recipient(options.first()?)? else {
+                return None;
+            };
+            let Binding::Objects(objects) = self.bindings.get(&id)? else {
+                return None;
+            };
+            let [current] = objects.as_slice() else {
+                return None;
+            };
+            return options
+                .iter()
+                .all(|option| recipient(option) == Some(object))
+                .then_some(*current);
+        }
         if self.object_pick(node).is_some() {
             return None;
         }

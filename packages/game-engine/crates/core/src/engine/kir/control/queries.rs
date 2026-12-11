@@ -936,16 +936,23 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
                 minimum,
                 maximum,
             ),
-            // CR 608.2d: only the options possible now are offered.
-            ChoiceDomain::Instructions { options } => (
-                ValueKind::Instruction,
-                txn.possible_options(task, options)?
-                    .into_iter()
-                    .map(|index| Candidate::Instruction { index })
-                    .collect(),
-                1,
-                1,
-            ),
+            // CR 608.2d, 800.4a: a concession can remove the last
+            // possible option while the chooser is deciding.
+            ChoiceDomain::Instructions { options } => {
+                let possible = txn.possible_options(task, options)?;
+                if possible.is_empty() {
+                    return Ok(None);
+                }
+                (
+                    ValueKind::Instruction,
+                    possible
+                        .into_iter()
+                        .map(|index| Candidate::Instruction { index })
+                        .collect(),
+                    1,
+                    1,
+                )
+            }
             ChoiceDomain::Objects { .. }
             | ChoiceDomain::Players { .. }
             | ChoiceDomain::Words { .. }

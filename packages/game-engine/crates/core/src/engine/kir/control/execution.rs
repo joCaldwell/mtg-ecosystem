@@ -606,17 +606,23 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         if !txn.is_live(chooser) {
             return txn.return_kernel(task.resume);
         }
-        let input = input.ok_or("missing value decision")?;
         if let Node::Choose {
             domain: ChoiceDomain::Instructions { options },
             ..
         } = &node
         {
+            // CR 609.3: if no option remains, resume the enclosing
+            // sequence or iteration without requiring an answer.
+            let possible = txn.possible_options(&task, options)?;
+            if possible.is_empty() {
+                return txn.return_kernel(task.resume);
+            }
+            let input = input.ok_or("missing value decision")?;
             let Candidate::Instruction { index } = input.one()? else {
                 return Err("expected an instruction option".into());
             };
             // CR 608.2d: the answer is one of the options offered.
-            if !txn.possible_options(&task, options)?.contains(index) {
+            if !possible.contains(index) {
                 return Err("instruction option not possible".into());
             }
             let child = task.child(u32::from(*index) + 1);
@@ -631,6 +637,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         else {
             return Err("missing value choice node".into());
         };
+        let input = input.ok_or("missing value decision")?;
         let value = if let ValueDomain::Colors { .. } = kind {
             ChosenValue::Colors {
                 colors: input.colors()?,

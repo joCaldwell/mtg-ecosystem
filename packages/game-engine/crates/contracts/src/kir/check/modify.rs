@@ -385,12 +385,10 @@ impl Walk<'_, '_> {
             {
                 match ability {
                     GrantedAbility::Triggered(a)
-                        if a.functioning_zone == FunctioningZone::Exile
-                            && a.chapter.is_none()
-                            && a.modal.is_none()
-                            && !super::super::statics::granted_program_creates_trigger(
-                                &a.program,
-                            ) =>
+                        if super::super::statics::held_trigger_supported(
+                            a,
+                            FunctioningZone::Exile,
+                        ) =>
                     {
                         Ok(())
                     }

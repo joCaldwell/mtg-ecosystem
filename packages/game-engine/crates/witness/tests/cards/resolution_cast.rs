@@ -269,14 +269,18 @@ fn time_travel() {
     const SEARCH: &str = record!("9cdc9f99-c6fa-40cd-90b0-e47d43a8cc3c");
     const WIBBLY: &str = record!("5207621d-aecf-40ae-8108-2bd571e3a427");
     const BEETLE: &str = record!("247a0c13-c611-4c00-bedf-ecf7ea6bb956");
+    const BOMB: &str = record!("29062094-594d-4557-9496-11a15d7e3bb0");
     mtg_witness::run_cases(&[
         (
+            "owner concedes during the counter decision",
+            &[WIBBLY, BOMB],
+            "any; 1>0B Time Bomb; 0H Wibbly-wobbly, Timey-wimey; 0B Island*2; libs Island*8",
+            "to_main 0; play 1 pay=2,3 prio; choice; pickc 0; choice; chk offer_count=2; concede 1; req",
+            "zone 1=G0; hand 0=2; stack=0",
+        ),
+        (
             "time travel then draw",
-            &[
-                WIBBLY,
-                SEARCH,
-                record!("29062094-594d-4557-9496-11a15d7e3bb0"),
-            ],
+            &[WIBBLY, SEARCH, BOMB],
             "any; 0H Search for Tomorrow; 0B Forest; 0H Wibbly-wobbly, Timey-wimey*2; 0B Island*4; 0B Time Bomb; 1B Time Bomb; libs Island*8",
             "req; exile_hand 0; pay 1; to_main 0; play 2 pay=4,5 prio; choice; pick -; req; chk hand 0=3; chk ctr 0:time=1; play 3 pay=6,7 prio; choice; chk offer_slot 0=0..2; pickc 0,8; choice; inst 1; choice; inst 0; req",
             "hand 0=3; ctr 0:time=0; ctr 8:time=2; ctr 9:time=1; stack=1; zone 3=G0",
