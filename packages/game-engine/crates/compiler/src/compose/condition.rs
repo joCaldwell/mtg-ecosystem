@@ -1058,7 +1058,7 @@ pub(super) fn names_own_source(what: &ast::ObjectRef, roles: crate::operands::Ev
 /// CR 122.1: the one counter constraint of a standalone counter comparison
 /// ("if it has N or more [kind] counters on it"), when `is` prints nothing
 /// else in its filter.
-pub(super) fn counter_comparison(
+pub(crate) fn counter_comparison(
     is: &ast::ConditionIsFilter,
 ) -> Option<&ast::ObjectFilterCounterConstraintsItem> {
     match is.filter.counter_constraints.as_deref() {
