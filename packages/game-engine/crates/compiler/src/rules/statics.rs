@@ -696,13 +696,8 @@ pub(crate) fn lower_static(
                     {
                         return Err(gap("enters-with-counters:condition"));
                     }
-                    let cast = Cond::Compare {
-                        left: kir::Amount::History {
-                            query: Box::new(kir::HistoryQuery::own_cast_from(HistoryZone::OwnHand)),
-                        },
-                        cmp: kir::Cmp::AtLeast,
-                        right: kir::Amount::fixed(1),
-                    };
+                    let cast = kir::HistoryQuery::own_cast_from(HistoryZone::OwnHand)
+                        .compare(kir::Cmp::AtLeast, 1.into());
                     Some(if negate {
                         Cond::Not {
                             condition: Box::new(cast),
