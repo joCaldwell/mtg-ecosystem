@@ -700,6 +700,7 @@ fn activation(
         Context::Activated,
         Scope {
             graveyard_source,
+            counter_x: costs.iter().any(crate::rules::removes_x_counters),
             ..Scope::default()
         },
         vars,

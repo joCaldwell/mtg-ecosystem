@@ -156,6 +156,9 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
     case "shuffle": return ["Shuffled the library"];
     case "face-down": return line("Turned ", " face down");
     case "face-up": return line("Turned ", " face up");
+    case "foretell": return line("Foretold ");
+    case "phase-out": return line("Phased out ");
+    case "phase-in": return line("Phased in ");
     case "counter": {
       const key = entry.name ?? "", d = entry.delta ?? 0;
       const label = Object.hasOwn(COUNTER_LABELS, key) ? counterLabel(key).toLowerCase() : key;

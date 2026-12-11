@@ -21,7 +21,7 @@ export { parseClientConfig, readClientConfig } from './public.ts';
 export type { ClientConfig, PresentationDescriptor, PresentationArtifact } from './public.ts';
 export { HttpError, TransportError } from './transport.ts';
 import { ROUTES } from '../generated/routes.ts';
-export { ProtocolError, counter, PROTOCOL_VERSION } from './validation.ts';
+export { ProtocolError, counter, PROTOCOL_VERSION, PROTOCOL_SCHEMA_SHA256 } from './validation.ts';
 export type { CommandEnvelope, Answer, PayAnswer, ExactQuantity } from '../generated/command.js';
 export type { StreamPage, StreamEntry, ViewChanges, Observation, DecisionContext, DecisionSource, Decision, Shape, Candidate, Action, Reason, Publication, ExecutionStatus, RulesResult, DecimalU64Counter } from '../generated/stream.js';
 export type { SubmissionResult, RejectionReason } from '../generated/submission.js';

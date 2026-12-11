@@ -49,12 +49,14 @@ impl RulesTxn {
         mode_decision(self)
     }
 
+    /// The announced modes in printed order, each repeat included, with
+    /// each mode's printed line.
     #[inline]
-    pub(super) fn announced_mode_indices(
+    pub(super) fn announced_modes(
         &self,
         entry: &StackInstance,
-    ) -> Result<Option<Vec<u8>>, String> {
-        announced_mode_indices(self, entry)
+    ) -> Result<Option<(Vec<u8>, Vec<String>)>, String> {
+        announced_modes(self, entry)
     }
 
     /// Binds the answered selection to the top occurrence and returns the
@@ -411,7 +413,7 @@ fn mode_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             } else {
                 choices[&mask]
                     .iter()
-                    .map(|&index| modal.labels[index].replace('~', &definition.name))
+                    .map(|&index| mode_label(modal, definition, index))
                     .collect()
             },
         })
@@ -429,21 +431,33 @@ fn mode_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
         1,
     )))
 }
-fn announced_mode_indices(
+/// CR 700.2: a mode's printed line, the card named where it says `~`.
+fn mode_label(modal: &ModalSpell, definition: &Definition, index: usize) -> String {
+    modal.labels[index].replace('~', &definition.name)
+}
+fn announced_modes(
     txn: &RulesTxn,
     entry: &StackInstance,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<(Vec<u8>, Vec<String>)>, String> {
     let Some(key) = entry.mode_mask else {
         return Ok(None);
     };
     let modal = txn
         .modal_declaration(entry)?
         .ok_or("missing modal declaration")?;
+    let definition = txn.stack_definition(entry)?;
     let mut choices = modal.announced_choices();
     let indices = choices
         .remove(&key)
         .ok_or("missing announced mode selection")?;
-    Ok(Some(indices.into_iter().map(|index| index as u8).collect()))
+    let labels = indices
+        .iter()
+        .map(|&index| mode_label(modal, definition, index))
+        .collect();
+    Ok(Some((
+        indices.into_iter().map(|index| index as u8).collect(),
+        labels,
+    )))
 }
 fn bind_mode_answer(txn: &mut RulesTxn, stack_id: StackId) -> Result<u64, String> {
     let input = txn

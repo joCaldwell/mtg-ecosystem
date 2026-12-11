@@ -131,6 +131,10 @@ test('targets draft into slots, honor distinct/repeat/picked_at_most, and prompt
   // The row's progress and chip names.
   assert.equal(targetPrompt(optFirst, optPick, after)!.progress, '1 of 2');
   assert.deepEqual(targetPrompt(optFirst, optPick, after)!.names, { 0: 'Target 1', 1: 'Target 2' });
+  // Specs name their slots by what each takes.
+  const spec = (slot: number, opponent: boolean) => ({ slot, domain: 'battlefield_permanent', filter: { types: ['creature'], non_types: [], non_colors: [], opponent } });
+  const specced: Decision = { ...optFirst, reason: { reason: 'targets', specs: [spec(0, false), spec(1, true)] } as unknown as Decision['reason'] };
+  assert.deepEqual(targetPrompt(specced, tablePick(specced, labels, null)!, after)!.names, { 0: 'Creature', 1: 'Creature an opponent controls' });
   const both = click(optFirst, optPick, after, 'h-a')!;
   assert.deepEqual(both, [[0], [0]]);
   assert.deepEqual(draftedTablePicks(optPick, both).map(d => [d.slot, d.position, d.option.label]), [[0, 0, 'Card A'], [1, 0, 'Card A']]);

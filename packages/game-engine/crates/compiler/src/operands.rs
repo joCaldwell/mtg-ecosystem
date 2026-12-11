@@ -560,6 +560,9 @@ pub(crate) struct Scope {
     pub(crate) captured_event_object: Option<kir::EventObjectRole>,
     /// CR 113.6m: the ability functions from its card's graveyard.
     pub(crate) graveyard_source: bool,
+    /// CR 107.3a, 602.2b: the activation's X is the number of counters its
+    /// "Remove X counters" cost removed.
+    pub(crate) counter_x: bool,
 }
 
 /// CR 603.2: the roles a trigger's lowered event pattern supplies to its
@@ -754,7 +757,11 @@ pub(crate) fn board_filter(
         Some(history) => Some(combat_history(&history, "filter")?),
         None => None,
     };
-    let mut pred = lower_filter_for(&plain, PlayerExpr::you(context), announced_bound)?;
+    let site = FilterSite {
+        announced: announced_bound,
+        ..FilterSite::new(PlayerExpr::you(context))
+    };
+    let mut pred = lower_filter_for(&plain, &site)?;
     pred.0.extend(history);
     if other {
         pred.0.push(Atom::IsNot {
@@ -823,7 +830,7 @@ pub(crate) fn type_alternatives(
 /// CR 608.2h: every printed term of a board filter becomes one predicate
 /// atom, in this fixed order; a term with no atom rejects the operand.
 pub(crate) fn lower_filter(filter: &ast::ObjectFilter, context: Context) -> Result<Pred, Failure> {
-    lower_filter_for(filter, PlayerExpr::you(context), false)
+    lower_filter_for(filter, &FilterSite::new(PlayerExpr::you(context)))
 }
 
 /// CR 608.2h: a board filter one bound object is tested against, as it is
@@ -832,7 +839,7 @@ pub(crate) fn lower_object_filter(
     filter: &ast::ObjectFilter,
     you: PlayerExpr,
 ) -> Result<Pred, Failure> {
-    lower_filter_for(filter, you, false)
+    lower_filter_for(filter, &FilterSite::new(you))
 }
 
 /// What a resolution choice binds for the steps lowered after it.
@@ -895,12 +902,35 @@ fn read_chosen(wanted: impl Fn(&Chosen) -> bool) -> Option<(u32, Chosen)> {
 /// CR 608.2c-d: "the chosen type" names the value an enclosing resolution
 /// choice binds; reading it marks it read.
 pub(crate) fn read_chosen_value(chosen: &ast::ObjectFilterChosenType) -> Result<Atom, Failure> {
-    if chosen.kind.is_some() {
-        return Err(operand("filter", "chosen-type:kind"));
+    chosen_type_atom(chosen.kind.is_some(), false, false)
+}
+
+/// CR 205.3, 607.2d, 608.2c-d: "of the chosen type" (or, `negated`, "that
+/// isn't of the chosen type"). A resolution choice in scope binds it;
+/// otherwise, at a site that reads its source's linked choice, it is that
+/// choice, which a continuous effect reads while it applies.
+fn chosen_type_atom(kind: bool, negated: bool, source_choice: bool) -> Result<Atom, Failure> {
+    let field = if negated {
+        "not_chosen_type"
+    } else {
+        "chosen_type"
+    };
+    if kind {
+        return Err(operand("filter", format!("{field}:kind")));
     }
-    let (var, _) = read_chosen(|kind| matches!(kind, Chosen::Type))
-        .ok_or_else(|| operand("filter", "chosen_type"))?;
-    Ok(Atom::ChosenValue { var })
+    if source_choice {
+        // A resolution's choice is gone once that resolution ends.
+        if chosen_value_bound() {
+            return Err(operand("filter", "chosen-type:resolution"));
+        }
+        if negated {
+            return Err(operand("filter", field));
+        }
+        return Ok(Atom::SourceChosenCreatureType {});
+    }
+    let (var, _) =
+        read_chosen(|kind| matches!(kind, Chosen::Type)).ok_or_else(|| operand("filter", field))?;
+    Ok(Atom::ChosenValue { var, negated })
 }
 
 /// A resolution choice's type is in scope.
@@ -964,19 +994,67 @@ pub(crate) fn picked_rest(what: &ast::ObjectRef) -> Option<SetExpr> {
     Some(SetExpr::battlefield(pool))
 }
 
-fn lower_filter_for(
-    filter: &ast::ObjectFilter,
+/// Where a filter is read: what its site lets its terms name.
+#[derive(Clone)]
+pub(crate) struct FilterSite {
+    /// CR 109.5: the player "you" names at this site.
     you: PlayerExpr,
-    announced_bound: bool,
+    /// CR 107.3: the value of X announced for this invocation is bound.
+    announced: bool,
+    /// CR 607.2d: "the chosen type" is the source's linked choice.
+    source_choice: bool,
+}
+
+impl FilterSite {
+    pub(crate) fn new(you: PlayerExpr) -> Self {
+        Self {
+            you,
+            announced: false,
+            source_choice: false,
+        }
+    }
+
+    /// A permanent's own continuous effect or spend rule, which reads its
+    /// source's linked choice.
+    pub(crate) fn linked(you: PlayerExpr) -> Self {
+        Self {
+            source_choice: true,
+            ..Self::new(you)
+        }
+    }
+}
+
+/// The one lowering of a filter's terms to predicate atoms; a term with no
+/// atom at `site` rejects the operand.
+pub(crate) fn lower_filter_for(
+    filter: &ast::ObjectFilter,
+    site: &FilterSite,
 ) -> Result<Pred, Failure> {
-    if let Some(field) = present_fields(filter).into_iter().find(|field| {
-        !BOARD_FILTER_TERMS.contains(field) && !(*field == "chosen_type" && chosen_value_bound())
-    }) {
+    let FilterSite {
+        you,
+        announced: announced_bound,
+        source_choice,
+    } = site.clone();
+    if let Some(field) = present_fields(filter)
+        .into_iter()
+        .find(|field| !BOARD_FILTER_TERMS.contains(field))
+    {
         return Err(operand("filter", field));
     }
     let mut atoms = vec![];
     if let Some(chosen) = &filter.chosen_type {
-        atoms.push(read_chosen_value(chosen)?);
+        atoms.push(chosen_type_atom(
+            chosen.kind.is_some(),
+            false,
+            source_choice,
+        )?);
+    }
+    if let Some(chosen) = &filter.not_chosen_type {
+        atoms.push(chosen_type_atom(
+            chosen.kind.is_some(),
+            true,
+            source_choice,
+        )?);
     }
     // CR 110.1: "permanent" names the zone, which the set already fixes.
     match &filter.cls {
@@ -1068,11 +1146,13 @@ fn lower_filter_for(
         (&filter.without_ability, "without_ability", false),
     ] {
         for ability in listed(list, field)? {
-            let keyword = match ability.as_str() {
-                "flying" => KeywordAbility::Flying,
-                "defender" => KeywordAbility::Defender,
-                _ => return Err(operand("filter", format!("{field}:{ability}"))),
+            let name = match ability.as_str() {
+                "first-strike" => "first strike",
+                "double-strike" => "double strike",
+                other => other,
             };
+            let keyword = spelled::<KeywordAbility>(name)
+                .ok_or_else(|| operand("filter", format!("{field}:{ability}")))?;
             atoms.push(if has {
                 Atom::Keyword { keyword }
             } else {
@@ -1111,6 +1191,13 @@ fn lower_filter_for(
         None => {}
     }
     lower_counter_constraints(filter, "filter", &mut atoms)?;
+    // CR 903.3d: designation and control are independent, so the printed
+    // controller qualifier stays its own atom above.
+    if filter.commander.is_some() {
+        atoms.push(Atom::CommanderOf {
+            player: PlayerExpr::EachPlayer,
+        });
+    }
     Ok(Pred(atoms))
 }
 
@@ -1569,7 +1656,7 @@ fn lower_printed_filter(
         return Err(operand("filter", format!("library_card:{field}")));
     }
     // Context only names "you" for a control atom, which is rejected above.
-    let mut pred = lower_filter_for(&plain, PlayerExpr::you(Context::Spell), false)?;
+    let mut pred = lower_filter_for(&plain, &FilterSite::new(PlayerExpr::you(Context::Spell)))?;
     pred.0.extend(permanent);
     if spell_depth.is_some() {
         // Keep the established cast predicate order for existing definitions.
@@ -1600,14 +1687,14 @@ fn lower_printed_filter(
 /// The chosen-cost action supplies the zone and controller (CR 118.1).
 /// Preserve conjunctions and alternatives from the printed qualifier.
 pub(crate) fn lower_cost_permanent_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
-    let you = PlayerExpr::you(Context::Activated);
-    if let Ok(pred) = lower_filter_for(filter, you.clone(), false) {
+    let site = FilterSite::new(PlayerExpr::you(Context::Activated));
+    if let Ok(pred) = lower_filter_for(filter, &site) {
         return Ok(pred);
     }
     let mut plain = filter.clone();
     let all = plain.all_of.take();
     let any = plain.any_of.take();
-    let mut pred = lower_filter_for(&plain, you, false)?;
+    let mut pred = lower_filter_for(&plain, &site)?;
     if let Some(children) = all {
         if children.is_empty() {
             return Err(operand("filter", "all_of:empty"));
@@ -1632,7 +1719,6 @@ pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fa
     let each = plain.all_of.take();
     let any = plain.any_of.take();
     let mut other = plain.other.take();
-    let chosen_type = plain.chosen_type.take();
     let chosen_color = plain.chosen_color.take();
     if other == Some(false) {
         return Err(operand("filter", "other:false"));
@@ -1649,18 +1735,7 @@ pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fa
         plain.other_than = None;
         other = Some(true);
     }
-    let mut pred = lower_filter_for(&plain, PlayerExpr::static_controller(), false)?;
-    if let Some(chosen) = chosen_type {
-        // A static's own "chosen type" is its source's linked choice; one a
-        // resolution choice binds is gone once that resolution ends.
-        if chosen_value_bound() {
-            return Err(operand("filter", "chosen-type:resolution"));
-        }
-        if chosen.kind.is_some() {
-            return Err(operand("filter", "chosen-type:kind"));
-        }
-        pred.0.push(Atom::SourceChosenCreatureType {});
-    }
+    let mut pred = lower_filter_for(&plain, &FilterSite::linked(PlayerExpr::static_controller()))?;
     if let Some(chosen) = chosen_color {
         if chosen.which != ast::ObjectFilterChosenColorWhich::Chosen {
             return Err(operand("filter", "chosen-color:which"));
@@ -1697,8 +1772,6 @@ pub(crate) fn lower_static_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fa
 /// current object at each declaration, so any keyword may be tested.
 pub(crate) fn lower_declaration_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     let mut plain = filter.clone();
-    let with = plain.with_ability.take();
-    let without = plain.without_ability.take();
     let each = plain.all_of.take();
     let any = plain.any_of.take();
     if plain.other.is_some() {
@@ -1715,30 +1788,13 @@ pub(crate) fn lower_declaration_filter(filter: &ast::ObjectFilter) -> Result<Pre
             })
         })
     };
-    let postmodified = with.is_some() || without.is_some() || plain.properties.is_some();
+    let postmodified = plain.with_ability.is_some()
+        || plain.without_ability.is_some()
+        || plain.properties.is_some();
     if postmodified && (each.iter().flatten().any(nouns) || nouns(filter)) {
         return Err(operand("filter", "declaration:postmodified_alternatives"));
     }
-    let mut pred = lower_filter_for(&plain, PlayerExpr::static_controller(), false)?;
-    for (list, field, has) in [
-        (&with, "with_ability", true),
-        (&without, "without_ability", false),
-    ] {
-        for ability in listed(list, field)? {
-            let name = match ability.as_str() {
-                "first-strike" => "first strike",
-                "double-strike" => "double strike",
-                other => other,
-            };
-            let keyword = spelled::<KeywordAbility>(name)
-                .ok_or_else(|| operand("filter", format!("{field}:{ability}")))?;
-            pred.0.push(if has {
-                Atom::Keyword { keyword }
-            } else {
-                Atom::NotKeyword { keyword }
-            });
-        }
-    }
+    let mut pred = lower_filter_for(&plain, &FilterSite::new(PlayerExpr::static_controller()))?;
     for child in each.iter().flatten() {
         pred.0.extend(lower_declaration_filter(child)?.0);
     }
@@ -1774,18 +1830,10 @@ pub(crate) fn lower_permanent_filter(
     let each = plain.all_of.take();
     let any = plain.any_of.take();
     let other = plain.other.take();
-    let commander = plain.commander.take();
     if other == Some(false) {
         return Err(operand("filter", "other:false"));
     }
-    let mut pred = lower_filter_for(&plain, you.clone(), false)?;
-    // CR 903.3d: designation and control are independent, so leave the
-    // printed controller qualifier in the ordinary filter above.
-    if commander.is_some() {
-        pred.0.push(Atom::CommanderOf {
-            player: PlayerExpr::EachPlayer,
-        });
-    }
+    let mut pred = lower_filter_for(&plain, &FilterSite::new(you.clone()))?;
     if let Some(children) = each {
         if children.is_empty() {
             return Err(operand("filter", "all_of:empty"));
@@ -1813,7 +1861,7 @@ pub(crate) fn lower_permanent_filter(
 }
 
 /// The filter terms a board set represents.
-const BOARD_FILTER_TERMS: [&str; 23] = [
+const BOARD_FILTER_TERMS: [&str; 26] = [
     "cls",
     "name",
     "not_name",
@@ -1837,6 +1885,9 @@ const BOARD_FILTER_TERMS: [&str; 23] = [
     "properties",
     "own",
     "counter_constraints",
+    "commander",
+    "chosen_type",
+    "not_chosen_type",
 ];
 
 /// The sole printed term of a filter, if it has exactly one.

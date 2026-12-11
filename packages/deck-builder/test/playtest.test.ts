@@ -198,6 +198,19 @@ test("library tools: draw from the bottom, mill, reveal and the revealed top car
   t.act({ type: "undo" });
   assert.equal(t.view.session.frame.player.top_revealed, false);
 });
+test("phasing by hand: battlefield only, saved until phased in or moved off, logged each way", () => {
+  const t = table();
+  const [a] = ids(t).hand;
+  t.act({ type: "move", ids: [a], zone: "battlefield" });
+  t.act({ type: "phasing", ids: [a], phased_out: true });
+  t.act({ type: "next-turn" });
+  assert.equal(t.view.session.frame.objects[a].phased_out, true);
+  t.act({ type: "phasing", ids: [a], phased_out: false });
+  t.act({ type: "phasing", ids: [a], phased_out: true });
+  t.act({ type: "move", ids: [a], zone: "graveyard" });
+  assert.equal(t.view.session.frame.objects[a].phased_out, undefined);
+  assert.deepEqual(shown(t).filter((e) => e.kind.startsWith("phase")).map((e) => e.kind), ["phase-out", "phase-in", "phase-out"]);
+});
 test("face-down permanents: battlefield only, a 2/2 in the creature row, revealed as they leave", () => {
   const t = table();
   const [a, b] = ids(t).hand;
@@ -223,6 +236,19 @@ test("face-down permanents: battlefield only, a 2/2 in the creature row, reveale
   ]);
   t.act({ type: "undo" });
   assert.equal(t.view.session.frame.objects[a].face_down, true);
+});
+
+test("foretell: from the hand into exile face down, foretold this turn and saved so, private until it leaves exile face up", () => {
+  const t = table();
+  const [a] = ids(t).hand;
+  assert.throws(() => t.act({ type: "move", ids: [a!], zone: "graveyard", intent: "foretell" }));
+  t.act({ type: "move", ids: [a!], zone: "exile", intent: "foretell" });
+  const saved = getPlaytest(t.db, OWNER, t.deck)!.session.frame;
+  assert.deepEqual([saved.objects[a!].face_down, saved.objects[a!].foretold], [true, { turn: saved.turn, seat: 0 }]);
+  t.act({ type: "move", ids: [a!], zone: "graveyard" });
+  const o = t.view.session.frame.objects[a!];
+  assert.deepEqual([o.face_down, o.foretold], [false, undefined]);
+  assert.deepEqual(shown(t).slice(-2).map((e) => [e.kind, e.private ?? false]), [["foretell", true], ["move", false]]);
 });
 
 test("the log names lands played and spells cast, turn by turn, and undo keeps it consistent", () => {

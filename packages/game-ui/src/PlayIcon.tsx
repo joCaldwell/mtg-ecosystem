@@ -36,6 +36,7 @@ const PATHS: Record<Name, string | { readonly d: string; readonly evenodd: true 
   bolt: 'M13.5 2 5 13.5h5.8L9.8 22 19 9.8h-6z',
   play: 'M7 4.5v15l12-7.5z',
   shift: 'M16 3l5 5-5 5V9H4V7h12zM8 11v4h12v2H8v4l-5-5z',
+  search: { d: 'M10 3a7 7 0 0 1 5.6 11.2l5.1 5.1-1.4 1.4-5.1-5.1A7 7 0 1 1 10 3Zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z', evenodd: true },
 };
 
 export function PlayIcon({ name, className }: { name: Name; className?: string | undefined }) {

@@ -1,11 +1,8 @@
 import type { Answer, Decision } from '@multiverse/game-server-sdk';
-import { candidateObject, candidateOption, pickError, type DecisionContext, type Label } from './controls.ts';
+import { candidateObject, candidateOption, pickError, seatHandle, type DecisionContext, type Label, type Option } from './controls.ts';
+import { targetSpecName } from './titles.ts';
 
-/** A player's handle on the table: their seat, as PlaySeat.id. Presentation
- * keeps a copy (presentation/live-play.ts); a test pins them equal. */
-export function seatHandle(player: number): string {
-  return `seat:${player}`;
-}
+export { seatHandle };
 
 /** One candidate the table offers: on the table object or seat `handle`, or
  * as a prompt button when it names nothing on the table. */
@@ -22,6 +19,8 @@ export interface TableOption {
   readonly sourceName: string | null;
   readonly object: string | null;
   readonly oracle: string | null;
+  /** A colour candidate's colour, for its mana symbol. */
+  readonly color?: Option['color'];
 }
 
 /** A pick the table answers by clicking: every slot is a plain choice or
@@ -103,8 +102,8 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
   const drafted = shape.slots.flatMap((slot, i) => slot.allowed.map((index) => {
     const c = request.candidates[index];
     const option = candidateOption(request, labels, context, index);
-    // Several target slots: each names its spec's slot (CR 601.2c), "Target 2".
-    const verb = ordered ? 'Order' : slot.role.role === 'target' && targets > 1 ? targetName(slot.role.spec) : c ? verbFor(c, slot.role.role === 'target') : 'Choose';
+    // Several target slots: each names its spec (CR 601.2c), "Creature you control".
+    const verb = ordered ? 'Order' : slot.role.role === 'target' && targets > 1 ? targetName(request, slot.role.spec) : c ? verbFor(c, slot.role.role === 'target') : 'Choose';
     const backed = option.oracle !== undefined;
     // An ability names what it does: core's line for it, such as "{T}: Draw a card."
     // Not a mana source: core offers one candidate per object and describes
@@ -112,7 +111,8 @@ export function tablePick(request: Decision, labels: readonly Label[], context: 
     const ability = c?.candidate === 'action' && c.action.action === 'activate_ability';
     return { index, slot: i, verb, label: option.label, ability,
       handle: candidateHandle(c, context, index), source: context?.candidates?.[index]?.source?.text ?? null,
-      sourceName: backed && option.detail ? option.detail : null, object: option.object ?? null, oracle: option.oracle ?? null };
+      sourceName: backed && option.detail ? option.detail : null, object: option.object ?? null, oracle: option.oracle ?? null,
+      ...(option.color ? { color: option.color } : {}) };
   }));
   // The same candidate in two slots is one choice; only different candidates collide.
   const clash = (list: readonly { index: number; handle: string | null; label: string }[]) => {
@@ -291,8 +291,13 @@ export function tableDraftError(request: Decision, draft: TableDraft): string | 
   return shape ? pickError(shape, draft) : 'This choice uses the form.';
 }
 
-function targetName(spec: number): string {
-  return `Target ${spec + 1}`;
+/** A target slot's name: what its spec takes ("Creature you control"),
+ * numbered when two specs read alike, else "Target N". */
+function targetName(request: Decision, spec: number): string {
+  const words = targetSpecName(request, spec);
+  if (!words || request.reason.reason !== 'targets') return `Target ${spec + 1}`;
+  const alike = request.reason.specs.filter((s) => targetSpecName(request, s.slot) === words);
+  return alike.length > 1 ? `${words} ${alike.findIndex((s) => s.slot === spec) + 1}` : words;
 }
 
 /** A target pick's per-slot prompt: what to choose next, what each slot
@@ -306,7 +311,7 @@ export function targetPrompt(request: Decision, pick: TablePick, draft: TableDra
   const slots = shape.slots.flatMap((slot, i) => slot.role.role === 'target' ? [{ slot, i, spec: slot.role.spec }] : []);
   if (!slots.length) return null;
   const many = slots.length > 1;
-  const name = (spec: number) => many ? targetName(spec) : 'Target';
+  const name = (spec: number) => many ? targetName(request, spec) : 'Target';
   const count = (min: number, max: number) => min === max ? `${min}` : min === 0 ? `up to ${max}` : `${min} to ${max}`;
   const held = slots.map(({ slot, i, spec }) => {
     const picks = (draft[i] ?? []).map((index) => pick.options.find((o) => o.slot === i && o.index === index)?.label ?? 'Chosen');
@@ -315,7 +320,9 @@ export function targetPrompt(request: Decision, pick: TablePick, draft: TableDra
   // The same order a click fills in.
   const nextSlot = tableSlotOrder(request, draft).find((i) => shape.slots[i]?.role.role === 'target');
   const open = held.find((h) => h.i === nextSlot);
-  const next = open ? `${many ? `Choose ${name(open.spec).toLowerCase()} of ${slots.length}` : 'Choose a target'}: ${count(open.slot.min, open.slot.max)}.` : null;
+  const position = open ? held.indexOf(open) + 1 : 0;
+  const named = open && targetSpecName(request, open.spec) !== null;
+  const next = open ? `${!many ? 'Choose a target' : named ? `Target ${position} of ${slots.length}, ${name(open.spec).toLowerCase()}` : `Choose ${name(open.spec).toLowerCase()} of ${slots.length}`}: ${count(open.slot.min, open.slot.max)}.` : null;
   return { next, slots: held.map(({ spec, picks }) => `${name(spec)}: ${picks.length ? picks.join(', ') : 'none yet'}`),
     progress: `${held.filter((h) => h.picks.length).length} of ${slots.length}`, total: slots.length,
     names: Object.fromEntries(held.map(({ i, spec }) => [i, name(spec)])) };

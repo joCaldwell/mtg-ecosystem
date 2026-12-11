@@ -84,7 +84,8 @@ with empty `RUSTFLAGS`, incremental release Cargo (`CARGO_INCREMENTAL=1`,
 lockfile-keyed `node_modules` and cached SDK/Node runtimes.
 
 Every release ships with the site deploy that approves it, so the site's table
-client and the offered server speak one protocol (`protocolSchemaHash`). One
+client and the offered server speak one protocol (`PROTOCOL_SCHEMA_SHA256`, the
+hash of the tracked schema snapshot). One
 command does it for a main commit (default `origin/main`; `--dry-run` stops
 before publish/approve/snapshot/deploy and prints per-step timings):
 
@@ -102,7 +103,7 @@ the first failure:
    with the pre-promotion DB snapshot (deck-builder `OPERATIONS.md`) and a draft
    GitHub release `server-<commit12>` with `SHA256SUMS` (deleted on failure);
 3. publishes the draft release, verifies `origin/main` shares
-   `protocolSchemaHash`, commits only `qualification.ts` and
+   that protocol, commits only `qualification.ts` and
    `server/release.json` directly onto `origin/main`, merges that exact tree
    onto `origin/release`, and pushes both atomically (never force-push);
 4. polls Railway every 3 s until `SUCCESS`, falling back after 90 s or

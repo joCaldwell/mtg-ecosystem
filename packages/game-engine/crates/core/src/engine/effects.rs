@@ -146,7 +146,109 @@ impl ResolvedEffect {
         }
     }
 }
+/// The captured objects a resolved effect names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EffectObjects<'a> {
+    Each(&'a [ObjectId]),
+    One(ObjectId),
+    None,
+}
 impl ResolvedEffectKind {
+    /// CR 611.2c, 400.7: the incarnations this effect binds as it is created;
+    /// their handles are captured with it.
+    pub(super) fn bound_objects(&self) -> EffectObjects<'_> {
+        match self {
+            Self::Continuous { targets, .. }
+            | Self::PlayPermission {
+                objects: targets, ..
+            } => EffectObjects::Each(targets),
+            Self::RegenerationShield { target }
+            | Self::MoveReplacement { target, .. }
+            | Self::ActivationProhibition { target, .. }
+            | Self::UntapSkip { target, .. }
+            | Self::Copy { target, .. }
+            | Self::CombatProhibition {
+                affects: CombatProhibitionScope::Target { target },
+                ..
+            } => EffectObjects::One(*target),
+            kind @ Self::PreventDamage { .. } => match RulesTxn::prevention_object(kind) {
+                Some(object) => EffectObjects::One(object),
+                None => EffectObjects::None,
+            },
+            Self::CombatProhibition {
+                affects: CombatProhibitionScope::Matching { .. },
+                ..
+            }
+            | Self::AdditionalLandPlays { .. }
+            | Self::PlayerRestriction { .. }
+            | Self::SpellRule { .. }
+            | Self::DamageCantBePrevented { .. } => EffectObjects::None,
+        }
+    }
+    /// The objects an effect-creation event's footprint records (`batch.rs`
+    /// `facts`). Narrower than [`Self::bound_objects`]: it leaves out play
+    /// permissions, move replacements and damage prevention.
+    pub(super) fn footprint_objects(&self) -> EffectObjects<'_> {
+        match self {
+            Self::Continuous { targets, .. } => EffectObjects::Each(targets),
+            Self::RegenerationShield { target }
+            | Self::ActivationProhibition { target, .. }
+            | Self::UntapSkip { target, .. }
+            | Self::Copy { target, .. }
+            | Self::CombatProhibition {
+                affects: CombatProhibitionScope::Target { target },
+                ..
+            } => EffectObjects::One(*target),
+            Self::PlayPermission { .. }
+            | Self::MoveReplacement { .. }
+            | Self::PreventDamage { .. }
+            | Self::CombatProhibition {
+                affects: CombatProhibitionScope::Matching { .. },
+                ..
+            }
+            | Self::AdditionalLandPlays { .. }
+            | Self::PlayerRestriction { .. }
+            | Self::SpellRule { .. }
+            | Self::DamageCantBePrevented { .. } => EffectObjects::None,
+        }
+    }
+    /// CR 400.7, 611.2c: the incarnation an effect acts on alone, so it ends
+    /// as that incarnation moves (`regeneration.rs`).
+    pub(super) fn ends_with_incarnation(&self) -> Option<ObjectId> {
+        match self {
+            Self::RegenerationShield { target }
+            | Self::UntapSkip { target, .. }
+            | Self::Copy { target, .. } => Some(*target),
+            Self::MoveReplacement { .. }
+            | Self::Continuous { .. }
+            | Self::CombatProhibition { .. }
+            | Self::PreventDamage { .. }
+            | Self::AdditionalLandPlays { .. }
+            | Self::PlayerRestriction { .. }
+            | Self::DamageCantBePrevented { .. }
+            | Self::ActivationProhibition { .. }
+            | Self::SpellRule { .. }
+            | Self::PlayPermission { .. } => None,
+        }
+    }
+    /// CR 611.2a: whether `verb` is the kind of KIR step that creates this
+    /// effect; the sites that pair a step with its effect check the rest.
+    pub(super) fn produced_by(&self, verb: &Verb) -> bool {
+        match self {
+            Self::Continuous { .. } | Self::Copy { .. } => matches!(verb, Verb::Continuous { .. }),
+            Self::RegenerationShield { .. }
+            | Self::MoveReplacement { .. }
+            | Self::PreventDamage { .. } => matches!(verb, Verb::InstallReplacement { .. }),
+            Self::PlayPermission { .. } => matches!(verb, Verb::GrantPlay { .. }),
+            Self::AdditionalLandPlays { .. } => matches!(verb, Verb::AdditionalLandPlays { .. }),
+            Self::CombatProhibition { .. } => matches!(verb, Verb::RestrictCombat { .. }),
+            Self::PlayerRestriction { .. }
+            | Self::DamageCantBePrevented { .. }
+            | Self::ActivationProhibition { .. }
+            | Self::UntapSkip { .. }
+            | Self::SpellRule { .. } => matches!(verb, Verb::InstallRule { .. }),
+        }
+    }
     /// CR 613.1b: the captured objects and the player a resolved control
     /// change gives them to; `None` gives each to its owner (CR 108.3).
     pub(super) fn control_change(&self) -> Option<(&[ObjectId], Option<PlayerId>)> {

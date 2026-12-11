@@ -11,11 +11,14 @@ export interface GameIdentity {
   engine_build_id: string;
   server_build_id: string;
 }
+/** A deck card the engine cannot play yet; `reasons` are admit-client gap
+ * codes (`code` or `code:reason_code`), at least one per card. */
+export interface UnplayableCard { oracle_id: string; reasons: string[] }
 export type GameAdmission =
   | { state: "not_checked" | "checking" }
   | { state: "stale_revision"; current_revision: number }
   | { state: "unavailable"; reason: "native_unconfigured" | "native_unavailable" | "identity_mismatch" | "session_incomplete" }
-  | { state: "unsupported"; code: "deck" | "multiple_commanders" | "companion" | "catalog" }
+  | { state: "unsupported"; code: "deck" | "multiple_commanders" | "companion" | "catalog"; unplayable?: UnplayableCard[]; deck_issues?: string[] }
   | { state: "supported"; identity: GameIdentity; deck_sha256: string; launch_ready: boolean };
 export type GameOutcome = { kind: "win"; winner: 0 | 1 | 2 | 3 } | { kind: "draw" };
 /** `owner_paused`: the owner paused the games on a self-hosted server; like

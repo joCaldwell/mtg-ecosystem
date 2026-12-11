@@ -32,7 +32,13 @@ export function checkFrame(s: Pick<PlaytestSession, "cards">, f: Frame): void {
       o.controller > seats ||
       o.control.some((seat) => seat > seats) ||
       o.controller !== (o.control.at(-1) ?? o.owner) ||
-      (o.face_down && o.row !== "creatures") ||
+      (o.face_down && onField && o.row !== "creatures") ||
+      // Only the battlefield and exile hold a card face down; only a card
+      // face down in exile is foretold (CR 702.143a).
+      (o.face_down && !onField && !f.zones.exile.includes(id)) ||
+      (o.foretold !== undefined && (!o.face_down || !f.zones.exile.includes(id))) ||
+      // Only a permanent phases out (CR 702.26b).
+      (o.phased_out && !onField) ||
       (o.owner !== 0 && (o.token ? !onField : !f.opponents[o.owner - 1]!.deck)) ||
       (!onField && o.controller !== o.owner) ||
       (o.attacking !== null &&

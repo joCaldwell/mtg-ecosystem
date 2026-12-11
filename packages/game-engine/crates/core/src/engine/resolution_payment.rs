@@ -6,6 +6,8 @@ use super::*;
 #[serde(rename_all = "snake_case")]
 pub enum ResolutionPaymentStage {
     Offer,
+    /// CR 107.3f: the payer chooses the X nothing else defined.
+    AnnounceX,
     Mana,
     Spend,
 }
@@ -18,6 +20,9 @@ pub struct ResolutionPayment {
     cost: ManaCost,
     pub(super) stage: ResolutionPaymentStage,
     pub(super) receipts: Vec<ManaActivationReceipt>,
+    /// CR 107.3f: the X the payer chose; `None` until they choose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    x: Option<Quantity>,
 }
 
 impl RulesTxn {
@@ -79,6 +84,13 @@ impl RulesTxn {
         quote_resolution_hybrid_payment(self, viewer, choice)
     }
 
+    /// CR 107.3f, 118.12: the price at X = 0 of the viewer's resolution
+    /// payment while they choose its X; `None` outside that choice.
+    #[inline]
+    pub fn quote_resolution_x(&self, viewer: PlayerId) -> Result<Option<ManaCost>, String> {
+        quote_resolution_x(self, viewer)
+    }
+
     #[inline]
     fn apply_resolution_hybrid(
         &self,
@@ -131,6 +143,7 @@ fn begin_kernel_payment(
             cost,
             stage: ResolutionPaymentStage::Offer,
             receipts: vec![],
+            x: None,
         },
     };
     Ok(())
@@ -154,6 +167,17 @@ fn resolution_payment_request(
             });
             Ok(txn.pick(payment.payer, Reason::OptionalEffect, candidates, 1, 1))
         }
+        // CR 107.3f: any nonnegative X; whether it can be paid is the
+        // mana window's question (CR 118.12).
+        ResolutionPaymentStage::AnnounceX => Ok(txn.decision(
+            payment.payer,
+            Reason::AnnounceX,
+            vec![],
+            Shape::Number {
+                min: Quantity::zero(),
+                max: None,
+            },
+        )),
         ResolutionPaymentStage::Mana | ResolutionPaymentStage::Spend => txn.payment_decision(
             payment.payer,
             payment.cost.clone(),
@@ -192,6 +216,19 @@ fn resolution_payment_step(
                 }
                 _ => return Err("invalid resolution payment choice".into()),
             }
+            payment.stage = if payment_x_var(txn, payment.resume)?.is_some() {
+                ResolutionPaymentStage::AnnounceX
+            } else {
+                ResolutionPaymentStage::Mana
+            };
+        }
+        (Answer::Number { value }, ResolutionPaymentStage::AnnounceX) => {
+            let Frame::Kernel { task } = txn.saved_frame(payment.resume)? else {
+                return Err("missing kernel payment parent".into());
+            };
+            let (_, _, requirement) = txn.kernel_mana_requirement(payment.resume)?;
+            payment.cost = txn.bind_resolution_mana(task, &requirement, Some(value))?;
+            payment.x = Some(value.clone());
             payment.stage = ResolutionPaymentStage::Mana;
         }
         (
@@ -244,7 +281,7 @@ fn resolution_payment_step(
                     restricted: restricted.to_vec(),
                 },
             )?;
-            return txn.finish_kernel_payment(payment.resume, Some(&batch), true);
+            return txn.finish_kernel_payment(payment.resume, Some((&batch, payment.x)), true);
         }
         _ => return Err("resolution payment input invariant".into()),
     }
@@ -258,11 +295,27 @@ fn validate_resolution_payment(
 ) -> Result<(), String> {
     txn.validate_resolving(frame)?;
     let (payer, _, requirement) = txn.kernel_mana_requirement(payment.resume)?;
-    let cost_matches = if payment.stage == ResolutionPaymentStage::Offer {
-        let Frame::Kernel { task } = txn.saved_frame(payment.resume)? else {
-            return Err("missing kernel payment parent".into());
-        };
-        payment.receipts.is_empty() && txn.bind_resolution_mana(task, &requirement)? == payment.cost
+    let Frame::Kernel { task } = txn.saved_frame(payment.resume)? else {
+        return Err("missing kernel payment parent".into());
+    };
+    let binds_x = payment_x_var(txn, payment.resume)?.is_some();
+    let cost_matches = if matches!(
+        payment.stage,
+        ResolutionPaymentStage::Offer | ResolutionPaymentStage::AnnounceX
+    ) {
+        // CR 107.3f: before the choice the price reads X as 0.
+        payment.receipts.is_empty()
+            && payment.x.is_none()
+            && (binds_x || payment.stage == ResolutionPaymentStage::Offer)
+            && txn.bind_resolution_mana(task, &requirement, None)? == payment.cost
+    } else if binds_x {
+        // CR 107.3f: after it, the chosen X, which no board change moves.
+        match &payment.x {
+            Some(x) => txn.bind_resolution_mana(task, &requirement, Some(x))? == payment.cost,
+            None => false,
+        }
+    } else if payment.x.is_some() {
+        false
     } else if let Some(choices) = requirement.hybrid_choices() {
         payment.cost.generic == Quantity::zero()
             && matches!(payment.cost.colored.as_slice(), [color]
@@ -300,6 +353,16 @@ fn validate_resolution_payment(
     }
     Ok(())
 }
+/// The variable a resolution payment's X binds, if the payer chooses one.
+fn payment_x_var(txn: &RulesTxn, resume: FrameLink) -> Result<Option<u32>, String> {
+    let Frame::Kernel { task } = txn.saved_frame(resume)? else {
+        return Err("missing kernel payment parent".into());
+    };
+    Ok(match txn.node_at(task)?.0 {
+        mtg_contracts::kir::Node::IfPays { x, .. } => *x,
+        _ => None,
+    })
+}
 fn quote_resolution_hybrid_payment(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -314,6 +377,16 @@ fn quote_resolution_hybrid_payment(
     let mut cost = payment.cost.clone();
     txn.apply_resolution_hybrid(payment.resume, &mut cost, choice)?;
     Ok(cost)
+}
+fn quote_resolution_x(txn: &RulesTxn, viewer: PlayerId) -> Result<Option<ManaCost>, String> {
+    Ok(match &txn.state.rules.frame {
+        Frame::ResolutionPayment { payment, .. }
+            if payment.payer == viewer && payment.stage == ResolutionPaymentStage::AnnounceX =>
+        {
+            Some(payment.cost.clone())
+        }
+        _ => None,
+    })
 }
 fn apply_resolution_hybrid(
     txn: &RulesTxn,

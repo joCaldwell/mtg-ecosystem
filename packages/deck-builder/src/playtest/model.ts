@@ -66,6 +66,13 @@ export interface TableObject {
    * controller is the last, or the owner when none is left; a seat leaving
    * the game takes only its own effects with it. */
   control: number[];
+  /** The turn this card was foretold, as your turn count and the active seat:
+   * exiled face down from the hand, to be cast on a later turn (CR 702.143a).
+   * Absent unless it is in exile so. */
+  foretold?: { turn: number; seat: number };
+  /** Phased out by hand: treated as though it does not exist until phased
+   * back in (CR 702.26b). Absent unless phased out. */
+  phased_out?: true;
 }
 /** The most opponents a table seats. */
 export const MAX_OPPONENTS = 5;
@@ -151,8 +158,9 @@ export interface GameStats {
   since_turn: number | null;
 }
 /** Why a card moves. A land is played (CR 305.1); a spell is cast; a spell
- * resolves off the stack; anything else is put there. */
-export const MOVE_INTENTS = ["land", "cast", "resolve", "place"] as const;
+ * resolves off the stack; a card is foretold, exiled face down from the
+ * hand (CR 702.143a); anything else is put there. */
+export const MOVE_INTENTS = ["land", "cast", "resolve", "foretell", "place"] as const;
 export type MoveIntent = (typeof MOVE_INTENTS)[number];
 /** The card a copy of a face-down permanent becomes: a face-up 2/2 creature
  * with no name, text, subtypes or mana cost (CR 707.2 example, 708.2a). */
@@ -233,7 +241,7 @@ const PUBLIC_ZONES: ReadonlySet<Zone> = new Set(["battlefield", "command", "comp
  * shown as each owner's pile, so their order is per owner too. */
 const SHARED_ZONES: ReadonlySet<Zone> = new Set(["battlefield", "stack"]);
 export const LOG_KINDS = [
-  "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up",
+  "draw", "mill", "reveal", "look", "land", "cast", "resolve", "move", "token", "shuffle", "face-down", "face-up", "foretell", "phase-out", "phase-in",
   "counter", "proliferate", "player-counter", "life", "designation", "day-night", "top-revealed", "mulligan", "keep",
   "opponents", "attack", "combat-damage", "commander-damage", "control", "defeat", "deck",
 ] as const;
@@ -349,6 +357,9 @@ const moveAction = moveObject.refine(faceDownOnField, "Only the battlefield take
 const tapAction = z.object({ type: z.literal("tap"), ids, tapped: z.boolean() });
 /** Morph/manifest style: a battlefield permanent turned face down or up (CR 708). */
 const faceDownAction = z.object({ type: z.literal("face-down"), ids, face_down: z.boolean() });
+/** Battlefield permanents phase out or in by hand (CR 702.26); nothing phases
+ * them in on its own. */
+const phasingAction = z.object({ type: z.literal("phasing"), ids, phased_out: z.boolean() });
 const lookIds = z.array(z.string().min(1)).max(1000);
 /** The result of looking at the top cards of the library: every looked-at
  * card once, in the order it lands. `top` stays on top in that order; `bottom`
@@ -434,6 +445,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("top-revealed"), value: z.boolean(), seat: seat.optional() }),
   arrangeAction,
   faceDownAction,
+  phasingAction,
   z.object({ type: z.literal("day-night"), value: z.enum(DAY_NIGHT) }),
   z.object({ type: z.literal("shuffle"), seat: seat.optional() }),
   /** Untaps the new active seat's permanents unless `untap` is false. */
@@ -711,6 +723,7 @@ function move(
   row?: Row,
   cast = false,
   faceDown = false,
+  foretold?: { turn: number; seat: number },
 ) {
   for (const id of ids) {
     const obj = object(frame, id),
@@ -719,9 +732,15 @@ function move(
     // zone. Putting a commander onto the battlefield is not a cast.
     if (cast && obj.role === "commander" && source === "command" && (zone === "stack" || zone === "battlefield"))
       obj.cast_count++;
+    // Exile turns a face-down card up as it leaves; it is foretold no more.
+    if (source === "exile" && zone !== "exile") {
+      obj.face_down = false;
+      delete obj.foretold;
+    }
     if (source === "battlefield" && zone !== "battlefield") {
       // A face-down permanent leaving the battlefield is revealed (CR 708.9).
       obj.face_down = false;
+      delete obj.phased_out;
       obj.attached_to = null;
       // A new object in its owner's zone (CR 400.3, 400.7); its attack mark
       // clears.
@@ -731,13 +750,11 @@ function move(
       for (const other of Object.values(frame.objects))
         if (other.attached_to === id) other.attached_to = null;
     }
-    if (faceDown && source !== "battlefield") {
-      obj.face_down = true;
-      obj.row = "creatures";
-    }
+    if (faceDown && source !== "battlefield") obj.face_down = true;
+    if (foretold !== undefined) obj.foretold = foretold;
     if (row) obj.row = row;
     // A face-down permanent is a 2/2 creature (CR 708.2a): its lane follows.
-    if (obj.face_down) obj.row = "creatures";
+    if (obj.face_down && zone === "battlefield") obj.row = "creatures";
   }
   for (const z of ZONES)
     frame.zones[z] = frame.zones[z].filter((id) => !ids.includes(id));
@@ -911,11 +928,12 @@ function known(f: Frame, id: string): boolean {
   return PUBLIC_ZONES.has(zone) && !object(f, id).face_down;
 }
 /** A moving card stays private when nobody else knew it before and nobody
- * sees it after: it moves between hidden zones or onto the battlefield face
- * down. A face-down permanent leaving the battlefield is revealed (CR 708.9). */
+ * sees it after: it moves between hidden zones, or onto the battlefield or
+ * into exile face down. A face-down permanent leaving the battlefield is
+ * revealed (CR 708.9). */
 function privateMove(f: Frame, id: string, to: Zone, faceDown: boolean): boolean {
   if (zoneOf(f, id) === "battlefield" && to !== "battlefield") return false;
-  return !known(f, id) && (!PUBLIC_ZONES.has(to) || (to === "battlefield" && faceDown));
+  return !known(f, id) && (!PUBLIC_ZONES.has(to) || ((to === "battlefield" || to === "exile") && faceDown));
 }
 const isLand = (face: CardFace) => /\bLand\b/.test(face.type_line ?? "");
 const isInstantOrSorcery = (face: CardFace) => /\b(Instant|Sorcery)\b/.test(face.type_line ?? "");
@@ -958,6 +976,8 @@ function moveEntries(
     // (CR 305.1, 305.9).
     if (intent === "cast" && isLand(face))
       throw new ServiceError("A land is played, not cast");
+    if (intent === "foretell" && (from !== "hand" || zone !== "exile"))
+      throw new ServiceError("A card is foretold from the hand into exile");
     if (intent === "resolve" && from !== "stack")
       throw new ServiceError("Only a spell on the stack resolves");
     // An instant or sorcery resolves into its owner's graveyard (CR 608.2n);
@@ -1124,6 +1144,20 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       }
       break;
     }
+    case "phasing": {
+      for (const id of action.ids)
+        if (zoneOf(f, id) !== "battlefield")
+          throw new ServiceError("Only battlefield permanents phase out");
+      const changed = action.ids.filter((id) => !!object(f, id).phased_out !== action.phased_out);
+      for (const id of changed) {
+        const obj = object(f, id);
+        // CR 506.4: a permanent that phases out is removed from combat.
+        if (action.phased_out) Object.assign(obj, { phased_out: true, attacking: null });
+        else delete obj.phased_out;
+      }
+      if (changed.length) log.push(...byVisibility(f, changed, unknown, { kind: action.phased_out ? "phase-out" : "phase-in" }));
+      break;
+    }
     case "day-night":
       if (f.day_night !== action.value) log.push({ kind: "day-night", state: action.value });
       f.day_night = action.value;
@@ -1178,9 +1212,10 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
     }
     case "move": {
       const intent = action.intent ?? "place";
-      const faceDown = !!action.face_down;
+      const foretell = intent === "foretell";
+      const faceDown = !!action.face_down || foretell;
       log.push(...moveEntries(session, action.ids, action.zone, action.index, intent, faceDown));
-      move(f, action.ids, action.zone, action.index, action.row, intent === "cast", faceDown);
+      move(f, action.ids, action.zone, action.index, action.row, intent === "cast", faceDown, foretell ? { turn: f.turn, seat: f.active } : undefined);
       break;
     }
     case "tap":
@@ -1426,6 +1461,7 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
           attacking: null,
           control: [],
         };
+        delete obj.phased_out;
         // A copy of a face-down permanent copies its face-down values: a
         // face-up nameless 2/2 that cannot be turned face up (CR 707.2, 708.2a).
         if (original.face_down) {
@@ -1553,6 +1589,8 @@ const objectSchema = z.object({
   tapped: z.boolean(),
   face: z.number().int().min(0),
   face_down: z.boolean(),
+  foretold: z.object({ turn: z.number().int().min(0), seat: z.number().int().min(0) }).optional(),
+  phased_out: z.literal(true).optional(),
   summoning_sick: z.boolean(),
   row: z.enum(ROWS),
   // Names that differ only by case or spelling merge into one kind. A merged

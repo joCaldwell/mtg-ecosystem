@@ -192,7 +192,14 @@ fn frame_decision(txn: &RulesTxn) -> Result<Option<Decision<Rules>>, String> {
             vec![],
             Shape::Number {
                 min: txn.x_target_selection_minimum()?,
-                max: txn.x_target_selection_limit()?,
+                // CR 107.3a, 601.2b-c: the lesser of the target and life bounds.
+                max: match (
+                    txn.x_target_selection_limit()?,
+                    txn.life_x_limit(txn.top()?)?,
+                ) {
+                    (Some(targets), Some(life)) => Some(targets.min(life)),
+                    (targets, life) => targets.or(life),
+                },
             },
         ),
         Frame::AnnounceCounterRemoval { cast } => txn.counter_removal_decision(cast)?,

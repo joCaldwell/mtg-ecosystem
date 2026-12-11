@@ -295,6 +295,11 @@ fn validate_credentials(credentials: &CredentialHashes, id: &str) -> Result<(), 
 /// Hosting admission is selected by profile data; catalog/config integrity is
 /// still enforced by Prepared::admit_pod before any durable state is written.
 fn hosted_profile(config: &MatchConfig) -> Result<(), String> {
+    // A dynamic match is checked against the bulk catalog when it is created
+    // (`bulk::verify`); a registered one keeps its recorded catalog.
+    if config.profile == mtg_core::HOSTED_DYNAMIC_PROFILE {
+        return Ok(());
+    }
     let p = mtg_core::match_profile(&config.profile).ok_or("unknown hosting profile")?;
     p.require_feature(p.catalog(), mtg_core::Feature::Hosting)
         .map_err(|e| e.to_string())
@@ -663,6 +668,9 @@ impl MatchRegistry {
             return Err("match already registered".into());
         }
         hosted_profile(config)?;
+        if config.profile == mtg_core::HOSTED_DYNAMIC_PROFILE {
+            crate::bulk::verify(catalog, &config.decks)?;
+        }
         let prepared = Prepared::admit_pod(catalog.clone(), config.clone())
             .map_err(|e| format!("registry match admission: {e:?}"))?;
         let catalog_body = canonical(catalog)?;

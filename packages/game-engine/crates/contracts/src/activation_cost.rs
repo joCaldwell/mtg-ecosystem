@@ -86,6 +86,34 @@ pub enum CounterPlacementSubject {
     Chosen { filter: Pred },
 }
 
+/// CR 107.3a, 601.2f: a spell's required cost amount, printed or the X its
+/// caster announced. It locks to a `Quantity` when the total cost locks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CostQuantity {
+    Fixed(Quantity),
+    X,
+}
+
+/// A required additional cost of a spell (CR 601.2f).
+pub type SpellCostTerm = CostTerm<ManaCost, CostQuantity>;
+
+impl SpellCostTerm {
+    /// CR 601.2f: the term with its amount locked to the announced X. Before
+    /// the announcement, X counts as 0, its least legal value (CR 107.3a).
+    pub fn locked(&self, x: Option<&Quantity>) -> CostTerm {
+        self.map_life(|amount| match amount {
+            CostQuantity::Fixed(n) => n.clone(),
+            CostQuantity::X => x.cloned().unwrap_or_else(Quantity::zero),
+        })
+    }
+
+    /// CR 107.3a: the caster announces this term's X.
+    pub fn announces_x(&self) -> bool {
+        matches!(self.life(), Some(CostQuantity::X))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "term", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CostTerm<M = ManaCost, A = Quantity> {
@@ -116,6 +144,35 @@ pub enum CostTerm<M = ManaCost, A = Quantity> {
     Loyalty {
         change: Quantity,
     },
+}
+
+impl<M: Clone, A> CostTerm<M, A> {
+    /// The same term with its life amount mapped by `life`.
+    pub fn map_life<B>(&self, life: impl FnOnce(&A) -> B) -> CostTerm<M, B> {
+        match self {
+            Self::PayLife { amount } => CostTerm::PayLife {
+                amount: life(amount),
+            },
+            Self::Mana { cost } => CostTerm::Mana { cost: cost.clone() },
+            Self::TapSource => CostTerm::TapSource,
+            Self::Object { cost } => CostTerm::Object { cost: cost.clone() },
+            Self::RemoveSourceCounters { cost } => {
+                CostTerm::RemoveSourceCounters { cost: cost.clone() }
+            }
+            Self::PlaceCounters {
+                subject,
+                counter,
+                amount,
+            } => CostTerm::PlaceCounters {
+                subject: subject.clone(),
+                counter: counter.clone(),
+                amount: amount.clone(),
+            },
+            Self::Loyalty { change } => CostTerm::Loyalty {
+                change: change.clone(),
+            },
+        }
+    }
 }
 
 impl<M, A> CostTerm<M, A> {

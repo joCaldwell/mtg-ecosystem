@@ -374,7 +374,15 @@ fn stack_cost_terms<'txn>(
     Some(&txn.entry_activated(entry).ok()?.cost)
 }
 fn spell_cost_terms(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<CostTerm>, String> {
-    let mut terms = txn.program_for(entry)?.additional_costs.clone();
+    // CR 601.2f, 118.5: a required term's X locks to the announced X; paying
+    // 0 life is no action.
+    let mut terms = txn
+        .program_for(entry)?
+        .additional_costs
+        .iter()
+        .map(|term| term.locked(entry.x.as_ref()))
+        .filter(|term| !matches!(term, CostTerm::PayLife { amount } if *amount == Quantity::zero()))
+        .collect::<Vec<_>>();
     let definition = txn.stack_definition(entry)?;
     let is_copy = txn.is_spell_copy(entry);
     if !is_copy && let Some(selected) = &entry.selected_additional_costs {

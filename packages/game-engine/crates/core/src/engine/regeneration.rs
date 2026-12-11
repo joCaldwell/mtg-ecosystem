@@ -80,12 +80,7 @@ fn regeneration_target(
 /// acts only on the incarnation it bound, so it ends as that incarnation
 /// moves, one still waiting for its "as long as" bound included.
 fn remove_object_bound_effects(txn: &mut RulesTxn, object: ObjectId) {
-    let bound = |effect: &ResolvedEffect| {
-        matches!(effect.kind,
-            ResolvedEffectKind::RegenerationShield { target }
-            | ResolvedEffectKind::UntapSkip { target, .. }
-            | ResolvedEffectKind::Copy { target, .. } if target == object)
-    };
+    let bound = |effect: &ResolvedEffect| effect.kind.ends_with_incarnation() == Some(object);
     let rules = txn.rules_mut();
     rules.effects.retain(|effect| !bound(effect));
     rules.pending_effects.retain(|effect| !bound(effect));

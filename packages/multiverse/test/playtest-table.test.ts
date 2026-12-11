@@ -16,6 +16,7 @@ const cards: Record<string, TableCard> = {
   instant: { oracle_id: "instant", name: "Test Instant", type_line: "Instant", faces: [] },
   sorcery: { oracle_id: "sorcery", name: "Test Sorcery", type_line: "Sorcery", faces: [] },
   land: { oracle_id: "land", name: "Test Land", type_line: "Land", faces: [] },
+  foretell: { oracle_id: "foretell", name: "Test Foretell", type_line: "Instant", oracle_text: "Test text.\nForetell {1}{R}", faces: [] },
 };
 
 function object(id: string, oracle_id: string, extra: Partial<TableObject> = {}): TableObject {
@@ -162,6 +163,20 @@ test("a face-down permanent is a numbered 2/2 that shows its real face only to y
   ]);
 });
 
+test("Foretell: offered for printed foretell in hand; foretold, the card shows a back, its face only in the preview, and its mark", () => {
+  const view = table([object("f", "foretell"), object("i", "instant"), object("x", "foretell", { face_down: true, foretold: { turn: 1, seat: 0 } })],
+    { hand: ["f", "i"], exile: ["x"] });
+  const { play, sent } = recorder(view);
+  const menu = (id: string) => play.adapter.menu({ id, ids: [id], group: [id], zone: "hand" });
+  assert.ok(!menu("i").some((item) => item.id === "foretell"));
+  menu("f").find((item) => item.id === "foretell")!.onSelect!();
+  assert.deepEqual(sent, [{ type: "move", ids: ["f"], zone: "exile", row: undefined, index: undefined, intent: "foretell" }]);
+  const x = cardMaker(view, options)("x");
+  // Foretold this turn, it is cast from the next (CR 702.143a): the mark is not lit yet.
+  assert.deepEqual([x.faceDown, x.face.name, x.hiddenFace?.name, x.marks?.map((m) => [m.short, m.tone])],
+    [true, "Face-down card", "Test Foretell", [["Foretold", "neutral"]]]);
+});
+
 test("double-click and Play/Cast carry the intent: lands are played, spells go to the stack and resolve to the graveyard", () => {
   const view = table([
     object("l", "land"), object("i", "instant"), object("c", "creature"), object("s", "sorcery"),
@@ -197,7 +212,8 @@ test("double-click and Play/Cast carry the intent: lands are played, spells go t
     { type: "move", ids: ["l", "i", "c", "s"], zone: "battlefield", index: undefined, row: undefined },
   ]);
   // Drags: a land or permanent from the hand is played or cast; an instant
-  // dragged to the battlefield is only put there; off the stack it resolves.
+  // dragged to the battlefield is only put there; one dragged off the stack
+  // to the graveyard only moves, since it may have been countered.
   play.adapter.move(["l", "c", "i"], { zone: "battlefield", before: null, lane: "lands" });
   play.adapter.move(["si"], { zone: "graveyard", before: null });
   play.adapter.move(["c"], { zone: "stack", before: null });
@@ -207,7 +223,7 @@ test("double-click and Play/Cast carry the intent: lands are played, spells go t
       { type: "move", ids: ["i"], zone: "battlefield", row: "lands" },
       { type: "move", ids: ["c"], zone: "battlefield", row: "lands", intent: "cast" },
     ] },
-    { type: "move", ids: ["si"], zone: "graveyard", intent: "resolve" },
+    { type: "move", ids: ["si"], zone: "graveyard" },
     { type: "move", ids: ["c"], zone: "stack", intent: "cast" },
   ]);
 });

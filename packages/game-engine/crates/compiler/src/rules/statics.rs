@@ -1210,9 +1210,6 @@ fn entry_copy(x: &ast::StaticEffectEntryCopy) -> Result<StaticEffect, Failure> {
         return Err(gap("entry-copy:zone"));
     }
     let choices = static_filter(&filter)?;
-    if !admits_no_aura(&choices) {
-        return Err(gap("entry-copy:aura"));
-    }
     let duration = match duration.as_deref() {
         None => None,
         Some(ast::Duration::EndOfTurn(_)) => Some(mtg_contracts::Duration::UntilEndOfTurn),
@@ -1319,28 +1316,6 @@ fn entry_copy_counter(
             amount: kir::Amount::fixed(i64::from(count)),
         },
         if_type,
-    })
-}
-
-/// CR 303.4f: a permanent that enters as a copy of an Aura chooses what
-/// it enchants as it enters. That question isn't asked after an entry copy
-/// yet, so the choices must require a card type or subtype no Aura has. A
-/// printed Aura's other card type is at most kindred, which carries creature
-/// subtypes (CR 205.3d; Lignify), so a creature subtype alone admits one. A
-/// type-changing effect is not a copiable value (CR 707.2).
-fn admits_no_aura(choices: &Pred) -> bool {
-    let not_enchantment = |kind: &CardKind| *kind != CardKind::Enchantment;
-    choices.0.iter().any(|atom| match atom {
-        kir::Atom::Type { kind } => not_enchantment(kind),
-        kir::Atom::AnyType { kinds } => !kinds.is_empty() && kinds.iter().all(not_enchantment),
-        kir::Atom::NotType { kind } => !not_enchantment(kind),
-        kir::Atom::Subtype { subtype } => kir::subtype_card_type(subtype)
-            .is_some_and(|kind| not_enchantment(&kind) && kind != CardKind::Creature),
-        kir::Atom::NotSubtype { subtype } => subtype == "Aura",
-        kir::Atom::AnyOf { alternatives } => {
-            !alternatives.is_empty() && alternatives.iter().all(admits_no_aura)
-        }
-        _ => false,
     })
 }
 
@@ -4226,7 +4201,7 @@ mod tests {
             "C|storm|static:grant:storm:permanent_spell",
             "C|convoke|static:grant:keyword:convoke",
             r#"{"cls":"spell","types":["creature"],"cast":{"by":{"player":"you"},"from":{"zone":"library","owner":"your"}}}|cascade|static:spell-grant:from"#,
-            r#"{"cls":"spell","cast":{"by":{"player":"you"}},"commander":true}|cascade|static:scope:operand:filter:"#,
+            r#"{"cls":"spell","cast":{"by":{"player":"you"}},"commander":true}|cascade|static:spell-grant:spell-filter"#,
         ] {
             let p: Vec<_> = row.split('|').collect();
             assert!(

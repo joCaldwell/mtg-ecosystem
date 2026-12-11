@@ -25,7 +25,8 @@ export function boundaryViolations(file: string, source: string): string[] {
     if (layer === 'hosted' && typeOnly && specifier === '../../../shared/contracts.ts') return;
     if (layer === 'hosted' && specifier === '../../../shared/open-game.ts') return;
     if (typeOnly && ['app', 'fixtures', 'presentation', 'session'].includes(layer) && specifier === '../../../generated/presentation.d.ts') return;
-    if ((layer === 'app' || file === 'session/qualification.ts') && specifier === '../../../generated/sdk-identity.ts') return;
+    // The build's protocol identity (a generated constant) is the one SDK value a pure module reads.
+    if (file === 'session/qualification.ts' && specifier === '@multiverse/game-server-sdk') return;
     if (layer === 'fixtures' && /^\.\.\/\.\.\/\.\.\/fixtures\/foundations-opening\/(opening-seat0|presentation)\.json$/.test(specifier)) return;
     if (specifier.startsWith('.')) {
       const path = file.split('/').slice(0, -1);
@@ -42,6 +43,11 @@ export function boundaryViolations(file: string, source: string): string[] {
     }
     if (specifier === '@multiverse/game-ui') {
       if (!['app', 'features', 'presentation'].includes(layer) || (layer === 'presentation' && !typeOnly)) issues.push('Shared presentation runtime belongs in UI composition');
+      return;
+    }
+    // game-ui's badge and face builders are pure functions both tables share.
+    if (specifier === '@multiverse/game-ui/badges') {
+      if (!['app', 'features', 'presentation'].includes(layer)) issues.push('Shared presentation runtime belongs in UI composition');
       return;
     }
     if (specifier.startsWith('@multiverse/game-server-sdk')) {

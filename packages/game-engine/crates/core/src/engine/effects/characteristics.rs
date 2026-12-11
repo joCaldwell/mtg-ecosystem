@@ -842,11 +842,8 @@ fn create_resolved_effect(
         | StackKind::Triggered { source_handles, .. } => source_handles.clone(),
         StackKind::Spell => txn.entry(frame.stack_id)?.effect_source_handles.clone(),
     };
-    let target_handles = match &kind {
-        ResolvedEffectKind::Continuous { targets, .. }
-        | ResolvedEffectKind::PlayPermission {
-            objects: targets, ..
-        } => {
+    let target_handles = match kind.bound_objects() {
+        EffectObjects::Each(targets) => {
             let capacity = txn.event_group_limit();
             if targets.len() > capacity {
                 return Err(txn.capacity_error(RuleFault::EventGroupCapacityExceeded {
@@ -860,29 +857,8 @@ fn create_resolved_effect(
             }
             handles
         }
-        ResolvedEffectKind::RegenerationShield { target }
-        | ResolvedEffectKind::MoveReplacement { target, .. }
-        | ResolvedEffectKind::ActivationProhibition { target, .. }
-        | ResolvedEffectKind::UntapSkip { target, .. }
-        | ResolvedEffectKind::Copy { target, .. }
-        | ResolvedEffectKind::CombatProhibition {
-            affects: CombatProhibitionScope::Target { target },
-            ..
-        } => txn.capture_trigger_source_handles(*target)?,
-        kind @ ResolvedEffectKind::PreventDamage { .. } => {
-            match RulesTxn::prevention_object(kind) {
-                Some(object) => txn.capture_trigger_source_handles(object)?,
-                None => vec![],
-            }
-        }
-        ResolvedEffectKind::CombatProhibition {
-            affects: CombatProhibitionScope::Matching { .. },
-            ..
-        }
-        | ResolvedEffectKind::AdditionalLandPlays { .. }
-        | ResolvedEffectKind::PlayerRestriction { .. }
-        | ResolvedEffectKind::SpellRule { .. }
-        | ResolvedEffectKind::DamageCantBePrevented { .. } => vec![],
+        EffectObjects::One(target) => txn.capture_trigger_source_handles(target)?,
+        EffectObjects::None => vec![],
     };
     let effect = ResolvedEffect {
         target_handles,

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { streamValidator } from '../../game-server/sdk/generated/validators.js';
+import { schemaSha256, trackedSchema } from '../../game-server/sdk/scripts/protocol-schema.mjs';
 
 const producer = process.env.MTG_DECISION_PRODUCER_DIR;
 if (!producer) throw Error('Set MTG_DECISION_PRODUCER_DIR to the action_fixture output directory');
@@ -24,8 +25,7 @@ const stages = pod.stages.map(({ stage, observation }) => {
   };
   if (!streamValidator(stream)) throw Error('Invalid native prefix observation');
   const { decision, view } = observation;
-  if (decision?.player !== view.viewer || observation.observation_version !== pins.observation_version)
-    throw Error('Prefix viewer/version mismatch');
+  if (decision?.player !== view.viewer) throw Error('Prefix viewer mismatch');
   return {
     stage,
     viewer: view.viewer,
@@ -46,7 +46,7 @@ const report = {
   catalog_sha256: pod.catalog_sha256,
   engine_build_id: capture.engine_build_id,
   server_build_id: capture.server_build_id,
-  protocol_schema_sha256: pins.protocol_schema_sha256,
+  protocol_schema_sha256: schemaSha256(await readFile(trackedSchema.protocol)),
   public_prefixes_sha256: hash(bytes),
   stages,
 };
