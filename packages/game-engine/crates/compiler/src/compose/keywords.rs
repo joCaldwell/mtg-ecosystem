@@ -16,8 +16,6 @@
 //!   and the fallback to the creature when attachment becomes illegal.
 //! - Rebound (702.88) needs a successful hand-cast departure replacement
 //!   linked to the exact card's one-use next-upkeep free-cast offer.
-//! - Suspend (702.62) needs a hand-to-exile special action, time-counter
-//!   upkeep triggers and a cast offer linked to removal of the last counter.
 //! - Miracle (702.94) needs a private first-draw reveal and its linked
 //!   triggered cast offer during resolution.
 //! - Storm (702.40) with multiple or other target domains needs more
@@ -45,7 +43,6 @@ pub(super) fn missing_machinery(name: &str) -> Option<&'static str> {
         "madness" => Some("keyword:madness:discard-replacement-and-exile-cast-trigger"),
         "bestow" => Some("keyword:bestow:cast-characteristics-and-aura-fallback"),
         "rebound" => Some("keyword:rebound:hand-cast-replacement-and-next-upkeep-cast"),
-        "suspend" => Some("keyword:suspend:exile-special-action-and-last-counter-cast"),
         "miracle" => Some("keyword:miracle:first-draw-reveal-and-triggered-cast"),
         "squad" => Some("keyword:squad:entry-payment-count-and-permanent-copies"),
         "offspring" => Some("keyword:offspring:entry-payment-and-copiable-base-stats"),
@@ -243,6 +240,7 @@ pub(super) fn proves_complex_keyword(keyword: &ast::KeywordInstance, text: &str)
         "affinity" if parameters(keyword) == ["filter"] => affinity_atoms(keyword, text).is_ok(),
         "escape" if parameters(keyword) == ["cost"] => escape(keyword, text).is_ok(),
         "flashback" if parameters(keyword) == ["cost"] => flashback(keyword, text).is_ok(),
+        "suspend" if parameters(keyword) == ["amount", "cost"] => suspend(keyword, 0, text).is_ok(),
         "enchant" if parameters(keyword) == ["filter"] => enchant(keyword, text).is_ok(),
         "equip" if parameters(keyword) == ["cost", "filter"] => equip_filter(keyword, text).is_ok(),
         _ => false,
@@ -520,6 +518,7 @@ pub(super) fn admit(keyword: &mut ast::KeywordInstance) -> Result<(), Failure> {
         "equip" | "typecycling" => &["cost", "filter"],
         "protection" => &["from"],
         "partner with" => &["pairedWith"],
+        "suspend" => &["amount", "cost"],
         "crew" | "bushido" | "afterlife" | "soulshift" | "afflict" | "rampage" | "annihilator" => {
             &["amount"]
         }
@@ -1107,6 +1106,15 @@ fn keyword_mana(
     name: &str,
     text: &str,
 ) -> Result<ManaCost, Failure> {
+    spelled_keyword_mana(keyword, &format!("{name} "), text)
+}
+
+/// The keyword's one fixed mana cost, printed as `text` = `prefix` + cost.
+fn spelled_keyword_mana(
+    keyword: &ast::KeywordInstance,
+    prefix: &str,
+    text: &str,
+) -> Result<ManaCost, Failure> {
     let costs = keyword.cost.as_deref().unwrap_or_default();
     let reject = || unsupported("keyword", format!("keyword:{}:cost", keyword.keyword));
     let [ast::Cost::Mana(mana)] = costs else {
@@ -1124,7 +1132,7 @@ fn keyword_mana(
         || symbols
             .iter()
             .any(|s| s.is_empty() || s.contains(['{', '}']))
-        || text != format!("{name} {}", printed_mana(symbols))
+        || text != format!("{prefix}{}", printed_mana(symbols))
     {
         return Err(reject());
     }
@@ -1147,9 +1155,37 @@ pub(super) fn foretell(
             generic: Quantity::from(2),
             colored: vec![],
         },
-        designation: ExileDesignation::Foretold,
-        cast_cost: keyword_mana(keyword, "Foretell", text)?,
+        timing: HandExileTiming::OwnersTurn,
+        exiled: HandExiled::Foretold {
+            cast_cost: keyword_mana(keyword, "Foretell", text)?,
+        },
     })
+}
+
+/// CR 702.62a: "Suspend N—[cost]" exiles this card from its owner's hand
+/// face up with N time counters ([`HandExileTiming::CouldBeginToCast`]),
+/// and is the two exile triggers counting them down to a free play.
+pub(super) fn suspend(
+    keyword: &ast::KeywordInstance,
+    block: u32,
+    text: &str,
+) -> Result<(HandExileAction, [TriggeredAbility; 2]), Failure> {
+    let amount = amount(keyword).ok_or_else(|| unsupported("keyword", "keyword:suspend:amount"))?;
+    let cost = spelled_keyword_mana(keyword, &format!("Suspend {amount}—"), text)?;
+    Ok((
+        HandExileAction {
+            cost,
+            timing: HandExileTiming::CouldBeginToCast,
+            exiled: HandExiled::WithCounters {
+                counter: kir::CounterKind::Time,
+                amount,
+            },
+        },
+        [
+            TriggeredAbility::suspend_upkeep(block),
+            TriggeredAbility::suspend_last_counter(block),
+        ],
+    ))
 }
 
 /// CR 702.29a: "Cycling [cost]" means "[Cost], Discard this card: Draw a

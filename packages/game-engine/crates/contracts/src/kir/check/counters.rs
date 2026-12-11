@@ -104,10 +104,14 @@ impl VerbDesc for Counters {
                 None,
             ) => match from {
                 // CR 113.6, 113.7: the source of an activated or triggered
-                // ability that functions on the battlefield.
+                // ability that functions on the battlefield, or of one that
+                // functions in exile (CR 702.62a).
                 Ref::Source
                     if walk.env.context != Context::Spell
-                        && walk.env.source_zone == FunctioningZone::Battlefield
+                        && matches!(
+                            walk.env.source_zone,
+                            FunctioningZone::Battlefield | FunctioningZone::Exile
+                        )
                         && counter.admitted()
                         && *amount > Quantity::zero() =>
                 {
@@ -148,13 +152,7 @@ impl VerbDesc for Counters {
                     capabilities(&part.counter, &part.amount, out);
                 }
             }
-            Verb::RemoveCounters {
-                counter: CounterKind::Lore,
-                ..
-            } => {
-                out.insert(Capability::SagaV1);
-            }
-            Verb::RemoveCounters { .. } => {}
+            Verb::RemoveCounters { counter, .. } => counter_capabilities(counter, out),
             _ => foreign(verb),
         }
     }
@@ -241,6 +239,14 @@ impl Walk<'_, '_> {
 
 /// CR 122.1.
 pub(super) fn capabilities(counter: &CounterKind, amount: &Amount, out: &mut BTreeSet<Capability>) {
+    counter_capabilities(counter, out);
+    if amount.is_announced_x() {
+        out.insert(Capability::AnnouncedXEffectsV1);
+    }
+}
+
+/// CR 122.1: placement and removal both require support for the counter kind.
+pub(crate) fn counter_capabilities(counter: &CounterKind, out: &mut BTreeSet<Capability>) {
     match counter {
         CounterKind::PlusOnePlusOne => {
             out.insert(Capability::PlusOneCountersV1);
@@ -261,11 +267,11 @@ pub(super) fn capabilities(counter: &CounterKind, amount: &Amount, out: &mut BTr
         CounterKind::Lore => {
             out.insert(Capability::SagaV1);
         }
+        CounterKind::Time => {
+            out.insert(Capability::TimeCountersV1);
+        }
         CounterKind::Named { .. } => {
             out.insert(Capability::NamedCountersV1);
         }
-    }
-    if amount.is_announced_x() {
-        out.insert(Capability::AnnouncedXEffectsV1);
     }
 }

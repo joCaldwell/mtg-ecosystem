@@ -20,6 +20,7 @@ mod play;
 mod player;
 mod tap;
 mod tokens;
+pub(crate) use counters::counter_capabilities;
 pub(crate) use mana::{
     check_printed_mana, immediate_mana_program, immediate_trigger_mana_output,
     mana_production_supported,

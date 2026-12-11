@@ -168,6 +168,26 @@ fn collect_pass(
                     {
                         owner
                     }
+                    // CR 702.62a, 108.4a: a face-up exiled card observes
+                    // through its exile abilities under its owner.
+                    Zone::Exile
+                        if object.exiled_face_down.is_none()
+                            && observers
+                                .copiable_definition(object.id)?
+                                .triggered
+                                .iter()
+                                .any(|ability| {
+                                    ability.functioning_zone == FunctioningZone::Exile
+                                }) =>
+                    {
+                        observers
+                            .state
+                            .rules
+                            .cards
+                            .get(&object.id.card)
+                            .ok_or("missing exiled card")?
+                            .owner
+                    }
                     _ if object.present_on_battlefield() || Some(object.id) == cast_source => {
                         object.controller
                     }
@@ -257,6 +277,7 @@ fn collect_pass(
                             (definition.functioning_zone, object.zone),
                             (FunctioningZone::Battlefield, Zone::Battlefield)
                                 | (FunctioningZone::Stack, Zone::Stack)
+                                | (FunctioningZone::Exile, Zone::Exile)
                                 | (FunctioningZone::Graveyard, Zone::Graveyard { .. })
                         ),
                         None => definition.functioning_zone == FunctioningZone::Command,
@@ -437,7 +458,7 @@ fn collect_pass(
                         ..
                     } = pattern
                         && let Some(change) = matched_witness.shared_counter_change()
-                        && let CounterHolder::Permanent { object: holder, .. } = change.holder
+                        && let CounterHolder::Object { object: holder, .. } = change.holder
                     {
                         let occurrence = before
                             .as_deref()

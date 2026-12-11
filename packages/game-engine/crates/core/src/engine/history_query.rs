@@ -846,13 +846,27 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                         route,
                     } => {
                         let valid_holder = match (change.holder, holder.as_deref()) {
-                            (CounterHolder::Permanent { object, controller }, Some(facts)) => {
+                            (CounterHolder::Object { object, controller }, Some(facts)) => {
                                 txn.validate_fact_identity(facts)?;
                                 object == facts.object
                                     && valid_player(controller)
-                                    && facts.zone == Zone::Battlefield
-                                    && (*route != CounterPlacementRoute::Entry
-                                        || record.player == controller)
+                                    && match facts.zone {
+                                        Zone::Battlefield => {
+                                            *route != CounterPlacementRoute::Entry
+                                                || record.player == controller
+                                        }
+                                        Zone::Exile => {
+                                            controller == facts.owner
+                                                && facts.controller == facts.owner
+                                                && change.counter.admitted()
+                                                && matches!(
+                                                    route,
+                                                    CounterPlacementRoute::Entry
+                                                        | CounterPlacementRoute::Instruction
+                                                )
+                                        }
+                                        _ => false,
+                                    }
                             }
                             (CounterHolder::Player { player }, None) => {
                                 valid_player(player)
@@ -873,7 +887,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                                 change.counter == CounterKind::PlusOnePlusOne
                             }
                             CounterPlacementRoute::Cost => {
-                                matches!(change.holder, CounterHolder::Permanent { .. })
+                                matches!(change.holder, CounterHolder::Object { .. })
                                     && (change.counter == CounterKind::Loyalty
                                         || change.counter.admitted())
                             }
@@ -882,7 +896,7 @@ fn validate_history(txn: &RulesTxn) -> Result<(), String> {
                             }
                             CounterPlacementRoute::Damage => {
                                 let recipient = match change.holder {
-                                    CounterHolder::Permanent { object, .. } => {
+                                    CounterHolder::Object { object, .. } => {
                                         DamageRecipient::Permanent { object }
                                     }
                                     CounterHolder::Player { player } => {
@@ -1360,7 +1374,10 @@ fn history_matches(
                 holder: Some(facts),
                 ..
             },
-        ) => holds(holder, Some(facts.object), &facts.characteristics),
+        ) => {
+            facts.zone == Zone::Battlefield
+                && holds(holder, Some(facts.object), &facts.characteristics)
+        }
         // CR 701.21a, 608.2h: the permanent as it last existed on the
         // battlefield.
         (HistoryEvent::Sacrifice { object }, HistoryFact::Sacrificed { appearance }) => {

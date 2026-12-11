@@ -471,7 +471,7 @@ fn printed_move(
                         affects,
                         from,
                         to,
-                        instead: Destination::Exile,
+                        instead: Destination::Exile { .. },
                     },
             },
         condition: None,
@@ -569,7 +569,7 @@ fn move_subject_matches(
         affects,
         from,
         to,
-        instead: Destination::Exile,
+        instead: Destination::Exile { .. },
     } = &effect.kind
     else {
         return Ok(false);

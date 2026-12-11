@@ -131,8 +131,12 @@ pub enum LibraryPartitionDestination {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Destination {
-    #[serde(deserialize_with = "no_operands")]
-    Exile,
+    Exile {
+        /// CR 122.6, 702.62a: counters the card is exiled with ("exile it
+        /// with three time counters on it").
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        counters: Vec<EntryCounter>,
+    },
     /// CR 610.3, 400.7: exile a battlefield object until the invocation's
     /// source incarnation leaves. Then return the exiled incarnation.
     #[serde(deserialize_with = "no_operands")]
@@ -175,6 +179,16 @@ pub enum Destination {
     },
 }
 
+impl Destination {
+    /// Counters the moved object enters its new zone with (CR 122.6).
+    pub fn entry_counters(&self) -> &[EntryCounter] {
+        match self {
+            Self::Battlefield { counters, .. } | Self::Exile { counters } => counters,
+            _ => &[],
+        }
+    }
+}
+
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -198,6 +212,9 @@ pub enum CounterKind {
     /// CR 715.2b and 715.4.
     #[serde(deserialize_with = "no_operands")]
     Lore,
+    /// CR 702.62a, 701.56a: suspend and time travel read and change them.
+    #[serde(deserialize_with = "no_operands")]
+    Time,
     Named {
         name: String,
     },
@@ -260,7 +277,11 @@ impl CounterKind {
     /// kernel check and every validated state admit exactly these.
     pub fn admitted(&self) -> bool {
         match self {
-            Self::PlusOnePlusOne | Self::MinusOneMinusOne | Self::Stun | Self::Lore => true,
+            Self::PlusOnePlusOne
+            | Self::MinusOneMinusOne
+            | Self::Stun
+            | Self::Lore
+            | Self::Time => true,
             Self::Keyword { keyword } => crate::supported_keyword_counter(*keyword),
             // Loyalty placement is derived by the rules. Printed counter
             // instructions still require their own reviewed lowering.
@@ -612,7 +633,7 @@ impl Verb {
             | Self::Move {
                 what,
                 to:
-                    Destination::Exile
+                    Destination::Exile { .. }
                     | Destination::ExileLinkedToSource
                     | Destination::ExileUntilSourceLeaves
                     | Destination::OwnerHand
@@ -997,11 +1018,14 @@ impl ReplacementRule {
                 },
             from: Some(ZoneExpr::Battlefield),
             to: ZoneExpr::Graveyards,
-            instead: Destination::Exile,
+            instead: Destination::Exile { counters },
         } = self
         else {
             return None;
         };
+        if !counters.is_empty() {
+            return None;
+        }
         match filter.0.as_slice() {
             [
                 Atom::Is {

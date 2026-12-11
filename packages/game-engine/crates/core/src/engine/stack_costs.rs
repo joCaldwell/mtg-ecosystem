@@ -496,6 +496,7 @@ fn zone_source_payable(
         FunctioningZone::Graveyard => txn.graveyard_activation_source_payable(player, source),
         FunctioningZone::Battlefield
         | FunctioningZone::Stack
+        | FunctioningZone::Exile
         | FunctioningZone::Any
         | FunctioningZone::Command => false,
     }
@@ -945,7 +946,10 @@ fn validate_activated_entry(
                 FunctioningZone::Hand => Zone::Hand { owner: activator },
                 FunctioningZone::Graveyard => Zone::Graveyard { owner: activator },
                 FunctioningZone::Battlefield => Zone::Battlefield,
-                FunctioningZone::Stack | FunctioningZone::Any | FunctioningZone::Command => {
+                FunctioningZone::Stack
+                | FunctioningZone::Exile
+                | FunctioningZone::Any
+                | FunctioningZone::Command => {
                     return Err("invalid activation functioning zone".into());
                 }
             }

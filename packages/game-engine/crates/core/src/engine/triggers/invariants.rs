@@ -262,11 +262,15 @@ fn validate_trigger_source(
             // under its owner's control (CR 108.4a, 603.3a).
             let graveyard = definition.condition.pattern().discards_source()
                 || definition.moves_own_graveyard_card();
+            // CR 702.62a: an exile ability triggers there, under its owner.
+            let exile = definition.functioning_zone == FunctioningZone::Exile;
             let (expected, actual) = if graveyard {
                 (
                     FunctioningZone::Graveyard,
                     Zone::Graveyard { owner: fact.owner },
                 )
+            } else if exile {
+                (FunctioningZone::Exile, Zone::Exile)
             } else if definition.condition.pattern().casts_source() {
                 (FunctioningZone::Stack, Zone::Stack)
             } else {
@@ -274,7 +278,7 @@ fn validate_trigger_source(
             };
             definition.functioning_zone != expected
                     || fact.zone != actual
-                    || (graveyard && controller != fact.owner)
+                    || ((graveyard || exile) && controller != fact.owner)
                     // CR 603.3a: a spell's ability is controlled by the
                     // spell's controller, who may have cast another
                     // player's card (CR 608.2g).
@@ -595,10 +599,11 @@ fn validate_trigger_branch(
             ordinal,
         } => {
             txn.validate_fact_identity(holder)?;
-            holder.zone == Zone::Battlefield
+            matches!(holder.zone, Zone::Battlefield | Zone::Exile)
                 && ordinal.is_some() == pattern.matches_each_counter_placed()
-                && matches!(change.holder, CounterHolder::Permanent { object, controller }
+                && matches!(change.holder, CounterHolder::Object { object, controller }
                         if object == holder.object && controller.0 < 4
+                            && (holder.zone != Zone::Exile || (controller == holder.owner && holder.controller == holder.owner && change.counter.admitted()))
                             && (change.current > change.previous || controller == holder.controller))
                 && !change.previous.is_negative()
                 && !change.current.is_negative()

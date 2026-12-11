@@ -285,6 +285,15 @@ a vote starts with its controller|{"choose":{"var":0,"chooser":{"by":"vote","sta
 
 #[test]
 fn continuous_durations_tiers_conditions_choices_reflexives_and_names() {
+    // CR 400.7h: the live spell can receive a grant, but the move
+    // executor cannot yet retire it through a step result.
+    run_table(
+        r#"ua|{"seq":[{"do":{"verb":"play","what":$SRC,"action":"play","without_mana_cost":true}},{"do":{"verb":"move","what":{"set":"live_result","step":0,"zone":"stack"},"to":{"to":"owner_hand"}}}]}"#,
+        &Env {
+            source_zone: FZ::Exile,
+            ..trig(&[], None)
+        },
+    );
     let ct = target(TargetDomain::BattlefieldPermanent, true);
     let mut env = spell(&ct);
     (env.context, env.source_zone) = (Context::Triggered, FZ::Graveyard);
@@ -455,7 +464,10 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
         "act" => CondSite::Activation { source: true },
         "act0" => CondSite::Activation { source: false },
         "trig" => CondSite::Trigger { pattern: &upkeep },
-        "dur" => CondSite::Duration { recipient: None },
+        "dur" => CondSite::Duration {
+            recipient: None,
+            single: false,
+        },
         "stat" => CondSite::Static,
         "ent" => CondSite::Entry,
         "open" => CondSite::Resolution { scope: &open_s },

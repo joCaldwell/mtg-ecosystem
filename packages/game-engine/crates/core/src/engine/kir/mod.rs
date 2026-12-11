@@ -25,6 +25,36 @@ mod exec;
 pub use control::Task;
 pub(super) use exec::library::{EntryAnswer, EntryQuestion, EntryReveals};
 
+/// CR 400.7, 702.62a: exile counters belong to the proposed move. A
+/// replacement that changes its destination leaves no counters behind.
+fn commit_exile_moves(
+    txn: &mut RulesTxn,
+    cause: BatchCause,
+    group: EventGroup,
+    objects: &[ObjectId],
+    counters: &[mtg_contracts::kir::EntryCounter],
+) -> Result<CommittedBatch, String> {
+    if counters.is_empty() {
+        return txn.commit_batch(cause, group);
+    }
+    let counters = counters
+        .iter()
+        .map(|entry| {
+            let count = entry
+                .amount
+                .as_fixed()
+                .ok_or("unmeasured exile counter amount")?;
+            Ok((entry.counter.clone(), count.clone()))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let entry = events::EntryOverride {
+        counters: &counters,
+        ..Default::default()
+    };
+    let entries = objects.iter().map(|id| (*id, entry)).collect::<Vec<_>>();
+    txn.commit_entry_batch(cause, group, &entries)
+}
+
 /// CR 608.2h: an upper bound on a resolution count recorded when its step
 /// was performed. Later instructions of the same program may change the
 /// number, so a saved value is bounded, never re-derived. A count is bounded

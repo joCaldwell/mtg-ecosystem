@@ -220,17 +220,32 @@ fn special_action_cost(
                 .cost
                 .clone())
         }
-        // CR 702.143a: a card in its owner's hand, during their turn.
+        // CR 702.143a: foretell, from its owner's hand during their turn.
+        // CR 702.62a: suspend, any time its owner could begin to cast it.
         SpecialActionKind::ExileFromHand => {
-            if o.zone != (Zone::Hand { owner: player }) || txn.active_player() != Some(player) {
-                return Err("exiling from hand needs a card in your hand during your turn".into());
-            }
-            Ok(definition
+            let action = definition
                 .hand_exile
                 .as_ref()
-                .ok_or("this card has no exile-from-hand action")?
-                .cost
-                .clone())
+                .ok_or("this card has no exile-from-hand action")?;
+            if o.zone != (Zone::Hand { owner: player }) {
+                return Err("exile action requires a card in your hand".into());
+            }
+            // CR 116.2f: check casting permission as the action starts.
+            // Paying for it already holds the priority frame (CR 116.3).
+            if matches!(txn.state.rules.frame, Frame::Priority) {
+                match action.timing {
+                    HandExileTiming::OwnersTurn if txn.active_player() != Some(player) => {
+                        return Err("exile action requires its owner's turn".into());
+                    }
+                    HandExileTiming::OwnersTurn => {}
+                    HandExileTiming::CouldBeginToCast => {
+                        txn.validate_cast_permission(player)?;
+                        casting::begin_cast_values(txn, player, o, CardFace::Front, definition)
+                            .map_err(|error| error.to_string())?;
+                    }
+                }
+            }
+            Ok(action.cost.clone())
         }
     }
 }

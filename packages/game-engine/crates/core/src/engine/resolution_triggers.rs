@@ -1821,7 +1821,7 @@ fn validate_resolution_triggers(txn: &RulesTxn) -> Result<(), String> {
                 };
                 let expected = match verb {
                     Verb::Move {
-                        to: Destination::Exile,
+                        to: Destination::Exile { .. },
                         ..
                     } => Zone::Exile,
                     Verb::Move {

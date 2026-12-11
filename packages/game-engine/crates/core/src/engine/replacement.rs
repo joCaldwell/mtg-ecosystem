@@ -153,12 +153,12 @@ pub(super) enum QuantityMember<'a> {
         player: PlayerId,
         source: Option<ObjectId>,
     },
-    /// CR 122.6: counters of one kind put on one permanent, or on a
-    /// permanent as it enters. `holder` is the incarnation that will hold
+    /// CR 108.4, 122.6: only permanents, including entrants, have a
+    /// controller for a "permanent you control" replacement. `holder` is the incarnation that will hold
     /// them; `shown` is the object its controller can see while choosing.
     Counters {
         holder: ObjectId,
-        controller: PlayerId,
+        controller: Option<PlayerId>,
         creature: bool,
         counter: &'a CounterKind,
         shown: Option<ObjectId>,
@@ -325,7 +325,7 @@ fn applies(rule: &LiveRule<'_>, member: &QuantityMember<'_>, produced_by_effect:
                 ..
             },
         ) => {
-            *controller == rule.controller
+            *controller == Some(rule.controller)
                 && counter.as_ref().is_none_or(|c| c == *kind)
                 // CR 614.1a: the replacement modifies only the event it describes; `creature`
                 // says whether this member fits a printed "creature you control" recipient.
@@ -600,7 +600,7 @@ fn replace_quantity(
                         return Err("non-counter quantity replacements must commute".into());
                     };
                     let request = OrderRequest {
-                        chooser: controller,
+                        chooser: controller.ok_or("replacement needs a controlled permanent")?,
                         holder,
                         shown,
                         choice: ReplacementChoice::Order {

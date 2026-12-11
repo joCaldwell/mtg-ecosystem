@@ -317,7 +317,7 @@ fn place_counters(
     effect: bool,
     prior: Option<&RulesTxn>,
 ) -> Result<(), String> {
-    if !txn.current(object)?.present_on_battlefield()
+    if !txn.current(object)?.holds_counters()
         || counters.is_empty()
         || counters.iter().any(|row| row.amount <= Quantity::zero())
         || counters
@@ -346,11 +346,13 @@ fn counter_placement_application(
     effect: bool,
     damage_source: Option<ObjectId>,
 ) -> Result<replacement::QuantityApplication, RuleError> {
-    let controller = txn.current(object)?.controller;
+    let recipient = txn.current(object)?;
     txn.replace_quantity(
         replacement::QuantityMember::Counters {
             holder: object,
-            controller,
+            controller: recipient
+                .present_on_battlefield()
+                .then_some(recipient.controller),
             creature: txn.is_battlefield_creature(object)?,
             counter: &counter.counter,
             shown: Some(object),
@@ -369,7 +371,7 @@ fn settle_counter_placement(
     placements: Vec<SettledCounterPlacement>,
     prior: Option<&RulesTxn>,
 ) -> Result<(), String> {
-    if !txn.current(object)?.present_on_battlefield()
+    if !txn.current(object)?.holds_counters()
         || placements.is_empty()
         || placements.iter().any(|row| {
             let application = &row.application;
@@ -501,8 +503,7 @@ fn has_object_counters(txn: &RulesTxn, object: ObjectId) -> bool {
         .is_ok_and(|o| o.present_on_battlefield() && o.counter_kinds().next().is_some())
 }
 fn counter_recipient(txn: &RulesTxn, object: ObjectId) -> bool {
-    txn.current(object)
-        .is_ok_and(Object::present_on_battlefield)
+    txn.current(object).is_ok_and(Object::holds_counters)
 }
 fn existing_object_counters(
     txn: &RulesTxn,
@@ -544,7 +545,8 @@ fn annihilation(o: &Object) -> Option<ProposedEvent> {
     )
 }
 /// CR 400.7, 608.2b, 609.3: remove as many as possible from the exact
-/// source or legal target, while that battlefield incarnation exists.
+/// source or legal target, while that incarnation exists on the
+/// battlefield or in exile (CR 702.62a).
 fn counter_removal(
     txn: &RulesTxn,
     frame: &Resolving,
@@ -563,7 +565,7 @@ fn counter_removal(
     };
     let recipient = object
         .and_then(|object| txn.current(object).ok())
-        .filter(|row| row.present_on_battlefield());
+        .filter(|row| row.holds_counters());
     Ok(recipient.and_then(|row| {
         let amount = std::cmp::min(row.counter_count(counter), amount.clone());
         (amount > Quantity::zero()).then(|| ProposedEvent::RemoveCounters {
