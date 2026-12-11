@@ -1515,11 +1515,15 @@ impl Walker<'_> {
             || self.unordered > 0
             || ((self.moved || self.left) && !path.starts_with("/trigger"))
         {
-            // CR 608.2c: where the source is not what "other" excludes,
-            // "destroy all other creatures" after an instruction that
-            // acted on objects excludes what the existing reference proof
-            // finds that instruction named.
-            if let Some(object) = parent.strip_suffix("/filter")
+            // CR 608.2c: in a spell, which has no permanent source for
+            // "other" to exclude (CR 109.1, 201.5), "destroy all other
+            // creatures" after an instruction that acted on objects
+            // excludes what the existing reference proof finds that
+            // instruction named. An elided repeat of the instruction's own
+            // set ("other creatures gain trample and get +1/+1") names no
+            // antecedent.
+            if self.kind == "spell"
+                && let Some(object) = parent.strip_suffix("/filter")
                 && let Some(filter) = match self.paths.object(object) {
                     Some(ast::ObjectRef::All(set)) => Some(&set.filter),
                     Some(ast::ObjectRef::Each(set)) => Some(&set.filter),
@@ -1533,12 +1537,14 @@ impl Walker<'_> {
                     types: filter.types.as_deref().unwrap_or_default(),
                     described: false,
                 })
-                && matches!(
-                    named,
-                    ResolvedRef::Target(_)
-                        | ResolvedRef::SpellTarget(_)
-                        | ResolvedRef::StepResult(_)
-                )
+                && match &named {
+                    ResolvedRef::Target(_) | ResolvedRef::SpellTarget(_) => true,
+                    ResolvedRef::StepResult(result) => {
+                        self.paths.object(&format!("{}/what", result.step))
+                            != self.paths.object(object)
+                    }
+                    _ => false,
+                }
             {
                 self.refer(path.to_owned(), named);
                 return Ok(());
