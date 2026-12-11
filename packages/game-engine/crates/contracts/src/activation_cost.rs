@@ -6,15 +6,18 @@ use crate::kir::{CounterKind, Pred, cost_characteristic_predicate};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// CR 118.1, 701.9, 701.13, 701.21, 701.26. Discard takes an owned hand
-/// card and exile an owned card from its named zone. Return, tap and
-/// sacrifice take a controlled battlefield permanent; return puts it into
-/// its owner's hand (CR 400.3). Written tap also requires it untapped.
+/// CR 118.1, 701.9, 701.13, 701.20, 701.21, 701.26. Discard and reveal take
+/// an owned hand card and exile an owned card from its named zone. Return,
+/// tap and sacrifice take a controlled battlefield permanent; return puts it
+/// into its owner's hand (CR 400.3). Written tap also requires it untapped.
+/// A revealed card stays in its zone (CR 701.20b) and stays revealed until
+/// the spell or ability leaves the stack (CR 701.20a).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChosenCostAction {
     Discard,
     Exile { from: CostCardZone },
+    Reveal,
     ReturnToHand,
     Sacrifice,
     Tap,
@@ -38,6 +41,7 @@ impl ChosenCostAction {
         matches!(
             self,
             Self::Discard
+                | Self::Reveal
                 | Self::Exile {
                     from: CostCardZone::Hand
                 }
@@ -240,6 +244,7 @@ impl ActivationCost {
                         ChosenCostAction::Exile {
                             from: CostCardZone::Hand,
                         }
+                        | ChosenCostAction::Reveal
                         | ChosenCostAction::ReturnToHand
                         | ChosenCostAction::Tap => false,
                     },

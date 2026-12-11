@@ -194,10 +194,8 @@ fn cda_value(value: &ast::Amount) -> Result<Amount, Failure> {
             ) {
                 return Err(gap("cda-pt:greatest:zone"));
             }
-            Amount::Greatest {
-                set,
-                stat: kir::Stat::ManaValue,
-            }
+            // A static ability's own allocator: no enclosing binder.
+            Amount::greatest_stat_of(0, set, kir::Stat::ManaValue)
         }
         A::DistinctCount(x) => {
             use ast::AmountDistinctCountCharacteristic as C;
@@ -2533,10 +2531,12 @@ fn cost_amount(value: &ast::Amount) -> Result<Amount, Failure> {
         ast::Amount::AttributeExtremum(x)
             if x.extremum == ast::AmountAttributeExtremumExtremum::Maximum =>
         {
-            Ok(Amount::Greatest {
-                set: counted_set(&x.among, None)?,
-                stat: stat(&x.attribute)?,
-            })
+            // A static ability's own allocator: no enclosing binder.
+            Ok(Amount::greatest_stat_of(
+                0,
+                counted_set(&x.among, None)?,
+                stat(&x.attribute)?,
+            ))
         }
         ast::Amount::AttributeSum(x) => {
             let filter = match &*x.among {

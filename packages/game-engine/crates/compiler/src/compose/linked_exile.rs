@@ -1,7 +1,7 @@
-//! CR 607.2a, 603.2: separate enter and leave triggers share only the cards
-//! exiled by the proved linked ability of this permanent incarnation.
-//! CR 607.2a, 607.3: so does a later ability that reads "the exiled card"
-//! or "cards exiled with this", linked to the one ability that exiles.
+//! CR 607.2a, 607.3: an ability that reads "the exiled card(s)" or "cards
+//! exiled with this" reads only the cards its face's one exiling ability
+//! exiled during this permanent incarnation, as a leaves trigger does
+//! (CR 603.2).
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use std::cell::Cell;
@@ -24,12 +24,8 @@ pub(crate) struct Links {
 /// CR 607.2a, 607.1: a face whose abilities read the cards "exiled with"
 /// it links them to its one exiling triggered or activated ability. A read
 /// with no such single producer, or beside an until-leaves exile (CR
-/// 610.3), is refused by name. `None` when no block reads a link or the
-/// enter/leave [`pair`] already owns them.
+/// 610.3), is refused by name. `None` when no block reads a link.
 pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
-    if pair(blocks).is_some() {
-        return Ok(None);
-    }
     let mut readers = vec![];
     let mut producers = vec![];
     let mut until = false;
@@ -40,12 +36,15 @@ pub(crate) fn links(blocks: &[ast::Ability]) -> Result<Option<Links>, Failure> {
             ast::Effect::ExileUntil(_) => until = true,
             _ => {}
         });
+        // CR 118.8: an activated ability's exile cost is its own result.
+        let cost_exiles = matches!(block, ast::Ability::Activated(ability)
+            if ability.costs.iter().any(|cost| matches!(cost, ast::Cost::Exile(_))));
         let mut reads = false;
         block.visit_operands(|_, node| match node {
             // CR 608.2c: an ability's own "the exiled card" is its own
             // exile's result, not a linked read.
             ast::AbilityNode::Object(ast::ObjectRef::Related(related)) => {
-                reads |= !exiles && exiled_card(related);
+                reads |= !exiles && !cost_exiles && exiled_card(related);
             }
             ast::AbilityNode::Filter(filter) => reads |= linked_filter(filter),
             _ => {}
@@ -103,8 +102,8 @@ fn reads(blocks: &[ast::Ability], index: usize) -> bool {
     reads
 }
 
-/// CR 607.2a: the producer's one exile, of one announced permanent or of
-/// cards its controller chooses from their hand, is linked to its source.
+/// CR 607.2a: the producer's one exile, of announced permanents or of cards
+/// its controller chooses from their hand, is linked to its source.
 pub(crate) fn mark_producer(instructions: &mut [Instruction]) -> Result<(), Failure> {
     let reject = || unsupported("compose.block", "linked-exile:producer");
     let [Instruction::Kernel { node, .. }] = instructions else {
@@ -120,7 +119,8 @@ pub(crate) fn mark_producer(instructions: &mut [Instruction]) -> Result<(), Fail
                 what:
                     kir::SetExpr::One {
                         object: kir::Ref::Target { .. },
-                    },
+                    }
+                    | kir::SetExpr::Targets { .. },
                 to,
             }
             | kir::Verb::Search {
@@ -246,10 +246,10 @@ pub(crate) fn read_operands(blocks: &[ast::Ability], index: usize) -> Vec<String
     paths
 }
 
-/// "the exiled card": one card the contextual exile put there.
+/// "the exiled card" or "the exiled cards": the cards the contextual exile
+/// put there (CR 607.2a).
 fn exiled_card(what: &ast::ObjectRefRelated) -> bool {
-    what.number == ast::ObjectRefCopyResultNumber::Singular
-        && what.filter.cls == Some(ast::ObjectFilterCls::Card)
+    what.filter.cls == Some(ast::ObjectFilterCls::Card)
         && crate::operands::present_fields(&what.filter) == ["cls"]
         && matches!(what.relation.as_ref(), ast::ObjectRelation::EventResult(
             relation
@@ -266,129 +266,9 @@ fn linked_filter(filter: &ast::ObjectFilter) -> bool {
             if linked.period.is_none() && linked.who.is_none() && source(&linked.source))
 }
 
-pub(crate) const RETURN_OPERANDS: [&str; 2] =
-    ["/effects/0/steps/0/what", "/effects/0/steps/0/controller"];
-
-pub(crate) fn pair(blocks: &[ast::Ability]) -> Option<(usize, usize)> {
-    let mut enters = None;
-    let mut leaves = None;
-    for (block, ability) in blocks.iter().enumerate() {
-        let ast::Ability::Triggered(ability) = ability else {
-            continue;
-        };
-        let Some(effect) = lone_effect(ability) else {
-            continue;
-        };
-        let selected = match (&*ability.trigger, effect) {
-            (ast::Trigger::Enters(event), ast::Effect::Exile(exile))
-                if source(&event.what) && matches!(&*exile.what, ast::ObjectRef::Target(_)) =>
-            {
-                &mut enters
-            }
-            (ast::Trigger::Leaves(event), ast::Effect::MoveZone(movement))
-                if source(&event.what) && returns_exiled_card(movement) =>
-            {
-                &mut leaves
-            }
-            _ => continue,
-        };
-        if selected.replace(block).is_some() {
-            return None;
-        }
-    }
-    Some((enters?, leaves?))
-}
-
 fn source(what: &ast::ObjectRef) -> bool {
     matches!(
         what,
         ast::ObjectRef::This(_) | ast::ObjectRef::SelfObject(_)
     )
-}
-
-fn lone_effect(ability: &ast::AbilityTriggered) -> Option<&ast::Effect> {
-    if ability.condition.is_some()
-        || ability.limit.is_some()
-        || ability.action_limit.is_some()
-        || ability.variable_constraints.is_some()
-    {
-        return None;
-    }
-    let [
-        ast::Sentence {
-            condition: None,
-            condition_kind: None,
-            condition_position: None,
-            steps,
-            otherwise: None,
-            bindings: None,
-            after_conditional: None,
-        },
-    ] = ability.effects.as_slice()
-    else {
-        return None;
-    };
-    let [effect] = steps.as_slice() else {
-        return None;
-    };
-    Some(effect)
-}
-
-fn returns_exiled_card(movement: &ast::EffectMoveZone) -> bool {
-    let ast::EffectMoveZone {
-        optional: None,
-        decided_by: None,
-        starting_with: None,
-        for_each: None,
-        for_each_beyond: None,
-        for_each_vote: None,
-        duration: None,
-        what,
-        to,
-        from: None,
-        tapped: None,
-        controller: Some(ast::EffectMoveZoneController::Owner),
-        order: None,
-        who: None,
-        entry: None,
-    } = movement
-    else {
-        return false;
-    };
-    let ast::ObjectRef::Related(what) = what.as_ref() else {
-        return false;
-    };
-    to.zone == ast::Zone::Battlefield
-        && to.owner.is_none()
-        && to.position.is_none()
-        && to.depth.is_none()
-        && exiled_card(what)
-}
-
-/// The source has one eligible exile producer. The ordinary exile lowerer
-/// still proves the complete effect, including optionality and target domain.
-pub(super) fn mark_exile(ability: &mut TriggeredAbility) -> Result<(), Failure> {
-    let reject = || unsupported("compose.block", "trigger:linked-exile:producer");
-    if *ability.condition.pattern() != EventPattern::self_enters() {
-        return Err(reject());
-    }
-    let [Instruction::Kernel { node, .. }] = ability.program.instructions.as_mut_slice() else {
-        return Err(reject());
-    };
-    let node = match node {
-        kir::Node::Optional { node, .. } => node.as_mut(),
-        node => node,
-    };
-    match node {
-        kir::Node::Do(kir::Verb::Move {
-            what: kir::SetExpr::One {
-                object: kir::Ref::Target { .. },
-            },
-            to,
-        }) if *to == kir::Destination::Exile => {
-            *to = kir::Destination::ExileLinkedToSource;
-            Ok(())
-        }
-        _ => Err(reject()),
-    }
 }
