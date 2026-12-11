@@ -606,13 +606,12 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
                 && !txn.is_spell_copy(stack)));
         // CR 601.2c, 601.2f, 602.2b: targets are bound before the cost
         // locks, so a locked entry keeps them even when the game ends unpaid.
-        if stack.cost_lock.is_some() && !txn.announced_target_count_valid(program, stack)? {
-            return Err("snapshot locked spell target invariant".into());
-        }
-        if !incomplete_top
-            && (!txn.announced_target_count_valid(program, stack)?
-                || !txn.stack_entry_complete(stack))
+        if (!incomplete_top || stack.cost_lock.is_some() || !stack.target_players.is_empty())
+            && !txn.announced_target_count_valid(program, stack)?
         {
+            return Err("snapshot announced target invariant".into());
+        }
+        if !incomplete_top && !txn.stack_entry_complete(stack) {
             return Err("snapshot completed lower/top cast invariant".into());
         }
     }
