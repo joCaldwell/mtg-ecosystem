@@ -3329,7 +3329,7 @@ fn add_program_requirements(set: &mut BTreeSet<Capability>, program: &SpellProgr
     }
     if let Some(count) = program.variable_target_count() {
         set.insert(
-            if count == kir::VariableTargetCount::X && program.minimum_target_count() > 0 {
+            if *count == kir::VariableTargetCount::X && program.minimum_target_count() > 0 {
                 Capability::CountedTargetGroupV1
             } else {
                 Capability::OptionalTargetGroupV1

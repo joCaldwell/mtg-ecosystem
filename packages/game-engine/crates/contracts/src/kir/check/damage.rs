@@ -254,6 +254,9 @@ impl Walk<'_, '_> {
             DamageTo::Players { players } => self.audit_evaluated_player(players),
             DamageTo::Objects { set } => match set {
                 SetExpr::One { object } => self.audit_damage_ref(object),
+                SetExpr::Targets { slots } => slots
+                    .iter()
+                    .try_for_each(|&slot| self.audit_damage_ref(&Ref::Target { slot })),
                 SetExpr::Matching {
                     zone: ZoneExpr::Battlefield,
                     filter,

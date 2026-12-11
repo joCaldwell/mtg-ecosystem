@@ -65,6 +65,21 @@ impl TargetFacts {
         )
     }
 }
+/// CR 601.2c, 603.3d, 608.2b: the players a target filter's bound
+/// controller terms read: a trigger's frozen event binding and the player a
+/// per-player pick was made for.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TargetBinding<'a> {
+    pub(crate) event: Option<&'a triggers::EventBinding>,
+    pub(crate) pick: Option<PlayerId>,
+}
+
+impl<'a> TargetBinding<'a> {
+    pub(crate) fn event(event: Option<&'a triggers::EventBinding>) -> Self {
+        Self { event, pick: None }
+    }
+}
+
 impl RulesTxn {
     #[inline]
     fn tracks_stack_target_facts(domain: &TargetDomain) -> bool {
@@ -105,16 +120,16 @@ impl RulesTxn {
         controller: PlayerId,
         source: Option<ObjectId>,
         spec: &TargetSpec,
-        event: Option<&triggers::EventBinding>,
+        binding: TargetBinding<'_>,
     ) -> Result<bool, String> {
-        permanent_target_legal(self, object, controller, source, spec, event)
+        permanent_target_legal(self, object, controller, source, spec, binding)
     }
 
     /// CR 115.1, 303.4a/c, 601.2c, 608.2b: whether `object` meets the
     /// battlefield domain and criteria of `spec` for `controller` ("you"),
     /// apart from targetability. A target and an Aura's enchant restriction
-    /// read the same criteria. `event` is a trigger's binding, which a
-    /// bound controller term reads (CR 603.3d, 608.2b).
+    /// read the same criteria. `binding` holds the players a bound
+    /// controller term reads (CR 601.2c, 603.3d, 608.2b).
     #[inline]
     pub(crate) fn permanent_spec_matches(
         &self,
@@ -122,9 +137,9 @@ impl RulesTxn {
         controller: PlayerId,
         source: Option<ObjectId>,
         spec: &TargetSpec,
-        event: Option<&triggers::EventBinding>,
+        binding: TargetBinding<'_>,
     ) -> Result<crate::query::Tri, String> {
-        permanent_spec_matches(self, object, controller, source, spec, event)
+        permanent_spec_matches(self, object, controller, source, spec, binding)
     }
 
     #[inline]
@@ -269,11 +284,11 @@ fn permanent_target_legal(
     controller: PlayerId,
     source: Option<ObjectId>,
     spec: &TargetSpec,
-    event: Option<&triggers::EventBinding>,
+    binding: TargetBinding<'_>,
 ) -> Result<bool, String> {
     Ok(txn.targetable_by(object, controller)?
         && txn
-            .permanent_spec_matches(object, controller, source, spec, event)?
+            .permanent_spec_matches(object, controller, source, spec, binding)?
             .is_yes())
 }
 fn permanent_spec_matches(
@@ -282,7 +297,7 @@ fn permanent_spec_matches(
     controller: PlayerId,
     source: Option<ObjectId>,
     spec: &TargetSpec,
-    event: Option<&triggers::EventBinding>,
+    binding: TargetBinding<'_>,
 ) -> Result<crate::query::Tri, String> {
     use crate::query::Tri;
     let (Some(filter), Ok(current)) = (&spec.filter, txn.current(object)) else {
@@ -317,10 +332,24 @@ fn permanent_spec_matches(
                         who: mtg_contracts::kir::Ref::EventPlayer { role },
                     },
             } => {
-                let player = event
+                let player = binding
+                    .event
                     .and_then(|event| event.role_player(*role))
                     .ok_or_else(|| format!("target controller {role:?} outside its trigger"))?;
                 Ok(Some((current.controller == player).into()))
+            }
+            // CR 601.2c, 608.2b, 800.4a: the player a per-player pick was
+            // made for, while that player is in the game.
+            mtg_contracts::kir::Atom::ControlledBy {
+                player:
+                    mtg_contracts::kir::PlayerExpr::Is {
+                        who: mtg_contracts::kir::Ref::PickPlayer,
+                    },
+            } => {
+                let player = binding.pick.ok_or("pick player outside a per-player pick")?;
+                Ok(Some(
+                    (current.controller == player && txn.is_live(player)).into(),
+                ))
             }
             _ => Ok(None),
         },

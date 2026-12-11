@@ -32,6 +32,35 @@ fn announced_target_count_valid(
     {
         return Ok(false);
     }
+    // CR 601.2c, 707.10: one player per per-player pick, each once, in turn
+    // order from the controller whose set it is (an ability copy keeps the
+    // original's). A departed player's pick stays (CR 800.4a).
+    match program.variable_target_count() {
+        Some(mtg_contracts::kir::VariableTargetCount::PerPlayer { players }) => {
+            if entry.target_players.len() != entry.targets.len() {
+                return Ok(false);
+            }
+            let anchor = entry.copy_of.unwrap_or(entry.controller);
+            let spell_copy = txn.is_spell_copy(entry);
+            let mut last = None;
+            for &player in &entry.target_players {
+                let rank = match staples::per_player_rank(anchor, players, player)? {
+                    Some(rank) => rank,
+                    None if spell_copy => player.0,
+                    None => return Ok(false),
+                };
+                if player.0 >= 4 || (!spell_copy && last.is_some_and(|last| last >= rank)) {
+                    return Ok(false);
+                }
+                last = Some(rank);
+            }
+            if entry.target_players.iter().collect::<BTreeSet<_>>().len() != count {
+                return Ok(false);
+            }
+        }
+        Some(_) | None if !entry.target_players.is_empty() => return Ok(false),
+        Some(_) | None => {}
+    }
     if program.variable_target_count().is_some() {
         return Ok(entry.targets.iter().collect::<BTreeSet<_>>().len() == count);
     }

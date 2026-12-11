@@ -337,6 +337,13 @@ fn battlefield_target_atom(
                     who: Ref::EventPlayer { role },
                 },
         } if top && event.is_some_and(|event| event_supplies(event, *role)) => Ok(()),
+        // CR 601.2c: a per-player pick's slot names the player it is for;
+        // the program's per-player count binds it.
+        Atom::ControlledBy {
+            player: PlayerExpr::Is {
+                who: Ref::PickPlayer,
+            },
+        } if top => Ok(()),
         Atom::Counters { counter, value, .. }
             if !value.is_negative() && counter.as_ref().is_none_or(CounterKind::admitted) =>
         {
@@ -1019,6 +1026,8 @@ impl<'a, 'e> Walk<'a, 'e> {
             Ref::Grantor => return scope("grantor outside a granted ability"),
             // Read only through `Amount::is_recipient_signed_stat`.
             Ref::Recipient => return scope("recipient outside a P/T change's own delta"),
+            // Read only through a per-player slot's filter (`audit_target_predicate`).
+            Ref::PickPlayer => return scope("pick player outside a per-player target filter"),
             Ref::ActivePlayer => RefKind::Player,
             Ref::Controller { role } => {
                 if *role != self.env.context.controller_role() {

@@ -43,6 +43,9 @@ pub struct SpellAnnouncement {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     paid: Vec<chosen_cost::PaidObject>,
     targets: Vec<AnnouncedTarget>,
+    /// CR 601.2c, 707.10: a per-player pick's player for each target.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    target_players: Vec<PlayerId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -306,6 +309,7 @@ fn freeze_spell_announcement(
         // CR 707.10: a copy refers to the object the original paid.
         paid: txn.copied_payment(entry)?,
         targets,
+        target_players: entry.target_players.clone(),
     })
 }
 /// CR 601.2c, 707.10: the selected program orders occurrences. Storage
@@ -497,8 +501,16 @@ fn valid_target_tuple(
     let count_valid = program
         .target_count_bounds(u32::MAX, announcement.x.as_ref())
         .is_some_and(|(min, max)| (min as usize..=max as usize).contains(&count));
+    let picks_valid = if program.per_player_targets().is_some() {
+        announcement.target_players.len() == count
+            && announcement.target_players.iter().collect::<BTreeSet<_>>().len() == count
+            && announcement.target_players.iter().all(|player| player.0 < 4)
+    } else {
+        announcement.target_players.is_empty()
+    };
     check_tuple_domains(program).is_ok()
         && count_valid
+        && picks_valid
         && targets.iter().enumerate().all(|(slot, target)| {
             let Some(spec) = target_spec_at(program, slot) else {
                 return false;
@@ -601,6 +613,7 @@ fn copy_plan<'txn>(txn: &'txn RulesTxn, frame: &Resolving) -> Result<Option<Copi
             .ok_or("missing frozen spell announcement")?;
         if let Some(live) = txn.live_stack_operand(&operand, cast.caster) {
             announcement.targets = freeze_target_tuple(live, txn.program_for(live)?)?;
+            announcement.target_players.clone_from(&live.target_players);
         } else if let Some((_, update)) = updates_for(txn, cast.stack_id).next_back() {
             announcement.targets.clone_from(&update.after);
         }
@@ -828,6 +841,7 @@ fn copy_slot_candidates(
         spec,
         copy.announcement.targets[slot].candidate(),
         TargetingSpell::Copy(copy),
+        copy.announcement.target_players.get(slot).copied(),
     )
 }
 
@@ -841,6 +855,7 @@ fn target_alternatives(
     spec: &TargetSpec,
     original: Candidate<Rules>,
     spell: TargetingSpell<'_>,
+    pick: Option<PlayerId>,
 ) -> Result<Vec<Candidate<Rules>>, String> {
     let (controller, exclude) = match &spell {
         TargetingSpell::Live(entry) => (entry.controller, Some(entry.id)),
@@ -893,7 +908,7 @@ fn target_alternatives(
                 for row in txn.state.rules.objects.values() {
                     let legal = match &spell {
                         TargetingSpell::Live(entry) => {
-                            txn.object_target_legal_for(entry, row.id, spec)?
+                            txn.object_target_legal_for(entry, row.id, spec, pick)?
                         }
                         TargetingSpell::Copy(copy) => txn.object_target_legal_by(
                             row.id,
@@ -902,7 +917,10 @@ fn target_alternatives(
                             None,
                             spec,
                             XBound::Entry(copy.announcement.x.as_ref()),
-                            copy.event(),
+                            removal::TargetBinding {
+                                event: copy.event(),
+                                pick,
+                            },
                         )?,
                     };
                     if legal {
@@ -1180,6 +1198,10 @@ fn place_spell_copies(
             &selected[index as usize * n..(index as usize + 1) * n]
         };
         write_target_tuple(&mut entry, targets);
+        // CR 707.10: each of the copy's picks stays the original's player's.
+        entry
+            .target_players
+            .clone_from(&announcement.target_players);
         txn.rules_mut().stack.push(entry);
         txn.stage_target_triggers()?;
         txn.finish_target_triggers(id)?;
@@ -1225,6 +1247,7 @@ fn copy_entry(kind: StackKind, controller: PlayerId) -> StackInstance {
         source_key: None,
         source_transforms: 0,
         player_targets: vec![],
+        target_players: vec![],
         id: StackId(0),
         source: None,
         controller,

@@ -86,6 +86,9 @@ pub(crate) struct StepCx<'a> {
     pub graveyard_source: bool,
     /// The ability's bound-variable ids.
     pub vars: &'a VarIds,
+    /// CR 601.2c: the member variable a per-player target's "that player"
+    /// names; such a filter reads [`Ref::PickPlayer`] instead.
+    pub pick_player: Option<u32>,
 }
 
 impl StepCx<'_> {
@@ -189,6 +192,15 @@ fn printed_target(
             .map(|who| pilot_player(cx, who))
             .transpose()?,
         Err(_) => None,
+    };
+    // CR 601.2c: "that player" in a per-player pick is the pick's player.
+    let controller = match controller {
+        Some(PlayerExpr::Is {
+            who: Ref::BoundVar { id },
+        }) if cx.pick_player == Some(id) => Some(PlayerExpr::Is {
+            who: Ref::PickPlayer,
+        }),
+        other => other,
     };
     bind_printed_target(cx.program, cx.slots, what, requirement, controller.as_ref())
 }
@@ -987,6 +999,7 @@ pub(crate) fn append_spell_effects(
                 captured_event_object: scope.captured_event_object,
                 graveyard_source: scope.graveyard_source,
                 vars,
+                pick_player: None,
             },
             sentence,
         )?;
@@ -1047,6 +1060,7 @@ pub(crate) fn append_spell_effects(
                 captured_event_object: scope.captured_event_object,
                 graveyard_source: scope.graveyard_source,
                 vars,
+                pick_player: None,
             };
             if let Some((range, subjects)) = &member_sequence
                 && at == *range.start()
@@ -2079,6 +2093,7 @@ mod tests {
             captured_event_object: None,
             graveyard_source: false,
             vars: &crate::compose::vars::VarIds::default(),
+            pick_player: None,
         };
         let player = PlayerExpr::target(0);
         assert_eq!(

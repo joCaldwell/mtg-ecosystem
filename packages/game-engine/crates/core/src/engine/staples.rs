@@ -26,8 +26,9 @@ impl RulesTxn {
         entry: &StackInstance,
         object: ObjectId,
         spec: &mtg_contracts::TargetSpec,
+        pick: Option<PlayerId>,
     ) -> Result<bool, String> {
-        object_target_legal_for(self, entry, object, spec)
+        object_target_legal_for(self, entry, object, spec, pick)
     }
 
     /// CR 601.2b-c: the entry's target criteria before X is announced.
@@ -48,8 +49,9 @@ impl RulesTxn {
         object: ObjectId,
         spec: &mtg_contracts::TargetSpec,
         x: XBound<'_>,
+        pick: Option<PlayerId>,
     ) -> Result<bool, String> {
-        entry_target_legal(self, entry, object, spec, x)
+        entry_target_legal(self, entry, object, spec, x, pick)
     }
 
     /// CR 115.1, 601.2c, 608.2b: whether `object` is a legal target of an
@@ -57,9 +59,9 @@ impl RulesTxn {
     /// characteristics (last known once the source has left) and
     /// `source_object` its identity, which a controlled-creature target and
     /// "another" exclude. Announcement before the stack entry exists and
-    /// the resolution recheck share this test, reading a trigger's frozen
-    /// `event` binding. A missing object is not legal; a failed layer read
-    /// is an error.
+    /// the resolution recheck share this test, reading `binding`: a
+    /// trigger's frozen event and a per-player pick's player. A missing
+    /// object is not legal; a failed layer read is an error.
     #[allow(clippy::too_many_arguments)]
     #[inline]
     pub(super) fn object_target_legal_by(
@@ -70,7 +72,7 @@ impl RulesTxn {
         source_object: Option<ObjectId>,
         spec: &mtg_contracts::TargetSpec,
         x: XBound<'_>,
-        event: Option<&triggers::EventBinding>,
+        binding: removal::TargetBinding<'_>,
     ) -> Result<bool, String> {
         object_target_legal_by(
             self,
@@ -80,7 +82,7 @@ impl RulesTxn {
             source_object,
             spec,
             x,
-            event,
+            binding,
         )
     }
 }
@@ -97,13 +99,18 @@ fn object_target_legal(
     let Ok(program) = txn.program_for(entry) else {
         return Ok(false);
     };
-    let slot = if program.variable_target_count().is_some() {
-        0
-    } else {
-        slot
+    // CR 601.2c: every member of a variable occurrence reads its one spec;
+    // a per-player member also reads the player it was picked for.
+    let (spec, pick) = match program.variable_target_count() {
+        None => (slot, None),
+        Some(mtg_contracts::kir::VariableTargetCount::Any | mtg_contracts::kir::VariableTargetCount::X) => (0, None),
+        Some(mtg_contracts::kir::VariableTargetCount::PerPlayer { .. }) => match entry.target_players.get(slot) {
+            Some(&player) => (0, Some(player)),
+            None => return Ok(false),
+        },
     };
-    match program.targets.get(slot) {
-        Some(spec) => txn.object_target_legal_for(entry, object, spec),
+    match program.targets.get(spec) {
+        Some(spec) => txn.object_target_legal_for(entry, object, spec, pick),
         None => Ok(false),
     }
 }
@@ -112,8 +119,9 @@ fn object_target_legal_for(
     entry: &StackInstance,
     object: ObjectId,
     spec: &mtg_contracts::TargetSpec,
+    pick: Option<PlayerId>,
 ) -> Result<bool, String> {
-    txn.entry_target_legal(entry, object, spec, XBound::Entry(entry.x.as_ref()))
+    txn.entry_target_legal(entry, object, spec, XBound::Entry(entry.x.as_ref()), pick)
 }
 fn object_target_legal_before_x(
     txn: &RulesTxn,
@@ -121,7 +129,7 @@ fn object_target_legal_before_x(
     object: ObjectId,
     spec: &mtg_contracts::TargetSpec,
 ) -> Result<bool, String> {
-    txn.entry_target_legal(entry, object, spec, XBound::Unannounced)
+    txn.entry_target_legal(entry, object, spec, XBound::Unannounced, None)
 }
 fn entry_target_legal(
     txn: &RulesTxn,
@@ -129,6 +137,7 @@ fn entry_target_legal(
     object: ObjectId,
     spec: &mtg_contracts::TargetSpec,
     x: XBound<'_>,
+    pick: Option<PlayerId>,
 ) -> Result<bool, String> {
     let Ok(source) = txn.targeting_characteristics(entry) else {
         return Ok(false);
@@ -140,7 +149,10 @@ fn entry_target_legal(
         Some(entry.source_id()?),
         spec,
         x,
-        entry.kind.event_binding().ok(),
+        removal::TargetBinding {
+            event: entry.kind.event_binding().ok(),
+            pick,
+        },
     )
 }
 #[allow(clippy::too_many_arguments)]
@@ -152,7 +164,7 @@ fn object_target_legal_by(
     source_object: Option<ObjectId>,
     spec: &mtg_contracts::TargetSpec,
     x: XBound<'_>,
-    event: Option<&triggers::EventBinding>,
+    binding: removal::TargetBinding<'_>,
 ) -> Result<bool, String> {
     if txn.protected_from(object, source) != Ok(false) {
         return Ok(false);
@@ -180,7 +192,7 @@ fn object_target_legal_by(
         TargetDomain::BattlefieldPermanent
         | TargetDomain::ControlledBattlefieldPermanent
         | TargetDomain::StackOrBattlefield => {
-            txn.permanent_target_legal(object, controller, source_object, spec, event)?
+            txn.permanent_target_legal(object, controller, source_object, spec, binding)?
         }
         TargetDomain::GraveyardCard { .. }
         | TargetDomain::OwnGraveyardCreatureCard
@@ -262,4 +274,21 @@ fn target_bound(
         },
         _ => return Err("unaudited target bound".into()),
     })))
+}
+
+/// CR 601.2c, 101.4: a per-player pick's place in turn order from
+/// `controller`, or `None` for a player outside the pick's set. The
+/// admitted sets are each player and the controller's opponents.
+pub(in crate::engine) fn per_player_rank(
+    controller: PlayerId,
+    players: &mtg_contracts::kir::PlayerExpr,
+    player: PlayerId,
+) -> Result<Option<u8>, String> {
+    use mtg_contracts::kir::PlayerExpr;
+    let rank = (player.0 + 4 - controller.0 % 4) % 4;
+    match players {
+        PlayerExpr::EachPlayer => Ok(Some(rank)),
+        PlayerExpr::OpponentsOf { player: of } if of.is_you() => Ok((rank != 0).then_some(rank)),
+        _ => Err("per-player pick outside the admitted player sets".into()),
+    }
 }

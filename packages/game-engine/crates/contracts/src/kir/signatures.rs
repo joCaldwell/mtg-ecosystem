@@ -72,7 +72,7 @@ impl OperandClass {
             Ref::Grantor => Self::Grantor,
             Ref::AttachedTo => Self::Attached,
             Ref::Controller { .. } => Self::Controller,
-            Ref::ActivePlayer | Ref::Recipient => return None,
+            Ref::ActivePlayer | Ref::Recipient | Ref::PickPlayer => return None,
             Ref::Target { .. } => Self::Target,
             Ref::EventPlayer { .. } => Self::EventPlayer,
             Ref::EventObject { .. } => Self::EventObject,

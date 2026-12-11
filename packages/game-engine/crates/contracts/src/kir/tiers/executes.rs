@@ -542,8 +542,10 @@ fn group_leaf_shape(node: &kir::Node, member: u32) -> Option<Verb> {
 }
 
 pub(in crate::kir) fn validate_resolution_targets(p: &SpellProgram) -> Result<(), String> {
-    if matches!(p.variable_target_count(), Some(kir::VariableTargetCount::X))
-        || p.targets.iter().any(|t| {
+    if matches!(
+        p.variable_target_count(),
+        Some(kir::VariableTargetCount::X | kir::VariableTargetCount::PerPlayer { .. })
+    ) || p.targets.iter().any(|t| {
             t.chooser != Chooser::Controller
                 || t.stage != EvaluationStage::Announcement
                 || t.mana_value_at_most_announced_x()
@@ -672,6 +674,30 @@ fn validate_target_bindings(
             || targeted.next().is_some()
         {
             return cell("target", "variable_count_requires_one_batch_occurrence");
+        }
+        // CR 601.2c: one optional pick per player of an admitted set, each
+        // limited to the objects its player controls.
+        if let Some(players) = p.per_player_targets() {
+            let pick = kir::Atom::ControlledBy {
+                player: kir::PlayerExpr::Is {
+                    who: kir::Ref::PickPlayer,
+                },
+            };
+            let spec = &p.targets[0];
+            if !(matches!(players, kir::PlayerExpr::EachPlayer)
+                || matches!(players, kir::PlayerExpr::OpponentsOf { player } if player.is_you()))
+            {
+                return cell("target", "per_player_set");
+            }
+            if !spec.announcement.optional
+                || !spec
+                    .filter
+                    .as_ref()
+                    .and_then(|filter| filter.predicate.as_ref())
+                    .is_some_and(|predicate| predicate.0.contains(&pick))
+            {
+                return cell("target", "per_player_pick_unbound");
+            }
         }
     } else if let Some(count) = p.target_group() {
         // CR 115.3, 601.2c, 608.2b: one counted occurrence. Battlefield

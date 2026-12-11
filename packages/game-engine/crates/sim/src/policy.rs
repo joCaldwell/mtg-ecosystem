@@ -823,7 +823,7 @@ impl Strategy<'_> {
                     let mut allowed = allowed;
                     let mut chosen_slot = vec![];
                     let up_to_x = program.variable_target_count()
-                        == Some(mtg_contracts::kir::VariableTargetCount::X)
+                        == Some(&mtg_contracts::kir::VariableTargetCount::X)
                         && program.has_optional_targets();
                     let count = if up_to_x {
                         slot.max

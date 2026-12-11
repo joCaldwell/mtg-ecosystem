@@ -1077,7 +1077,14 @@ impl GameTestkit for Game {
         controller: PlayerId,
         spec: &TargetSpec,
     ) -> bool {
-        RulesTxn::permanent_target_legal(self, object, controller, None, spec, None).unwrap()
+        RulesTxn::permanent_target_legal(
+            self,
+            object,
+            controller,
+            None,
+            spec,
+            crate::engine::removal::TargetBinding::default(),
+        ).unwrap()
     }
     fn permitted_decision_context(
         &self,
