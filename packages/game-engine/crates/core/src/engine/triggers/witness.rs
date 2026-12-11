@@ -171,6 +171,11 @@ fn collect_pass(
         };
         // CR 113.10, 603.10: the abilities the object has when the
         // observers read it, printed and granted.
+        // CR 607.2d: the observer's linked chosen type. With none, the
+        // unsubstituted term reads Unknown and matches nothing.
+        let chosen = object
+            .entry_selection
+            .and_then(|selection| selection.chosen_type());
         for (ability, definition) in observers.object_triggered_abilities(object.id)? {
             for pattern in definition.condition.pattern().alternatives() {
                 if pattern.casts_source() != (object.zone == Zone::Stack)
@@ -178,11 +183,14 @@ fn collect_pass(
                 {
                     continue;
                 }
+                let linked = chosen
+                    .as_ref()
+                    .map(|value| pattern.with_source_choice(Some(value)));
                 let (matches, entry_witness) = pattern_holds(
                     &seen,
                     &mut reads,
                     before.as_deref(),
-                    pattern,
+                    linked.as_ref().unwrap_or(pattern),
                     &Observer {
                         object,
                         you,

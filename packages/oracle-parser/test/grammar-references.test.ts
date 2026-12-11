@@ -74,3 +74,15 @@ test("object/player references, filters, branches, negated predicates, stat and 
     ["Return up to three target creature cards of the creature type of your choice from your graveyard to your hand."],
   ]);
 });
+
+test("turn-history player qualifiers, library-origin graveyard pools, per-turn counted permissions, failure constructs", () => {
+  const json = (a: Ability[]) => JSON.stringify(a);
+  runCases([
+    ["Draw a card for each opponent who discarded a card this turn.", a => assert.match(json(a), /"event":"discard","scope":"this-turn"/)],
+    ["Each player who had two or more creatures enter the battlefield under their control this turn loses 2 life.", a => assert.match(json(a), /"filter":\{"zoneChangeHistory":\{"event":"enters"/)],
+    ["Exile all cards in graveyards that were put there from libraries this turn.", a => assert.match(json(a), /"from":\{"zone":"library","owner":"any"\}/)],
+    ["During each of your turns, you may cast an instant spell from among cards in your graveyard.", a => assert.match(json(a), /"useLimit":\{"maximum":1,"period":"turn","during":"your"\}/)],
+  ]);
+  const [line] = parseOracleText("Destroy target creature. Its controller loses life equal to that mana value.").lines;
+  assert.deepEqual(line.ok ? null : [line.construct, line.token], ["refs.parseAmountTerm", "mana"]);
+});

@@ -681,7 +681,7 @@ fn static_atom(
         Atom::SourceChosenCreatureType {} => match holder.source.and_then(|source| source.entry_selection) {
             Some(EntrySelection::CreatureType { kind }) => {
                 mtg_contracts::kir::ChosenValue::CreatureType { kind }
-                    .atom()
+                    .atom(false)
                     .is_some_and(|atom| {
                         txn.static_atom(&atom, holder, target, characteristics, controller)
                     })

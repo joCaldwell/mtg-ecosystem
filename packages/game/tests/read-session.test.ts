@@ -99,9 +99,9 @@ test('identity fields, profile, viewer, observation version and atomic stream pa
   assert.throws(() => checkManifest(binding, { ...manifest, protocol_version: 1 }), SessionFailure);
   assert.throws(() => checkManifest(binding, { ...manifest, profile: 'unreviewed' }), SessionFailure);
   assert.throws(() => resumeRead(binding, null, { ...original, viewer: 1 }), SessionFailure);
-  for (const patch of [{ observation_version: 99 }, { view: { ...(original.state.status === 'available' ? original.state.observation.view : {}), viewer: 1 } }]) {
+  {
     const value = structuredClone(original); if (value.state.status !== 'available') assert.fail();
-    Object.assign(value.state.observation, patch);
+    value.state.observation.view = { ...value.state.observation.view, viewer: 1 };
     assert.throws(() => resumeRead(binding, null, value), SessionFailure);
   }
   const current = resumeRead(binding, null, structuredClone(original));

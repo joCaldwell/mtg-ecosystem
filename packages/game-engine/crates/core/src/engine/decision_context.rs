@@ -50,12 +50,23 @@ impl RulesTxn {
 
     /// The granting static's printed line, named by its source.
     #[inline]
-    fn granted_line(
+    pub(in crate::engine) fn granted_line(
         &self,
         grant: ability_layers::GrantKey,
         key: Option<copiable_identity::ValuesKey>,
     ) -> Option<String> {
         granted_line(self, grant, key)
+    }
+
+    /// The line an ability on the stack shows, read only from the values it
+    /// saved as it was put there, so it never changes while it waits (CR
+    /// 113.7a). None for a spell or a gained ability.
+    #[inline]
+    pub(in crate::engine) fn stack_ability_line(
+        &self,
+        entry: &StackInstance,
+    ) -> Option<std::borrow::Cow<'_, str>> {
+        stack_ability_line(self, entry)
     }
 
     #[inline]
@@ -293,6 +304,34 @@ fn grant_oracle_id(
         (_, None) => Some(live_grant_definition(txn, grant)?.oracle_id.clone()),
     }
 }
+fn stack_ability_line<'txn>(
+    txn: &'txn RulesTxn,
+    entry: &StackInstance,
+) -> Option<std::borrow::Cow<'txn, str>> {
+    use std::borrow::Cow;
+    match entry.kind {
+        StackKind::Spell => None,
+        StackKind::Triggered { ability, .. } => {
+            trigger_source_label(txn, entry.source_key, ability)
+        }
+        // CR 113.7a: a granted ability is described by its granting line.
+        StackKind::Activated {
+            ability: ActivatedAbilityIdentity::Granted { grant },
+            ..
+        } => granted_line(txn, grant, Some(entry.kind.grantor_key()?)).map(Cow::Owned),
+        StackKind::Activated { ability, .. } => {
+            let labels = txn
+                .face_definition(entry.program_key().ok()?)
+                .ok()?
+                .source_labels
+                .as_ref()?;
+            labels
+                .blocks
+                .get(*labels.activated.get(ability.printed_index()? as usize)? as usize)
+                .map(|line| Cow::Borrowed(line.as_str()))
+        }
+    }
+}
 fn stack_description(
     txn: &RulesTxn,
     viewer: PlayerId,
@@ -317,7 +356,7 @@ fn stack_description(
                     .and_then(|record| record.handles.get(viewer.0 as usize))
                     .map(Into::into),
                 ability: None,
-                text: txn.granted_line(grant, Some(key))?,
+                text: stack_ability_line(txn, entry)?.into_owned(),
             });
         }
         StackKind::Activated { ability, .. } => {
@@ -343,16 +382,16 @@ fn stack_description(
                     .and_then(|record| record.handles.get(viewer.0 as usize))
                     .map(Into::into),
                 ability: None,
-                text: txn.granted_line(grant, Some(key))?,
+                text: stack_ability_line(txn, entry)?.into_owned(),
             });
         }
-        StackKind::Triggered { ability, .. } => {
+        StackKind::Triggered { .. } => {
             return Some(DecisionSource {
                 kind: DecisionSourceKind::Triggered,
                 oracle_id: txn.visible_ability_oracle_id(entry.source?).ok()?.into(),
                 object: txn.handle_for(viewer, entry.source?).ok(),
                 ability: None,
-                text: txn.trigger_source_label(entry.source_key, ability)?.into(),
+                text: stack_ability_line(txn, entry)?.into_owned(),
             });
         }
     };

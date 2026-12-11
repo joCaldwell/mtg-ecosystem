@@ -13,6 +13,8 @@ export interface AnnotatedResult {
   memories: number;
   /** Legal in Commander. The card data also holds digital-only rebalanced cards, which are not. */
   legal: boolean;
+  /** Off the list of cards live games play now; false while the list is unknown. */
+  unplayable: boolean;
 }
 
 /**
@@ -24,6 +26,7 @@ export function annotateResults(
   results: CardData[],
   state: DeckState,
   marks: Map<string, CardMark>,
+  playable: ReadonlySet<string> | null = null,
 ): AnnotatedResult[] {
   const rows = new Map(state.cards.map((c) => [c.oracle_id, c]));
   const proposed = new Map<string, "add" | "cut">();
@@ -48,6 +51,7 @@ export function annotateResults(
       lastRejection: rejection.get(card.oracle_id) ?? null,
       memories: marks.get(card.oracle_id)?.memories ?? 0,
       legal: card.commander_legality === "legal",
+      unplayable: !!playable && !playable.has(card.oracle_id),
     };
   });
   return [...annotated.filter((r) => r.legal), ...annotated.filter((r) => !r.legal)];

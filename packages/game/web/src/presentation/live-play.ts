@@ -1,6 +1,6 @@
 import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
 import { commanderDamageBadge, commanderTaxMark, counterBadge, facePair } from '@multiverse/game-ui/badges';
-import type { PlayBadge, PlayCard, PlayFace, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
+import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { liveEffects, type EffectNames } from './live-effects.ts';
 import { livePool } from './live-mana.ts';
@@ -15,7 +15,44 @@ export function seatHandle(player: number): string {
 export type View = Observation['view'];
 type VisibleObject = View['objects'][number];
 type ZoneName = VisibleObject['zone']['zone'];
-export type Printed = PresentationArtifact['cards'][number];
+/** A printed card's faces: a match card from the producer, or a token
+ * printing (`printedCards`). */
+export type Printed = Pick<PresentationArtifact['cards'][number], 'oracle_id' | 'faces'>;
+
+/** A token printing the deck-builder's `/api/token-printings` returns:
+ * Scryfall Related Card Objects of a card, resolved by printing id
+ * (deck-builder `token-catalog.ts`). */
+export interface TokenPrinting {
+  readonly oracle_id: string;
+  readonly name: string;
+  readonly type_line: string;
+  readonly oracle_text: string;
+  readonly power: string | null;
+  readonly toughness: string | null;
+  readonly image_normal: string | null;
+}
+/** Each creator card's token printings, by its oracle id. */
+export type TokenPrintings = ReadonlyMap<string, readonly TokenPrinting[]>;
+const NO_TOKENS: TokenPrintings = new Map();
+const tokenKey = (creator: string, name: string) => `token-printing:${creator}:${name}`;
+
+/** Printed cards by oracle id, plus the one printing of each token name a
+ * creator's Related Card Objects list (`VisibleToken.creator_oracle_id`).
+ * Two different tokens of one name leave that name out: the token stays
+ * bare rather than guess. */
+export function printedCards(metadata: PresentationArtifact | null, tokens: TokenPrintings = NO_TOKENS): ReadonlyMap<string, Printed> {
+  const printed = new Map<string, Printed>(metadata?.cards.map((card) => [card.oracle_id, card]));
+  for (const [creator, printings] of tokens) {
+    const byName = new Map<string, TokenPrinting | null>();
+    for (const t of printings) byName.set(t.name, byName.has(t.name) && byName.get(t.name)?.oracle_id !== t.oracle_id ? null : t);
+    for (const [name, t] of byName) {
+      if (!t) continue;
+      printed.set(tokenKey(creator, name), { oracle_id: t.oracle_id, faces: [{ face_index: 0, name: t.name, oracle_text: t.oracle_text,
+        mana_cost: null, type_line: t.type_line, image_url: t.image_normal }] });
+    }
+  }
+  return printed;
+}
 
 /** Which image a face may show. The product maps every printing to its own
  * origin; a host without one keeps external images to public zones, so a
@@ -27,12 +64,13 @@ const SCRYFALL_IMAGE = /^https:\/\/cards\.scryfall\.io\/((?:small|normal|large)\
 // protocol-relative `//host` and `/\host` (browsers read both as a host),
 // queries, fragments and dot segments are refused.
 const OWN_ORIGIN_ROUTE = /^(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9._~-]+)+$/;
+export const isOwnOriginRoute = (route: string): boolean => OWN_ORIGIN_ROUTE.test(route);
 /** Every zone through the host's own-origin image route (deck-builder
  * `/api/card-images`), so no third party learns which cards a seat sees,
  * private hand included. Anything but an exact Scryfall card image stays text,
  * and a route that is not a same-origin path shows every card as text. */
 export function ownOriginImages(route: string): CardImages {
-  if (!OWN_ORIGIN_ROUTE.test(route)) return () => null;
+  if (!isOwnOriginRoute(route)) return () => null;
   return (url) => { const path = SCRYFALL_IMAGE.exec(url)?.[1]; return path ? `${route}/${path}` : null; };
 }
 
@@ -60,11 +98,11 @@ export interface LiveTableModel extends PlayTableModel {
   readonly objects: ReadonlyMap<string, PlayCard>;
 }
 
-export function livePlayModel(read: SeatResume, metadata: PresentationArtifact | null, images: CardImages = publicZoneImages): LiveTableModel | null {
+export function livePlayModel(read: SeatResume, metadata: PresentationArtifact | null, images: CardImages = publicZoneImages, tokens: TokenPrintings = NO_TOKENS): LiveTableModel | null {
   if (read.state.status !== 'available') return null;
   if (metadata && metadata.catalog_sha256 !== read.catalog_sha256) throw new Error('Presentation catalog mismatch');
   const { view } = read.state.observation;
-  const printed = new Map(metadata?.cards.map((card) => [card.oracle_id, card]));
+  const printed = printedCards(metadata, tokens);
   const others = view.players.filter((player) => player.player !== view.viewer);
   const tones = seatTones(view);
   // The band after the viewer's chip: the engine's live turn order from the
@@ -195,6 +233,8 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     return {
       id: seatHandle(player.player), name: name(player.player), ...commander(player.player), life: player.life, counters: badges(player), damage: damage(player.player),
       designations: designations(player), cards: rows.flat().flatMap((lane) => lane.cards), battlefield: rows,
+      // A command zone is public (CR 408.2): shown in the rail with this seat's board.
+      zones: [{ ...zone(`command:${seatHandle(player.player)}`, 'Command', inZone('command', player.player)), seat: seatHandle(player.player) }],
       tone: tones.get(player.player)!, active: view.active === player.player, ...(i < 5 ? { hint: String(i + 1) } : {}),
       attackers: view.combat.filter((attack) => attack.defender === player.player).length,
       ...(player.status === 'left' ? { out: { label: `${name(player.player)} left the game`, short: `Seat ${player.player + 1}, out` } } : {}),
@@ -228,15 +268,10 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     pileCards.set(`${prefix}graveyard`, yard.map(card).reverse());
     pileCards.set(`${prefix}exile`, exiled.map(card));
     const own = seat ? { seat } : {};
-    // Another player's command zone is public (CR 408.2): a pile on their
-    // board, as the viewer's own is a zone beside the hand.
-    const command = seat ? inZone('command', player.player) : [];
-    if (seat) pileCards.set(`${prefix}command`, command.map(card));
     return [
       { id: `${prefix}library`, label: 'Library', count: player.library_count, ...own },
       { id: `${prefix}graveyard`, label: 'Graveyard', count: yard.length, top: top ? card(top) : null, ...own },
       { id: `${prefix}exile`, label: 'Exile', count: exiled.length, top: exiled.length === 1 ? card(exiled[0]!) : null, ...own },
-      ...(seat ? [{ id: `${prefix}command`, label: 'Command zone', count: command.length, top: command[0] ? card(command[0]) : null, seat }] : []),
     ];
   };
   const seatPiles = new Map(others.map((player) => {
@@ -262,7 +297,14 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     },
     card: (handle) => aliases.get(handle) ?? handle,
   };
-  const effects = liveEffects(view.effects ?? [], names);
+  // Each permanent's printed static lines (CR 604.1), listed after the
+  // effects in force; a row never claims its condition holds.
+  const statics: PlayEffect[] = view.objects.flatMap((object) => (object.statics ?? []).map((line) => {
+    const face = faceOf(object, printed, images);
+    return { id: `${object.handle}:static:${line.index}`, text: line.text, ends: 'ongoing' as const, endsLabel: 'Static abilities', duration: 'printed',
+      source: { name: face.name, image: face.image ?? null, id: aliases.get(object.handle) ?? object.handle } };
+  }));
+  const effects = [...liveEffects(view.effects ?? [], names), ...statics];
   return {
     player: {
       id: seatHandle(view.viewer), name: name(view.viewer), ...commander(view.viewer), life: viewer?.life ?? '0', counters: viewer ? badges(viewer) : [],
@@ -303,11 +345,18 @@ const RESTRICTION_WORDS: Record<string, string> = {
 function objectState(object: VisibleObject, name: (player: number) => string): string[] {
   const live = object.zone.zone === 'battlefield' || object.zone.zone === 'stack';
   const keywords = live ? keywordText(object.keywords ?? []) : null;
+  // Core's granting lines (CR 113.10a); a count by kind while any lacks one.
+  const grants = object.granted_abilities ?? [];
+  // Identical lines (two grantors of one name) show once, counted.
+  const said = new Map<string, number>();
+  for (const grant of grants) if (grant.text) said.set(grant.text, (said.get(grant.text) ?? 0) + 1);
+  const lines = [...said].map(([text, n]) => n > 1 ? `${text} (×${n})` : text);
   const granted = new Map<string, number>();
-  for (const grant of object.granted_abilities ?? []) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
+  if ([...said.values()].reduce((a, n) => a + n, 0) < grants.length) for (const grant of grants) granted.set(grant.ability.kind, (granted.get(grant.ability.kind) ?? 0) + 1);
   const choice = object.entry_selection;
   return [
     keywords ? `Keywords now: ${keywords}` : null,
+    ...(granted.size ? [] : lines),
     granted.size ? `Granted: ${[...granted].map(([kind, n]) => `${n} ${kind} ${n === 1 ? 'ability' : 'abilities'}`).join(', ')}` : null,
     ...(object.restrictions ?? []).map((restriction) => RESTRICTION_WORDS[restriction] ?? words(restriction)),
     object.activation_ban === 'all' ? "Its activated abilities can't be activated"
@@ -343,7 +392,8 @@ function counters(object: VisibleObject): PlayBadge[] {
  * object's names: a copy of a spell cast as its card's second part has only
  * that face (CR 707.10, 716.3c). An object core names as a copy of a
  * printed card (`copied_oracle_id`, CR 707.2) is drawn as that card, with the
- * face core names (CR 707.8a); any other token has no image. */
+ * face core names (CR 707.8a); a recipe token as its creator's one printing
+ * of its name (`printedCards`); any other token has no image. */
 export function faceOf(object: VisibleObject | undefined, printed: ReadonlyMap<string, Printed>, images: CardImages): PlayFace {
   return facesOf(object, printed, images).face;
 }
@@ -368,13 +418,15 @@ export function facesOf(object: VisibleObject | undefined, printed: ReadonlyMap<
     return { face: { name: 'Face-down', typeLine, stats }, ...(hidden ? { hiddenFace: hidden } : {}) };
   }
   const copied = object.copied_oracle_id;
-  const card = printed.get(copied ?? object.oracle_id);
+  // A recipe token shows its creator's printing of that name, if exactly one.
+  const made = !copied && object.token?.creator_oracle_id ? printed.get(tokenKey(object.token.creator_oracle_id, object.token.name)) : undefined;
+  const card = made ?? printed.get(copied ?? object.oracle_id);
   const faces = object.faces ?? null;
   const active = faces ? (faces.active_face === 'back' ? faces.back_name : faces.front_name) : null;
   const named = card?.faces.filter((f) => object.names?.includes(f.name));
   const face = active !== null ? card?.faces.find((f) => f.name === active)
     : card?.faces.length === 1 ? card.faces[0] : named?.length === 1 ? named[0] : undefined;
-  const pictured = !object.token || !!copied;
+  const pictured = !object.token || !!copied || !!made;
   const shown = (f: Printed['faces'][number], own: boolean): PlayFace => ({
     name: own ? object.token?.name ?? f.name : f.name,
     image: pictured && f.image_url ? images(f.image_url, object.zone.zone) : null,
@@ -464,7 +516,8 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   const modes = entry.chosen_modes ?? (mask == null ? null : [...Array(8).keys()].filter((bit) => mask & (1 << bit)));
   const facts = [
     entry.spell_copy ? 'Copy' : null,
-    modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(', ') : 'None'}` : null,
+    entry.chosen_mode_labels?.length ? `Modes: ${entry.chosen_mode_labels.join('; ')}`
+      : modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(', ') : 'None'}` : null,
     entry.x != null ? `X = ${entry.x}` : null,
     entry.flashback ? 'Cast for its flashback cost' : null,
     entry.cant_be_countered ? "Can't be countered" : null,
@@ -483,7 +536,8 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
       name: rule ?? (source ? `${source.name}: ${entry.ability ? 'ability' : 'trigger'}` : entry.ability ? 'Ability' : 'Trigger'),
       image: source?.image ?? null,
       typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
-      text: source?.text ?? null,
+      // Core's line for the ability as it was put on the stack; else its source's text.
+      text: entry.ability?.text ?? entry.triggered?.text ?? source?.text ?? null,
     },
     ...(facts.length ? { facts } : {}),
   };

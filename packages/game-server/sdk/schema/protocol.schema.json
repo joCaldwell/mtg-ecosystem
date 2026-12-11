@@ -46,9 +46,30 @@
         "pattern": "^(0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|1844674407370955[0-0][0-9]{3}|18446744073709551[0-5][0-9]{2}|184467440737095516[0-0][0-9]{1}|1844674407370955161[0-4][0-9]{0}|18446744073709551615)$",
         "type": "string"
       },
+      "PassRule": {
+        "additionalProperties": false,
+        "description": "priority-stops.ts `PassRule`.",
+        "properties": {
+          "key": {
+            "$ref": "#/definitions/TriggerKey"
+          },
+          "stop_if_targeted": {
+            "type": "boolean"
+          },
+          "whose": {
+            "$ref": "#/definitions/RuleWhose"
+          }
+        },
+        "required": [
+          "key",
+          "whose",
+          "stop_if_targeted"
+        ],
+        "type": "object"
+      },
       "PassStops": {
         "additionalProperties": false,
-        "description": "priority-stops.ts `PriorityStops`.",
+        "description": "priority-stops.ts `PriorityStops`, with the seat's yields and Always\npass rules (names left out).",
         "properties": {
           "attacked": {
             "type": "boolean"
@@ -68,8 +89,20 @@
             },
             "type": "array"
           },
+          "rules": {
+            "items": {
+              "$ref": "#/definitions/PassRule"
+            },
+            "type": "array"
+          },
           "stack": {
             "$ref": "#/definitions/StackRule"
+          },
+          "yields": {
+            "items": {
+              "$ref": "#/definitions/PassYield"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -81,12 +114,142 @@
         ],
         "type": "object"
       },
+      "PassYield": {
+        "additionalProperties": false,
+        "description": "priority-stops.ts `PriorityYield`: `at` is the decision it was chosen\nat, whose forced stop does not end it.",
+        "properties": {
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "until": {
+            "$ref": "#/definitions/YieldUntil"
+          }
+        },
+        "required": [
+          "until"
+        ],
+        "type": "object"
+      },
+      "RuleWhose": {
+        "enum": [
+          "anyone",
+          "opponents",
+          "mine"
+        ],
+        "type": "string"
+      },
       "StackRule": {
         "enum": [
           "always",
           "others"
         ],
         "type": "string"
+      },
+      "TriggerKey": {
+        "description": "priority-stops.ts `TriggerKey`.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "oracle": {
+                "type": "string"
+              },
+              "origin": {
+                "const": "intrinsic",
+                "type": "string"
+              }
+            },
+            "required": [
+              "origin",
+              "oracle",
+              "index"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "oracle": {
+                "type": "string"
+              },
+              "origin": {
+                "const": "granted",
+                "type": "string"
+              },
+              "static": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "origin",
+              "oracle",
+              "static",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "change": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "oracle": {
+                "type": "string"
+              },
+              "origin": {
+                "const": "effect",
+                "type": "string"
+              },
+              "step": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "origin",
+              "oracle",
+              "step",
+              "change"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "origin": {
+                "const": "rule",
+                "type": "string"
+              }
+            },
+            "required": [
+              "origin",
+              "label"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "TurnStep": {
         "enum": [
@@ -105,6 +268,133 @@
           "cleanup"
         ],
         "type": "string"
+      },
+      "YieldUntil": {
+        "description": "`covers` and `id` are stack items as the seat's view names them: an\nentry's handle, else its spell's handle (null for neither).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "turn",
+                "type": "string"
+              },
+              "turn": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "turn"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "next",
+                "type": "string"
+              },
+              "turn": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "turn"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "covers": {
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": "array"
+              },
+              "kind": {
+                "const": "stack",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "covers"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "covers": {
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": "array"
+              },
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "object",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "covers"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A run of identical triggers, the last `count` of `covers` (the\nstack): holds while one of them with `key` is on top.",
+            "properties": {
+              "count": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "covers": {
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "type": "array"
+              },
+              "key": {
+                "$ref": "#/definitions/TriggerKey"
+              },
+              "kind": {
+                "const": "run",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "key",
+              "covers",
+              "count"
+            ],
+            "type": "object"
+          }
+        ]
       }
     },
     "description": "The answers a seat asks the host to give for it (autopilot.rs): its\npriority stops, replacing any earlier ones (absent: none), and auto-pay\nof the payment decision `pay` names.",
@@ -1021,11 +1311,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]).",
+            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]); `negated`: \"isn't of the chosen type\".",
             "properties": {
               "atom": {
                 "const": "chosen_value",
                 "type": "string"
+              },
+              "negated": {
+                "type": "boolean"
               },
               "var": {
                 "format": "uint32",
@@ -4856,11 +5149,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]).",
+            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]); `negated`: \"isn't of the chosen type\".",
             "properties": {
               "atom": {
                 "const": "chosen_value",
                 "type": "string"
+              },
+              "negated": {
+                "type": "boolean"
               },
               "var": {
                 "format": "uint32",
@@ -17299,11 +17595,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]).",
+            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]); `negated`: \"isn't of the chosen type\".",
             "properties": {
               "atom": {
                 "const": "chosen_value",
                 "type": "string"
+              },
+              "negated": {
+                "type": "boolean"
               },
               "var": {
                 "format": "uint32",
@@ -21593,11 +21892,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]).",
+            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]); `negated`: \"isn't of the chosen type\".",
             "properties": {
               "atom": {
                 "const": "chosen_value",
                 "type": "string"
+              },
+              "negated": {
+                "type": "boolean"
               },
               "var": {
                 "format": "uint32",
@@ -33965,6 +34267,13 @@
           },
           "source": {
             "$ref": "#/definitions/VisibleTarget"
+          },
+          "text": {
+            "description": "CR 113.7a: the line the ability was activated from, as it was then.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -35152,6 +35461,13 @@
           },
           "id": {
             "$ref": "#/definitions/GrantedAbilityId"
+          },
+          "text": {
+            "description": "CR 113.10a: the granting line, named by its grantor, as the decision\nlabels show it. Absent when the grantor has no printed line.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -35335,6 +35651,13 @@
           "restrictions": {
             "items": {
               "$ref": "#/definitions/CreatureRestriction"
+            },
+            "type": "array"
+          },
+          "statics": {
+            "description": "CR 604.1: this battlefield permanent's printed static abilities that\nfunction there, one row per printed line; public like its text. A row\nsays the line is printed, not that its condition holds. None for any\nother zone, or a face-down, phased-out or ability-less permanent.",
+            "items": {
+              "$ref": "#/definitions/VisibleStatic"
             },
             "type": "array"
           },
@@ -35580,6 +35903,13 @@
           "cast_complete": {
             "type": "boolean"
           },
+          "chosen_mode_labels": {
+            "description": "CR 700.2: each chosen mode's printed line, in `chosen_modes` order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "chosen_modes": {
             "description": "Zero-based indices in printed order, including each repeated choice.\nAbsent until modes are announced.",
             "items": {
@@ -35728,6 +36058,26 @@
         ],
         "type": "object"
       },
+      "VisibleStatic": {
+        "additionalProperties": false,
+        "description": "One printed static line of an object: `index` is the first of the\nobject's static abilities that line printed (`EffectKey::StaticAbility`).",
+        "properties": {
+          "index": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "text"
+        ],
+        "type": "object"
+      },
       "VisibleTarget": {
         "additionalProperties": false,
         "properties": {
@@ -35750,6 +36100,13 @@
       "VisibleToken": {
         "additionalProperties": false,
         "properties": {
+          "creator_oracle_id": {
+            "description": "The printed card whose Related Card Objects list this recipe token\n(Scryfall `all_parts`, https://scryfall.com/docs/api/cards#related-card-objects),\nso a client can show that token printing. Omitted for a copy of a card\n(see `copied_oracle_id`), a face-down token, or no known creator.\nDisplay only (CR 203.1).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "keywords": {
             "items": {
               "$ref": "#/definitions/KeywordAbility"
@@ -35877,6 +36234,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "text": {
+            "description": "CR 113.7a: the line the ability triggered from, as it was then.",
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -37542,11 +37906,14 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]).",
+            "description": "CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as\n`var` ([`ChosenValue::atom`]); `negated`: \"isn't of the chosen type\".",
             "properties": {
               "atom": {
                 "const": "chosen_value",
                 "type": "string"
+              },
+              "negated": {
+                "type": "boolean"
               },
               "var": {
                 "format": "uint32",
@@ -50231,6 +50598,13 @@
           },
           "source": {
             "$ref": "#/definitions/VisibleTarget"
+          },
+          "text": {
+            "description": "CR 113.7a: the line the ability was activated from, as it was then.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -51418,6 +51792,13 @@
           },
           "id": {
             "$ref": "#/definitions/GrantedAbilityId"
+          },
+          "text": {
+            "description": "CR 113.10a: the granting line, named by its grantor, as the decision\nlabels show it. Absent when the grantor has no printed line.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -51601,6 +51982,13 @@
           "restrictions": {
             "items": {
               "$ref": "#/definitions/CreatureRestriction"
+            },
+            "type": "array"
+          },
+          "statics": {
+            "description": "CR 604.1: this battlefield permanent's printed static abilities that\nfunction there, one row per printed line; public like its text. A row\nsays the line is printed, not that its condition holds. None for any\nother zone, or a face-down, phased-out or ability-less permanent.",
+            "items": {
+              "$ref": "#/definitions/VisibleStatic"
             },
             "type": "array"
           },
@@ -51846,6 +52234,13 @@
           "cast_complete": {
             "type": "boolean"
           },
+          "chosen_mode_labels": {
+            "description": "CR 700.2: each chosen mode's printed line, in `chosen_modes` order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "chosen_modes": {
             "description": "Zero-based indices in printed order, including each repeated choice.\nAbsent until modes are announced.",
             "items": {
@@ -51994,6 +52389,26 @@
         ],
         "type": "object"
       },
+      "VisibleStatic": {
+        "additionalProperties": false,
+        "description": "One printed static line of an object: `index` is the first of the\nobject's static abilities that line printed (`EffectKey::StaticAbility`).",
+        "properties": {
+          "index": {
+            "format": "uint32",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "text"
+        ],
+        "type": "object"
+      },
       "VisibleTarget": {
         "additionalProperties": false,
         "properties": {
@@ -52016,6 +52431,13 @@
       "VisibleToken": {
         "additionalProperties": false,
         "properties": {
+          "creator_oracle_id": {
+            "description": "The printed card whose Related Card Objects list this recipe token\n(Scryfall `all_parts`, https://scryfall.com/docs/api/cards#related-card-objects),\nso a client can show that token printing. Omitted for a copy of a card\n(see `copied_oracle_id`), a face-down token, or no known creator.\nDisplay only (CR 203.1).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "keywords": {
             "items": {
               "$ref": "#/definitions/KeywordAbility"
@@ -52143,6 +52565,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "text": {
+            "description": "CR 113.7a: the line the ability triggered from, as it was then.",
+            "type": [
+              "string",
+              "null"
             ]
           }
         },

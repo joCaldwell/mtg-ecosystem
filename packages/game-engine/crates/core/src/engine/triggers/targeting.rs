@@ -386,7 +386,7 @@ fn validate_target_triggers(txn: &RulesTxn, entry: &StackInstance) -> Result<(),
             draft.ability,
             draft.controller,
             None,
-            (&draft.witness, &BTreeSet::new()),
+            (&draft.witness, &BTreeSet::new(), Some(&draft.source)),
         )?;
     }
     Ok(())

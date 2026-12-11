@@ -17,6 +17,8 @@ interface Running {
   ready: Promise<void>;
   origin?: string;
   session?: string;
+  /** The match's own catalog, from the lifecycle's ready line. */
+  catalog?: string;
   /** Started: seat file validated and presentation produced. */
   live?: boolean;
   presentation?: { descriptor: Awaited<ReturnType<typeof producePresentation>>["descriptor"]; body: string };
@@ -39,7 +41,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
   const admission = createNativeAdmission(options.executable, options.identity);
   const running = new Map<string, Running>();
   const stoppingGames = new Set<string>();
-  const nativeEnvironment = (): NodeJS.ProcessEnv => ({ PATH: "/usr/bin:/bin", ...(process.env.XDG_RUNTIME_DIR ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } : {}), ...(process.env.DBUS_SESSION_BUS_ADDRESS ? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS } : {}), ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}), ...(process.env.MULTIVERSE_BOT_PACE_MS ? { MULTIVERSE_BOT_PACE_MS: process.env.MULTIVERSE_BOT_PACE_MS } : {}) });
+  const nativeEnvironment = (): NodeJS.ProcessEnv => ({ PATH: "/usr/bin:/bin", ...(process.env.XDG_RUNTIME_DIR ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } : {}), ...(process.env.DBUS_SESSION_BUS_ADDRESS ? { DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS } : {}), ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}), ...(process.env.MULTIVERSE_BOT_PACE_MS ? { MULTIVERSE_BOT_PACE_MS: process.env.MULTIVERSE_BOT_PACE_MS } : {}), ...(process.env.MULTIVERSE_CATALOG_DIR ? { MULTIVERSE_CATALOG_DIR: process.env.MULTIVERSE_CATALOG_DIR } : {}) });
   const joinProcess = (command: string, args: string[]) => new Promise<void>((resolve, reject) => {
     const child = spawn(command, args, { stdio: "ignore", env: nativeEnvironment() });
     child.once("error", () => reject(unavailable())); child.once("close", code => code === 0 ? resolve() : reject(unavailable()));
@@ -55,7 +57,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
       const seat = parseSeatBootstrap(bytes);
       const authorized = parseSeatBootstrap(bootstrap(game));
       if (!timingSafeEqual(Buffer.from(seat.capability), Buffer.from(authorized.capability))) return false;
-      return seat.viewer === 0 && seat.match_id === game.id && seat.server_origin === options.humanOrigin && seat.engine_build_id === game.identity.engine_build_id && seat.server_build_id === game.identity.server_build_id && seat.catalog_sha256 === game.identity.catalog_sha256;
+      return seat.viewer === 0 && seat.match_id === game.id && seat.server_origin === options.humanOrigin && seat.engine_build_id === game.identity.engine_build_id && seat.server_build_id === game.identity.server_build_id && seat.catalog_sha256 === running.get(game.id)?.catalog;
     } catch { return false; }
   };
   const generation = (directory: string): number => {
@@ -74,11 +76,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
     // Focused native lifecycle proof is retained in game-client evidence. The
     // default entrypoint independently keeps browser session qualification off.
     lifecycle_qualified: true,
-    async admit(deck, signal) {
-      const result = await admission.admit(deck, signal);
-      if (result.state === "supported" && options.identity.profile !== "commander-foundations-v1") return { state: "unavailable", reason: "session_incomplete" };
-      return result;
-    },
+    admit: (decks, signal) => admission.admit(decks, signal),
     async ensure(game, signal) {
       let cause: NativeDiagnosticCause = "identity_failure", reported = false;
       let fileDetail: NativeFileDetail | undefined;
@@ -90,13 +88,18 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
         cause = "private_file";
         const directory = root(game); privateDirectory(directory);
         const epoch = generation(directory);
-        const immutableBinding = JSON.stringify([game.deck, game.identity, options.humanOrigin]);
+        const decks = [game.deck, ...game.bots];
+        const immutableBinding = JSON.stringify([decks, game.identity, options.humanOrigin]);
         cause = "state_unavailable";
         const previous = running.get(game.id);
         if (previous) { if (previous.binding !== immutableBinding || previous.stopping) throw unavailable(); await previous.ready; signal.throwIfAborted(); return; }
         if (running.size >= 2) throw unavailable();
-        const commanders = game.deck.cards.filter(c => c.role === "commander");
-        if (commanders.length !== 1 || game.deck.cards.some(c => c.role === "companion") || game.identity.profile !== "commander-foundations-v1") throw unavailable();
+        // One commander per deck until the native deck list holds a pair.
+        const native = decks.map(deck => {
+          const commanders = deck.cards.filter(c => c.role === "commander");
+          if (commanders.length !== 1 || deck.cards.some(c => c.role === "companion")) throw unavailable();
+          return { commander: commanders[0]!.oracle_id, cards: deck.cards.map(c => ({ oracle_id: c.oracle_id, count: c.quantity })) };
+        });
         cause = "startup_failure";
         const child = spawn(options.executable, ["lifecycle", directory], { stdio: ["pipe", "pipe", "ignore"], env: nativeEnvironment() });
         child.stdin!.on("error", () => {});
@@ -112,7 +115,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
         signal.addEventListener("abort", abort, { once: true });
         state.ready = (async () => {
           try {
-            const ready = await new Promise<{ origin: string; session: string }>((resolve, reject) => {
+            const ready = await new Promise<{ origin: string; session: string; catalog_sha256: string }>((resolve, reject) => {
               let output = "";
               child.stdout!.on("data", chunk => {
                 output += chunk.toString();
@@ -120,14 +123,14 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
                 if (!output.endsWith("\n")) return;
                 try {
                   const value = JSON.parse(output);
-                  if (value.version !== 1 || !/^session-[a-f0-9]{32}$/.test(value.session) || !/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(value.origin)) throw unavailable();
+                  if (value.version !== 1 || !/^session-[a-f0-9]{32}$/.test(value.session) || !/^[a-f0-9]{64}$/.test(value.catalog_sha256) || !/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(value.origin)) throw unavailable();
                   resolve(value);
                 } catch { cause = "startup_protocol"; reject(unavailable()); }
               });
               child.once("exit", () => reject(unavailable())); child.once("error", () => reject(unavailable()));
             });
             if (signal.aborted || state.stopping || generation(directory) !== epoch) throw unavailable();
-            state.origin = ready.origin; state.session = ready.session;
+            state.origin = ready.origin; state.session = ready.session; state.catalog = ready.catalog_sha256;
             cause = "private_file";
             if (!validate(bootstrap(game, detail => { fileDetail = detail; }), game)) { cause = "identity_failure"; throw unavailable(); }
             const human = parseSeatBootstrap(bootstrap(game, detail => { fileDetail = detail; }));
@@ -135,7 +138,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
             cause = "adapter_failure";
             const manifest = await sdk.manifest({ signal });
             cause = "presentation_failure";
-            const produced = await producePresentation(manifest, { match_id: game.id, ...game.identity });
+            const produced = await producePresentation(manifest, { match_id: game.id, ...game.identity, catalog_sha256: ready.catalog_sha256 });
             if (signal.aborted || state.stopping || generation(directory) !== epoch || !same(game.identity, options.identity)) throw unavailable();
             state.presentation = { descriptor: produced.descriptor, body: new TextDecoder("utf-8", { fatal: true }).decode(produced.bytes) };
             state.live = true;
@@ -149,7 +152,7 @@ export function createNativeLifecycle(options: NativeLifecycleOptions): NativeGa
           }
           finally { signal.removeEventListener("abort", abort); }
         })();
-        child.stdin!.write(JSON.stringify({ version: 1, generation: epoch, id: game.id, ...game.identity, deck_sha256: game.deck.sha256, human_origin: options.humanOrigin, deck: { commander: commanders[0]!.oracle_id, cards: game.deck.cards.map(c => ({ oracle_id: c.oracle_id, count: c.quantity })) } }) + "\n");
+        child.stdin!.write(JSON.stringify({ version: 1, generation: epoch, id: game.id, ...game.identity, deck_sha256: game.deck.sha256, human_origin: options.humanOrigin, decks: native }) + "\n");
         await state.ready;
       } catch (error) {
         if (!reported) diagnostic(game.id, "ensure", nativeFailureCause(error, signal, cause), undefined, fileDetail);

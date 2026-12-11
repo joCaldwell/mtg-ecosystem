@@ -29,15 +29,18 @@ export function matchDeckList(
   layout: DeckLayout,
   searchTerm: string,
   tags: TagFilter = { ids: [], match: "any" },
+  /** A further filter by oracle_id (domain/liveFilter.ts). */
+  keep?: (oracleId: string) => boolean,
 ): DeckFilterMatches {
   const query = searchTerm.trim().toLowerCase();
   const result: DeckFilterMatches = {
-    active: !!query || tags.ids.length > 0,
+    active: !!query || tags.ids.length > 0 || !!keep,
     cardIds: new Set(),
   };
   if (!result.active) return result;
 
-  const matches = (card: DeckCard) => card.name.toLowerCase().includes(query) && matchesTags(card.tag_ids, tags);
+  const liveMatch = (id: string) => !keep || keep(id);
+  const matches = (card: DeckCard) => card.name.toLowerCase().includes(query) && matchesTags(card.tag_ids, tags) && liveMatch(card.oracle_id);
   const visitCards = (list: DeckCard[]) => {
     for (const card of list) if (matches(card)) result.cardIds.add(card.oracle_id);
   };
@@ -50,7 +53,7 @@ export function matchDeckList(
     const tagsByCard = new Map([...layout.commanders, ...layout.groups.flatMap(group => group.cards),
       ...layout.companions, ...layout.maybe].map(card => [card.oracle_id, card.tag_ids]));
     result.proposedIds = new Set(additions.filter(item =>
-      item.card_name.toLowerCase().includes(query) && matchesTags(tagsByCard.get(item.oracle_id) ?? [], tags),
+      item.card_name.toLowerCase().includes(query) && matchesTags(tagsByCard.get(item.oracle_id) ?? [], tags) && liveMatch(item.oracle_id),
     ).map(item => item.oracle_id));
   }
   return result;
@@ -72,8 +75,8 @@ export function filterGroup(rows: DeckCard[], matches: DeckFilterMatches): { car
 }
 
 /** The list's one line when a filter leaves nothing. */
-export function noMatchesLine(searchTerm: string, tagsActive: boolean): string {
+export function noMatchesLine(searchTerm: string, filtersActive: boolean): string {
   const query = searchTerm.trim();
-  if (!query) return "No cards in this deck match these tags.";
-  return `No cards in this deck match “${query}”${tagsActive ? " with these tags" : ""}.`;
+  if (!query) return "No cards in this deck match these filters.";
+  return `No cards in this deck match “${query}”${filtersActive ? " with these filters" : ""}.`;
 }

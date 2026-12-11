@@ -33,6 +33,17 @@ impl EntrySelection {
             _ => None,
         }
     }
+
+    /// CR 607.2d: the linked creature-type answer, as the value
+    /// [`mtg_contracts::kir::Pred::with_source_choice`] reads in.
+    pub fn chosen_type(self) -> Option<mtg_contracts::kir::ChosenValue> {
+        match self {
+            Self::CreatureType { kind } => {
+                Some(mtg_contracts::kir::ChosenValue::CreatureType { kind })
+            }
+            _ => None,
+        }
+    }
 }
 
 impl<H, E> VisibleObject<H, E> {
@@ -82,6 +93,9 @@ pub struct VisibleAbility<H = StackHandle, O = ObjectHandle, E = EffectHandle> {
     pub source: VisibleTarget<O>,
     pub oracle_id: String,
     pub ability: ActivatedAbilityIdentity<O, E>,
+    /// CR 113.7a: the line the ability was activated from, as it was then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 impl<H, O, E> VisibleAbility<H, O, E> {
     pub fn map_handles<T, P: for<'a> From<&'a O>, F: for<'a> From<&'a E>>(
@@ -95,6 +109,7 @@ impl<H, O, E> VisibleAbility<H, O, E> {
             ability: self
                 .ability
                 .map_handles(|object| P::from(&object), |effect| F::from(&effect)),
+            text: self.text,
         }
     }
 }
@@ -172,6 +187,9 @@ pub struct VisibleTriggered<H = StackHandle, O = ObjectHandle, E = EffectHandle>
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oracle_id: Option<String>,
     pub ability: VisibleTriggerAbility<O, E>,
+    /// CR 113.7a: the line the ability triggered from, as it was then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 impl<H, O, E> VisibleTriggered<H, O, E> {
     pub fn map_handles<T, P: for<'a> From<&'a O>, F: for<'a> From<&'a E>>(
@@ -185,6 +203,7 @@ impl<H, O, E> VisibleTriggered<H, O, E> {
             ability: self
                 .ability
                 .map_handles(|object| P::from(&object), |effect| F::from(&effect)),
+            text: self.text,
         }
     }
 }
@@ -321,6 +340,12 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     /// its keywords. Each names its grant and carries the granted ability.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub granted_abilities: Vec<VisibleGrantedAbility<H, E>>,
+    /// CR 604.1: this battlefield permanent's printed static abilities that
+    /// function there, one row per printed line; public like its text. A row
+    /// says the line is printed, not that its condition holds. None for any
+    /// other zone, or a face-down, phased-out or ability-less permanent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub statics: Vec<VisibleStatic>,
     /// CR 707.9a: activated abilities this permanent's copiable values
     /// gained from copy exceptions, in order; public like its copied card.
     /// `ActivatedAbilityIdentity::Gained` indexes this list.
@@ -412,6 +437,7 @@ impl<H, E> VisibleObject<H, E> {
                 .into_iter()
                 .map(|a| a.map_handles(&mut convert, &mut effect))
                 .collect(),
+            statics: self.statics,
             gained_abilities: self.gained_abilities,
             copy_exceptions: self.copy_exceptions,
             restrictions: self.restrictions,
@@ -512,6 +538,9 @@ pub struct VisibleStackEntry<H = StackHandle, O = ObjectHandle, E = EffectHandle
     /// Absent until modes are announced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chosen_modes: Option<Vec<u8>>,
+    /// CR 700.2: each chosen mode's printed line, in `chosen_modes` order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chosen_mode_labels: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_additional_costs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -554,6 +583,7 @@ impl<H, O, E> VisibleStackEntry<H, O, E> {
         VisibleStackEntry {
             mode_mask: self.mode_mask,
             chosen_modes: self.chosen_modes,
+            chosen_mode_labels: self.chosen_mode_labels,
             selected_additional_costs: self.selected_additional_costs,
             x: self.x,
             hybrid_colors: self.hybrid_colors,
@@ -1098,6 +1128,13 @@ pub struct VisibleToken {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "mtg_contracts::PredefinedToken")]
     pub mana_template: Option<mtg_contracts::PredefinedToken>,
+    /// The printed card whose Related Card Objects list this recipe token
+    /// (Scryfall `all_parts`, https://scryfall.com/docs/api/cards#related-card-objects),
+    /// so a client can show that token printing. Omitted for a copy of a card
+    /// (see `copied_oracle_id`), a face-down token, or no known creator.
+    /// Display only (CR 203.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_oracle_id: Option<String>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "zone", rename_all = "snake_case", deny_unknown_fields)]
@@ -1345,6 +1382,15 @@ impl<O, E> GrantedAbilityId<O, E> {
     }
 }
 
+/// One printed static line of an object: `index` is the first of the
+/// object's static abilities that line printed (`EffectKey::StaticAbility`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleStatic {
+    pub index: u32,
+    pub text: String,
+}
+
 /// One ability a battlefield static or a resolved effect grants an object
 /// (CR 113.10a, 613.1f): its grant and the ability itself. The ability is
 /// published because a grantor need not have a catalog Oracle ID: a token
@@ -1356,6 +1402,10 @@ impl<O, E> GrantedAbilityId<O, E> {
 pub struct VisibleGrantedAbility<O = ObjectHandle, E = EffectHandle> {
     pub id: GrantedAbilityId<O, E>,
     pub ability: mtg_contracts::kir::GrantedAbility,
+    /// CR 113.10a: the granting line, named by its grantor, as the decision
+    /// labels show it. Absent when the grantor has no printed line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 impl<O, E> VisibleGrantedAbility<O, E> {
     pub fn map_handles<T, F>(
@@ -1366,6 +1416,7 @@ impl<O, E> VisibleGrantedAbility<O, E> {
         VisibleGrantedAbility {
             id: self.id.map_handles(convert, effect),
             ability: self.ability,
+            text: self.text,
         }
     }
 }

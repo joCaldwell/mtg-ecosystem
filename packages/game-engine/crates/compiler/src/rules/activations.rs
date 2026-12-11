@@ -251,7 +251,7 @@ fn paid_counter_production(
             else {
                 return Err(operand("amount", "chosen_counter_removal_reference"));
             };
-            if removed.scope != ast::ObjectRelationEventResultScope::ThisWay
+            if removed.scope != ast::AmountVariantLifeChangeScope::ThisWay
                 || crate::operands::object_counter_kind(&counter.r#type)? != cost.kind
             {
                 return Err(operand("amount", "chosen_counter_removal_reference"));
@@ -716,10 +716,10 @@ fn spend_filter(mut filter: ast::ObjectFilter, context: kir::Context) -> Result<
     if filter.cls.is_some() {
         return Err(unsupported("mana", "class in spend predicate group"));
     }
-    let chosen_type = filter.chosen_type.take();
     let all_of = filter.all_of.take();
     let any_of = filter.any_of.take();
-    let mut pred = crate::operands::lower_filter(&filter, context)?;
+    let site = crate::operands::FilterSite::linked(kir::PlayerExpr::you(context));
+    let mut pred = crate::operands::lower_filter_for(&filter, &site)?;
     if let Some(all_of) = all_of {
         match crate::operands::type_alternatives(&all_of, "spend") {
             Ok(kinds) => pred.0.push(Atom::AnyType { kinds }),
@@ -747,16 +747,6 @@ fn spend_filter(mut filter: ast::ObjectFilter, context: kir::Context) -> Result<
             return Err(unsupported("mana", "empty spend predicate alternative"));
         }
         pred.0.push(Atom::AnyOf { alternatives });
-    }
-    if let Some(chosen) = chosen_type {
-        if chosen.kind.is_some()
-            || !pred.0.contains(&Atom::Type {
-                kind: CardKind::Creature,
-            })
-        {
-            return Err(unsupported("mana", "unsupported choice in spend predicate"));
-        }
-        pred.0.push(Atom::SourceChosenCreatureType {});
     }
     Ok(pred)
 }

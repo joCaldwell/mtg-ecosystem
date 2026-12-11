@@ -266,7 +266,12 @@ type ObjectCores = std::cell::RefCell<Arc<BTreeMap<ObjectId, Arc<ObjectCore>>>>;
 struct ObjectCore {
     faces: Option<VisibleFaces>,
     keywords: Vec<KeywordAbility>,
-    granted: Vec<(ability_layers::GrantKey, mtg_contracts::kir::GrantedAbility)>,
+    granted: Vec<(
+        ability_layers::GrantKey,
+        mtg_contracts::kir::GrantedAbility,
+        Option<String>,
+    )>,
+    statics: Vec<mtg_view::VisibleStatic>,
     restrictions: Vec<CreatureRestriction>,
     activation_ban: Option<mtg_contracts::kir::ActivationBan>,
     token: Option<VisibleToken>,
@@ -779,6 +784,34 @@ fn indexed_static_source(txn: &RulesTxn, object: &Object) -> bool {
         && !txn
             .copiable_definition(object.id)
             .is_ok_and(|definition| definition.static_abilities.is_empty())
+}
+/// One row per printed line of the static abilities that function on the
+/// battlefield (CR 604.1).
+fn static_rows(definition: &Definition) -> Vec<mtg_view::VisibleStatic> {
+    let Some(labels) = definition.source_labels.as_ref() else {
+        return vec![];
+    };
+    let mut rows: Vec<mtg_view::VisibleStatic> = Vec::new();
+    let mut seen = Vec::new();
+    for (index, ability) in definition.static_abilities.iter().enumerate() {
+        if ability.functioning_zone != FunctioningZone::Battlefield {
+            continue;
+        }
+        let Some(&block) = labels.statics.get(index) else {
+            continue;
+        };
+        if seen.contains(&block) {
+            continue;
+        }
+        seen.push(block);
+        if let Some(text) = labels.blocks.get(block as usize) {
+            rows.push(mtg_view::VisibleStatic {
+                index: index as u32,
+                text: text.clone(),
+            });
+        }
+    }
+    rows
 }
 fn static_source_index(txn: &RulesTxn) -> &[CardId] {
     txn.state.rules.static_source_cache().get_or_init(|| {
@@ -1442,6 +1475,7 @@ fn project_visible_object<H: Clone + Ord, E>(
             token: None,
             keywords: vec![],
             granted_abilities: vec![],
+            statics: vec![],
             gained_abilities: vec![],
             copy_exceptions: vec![],
             restrictions: vec![],
@@ -1492,6 +1526,7 @@ fn project_visible_object<H: Clone + Ord, E>(
         faces,
         keywords,
         granted,
+        statics,
         restrictions,
         activation_ban,
         token,
@@ -1516,12 +1551,12 @@ fn project_visible_object<H: Clone + Ord, E>(
     };
     let mut offered = granted
         .into_iter()
-        .map(|(grant, ability)| {
+        .map(|(grant, ability, text)| {
             let id = grant.try_map_handles(&handle, &effect_handle)?;
-            Ok((grant, id, ability))
+            Ok((grant, id, ability, text))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    ability_layers::order_grant_offers(txn, &mut offered, |(grant, id, _)| {
+    ability_layers::order_grant_offers(txn, &mut offered, |(grant, id, _, _)| {
         Some((*grant, id.grantor().cloned()))
     });
     let identified = txn.object_identity_visible(viewer, object);
@@ -1547,8 +1582,9 @@ fn project_visible_object<H: Clone + Ord, E>(
         keywords,
         granted_abilities: offered
             .into_iter()
-            .map(|(_, id, ability)| mtg_view::VisibleGrantedAbility { id, ability })
+            .map(|(_, id, ability, text)| mtg_view::VisibleGrantedAbility { id, ability, text })
             .collect(),
+        statics,
         restrictions,
         activation_ban,
         token,
@@ -1640,6 +1676,12 @@ fn object_core(
             name: token.definition.name.clone(),
             keywords: token.definition.keywords.clone(),
             mana_template,
+            // CR 708.2: a face-down token shows no printing.
+            creator_oracle_id: if object.face_down {
+                None
+            } else {
+                txn.token_creator_oracle_id(token)?
+            },
         })
     } else {
         None
@@ -1715,8 +1757,18 @@ fn object_core(
         granted: txn
             .granted_abilities(object.id, static_sources)?
             .into_iter()
-            .map(|(grant, ability)| (grant, ability.clone()))
+            .map(|(grant, ability)| (grant, ability.clone(), txn.granted_line(grant, None)))
             .collect(),
+        // CR 708.2, 702.26b, 613.1f: a face-down, phased-out or ability-less
+        // permanent shows no printed static line.
+        statics: if object.present_on_battlefield()
+            && !object.face_down
+            && !txn.printed_abilities_lost_with_sources(object.id, static_sources)?
+        {
+            static_rows(definition)
+        } else {
+            vec![]
+        },
         mana_ability_used: definition
             .mana_abilities
             .first()
@@ -1800,6 +1852,7 @@ fn project_stack_entry<
                     .map(|source| txn.visible_ability_oracle_id(source).map(str::to_owned))
                     .transpose()?,
                 ability: txn.visible_trigger_ability(*ability, grantor.as_deref(), viewer)?,
+                text: txn.stack_ability_line(instance).map(Into::into),
             }),
         ),
         StackKind::Activated {
@@ -1848,6 +1901,7 @@ fn project_stack_entry<
                         return Err("a stack item holds a gained ability".into());
                     }
                 },
+                text: txn.stack_ability_line(instance).map(Into::into),
             }),
             None,
         ),
@@ -1889,12 +1943,13 @@ fn project_stack_entry<
             }),
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let chosen_modes = txn.announced_mode_indices(instance)?;
+    let (chosen_modes, chosen_mode_labels) = txn.announced_modes(instance)?.unzip();
     Ok(VisibleStackEntry {
         mode_mask: chosen_modes
             .as_ref()
             .map(|modes| modes.iter().fold(0, |mask, &index| mask | (1 << index))),
         chosen_modes,
+        chosen_mode_labels: chosen_mode_labels.unwrap_or_default(),
         selected_additional_costs: instance.selected_additional_costs.clone(),
         x: instance.x.clone(),
         hybrid_colors: instance.hybrid_colors.clone(),

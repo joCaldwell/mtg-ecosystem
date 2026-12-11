@@ -27,6 +27,7 @@ fn lines(s: &str) -> impl Iterator<Item = &str> {
 fn spell(targets: &[TargetSpec]) -> Env<'_> {
     Env {
         in_combat: false,
+        linked_type: false,
         granted: false,
         context: Context::Spell,
         source_zone: FZ::Stack,
@@ -76,7 +77,7 @@ fn event_patterns_scope_control_zones_and_votes() {
         k(r#"{"event":"attacks","attacker":[{"atom":"is","object":{"ref":"source"}}]}"#);
     let death: EventPattern = k(r#"{"event":"dies","object":$C}"#);
     let valid = pair(atk, pair(entry.clone(), death.clone()));
-    check_event(&valid, false).unwrap();
+    check_event(&valid, false, false).unwrap();
     assert!(
         !valid.supplies_object(EventObjectRole::Attacked)
             && !valid.supplies_object(EventObjectRole::ZoneChangeSuccessor)
@@ -87,7 +88,7 @@ fn event_patterns_scope_control_zones_and_votes() {
         r#"{"event":"counters_placed","object":[],"counter":{"counter":"loyalty"},"placer":$YT,"per_counter":false}"#,
     );
     let mix = pair(pl.clone(), entry);
-    check_event(&mix, false).unwrap();
+    check_event(&mix, false, false).unwrap();
     assert!(
         pl.supplies_amount(EventAmountRole::Occurrence)
             && !mix.supplies_amount(EventAmountRole::Occurrence)
@@ -108,7 +109,7 @@ err|1|{"event":"dies","object":[{"atom":"type","kind":"creature"},{"atom":"is_no
     ) {
         let s: Vec<_> = l.splitn(3, '|').collect();
         assert_eq!(
-            check_event(&k(s[2]), s[1] == "1").is_ok(),
+            check_event(&k(s[2]), s[1] == "1", false).is_ok(),
             s[0] == "ok",
             "{l}"
         );
@@ -618,7 +619,7 @@ reflexive trigger actor|{"do":{"verb":"mill","player":$OT,"amount":{"amount":"fi
                 && !cost_characteristic_predicate(&f, true)
         );
         assert!(matches!(
-            check_event(&EventPattern::Dies { object: f.clone() }, false),
+            check_event(&EventPattern::Dies { object: f.clone() }, false, false),
             Err(KirError::Unaudited(_))
         ));
         assert!(

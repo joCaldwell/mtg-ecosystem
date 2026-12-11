@@ -107,7 +107,7 @@ function session(options: BridgeOptions, games: Map<string, GameStopTarget>, sig
 }
 
 async function perform(adapter: NativeGameAdapter, games: Map<string, GameStopTarget>, op: RelayOperation, args: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
-  if (op === "admit") return adapter.admit(args.deck as Parameters<NativeGameAdapter["admit"]>[0], signal);
+  if (op === "admit") return adapter.admit(args.decks as Parameters<NativeGameAdapter["admit"]>[0], signal);
   if (!gameId(args.game)) throw new Error("Invalid game");
   const game = args.game as GameRecord;
   switch (op) {

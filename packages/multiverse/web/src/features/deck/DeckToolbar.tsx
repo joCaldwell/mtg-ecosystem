@@ -2,6 +2,8 @@ import { useRef } from "react";
 import { Icon, IconButton, Select, Text, TextField } from "../../ui/index.ts";
 import type { SortBy } from "../../domain/cards.ts";
 import type { GroupBy } from "../../domain/grouping.ts";
+import { LIVE_FILTER_LABEL, type LiveFilter } from "../../domain/liveFilter.ts";
+import { useSharedDeckView } from "./DeckViewContext.ts";
 import { AddBar } from "./AddBar.tsx";
 import { DeckTagFilter } from "./DeckTagFilter.tsx";
 import { useDeckState } from "./DeckStore.tsx";
@@ -19,8 +21,11 @@ const SORT_OPTIONS: Array<{ value: SortBy; label: string; title: string }> = [
   { value: "price", label: "Price", title: "Most expensive first; cards with no price last" },
 ];
 
+const LIVE_OPTIONS = (["all", "playable", "unplayable"] as const).map(value => ({ value, label: LIVE_FILTER_LABEL[value] }));
+
 export function DeckToolbar() {
   const ui = useDeckUi();
+  const { playable, live } = useSharedDeckView();
   const readOnly = useDeckState().deck.category === "archived";
   const search = useRef<HTMLInputElement>(null);
   return (
@@ -73,6 +78,9 @@ export function DeckToolbar() {
           <label className={styles.choice}><Text size="sm" tone="muted">Sort</Text>
             <Select aria-label="Sort cards in each group" options={SORT_OPTIONS} value={ui.sortBy} onChange={value => ui.setSortBy(value as SortBy)} />
           </label>
+          {playable && live && <label className={styles.choice}><Text size="sm" tone="muted">Live games</Text>
+            <Select aria-label="Show cards by whether live games play them now" options={LIVE_OPTIONS} value={live.value} onChange={value => live.set(value as LiveFilter)} />
+          </label>}
         </div>
       </div>
     </div>

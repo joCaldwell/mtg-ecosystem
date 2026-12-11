@@ -1,9 +1,9 @@
 // Release witness for docs/self-hosted-server.md: the unpacked download
 // connects to a hosted-mode site on localhost with an account, a game starts on
-// it from the site's New game flow, and the table opens through the relay
-// (client config, manifest, seat grant), names the opening hand from the
-// frozen presentation artifact, and the server accepts one human command
-// (Keep). The hello's payload digest must match the download's build.json.
+// it from the site's New game flow with a real deck (lib/real-deck.ts) in all
+// four seats, and the table opens through the relay (client config, manifest,
+// seat grant on the match's own catalog), names the opening hand from the
+// presentation artifact, and the server accepts one human command (Keep). The hello's payload digest must match the download's build.json.
 // Disposable data only.
 //
 //   sh scripts/engine-env.sh node packages/game/browser-checks/self-hosted-witness.ts --out DIR \
@@ -20,12 +20,12 @@ import { parseArgs, promisify } from "node:util";
 import { chromium, type Response } from "@playwright/test";
 import type { Observation, SeatBootstrap } from "@multiverse/game-server-sdk";
 import { gameApplication } from "../server/index.ts";
-import { freePort, repository, OBSERVATION_VERSION } from "./lib/product-session-fixture.ts";
+import { freePort, repository } from "./lib/product-session-fixture.ts";
+import { ORACLE_SOURCE, INSTALL_ENV, realDeck } from "./lib/real-deck.ts";
 import type { GameIdentity, GameRecord } from "../shared/contracts.ts";
 import { schemaSha256, trackedSchema } from "../../game-server/sdk/scripts/protocol-schema.mjs";
 
 const started = Date.now();
-const ORACLE_SOURCE = "6d478a565f622ff23d8373e31914fe5bcc141b521d5a2f4d23fcdfee90aa20f4"; // inputs.lock.json
 const { values } = parseArgs({ options: { out: { type: "string" }, server: { type: "string" } } });
 if (!values.out || !values.server) throw new Error("Pass --out DIR and --server <unpacked multiverse-server/multiverse-server>");
 const out = resolve(values.out); mkdirSync(out, { recursive: true });
@@ -105,9 +105,10 @@ const bundled = cached ? Promise.resolve() : new Promise<void>((done, fail) => {
     });
 });
 const browserLaunch = chromium.launch();
-const profileRead = promisify(execFile)(native, ["lifecycle-profile", "commander-foundations-v1"], { encoding: "utf8", maxBuffer: 64 << 20 });
+const profileRead = promisify(execFile)(native, ["lifecycle-profile", download.identity.profile], { encoding: "utf8", maxBuffer: 64 << 20, env: INSTALL_ENV });
+const deckRead = realDeck(native);
 // Awaited below; these keep an early failure from ending the run unhandled.
-for (const job of [bundled, browserLaunch, profileRead]) job.catch(() => {});
+for (const job of [bundled, browserLaunch, profileRead, deckRead]) job.catch(() => {});
 
 // Hosted mode, as production: accounts sign in with session cookies. db.ts
 // reads these once, so every deck-builder module loads after they are set.
@@ -162,17 +163,13 @@ try {
     { cwd: work, env: Object.fromEntries(["PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"].flatMap(k => process.env[k] ? [[k, process.env[k]]] : [])), stdio: ["ignore", "pipe", "pipe"] });
   server.stdout!.setEncoding("utf8").on("data", (text: string) => output.push(...text.trim().split("\n")));
   server.stderr!.setEncoding("utf8").on("data", (text: string) => output.push(...text.trim().split("\n").map(l => `stderr: ${l}`)));
-  // The owner's deck is the engine profile's, from exact pinned Oracle records.
+  // The owner's deck is a real one the download's engine plays, from exact pinned Oracle records.
   const profile = JSON.parse((await profileRead).stdout);
   const identity: GameIdentity = { profile: profile.profile, catalog_sha256: profile.catalog_sha256, engine_build_id: profile.engine_build_id, server_build_id: profile.server_build_id };
   check(sameIdentity(download.identity, identity), "download_identity");
-  const selected = profile.decks[0] as { commander: string; cards: { oracle_id: string; count: number }[] };
-  const wanted = new Set(selected.cards.map(c => c.oracle_id));
-  const oracle = join(process.env.HOME!, ".local/share/mtg-ecosystem/inputs/sha256", ORACLE_SOURCE);
-  const sources = (JSON.parse(readFileSync(oracle, "utf8")) as { oracle_id: string; name: string }[]).filter(c => wanted.has(c.oracle_id));
-  if (sources.length !== wanted.size) throw new Error("Pinned Oracle source lacks the profile deck's cards");
-  const names = new Map(sources.map(c => [c.oracle_id, c.name]));
-  ingestCards(db, sources as Parameters<typeof ingestCards>[1]);
+  const selected = await deckRead;
+  const names = new Map(selected.records.map(c => [c.oracle_id, c.name]));
+  ingestCards(db, selected.records as Parameters<typeof ingestCards>[1]);
   const actor = { user_id: owner.user_id, via: "ui" as const, label: "ui" };
   const deck = createDeck(db, actor, "Self-hosted witness");
   applyChanges(db, actor, deck, selected.cards.map(c => ({ action: "add", oracle_id: c.oracle_id, quantity: c.count, role: c.oracle_id === selected.commander ? "commander" : "card" })), { kind: "import" });
@@ -188,7 +185,10 @@ try {
   step(`server ${box.name} connected; hello payload ${hellos[0]!.payload_sha256}`);
 
   // Read-only observer of the owner's browser: the seat grant, the relayed
-  // native reads and the one command the table sends.
+  // native reads and the one command the table sends. A match plays on its own
+  // catalog, which the site records when the game starts.
+  const matchCatalog = (game: string) => (db.prepare("SELECT record_json FROM game_launches WHERE id=?").all(game) as { record_json: string }[])
+    .map(row => (JSON.parse(row.record_json) as GameRecord).catalog_sha256)[0];
   const seen = { grants: [] as SeatBootstrap[], clientConfig: 0, manifest: 0, presentations: 0, observation: null as Observation | null, submitted: 0, accepted: 0, lazy: false, statuses: {} as Record<string, number> };
   const inspect = async (response: Response) => {
     const url = new URL(response.url()), path = url.pathname, status = response.status();
@@ -197,7 +197,7 @@ try {
     if (/^\/api\/games\/[a-f0-9]{32}\/seat$/.test(path) && status === 200) {
       const grant = sdk.parseSeatBootstrap((await response.json()).bootstrap_file);
       check(grant.viewer === 0 && grant.server_origin === humanOrigin && grant.engine_build_id === identity.engine_build_id
-        && grant.server_build_id === identity.server_build_id && grant.catalog_sha256 === identity.catalog_sha256, "grant_identity");
+        && grant.server_build_id === identity.server_build_id && !!grant.catalog_sha256 && grant.catalog_sha256 === matchCatalog(grant.match_id), "grant_identity");
       seen.grants.push(grant);
       return;
     }
@@ -214,12 +214,12 @@ try {
     const value = await response.json();
     const see = (observation: Observation | null) => {
       if (!observation) return;
-      check(observation.observation_version === OBSERVATION_VERSION && observation.view.viewer === 0, "qualified_observation");
+      check(observation.view.viewer === 0, "qualified_observation");
       seen.observation = observation;
     };
     if (operation === "manifest") seen.manifest++;
     else if (operation === "artifact") {
-      check(value.catalog_sha256 === identity.catalog_sha256, "presentation_catalog");
+      check(value.catalog_sha256 === seen.grants[0]?.catalog_sha256, "presentation_catalog");
       for (const [oracle_id, name] of names) {
         const found = value.cards.find((row: { oracle_id: string }) => row.oracle_id === oracle_id);
         check(found && found.faces.map((f: { name: string }) => f.name).join(" // ") === name, "presentation_frozen_names");
@@ -227,7 +227,7 @@ try {
       seen.presentations++;
     } else if (operation === "resume") {
       check(value.viewer === 0 && value.engine_build_id === identity.engine_build_id && value.server_build_id === identity.server_build_id
-        && value.catalog_sha256 === identity.catalog_sha256, "resume_identity");
+        && value.catalog_sha256 === seen.grants[0]?.catalog_sha256, "resume_identity");
       if (value.state.status === "available") see(value.state.observation);
     } else if (operation === "events") {
       // Changes rebuild on the last view seen; a mismatch waits for the app's resume.
@@ -272,7 +272,7 @@ try {
   const faces = opening.map(o => names.get(o.oracle_id)?.split(" // ")[0]);
   check(faces.every(Boolean), "frozen_card_name");
   await until(async () => (await Promise.all(faces.map(async face => await page.locator(`[aria-label*=${JSON.stringify(face)}]`).count() > 0 || await page.getByText(face!).count() > 0))).every(Boolean), "opening hand named", 20_000);
-  step(`table open over the relay: ${faces.length} opening cards named from the frozen artifact`);
+  step(`table open over the relay: ${faces.length} opening cards named from the artifact (deck from "${selected.precon}")`);
 
   // One human command: Keep.
   await page.getByRole("button", { name: /^Keep/ }).first().click();
@@ -284,7 +284,7 @@ try {
   Object.assign(summary, { site_mode: "hosted", server: packaged, download: { build: download.build, release: download.release, payload_sha256: download.payload_sha256 },
     hello_payload_sha256: hellos[0]!.payload_sha256, native, oracle_source: ORACLE_SOURCE, identity, protocol_schema_sha256: PROTOCOL,
     web_manifest_sha256: fileHash(join(dist, ".vite/manifest.json")), sdk_build_sha256: fileHash(sdkBuild), site_bundle: cached ? "cached" : "built",
-    checker_sources: ["self-hosted-witness.ts", "lib/product-session-fixture.ts"].map(path => ({ path, sha256: fileHash(fileURLToPath(new URL(path, import.meta.url))) })),
+    checker_sources: ["self-hosted-witness.ts", "lib/product-session-fixture.ts", "lib/real-deck.ts"].map(path => ({ path, sha256: fileHash(fileURLToPath(new URL(path, import.meta.url))) })),
     game, grants: seen.grants.length, human_commands: seen.accepted, native_status_counts: seen.statuses, elapsed_ms: Date.now() - started, steps });
   writeFileSync(join(out, "witness.json"), JSON.stringify(summary, null, 2) + "\n");
 } catch (error) {

@@ -19,13 +19,22 @@ use std::{
 /// The header for the exact rows in the current fixture directory.
 pub const CURRENT_MANIFEST: &str = mtg_compiler::fixtures::CURRENT_HEADER;
 
-/// Include a frozen card fixture JSON row by its Scryfall oracle/record UUID.
+/// Include a frozen card fixture JSON row by its Scryfall oracle/record UUID;
+/// `witness_only` reads it from the witness-only fixture set's folder.
 #[macro_export]
 macro_rules! record {
     ($id:literal) => {
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../tests/fixtures/cards/",
+            $id,
+            ".json"
+        ))
+    };
+    (witness_only $id:literal) => {
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/witness-only/cards/",
             $id,
             ".json"
         ))

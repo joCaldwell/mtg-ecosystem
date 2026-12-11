@@ -57,6 +57,9 @@ pub struct Env<'a> {
     /// ([`crate::kir::EventPattern::only_in_combat`],
     /// [`crate::ActivationWindow::only_in_combat`]).
     pub in_combat: bool,
+    /// CR 607.2d: the source's "as this enters, choose a creature type"
+    /// answer is linked to this program, so a hidden-card filter may read it.
+    pub linked_type: bool,
 }
 
 /// What a reference denotes.
@@ -449,6 +452,8 @@ pub fn references_moved_object(instructions: &[Instruction], named: Ref) -> bool
 fn scan_env() -> Env<'static> {
     Env {
         in_combat: false,
+        // A reads scan admits nothing; definition admission decides it.
+        linked_type: true,
         granted: false,
         context: Context::Spell,
         source_zone: FunctioningZone::Stack,
@@ -1213,7 +1218,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     return unaudited("linked static choice in resolving set");
                 }
                 // CR 608.2c-d: a value chosen by an enclosing choice.
-                Atom::ChosenValue { var } => {
+                Atom::ChosenValue { var, .. } => {
                     if !self
                         .bound
                         .iter()
@@ -1356,7 +1361,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                         "excluded pool",
                     )?;
                 }
-                Self::library_card_filter(filter)
+                // CR 607.2d: the linked answer reads as one subtype atom (or
+                // none) before the core reads the hidden card.
+                if self.env.linked_type {
+                    Self::library_card_filter(&filter.with_source_choice(None))
+                } else {
+                    Self::library_card_filter(filter)
+                }
             }
             SetExpr::Result {
                 step,
@@ -3276,6 +3287,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         super::tiers::validate_resolution_targets(program).map_err(KirError::Unaudited)?;
         let env = Env {
             in_combat: event.is_some_and(TriggerCondition::only_in_combat),
+            linked_type: false,
             granted: false,
             context: Context::Triggered,
             source_zone: self.env.source_zone,
@@ -3486,12 +3498,13 @@ impl<'a, 'e> Walk<'a, 'e> {
         if self.iterated || (reads_random && self.random_value) {
             return unaudited("durable result inside an iteration or choice body");
         }
-        // CR 608.2d, 608.2h: a decided value's body is performed once;
-        // a durable result there is admitted only when it saves the
-        // chosen colors as it begins, so its origin needs no binding.
+        // CR 608.2d, 608.2h, 611.2c: a decided value's body is performed
+        // once; a durable result there is admitted only when everything it
+        // reads of the choice is saved as it begins (the chosen colors, or
+        // the affected set it locks), so its origin needs no binding.
         if self
             .value_choice
-            .is_some_and(|var| !saves_chosen_colors(verb, var))
+            .is_some_and(|var| !saves_chosen_colors(verb, var) && !locks_its_reads(verb))
         {
             return unaudited("durable result inside a value choice that does not read it");
         }
@@ -3932,6 +3945,31 @@ fn saves_chosen_colors(verb: &Verb, var: u32) -> bool {
         change,
         Change::Colors { colors: ColorsValue::Chosen { var: read }, .. } if *read == var
     )))
+}
+
+/// CR 611.2c: whether `verb` is a continuous effect that locks its affected
+/// set as it begins (core `nested_continuous_kind`) and whose every change
+/// is fixed, so nothing it reads later depends on an enclosing choice.
+fn locks_its_reads(verb: &Verb) -> bool {
+    let fixed = |amount: &Amount| amount.as_fixed().is_some();
+    matches!(verb, Verb::Continuous { what: SetExpr::Matching { .. } | SetExpr::Targets { .. } | SetExpr::Pool { .. }, changes, .. }
+    if changes.iter().all(|change| match change {
+        Change::PowerToughness { power, toughness } => fixed(power) && fixed(toughness),
+        Change::SetPowerToughness { power, toughness } => {
+            power.iter().chain(toughness).all(fixed)
+        }
+        Change::Colors { colors, .. } => matches!(colors, ColorsValue::Listed { .. }),
+        Change::AddKeywords { .. }
+        | Change::RemoveKeywords { .. }
+        | Change::ForbidKeywords { .. }
+        | Change::RemoveAllAbilities { .. }
+        | Change::AddTypes { .. }
+        | Change::Subtypes { .. }
+        | Change::SetCardTypes { .. }
+        | Change::RemoveCardTypes { .. }
+        | Change::AllCreatureTypes => true,
+        _ => false,
+    }))
 }
 
 /// Whether `id` is a player variable in `bound`, innermost binding first.

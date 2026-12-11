@@ -670,7 +670,7 @@ fn zone_change(
     clause: &ast::ConditionZoneChangeHistory,
     reject: &dyn Fn(&str) -> Failure,
 ) -> Result<Option<Check>, Failure> {
-    use ast::ConditionZoneChangeHistoryDuring as During;
+    use ast::PlayerFilterZoneChangeHistoryDuring as During;
     let ast::ConditionZoneChangeHistory {
         event,
         subject,
@@ -679,7 +679,7 @@ fn zone_change(
         controller_at_move,
         during,
     } = clause;
-    let ast::ConditionZoneChangeHistorySubject::Filter(subject) = subject.as_ref() else {
+    let ast::PlayerFilterZoneChangeHistorySubject::Filter(subject) = subject.as_ref() else {
         // The source-entry measure handles the existing singular source form.
         return Ok(None);
     };
@@ -710,13 +710,13 @@ fn zone_change(
 // CR 603.6a, 603.10a, 700.4: an arrival reads the new permanent and a
 // departure reads it just before leaving. The event word may fix a zone.
 fn move_route(
-    event: ast::ConditionZoneChangeHistoryEvent,
+    event: ast::PlayerFilterZoneChangeHistoryEvent,
     from: Option<&ast::ObjectFilterZoneChangeHistoryFrom>,
     to: Option<&ast::ZoneRef>,
 ) -> Option<(HistoryZone, HistoryZone)> {
     use HistoryZone::{Any, Battlefield, Graveyard};
-    use ast::ConditionZoneChangeHistoryEvent::*;
     use ast::ObjectFilterZoneChangeHistoryFrom as From;
+    use ast::PlayerFilterZoneChangeHistoryEvent::*;
     let from = match from {
         None => None,
         Some(From::ZoneRef(zone)) => Some(move_zone(

@@ -3709,6 +3709,7 @@ $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controlle
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,handle,keywords,marked_damage,names,oracle_id,owner,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,handle,loyalty_counters,loyalty_used_this_turn,marked_damage,names,oracle_id,owner,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,plus_one_counters,tapped,zone}
+$.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,statics,tapped,zone}
 $.state.visibility[].last_view.objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,tapped,zone}
 $.state.visibility[].last_view.objects[].attack_ready: bool
 $.state.visibility[].last_view.objects[].characteristics {basic,color_identity,colors,kind,legendary,loyalty,mana_cost,power,subtypes,toughness}
@@ -3763,6 +3764,9 @@ $.state.visibility[].last_view.objects[].names[]: string
 $.state.visibility[].last_view.objects[].oracle_id: string
 $.state.visibility[].last_view.objects[].owner: number
 $.state.visibility[].last_view.objects[].plus_one_counters: string
+$.state.visibility[].last_view.objects[].statics[] {index,text}
+$.state.visibility[].last_view.objects[].statics[].index: number
+$.state.visibility[].last_view.objects[].statics[].text: string
 $.state.visibility[].last_view.objects[].tapped: bool
 $.state.visibility[].last_view.objects[].token {keywords,name}
 $.state.visibility[].last_view.objects[].token.keywords: []
@@ -3833,8 +3837,8 @@ $.state.visibility[].last_view.setup.round: number
 $.state.visibility[].last_view.stack: []
 $.state.visibility[].last_view.stack[] {ability,cast_complete,controller,entity_targets,handle,spell,targets}
 $.state.visibility[].last_view.stack[] {ability,cast_complete,controller,handle,spell,targets}
-$.state.visibility[].last_view.stack[] {cast_complete,chosen_modes,controller,entity_targets,handle,mode_mask,spell,spell_copy,targets}
-$.state.visibility[].last_view.stack[] {cast_complete,chosen_modes,controller,entity_targets,handle,mode_mask,spell,targets}
+$.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_modes,controller,entity_targets,handle,mode_mask,spell,spell_copy,targets}
+$.state.visibility[].last_view.stack[] {cast_complete,chosen_mode_labels,chosen_modes,controller,entity_targets,handle,mode_mask,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,entity_targets,handle,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,flashback,handle,spell,targets}
 $.state.visibility[].last_view.stack[] {cast_complete,controller,handle,player_targets,spell,targets}
@@ -3852,6 +3856,7 @@ $.state.visibility[].last_view.stack[].ability.source {announced,current}
 $.state.visibility[].last_view.stack[].ability.source.announced: string
 $.state.visibility[].last_view.stack[].ability.source.current: string
 $.state.visibility[].last_view.stack[].cast_complete: bool
+$.state.visibility[].last_view.stack[].chosen_mode_labels[]: string
 $.state.visibility[].last_view.stack[].chosen_modes[]: number
 $.state.visibility[].last_view.stack[].controller: number
 $.state.visibility[].last_view.stack[].entity_targets[] {entity,player}
@@ -3872,6 +3877,7 @@ $.state.visibility[].last_view.stack[].targets: []
 $.state.visibility[].last_view.stack[].targets[] {announced,current}
 $.state.visibility[].last_view.stack[].targets[].announced: string
 $.state.visibility[].last_view.stack[].targets[].current: string
+$.state.visibility[].last_view.stack[].triggered {ability,handle,oracle_id,source,text}
 $.state.visibility[].last_view.stack[].triggered {ability,handle,oracle_id,source}
 $.state.visibility[].last_view.stack[].triggered.ability {index,origin}
 $.state.visibility[].last_view.stack[].triggered.ability.index: number
@@ -3881,6 +3887,7 @@ $.state.visibility[].last_view.stack[].triggered.oracle_id: string
 $.state.visibility[].last_view.stack[].triggered.source {announced,current}
 $.state.visibility[].last_view.stack[].triggered.source.announced: string
 $.state.visibility[].last_view.stack[].triggered.source.current: string
+$.state.visibility[].last_view.stack[].triggered.text: string
 $.state.visibility[].last_view.turn {lands_played,number,schedule,step}
 $.state.visibility[].last_view.turn.lands_played: number
 $.state.visibility[].last_view.turn.number: number

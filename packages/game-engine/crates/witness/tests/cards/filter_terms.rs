@@ -1,0 +1,85 @@
+//! CAP-98: one filter-term lowering read at every site.
+//! CR 205.3, 607.2d, 608.2c-d, 611.2c, 611.3a, 903.3.
+use mtg_witness::{exec, record, run_cases, setup};
+
+const BASTION_PROTECTOR: &str = record!("858f53ef-3fec-4aa0-867d-b7f040614b3c");
+const KINDRED_DOMINANCE: &str = record!("ccaa44f2-96be-44e2-884f-c31baa3908d5");
+const KINDRED_DISCOVERY: &str = record!("005ee549-1bf5-478f-bc3f-3e791bd7eecf");
+const HERALDS_HORN: &str = record!("c02c5547-b9c9-4b2d-9d12-e87bfba8f2d2");
+const CRIPPLING_FEAR: &str = record!("e7a7ba65-ad14-41d5-889b-9bbeae9ab3f7");
+const KNOW_NO_FEAR: &str = record!("0ea6d165-2c30-41a4-8829-6d0510afc03f");
+
+/// CR 903.3, 611.3a: "commander creatures" in a static's scope; CR 608.2c-d:
+/// "that aren't of the chosen type" reads the resolution's choice.
+#[test]
+fn commander_scope_and_negated_chosen_type() {
+    let mut g = setup(
+        &[BASTION_PROTECTOR],
+        "0B! Isamaru, Hound of Konda; 0B Grizzly Bears; 0B Bastion Protector; libs Forest*8",
+    );
+    exec(
+        &mut g,
+        "chk pt 0=4/4; chk has_kw 0=indestructible; chk pt 1=2/2; chk no_kw 1=indestructible; recover",
+    );
+
+    let mut g = setup(
+        &[KINDRED_DOMINANCE],
+        "0H Kindred Dominance; 0B Grizzly Bears; 1B Isamaru, Hound of Konda; 0B Swamp*7; libs Forest*8",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=3,4,5,6,7,8,9 prio; choice; ctype Bear; settle; chk zone 1=B; chk zone 2=G1; \
+         restore; recover",
+    );
+}
+
+/// CR 607.2d: a trigger's event and a looked-at card read the source's
+/// linked entry choice. CR 611.2c: an effect inside a resolution choice
+/// locks its affected set as it begins.
+#[test]
+fn chosen_type_links_and_locked_sets() {
+    let horn = "0H Herald's Horn; 0B Island*3; 0L Grizzly Bears; libs Forest*8";
+    let horn_miss = "0H Herald's Horn; 0B Island*3; 0L Forest; libs Forest*8";
+    // CR 701.20a: the "may" is asked whatever the hidden card is.
+    let horn_script = "play 0 pay=1,2,3 prio; choice; ctype Bear; settle; to_choice; opt y; settle";
+    run_cases(&[
+        (
+            "Kindred Discovery draws for a Bear only",
+            &[KINDRED_DISCOVERY],
+            "0H Kindred Discovery; 0H Grizzly Bears; 0H Isamaru, Hound of Konda; 0B Island*5; \
+             0B Forest*2; 0B Plains; libs Forest*8",
+            "play 0 pay=3,4,5,6,7 prio; choice; ctype Bear; settle; play 1 pay=8,9 prio; settle; \
+             chk hand 0=2; play 2 pay=10 prio; settle",
+            "hand 0=1",
+        ),
+        (
+            "Herald's Horn takes a Bear",
+            &[HERALDS_HORN],
+            horn,
+            horn_script,
+            "zone 4=H0",
+        ),
+        (
+            "Herald's Horn leaves a Forest",
+            &[HERALDS_HORN],
+            horn_miss,
+            horn_script,
+            "zone 4=L0",
+        ),
+        (
+            "Crippling Fear spares the chosen type",
+            &[CRIPPLING_FEAR],
+            "0H Crippling Fear; 0B Grizzly Bears; 1B Colossal Dreadmaw; 0B Swamp*4; libs Forest*8",
+            "play 0 pay=3,4,5,6 prio; choice; ctype Bear; settle",
+            "pt 1=2/2; pt 2=3/3",
+        ),
+        (
+            "And They Shall Know No Fear: both steps read the choice",
+            &[KNOW_NO_FEAR],
+            "0H And They Shall Know No Fear; 0B Grizzly Bears; 0B Isamaru, Hound of Konda; \
+             0B Plains*2; libs Forest*8",
+            "play 0 pay=3,4 prio; choice; ctype Bear; settle",
+            "pt 1=3/2; has_kw 1=indestructible; pt 2=2/2; no_kw 2=indestructible",
+        ),
+    ]);
+}

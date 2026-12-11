@@ -40,22 +40,13 @@ fn hand_inspections_and_effect_discard_hide_physical_card_order() {
             exec(
                 g,
                 if is_ext {
-                    "pick 0,1; req; chk reason=OrderTriggers; chk gy 1=2"
+                    "pick 0,1; req; chk reason=Priority; chk stack=2; chk gy 1=2; recover"
                 } else {
                     "pick 0; req; chk reason=Priority; chk gy 1=1"
                 },
             );
         }
         eq(&left, &right);
-        if is_ext {
-            for g in [&mut left, &mut right] {
-                exec(
-                    g,
-                    "order 1,0; req; chk reason=Priority; chk stack=2; recover",
-                );
-            }
-            eq(&left, &right);
-        }
     }
 }
 

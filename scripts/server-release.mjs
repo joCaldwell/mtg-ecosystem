@@ -8,9 +8,11 @@
 // BUILD_ROOT/source (preserving unchanged file mtimes for incremental Cargo
 // builds, with an exact-input engine binary cache), reuses lockfile-keyed
 // hard-linked node_modules and cached SDK/Node runtimes, bundles the server
-// and automated seats with esbuild, and writes multiverse-server-linux-x64.tar.gz,
-// build.json, SHA256SUMS and release.json to DIR (default
-// generated/server-release/<commit>). `publish` reads build.json from inside
+// and automated seats with esbuild, bundles the bulk card catalog (built by
+// mtg-sim from the registered archive, cached per engine input), and writes
+// multiverse-server-linux-x64.tar.gz, playable.json (the Oracle IDs the
+// release plays, for the site), build.json, SHA256SUMS and release.json to DIR
+// (default generated/server-release/<commit>). `publish` reads build.json from inside
 // the archive, refuses an unapproved or non-newer build, creates the GitHub
 // release `server-<commit12>` and writes packages/game/server/release.json.
 // `ship` builds, witnesses in parallel with the pre-promotion snapshot and
@@ -29,7 +31,8 @@ const repo = fileURLToPath(new URL('../', import.meta.url));
 const REPOSITORY = 'joCaldwell/mtg-ecosystem';
 const ASSET = 'multiverse-server-linux-x64.tar.gz';
 const NODE = { version: '26.11.1', input: 'node-v26.11.1-linux-x64.tar.gz', url: 'https://nodejs.org/dist/v26.11.1/node-v26.11.1-linux-x64.tar.gz' };
-const PROFILE = 'commander-foundations-v1';
+const PROFILE = 'commander-dynamic';
+const PLAYABLE = 'playable.json';
 // Fixed paths keep esbuild output and Cargo fingerprints stable across builds.
 const BUILD_ROOT = process.env.MULTIVERSE_SERVER_BUILD_ROOT || '/var/tmp/multiverse-server-build';
 const CACHE_ROOT = join(BUILD_ROOT, 'cache');
@@ -96,6 +99,17 @@ const moveDir = (src, dst) => {
 };
 // The protocol a commit's site speaks: the hash of its tracked schema blob (raw bytes).
 const protocolAt = rev => schemaSha256(execFileSync('git', ['-C', repo, 'show', `${rev}:${SCHEMA}`], { maxBuffer: 64 << 20 }));
+/** release.json for a build: the archive, and the playable list (for the deck builder), by URL, SHA-256 and size. */
+const releaseOf = (build, time, archive, playable) => {
+  const download = name => `https://github.com/${REPOSITORY}/releases/download/server-${build.slice(0, 12)}/${name}`;
+  return { build, release: time, url: download(ASSET), sha256: sha256(archive), bytes: archive.length, playable: { url: download(PLAYABLE), sha256: sha256(playable), bytes: playable.length } };
+};
+const sumsOf = release => `${release.sha256}  ${ASSET}\n${release.playable.sha256}  ${PLAYABLE}\n`;
+/** An existing GitHub release holds every asset: an upload cut short leaves some out. */
+const releaseAssets = async tag => {
+  const names = new Set(JSON.parse(await textAsync('gh', ['release', 'view', tag, '--repo', REPOSITORY, '--json', 'assets'])).assets.map(asset => asset.name));
+  if (![ASSET, PLAYABLE, 'SHA256SUMS'].every(name => names.has(name))) throw new Error(`GitHub release ${tag} is missing assets; delete it and ship again`);
+};
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   commit: { type: 'string' }, out: { type: 'string' }, 'unpack-to': { type: 'string' },
@@ -305,17 +319,19 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
 
   const source = await timed('build_sync_source', () => syncBuildSource(commit));
 
-  // Build or reuse the exact release mtg-server binary.
-  let engineCacheHit = false;
+  // Build or reuse the exact release mtg-server binary, and the mtg-sim of the
+  // same build that compiles its catalog.
+  let engineCacheHit = false, engineKey;
+  const bins = ['mtg-server', 'mtg-sim'];
   await timed('build_engine', async () => {
     const [rustcVersion, rustTree] = await Promise.all([
       textAsync('sh', ['scripts/engine-env.sh', 'rustc', '--version'], { cwd: source }),
       textAsync('git', ['-C', repo, 'ls-tree', '-r', commit, '--', ...ENGINE_INPUT_PATHS]),
     ]);
-    const engineKey = sha256(`${rustcVersion}\nrelease-lto-off-v1\n${rustTree}`).slice(0, 24);
+    engineKey = sha256(`${rustcVersion}\nrelease-lto-off-v1\n${rustTree}`).slice(0, 24);
     const cacheDir = join(BUILD_ROOT, 'bin-cache', engineKey);
     const cachedBin = join(cacheDir, 'mtg-server');
-    if (existsSync(cachedBin)) {
+    if (bins.every(bin => existsSync(join(cacheDir, bin)))) {
       engineCacheHit = true;
       cpSync(cachedBin, join(root, 'bin/mtg-server'));
       try { const now = new Date(); utimesSync(cacheDir, now, now); } catch { /* best effort LRU */ }
@@ -329,14 +345,13 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
         CARGO_PROFILE_RELEASE_LTO: 'off',
       };
       for (const name of ['RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER']) delete env[name];
-      await loggedRun(logFile, 'sh', ['scripts/engine-env.sh', 'cargo', 'build', '--locked', '--release', '-p', 'mtg-server', '--bin', 'mtg-server'], { cwd: source, env });
-      const builtBin = join(target, 'release/mtg-server');
-      cpSync(builtBin, join(root, 'bin/mtg-server'));
+      await loggedRun(logFile, 'sh', ['scripts/engine-env.sh', 'cargo', 'build', '--locked', '--release', ...bins.flatMap(bin => ['-p', bin, '--bin', bin])], { cwd: source, env });
+      cpSync(join(target, 'release/mtg-server'), join(root, 'bin/mtg-server'));
       mkdirSync(join(BUILD_ROOT, 'bin-cache'), { recursive: true });
       const tmpDir = join(BUILD_ROOT, 'bin-cache', `.tmp-${engineKey}-${process.pid}`);
       mkdirSync(tmpDir, { recursive: true });
-      cpSync(builtBin, join(tmpDir, 'mtg-server'));
-      chmodSync(join(tmpDir, 'mtg-server'), 0o755);
+      for (const bin of bins) { cpSync(join(target, 'release', bin), join(tmpDir, bin)); chmodSync(join(tmpDir, bin), 0o755); }
+      rmSync(cacheDir, { recursive: true, force: true });
       try { renameSync(tmpDir, cacheDir); } catch { rmSync(tmpDir, { recursive: true, force: true }); }
       pruneCache(join(BUILD_ROOT, 'bin-cache'), 5);
     }
@@ -348,9 +363,34 @@ async function buildIn(commit, out, { unpackTo, logFile } = {}) {
     throw new Error(`mtg-server speaks protocol ${served}, but ${SCHEMA} at ${commit.slice(0, 12)} differs; refresh the snapshot (packages/game-server/sdk/AGENTS.md)`);
   }
 
-  // Run profile query, node_modules sync, and cached Node runtime in parallel.
-  const [profileRaw, , nodeRuntime] = await Promise.all([
-    timed('build_profile', () => textAsync(join(root, 'bin/mtg-server'), ['lifecycle-profile', PROFILE])),
+  // The bulk catalog beside the engine (`catalog/`, where mtg-server looks),
+  // compiled once per engine input from the commit's registered archive.
+  await timed('build_catalog', async () => {
+    const cacheDir = join(BUILD_ROOT, 'catalog-cache', engineKey);
+    if (!existsSync(join(cacheDir, 'manifest.json'))) {
+      const archive = await textAsync('python3', ['-B', 'scripts/inputs.py', 'current-archive'], { cwd: source });
+      // Staging lives outside the cache, so a failed compile leaves nothing there.
+      const staging = join(BUILD_ROOT, 'catalog-staging');
+      rmSync(staging, { recursive: true, force: true });
+      mkdirSync(staging, { recursive: true });
+      try {
+        await loggedRun(logFile, join(BUILD_ROOT, 'bin-cache', engineKey, 'mtg-sim'), ['catalog', 'build-ir', archive, '--out', join(staging, 'catalog')]);
+        mkdirSync(dirname(cacheDir), { recursive: true });
+        renameSync(join(staging, 'catalog'), cacheDir);
+      } finally { rmSync(staging, { recursive: true, force: true }); }
+    }
+    try { const now = new Date(); utimesSync(cacheDir, now, now); } catch { /* best effort LRU */ }
+    pruneCache(join(BUILD_ROOT, 'catalog-cache'), 3);
+    cpSync(cacheDir, join(root, 'catalog'), { recursive: true });
+  });
+  // The shipped engine reads its own catalog: no override from this shell.
+  const installEnv = { ...process.env };
+  delete installEnv.MULTIVERSE_CATALOG_DIR;
+
+  // Run profile query, playable list, node_modules sync, and cached Node runtime in parallel.
+  const [profileRaw, playableRaw, , nodeRuntime] = await Promise.all([
+    timed('build_profile', () => textAsync(join(root, 'bin/mtg-server'), ['lifecycle-profile', PROFILE], { env: installEnv })),
+    timed('build_playable', () => textAsync(join(root, 'bin/mtg-server'), ['playable'], { env: installEnv })),
     timed('build_deps', () => Promise.all([
       ensureNodeModules(source, 'packages/game-server/sdk', logFile),
       ensureNodeModules(source, 'packages/game', logFile),
@@ -406,11 +446,12 @@ exec "$here/bin/node" "$here/app/self-hosted-main.mjs" "$@"
     '-c', 'tar --format=ustar --sort=name --mtime="@$1" --owner=0 --group=0 --numeric-owner --mode=go-w,u+w -C "$2" -cf - multiverse-server | gzip -n -1 > "$3"',
     'tar', String(time), work, archive,
   ]));
-  const bytes = readFileSync(archive), digest = sha256(bytes);
+  const playable = Buffer.from(playableRaw + '\n');
+  const release = releaseOf(commit, time, readFileSync(archive), playable);
   const unpacked_bytes = files(root).reduce((total, path) => total + statSync(path).size, 0);
   writeFileSync(join(out, 'build.json'), buildJson);
-  writeFileSync(join(out, 'SHA256SUMS'), `${digest}  ${ASSET}\n`);
-  const release = { build: commit, release: time, url: `https://github.com/${REPOSITORY}/releases/download/server-${commit.slice(0, 12)}/${ASSET}`, sha256: digest, bytes: bytes.length };
+  writeFileSync(join(out, PLAYABLE), playable);
+  writeFileSync(join(out, 'SHA256SUMS'), sumsOf(release));
   // release.json is written last as the completion marker.
   writeFileSync(join(out, 'release.json'), JSON.stringify(release, null, 2) + '\n');
 
@@ -435,20 +476,21 @@ async function publishFrom(root, out) {
   const { readArchive, verifyPackage, isQualifiedServerBuild: qualified } = await checkout(root);
   const archive = join(out, ASSET), bytes = readFileSync(archive);
   const built = verifyPackage(readArchive(bytes)), { identity, payload_sha256 } = built;
-  const release = { build: built.build, release: built.release, url: `https://github.com/${REPOSITORY}/releases/download/server-${built.build.slice(0, 12)}/${ASSET}`, sha256: sha256(bytes), bytes: bytes.length };
+  const release = releaseOf(built.build, built.release, bytes, readFileSync(join(out, PLAYABLE)));
   if (!qualified(identity, payload_sha256)) throw new Error('The product approves no server on this build; qualify it first (packages/game/web/src/session/qualification.ts)');
   const tracked = join(root, RELEASE_JSON), current = JSON.parse(readFileSync(tracked, 'utf8'));
   if (current && current.release >= release.release) throw new Error(`release.json already offers release ${current.release}; publish only a newer commit`);
-  const sums = `${release.sha256}  ${ASSET}\n`;
+  const sums = sumsOf(release);
   writeFileSync(join(out, 'SHA256SUMS'), sums);
   const tag = `server-${release.build.slice(0, 12)}`;
   const existing = spawnSync('gh', ['release', 'download', tag, '--repo', REPOSITORY, '--pattern', 'SHA256SUMS', '--output', '-'], { encoding: 'utf8' });
   if (existing.status === 0) {
     if (existing.stdout !== sums) throw new Error(`GitHub release ${tag} exists with other bytes; delete it or ship another commit`);
+    await releaseAssets(tag);
     console.log(`GitHub release ${tag} already holds this archive.`);
   } else {
     run('gh', ['release', 'create', tag, '--repo', REPOSITORY, '--target', release.build, '--title', `Multiverse Server ${release.build.slice(0, 12)}`,
-      '--notes', `Linux x64. Engine ${identity.engine_build_id}, server ${identity.server_build_id}, catalog ${identity.catalog_sha256}, payload ${payload_sha256}.`, archive, join(out, 'SHA256SUMS')]);
+      '--notes', `Linux x64. Engine ${identity.engine_build_id}, server ${identity.server_build_id}, catalog ${identity.catalog_sha256}, payload ${payload_sha256}.`, archive, join(out, PLAYABLE), join(out, 'SHA256SUMS')]);
   }
   writeFileSync(tracked, JSON.stringify(release, null, 2) + '\n');
   console.log(`Published ${tag}.`);
@@ -547,10 +589,11 @@ async function ship() {
   let built, release, engineCacheHit = false, buildTimings = {};
   const prepareBuild = async () => {
     await timed('build_total', async () => {
-      if (existsSync(join(out, 'release.json')) && existsSync(join(out, 'build.json')) && existsSync(archive)) {
+      if (existsSync(join(out, 'release.json')) && existsSync(join(out, 'build.json')) && existsSync(join(out, PLAYABLE)) && existsSync(archive)) {
         built = JSON.parse(readFileSync(join(out, 'build.json'), 'utf8'));
         release = JSON.parse(readFileSync(join(out, 'release.json'), 'utf8'));
         if (built.build !== commit) throw new Error(`${out} holds build ${built.build}, not ${commit}`);
+        if (sha256(readFileSync(join(out, PLAYABLE))) !== release.playable?.sha256) throw new Error(`${out}/${PLAYABLE} does not match release.json; delete ${out} and ship again`);
         if (!existsSync(join(unpacked, 'multiverse-server/multiverse-server'))) {
           rmSync(unpacked, { recursive: true, force: true }); mkdirSync(unpacked, { recursive: true });
           await runAsync('tar', ['-xzf', archive, '-C', unpacked]);
@@ -578,7 +621,7 @@ async function ship() {
   Object.assign(timings, buildTimings);
 
   const tag = `server-${short}`;
-  const sums = `${release.sha256}  ${ASSET}\n`;
+  const sums = sumsOf(release);
 
   // Fail fast before witness / upload / snapshot if origin/main cannot accept this release.
   let alreadyOnRelease = false;
@@ -636,6 +679,7 @@ async function ship() {
       if (existingSums + '\n' !== sums && existingSums !== sums) {
         throw new Error(`GitHub release ${tag} exists with other bytes; delete it or ship another commit`);
       }
+      await releaseAssets(tag);
       const view = JSON.parse(await textAsync('gh', ['release', 'view', tag, '--repo', REPOSITORY, '--json', 'isDraft']));
       publishDraft = !!view.isDraft;
       return;
@@ -645,7 +689,7 @@ async function ship() {
       'release', 'create', tag, '--draft', '--repo', REPOSITORY, '--target', commit,
       '--title', `Multiverse Server ${short}`,
       '--notes', `Linux x64. Engine ${identity.engine_build_id}, server ${identity.server_build_id}, catalog ${identity.catalog_sha256}, payload ${payload_sha256}.`,
-      archive, join(out, 'SHA256SUMS'),
+      archive, join(out, PLAYABLE), join(out, 'SHA256SUMS'),
     ]);
     createdDraft = true;
     publishDraft = true;

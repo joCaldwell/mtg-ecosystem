@@ -297,6 +297,68 @@ pub enum EventPattern {
 }
 
 impl EventPattern {
+    /// CR 607.2d: the pattern with its source's linked chosen type read in
+    /// ([`Pred::with_source_choice`]).
+    pub fn with_source_choice(&self, chosen: Option<&ChosenValue>) -> Self {
+        let mut linked = self.clone();
+        linked.each_pred(&mut |p| *p = p.with_source_choice(chosen));
+        linked
+    }
+
+    fn each_pred(&mut self, f: &mut impl FnMut(&mut Pred)) {
+        match self {
+            Self::CounterThreshold { object, .. }
+            | Self::CountersPlaced { object, .. }
+            | Self::Enters { object }
+            | Self::Dies { object }
+            | Self::BecomesTapped { object, .. }
+            | Self::TurnedFaceUp { object }
+            | Self::Attacks {
+                attacker: object, ..
+            }
+            | Self::AttackDeclaration {
+                attackers: object, ..
+            }
+            | Self::AttacksAlone { attacker: object }
+            | Self::AttacksWithGreaterPower { attacker: object }
+            | Self::AttacksUnblocked { attacker: object }
+            | Self::Copy { spell: object, .. }
+            | Self::ManaSpent { spell: object }
+            | Self::BecomesTarget { object, .. }
+            | Self::Sacrifices { object, .. }
+            | Self::LandPlayed { land: object, .. }
+            | Self::Discards { card: object, .. }
+            | Self::LeavesBattlefield { object, .. }
+            | Self::Blocks { blocker: object }
+            | Self::BecomesBlocked { attacker: object }
+            | Self::IsDealtDamage { object, .. } => f(object),
+            Self::Cast { spell, target, .. } => {
+                f(spell);
+                f(target);
+            }
+            Self::BlockingPair {
+                attacker, blocker, ..
+            } => {
+                f(attacker);
+                f(blocker);
+            }
+            Self::DealsDamage {
+                source,
+                permanent_recipient,
+                ..
+            } => {
+                f(source);
+                permanent_recipient.iter_mut().for_each(f);
+            }
+            Self::Grouped { pattern, .. } => pattern.each_pred(f),
+            Self::AnyOf { first, second } => {
+                first.each_pred(f);
+                second.each_pred(f);
+            }
+            Self::StepBegins { .. } | Self::Draws { .. } | Self::GainsLife { .. } => {}
+        }
+    }
+
     pub fn alternatives(&self) -> impl Iterator<Item = &Self> {
         let mut next = Some(self);
         let mut remaining = Vec::new();
@@ -846,7 +908,7 @@ fn event_players(player: &PlayerExpr) -> bool {
 /// types, supertypes, subtypes, colors, keywords, fixed power, toughness and
 /// mana value comparisons, tapped status, tokens, control by an event
 /// player expression and identity with the source or its host.
-fn event_atom(atom: &Atom, depth: usize, commander: bool) -> Result<(), KirError> {
+fn event_atom(atom: &Atom, depth: usize, reads: ObjectReads) -> Result<(), KirError> {
     let ok = match atom {
         Atom::Type { .. }
         | Atom::NotType { .. }
@@ -878,14 +940,16 @@ fn event_atom(atom: &Atom, depth: usize, commander: bool) -> Result<(), KirError
                 false
             } else {
                 for alternative in alternatives {
-                    event_pred(alternative, depth + 1, commander)?;
+                    event_pred(alternative, depth + 1, reads)?;
                 }
                 true
             }
         }
         Atom::CommanderOf { player } => {
-            commander && (*player == PlayerExpr::EachPlayer || player.is_you())
+            reads.commander && (*player == PlayerExpr::EachPlayer || player.is_you())
         }
+        // CR 607.2d: the source's linked answer, read in before matching.
+        Atom::SourceChosenCreatureType {} => reads.linked_type,
         // CR 201.2: an event object's names would be read from last-known
         // information, which no name reader supplies.
         Atom::Named { .. }
@@ -896,7 +960,6 @@ fn event_atom(atom: &Atom, depth: usize, commander: bool) -> Result<(), KirError
         | Atom::Blocking
         | Atom::Counters { .. }
         | Atom::SourceChosenColor {}
-        | Atom::SourceChosenCreatureType {}
         | Atom::ChosenValue { .. }
         | Atom::AttachedTo { .. }
         | Atom::History { .. } => false,
@@ -917,7 +980,7 @@ fn type_comparison_set(set: &SetExpr) -> bool {
     };
     match zone {
         ZoneExpr::Battlefield | ZoneExpr::Graveyards => {
-            event_pred(filter, 0, false).is_ok()
+            event_pred(filter, 0, ObjectReads::default()).is_ok()
                 && !mentions(filter, Ref::Source)
                 && !mentions(filter, Ref::AttachedTo)
         }
@@ -928,21 +991,35 @@ fn type_comparison_set(set: &SetExpr) -> bool {
     }
 }
 
-fn event_pred(pred: &Pred, depth: usize, commander: bool) -> Result<(), KirError> {
+/// What an event's object predicate may read beyond its own facts.
+#[derive(Clone, Copy, Default)]
+struct ObjectReads {
+    /// CR 903.3: the commander designation of the physical permanent.
+    commander: bool,
+    /// CR 607.2d: the source's linked creature-type choice.
+    linked_type: bool,
+}
+
+fn event_pred(pred: &Pred, depth: usize, reads: ObjectReads) -> Result<(), KirError> {
     if pred.0.len() > 16 {
         return Err(KirError::Unaudited("event object predicate bound".into()));
     }
     pred.0
         .iter()
-        .try_for_each(|atom| event_atom(atom, depth, commander))
+        .try_for_each(|atom| event_atom(atom, depth, reads))
 }
 
 /// CR 603.2: admit an event pattern. Its object predicate uses only the
 /// atoms [`event_atom`] evaluates and its players are event player
 /// expressions. `attachment` states whether the source is an Aura or
-/// Equipment, the only sources with a host (CR 301.5, 303.4).
-pub fn check_event(pattern: &EventPattern, attachment: bool) -> Result<(), KirError> {
-    check_event_branches(pattern, attachment, 0, None)?;
+/// Equipment, the only sources with a host (CR 301.5, 303.4);
+/// `linked_type` whether it has a linked creature-type choice (CR 607.2d).
+pub fn check_event(
+    pattern: &EventPattern,
+    attachment: bool,
+    linked_type: bool,
+) -> Result<(), KirError> {
+    check_event_branches(pattern, (attachment, linked_type), 0, None)?;
     if matches!(pattern, EventPattern::AnyOf { .. })
         && pattern
             .alternatives()
@@ -966,7 +1043,7 @@ pub fn check_event(pattern: &EventPattern, attachment: bool) -> Result<(), KirEr
 /// source or host: the matcher binds those to the triggering permanent.
 /// A look-back cause (CR 603.10a) is not decided here.
 pub fn check_additional_trigger_cause(cause: &EventPattern) -> Result<(), KirError> {
-    check_event(cause, false)?;
+    check_event(cause, false, false)?;
     let identity = |pred: &Pred| mentions(pred, Ref::Source) || mentions(pred, Ref::AttachedTo);
     for event in cause.alternatives() {
         let reads_identity = match event {
@@ -995,14 +1072,14 @@ pub fn check_additional_trigger_cause(cause: &EventPattern) -> Result<(), KirErr
 
 fn check_event_branches(
     pattern: &EventPattern,
-    attachment: bool,
+    source @ (attachment, linked_type): (bool, bool),
     depth: usize,
     group: Option<EventGroupBy>,
 ) -> Result<(), KirError> {
     match pattern {
         EventPattern::AnyOf { first, second } if depth < 8 => {
-            check_event_branches(first, attachment, depth + 1, group)?;
-            return check_event_branches(second, attachment, depth + 1, group);
+            check_event_branches(first, source, depth + 1, group)?;
+            return check_event_branches(second, source, depth + 1, group);
         }
         EventPattern::AnyOf { .. } => {
             return Err(KirError::Unaudited("event alternative depth".into()));
@@ -1011,7 +1088,7 @@ fn check_event_branches(
             if group.is_some() {
                 return Err(KirError::Scope("nested event membership".into()));
             }
-            check_event_branches(pattern, attachment, depth + 1, Some(*by))?;
+            check_event_branches(pattern, source, depth + 1, Some(*by))?;
             let damage = pattern
                 .alternatives()
                 .all(|leaf| matches!(leaf, EventPattern::DealsDamage { .. }));
@@ -1188,7 +1265,7 @@ fn check_event_branches(
     if let EventPattern::Cast { target, .. } = pattern
         && !target.is_empty()
     {
-        event_pred(target, 0, false)?;
+        event_pred(target, 0, ObjectReads::default())?;
         if mentions(target, Ref::Source) || mentions(target, Ref::AttachedTo) {
             return Err(KirError::Unaudited("cast target identity".into()));
         }
@@ -1198,7 +1275,14 @@ fn check_event_branches(
         ..
     } = pattern
     {
-        event_pred(recipient, 0, attachment)?;
+        event_pred(
+            recipient,
+            0,
+            ObjectReads {
+                commander: attachment,
+                linked_type: false,
+            },
+        )?;
     }
     // CR 509.3f: the other creature of a blocking pair is read as it was
     // declared; it is never the source or its host, and has no status here.
@@ -1212,7 +1296,7 @@ fn check_event_branches(
             BlockingSubject::Attacker => blocker,
             BlockingSubject::Blocker => attacker,
         };
-        event_pred(other, 0, false)?;
+        event_pred(other, 0, ObjectReads::default())?;
         if mentions(other, Ref::Source)
             || mentions(other, Ref::AttachedTo)
             || any_atom(other, &|a| matches!(a, Atom::Tapped | Atom::Untapped))
@@ -1246,7 +1330,14 @@ fn check_event_branches(
             pattern,
             EventPattern::Enters { .. } | EventPattern::Attacks { .. }
         );
-        event_pred(object, 0, commander)?;
+        event_pred(
+            object,
+            0,
+            ObjectReads {
+                commander,
+                linked_type,
+            },
+        )?;
         if !attachment && mentions(object, Ref::AttachedTo) {
             return Err(KirError::Scope(
                 "attached-to event object without a host".into(),

@@ -124,6 +124,7 @@ fn source_combat_damage(filter: Option<&ast::PlayerFilter>) -> bool {
         friend_or_foe: None,
         searched: None,
         voted_for: None,
+        zone_change_history: None,
     }) = filter
     else {
         return false;

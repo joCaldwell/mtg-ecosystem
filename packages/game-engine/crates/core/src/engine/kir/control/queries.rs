@@ -454,7 +454,21 @@ fn revealed_objects(
         _ => Err("missing inspected binding"),
     };
     let excluded = except.map(objects).transpose()?.unwrap_or_default();
-    let you = txn.entry(txn.kernel_root()?.stack_id)?.controller;
+    let entry = txn.entry(txn.kernel_root()?.stack_id)?;
+    let you = entry.controller;
+    // CR 608.2c-d: an enclosing choice's value, and CR 607.2d, 113.7a: the
+    // source's linked choice, as last known once the source has left.
+    let bound = bound_values(task, filter)?;
+    let linked = bound.with_source_choice(None);
+    let filter = if linked == bound {
+        bound
+    } else {
+        let chosen = txn
+            .source_facts(entry)?
+            .entry_selection
+            .and_then(|s| s.chosen_type());
+        bound.with_source_choice(chosen.as_ref())
+    };
     let mut selected = vec![];
     for &id in objects(var)? {
         // CR 400.7: a current incarnation is still where it was inspected,
@@ -466,7 +480,7 @@ fn revealed_objects(
         {
             continue;
         }
-        if filter.is_empty() || txn.damage_fact_matches(filter, you, None, &txn.object_before(id)?)
+        if filter.is_empty() || txn.damage_fact_matches(&filter, you, None, &txn.object_before(id)?)
         {
             selected.push(id);
         }

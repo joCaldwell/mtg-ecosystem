@@ -38,8 +38,9 @@ fn single_record_cut_integrity_and_cast_filter_audit() {
         CompileResult::Invalid { .. }
     ));
 
-    let witness =
-        include_str!("../../../../tests/fixtures/cards/416c70ab-f136-43e0-b5d5-9af8d4211c01.json");
+    let witness = include_str!(
+        "../../../../tests/fixtures/witness-only/cards/416c70ab-f136-43e0-b5d5-9af8d4211c01.json"
+    );
     assert!(matches!(
         compile(CURRENT, witness),
         CompileResult::Invalid { path, .. } if path == "record"

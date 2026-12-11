@@ -12,6 +12,9 @@ export interface GameSessionProps {
   /** Same-origin card image route, such as `/api/card-images`; every zone,
    * private hand included, then shows images. Without it only public zones do. */
   readonly cardImages?: string;
+  /** Same-origin token printings route (deck-builder `/api/token-printings`);
+   * a token then shows its creator's printing. Without it tokens stay bare. */
+  readonly tokenPrintings?: string;
   /** The product account, keying browser-local preferences such as phase stops. */
   readonly account?: string;
   /** The way out of the game: a link at the start of the table's bar, and

@@ -1,5 +1,5 @@
 import { commanderDamageBadge, commanderTaxMark, counterBadge as sharedCounterBadge, facePair, printedStats } from "@multiverse/game-ui/badges";
-import type { PlayBadge, PlayCard, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel } from "@multiverse/game-ui";
+import type { PlayBadge, PlayCard, PlayFace, PlayIconName, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from "@multiverse/game-ui";
 // The pure model entry: Node loads this module in tests, without game-ui's components.
 import { exiledFaceDown, foretoldMark } from "@multiverse/game-ui/model";
 import type { PlaytestView, TableCard, TableObject, TableRow, Zone } from "../../api/client.ts";
@@ -238,6 +238,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       liveStats: stats,
       facts,
       faceDown: down,
+      ...(onField && obj.phased_out ? { phasedOut: true } : {}),
       // Identical permanents group, tapped or not (the tapped ones lie turned
       // over the rest, game-ui tappedParts), attackers apart from the rest whichever
       // seat each attacks (the stack's badge counts each); anything attached, a commander, a card
@@ -245,7 +246,7 @@ export function cardMaker(view: PlaytestView, options: ModelOptions): (id: strin
       // cards are the same) stays on its own. The key is a structured tuple,
       // so no free-text name can collide with another field.
       stackKey: onField && !host && !tucked.length && obj.role === "card" && !manual && !down
-        ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, obj.controller, obj.owner, obj.summoning_sick, obj.attacking !== null,
+        ?JSON.stringify([obj.oracle_id, obj.token, obj.face, obj.face_down, !!obj.phased_out, obj.controller, obj.owner, obj.summoning_sick, obj.attacking !== null,
           Object.entries(obj.counters).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))])
         : null,
       attachments: tucked.map(card),
@@ -362,6 +363,10 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
         label: `${value} commander damage from ${commanderName(id)} on combat damage`, tone: "bad" as const })),
     });
   };
+  // The companion zone stays a destination once the deck has a companion.
+  const smallZones = (seat: number, suffix: string): PlayZone[] => (["command", "companion"] as const)
+    .filter((zone) => zone === "command" || hasCompanion(view, seat))
+    .map((zone) => ({ id: `${zone}${suffix}`, label: zone === "command" ? "Command" : "Companion", cards: ownedIds(view, zone, seat).map(card) }));
   const attackersOn = (seat: number) => f.zones.battlefield.filter((id) => f.objects[id].attacking === seat).length;
   // Every other player, you among them while another seat's side shows.
   const others = [0, ...opponentsOf(view).map((_, i) => i + 1)].filter((seat) => seat !== side);
@@ -377,8 +382,9 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       damage: damageOn(seat, live),
       designations: designations(seat),
       cards: options.playing ? roots.filter((id) => f.objects[id].controller === seat).map(card) : [],
-      // Another board can be shown at full size; its battlefield is shown there.
-      ...(options.playing ? { battlefield: lanes(seat) } : {}),
+      // Another board can be shown at full size: its battlefield, and its own
+      // command zones in the rail (public, CR 408.2; ids no drop accepts).
+      ...(options.playing ? { battlefield: lanes(seat), zones: smallZones(seat, `:${seatId(seat)}`) } : {}),
       hint: String(seat),
       attackers: attackersOn(seat),
       incoming: incomingOn(seat),
@@ -410,10 +416,7 @@ export function buildModel(view: PlaytestView, options: ModelOptions): PlayTable
       // Kept by hand: the playtester never empties a pool (CR 106.4 is the player's to apply).
       pool: { mana: me.mana },
       designations: designations(side),
-      // The companion zone stays a destination once the deck has a companion.
-      zones: (["command", "companion"] as const)
-        .filter((zone) => zone === "command" || hasCompanion(view, side))
-        .map((zone) => ({ id: zone, label: zone === "command" ? "Command" : "Companion", cards: mine(zone).map(card) })),
+      zones: smallZones(side, ""),
       damage: damageOn(side, options.playing),
       attackers: attackersOn(side),
       incoming: incomingOn(side),

@@ -12,13 +12,13 @@ Kind: Contract.
 
 ## Read-only product admission
 
-`mtg-server admit-client` reads at most 65,536 bytes of strict duplicate-aware JSON on stdin and checks pod/catalog admission without mutating state. A `commander-dynamic` deck rejection carries `inspection` (Rust `DeckInspection`): deck issues and every failing card with its gap codes.
+`mtg-server admit-client` reads at most 65,536 bytes of strict duplicate-aware JSON on stdin and checks pod/catalog admission of all four seat decks without mutating state. It answers per seat: `admitted` with the deck the game plays, or `rejected`; a `commander-dynamic` rejection carries `inspection` (Rust `DeckInspection`): deck issues and every failing card with its gap codes. A seat sent with `fill` (a bot's precon, `commander-dynamic` only) has each main-deck card that cannot execute replaced by a basic land of its commander's colour identity (Wastes if colourless).
 
 `mtg-server playable` prints `{profile, catalog_sha256, oracle_ids}`: the Oracle IDs a `commander-dynamic` deck may hold.
 
 ## Product native lifecycle
 
-- `mtg-server lifecycle ROOT` starts/supervises a hosted match from one bounded strict binding line.
+- `mtg-server lifecycle ROOT` starts/supervises a hosted match from one bounded strict binding line holding the four seat decks (seat 0 the human's). Its ready line names the match catalog digest the seats are bound to.
 - `mtg-server lifecycle-stop ROOT` advances the durable generation and stops the owner cleanly.
 - `mtg-server lifecycle-join ROOT` joins the worker owner.
 - `mtg-server lifecycle-profile PROFILE` reports exact executable pins and, for a reviewed profile, its pod configuration.

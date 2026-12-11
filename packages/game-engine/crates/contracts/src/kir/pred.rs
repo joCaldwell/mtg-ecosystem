@@ -68,9 +68,11 @@ pub enum Atom {
     SourceChosenColor {},
     SourceChosenCreatureType {},
     /// CR 608.2c-d: has the value the enclosing [`Node::Choose`] bound as
-    /// `var` ([`ChosenValue::atom`]).
+    /// `var` ([`ChosenValue::atom`]); `negated`: "isn't of the chosen type".
     ChosenValue {
         var: u32,
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        negated: bool,
     },
     /// CR 109.5: controlled by one of the denoted players.
     ControlledBy {
@@ -240,6 +242,31 @@ impl Pred {
     /// Whether [`Self::matches_characteristics`] reads every atom.
     pub fn characteristics_only(&self) -> bool {
         self.0.iter().all(Atom::is_characteristic)
+    }
+
+    /// CR 607.2d: the predicate with the source's linked "as this enters,
+    /// choose a creature type" answer read in, through [`ChosenValue::atom`].
+    /// A source with no answer is of no chosen type, so the term matches
+    /// nothing.
+    pub fn with_source_choice(&self, chosen: Option<&ChosenValue>) -> Pred {
+        Pred(
+            self.0
+                .iter()
+                .map(|atom| match atom {
+                    Atom::SourceChosenCreatureType {} => chosen
+                        .filter(|value| matches!(value, ChosenValue::CreatureType { .. }))
+                        .and_then(|value| value.atom(false))
+                        .unwrap_or(Atom::AnyType { kinds: vec![] }),
+                    Atom::AnyOf { alternatives } => Atom::AnyOf {
+                        alternatives: alternatives
+                            .iter()
+                            .map(|alternative| alternative.with_source_choice(chosen))
+                            .collect(),
+                    },
+                    other => other.clone(),
+                })
+                .collect(),
+        )
     }
 }
 

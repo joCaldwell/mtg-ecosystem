@@ -51,6 +51,7 @@ $.context.observation.view.commanders[].history.owner: number
 $.context.observation.view.commanders[].oracle_id: string
 $.context.observation.view.live_turn_order[]: number
 $.context.observation.view.objects[] {attack_ready,characteristics,controller,entered_this_turn,handle,marked_damage,names,oracle_id,owner,tapped,zone}
+$.context.observation.view.objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,statics,tapped,zone}
 $.context.observation.view.objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,tapped,zone}
 $.context.observation.view.objects[].attack_ready: bool
 $.context.observation.view.objects[].characteristics {basic,color_identity,colors,kind,legendary,mana_cost,power,subtypes,toughness}
@@ -77,6 +78,9 @@ $.context.observation.view.objects[].marked_damage: string
 $.context.observation.view.objects[].names[]: string
 $.context.observation.view.objects[].oracle_id: string
 $.context.observation.view.objects[].owner: number
+$.context.observation.view.objects[].statics[] {index,text}
+$.context.observation.view.objects[].statics[].index: number
+$.context.observation.view.objects[].statics[].text: string
 $.context.observation.view.objects[].tapped: bool
 $.context.observation.view.objects[].zone {owner,zone}
 $.context.observation.view.objects[].zone {zone}
@@ -138,6 +142,7 @@ $.context.permitted_history[].commanders[].history.owner: number
 $.context.permitted_history[].commanders[].oracle_id: string
 $.context.permitted_history[].live_turn_order[]: number
 $.context.permitted_history[].objects[] {attack_ready,characteristics,controller,entered_this_turn,handle,marked_damage,names,oracle_id,owner,tapped,zone}
+$.context.permitted_history[].objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,statics,tapped,zone}
 $.context.permitted_history[].objects[] {attack_ready,characteristics,controller,handle,marked_damage,names,oracle_id,owner,tapped,zone}
 $.context.permitted_history[].objects[].attack_ready: bool
 $.context.permitted_history[].objects[].characteristics {basic,color_identity,colors,kind,legendary,mana_cost,power,subtypes,toughness}
@@ -164,6 +169,9 @@ $.context.permitted_history[].objects[].marked_damage: string
 $.context.permitted_history[].objects[].names[]: string
 $.context.permitted_history[].objects[].oracle_id: string
 $.context.permitted_history[].objects[].owner: number
+$.context.permitted_history[].objects[].statics[] {index,text}
+$.context.permitted_history[].objects[].statics[].index: number
+$.context.permitted_history[].objects[].statics[].text: string
 $.context.permitted_history[].objects[].tapped: bool
 $.context.permitted_history[].objects[].zone {owner,zone}
 $.context.permitted_history[].objects[].zone {zone}

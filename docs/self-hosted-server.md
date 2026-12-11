@@ -74,14 +74,22 @@ logged-in Linux session (seats run under the systemd user manager). Run it with
 `npm --prefix packages/game run server -- --site <origin>`.
 
 **Download and updates.** The download is `multiverse-server-linux-x64.tar.gz`
-(ustar, `gzip -n -1`), carrying release `mtg-server` (catalog embedded), pinned
-Node (`inputs.lock.json`), esbuild-bundled server/seat workers and `build.json`
+(ustar, `gzip -n -1`), carrying release `mtg-server`, the bulk card catalog
+(`catalog/`; `commander-dynamic` admits any deck whose cards reach Executes),
+pinned Node (`inputs.lock.json`), esbuild-bundled server/seat workers and `build.json`
 (commit, committer-time release number, exact identity, file SHA-256s and
 payload digest over non-engine files). Releases come from merged main. `build`
 uses a persistent clean worktree at `/var/tmp/multiverse-server-build/source`
 with empty `RUSTFLAGS`, incremental release Cargo (`CARGO_INCREMENTAL=1`,
-`CARGO_PROFILE_RELEASE_LTO=off`), an engine binary cache, hard-linked
-lockfile-keyed `node_modules` and cached SDK/Node runtimes.
+`CARGO_PROFILE_RELEASE_LTO=off`), an engine binary cache, a catalog cache
+(`mtg-sim catalog build-ir` over the registered archive, per engine input),
+hard-linked lockfile-keyed `node_modules` and cached SDK/Node runtimes.
+`playable.json` (the Oracle IDs the release plays, from `mtg-server playable`)
+is a release asset beside the archive; `server/release.json` names its URL,
+size and SHA-256, and it is never committed. The site fetches it once, checked
+against that pin, for the deck builder's "playable now" marks
+(`GET /api/games/playable`, `GET /api/games/playable/decks`); with no pinned
+list the deck builder shows no marks.
 
 Every release ships with the site deploy that approves it, so the site's table
 client and the offered server speak one protocol (`PROTOCOL_SCHEMA_SHA256`, the
@@ -101,7 +109,8 @@ the first failure:
    building the archive and unpacked tree (`build`);
 2. runs `browser-checks/self-hosted-witness.ts` (under a minute) in parallel
    with the pre-promotion DB snapshot (deck-builder `OPERATIONS.md`) and a draft
-   GitHub release `server-<commit12>` with `SHA256SUMS` (deleted on failure);
+   GitHub release `server-<commit12>` with `playable.json` and `SHA256SUMS`
+   (deleted on failure);
 3. publishes the draft release, verifies `origin/main` shares
    that protocol, commits only `qualification.ts` and
    `server/release.json` directly onto `origin/main`, merges that exact tree

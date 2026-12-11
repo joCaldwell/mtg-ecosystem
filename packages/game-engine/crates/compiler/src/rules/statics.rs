@@ -2174,6 +2174,11 @@ fn untap_step_limit(x: &ast::StaticEffectUntapStepLimit) -> Result<StaticAbility
 }
 
 fn cast_permission(permission: &ast::CardPlayInstruction) -> Result<StaticAbility, Failure> {
+    // "from among cards in graveyards that were put there from libraries
+    // this turn": no play-permission rule reads a pool of cards yet.
+    if permission.from_among.is_some() {
+        return Err(gap("play-permission:from-among"));
+    }
     let ast::CardPlayInstruction {
         who,
         action: ast::CardPlayInstructionAction::Cast,
@@ -4201,7 +4206,7 @@ mod tests {
             "C|storm|static:grant:storm:permanent_spell",
             "C|convoke|static:grant:keyword:convoke",
             r#"{"cls":"spell","types":["creature"],"cast":{"by":{"player":"you"},"from":{"zone":"library","owner":"your"}}}|cascade|static:spell-grant:from"#,
-            r#"{"cls":"spell","cast":{"by":{"player":"you"}},"commander":true}|cascade|static:scope:operand:filter:"#,
+            r#"{"cls":"spell","cast":{"by":{"player":"you"}},"commander":true}|cascade|static:spell-grant:spell-filter"#,
         ] {
             let p: Vec<_> = row.split('|').collect();
             assert!(

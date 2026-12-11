@@ -1,18 +1,45 @@
+import { useMemo, useState } from "react";
+import { api, type DeckSummary } from "../../api/client.ts";
+import { useQuery } from "../../api/useQuery.ts";
 import { DECK_CATEGORY_OPTIONS } from "../../domain/deckCategory.ts";
+import { familyOrder } from "../../domain/familyOrder.ts";
 import { Button, Select, Text, TextField } from "../../ui/index.ts";
 import styles from "./DeckFilters.module.css";
 
-/** The roster's controls keep their names without a second label row. */
-export function DeckFilters({ search, category, shown, total, onSearch, onCategory }: {
+interface DeckFiltersProps {
   search: string; category: string; shown: number; total: number;
-  onSearch: (value: string) => void; onCategory: (value: string) => void;
-}) {
-  const filtered = search.trim() !== "" || category !== "all";
+  /** null when the site has no playable list: no control. */
+  playableOnly: boolean | null;
+  onSearch: (value: string) => void; onCategory: (value: string) => void; onPlayableOnly: (value: boolean) => void;
+}
+
+/** The roster's filters and the rows they leave, for the desktop and phone rosters. */
+export function useRosterFilters(decks: DeckSummary[] | null) {
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("all");
+  const [playableOnly, setPlayableOnly] = useState(false);
+  const listed = useQuery(() => api.playableDecks(), [], "decks");
+  const playable = useMemo(() => listed.data ? new Set(listed.data.deck_ids) : null, [listed.data]);
+  const rows = familyOrder(decks ?? []);
+  const query = search.trim().toLocaleLowerCase();
+  const shown = rows.filter(({ deck }) => (category === "all" || deck.category === category)
+    && (!playableOnly || !playable || playable.has(deck.id))
+    && (!query || [deck.name, ...deck.commanders].some(name => name.toLocaleLowerCase().includes(query))));
+  const filters: DeckFiltersProps = { search, category, shown: shown.length, total: rows.length, playableOnly: playable && playableOnly,
+    onSearch: setSearch, onCategory: setCategory, onPlayableOnly: setPlayableOnly };
+  return { rows, shown, playable, filters };
+}
+
+/** The roster's controls keep their names without a second label row. */
+export function DeckFilters({ search, category, shown, total, playableOnly, onSearch, onCategory, onPlayableOnly }: DeckFiltersProps) {
+  const filtered = search.trim() !== "" || category !== "all" || !!playableOnly;
   return <div className={styles.toolbar} role="group" aria-label="Deck filters">
     <TextField className={styles.search} type="search" aria-label="Find a deck" value={search}
       onChange={event => onSearch(event.target.value)} placeholder="Deck or commander name" />
     <Select aria-label="Lifecycle" className={styles.lifecycle} options={[{ value: "all", label: "All lifecycles" }, ...DECK_CATEGORY_OPTIONS.map(({ value, label }) => ({ value, label }))]} value={category} onChange={onCategory} />
+    {playableOnly !== null && <Select aria-label="Live games" className={styles.lifecycle} options={[{ value: "all", label: "All decks" }, { value: "playable", label: "Playable now" }]}
+      value={playableOnly ? "playable" : "all"} onChange={value => onPlayableOnly(value === "playable")} />}
     <Text className={styles.count} size="sm" tone="muted" role="status">{filtered ? `${shown} of ${total} decks` : `${total} decks`}</Text>
-    {filtered && <Button variant="ghost" onClick={() => { onSearch(""); onCategory("all"); }}>Clear filters</Button>}
+    {filtered && <Button variant="ghost" onClick={() => { onSearch(""); onCategory("all"); onPlayableOnly(false); }}>Clear filters</Button>}
   </div>;
 }

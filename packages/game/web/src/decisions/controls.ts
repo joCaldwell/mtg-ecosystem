@@ -373,8 +373,8 @@ export function decisionSurface(
           kind: 'choice',
           options: [
             ...shape.step.sources.map(option),
-            { id: 'finish-undo', label: 'Finish payment and undo mana if it fails', detail: '' },
-            { id: 'finish', label: 'Finish payment and keep mana if it fails', detail: '' },
+            { id: 'finish-undo', label: 'Finish', detail: 'Undo the mana if the payment fails' },
+            { id: 'finish', label: 'Finish, keep mana', detail: 'Keep the mana if the payment fails' },
           ],
         });
       return supported({

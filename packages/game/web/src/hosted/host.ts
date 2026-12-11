@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from "react";
-import type { GameAdmission, GameLaunchResult, GameRecord } from "../../../shared/contracts.ts";
+import type { GameAdmission, GameLaunchResult, GameRecord, PreconSummary, SeatChoice } from "../../../shared/contracts.ts";
 /** Product navigation, HTTP and visual primitives; no product-private imports. */
 export interface GameBrowserHost {
   /** Share the hosted game proxy's requests with the product transport. */
@@ -7,12 +7,16 @@ export interface GameBrowserHost {
   startRequestBudget?: () => () => void;
   /** Same-origin card image route (deck-builder `/api/card-images`). */
   cardImages?: string;
+  /** Same-origin token printings route (deck-builder `/api/token-printings`). */
+  tokenPrintings?: string;
   /** The signed-in product account, keying browser-local game preferences. */
   account?: string;
   api: {
     /** `server` names one of the owner's servers; omitted, the site's own host. */
-    gameAdmission(deckId: number, revision: number, server?: string): Promise<{ admission: GameAdmission }>;
-    launchGame(deckId: number, revision: number, requestId: string, server?: string): Promise<GameLaunchResult>;
+    /** `seats`: the human's deck first, then the three bots'. */
+    gameAdmission(seats: SeatChoice[], server?: string): Promise<{ admission: GameAdmission }>;
+    launchGame(seats: SeatChoice[], requestId: string, server?: string): Promise<GameLaunchResult>;
+    listPrecons(): Promise<{ precons: PreconSummary[] }>;
     resumeGame(id: string): Promise<GameLaunchResult>;
     listGames(): Promise<{ games: GameRecord[] }>;
     getGame(id: string, signal: AbortSignal): Promise<{ game: GameRecord }>;
@@ -39,6 +43,7 @@ export interface GameBrowserHost {
     /** Error form C: a failed button press, as an error toast with its fix. */
     useErrorToast(): (message: ReactNode, action?: { label: string; onAction(): void }) => void;
     Loading: ComponentType;
+    Select: ComponentType<{ options: { value: string; label: string }[]; value: string; onChange(value: string): void; disabled?: boolean; "aria-labelledby"?: string }>;
     ConfirmDialog: ComponentType<{ title: ReactNode; children: ReactNode; confirmLabel: string; tone?: "danger"; busy?: boolean; onConfirm(): void; onClose(): void }>;
   };
 }

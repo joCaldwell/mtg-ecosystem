@@ -12,7 +12,7 @@
 //!   Answers:  `x <N>`, `num <N>`, `t <p0|c|s0|->,...`, `pay [c1,c2,...]`, `finish`, `finish_undo`,
 //!             `opt <y|n>`, `flag <accept|decline|keep|mulligan|cmd|dest>`,
 //!             `hyb <W|U|B|R|G|life|2>,...`, `col <W|U|B|R|G>`, `cols <W,U,...>`,
-//!             `pick <i1,i2|->`, `pickc <c1,c2|->`, `pickp <s1,...>`, `mode <i1,...>`,
+//!             `pick <i1,i2|->`, `pickc <c1,c2|->`, `pickp <s1,...>`, `ctype <Type>`, `mode <i1,...>`,
 //!             `order <i1,...>`, `orderc <c1,...>`, `inst <i>`, `add_cost <i|->`
 //!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`,
 //!             `atk <c>-><seat>,...|-`, `blk <b>-><a|->,...|-`, `dmg_dist <c>=<N>,...`,
@@ -780,6 +780,13 @@ fn run_cmd(g: &mut Game, raw: &str) {
                 Shape::Order { .. } => Answer::Order { order: ids },
                 _ => Answer::Pick { picks: vec![ids] },
             };
+            g.reply(&d, ans);
+        }
+        // CR 205.3m: answer a creature-type choice by name ("ctype Bear").
+        "ctype" => {
+            let d = next_checked(g);
+            let kind = mtg_contracts::kir::CreatureType::from_name(rest.trim()).unwrap();
+            let ans = d.pick_one(&Candidate::CreatureType { kind }).unwrap();
             g.reply(&d, ans);
         }
         "pickp" => {

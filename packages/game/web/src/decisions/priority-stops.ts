@@ -1,4 +1,4 @@
-import type { Decision, Observation } from '@multiverse/game-server-sdk';
+import type { Decision, Observation, PassStops } from '@multiverse/game-server-sdk';
 import { emptyTableDraft, tableDraftError } from './table-choice.ts';
 
 type PermittedView = Observation['view'];
@@ -8,8 +8,8 @@ export type TurnStep = PermittedView['turn']['step'];
 /** Phase stops, stop rules, trigger rules and yields: the client answering
  * an offered priority decision with the offered pass, judged against that
  * decision's view. They are the viewer's own preference, kept in this
- * browser only: never journaled or sent to the host, which sees an ordinary
- * pass. Besides passes, only `declareNothing` answers: an empty combat
+ * browser and never journaled; the host gets them (`hostPassStops`) to pass
+ * where these certainly pass, as an ordinary pass. Besides passes, only `declareNothing` answers: an empty combat
  * declaration. Trigger ordering, targets and the cleanup discard always wait
  * for the player. `autoPass` is the one evaluation order. */
 
@@ -210,6 +210,9 @@ export type PriorityYield = (
   | { readonly kind: 'stack'; readonly covers: readonly (string | null)[] }
   /** Pass while this stack object is on the stack. */
   | { readonly kind: 'object'; readonly id: string; readonly name: string; readonly covers: readonly (string | null)[] }
+  /** Pass while a trigger with this key from the last `count` of `covers`
+   * is on top: a run of one source's identical triggers. */
+  | { readonly kind: 'run'; readonly key: TriggerKey; readonly name: string; readonly covers: readonly (string | null)[]; readonly count: number }
 ) & {
   /** The decision token it was chosen at: the forced stop shown there does
    * not end it. */
@@ -238,7 +241,10 @@ type YieldMoment = Pick<PriorityMoment, 'turn' | 'own' | 'stack' | 'viewer'>;
 export function yieldHolds(y: PriorityYield, moment: YieldMoment, rules: readonly PassRule[] = []): boolean {
   if (y.kind === 'turn') return moment.turn === y.turn;
   if (y.kind === 'next') return moment.turn === y.turn || !moment.own;
-  const held = y.kind === 'stack' ? moment.stack.length > 0 : moment.stack.some((item) => item.id === y.id);
+  const top = moment.stack.at(-1);
+  const held = y.kind === 'stack' ? moment.stack.length > 0
+    : y.kind === 'run' ? !!top?.id && y.covers.slice(-y.count).includes(top.id) && !!top.key && sameKey(top.key, y.key)
+    : moment.stack.some((item) => item.id === y.id);
   return held && !moment.stack.slice(newSince(y.covers, moment.stack))
     .some((item) => item.controller !== moment.viewer && !matchingRule(item, moment.viewer, rules));
 }
@@ -374,6 +380,33 @@ export function addYield(yields: readonly PriorityYield[], y: PriorityYield): re
   return [...yields.filter((other) => other.kind !== y.kind || (y.kind === 'object' && other.kind === 'object' && other.id !== y.id)), y];
 }
 
+/** The run of identical triggers at the top of the stack (one controller's
+ * triggers with the top's key, from the top down, `count` long) and the
+ * stack it covers; null under two. */
+export function triggerRun(moment: Pick<PriorityMoment, 'stack'>): { key: TriggerKey; covers: (string | null)[]; count: number } | null {
+  const top = moment.stack.at(-1);
+  if (!top?.key) return null;
+  let from = moment.stack.length - 1;
+  while (from > 0 && moment.stack[from - 1]!.controller === top.controller && moment.stack[from - 1]!.key && sameKey(moment.stack[from - 1]!.key!, top.key)) from--;
+  const count = moment.stack.length - from;
+  return count < 2 ? null : { key: top.key, covers: moment.stack.map((item) => item.id), count };
+}
+
+/** What the host's autopilot gets: the stops with the yields and rules,
+ * names left out (protocol.rs `PassStops`). */
+export function hostPassStops(stops: PriorityStops, yields: readonly PriorityYield[], rules: readonly PassRule[]): PassStops {
+  return {
+    ...stops, own: [...stops.own], others: [...stops.others],
+    yields: yields.map(({ at, ...y }) => {
+      const until = y.kind === 'object' ? { kind: y.kind, id: y.id, covers: [...y.covers] }
+        : y.kind === 'run' ? { kind: y.kind, key: y.key, covers: [...y.covers], count: y.count }
+        : y.kind === 'stack' ? { kind: y.kind, covers: [...y.covers] } : y;
+      return at ? { until, at } : { until };
+    }),
+    rules: rules.map((r) => ({ key: r.key, whose: r.whose, stop_if_targeted: r.stopIfTargeted })),
+  };
+}
+
 export function toggleStop(stops: PriorityStops, side: 'own' | 'others', step: StopStep): PriorityStops {
   const list = stops[side];
   const next = list.includes(step) ? list.filter((s) => s !== step) : STOP_STEPS.filter((s) => s === step || list.includes(s));
@@ -384,6 +417,7 @@ export function yieldLabel(y: PriorityYield): string {
   if (y.kind === 'turn') return 'Passing until end of turn';
   if (y.kind === 'next') return 'Passing until your next turn';
   if (y.kind === 'stack') return 'Passing until the stack is empty';
+  if (y.kind === 'run') return `Passing these ${y.name} triggers`;
   return `Passing until ${y.name} leaves the stack`;
 }
 

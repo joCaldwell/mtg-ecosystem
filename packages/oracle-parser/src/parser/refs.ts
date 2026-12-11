@@ -17,7 +17,7 @@ import {
 import { isManaSymbol } from "../symbols.ts";
 import { Cursor } from "./cursor.ts";
 import { parseCharacteristicRelationQualifier } from "./characteristic-relations.ts";
-import { parseConditionExpression, type ConditionGrammar } from "./conditions.ts";
+import { parseCandidateZoneHistory, parseConditionExpression, type ConditionGrammar } from "./conditions.ts";
 import { parseAttachmentCondition } from "./attachment-conditions.ts";
 import { parseBaseStatQualifier } from "./base-stats.ts";
 import { parseBlockHistoryQualifier, parseCombatActionHistoryPredicate, parseDamageHistoryPredicate } from "./history-filters.ts";
@@ -2035,6 +2035,8 @@ function parsePlayerQualifier(c: Cursor, base?: PlayerRef): PlayerFilter | null 
     if (precedingAction) return precedingAction;
     const eventResults = parseEventResultPlayerQualifier(c, { parseComparison, parseFilter, parseObjectRef });
     if (eventResults) return eventResults;
+    const zoneChangeHistory = parseCandidateZoneHistory(c, CONDITION_GRAMMAR);
+    if (zoneChangeHistory) return { zoneChangeHistory };
     const searched = parseSearchedPlayerQualifier(c, parseZoneRef);
     if (searched) return searched;
     const votedFor = parseVotedForQualifier(c, { parsePlayerRef });
@@ -2918,12 +2920,13 @@ function isSingleIndefinite(ref: ObjectRef): boolean {
     && !JSON.stringify(ref.filter).includes('"anyOf"');
 }
 
+const CONDITION_GRAMMAR: ConditionGrammar = {
+  parseAmount, parseComparison, parseCount, parseCounterSpec, parseFilter, parseObjectRef,
+  parsePlayerRef, parsePossessivePlayer, parsePossessiveObject, parseZoneRef, parseAtomic: parseAtomicCondition,
+};
+
 export function parseCondition(c: Cursor, options?: Pick<ConditionGrammar, "purpose" | "outcomes" | "declaredAttackers">): Condition | null {
-  return parseConditionExpression(c, {
-    ...options,
-    parseAmount, parseComparison, parseCount, parseCounterSpec, parseFilter, parseObjectRef,
-    parsePlayerRef, parsePossessivePlayer, parsePossessiveObject, parseZoneRef, parseAtomic: parseAtomicCondition,
-  });
+  return parseConditionExpression(c, { ...options, ...CONDITION_GRAMMAR });
 }
 
 function parseAtomicCondition(c: Cursor): Condition | null {

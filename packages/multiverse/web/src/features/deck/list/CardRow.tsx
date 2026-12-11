@@ -91,7 +91,9 @@ export function CardRow({ card, quantity = 1, mark, bold, proposedAdd, filterMat
       {change && <span className={proposedAdd ? styles.add : styles.cut} title={change}>
         <span aria-hidden="true">{proposedAdd ? "+" : "−"}</span><span className="visually-hidden">{change}</span>
       </span>}
-      {!!mark?.memories && <span className={styles.marks}><Mark kind="memory" /></span>}
+      {(!!mark?.memories || mark?.unplayable) && <span className={styles.marks}>
+        {mark.unplayable && <Mark kind="unplayable" />}{!!mark.memories && <Mark kind="memory" />}
+      </span>}
       <span className={styles.cost} title="Inspect card (? on a focused row)" onClick={(e) => { e.stopPropagation(); inspect(card); }}>
         <ManaCost cost={card.mana_cost} />
       </span>
