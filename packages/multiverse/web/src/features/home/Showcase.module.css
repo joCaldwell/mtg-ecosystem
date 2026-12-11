@@ -25,15 +25,16 @@
   object-fit: cover;
   object-position: center 28%;
 }
-.wall img:only-child { margin-left: 12%; mask-image: linear-gradient(90deg, transparent, black 33%); }
 .wall::after {
   content: "";
   position: absolute;
   inset: 0;
   backdrop-filter: blur(var(--art-editor-blur)) saturate(1.4);
   background: var(--scrim);
-  mask-image: linear-gradient(90deg, black 10%, var(--art-caption-scrim) 34%, transparent 69%),
-    linear-gradient(transparent 36%, black 86%);
+  /* Keep the shade near the deck title as the centered content stops growing. */
+  mask-image: radial-gradient(ellipse 40% 46% at max(13%, 50% - var(--page-wide) / 2.7) 46%,
+      black 12%, var(--art-caption-scrim) 44%, transparent 100%),
+    linear-gradient(transparent 40%, black 86%);
 }
 .top, .heading, .actions, .meta, .commanders {
   display: flex;
@@ -124,7 +125,6 @@
   .commanders { font-size: var(--text-md); }
   .actions { margin-top: var(--s-4); }
   .wall { height: 38rem; }
-  .wall img:only-child { margin: 0; mask-image: none; }
   .wall::after {
     backdrop-filter: none;
     mask-image: linear-gradient(black, transparent 22%, var(--art-overlay-text) 46%, black);
