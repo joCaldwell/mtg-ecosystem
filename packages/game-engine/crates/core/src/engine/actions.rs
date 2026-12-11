@@ -375,6 +375,8 @@ fn top_has_target_domain(txn: &RulesTxn) -> Result<bool, String> {
             &source,
             Some(top.source_id()?),
             top.selected_additional_costs.as_deref().unwrap_or_default(),
+            // CR 603.3d: a modal trigger's mode targets read its binding too.
+            top.kind.event_binding().ok(),
         );
     }
     let program = txn.program_for(top)?;
@@ -660,7 +662,7 @@ fn validate_activation(
     let source = txn.color_layer(object)?;
     if !match &ability.modal {
         // CR 700.2a: a modal ability needs one selection with legal targets.
-        Some(modal) => txn.modal_has_selection(modal, player, &source, Some(object), &[])?,
+        Some(modal) => txn.modal_has_selection(modal, player, &source, Some(object), &[], None)?,
         None => txn.has_target_domain(
             &ability.program,
             player,
