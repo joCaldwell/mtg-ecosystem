@@ -205,10 +205,11 @@ fn suspend_from_hand_and_resolving_spell() {
         ),
         (
             record!("1732cd31-1393-426f-a2fe-9b6b3f27136b"),
-            "any; 0H Durkwood Baloth; 0B Forest; libs Island*7",
+            "any; 0H Durkwood Baloth; 0B Forest; 0H Reality Ripple; 0B Island*2; libs Island*7",
             "pay 1",
             "to_turn 0; to_turn 0; to_turn 0; to_turn 0",
-            "chk has_kw 0=haste; settle_stack; chk zone 0=B; chk has_kw 0=haste",
+            "chk has_kw 0=haste; settle_stack; chk zone 0=B; chk has_kw 0=haste; \
+             play 2 t=0 pay=3,4 check; chk phased 0=y; to_turn 0; chk phased 0=n; chk no_kw 0=haste",
         ),
         (
             record!("1773c4e8-dc08-482a-9f26-30ef96c5b200"),
@@ -218,7 +219,10 @@ fn suspend_from_hand_and_resolving_spell() {
             "settle_stack; chk zone 0=E; chk ctr 0:time=3",
         ),
     ] {
-        let mut g = setup(&[card], board);
+        let mut g = setup(
+            &[card, record!("504d5c29-7c37-4c31-8549-2a49eeef74c8")],
+            board,
+        );
         exec(&mut g, "req; exile_hand 0");
         exec(&mut g, payment);
         exec(&mut g, "req; chk zone 0=E");

@@ -756,7 +756,9 @@ impl Walk<'_, '_, '_> {
             ) => {
                 let mut live = recipients.iter().filter_map(|id| txn.current(*id).ok());
                 Some(match (live.next(), live.next()) {
-                    (Some(o), None) => {
+                    // CR 702.26f: phasing preserves the incarnation but
+                    // ends a duration tracking the absent permanent.
+                    (Some(o), None) if o.zone == Zone::Stack || txn.duration_battlefield(o.id) => {
                         query::matches_pred(&txn.object_facts(o), *controller, filter) == Tri::Yes
                     }
                     _ => false,

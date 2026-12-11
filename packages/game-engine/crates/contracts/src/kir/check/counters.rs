@@ -152,13 +152,7 @@ impl VerbDesc for Counters {
                     capabilities(&part.counter, &part.amount, out);
                 }
             }
-            Verb::RemoveCounters {
-                counter: CounterKind::Lore,
-                ..
-            } => {
-                out.insert(Capability::SagaV1);
-            }
-            Verb::RemoveCounters { .. } => {}
+            Verb::RemoveCounters { counter, .. } => counter_capabilities(counter, out),
             _ => foreign(verb),
         }
     }
@@ -245,6 +239,14 @@ impl Walk<'_, '_> {
 
 /// CR 122.1.
 pub(super) fn capabilities(counter: &CounterKind, amount: &Amount, out: &mut BTreeSet<Capability>) {
+    counter_capabilities(counter, out);
+    if amount.is_announced_x() {
+        out.insert(Capability::AnnouncedXEffectsV1);
+    }
+}
+
+/// CR 122.1: placement and removal both require support for the counter kind.
+pub(crate) fn counter_capabilities(counter: &CounterKind, out: &mut BTreeSet<Capability>) {
     match counter {
         CounterKind::PlusOnePlusOne => {
             out.insert(Capability::PlusOneCountersV1);
@@ -271,8 +273,5 @@ pub(super) fn capabilities(counter: &CounterKind, amount: &Amount, out: &mut BTr
         CounterKind::Named { .. } => {
             out.insert(Capability::NamedCountersV1);
         }
-    }
-    if amount.is_announced_x() {
-        out.insert(Capability::AnnouncedXEffectsV1);
     }
 }

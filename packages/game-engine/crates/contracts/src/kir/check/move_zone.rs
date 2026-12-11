@@ -418,8 +418,14 @@ impl Walk<'_, '_> {
             {
                 Ok(Tiers::EXECUTES)
             }
+            // CR 400.7h: finding the cast spell does not retire its stack
+            // entry. Only the announced spell target path handles that move.
             (
-                SetExpr::LiveResult { .. } | SetExpr::Revealed { .. },
+                SetExpr::LiveResult {
+                    zone: ResultZone::Battlefield | ResultZone::Exile,
+                    ..
+                }
+                | SetExpr::Revealed { .. },
                 Destination::Exile { .. } | Destination::OwnerHand | Destination::OwnerGraveyard,
             ) => Ok(Tiers::EXECUTES),
             // CR 401.4, 400.7: a move into a library never mixes cards

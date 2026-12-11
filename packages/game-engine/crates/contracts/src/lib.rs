@@ -2994,8 +2994,11 @@ impl Definition {
         if self.face_down.is_some() {
             set.insert(Capability::FaceDownCastV1);
         }
-        if self.hand_exile.is_some() {
+        if let Some(action) = &self.hand_exile {
             set.insert(Capability::HandExileV1);
+            if let HandExiled::WithCounters { counter, .. } = &action.exiled {
+                kir::counter_capabilities(counter, &mut set);
+            }
         }
         if let Some(action) = &self.opening_hand_action {
             set.insert(Capability::OpeningHandActionV1);
