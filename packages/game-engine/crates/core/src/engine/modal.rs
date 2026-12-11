@@ -15,9 +15,6 @@ use chosen_cost::{ChosenFunding, FundingVerdict};
 use costs::SpellCostChoices;
 use mtg_contracts::{ChosenObjectCost, ModalSpell};
 
-/// The announced mode indices in printed order and each mode's printed line.
-type AnnouncedModes = (Vec<u8>, Vec<String>);
-
 impl RulesTxn {
     #[inline]
     pub(super) fn modal_has_selection(
@@ -58,7 +55,7 @@ impl RulesTxn {
     pub(super) fn announced_modes(
         &self,
         entry: &StackInstance,
-    ) -> Result<Option<AnnouncedModes>, String> {
+    ) -> Result<Option<(Vec<u8>, Vec<String>)>, String> {
         announced_modes(self, entry)
     }
 
@@ -441,7 +438,7 @@ fn mode_label(modal: &ModalSpell, definition: &Definition, index: usize) -> Stri
 fn announced_modes(
     txn: &RulesTxn,
     entry: &StackInstance,
-) -> Result<Option<AnnouncedModes>, String> {
+) -> Result<Option<(Vec<u8>, Vec<String>)>, String> {
     let Some(key) = entry.mode_mask else {
         return Ok(None);
     };
