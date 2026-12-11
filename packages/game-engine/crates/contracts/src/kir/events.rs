@@ -605,6 +605,7 @@ impl EventPattern {
                 }
             ),
             Role::DrawingPlayer => matches!(event, Self::Draws { .. }),
+            Role::TargetingPlayer => matches!(event, Self::BecomesTarget { .. }),
             Role::DefendingPlayer => matches!(
                 event,
                 Self::Attacks { .. } | Self::AttacksUnblocked { .. } | Self::BecomesBlocked { .. }

@@ -1945,6 +1945,11 @@
             "const": "active_player",
             "description": "CR 102.1, 500: the player whose beginning step triggered the ability.",
             "type": "string"
+          },
+          {
+            "const": "targeting_player",
+            "description": "CR 115.1, 603.2: the controller of the spell or ability that made the\ntriggering object its target.",
+            "type": "string"
           }
         ]
       },
@@ -9456,6 +9461,11 @@
           {
             "const": "active_player",
             "description": "CR 102.1, 500: the player whose beginning step triggered the ability.",
+            "type": "string"
+          },
+          {
+            "const": "targeting_player",
+            "description": "CR 115.1, 603.2: the controller of the spell or ability that made the\ntriggering object its target.",
             "type": "string"
           }
         ]
@@ -18179,6 +18189,11 @@
             "const": "active_player",
             "description": "CR 102.1, 500: the player whose beginning step triggered the ability.",
             "type": "string"
+          },
+          {
+            "const": "targeting_player",
+            "description": "CR 115.1, 603.2: the controller of the spell or ability that made the\ntriggering object its target.",
+            "type": "string"
           }
         ]
       },
@@ -26163,6 +26178,11 @@
           {
             "const": "active_player",
             "description": "CR 102.1, 500: the player whose beginning step triggered the ability.",
+            "type": "string"
+          },
+          {
+            "const": "targeting_player",
+            "description": "CR 115.1, 603.2: the controller of the spell or ability that made the\ntriggering object its target.",
             "type": "string"
           }
         ]
@@ -42107,6 +42127,11 @@
           {
             "const": "active_player",
             "description": "CR 102.1, 500: the player whose beginning step triggered the ability.",
+            "type": "string"
+          },
+          {
+            "const": "targeting_player",
+            "description": "CR 115.1, 603.2: the controller of the spell or ability that made the\ntriggering object its target.",
             "type": "string"
           }
         ]

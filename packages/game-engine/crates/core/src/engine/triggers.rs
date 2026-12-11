@@ -1406,6 +1406,7 @@ impl TriggerEventWitness {
             (Self::SpellCopied { copy }, Role::Caster) => Some(copy.copier),
             (Self::LandPlayed { player, .. }, Role::Caster) => Some(*player),
             (Self::CardDrawn { player, .. }, Role::DrawingPlayer) => Some(*player),
+            (Self::BecameTarget { actor, .. }, Role::TargetingPlayer) => Some(*actor),
             (Self::CreatureAttacked { attacker, .. }, Role::AttackingPlayer) => {
                 Some(attacker.controller)
             }
