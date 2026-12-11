@@ -573,31 +573,51 @@ fn token_creator_oracle_id<'t>(
     txn: &'t RulesTxn,
     mut token: &'t tokens::TokenIdentity,
 ) -> Result<Option<String>, String> {
-    // Earlier tokens only, so the walk ends; iterative for long chains.
-    loop {
+    // Each step reads another token identity; a consistent state never
+    // repeats one, so a longer walk is a corrupt state, not a creator.
+    for _ in 0..=txn.state.rules.tokens.len() {
         let next = match &token.spec {
             tokens::TokenTemplate::Created(_) | tokens::TokenTemplate::Predefined { .. } => {
-                let Some(origin) = &token.origin else {
+                let (Some(origin), Some(recipe)) = (&token.origin, token.spec.creation_recipe())
+                else {
                     return Ok(None);
                 };
+                // CR 113.10a: a granted ability's key is its holder's, whose
+                // card does not print the recipe; only the printing program
+                // names a creator.
+                if !tokens::creator_program_holds(txn, Some(origin), &mut |program| {
+                    tokens::matches_origin_recipe(program, origin, &recipe)
+                })? {
+                    return Ok(None);
+                }
                 match txn.state.rules.tokens.get(&origin.key.card) {
                     Some(maker) if maker.spec.copied_oracle_id().is_none() => maker,
                     _ => return key_oracle_id(txn, origin.key),
                 }
             }
+            // CR 707.2, 707.3: a copy of values a recipe token had names
+            // that token's creator, through any copy effect it had.
             tokens::TokenTemplate::TokenCopy {
                 original,
                 original_face_down: false,
-                original_copy: None,
+                original_copy,
                 copied_oracle_id: None,
-            } => match txn.state.rules.tokens.get(&original.card) {
-                Some(prior) => prior,
-                None => return Ok(None),
-            },
+            } => {
+                let values = match original_copy {
+                    None => original.card,
+                    Some(CopiedValues::Card { key, .. }) => key.card,
+                    Some(CopiedValues::FaceDown { .. }) => return Ok(None),
+                };
+                match txn.state.rules.tokens.get(&values) {
+                    Some(prior) => prior,
+                    None => return Ok(None),
+                }
+            }
             _ => return Ok(None),
         };
         token = next;
     }
+    Err("token creator walk exceeds the token history".into())
 }
 
 fn card_oracle_id(txn: &RulesTxn, card: Option<CardId>) -> Result<Option<String>, String> {
