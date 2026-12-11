@@ -206,6 +206,7 @@ pub use events::*;
 pub use trace::*;
 mod battlefield_entry;
 mod designations;
+mod emblems;
 mod linked_returns;
 pub use designations::RuleTriggeredAbility;
 pub mod replacement;

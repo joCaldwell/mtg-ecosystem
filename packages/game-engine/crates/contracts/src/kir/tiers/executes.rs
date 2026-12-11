@@ -1363,7 +1363,8 @@ fn triggered(d: &Definition, a: &TriggeredAbility) -> Result<(), String> {
             kind,
             CardKind::Instant | CardKind::Sorcery | CardKind::Planeswalker
         ),
-        FunctioningZone::Hand | FunctioningZone::Any => false,
+        // CR 114.4: only an emblem's ability functions in the command zone.
+        FunctioningZone::Hand | FunctioningZone::Any | FunctioningZone::Command => false,
     };
     if a.functioning_zone != zone || !source_kind {
         return cell("trigger", format!("{key}:source"));
@@ -2428,6 +2429,15 @@ pub(crate) fn surfaces(d: &Definition) -> Result<(), String> {
     }
     for a in &d.static_abilities {
         a.validate_static(d)?;
+    }
+    // CR 114.4: an emblem's static is checked as the same static of its
+    // creator on the battlefield would be.
+    for a in d.emblem_statics() {
+        crate::StaticAbility {
+            functioning_zone: FunctioningZone::Battlefield,
+            effect: a.effect.clone(),
+        }
+        .validate_static(d)?;
     }
     activation_surfaces(d)?;
     u32::try_from(d.triggered.len()).map_err(|_| "trigger ability index limit")?;

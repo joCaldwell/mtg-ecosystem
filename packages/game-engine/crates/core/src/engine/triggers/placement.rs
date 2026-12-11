@@ -329,8 +329,9 @@ fn enqueue_trigger(
         EffectiveTriggerAbility::Intrinsic { .. } | EffectiveTriggerAbility::Granted { .. } => {
             !matches!(occurrence, TriggerOccurrenceId::ManaSpent(_))
         }
-        // A game rule's trigger has no source object.
-        EffectiveTriggerAbility::Rule { .. } => false,
+        // A game rule's or an emblem's trigger has no source object; an
+        // emblem's owner controls it (CR 109.4c).
+        EffectiveTriggerAbility::Rule { .. } | EffectiveTriggerAbility::Emblem { .. } => false,
     };
     if controlled_by_source
         && source_facts
@@ -616,7 +617,8 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                     .ok_or("stack ID resource limit")?;
                 let targeted = match trigger.ability {
                     EffectiveTriggerAbility::Intrinsic { .. }
-                    | EffectiveTriggerAbility::Granted { .. } => {
+                    | EffectiveTriggerAbility::Granted { .. }
+                    | EffectiveTriggerAbility::Emblem { .. } => {
                         let ability = txn.effective_trigger(trigger.source_key, trigger.ability)?;
                         !ability.program.targets.is_empty() || ability.modal.is_some()
                     }
@@ -642,7 +644,8 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                             |o| o.transforms,
                         )
                     }
-                    EffectiveTriggerAbility::Rule { .. } => 0,
+                    EffectiveTriggerAbility::Rule { .. }
+                    | EffectiveTriggerAbility::Emblem { .. } => 0,
                 };
                 txn.rules_mut().stack.push(StackInstance {
                     target_update: None,

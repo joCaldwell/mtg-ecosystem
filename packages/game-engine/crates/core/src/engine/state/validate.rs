@@ -475,6 +475,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     txn.validate_control_state()?;
     txn.validate_hideaway_links()?;
     txn.validate_tokens_state()?;
+    txn.validate_emblems_state()?;
     txn.validate_counter_placement_state()?;
     txn.validate_mana_uses()?;
     txn.validate_activation_uses()?;

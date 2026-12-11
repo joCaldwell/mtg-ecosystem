@@ -44,6 +44,30 @@ impl VerbDesc for Player {
                 result: PlayerResult::Wins,
             } => walk.single_player(player),
             Verb::GameResult { player, .. } => walk.player(player),
+            // CR 114.4: each ability functions in the command zone.
+            Verb::CreateEmblem {
+                player,
+                triggered,
+                statics,
+            } => {
+                walk.player(player)?;
+                if triggered.is_empty() && statics.is_empty() {
+                    return kind("emblem with no ability");
+                }
+                if !triggered
+                    .iter()
+                    .all(crate::kir::statics::emblem_triggered_supported)
+                {
+                    return kind("emblem triggered ability");
+                }
+                if !statics
+                    .iter()
+                    .all(crate::kir::statics::emblem_static_supported)
+                {
+                    return kind("emblem static ability");
+                }
+                Ok(())
+            }
             Verb::AddPhases { .. } => Ok(()),
             _ => foreign(verb),
         }
@@ -94,7 +118,7 @@ impl VerbDesc for Player {
                     Verb::SetDesignation { .. } => unaudited("designation holder"),
                     // CR 104.2b, 104.3e: any denoted player; the core reads "can't
                     // win" and "can't lose" where the result lands.
-                    Verb::GameResult { .. } => Ok(()),
+                    Verb::GameResult { .. } | Verb::CreateEmblem { .. } => Ok(()),
                     // CR 500.8: one or more whole combat or main phases.
                     Verb::AddPhases { phases, .. } if !phases.is_empty() => Ok(()),
                     Verb::AddPhases { .. } => kind("no phase added"),
@@ -157,6 +181,9 @@ impl VerbDesc for Player {
                 }
             }
             Verb::GameResult { .. } | Verb::AddPhases { .. } => {}
+            Verb::CreateEmblem { .. } => {
+                out.insert(Capability::EmblemsV1);
+            }
             _ => foreign(verb),
         }
     }

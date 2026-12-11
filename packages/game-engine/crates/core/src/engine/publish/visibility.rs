@@ -1072,7 +1072,7 @@ fn visible_trigger_ability<
     O: for<'a> From<&'a publish::StoredObjectHandle>,
     E: for<'a> From<&'a HandleId<b'e'>>,
 >(
-    _txn: &RulesTxn,
+    txn: &RulesTxn,
     ability: EffectiveTriggerAbility,
     grantor: Option<&actions::GrantorFacts>,
     viewer: PlayerId,
@@ -1101,6 +1101,9 @@ fn visible_trigger_ability<
         EffectiveTriggerAbility::Followup { .. } => VisibleTriggerAbility::Followup {},
         EffectiveTriggerAbility::Rule { ability } => VisibleTriggerAbility::Rule {
             label: ability.label().into(),
+        },
+        EffectiveTriggerAbility::Emblem { emblem, .. } => VisibleTriggerAbility::Emblem {
+            label: txn.emblem_line(txn.emblem(emblem)?)?.into(),
         },
     })
 }

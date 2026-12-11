@@ -27,6 +27,7 @@ pub(crate) use continuous::change_op;
 pub(crate) use exile::exile_until_cast;
 pub(crate) use gain_abilities::keyword as gained_keyword;
 pub(crate) use install::{cast_keyword_name, cast_keyword_operands};
+mod emblem;
 mod for_each;
 mod gain_abilities;
 mod game_result;
@@ -1714,6 +1715,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::Discard(action) => discard::lower(cx, action),
         E::Variant99(life) => life::lower(cx, life),
         E::Variant104(result) => game_result::lower(cx, result),
+        E::GetEmblem(e) => {
+            reads_only(s, &["who", "abilities"])?;
+            emblem::lower(cx, e)
+        }
         E::AddPhases(phases) => add_phases::lower(cx, phases),
         E::Sacrifice(action) => sacrifice::lower(cx, action),
         E::Damage(action) => damage::lower(cx, action),
@@ -1877,7 +1882,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::FlipCoin(_)
         | E::ChooseRandom(_)
         | E::LoseCounters(_)
-        | E::GetEmblem(_)
         | E::DeclareTarget(_)
         | E::ChooseFriendOrFoe(_)
         | E::Color(_)

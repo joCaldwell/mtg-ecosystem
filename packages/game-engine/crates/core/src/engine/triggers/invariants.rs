@@ -208,8 +208,8 @@ fn validate_trigger_source(
             Some(txn.effective_trigger(key, ability)?)
         }
         EffectiveTriggerAbility::Followup { .. } => None,
-        EffectiveTriggerAbility::Rule { .. } => {
-            return Err("object source on a rule trigger".into());
+        EffectiveTriggerAbility::Rule { .. } | EffectiveTriggerAbility::Emblem { .. } => {
+            return Err("object source on a rule or emblem trigger".into());
         }
     };
     // The source facts are refreshed as last known on departure (CR
@@ -2263,6 +2263,9 @@ fn effective_trigger(
             grant,
         )
         .map(std::borrow::Cow::Borrowed),
+        EffectiveTriggerAbility::Emblem { emblem, index } => txn
+            .emblem_trigger(emblem, index)
+            .map(std::borrow::Cow::Borrowed),
         EffectiveTriggerAbility::Followup { .. } | EffectiveTriggerAbility::Rule { .. } => {
             Err("trigger has no intrinsic definition".into())
         }

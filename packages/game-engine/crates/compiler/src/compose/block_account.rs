@@ -1031,6 +1031,7 @@ fn admitted_effect(effect: &ast::Effect) -> bool {
         _ => matches!(
             effect,
             E::AddMana(_)
+                | E::GetEmblem(_)
                 | E::AdditionalLandPlays(_)
                 | E::Amass(_)
                 | E::Become(_)

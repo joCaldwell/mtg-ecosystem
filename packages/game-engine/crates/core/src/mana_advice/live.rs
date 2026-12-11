@@ -552,6 +552,8 @@ fn functions_in(functioning: FunctioningZone, zone: &Zone) -> bool {
         FunctioningZone::Stack => *zone == Zone::Stack,
         FunctioningZone::Hand => matches!(zone, Zone::Hand { .. }),
         FunctioningZone::Any => true,
+        // CR 114.4: only an emblem's abilities, never an object's.
+        FunctioningZone::Command => false,
     }
 }
 

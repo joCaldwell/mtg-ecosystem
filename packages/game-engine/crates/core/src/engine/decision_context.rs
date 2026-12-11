@@ -123,6 +123,12 @@ fn trigger_source_label(
     use std::borrow::Cow;
     let (key, index, is_static) = match ability {
         EffectiveTriggerAbility::Rule { ability } => return Some(Cow::Borrowed(ability.label())),
+        EffectiveTriggerAbility::Emblem { emblem, .. } => {
+            return txn
+                .emblem_line(txn.emblem(emblem).ok()?)
+                .ok()
+                .map(Cow::Borrowed);
+        }
         EffectiveTriggerAbility::Intrinsic { index } => (key?, index, false),
         // CR 113.7a: a granted trigger is labelled by its granting line,
         // read from the grantor values its identity names.

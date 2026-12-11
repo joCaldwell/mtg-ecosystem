@@ -142,6 +142,11 @@ pub enum VisibleTriggerAbility<O = ObjectHandle, E = EffectHandle> {
     Rule {
         label: String,
     },
+    /// CR 114.4: an emblem's triggered ability, labelled by the line that
+    /// created the emblem.
+    Emblem {
+        label: String,
+    },
 }
 impl<O, E> VisibleTriggerAbility<O, E> {
     pub fn map_handles<T, F>(
@@ -173,6 +178,7 @@ impl<O, E> VisibleTriggerAbility<O, E> {
             },
             Self::Followup {} => VisibleTriggerAbility::Followup {},
             Self::Rule { label } => VisibleTriggerAbility::Rule { label },
+            Self::Emblem { label } => VisibleTriggerAbility::Emblem { label },
         }
     }
 }

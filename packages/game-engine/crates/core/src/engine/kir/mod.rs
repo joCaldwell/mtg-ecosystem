@@ -221,6 +221,10 @@ fn execute_kernel(
             txn.designate_player(&frame, designation, &holder)?;
             txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
         }
+        Verb::CreateEmblem { ref player, .. } => {
+            txn.create_emblems(&frame, player, &verb)?;
+            txn.finish_instruction(frame, InstructionOutcome::Effect { actual: None })
+        }
         Verb::GameResult { player, result } => {
             txn.kernel_game_result(frame, &player, result, source_block)
         }

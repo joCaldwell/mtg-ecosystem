@@ -1082,6 +1082,14 @@ pub enum Verb {
         player: PlayerExpr,
         result: PlayerResult,
     },
+    /// CR 114.1-4: `player` gets an emblem with these abilities, which
+    /// function in the command zone. It is no object a filter matches
+    /// (CR 114.5); its triggers' programs are found by the instruction path.
+    CreateEmblem {
+        player: PlayerExpr,
+        triggered: Vec<crate::TriggeredAbility>,
+        statics: Vec<crate::StaticAbility>,
+    },
     /// CR 500.8: `phases`, in order, directly after the current phase.
     /// With `during`, only while the current phase is of that kind ("after
     /// this main phase"); otherwise nothing is added.
@@ -1334,6 +1342,7 @@ impl Verb {
             | Self::GainLife { .. }
             | Self::LoseLife { .. }
             | Self::GameResult { .. }
+            | Self::CreateEmblem { .. }
             | Self::SetDesignation { .. }
             | Self::AddPhases { .. }
             | Self::Discard { .. } => F::Player,
