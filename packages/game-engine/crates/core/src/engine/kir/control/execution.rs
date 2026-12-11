@@ -905,11 +905,9 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             txn.install_kernel(task);
         }
         Node::ForEach {
-            var,
             over: Domain::Players { .. },
-            body,
             ..
-        } if task.path.is_empty() && mtg_contracts::kir::distributes_player_actions(*var, body) => {
+        } if txn.player_action_scope(&task.child(0))?.is_some() => {
             // CR 608.2e: schedule the actions, then bind each player when
             // the action is evaluated. A Seq child advances the action
             // address only after its earlier siblings have completed.

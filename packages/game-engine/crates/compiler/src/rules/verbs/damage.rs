@@ -9,6 +9,50 @@ pub(super) fn lower(
     lower_damage(cx, damage)
 }
 
+/// CR 603.12, 608.2h, 614.15: choose the damage amount using the
+/// paid permanent's last characteristics, keeping one announced target.
+pub(super) fn replacement(
+    cx: &mut StepCx<'_>,
+    action: &ast::EffectSelfReplacement,
+) -> Result<Instruction, Failure> {
+    let original =
+        compose::control::doubled_damage(action).ok_or_else(|| step("damage", "replacement"))?;
+    let ast::Condition::IsFilter(test) = action.condition.as_ref() else {
+        return Err(step("damage", "replacement_condition"));
+    };
+    let object = referent::resolve(cx, &test.what)?;
+    if test.time.is_none()
+        || !matches!(
+            object,
+            Ref::EventObject {
+                role: kir::EventObjectRole::Sacrificed
+            }
+        )
+    {
+        return Err(step("damage", "replacement_subject"));
+    }
+    let filter = crate::operands::lower_object_filter(&test.filter, PlayerExpr::you(cx.context))?;
+    let Instruction::Kernel { node, source_block } = lower_step(cx, original)?;
+    let mut doubled = node.clone();
+    let kir::Node::Do(Verb::Damage { hits, .. }) = &mut doubled else {
+        return Err(step("damage", "replacement_body"));
+    };
+    for hit in hits {
+        hit.amount = Amount::Times {
+            factor: 2.into(),
+            of: Box::new(hit.amount.clone()),
+        };
+    }
+    Ok(Instruction::Kernel {
+        node: kir::Node::If {
+            condition: kir::Cond::Satisfies { object, filter },
+            then: Box::new(doubled),
+            otherwise: Some(Box::new(node)),
+        },
+        source_block,
+    })
+}
+
 /// CR 120.3, 608.2h: "each [object] deals ..." is dealt by every member,
 /// each its own source with its own amount and recipients, all in one
 /// simultaneous event. The member is bound while the instruction lowers,

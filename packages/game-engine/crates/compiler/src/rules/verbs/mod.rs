@@ -370,6 +370,12 @@ fn pilot_object(cx: &mut StepCx<'_>, object: &ast::ObjectRef) -> Result<Ref, Fai
                 role: kir::StepRole::Objects,
             })
         }
+        ast::ObjectRef::Related(_)
+            if crate::references::object(object).and_then(|r| r.event_object_role())
+                == Some(kir::EventObjectRole::Sacrificed) =>
+        {
+            referent::resolve(cx, object)
+        }
         _ => Err(operand("object", variant(object))),
     }
 }
@@ -1752,6 +1758,7 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         E::AddPhases(phases) => add_phases::lower(cx, phases),
         E::Sacrifice(action) => sacrifice::lower(cx, action),
         E::Damage(action) => damage::lower(cx, action),
+        E::SelfReplacement(action) => damage::replacement(cx, action),
         E::PutCounters(action) => counters::lower(cx, action),
         E::Exile(action) => exile::lower(cx, action),
         E::ReturnToHand(action) => return_to_hand::lower(cx, action),
@@ -1932,7 +1939,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::SetDayNight(_)
         | E::Attach(_)
         | E::Unattach(_)
-        | E::SelfReplacement(_)
         | E::OptionalGroup(_)
         | E::RepeatProcess(_)
         | E::VillainousChoice(_)

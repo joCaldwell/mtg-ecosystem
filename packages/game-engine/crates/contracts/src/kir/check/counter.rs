@@ -132,6 +132,17 @@ impl Walk<'_, '_> {
     fn audit_copy_count(&self, amount: &Amount) -> Result<(), KirError> {
         match amount {
             Amount::History { .. } => Ok(()),
+            // CR 107.3i: only the spell's own cast trigger uses its X
+            // here. Operand checking proves the cost announces it.
+            value
+                if value.is_announced_x()
+                    && self
+                        .env
+                        .event
+                        .is_some_and(|event| event.pattern().casts_source()) =>
+            {
+                Ok(())
+            }
             Amount::Difference {
                 minuend,
                 subtrahend,
