@@ -1340,18 +1340,3 @@ fn prevention_capabilities(prevention: &ResolvedPrevention, out: &mut BTreeSet<C
         PreventionShield::Next { .. } => Capability::DamageBudgetPreventionV1,
     });
 }
-
-/// Whether a filter reads its source object: names it, or reads the
-/// choice it made on entry. A resolved prevention or combat class outlives
-/// its stack object, so it has no source to read: such an atom at any depth
-/// is unaudited.
-fn names_object(filter: &Pred) -> bool {
-    filter.0.iter().any(|atom| match atom {
-        Atom::Is { .. }
-        | Atom::IsNot { .. }
-        | Atom::SourceChosenColor {}
-        | Atom::SourceChosenCreatureType {} => true,
-        Atom::AnyOf { alternatives } => alternatives.iter().any(names_object),
-        _ => false,
-    })
-}

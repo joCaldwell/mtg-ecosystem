@@ -1,7 +1,7 @@
 /* Design tokens. Every colour, size and radius in the UI comes from here;
    component CSS never states a raw value. See web/DESIGN.md for the rules.
 
-   The Plate identity: true black, one solid hairline on raised surfaces, a
+   The Plate identity: true black, borderless panels, a
    real type scale, and card art matted at its own size. Colour carries
    meaning and nothing else:
      add    (green)  — a card coming in; a rule that passes; an accept
@@ -32,6 +32,7 @@
   --line-strong: rgba(255, 255, 255, 0.11);
   /* Translucent so fields remain distinct on both black and raised panels. */
   --field-bg: rgba(255, 255, 255, 0.067);
+  --field-focus-bg: rgba(255, 255, 255, 0.1);
   --control-line: transparent;
   --line-hover: rgba(255, 255, 255, 0.18);
   --scrollbar: #757575; /* 4.6:1 against the black scrollbar track. */
@@ -104,9 +105,11 @@
   --indicator: var(--brand);
   --curve-bar: var(--brand);
   --type-bar: var(--brand-deep);
+  /* Keep the gold close to the title even on ultrawide displays. */
   --deck-title-wash: linear-gradient(111deg,
     color-mix(in srgb, var(--brand) 19%, transparent),
-    color-mix(in srgb, var(--brand-deep) 12%, transparent) 48%, transparent 78%);
+    color-mix(in srgb, var(--brand-deep) 12%, transparent) min(40%, 400px),
+    transparent min(70%, 960px));
 
   --action: var(--brand);
   --action-hover: color-mix(in srgb, var(--action) 68%, white);
@@ -306,6 +309,7 @@
   /* A toast's message beside its actions before they wrap below it. */
   --toast-message-min: 10ch;
   --toast-message-max: 440px;
+  --toolbar-add-min: 248px;
   --toolbar-add-w: 300px;
   /* The add field's results: wide enough for the key hints and the colour
      scope on one footer line. */
@@ -388,13 +392,14 @@
   --art-editor-width: 626px;
   --art-editor-pair-width: 760px;
   --art-editor-blur: 34px;
-  --art-editor-wash-opacity: 0.2;
+  --art-editor-wash-filter: blur(72px) saturate(1.4);
+  --art-editor-wash-opacity: 0.32;
   --art-editor-mask: linear-gradient(90deg, transparent,
     rgb(0 0 0 / 0.15) 10%, rgb(0 0 0 / 0.5) 25%, black 47%);
   --art-editor-scrim: linear-gradient(90deg,
     color-mix(in srgb, var(--bg) 92%, transparent),
-    color-mix(in srgb, var(--bg) 88%, transparent) 37%,
-    color-mix(in srgb, var(--bg) 35%, transparent) 57%,
+    color-mix(in srgb, var(--bg) 88%, transparent) min(37%, 380px),
+    color-mix(in srgb, var(--bg) 35%, transparent) min(57%, 920px),
     transparent 75%);
   --art-editor-bottom: linear-gradient(to bottom,
     transparent 55%, color-mix(in srgb, var(--bg) 8%, transparent) 75%,
@@ -439,8 +444,8 @@
      portalled into that dialog (ui/Popover.tsx), so it stacks within the
      dialog's own layer and needs no higher value. Hover cards sit above
      everything a pointer can be over; toasts above them. */
-  /* Controls and art retain translucent rings. Panels use an opaque border
-     so the edge stays the same colour over black, art and other panels. */
+  /* Dropdowns use fill and shadow. Other floating panels keep an opaque
+     border over changing backgrounds. */
   --edge: 0 0 0 1px rgba(255, 255, 255, 0.12);
   --edge-hover: 0 0 0 1px rgba(255, 255, 255, 0.22);
   --elevation-1: 0 2px 6px rgba(0, 0, 0, 0.5), 0 16px 40px rgba(0, 0, 0, 0.55);

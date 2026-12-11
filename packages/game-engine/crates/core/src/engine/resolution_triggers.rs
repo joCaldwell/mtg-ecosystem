@@ -1361,7 +1361,8 @@ fn resolution_triggers_in_flight(txn: &RulesTxn) -> BTreeSet<StackId> {
         EffectiveTriggerAbility::Followup { creator } => Some(creator),
         EffectiveTriggerAbility::Intrinsic { .. }
         | EffectiveTriggerAbility::Granted { .. }
-        | EffectiveTriggerAbility::Rule { .. } => None,
+        | EffectiveTriggerAbility::Rule { .. }
+        | EffectiveTriggerAbility::Emblem { .. } => None,
     };
     let rules = &txn.state.rules;
     rules

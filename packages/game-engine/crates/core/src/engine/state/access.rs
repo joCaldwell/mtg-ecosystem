@@ -221,6 +221,14 @@ fn program_for<'a>(
     {
         return Ok(ability.program());
     }
+    if let StackKind::Triggered {
+        ability: EffectiveTriggerAbility::Emblem { emblem, index },
+        ..
+    } = &stack.kind
+    {
+        let ability = txn.emblem_trigger(*emblem, *index)?;
+        return selected(&ability.program, ability.modal.as_ref(), stack.mode_mask);
+    }
     if stack.kind.is_spell() {
         return Ok(spell_program(
             txn.stack_definition(stack)?,
@@ -264,6 +272,10 @@ pub(in crate::engine) fn ability_program<'a>(
                 selected(&ability.program, ability.modal.as_ref(), mask)
             }
             EffectiveTriggerAbility::Rule { ability } => Ok(ability.program()),
+            EffectiveTriggerAbility::Emblem { emblem, index } => {
+                let ability = txn.emblem_trigger(*emblem, *index)?;
+                selected(&ability.program, ability.modal.as_ref(), mask)
+            }
         },
         StackKind::Activated { .. } => {
             let ability = txn.kind_activated(kind, source)?;

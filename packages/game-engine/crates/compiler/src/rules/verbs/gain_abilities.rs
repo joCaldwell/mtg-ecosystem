@@ -82,6 +82,9 @@ pub(super) fn lower(
                     QuotedAbility::Activated(a) => kir::GrantedAbility::Activated(a),
                     QuotedAbility::Triggered(a) => kir::GrantedAbility::Triggered(a),
                     QuotedAbility::Mana(_) => return Err(step("gain-abilities", "quoted:mana")),
+                    QuotedAbility::Static(_) => {
+                        return Err(step("gain-abilities", "quoted:static"));
+                    }
                 },
             });
         } else if let ast::GainedAbility::Keyword(grant) = ability

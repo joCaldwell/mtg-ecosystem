@@ -439,6 +439,9 @@ pub enum Capability {
     /// CR 702.11c, 702.18a: a static rule that the affected players have
     /// hexproof or shroud.
     PlayerKeywordsV1,
+    /// CR 114: a player gets an emblem whose abilities function in the
+    /// command zone.
+    EmblemsV1,
     /// CR 604.3, 613.4a: a characteristic-defining ability that defines the
     /// source's power and/or toughness in every zone.
     CharacteristicPowerToughnessV1,
@@ -646,6 +649,9 @@ pub enum FunctioningZone {
     Graveyard,
     Battlefield,
     Stack,
+    /// CR 114.4: an emblem's abilities, admitted only inside
+    /// `Verb::CreateEmblem`.
+    Command,
     /// Reserved for the source card's own graveyard-move replacement and
     /// characteristic-defining abilities (CR 604.3).
     Any,
@@ -2050,11 +2056,13 @@ impl TriggeredAbility {
 pub enum StepAbility<'a> {
     Granted(&'a kir::GrantedAbility),
     SpellTrigger(&'a TriggeredAbility),
+    /// CR 114.4: a triggered ability of an emblem `Verb::CreateEmblem` makes.
+    EmblemTrigger(&'a TriggeredAbility),
 }
 /// The abilities the instruction `verb` grants, in change order: none
 /// unless it is a grant step (`Definition::grant_steps`).
 pub fn grant_step_abilities(verb: &kir::Verb) -> impl Iterator<Item = StepAbility<'_>> {
-    let trigger = match verb {
+    let triggers = match verb {
         kir::Verb::InstallRule {
             rule:
                 kir::InstallableRule::SpellRule(kir::SpellRule {
@@ -2062,10 +2070,18 @@ pub fn grant_step_abilities(verb: &kir::Verb) -> impl Iterator<Item = StepAbilit
                     ..
                 }),
             ..
-        } => Some(StepAbility::SpellTrigger(ability)),
-        _ => None,
+        } => vec![StepAbility::SpellTrigger(ability)],
+        kir::Verb::CreateEmblem { triggered, .. } => {
+            triggered.iter().map(StepAbility::EmblemTrigger).collect()
+        }
+        _ => vec![],
     };
-    step_grants(verb).map(StepAbility::Granted).chain(trigger)
+    step_grants(verb).map(StepAbility::Granted).chain(triggers)
+}
+/// Whether `verb` is a grant step (`Definition::grant_steps`): it grants
+/// an ability or makes an emblem, whose abilities a step index names.
+fn is_grant_step(verb: &kir::Verb) -> bool {
+    grant_step_abilities(verb).next().is_some() || matches!(verb, kir::Verb::CreateEmblem { .. })
 }
 /// CR 113.10a: the quoted abilities one resolving grant step gives, in
 /// change order.
@@ -2606,7 +2622,7 @@ impl Definition {
             for Instruction::Kernel { node, source_block } in &program.instructions {
                 node.each_node(&mut |node| {
                     if let kir::Node::Do(verb) = node
-                        && grant_step_abilities(verb).next().is_some()
+                        && is_grant_step(verb)
                     {
                         found.push((*source_block, verb));
                     }
@@ -2620,13 +2636,25 @@ impl Definition {
                             programs.extend(a.programs())
                         }
                         StepAbility::Granted(kir::GrantedAbility::Triggered(a))
-                        | StepAbility::SpellTrigger(a) => programs.extend(a.programs()),
+                        | StepAbility::SpellTrigger(a)
+                        | StepAbility::EmblemTrigger(a) => programs.extend(a.programs()),
                         StepAbility::Granted(kir::GrantedAbility::Mana(_)) => {}
                     }
                 }
             }
         }
         steps
+    }
+
+    /// CR 114.4: the static abilities this face's emblem steps give, in
+    /// grant-step order.
+    pub fn emblem_statics(&self) -> impl Iterator<Item = &StaticAbility> {
+        self.grant_steps()
+            .into_iter()
+            .flat_map(|(_, verb)| match verb {
+                kir::Verb::CreateEmblem { statics, .. } => statics.as_slice(),
+                _ => &[],
+            })
     }
 
     /// CR 113.10a: the quoted abilities this face's statics grant, in
@@ -2680,7 +2708,8 @@ impl Definition {
                 .flat_map(|(_, verb)| grant_step_abilities(verb))
                 .filter_map(|ability| match ability {
                     StepAbility::Granted(kir::GrantedAbility::Triggered(a))
-                    | StepAbility::SpellTrigger(a) => Some(a),
+                    | StepAbility::SpellTrigger(a)
+                    | StepAbility::EmblemTrigger(a) => Some(a),
                     _ => None,
                 }),
         );
@@ -2923,7 +2952,7 @@ impl Definition {
         for keyword in &self.keywords {
             set.extend(intrinsic_keyword_capability(*keyword));
         }
-        for ability in &self.static_abilities {
+        for ability in self.static_abilities.iter().chain(self.emblem_statics()) {
             set.insert(ability.effect.capability(self.characteristics.kind));
         }
         for ability in self.granted_activated() {

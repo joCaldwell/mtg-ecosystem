@@ -27,6 +27,8 @@ export interface CardFace {
   loyalty?: string | null;
 }
 export interface TableCard extends CardFace {
+  /** A manual marker from the token catalog, displayed in its owner's command zone. */
+  emblem?: boolean;
   image_small?: string | null;
   image_normal?: string | null;
   image_art_crop?: string | null;
@@ -1646,8 +1648,9 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       obj.owner = obj.controller = seat;
       obj.entered = { turn: f.turn, seat: f.active };
       f.objects[obj.id] = obj;
-      f.zones.battlefield.push(obj.id);
-      log.push({ kind: "token", cards: [obj.oracle_id], count: 1, to: "battlefield", ...(seat ? { target: seat } : {}) });
+      const to = session.cards[obj.oracle_id].emblem ? "command" : "battlefield";
+      f.zones[to].push(obj.id);
+      log.push({ kind: "token", cards: [obj.oracle_id], count: 1, to, ...(seat ? { target: seat } : {}) });
       break;
     }
     case "effect-add": {

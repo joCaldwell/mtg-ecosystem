@@ -45,8 +45,7 @@
   gap: var(--s-1);
 }
 
-/* The deck's own black well, as Box draws it, wide enough for one label column. */
-.work {
+.layout .work {
   gap: var(--s-6);
   padding: var(--s-5);
 }

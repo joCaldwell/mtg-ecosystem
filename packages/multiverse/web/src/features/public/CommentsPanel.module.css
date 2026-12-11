@@ -11,7 +11,6 @@
   border: 0;
   border-radius: var(--r-md);
   background: var(--surface);
-  box-shadow: var(--edge);
   color: var(--faint);
   font: inherit;
   text-align: start;

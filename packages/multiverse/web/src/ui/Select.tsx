@@ -177,7 +177,7 @@ export function Select({ options, value, onChange, placeholder, fitLabel = false
         </span>
         <Chevron />
       </Button>
-      <Popover anchor={anchor} open={shown} onClose={close} fitAnchor className={styles.popover} onMouseDown={(event) => event.preventDefault()}>
+      <Popover data-dropdown anchor={anchor} open={shown} onClose={close} fitAnchor className={styles.popover} onMouseDown={(event) => event.preventDefault()}>
         <div className={listbox.panel}>
           <div
             id={listId}

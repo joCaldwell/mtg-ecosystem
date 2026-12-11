@@ -98,7 +98,10 @@ fn reject_simultaneous_timestamp_order(txn: &RulesTxn) -> Result<(), String> {
         return Ok(());
     }
     // CR 613.7m: one rank at one timestamp is one controller's tie.
-    let rank = |key: StaticKey| txn.current(key.source).map(|o| o.keyword_rank).ok();
+    let rank = |key: StaticKey| {
+        let source = key.source.object().ok()?;
+        txn.current(source).map(|o| o.keyword_rank).ok()
+    };
     for object in txn
         .state
         .rules

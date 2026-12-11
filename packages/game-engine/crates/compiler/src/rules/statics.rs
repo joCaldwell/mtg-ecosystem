@@ -17,6 +17,8 @@ pub(crate) enum QuotedAbility {
     Mana(ManaAbility),
     Activated(mtg_contracts::ActivatedAbility),
     Triggered(mtg_contracts::TriggeredAbility),
+    /// Only an emblem's creation admits it (CR 114.4).
+    Static(Vec<StaticAbility>),
 }
 
 /// Lowers a granted keyword for the recipients of a scope.
@@ -3293,6 +3295,9 @@ fn modify(
                                 }
                                 QuotedAbility::Triggered(ability) => {
                                     GrantedAbility::Triggered(ability)
+                                }
+                                QuotedAbility::Static(_) => {
+                                    return Err(gap("modifier:grant:quoted:static"));
                                 }
                             });
                         }

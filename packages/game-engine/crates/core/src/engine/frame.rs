@@ -413,7 +413,7 @@ fn instruction_cause(
     Ok(BatchCause::Instruction {
         stack_id: frame.stack_id,
         player: entry.controller,
-        source: entry.source_id()?,
+        source: entry.source,
         cursor: frame.cursor,
         source_block,
     })

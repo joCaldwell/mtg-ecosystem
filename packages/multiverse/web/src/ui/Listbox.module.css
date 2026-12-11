@@ -4,14 +4,14 @@
   text-align: left;
   font-weight: normal;
   padding-inline: var(--s-5);
-  border-radius: var(--r-pill);
-  background: transparent;
+  background: var(--select-bg, transparent);
   color: var(--text-soft);
 }
 
+.trigger:focus-visible,
 .trigger[aria-expanded="true"],
 .trigger[aria-expanded]:hover:not(:disabled) {
-  background: var(--raised);
+  background: var(--field-focus-bg);
   color: var(--text);
 }
 
