@@ -136,18 +136,11 @@ impl Walk<'_, '_> {
     }
 
     /// CR 608.2h: the last-known controller of a filtered target, the
-    /// chooser Path to Exile-style text calls "its controller"; or a target
-    /// player, who chooses for their own library (CR 701.23a).
-    pub(super) fn library_target_chooser(&self, chooser: &PlayerExpr) -> bool {
-        match chooser {
-            PlayerExpr::ControllerOf {
-                object: Ref::Target { slot },
-            } => self.target_controller_facts(*slot),
-            PlayerExpr::Is {
-                who: Ref::Target { slot },
-            } => self.target_player(*slot),
-            _ => false,
-        }
+    /// chooser Path to Exile-style text calls "its controller".
+    pub(super) fn target_controller_chooser(&self, chooser: &PlayerExpr) -> bool {
+        matches!(chooser, PlayerExpr::ControllerOf {
+            object: Ref::Target { slot },
+        } if self.target_controller_facts(*slot))
     }
 
     /// CR 115.1: `slot` targets a player, whose library the player searches
