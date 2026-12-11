@@ -19,7 +19,10 @@ export interface TableSettings {
   rows: "auto" | 2 | 3;
   /** Card marks such as commander tax show on table cards (PlaySettings.cardMarks). */
   cardMarks: boolean;
+  /** Recorded effects show as marks on cards and life (PlaySettings.effectMarks). */
+  effectMarks: boolean;
 }
+export type TableDrawer = "notes" | "log" | "effects";
 
 /** Save state shows only once a save has taken this long. */
 const SAVING_AFTER_MS = 600;
@@ -66,12 +69,12 @@ export interface TableBarProps {
   onSettings: (settings: TableSettings) => void;
   toggles: TrackToggles;
   onToggles: (toggles: TrackToggles) => void;
-  drawer: "notes" | "log" | null;
-  onDrawer: (drawer: "notes" | "log" | null) => void;
+  drawer: TableDrawer | null;
+  onDrawer: (drawer: TableDrawer | null) => void;
   act: (action: PlaytestAction) => void;
   rollButton: RefObject<HTMLButtonElement | null>;
   trayOpen: boolean;
-  onDialog: (dialog: null | "roll" | "proliferate" | "hotkeys") => void;
+  onDialog: (dialog: null | "roll" | "proliferate" | "hotkeys" | "effect") => void;
   /** Deals a new game as one undo step. */
   onNewGame: () => void;
   onDrawSeveral: () => void;
@@ -113,6 +116,8 @@ export function PlaytestBar(p: TableBarProps) {
         onClick={() => p.onDrawer(p.drawer === "notes" ? null : "notes")} />
       <TableBarButton icon="log" label="Log" aria-pressed={p.drawer === "log"}
         onClick={() => p.onDrawer(p.drawer === "log" ? null : "log")} />
+      <TableBarButton icon="sparkle" label={`Effects: ${f.effects?.length ?? 0}`} title="Effects" badge={f.effects?.length || undefined}
+        aria-pressed={p.drawer === "effects"} onClick={() => p.onDrawer(p.drawer === "effects" ? null : "effects")} />
       <TableBarRule />
       <Settings {...p} />
       <GameMenu {...p} disabled={!p.live || p.busy} mine={mine} library={library} />
@@ -306,6 +311,8 @@ function Settings(p: TableBarProps) {
         onChange: (value) => p.onSettings({ ...p.settings, rows: value === "2" ? 2 : value === "3" ? 3 : "auto" }) },
       { kind: "switch", id: "card-marks", label: "Card marks", checked: p.settings.cardMarks,
         onToggle: () => p.onSettings({ ...p.settings, cardMarks: !p.settings.cardMarks }) },
+      { kind: "switch", id: "marks", label: "Effect marks on cards and life", checked: p.settings.effectMarks,
+        onToggle: () => p.onSettings({ ...p.settings, effectMarks: !p.settings.effectMarks }) },
       // Day and night are the game's, not a player's (CR 732.1). Like the
       // rule above, a pending save ignores presses rather than dropping focus.
       { kind: "radio", id: "day", label: "Day / night", value: day, options: DAY_NIGHT, disabled: !started,
@@ -335,6 +342,9 @@ function GameMenu(p: TableBarProps & { disabled: boolean; mine: { seat?: number 
       { kind: "separator", id: "rule" },
       { kind: "action", id: "token", label: "Create token…", disabled: p.disabled, onSelect: p.onCreateToken },
       { kind: "action", id: "proliferate", label: "Proliferate…", disabled: p.disabled, onSelect: () => p.onDialog("proliferate") },
+      { kind: "action", id: "effect", label: "Add effect…", disabled: p.disabled, onSelect: () => p.onDialog("effect") },
+      { kind: "action", id: "clear-effects", label: "Clear this turn's effects", disabled: p.disabled || !p.view.session.frame.effects?.some((e) => e.ends === "turn"),
+        onSelect: () => p.act({ type: "effect-clear" }) },
       { kind: "action", id: "draw", label: "Draw several…", keys: ["⇧", "D"], disabled: p.disabled || !p.library, onSelect: p.onDrawSeveral },
       { kind: "action", id: "shuffle", label: "Shuffle library", keys: ["Ctrl", "S"], disabled: p.disabled,
         onSelect: () => p.act({ type: "shuffle", ...p.mine }) },

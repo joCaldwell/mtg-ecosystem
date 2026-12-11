@@ -538,3 +538,12 @@ test("the bar's phase track: Space steps, drawing into Draw and untapping on Unt
   assert.deepEqual(decodeToggles("{"), on);
   assert.deepEqual(decodeToggles('{"draw":false,"skip":true}'), { untap: true, draw: false, skip: true });
 });
+
+test("a recorded effect reaches the shared Effects panel and marks, lit from its source card", () => {
+  const view = table([object("bear", "creature"), object("bolt", "instant")], { battlefield: ["bear"], stack: ["bolt"] }, [opponent(1)]);
+  view.session.frame.effects = [{ id: "e", text: "+3/+3", source: { oracle_id: "instant", id: "bolt" }, controller: 0, cards: ["bear"], seats: [1],
+    ends: "turn", tone: "good" }];
+  const [effect] = buildModel(view, options).effects!;
+  assert.deepEqual([effect!.source.name, effect!.source.id, effect!.affects, effect!.cards, effect!.seats, effect!.mark],
+    ["Test Instant", "bolt", "Test Creature, Opponent 1", ["bear"], ["opponent:1"], { icon: "up", tone: "good" }]);
+});

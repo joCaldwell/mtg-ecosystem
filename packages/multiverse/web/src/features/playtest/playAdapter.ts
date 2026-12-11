@@ -63,6 +63,8 @@ export interface TableHost {
   /** The tokens a card makes, by its oracle id, once read (Scryfall's
    * related cards, deck-builder `tokenPrintings`). */
   tokensOf?(oracleId: string): readonly TokenPrinting[] | undefined;
+  /** Opens the dialog that records an effect on these permanents and players. */
+  addEffect?(cards: readonly string[], seats: readonly number[]): void;
 }
 
 /** `shown` is the seat whose board the table shows (0, yours): its seat menu
@@ -389,6 +391,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
       items.push({ id: "lane", label: "Lane", items: (Object.keys(ROW_LABELS) as TableRow[])
         .filter((row) => rows.size !== 1 || !rows.has(row))
         .map((row) => ({ id: `lane-${row}`, label: ROW_LABELS[row], onSelect: () => moveTo(ids, "battlefield", row) })) });
+      if (playing && host.addEffect) items.push({ id: "effect", label: "Add effect…", onSelect: () => host.addEffect!(ids, []) });
     }
     if (single && onField) items.push({ id: "copy", label: "Create token copy", hint: "X", separated: true, onSelect: () => tokenCopy([single.id]) });
     // The tokens its card makes, for the player who has it (CR 111.2): a
@@ -471,6 +474,7 @@ export function playtestActions(view: PlaytestView, act: (action: PlaytestAction
         }
         const on = f.zones.battlefield.filter((id) => f.objects[id].attacking === seat);
         if (on.length) items.push({ id: "attack-clear", label: "Remove its attackers from combat", onSelect: () => attack(on, null) });
+        if (host.addEffect) items.push({ id: "effect", label: "Add effect…", onSelect: () => host.addEffect!([], [seat]) });
       }
       // Any opponent may play one of the player's decks, or go back to a board.
       const deck = seat ? opponentsOf(view)[seat - 1]?.deck ?? null : null;
