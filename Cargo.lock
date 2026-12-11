@@ -786,7 +786,6 @@ dependencies = [
  "mtg-contracts",
  "mtg-core",
  "mtg-observe",
- "mtg-server",
  "mtg-sim",
  "rand_chacha",
  "rand_core",

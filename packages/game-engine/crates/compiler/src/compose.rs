@@ -982,10 +982,23 @@ fn trigger_limit(limit: Option<&ast::TriggerLimit>) -> Result<bool, Failure> {
     }
 }
 
+/// CR 113.6, 603.7a: refuse the default battlefield zone on a spell card.
+/// A delayed trigger must be created by resolution.
 /// CR 603.2c: a grouped event capped at once each turn has the same first
 /// occurrence as its per-object form. A condition or an event subject read
 /// can distinguish the occurrences and precludes that fold.
-fn limit_trigger(ability: &mut TriggeredAbility, once: bool, grouped: bool) -> Result<(), Failure> {
+fn finish_printed_trigger(
+    ability: &mut TriggeredAbility,
+    once: bool,
+    grouped: bool,
+    spell_kind: bool,
+) -> Result<(), Failure> {
+    if spell_kind && ability.functioning_zone == FunctioningZone::Battlefield {
+        return Err(unsupported(
+            "compose.block",
+            "battlefield trigger on a spell card",
+        ));
+    }
     if grouped
         && (ability.condition.intervening_if().is_some()
             || ability.programs().any(kir::reads_event_subject))
@@ -1355,7 +1368,7 @@ fn compose_face(
             // read apart from its event, before the account table borrows
             // the block.
             let trigger_modifiers = match &mut ability {
-                ast::Ability::Triggered(ability) if !spell_kind => Some(
+                ast::Ability::Triggered(ability) => Some(
                     trigger_limit(ability.limit.as_deref()).map(|once_each_turn| {
                         (
                             once_each_turn,
@@ -2338,7 +2351,7 @@ fn compose_face(
                         .extend(std::iter::repeat_n(label, abilities.len()));
                     definition.triggered.extend(abilities);
                 }
-                ast::Ability::Triggered(ability) if !spell_kind => {
+                ast::Ability::Triggered(ability) => {
                     let ast::AbilityTriggered {
                         ability_word: word,
                         condition,
@@ -2388,7 +2401,12 @@ fn compose_face(
                             |a: &mut TriggeredAbility| &mut a.program,
                         )?;
                         ability.modal = Some(modal);
-                        limit_trigger(&mut ability, once_each_turn, modifiers.grouped)?;
+                        finish_printed_trigger(
+                            &mut ability,
+                            once_each_turn,
+                            modifiers.grouped,
+                            spell_kind,
+                        )?;
                         labels.triggered.push(label);
                         definition.triggered.push(ability);
                         return printed::choices_printed(
@@ -2446,7 +2464,12 @@ fn compose_face(
                     if producer {
                         linked_exile::mark_producer(&mut ability.program.instructions)?;
                     }
-                    limit_trigger(&mut ability, once_each_turn, modifiers.grouped)?;
+                    finish_printed_trigger(
+                        &mut ability,
+                        once_each_turn,
+                        modifiers.grouped,
+                        spell_kind,
+                    )?;
                     labels.triggered.push(label);
                     definition.triggered.push(ability);
                 }
