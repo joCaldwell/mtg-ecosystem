@@ -582,6 +582,7 @@ export function viewerModel(adapter: PlayAdapter, model: PlayTableModel): {
     ...(model.stack ? { stack: zone(model.stack) } : {}),
     ...(model.opponents ? { opponents: model.opponents.map((seat) => ({
       ...seat, cards: seat.cards.map(see(seat.id)), ...(seat.battlefield ? { battlefield: rows(seat.battlefield, seat.id) } : {}),
+      ...(seat.zones ? { zones: seat.zones.map((z) => zone(z, seat.id)) } : {}),
     })) } : {}),
   };
   return { model: seen, actable: (id) => may(seats.get(id)), readOnly: (seat) => !canAct(seat) };
