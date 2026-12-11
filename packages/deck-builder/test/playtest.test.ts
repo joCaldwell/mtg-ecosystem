@@ -844,6 +844,19 @@ test("effects are recorded by hand: nothing ends one but the player, and a gone 
   assert.deepEqual(shown(t).filter((e) => e.kind === "effect").map((e) => e.on), [true, true, false, false]);
 });
 
+test("blocks clear with combat damage, which still hits; marked damage stays until cleared or its permanent leaves", () => {
+  const t = table(["id-ball", "id-squadron-hawk"], 1);
+  const [ball, hawk] = field(t, "id-ball", "id-squadron-hawk"), objects = () => t.view.session.frame.objects;
+  t.act({ type: "attack", ids: [hawk], defender: 1 });
+  t.act({ type: "block", ids: [ball], attackers: [hawk] });
+  t.act({ type: "damage", ids: [ball, hawk], delta: 2 });
+  assert.deepEqual(reload(t).frame.objects[ball]!.blocking, [hawk]);
+  t.act({ type: "combat-damage" });
+  t.act({ type: "move", ids: [hawk], zone: "graveyard" });
+  assert.deepEqual([seat(t, 1).life, objects()[ball]!.blocking, objects()[ball]!.damage, objects()[hawk]!.damage], [39, undefined, 2, undefined]);
+  t.act({ type: "clear-damage" });
+  assert.equal(objects()[ball]!.damage, undefined);
+});
 test("an ability goes on the stack with its source's card, and is gone once it leaves", () => {
   const t = table(["id-squadron-hawk"]);
   const [hawk] = field(t, "id-squadron-hawk");

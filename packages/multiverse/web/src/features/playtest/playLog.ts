@@ -168,6 +168,12 @@ function sentence(session: Session, raw: LogEntry): LogPart[] {
       const label = Object.hasOwn(COUNTER_LABELS, key) ? counterLabel(key).toLowerCase() : key;
       return d >= 0 ? line(`Added ${plural(d, `${label} counter`)} to `) : line(`Removed ${plural(-d, `${label} counter`)} from `);
     }
+    case "damage": {
+      const d = entry.delta ?? 0;
+      if (entry.on === false) return [`Cleared damage from ${plural(n, "permanent")}`];
+      return d >= 0 ? line(`Marked ${d} damage on `) : line(`Removed ${-d} damage from `);
+    }
+    case "block": return entry.on === false ? line("Stopped blocking with ") : line("Blocked with ");
     case "proliferate":
       if (!entry.cards?.length && !entry.count) return [entry.on ? "Proliferated you" : "Proliferated nothing"];
       return line("Proliferated ", entry.on ? " and you" : "");

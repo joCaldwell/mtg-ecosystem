@@ -30,6 +30,16 @@ export function commanderDamageBadge(key: string, name: string, value: PlayAmoun
     tone: Number(value) >= 15 ? 'bad' : 'accent' };
 }
 
+/** Damage marked on a permanent (CR 120.6). */
+export function damageBadge(value: PlayAmount, adjustable = false): PlayBadge {
+  return { key: 'damage', short: 'Dmg', label: 'Damage marked', value, adjustable, tone: 'bad' };
+}
+
+/** The attackers a permanent blocks, by name (CR 509.1a). */
+export function blockingBadge(names: readonly string[]): PlayBadge {
+  return { key: 'blocking', short: 'Blk', label: `Blocking ${names.join(', ')}`, tone: 'accent' };
+}
+
 /** How many cards a player holds: public (CR 402.3), never stepped by hand. */
 export function handBadge(value: PlayAmount): PlayBadge {
   return { key: 'hand', short: 'Hand', label: 'Cards in hand', value, adjustable: false };
