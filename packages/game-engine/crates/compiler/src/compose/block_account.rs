@@ -3320,11 +3320,19 @@ impl<'a> Walker<'a> {
             _ => None,
         });
         if matches!(amount, Some(ast::Amount::ThatMuch(_))) {
-            let producer = self.quantity_antecedent(path)?;
-            self.refer(
-                path.to_owned(),
-                step_result(producer, StepResultRole::Quantity),
-            );
+            if let Some(at) = path.strip_suffix("/instead/0/amount/of")
+                && let Some(ast::Effect::SelfReplacement(replacement)) = self.paths.effect(at)
+                && super::control::doubled_damage(replacement).is_some()
+            {
+                // CR 614.15: the original amount, before any damage is dealt.
+                self.evaluated(path.to_owned());
+            } else {
+                let producer = self.quantity_antecedent(path)?;
+                self.refer(
+                    path.to_owned(),
+                    step_result(producer, StepResultRole::Quantity),
+                );
+            }
         }
         let amount_x = matches!(amount, Some(ast::Amount::X(_)))
             || tree.nodes(&format!("{path}/amount")).any(|node| {
@@ -3629,6 +3637,21 @@ impl<'a> Walker<'a> {
                         .map(|(step, _)| step)
                         .collect();
                     let reference = match (selected.as_slice(), cost) {
+                        ([step], None)
+                            if event == ast::ObjectRelationEventResultEvent::Sacrifice
+                                && self.named.iter().any(|(name, at)| {
+                                    at == *step
+                                        && matches!(
+                                            name,
+                                            Named::TriggerRole {
+                                                role: EventObjectRole::Sacrificed,
+                                                ..
+                                            }
+                                        )
+                                }) =>
+                        {
+                            event_object(EventObjectRole::Sacrificed)
+                        }
                         ([step], None) => {
                             if !step.starts_with("/costs/")
                                 && !step_of(step).is_some_and(|s| {
@@ -4294,10 +4317,23 @@ impl<'a> Walker<'a> {
 }
 
 /// The one self-replacement step of a sentence's effect.
-fn self_replacement(sentence: &ast::Sentence) -> Option<usize> {
-    one_step(sentence, |step| {
-        matches!(step, ast::Effect::SelfReplacement(_))
-    })
+fn self_replacement(sentence: &ast::Sentence) -> Option<String> {
+    let mut paths = sentence
+        .steps
+        .iter()
+        .enumerate()
+        .filter_map(|(j, step)| match step {
+            ast::Effect::SelfReplacement(_) => Some(format!("steps/{j}")),
+            ast::Effect::CreateReflexiveTrigger(trigger)
+                if let [body] = trigger.effects.as_slice() =>
+            {
+                let k = one_step(body, |step| matches!(step, ast::Effect::SelfReplacement(_)))?;
+                Some(format!("steps/{j}/effects/0/steps/{k}"))
+            }
+            _ => None,
+        });
+    let path = paths.next()?;
+    paths.next().is_none().then_some(path)
 }
 
 /// Clause pieces of `text` at `separator` (followed by a space or the end)
@@ -4603,7 +4639,7 @@ fn spans(
                 {
                     // CR 614.1a, 614.6: "... instead" completes the
                     // self-replacement step of the sentence before it.
-                    folded.push((a, b, vec![format!("/effects/{}/steps/{j}", kept.len() - 1)]));
+                    folded.push((a, b, vec![format!("/effects/{}/{j}", kept.len() - 1)]));
                 } else if let Some((i, j, k)) = kept_len
                     .checked_sub(1)
                     .filter(|_| sentence.starts_with("If "))

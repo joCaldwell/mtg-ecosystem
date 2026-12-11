@@ -835,6 +835,14 @@ impl Node {
         }
     }
 
+    /// CR 608.2e-f: a single token batch can follow another action in
+    /// a sequence. Each player's quantity reads the same settled results.
+    pub fn distributes_tokens(&self) -> bool {
+        matches!(self, Self::ForEach { var, over: Domain::Players { .. }, body }
+            if matches!(body.as_ref(), Self::Do(Verb::CreateTokens { .. }))
+                && distributes_player_actions(*var, body))
+    }
+
     /// The node at `path` beneath this one, by [`Node::child`].
     pub fn at(&self, path: &[u32]) -> Option<&Self> {
         path.iter().try_fold(self, |node, &index| node.child(index))
@@ -875,7 +883,10 @@ impl Node {
                     var,
                     over: Domain::Players { .. },
                     body,
-                } => depth == 0 && distributes_player_actions(*var, body),
+                } => {
+                    depth == 0 && distributes_player_actions(*var, body)
+                        || depth == 1 && matches!(self, Self::Seq(_)) && node.distributes_tokens()
+                }
                 Self::ForEach {
                     var,
                     over: Domain::Objects { .. },

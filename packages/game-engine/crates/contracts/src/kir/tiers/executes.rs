@@ -608,6 +608,9 @@ fn skips_on_absent_target(node: &kir::Node) -> bool {
 fn batch_group_node(node: &kir::Node, count: usize) -> bool {
     match node {
         kir::Node::Do(verb) => verb.batches_targets(count),
+        kir::Node::Optional { chooser, node } if chooser.is_you() => {
+            matches!(node.as_ref(), kir::Node::Do(verb @ kir::Verb::Destroy { .. }) if verb.batches_targets(count))
+        }
         kir::Node::Seq(nodes) => {
             let mut consumers = nodes
                 .iter()

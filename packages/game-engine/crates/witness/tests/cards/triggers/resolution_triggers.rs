@@ -1,7 +1,8 @@
 //! Resolution-created delayed & reflexive triggers: Liberate delayed return to owner, Casey Jones
 //! your-next-upkeep, Sparktongue Dragon reflexive mana payment, Ruthless Lawbringer sacrifice
 //! replaced by disturb exile, Savai Thundermane two-step reflexive body, Ziatora's body
-//! reading the creature it sacrificed, and The Locust God's delayed return of its card.
+//! and Surtland Flinger reading the sacrificed creature, Terastodon and Rampage of the Clans
+//! reading destruction results, and The Locust God's delayed return of its card.
 //! CR 110.2a, 117.3b, 118.12, 400.7e, 400.7j, 513.2, 603.3b/d, 603.7, 603.12, 701.21a.
 use super::*;
 use mtg_witness::{check, exec, record, setup};
@@ -14,6 +15,12 @@ const SAVAI_THUNDERMANE: &str = record!("620a2037-8bf5-48e0-af94-f4f7d3650c60");
 const BELOVED_BEGGAR: &str = record!("74c9cc13-c03f-4322-82af-b7bce1f2a0d8");
 const FLOURISHING_FOX: &str = record!("44add927-4e6b-408e-907f-6a665add8b16");
 const ZIATORA: &str = record!("d46c3fb6-f1c7-4a96-ae42-5bce17fc7c1d");
+const FLINGER: &str = record!("f701ada1-e9e1-42ce-9a62-c11bcec03da7");
+const DROPPER: &str = record!("088c9fa7-65ec-48c6-90cc-9087bc9df43e");
+const TERASTODON: &str = record!("17975a20-2c13-4325-be1e-0bcda5063a2d");
+const RAMPAGE: &str = record!("5dc34e93-97e3-434b-9f12-f45c6d556f13");
+const PEACE: &str = record!("087f9ad7-e74f-40e2-8102-1ed2925d0418");
+const RELIC: &str = record!("2bda1fb1-528c-4e66-89f1-bb1a85e9181e");
 const LOCUST_GOD: &str = record!("e025a714-02da-4b0c-8021-cf3e8dc9b19e");
 const CREMATE: &str = record!("c6a2e410-b182-48d1-aeb2-bc8de27e9cd2");
 
@@ -134,6 +141,62 @@ fn delayed_and_reflexive_resolution_triggers() {
     vocabulary::until_reason(&mut g, Reason::OptionalEffect);
     exec(&mut g, "recover; pickc 1; recover; t p1; settle");
     check(&g, "zone 1=G0; life 1=38; tok 0:Treasure Token=3");
+
+    // CR 614.15: the Giant replacement retains the reflexive target.
+    for (paid, life) in [("Grizzly Bears", 38), ("Hammer Dropper", 30)] {
+        let mut g = setup(
+            &[FLINGER, DROPPER],
+            &format!("step=BeginCombat; 0B Surtland Flinger; 0B {paid}"),
+        );
+        exec(&mut g, "atk 0->1");
+        vocabulary::until_reason(&mut g, Reason::OptionalEffect);
+        exec(&mut g, "pickc 1; recover; t p2; recover; settle");
+        check(&g, &format!("zone 1=G0; life 2={life}"));
+    }
+
+    // CR 614.6, 701.8: redirected destruction counts, indestructible does
+    // not. Both controllers create in the same batch (CR 608.2f).
+    let mut g = setup(
+        &[RAMPAGE, PEACE, RELIC],
+        "0H Rampage of the Clans; 0B Forest*4; 2>1B Sol Ring; 1B Sol Ring; 0B Rest in Peace; 0B Darksteel Relic",
+    );
+    g.actual_journal = Some(Box::default());
+    exec(&mut g, "play 0 pay=1..=4; settle");
+    check(
+        &g,
+        "zone 5=E; zone 6=E; zone 7=E; zone 8=B; tok 0=1; tok 1=2; tok 2=0",
+    );
+    let created = crate::actuals::created(g.actual_journal.as_ref().unwrap());
+    assert_eq!(created.len(), 3);
+    assert!(
+        created
+            .iter()
+            .all(|a| a.id.occurrence.batch == created[0].id.occurrence.batch)
+    );
+
+    // Only actual graveyard arrivals pay out, to the last controller.
+    for (extra, targets, choice, outcome) in [
+        (
+            "; 0B Darksteel Relic",
+            "9,10,1",
+            "y",
+            "zone 9=G2; zone 10=B; zone 1=G0; tok 1=1; tok 0=1",
+        ),
+        ("; 0B Rest in Peace", "9", "y", "zone 9=E; tok 1=0"),
+        ("", "9", "n", "zone 9=B; tok 1=0"),
+    ] {
+        let mut g = setup(
+            &[TERASTODON, PEACE, RELIC],
+            &format!("0H Terastodon; 0B Forest*8; 2>1B Sol Ring{extra}"),
+        );
+        exec(
+            &mut g,
+            &format!("play 0 pay=1..=8 prio; choice; t {targets}"),
+        );
+        vocabulary::until_reason(&mut g, Reason::OptionalEffect);
+        exec(&mut g, &format!("recover; opt {choice}; settle"));
+        check(&g, outcome);
+    }
 
     // The Locust God: the end step returns the card it became in the
     // graveyard (CR 400.7e); once exiled from there it is a new object and

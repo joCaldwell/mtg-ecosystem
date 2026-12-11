@@ -1507,6 +1507,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                 destination,
             } => {
                 let member = std::mem::take(&mut self.member_steps);
+                // A direct sequence member reads the shared result.
+                // A sequence inside a player group has per-player steps.
+                let group = self.player_group;
+                if member {
+                    self.player_group = None;
+                }
                 let read = self.expect(
                     &Ref::StepResult {
                         step: *step,
@@ -1516,6 +1522,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                     "result",
                 );
                 self.member_steps = member;
+                self.player_group = group;
                 read?;
                 if !self.scan
                     && !self
@@ -1537,6 +1544,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                             return unaudited("result destination owner");
                         }
                     }
+                    Some(ZoneExpr::Graveyards)
+                        if self.scan
+                            || self
+                                .steps
+                                .get(*step as usize)
+                                .and_then(Option::as_ref)
+                                .is_some_and(|p| p.signature.verb == EvaluatedVerb::Destroy) => {}
                     // CR 608.2h: the members a face-up exile put into exile,
                     // only after a step whose result zone is exile (the
                     // test `LiveResult` uses). A member a replacement put
@@ -2325,11 +2339,12 @@ impl<'a, 'e> Walk<'a, 'e> {
     /// reads its sequence's earlier steps as the result sets they settled
     /// when each ended, the same for every member; any other read of them is
     /// refused (core `result_seq`).
-    fn player_member_body(&mut self, body: &Node) -> Result<(), KirError> {
+    fn player_member_body(&mut self, body: &Node, distributed: bool) -> Result<(), KirError> {
         let decisions = std::mem::take(&mut self.decisions);
         let member = std::mem::replace(&mut self.member_steps, true);
-        // The engine performs the body once per member (`child.iterations`).
-        let iterated = std::mem::replace(&mut self.iterated, true);
+        // A distributed action performs once, with one durable address.
+        let iterated = self.iterated;
+        self.iterated |= !distributed;
         let result = self.node(body, true);
         self.decisions = decisions;
         self.member_steps = member;
@@ -2418,7 +2433,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                             ..
                         }
                 );
-            self.node(node, !(final_followup || own_effect || reads_own_effect))?;
+            // A single token distribution still performs once and may
+            // read earlier results when it follows a direct action.
+            let tokens = !in_control && node.distributes_tokens();
+            self.node(
+                node,
+                !(final_followup || own_effect || reads_own_effect || tokens),
+            )?;
             self.steps.push(StepProducer::of(node));
             self.decisions
                 .push(super::decided_step(node).map(|(_, path)| !path.is_empty()));
@@ -2620,7 +2641,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                             return unaudited("a player sequence needs a stable domain");
                         }
                         let previous = self.player_group.replace(*var);
-                        let result = self.nested(body, false);
+                        let result = if self.direct_sequence_member && node.distributes_tokens() {
+                            self.player_member_body(body, true)
+                        } else {
+                            self.nested(body, false)
+                        };
                         self.player_group = previous;
                         result
                     }
@@ -2631,7 +2656,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                         if self.direct_sequence_member
                             && signatures::distributes_player_actions(*var, body) =>
                     {
-                        self.player_member_body(body)
+                        self.player_member_body(body, false)
                     }
                     (Domain::Players { .. }, _) => {
                         distributable = false;
@@ -4075,6 +4100,11 @@ impl ResolutionScope for Walk<'_, '_> {
     /// reader reads exactly this (`engine::condition`).
     fn object(&self, object: &Ref, filter: &Pred) -> Result<(), KirError> {
         match object {
+            // CR 603.12, 608.2h: condition_operands has proved the event
+            // binds the sacrificed permanent. Its last facts are public.
+            Ref::EventObject {
+                role: EventObjectRole::Sacrificed,
+            } if super::condition::object_facts_pred(filter) => Ok(()),
             Ref::Target { slot }
                 if matches!(
                     self.domain(*slot)?,

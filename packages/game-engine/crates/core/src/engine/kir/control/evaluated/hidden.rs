@@ -242,8 +242,9 @@ fn result_cards(
     // CR 608.2h: only a destroy or sacrifice result counts permanents as
     // they last existed; other movers count the card in its new zone (CR 400.7).
     let read_last_known = matches!(verb, EvaluatedVerb::Destroy | EvaluatedVerb::Sacrifice);
+    let any_graveyard = matches!(destination, Some(ZoneExpr::Graveyards));
     let destination = match destination {
-        None => None,
+        None | Some(ZoneExpr::Graveyards) => None,
         Some(ZoneExpr::Graveyard { of }) => match txn.measured_player(task, of)? {
             Resolved::Present(owner) => Some(Zone::Graveyard { owner }),
             Resolved::Absent(reason) => return Ok(Resolved::Absent(reason)),
@@ -275,7 +276,9 @@ fn result_cards(
     }
     let mut matching = vec![];
     for member in &result.objects {
-        if destination.is_some() && member.destination != destination {
+        if any_graveyard && !matches!(member.destination, Some(Zone::Graveyard { .. }))
+            || destination.is_some() && member.destination != destination
+        {
             continue;
         }
         if filter.0.is_empty() {
