@@ -921,7 +921,7 @@ fn chosen_type_atom(kind: bool, negated: bool, source_choice: bool) -> Result<At
     if source_choice {
         // A resolution's choice is gone once that resolution ends.
         if chosen_value_bound() {
-            return Err(operand("filter", "chosen-type:resolution"));
+            return Err(operand("filter", "chosen_type:resolution"));
         }
         if negated {
             return Err(operand("filter", field));
@@ -1030,11 +1030,7 @@ pub(crate) fn lower_filter_for(
     filter: &ast::ObjectFilter,
     site: &FilterSite,
 ) -> Result<Pred, Failure> {
-    let FilterSite {
-        you,
-        announced: announced_bound,
-        source_choice,
-    } = site.clone();
+    let (you, announced_bound, source_choice) = (&site.you, site.announced, site.source_choice);
     if let Some(field) = present_fields(filter)
         .into_iter()
         .find(|field| !BOARD_FILTER_TERMS.contains(field))
@@ -1126,7 +1122,7 @@ pub(crate) fn lower_filter_for(
     }
     lower_color_cardinality(filter, &mut atoms)?;
     if let Some(control) = &filter.control {
-        atoms.push(lower_control(control, &you)?);
+        atoms.push(lower_control(control, you)?);
     }
     for status in listed(&filter.status, "status")? {
         atoms.push(match status.as_str() {
@@ -1186,7 +1182,9 @@ pub(crate) fn lower_filter_for(
     }
     // CR 108.3, 110.2: ownership is independent of current control.
     match filter.own {
-        Some(ast::ObjectFilterOwn::You) => atoms.push(Atom::OwnedBy { player: you }),
+        Some(ast::ObjectFilterOwn::You) => atoms.push(Atom::OwnedBy {
+            player: you.clone(),
+        }),
         Some(owner) => return Err(operand("filter", format!("own:{}", owner.as_str()))),
         None => {}
     }
@@ -1552,14 +1550,21 @@ fn lower_control(control: &ast::ObjectFilterControl, you: &PlayerExpr) -> Result
 /// comparisons, their conjunctions ("all of") and alternatives ("any of").
 /// A card has no controller, status or permanent keywords in a library.
 pub(crate) fn lower_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
-    lower_printed_filter(filter, None)
+    lower_printed_filter(filter, None, false)
+}
+
+/// CR 607.2d: a card filter a triggered ability reads at resolution, where
+/// "the chosen type" is its source's linked entry choice. A quoted (granted)
+/// ability has no linked choice of its own.
+pub(crate) fn lower_linked_card_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
+    lower_printed_filter(filter, None, !crate::references::in_quoted())
 }
 
 /// CR 601.2i: the cast pattern supplies the stack zone. Its spell filter
 /// reads only frozen characteristics and fixed stack mana value comparisons;
 /// "multicolored" is two or more of those frozen colours (CR 105.2b).
 pub(crate) fn lower_cast_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
-    lower_printed_filter(filter, Some((0, CAST_SITE)))
+    lower_printed_filter(filter, Some((0, CAST_SITE)), false)
 }
 
 /// CR 115.1, 202.3e, 608.2b: a spell target's filter is the cast filter's
@@ -1573,7 +1578,7 @@ pub(crate) fn lower_stack_spell_filter(
     let mut spell = filter.clone();
     spell.single_target = None;
     let control = lower_stack_control(spell.control.take(), you)?;
-    let mut pred = lower_printed_filter(&spell, Some((0, STACK_TARGET_SITE)))?;
+    let mut pred = lower_printed_filter(&spell, Some((0, STACK_TARGET_SITE)), false)?;
     pred.0.extend(control);
     Ok(pred)
 }
@@ -1607,6 +1612,7 @@ const STACK_TARGET_SITE: SpellSite = (
 fn lower_printed_filter(
     filter: &ast::ObjectFilter,
     spell: Option<(usize, SpellSite)>,
+    source_choice: bool,
 ) -> Result<Pred, Failure> {
     let spell_depth = spell.map(|(depth, _)| depth);
     if let Some((depth, (family, reason))) = spell {
@@ -1659,7 +1665,11 @@ fn lower_printed_filter(
         return Err(operand("filter", format!("library_card:{field}")));
     }
     // Context only names "you" for a control atom, which is rejected above.
-    let mut pred = lower_filter_for(&plain, &FilterSite::new(PlayerExpr::you(Context::Spell)))?;
+    let site = FilterSite {
+        source_choice,
+        ..FilterSite::new(PlayerExpr::you(Context::Spell))
+    };
+    let mut pred = lower_filter_for(&plain, &site)?;
     pred.0.extend(permanent);
     if spell_depth.is_some() {
         // Keep the established cast predicate order for existing definitions.
@@ -1667,7 +1677,11 @@ fn lower_printed_filter(
             .sort_by_key(|atom| !matches!(atom, Atom::Subtype { .. }));
     }
     let nested = |child: &ast::ObjectFilter| {
-        lower_printed_filter(child, spell.map(|(depth, site)| (depth + 1, site)))
+        lower_printed_filter(
+            child,
+            spell.map(|(depth, site)| (depth + 1, site)),
+            source_choice,
+        )
     };
     if let Some(children) = each {
         if children.is_empty() {
@@ -1823,12 +1837,27 @@ pub(crate) fn lower_event_filter(filter: &ast::ObjectFilter) -> Result<Pred, Fai
     lower_permanent_filter(filter, &PlayerExpr::you(Context::Triggered))
 }
 
+/// CR 607.2d: the object a trigger's own event names, where "the chosen
+/// type" is the source's linked entry choice. A quoted (granted) trigger
+/// has no linked choice of its own.
+pub(crate) fn lower_linked_event_filter(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
+    let you = PlayerExpr::you(Context::Triggered);
+    if crate::references::in_quoted() {
+        return lower_permanent_filter(filter, &you);
+    }
+    lower_filter_at(filter, &FilterSite::linked(you))
+}
+
 /// A permanent predicate over printed characteristics, alternatives and
 /// controller-relative terms. CR 109.5 binds "you" at the reading site.
 pub(crate) fn lower_permanent_filter(
     filter: &ast::ObjectFilter,
     you: &PlayerExpr,
 ) -> Result<Pred, Failure> {
+    lower_filter_at(filter, &FilterSite::new(you.clone()))
+}
+
+fn lower_filter_at(filter: &ast::ObjectFilter, site: &FilterSite) -> Result<Pred, Failure> {
     let mut plain = filter.clone();
     let each = plain.all_of.take();
     let any = plain.any_of.take();
@@ -1836,13 +1865,13 @@ pub(crate) fn lower_permanent_filter(
     if other == Some(false) {
         return Err(operand("filter", "other:false"));
     }
-    let mut pred = lower_filter_for(&plain, &FilterSite::new(you.clone()))?;
+    let mut pred = lower_filter_for(&plain, site)?;
     if let Some(children) = each {
         if children.is_empty() {
             return Err(operand("filter", "all_of:empty"));
         }
         for child in &children {
-            pred.0.extend(lower_permanent_filter(child, you)?.0);
+            pred.0.extend(lower_filter_at(child, site)?.0);
         }
     }
     if let Some(children) = any {
@@ -1851,7 +1880,7 @@ pub(crate) fn lower_permanent_filter(
         }
         let alternatives = children
             .iter()
-            .map(|child| lower_permanent_filter(child, you))
+            .map(|child| lower_filter_at(child, site))
             .collect::<Result<_, _>>()?;
         pred.0.push(Atom::AnyOf { alternatives });
     }

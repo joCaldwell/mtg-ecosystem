@@ -2,7 +2,7 @@ import type { Observation } from '@multiverse/game-server-sdk';
 import type { PlayFace, PlayLogCard, PlayLogCounts, PlayLogLine, PlayLogPart, PlayLogRun, PlayLogTurn } from '@multiverse/game-ui';
 import { facePair } from '@multiverse/game-ui/badges';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
-import { faceOf, publicZoneImages, seatTones, type CardImages, type View } from './live-play.ts';
+import { faceOf, printedCards, publicZoneImages, seatTones, type CardImages, type TokenPrintings, type View } from './live-play.ts';
 
 /* The live table's log, read from the committed views this page saw. The wire
  * carries no event log (PermittedView), so each line is the difference between
@@ -484,8 +484,8 @@ export interface LiveLogPanel {
    * with one player, where a round is a turn. */
   readonly round: number | null;
 }
-export function liveLogPanel(log: LiveLog | null, view: View, metadata: PresentationArtifact | null, images: CardImages = publicZoneImages): LiveLogPanel {
-  const printed = new Map(metadata?.cards.map((card) => [card.oracle_id, card]));
+export function liveLogPanel(log: LiveLog | null, view: View, metadata: PresentationArtifact | null, images: CardImages = publicZoneImages, tokens?: TokenPrintings): LiveLogPanel {
+  const printed = printedCards(metadata, tokens);
   const tones = seatTones(view);
   const seat = (player: number) => (player === view.viewer ? 0 : tones.get(player) ?? 0);
   const card = (object: VisibleObject): PlayLogCard => {

@@ -13,7 +13,7 @@ const ALLOY_ANIMIST: &str = record!("4acacdd2-a736-43a2-ad67-891b9bd124f8");
 const DRESS_DOWN: &str = record!("c1cbbda0-e02b-4b9c-8669-ea87ca629520");
 const TURN_TO_FROG: &str = record!("74c4c1e2-c50d-4c8f-889a-0d5674dc6d67");
 
-fn mana_tmpl(g: &Game, seat: u8, obj: ObjectId) -> Option<PredefinedToken> {
+fn token_row(g: &Game, seat: u8, obj: ObjectId) -> VisibleToken {
     let h = g.handle_for(PlayerId(seat), obj).unwrap();
     g.observe_seat(seat)
         .view
@@ -23,7 +23,10 @@ fn mana_tmpl(g: &Game, seat: u8, obj: ObjectId) -> Option<PredefinedToken> {
         .unwrap()
         .token
         .unwrap()
-        .mana_template
+}
+
+fn mana_tmpl(g: &Game, seat: u8, obj: ObjectId) -> Option<PredefinedToken> {
+    token_row(g, seat, obj).mana_template
 }
 
 fn assert_tok(g: &Game, obj: ObjectId, kind: PredefinedToken) {
@@ -80,6 +83,13 @@ fn predefined_tokens_mana_template_blood_privacy_replacements_and_food() {
         );
         exec(&mut g, "play 0 pay=1,2,3,4,5 check");
         let [anim, art]: [ObjectId; 2] = g.tokens(0, Some("Treasure Token")).try_into().unwrap();
+        // Scryfall all_parts: the card that made them names the printing.
+        let dragon = &g.state.rules.cards[&g.obj(0).card].oracle_id;
+        assert!(
+            [anim, art]
+                .iter()
+                .all(|t| token_row(&g, 1, *t).creator_oracle_id.as_ref() == Some(dragon))
+        );
         exec(
             &mut g,
             &format!("use 6 t={} pay=7,8,9 check; pass", anim.card.0),

@@ -174,6 +174,10 @@ export const api = {
   gameAdmission: (seats: SeatChoice[], server_id?: string) => request<{ admission: GameAdmission }>("POST", "/api/games/admission", { seats: seatsBody(seats), ...(server_id ? { server_id } : {}) }),
   launchGame: (seats: SeatChoice[], request_id: string, server_id?: string) => request<GameLaunchResult>("POST", "/api/games", { seats: seatsBody(seats), request_id, ...(server_id ? { server_id } : {}) }),
   listPrecons: () => request<{ precons: PreconSummary[] }>("GET", "/api/games/precons"),
+  /** The cards live games play now (the offered server release's list); 503 until the site has it. */
+  playableCards: () => request<{ sha256: string; oracle_ids: string[] }>("GET", "/api/games/playable"),
+  /** The owner's decks live games admit now, by that list. */
+  playableDecks: () => request<{ sha256: string; deck_ids: number[] }>("GET", "/api/games/playable/decks"),
   listGames: () => request<{ games: GameRecord[] }>("GET", "/api/games"),
   getGame: (id: string, signal?: AbortSignal) => request<{ game: GameRecord }>("GET", `/api/games/${id}`, undefined, signal),
   resumeGame: (id: string) => request<GameLaunchResult>("POST", `/api/games/${id}/resume`, {}),

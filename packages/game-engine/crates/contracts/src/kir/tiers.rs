@@ -327,10 +327,12 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                    single_cost_object: bool,
                    chosen_counter_removal: bool,
                    granted: bool,
-                   in_combat: bool|
+                   in_combat: bool,
+                   linked_type: bool|
      -> Result<(), KirError> {
         let env = Env {
             in_combat,
+            linked_type,
             context,
             source_zone,
             targets: &p.targets,
@@ -358,6 +360,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
             false,
             false,
             false,
+            false,
         )?;
     }
     for a in &d.activated {
@@ -372,6 +375,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 a.cost.chosen_counter_removal().is_some(),
                 false,
                 a.only_in_combat(),
+                false,
             )?;
         }
     }
@@ -387,6 +391,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 false,
                 false,
                 a.condition.only_in_combat(),
+                super::statics::entry_choice(d, false),
             )?;
         }
     }
@@ -405,6 +410,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 false,
                 true,
                 a.only_in_combat(),
+                false,
             )?;
         }
     }
@@ -423,6 +429,7 @@ fn definition_execution_tiers(d: &Definition) -> Result<Tiers, KirError> {
                 false,
                 true,
                 a.condition.only_in_combat(),
+                false,
             )?;
         }
     }

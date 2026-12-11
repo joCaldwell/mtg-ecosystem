@@ -33,6 +33,17 @@ impl EntrySelection {
             _ => None,
         }
     }
+
+    /// CR 607.2d: the linked creature-type answer, as the value
+    /// [`mtg_contracts::kir::Pred::with_source_choice`] reads in.
+    pub fn chosen_type(self) -> Option<mtg_contracts::kir::ChosenValue> {
+        match self {
+            Self::CreatureType { kind } => {
+                Some(mtg_contracts::kir::ChosenValue::CreatureType { kind })
+            }
+            _ => None,
+        }
+    }
 }
 
 impl<H, E> VisibleObject<H, E> {
@@ -1117,6 +1128,13 @@ pub struct VisibleToken {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "mtg_contracts::PredefinedToken")]
     pub mana_template: Option<mtg_contracts::PredefinedToken>,
+    /// The printed card whose Related Card Objects list this recipe token
+    /// (Scryfall `all_parts`, https://scryfall.com/docs/api/cards#related-card-objects),
+    /// so a client can show that token printing. Omitted for a copy of a card
+    /// (see `copied_oracle_id`), a face-down token, or no known creator.
+    /// Display only (CR 203.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator_oracle_id: Option<String>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "zone", rename_all = "snake_case", deny_unknown_fields)]

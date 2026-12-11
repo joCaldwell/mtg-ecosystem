@@ -86,7 +86,10 @@ with empty `RUSTFLAGS`, incremental release Cargo (`CARGO_INCREMENTAL=1`,
 hard-linked lockfile-keyed `node_modules` and cached SDK/Node runtimes.
 `playable.json` (the Oracle IDs the release plays, from `mtg-server playable`)
 is a release asset beside the archive; `server/release.json` names its URL,
-size and SHA-256, and it is never committed.
+size and SHA-256, and it is never committed. The site fetches it once, checked
+against that pin, for the deck builder's "playable now" marks
+(`GET /api/games/playable`, `GET /api/games/playable/decks`); with no pinned
+list the deck builder shows no marks.
 
 Every release ships with the site deploy that approves it, so the site's table
 client and the offered server speak one protocol (`PROTOCOL_SCHEMA_SHA256`, the

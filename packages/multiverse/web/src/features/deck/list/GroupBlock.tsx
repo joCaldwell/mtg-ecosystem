@@ -88,7 +88,7 @@ export function GroupBlock({ cards: allCards, proposedAdds, secondaryCards = [],
         />
       ))}
       {fold.more}
-      {additions?.map(item => <CardRow key={`add-${item.id}`} card={{ ...item, name: item.card_name }} proposedAdd filterMatch={filter?.active} />)}
+      {additions?.map(item => <CardRow key={`add-${item.id}`} card={{ ...item, name: item.card_name }} proposedAdd filterMatch={filter?.active} mark={marks.get(item.oracle_id)} />)}
       {contributors && commandZoneCards.length > 0 && (
         <details className={styles.secondary}>
           <summary>Primary contributors in the command zone</summary>
