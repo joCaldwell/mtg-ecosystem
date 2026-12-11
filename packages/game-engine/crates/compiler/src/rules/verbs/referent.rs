@@ -449,6 +449,9 @@ fn related(cx: &StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
         ResolvedRef::Target(target) => Ref::Target {
             slot: slot(cx, target.slot)?,
         },
+        ResolvedRef::SpellTarget(target) => Ref::Target {
+            slot: spell_slot(cx, &target.selection)?,
+        },
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
         ResolvedRef::EventObject(object) => Ref::EventObject {
             role: accounted_event_object(cx, object)?,
@@ -481,6 +484,9 @@ fn convert(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref
         ResolvedRef::Source(_) => Ref::Source,
         ResolvedRef::Target(target) => Ref::Target {
             slot: slot(cx, target.slot)?,
+        },
+        ResolvedRef::SpellTarget(target) => Ref::Target {
+            slot: spell_slot(cx, &target.selection)?,
         },
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
         ResolvedRef::EventObject(object) => {
@@ -515,6 +521,19 @@ fn slot(cx: &StepCx<'_>, slot: i64) -> Result<u32, Failure> {
     references::selection_of(slot)
         .and_then(|selection| cx.slots.get(&selection).copied())
         .filter(|slot| (*slot as usize) >= cx.floor.targets)
+        .ok_or_else(|| operand("object", "target:unbound"))
+}
+
+/// CR 601.2c: the program slot an earlier paragraph of this spell bound
+/// its target selection to.
+fn spell_slot(cx: &StepCx<'_>, selection: &str) -> Result<u32, Failure> {
+    // An earlier paragraph's slots are out of this block's slot map; the
+    // program's targets still carry its selection.
+    cx.program
+        .targets
+        .iter()
+        .find(|target| target.selection_id == selection)
+        .map(|target| target.slot)
         .ok_or_else(|| operand("object", "target:unbound"))
 }
 

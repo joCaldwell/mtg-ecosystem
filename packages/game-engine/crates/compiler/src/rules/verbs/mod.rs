@@ -493,6 +493,37 @@ fn pilot_count(
             set: SetExpr::battlefield(pred),
         });
     }
+    // CR 608.2c, 608.2h: "they controlled" in a group member's count names
+    // that member, read against each result's last-known controller.
+    if let (Some(ast::PlayerRef::They(_)), Some(member)) = (of.controlled_by.as_deref(), subject)
+        && matches!(
+            of.relation.as_deref(),
+            Some(ast::ObjectRelation::EventResult(_))
+        )
+    {
+        let mut unowned = of.clone();
+        unowned.controlled_by = None;
+        if let Some(Amount::Count {
+            set:
+                SetExpr::Result {
+                    step,
+                    mut filter,
+                    destination,
+                },
+        }) = card_result::linked_count(cx, &unowned)?
+        {
+            filter.0.push(Atom::ControlledBy {
+                player: member.clone(),
+            });
+            return Ok(Amount::Count {
+                set: SetExpr::Result {
+                    step,
+                    filter,
+                    destination,
+                },
+            });
+        }
+    }
     if let Some(amount) = card_result::linked_count(cx, of)? {
         return Ok(amount);
     }

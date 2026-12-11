@@ -363,8 +363,23 @@ pub fn bound_reads(node: &Node) -> Option<BTreeSet<u32>> {
 pub fn member_amount(var: u32, amount: &Amount) -> bool {
     let env = scan_env();
     let mut walk = Walk::scan(&env, None);
+    // CR 608.2c: an earlier step's settled result set reads the same for
+    // every member.
+    let settled = |reference: &&Ref| {
+        matches!(
+            reference,
+            Ref::StepResult {
+                role: StepRole::Objects,
+                ..
+            }
+        )
+    };
     Walk::amount(&mut walk, amount).is_ok()
-        && walk.reads.iter().eq([&Ref::BoundVar { id: var }])
+        && walk
+            .reads
+            .iter()
+            .filter(|reference| !settled(reference))
+            .eq([&Ref::BoundVar { id: var }])
         && !counts_hidden_characteristics(amount)
 }
 
@@ -562,6 +577,9 @@ struct Walk<'a, 'e> {
     /// one through single-child control bodies only, and so may read its
     /// earlier steps' results (core `enclosing_seq`).
     direct_sequence_member: bool,
+    /// Whether `steps` are the enclosing `Seq`'s as a per-player `ForEach`
+    /// body member sees them: only as settled result sets (CR 608.2c).
+    member_steps: bool,
     /// Whether the node being checked is inside an iteration or choice body
     /// (`ForEach`, `Choose`, `Inspect`), which may perform it once per
     /// member or choice. A durable result's origin records only its node
@@ -784,6 +802,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             steps: Vec::new(),
             decisions: Vec::new(),
             direct_sequence_member: false,
+            member_steps: false,
             iterated: false,
             random_value: false,
             value_choice: None,
@@ -813,6 +832,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             steps: Vec::new(),
             decisions: Vec::new(),
             direct_sequence_member: false,
+            member_steps: false,
             iterated: false,
             random_value: false,
             value_choice: None,
@@ -1024,6 +1044,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                 let Some(Some(producer)) = self.steps.get(*step as usize) else {
                     return scope(format!("step {step} has no dominating projection"));
                 };
+                if self.member_steps {
+                    return scope("a player member reads an earlier step only as its result set");
+                }
                 if !self.direct_sequence_member || !producer.signature.projections.contains(role) {
                     return scope(format!("step {step} does not supply {role:?} here"));
                 }
@@ -1378,14 +1401,17 @@ impl<'a, 'e> Walk<'a, 'e> {
                 filter,
                 destination,
             } => {
-                self.expect(
+                let member = std::mem::take(&mut self.member_steps);
+                let read = self.expect(
                     &Ref::StepResult {
                         step: *step,
                         role: StepRole::Objects,
                     },
                     &[RefKind::Pool],
                     "result",
-                )?;
+                );
+                self.member_steps = member;
+                read?;
                 if !self.scan
                     && !self
                         .steps
@@ -1427,27 +1453,31 @@ impl<'a, 'e> Walk<'a, 'e> {
                 // CR 608.2h: a destroyed or sacrificed permanent keeps its
                 // last-known controller, which the filter may test; a
                 // discarded card's is its owner, who discarded it (CR 108.4a).
-                let controlled = self
-                    .steps
-                    .get(*step as usize)
-                    .and_then(Option::as_ref)
-                    .is_some_and(|producer| {
-                        matches!(
-                            producer.signature.verb,
-                            EvaluatedVerb::Destroy
-                                | EvaluatedVerb::Sacrifice
-                                | EvaluatedVerb::Discard
-                        )
-                    });
-                let printed = filter
-                    .0
-                    .iter()
-                    .filter(|atom| {
-                        !matches!(atom, Atom::ControlledBy { player }
-                            if controlled && Self::evaluated_singleton(player))
-                    })
-                    .cloned()
-                    .collect();
+                // A scan, which knows no producers, admits nothing.
+                let controlled = self.scan
+                    || self
+                        .steps
+                        .get(*step as usize)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|producer| {
+                            matches!(
+                                producer.signature.verb,
+                                EvaluatedVerb::Destroy
+                                    | EvaluatedVerb::Sacrifice
+                                    | EvaluatedVerb::Discard
+                            )
+                        });
+                let mut printed = vec![];
+                for atom in &filter.0 {
+                    match atom {
+                        Atom::ControlledBy { player }
+                            if controlled && Self::evaluated_singleton(player) =>
+                        {
+                            self.player(player)?;
+                        }
+                        atom => printed.push(atom.clone()),
+                    }
+                }
                 Self::library_card_filter(&Pred(printed))
             }
         }
@@ -2172,12 +2202,27 @@ impl<'a, 'e> Walk<'a, 'e> {
     ) -> Result<(), KirError> {
         let steps = std::mem::take(&mut self.steps);
         let decisions = std::mem::take(&mut self.decisions);
+        let member = std::mem::take(&mut self.member_steps);
         let iterated = self.iterated;
         self.iterated |= iterates;
         let result = self.node(node, in_control);
         self.steps = steps;
         self.decisions = decisions;
+        self.member_steps = member;
         self.iterated = iterated;
+        result
+    }
+
+    /// CR 608.2c, 608.2h: a per-player body of a direct sequence member
+    /// reads its sequence's earlier steps as the result sets they settled
+    /// when each ended, the same for every member; any other read of them is
+    /// refused (core `result_seq`).
+    fn player_member_body(&mut self, body: &Node) -> Result<(), KirError> {
+        let decisions = std::mem::take(&mut self.decisions);
+        let member = std::mem::replace(&mut self.member_steps, true);
+        let result = self.node(body, false);
+        self.decisions = decisions;
+        self.member_steps = member;
         result
     }
 
@@ -2191,6 +2236,7 @@ impl<'a, 'e> Walk<'a, 'e> {
     ) -> Result<(), KirError> {
         let steps = std::mem::take(&mut self.steps);
         let decisions = std::mem::take(&mut self.decisions);
+        let member = std::mem::take(&mut self.member_steps);
         let direct = self.direct_sequence_member;
         let mut own_until: Option<&Until> = None;
         let result = nodes.iter().enumerate().try_for_each(|(index, node)| {
@@ -2256,6 +2302,10 @@ impl<'a, 'e> Walk<'a, 'e> {
                             domain: ChoiceDomain::Objects { .. },
                             ..
                         }
+                        | Node::ForEach {
+                            over: Domain::Players { .. },
+                            ..
+                        }
                 );
             self.node(node, !(final_followup || own_effect || reads_own_effect))?;
             self.steps.push(StepProducer::of(node));
@@ -2274,6 +2324,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         });
         self.steps = steps;
         self.decisions = decisions;
+        self.member_steps = member;
         self.direct_sequence_member = direct;
         result
     }
@@ -2461,6 +2512,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                         let result = self.nested(body, false);
                         self.player_group = previous;
                         result
+                    }
+                    // CR 608.2c, 608.2h: one action per member, after the
+                    // sequence's earlier steps settled; performed member by
+                    // member, it reads what it would read distributed.
+                    (Domain::Players { .. }, Node::Do(_))
+                        if self.direct_sequence_member
+                            && signatures::distributes_player_actions(*var, body) =>
+                    {
+                        self.player_member_body(body)
                     }
                     (Domain::Players { .. }, _) => {
                         distributable = false;
