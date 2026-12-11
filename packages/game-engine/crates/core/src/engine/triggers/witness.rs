@@ -389,6 +389,7 @@ fn collect_pass(
                         Some(definition.condition.pattern()),
                         observers,
                         after,
+                        &[],
                     )?;
                     if let EventPattern::CountersPlaced {
                         placer: Some(placer),
