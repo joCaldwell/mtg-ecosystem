@@ -1,8 +1,8 @@
 //! Resolution-created delayed & reflexive triggers: Liberate delayed return to owner, Casey Jones
 //! your-next-upkeep, Sparktongue Dragon reflexive mana payment, Ruthless Lawbringer sacrifice
-//! replaced by disturb exile, Savai Thundermane two-step reflexive body, and Ziatora's body
-//! reading the creature it sacrificed.
-//! CR 110.2a, 117.3b, 118.12, 400.7j, 513.2, 603.3b/d, 603.7, 603.12, 701.21a.
+//! replaced by disturb exile, Savai Thundermane two-step reflexive body, Ziatora's body
+//! reading the creature it sacrificed, and The Locust God's delayed return of its card.
+//! CR 110.2a, 117.3b, 118.12, 400.7e, 400.7j, 513.2, 603.3b/d, 603.7, 603.12, 701.21a.
 use super::*;
 use mtg_witness::{check, exec, record, setup};
 
@@ -14,6 +14,8 @@ const SAVAI_THUNDERMANE: &str = record!("620a2037-8bf5-48e0-af94-f4f7d3650c60");
 const BELOVED_BEGGAR: &str = record!("74c9cc13-c03f-4322-82af-b7bce1f2a0d8");
 const FLOURISHING_FOX: &str = record!("44add927-4e6b-408e-907f-6a665add8b16");
 const ZIATORA: &str = record!("d46c3fb6-f1c7-4a96-ae42-5bce17fc7c1d");
+const LOCUST_GOD: &str = record!("e025a714-02da-4b0c-8021-cf3e8dc9b19e");
+const CREMATE: &str = record!("c6a2e410-b182-48d1-aeb2-bc8de27e9cd2");
 
 pub(super) fn deliveries(g: &Game) -> usize {
     g.trace()
@@ -132,4 +134,20 @@ fn delayed_and_reflexive_resolution_triggers() {
     vocabulary::until_reason(&mut g, Reason::OptionalEffect);
     exec(&mut g, "recover; pickc 1; recover; t p1; settle");
     check(&g, "zone 1=G0; life 1=38; tok 0:Treasure Token=3");
+
+    // The Locust God: the end step returns the card it became in the
+    // graveyard (CR 400.7e); once exiled from there it is a new object and
+    // stays (CR 603.7c).
+    let board = "0B The Locust God; 0H Murder; 0B Swamp; 0B Swamp; 0B Swamp; \
+                 1H Cremate; 1B Swamp; libs Island*6";
+    for (script, zone) in [
+        ("", "zone 0=H0"),
+        ("pass; play 5 t=0 pay=6; settle; ", "zone 0=E"),
+    ] {
+        let mut g = setup(&[LOCUST_GOD, CREMATE], board);
+        exec(&mut g, "play 1 t=0 pay=2..=4; settle");
+        check(&g, "zone 0=G0");
+        exec(&mut g, &format!("{script}to End; settle"));
+        check(&g, zone);
+    }
 }

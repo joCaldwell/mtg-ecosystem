@@ -831,7 +831,7 @@ fn execute_delayed_trigger(
             .entry(frame.stack_id)?
             .kind
             .event_binding()?
-            .battlefield_object_at_match(role)
+            .captured_object_at_match(role)
             .ok_or("missing delayed capture event object")?;
         txn.register_resolution_trigger(&frame, Some(Capture::EventObject { event_object }))?;
     } else if let Some(producer) = capture_from {
@@ -1270,6 +1270,11 @@ fn resolution_capture_members(txn: &RulesTxn, frame: &Resolving) -> Result<Vec<O
             let current = txn.state.rules.objects.get(&member.card)?;
             let present = match capture {
                 Capture::Exiled { .. } => current.zone == Zone::Exile,
+                // CR 400.7e, 603.7c: the captured successor card, still the
+                // graveyard incarnation the trigger saw.
+                Capture::EventObject { .. } if matches!(current.zone, Zone::Graveyard { .. }) => {
+                    true
+                }
                 _ => current.present_on_battlefield(),
             };
             (current.id.incarnation == member.incarnation && present).then_some(current.id)
@@ -1470,7 +1475,7 @@ fn validate_event_capture(
                 .kind
                 .event_binding()
                 .ok()
-                .and_then(|binding| binding.battlefield_object_at_match(role))
+                .and_then(|binding| binding.captured_object_at_match(role))
                 != Some(event_object)
         })
     {

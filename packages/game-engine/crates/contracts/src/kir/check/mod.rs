@@ -3261,17 +3261,36 @@ impl<'a, 'e> Walk<'a, 'e> {
                 if let Some(role) = capture_event_object {
                     // CR 603.7c/e: the intrinsic creator proves the identity
                     // and zone. The delayed body reads only the captured set.
+                    let supplies = |battlefield: bool| {
+                        self.env.event.is_some_and(|condition| {
+                            let pattern = condition.pattern();
+                            if battlefield {
+                                pattern.supplies_battlefield_object(*role)
+                            } else {
+                                pattern.supplies_object(*role)
+                            }
+                        })
+                    };
+                    // CR 400.7e: a death's successor card, in the public
+                    // zone the trigger saw it go to.
+                    let public_successor = *role == EventObjectRole::ZoneChangeSuccessor
+                        && !supplies(true)
+                        && supplies(false);
                     if self.env.context != Context::Triggered
                         || self.env.granted
-                        || !self.env.event.is_some_and(|condition| {
-                            condition.pattern().supplies_battlefield_object(*role)
-                        })
+                        || !(supplies(true) || public_successor)
                     {
                         return unaudited(
                             "delayed capture needs an intrinsic trigger's battlefield event object",
                         );
                     }
                     let uses_capture = match child {
+                        // CR 400.3: the captured card goes to its owner's hand.
+                        Node::Do(Verb::Move {
+                            what: SetExpr::Captured {},
+                            to: Destination::OwnerHand,
+                        }) => public_successor,
+                        _ if public_successor => false,
                         Node::Do(Verb::Destroy {
                             what: SetExpr::Captured {},
                             ..

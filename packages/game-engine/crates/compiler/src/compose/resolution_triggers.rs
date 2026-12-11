@@ -134,6 +134,26 @@ fn delayed_on(
         }
         scope.captured_event_object = Some(role);
     }
+    // CR 400.7e, 603.7c: "return it to its owner's hand" after a death
+    // names the card the permanent became, in the zone the trigger saw.
+    if !event.this_turn
+        && let ast::Effect::ReturnToHand(step) = child
+        && step.from.is_none()
+        && match step.what.as_ref() {
+            ast::ObjectRef::It(_) => true,
+            ast::ObjectRef::That(that) => that.filter.cls == Some(ast::ObjectFilterCls::Card),
+            _ => false,
+        }
+        && crate::references::object(&step.what).and_then(|entry| entry.event_object_role())
+            == Some(kir::EventObjectRole::Died)
+    {
+        if context != Context::Triggered
+            || !enclosing_roles.supplies_object(kir::EventObjectRole::ZoneChangeSuccessor)
+        {
+            return Err(reject("unproved_event_capture"));
+        }
+        scope.captured_event_object = Some(kir::EventObjectRole::ZoneChangeSuccessor);
+    }
     let capture_event_object = scope.captured_event_object;
     let mut program = SpellProgram::instructions(SpellTiming::Instant);
     direct_sentence(sentence)?;

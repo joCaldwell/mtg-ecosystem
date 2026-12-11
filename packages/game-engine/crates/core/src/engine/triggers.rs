@@ -612,10 +612,15 @@ impl EventBinding {
     }
 
     /// CR 603.7c: a delayed permanent action keeps the occurrence's
-    /// incarnation even when it has already left the battlefield.
-    pub(super) fn battlefield_object_at_match(&self, role: EventObjectRole) -> Option<ObjectId> {
+    /// incarnation even when it has already left the battlefield. A
+    /// death's successor card is captured only in the graveyard the
+    /// trigger saw it go to (CR 400.7e).
+    pub(super) fn captured_object_at_match(&self, role: EventObjectRole) -> Option<ObjectId> {
         let facts = &self.objects.get(&role)?.facts;
-        (facts.zone == Zone::Battlefield).then_some(facts.object)
+        (facts.zone == Zone::Battlefield
+            || role == EventObjectRole::ZoneChangeSuccessor
+                && matches!(facts.zone, Zone::Graveyard { .. }))
+        .then_some(facts.object)
     }
 
     /// CR 400.7: acting on an event object requires the same incarnation
