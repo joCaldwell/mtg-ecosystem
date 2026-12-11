@@ -61,9 +61,22 @@ fn closed_activation_clause(ability: &ast::Ability) -> Option<&'static str> {
     non_mana_activation(&ability.trigger, ability.condition.as_deref()?).then_some("/condition")
 }
 
+/// The trigger with its non-mana reading printed, when `condition` is
+/// exactly [`non_mana_activation`]'s clause.
+pub(crate) fn non_mana_trigger(trigger: &ast::Trigger, condition: &ast::Condition) -> Option<ast::Trigger> {
+    let ast::Trigger::Activate(activated) = trigger else {
+        return None;
+    };
+    non_mana_activation(trigger, condition).then(|| {
+        let mut activated = activated.clone();
+        activated.what.mana_ability = Some(false);
+        ast::Trigger::Activate(activated)
+    })
+}
+
 /// Whether `condition` is exactly "if it isn't a mana ability" on an
 /// "activates an ability" trigger that prints no mana-ability field.
-pub(crate) fn non_mana_activation(trigger: &ast::Trigger, condition: &ast::Condition) -> bool {
+fn non_mana_activation(trigger: &ast::Trigger, condition: &ast::Condition) -> bool {
     let ast::Trigger::Activate(activated) = trigger else {
         return false;
     };
