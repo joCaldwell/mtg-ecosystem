@@ -16,8 +16,9 @@ export interface PlayToggle {
  * its anchor on the side of its row with fewer cards, flipping at the
  * window's edge, and never covers it; Escape
  * returns focus to the anchor. */
-export function PlayCounterPanel({ title, anchor, rows, suggestions, onStep, toggles = [], onToggle, onOther, onClose, readOnly = false }: {
+export function PlayCounterPanel({ title, keywords, anchor, rows, suggestions, onStep, toggles = [], onToggle, onOther, onClose, readOnly = false }: {
   title: string;
+  keywords?: string;
   /** Totals only, without steppers, such as a defeated seat's. */
   readOnly?: boolean;
   /** The opener, or the card it edits: the panel sits beside it, and Escape returns focus to it. */
@@ -68,6 +69,7 @@ export function PlayCounterPanel({ title, anchor, rows, suggestions, onStep, tog
     onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') escaped.current = true; }}
     onContextMenu={(e) => e.preventDefault()}>
     <div className={styles.heading}>{title}</div>
+    {keywords && <div className={styles.keywords}>{keywords}</div>}
     <ul className={styles.rows}>
       {rows.map((row) => {
         const name = row.short || row.label;
