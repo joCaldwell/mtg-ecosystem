@@ -80,7 +80,7 @@ fn linked_change(
     change: &ast::AmountVariantLifeChange,
     optional: bool,
 ) -> Result<Instruction, Failure> {
-    use ast::{ObjectRelationEventResultScope::ThisWay, PlayerFilterLifeChangeChange as Change};
+    use ast::{AmountVariantLifeChangeScope::ThisWay, PlayerFilterLifeChangeChange as Change};
     let producer = cx
         .program
         .instructions

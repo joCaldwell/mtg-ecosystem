@@ -340,6 +340,12 @@ pub struct VisibleObject<H = ObjectHandle, E = EffectHandle> {
     /// its keywords. Each names its grant and carries the granted ability.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub granted_abilities: Vec<VisibleGrantedAbility<H, E>>,
+    /// CR 604.1: this battlefield permanent's printed static abilities that
+    /// function there, one row per printed line; public like its text. A row
+    /// says the line is printed, not that its condition holds. None for any
+    /// other zone, or a face-down, phased-out or ability-less permanent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub statics: Vec<VisibleStatic>,
     /// CR 707.9a: activated abilities this permanent's copiable values
     /// gained from copy exceptions, in order; public like its copied card.
     /// `ActivatedAbilityIdentity::Gained` indexes this list.
@@ -431,6 +437,7 @@ impl<H, E> VisibleObject<H, E> {
                 .into_iter()
                 .map(|a| a.map_handles(&mut convert, &mut effect))
                 .collect(),
+            statics: self.statics,
             gained_abilities: self.gained_abilities,
             copy_exceptions: self.copy_exceptions,
             restrictions: self.restrictions,
@@ -1368,6 +1375,15 @@ impl<O, E> GrantedAbilityId<O, E> {
     }
 }
 
+/// One printed static line of an object: `index` is the first of the
+/// object's static abilities that line printed (`EffectKey::StaticAbility`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VisibleStatic {
+    pub index: u32,
+    pub text: String,
+}
+
 /// One ability a battlefield static or a resolved effect grants an object
 /// (CR 113.10a, 613.1f): its grant and the ability itself. The ability is
 /// published because a grantor need not have a catalog Oracle ID: a token
@@ -1379,6 +1395,10 @@ impl<O, E> GrantedAbilityId<O, E> {
 pub struct VisibleGrantedAbility<O = ObjectHandle, E = EffectHandle> {
     pub id: GrantedAbilityId<O, E>,
     pub ability: mtg_contracts::kir::GrantedAbility,
+    /// CR 113.10a: the granting line, named by its grantor, as the decision
+    /// labels show it. Absent when the grantor has no printed line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 impl<O, E> VisibleGrantedAbility<O, E> {
     pub fn map_handles<T, F>(
@@ -1389,6 +1409,7 @@ impl<O, E> VisibleGrantedAbility<O, E> {
         VisibleGrantedAbility {
             id: self.id.map_handles(convert, effect),
             ability: self.ability,
+            text: self.text,
         }
     }
 }

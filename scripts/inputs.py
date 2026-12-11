@@ -206,6 +206,7 @@ def main():
     located = commands.add_parser('path', help='print the store path for a named pin')
     located.add_argument('name')
     commands.add_parser('current-compile-inputs', help='print the compile manifest for the registered archive')
+    commands.add_parser('current-archive', help='print the store path of the registered archive, by its pinned SHA-256')
     cached = commands.add_parser('materialize', help='create a named cache view for path-based readers')
     cached.add_argument('names', nargs='*')
     cached.add_argument('--out', type=Path, default=MATERIALIZED)
@@ -236,6 +237,8 @@ def main():
             print(input_path(args.name))
         elif args.command == 'current-compile-inputs':
             print(current_compile_inputs())
+        elif args.command == 'current-archive':
+            print(current_archive())
         else:
             if args.compile and args.names:
                 cached.error('provide names or --compile MANIFEST')

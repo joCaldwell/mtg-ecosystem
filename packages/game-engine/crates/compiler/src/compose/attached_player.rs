@@ -34,6 +34,7 @@ pub(crate) fn attacking_opponent(who: &ast::PlayerRef) -> bool {
                 friend_or_foe: None,
                 searched: None,
                 voted_for: None,
+                zone_change_history: None,
             } if matches!(player.as_ref(), ast::PlayerRef::ThatPlayer(_))))
 }
 
