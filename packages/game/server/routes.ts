@@ -2,6 +2,8 @@ import { ServiceError, type ApplicationRequest } from "@mtg-ecosystem/deck-build
 import type { createGameCoordinator } from "./games.ts";
 import type { SeatChoice } from "../shared/contracts.ts";
 import { gzipSync } from "node:zlib";
+import type { ApplicationPorts } from "@mtg-ecosystem/deck-builder/application";
+import { playableDecks, type PlayableList } from "./playable.ts";
 /** Gzip (RFC 9110 §8.4.1.3) when the client accepts it: a page of views shrinks many-fold. */
 function gzipped(accept: string | undefined, body: string): Buffer | null {
   if (body.length < 1024) return null;
@@ -32,7 +34,9 @@ function seats(value: unknown): SeatChoice[] {
     return { deck_id: num(seat.deck_id, "deck_id", 1), revision: num(seat.expected_revision, "expected_revision") };
   });
 }
-export async function handleGameRequest(games: ReturnType<typeof createGameCoordinator>, { req, res, url, actor, json, readJson, readRequestBody }: ApplicationRequest): Promise<void> {
+/** The offered release's playable list, and the ports its deck marks read. */
+export interface PlayableRoutes { list: () => Promise<PlayableList | null>; ports: ApplicationPorts }
+export async function handleGameRequest(games: ReturnType<typeof createGameCoordinator>, playable: PlayableRoutes, { req, res, url, actor, json, readJson, readRequestBody }: ApplicationRequest): Promise<void> {
   const nativePath = url.pathname.match(/^\/api\/games\/([a-f0-9]{32})\/native\/(client-config\.json|presentation\/[a-f0-9]{64}\.json|v1\/.*)$/);
   if (nativePath) {
     if (req.method !== "GET" && req.method !== "POST") return json(405, { error: "Native operation unavailable" });
@@ -68,6 +72,18 @@ export async function handleGameRequest(games: ReturnType<typeof createGameCoord
   if (req.method === "POST" && url.pathname === "/api/games/admission") return json(200, { admission: await games.admission(actor, seats(body.seats), server(body.server_id)) });
   if (req.method === "POST" && url.pathname === "/api/games") return json(200, await games.launch(actor, seats(body.seats), body.request_id, server(body.server_id)));
   if (req.method === "GET" && url.pathname === "/api/games/precons") return json(200, { precons: games.precons() });
+  // The deck builder's "playable now" marks: the list (content-addressed, so
+  // cacheable) and which of the owner's decks it admits.
+  if (req.method === "GET" && (url.pathname === "/api/games/playable" || url.pathname === "/api/games/playable/decks")) {
+    playable.ports.authorizeHuman(actor);
+    const list = await playable.list();
+    if (!list) return json(503, { error: "The playable card list is not available yet." });
+    if (url.pathname.endsWith("/decks")) return json(200, { sha256: list.sha256, deck_ids: await playableDecks(playable.ports, actor, list) });
+    const etag = `"${list.sha256}"`;
+    if (req.headers["if-none-match"] === etag) { res.writeHead(304, { ETag: etag, "Cache-Control": "private, max-age=86400" }); res.end(); return; }
+    res.writeHead(200, { "Content-Type": "application/json", "Content-Encoding": "gzip", "Content-Length": list.body.length, ETag: etag, "Cache-Control": "private, max-age=86400", Vary: "Accept-Encoding" });
+    res.end(list.body); return;
+  }
   if (req.method === "GET" && url.pathname === "/api/games") return json(200, { games: await games.list(actor) });
   // The owner's self-hosted servers: status and games; pause and restart.
   if (req.method === "GET" && url.pathname === "/api/games/servers") return json(200, await games.servers(actor));

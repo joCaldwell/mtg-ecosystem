@@ -19,7 +19,7 @@ import { TokenList } from "./TokenList.tsx";
 import { useContinuedGroups } from "./useContinuedGroups.ts";
 import styles from "./DeckList.module.css";
 
-const LEGEND: MarkKind[] = ["memory"];
+const LEGEND: MarkKind[] = ["unplayable", "memory"];
 
 
 export function DeckList({ view, emptyAction, starter, EditorEffects }: {
@@ -50,7 +50,7 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
       if (!filter) for (const c of [...(g.secondaryCards ?? []), ...(g.commandZoneCards ?? [])]) ids.add(c.oracle_id);
     }
     const shown = [...ids].map((id) => marks.get(id));
-    return LEGEND.filter(() => shown.some((m) => m?.memories));
+    return LEGEND.filter((kind) => shown.some((m) => kind === "memory" ? m?.memories : m?.unplayable));
   }, [layout, filter, marks]);
 
   const nothingToShow = state.cards.length === 0 && !layout.groups.some(group => group.proposedAdds?.length);
@@ -69,7 +69,7 @@ export function DeckList({ view, emptyAction, starter, EditorEffects }: {
         {nothingToShow ? (
           <EmptyState icon="decks" title="No cards yet" action={emptyAction} />
         ) : nothingMatches ? (
-          <p className={styles.noMatches}>{noMatchesLine(ui.searchTerm, ui.tagIds.length > 0)}</p>
+          <p className={styles.noMatches}>{noMatchesLine(ui.searchTerm, ui.tagIds.length > 0 || (!!view.live && view.live.value !== "all"))}</p>
         ) : (
           <>
             <div className={styles.frame}>

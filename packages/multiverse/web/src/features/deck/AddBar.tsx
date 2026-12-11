@@ -25,7 +25,7 @@ export function AddBar() {
   const state = useDeckState();
   const { deckId, run } = useDeck();
   const ui = useDeckUi();
-  const { marks } = useSharedDeckView();
+  const { marks, playable } = useSharedDeckView();
   const { toast } = useToast();
 
   const [query, setQuery] = useState("");
@@ -97,8 +97,8 @@ export function AddBar() {
   });
 
   const rows: AnnotatedResult[] = useMemo(
-    () => (results ? annotateResults(results, state, marks) : []),
-    [results, state, marks],
+    () => (results ? annotateResults(results, state, marks, playable) : []),
+    [results, state, marks, playable],
   );
   const shown = open && (loading || results !== null || error !== null);
   const highlighted = Math.min(index, Math.max(rows.length - 1, 0));
