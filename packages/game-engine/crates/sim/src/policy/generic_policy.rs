@@ -367,29 +367,50 @@ impl Strategy<'_> {
                     (d, &d.triggered.get(*index as usize)?.program)
                 }
                 VisibleTriggerAbility::Granted { grant, installer } => {
-                    // CR 113.10, 611.2c: the published grant carries the exact
-                    // program even if a resolving spell has since left the stack.
+                    // CR 113.7: the recipient is the ability's source, even
+                    // when we need the grantor to recover its program.
                     let recipient = t.source.as_ref().and_then(|s| visible(s.current.as_ref()?));
+                    let source = recipient
+                        .and_then(face)
+                        .or_else(|| definition(self.catalog, t.oracle_id.as_deref()?).ok());
+                    // CR 611.2c: the published grant carries the exact program
+                    // even if a resolving spell has since left the stack.
                     let live =
                         recipient.and_then(|o| o.granted_abilities.iter().find(|a| a.id == *grant));
                     if let Some(kir::GrantedAbility::Triggered(a)) = live.map(|g| &g.ability)
-                        && let Some(d) = recipient.and_then(face)
+                        && let Some(d) = source
                     {
                         return Some((d, &a.program));
                     }
-                    // CR 113.7a: the recipient can leave or lose the grant.
-                    // Resolve its announced static or installer on the visible face.
-                    // The target decision can still identify a departed grantor.
-                    let d = grant
+                    // CR 113.7a: the grant can outlive either object. A departed
+                    // grantor's Oracle ID alone does not identify a face. Use
+                    // the indexed grant only if its program is unambiguous.
+                    let lookup = |d: &'a Definition| {
+                        mtg_core::granted_triggered(d, grant.clone())
+                            .ok()
+                            .map(|a| (d, &a.program))
+                    };
+                    let (grantor, program) = match grant
                         .grantor()
                         .or(installer.as_ref())
                         .and_then(visible)
                         .and_then(face)
-                        .or_else(|| definition(self.catalog, announced_grantor?).ok())?;
-                    (
-                        d,
-                        &mtg_core::granted_triggered(d, grant.clone()).ok()?.program,
-                    )
+                    {
+                        Some(d) => lookup(d)?,
+                        None => {
+                            let root = definition(self.catalog, announced_grantor?).ok()?;
+                            let mut matches = std::iter::once(root)
+                                .chain(root.back_face.as_deref())
+                                .filter_map(lookup);
+                            let first = matches.next()?;
+                            if matches.any(|(_, program)| program != first.1) {
+                                return None;
+                            }
+                            first
+                        }
+                    };
+                    // A token recipient need not have a catalog identity.
+                    (source.unwrap_or(grantor), program)
                 }
                 VisibleTriggerAbility::Followup {} | VisibleTriggerAbility::Rule { .. } => {
                     return None;
