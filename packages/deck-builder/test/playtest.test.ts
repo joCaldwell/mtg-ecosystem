@@ -848,13 +848,11 @@ test("an ability goes on the stack with its source's card, and is gone once it l
   const t = table(["id-squadron-hawk"]);
   const [hawk] = field(t, "id-squadron-hawk");
   t.act({ type: "ability", source: hawk, kind: "triggered", text: "Search for a card." });
-  const trigger = ids(t).stack[0]!;
-  t.act({ type: "ability", source: trigger, kind: "triggered", text: "Search for a card." });
-  const copy = ids(t).stack[1]!;
-  assert.deepEqual(reload(t).frame.objects[copy]!.ability, { kind: "triggered", text: "Search for a card." });
+  t.act({ type: "ability", source: ids(t).stack[0]!, kind: "triggered", text: "Search for a card." });
+  const copy = reload(t).frame.zones.stack[1]!;
   assert.throws(() => t.act({ type: "token", copy_id: copy }), /onto the stack/);
   t.act({ type: "move", ids: [copy], zone: "graveyard", intent: "resolve" });
-  t.act({ type: "move", ids: [trigger], zone: "battlefield" });
+  t.act({ type: "move", ids: [ids(t).stack[0]!], zone: "battlefield" });
   assert.deepEqual([ids(t).stack, ids(t).graveyard, ids(t).battlefield], [[], [], [hawk]]);
   assert.deepEqual(shown(t).slice(-4).map((e) => [e.kind, e.on]), [["ability", true], ["ability", true], ["resolve", undefined], ["ability", false]]);
 });

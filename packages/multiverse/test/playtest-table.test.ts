@@ -549,8 +549,7 @@ test("a recorded effect reaches the shared Effects panel and marks, lit from its
 });
 
 test("a card's printed abilities go on the stack, where one shows its source and copies or resolves as an ability", () => {
-  const elf = { oracle_id: "elf", name: "Test Elf", type_line: "Creature", faces: [],
-    oracle_text: "Landfall — Whenever a land enters, draw a card.\n{T}: Add {G}. (Reminder.)" };
+  const elf = { oracle_id: "elf", name: "Test Elf", faces: [], oracle_text: "Landfall — Whenever a land enters, draw a card.\n{T}: Add {G}. (Reminder.)" };
   const view = table([object("e", "elf"), object("a", "elf", { ability: { kind: "activated", text: "{T}: Add {G}." } })], { battlefield: ["e"], stack: ["a"] });
   view.session.cards.elf = elf;
   const { play, sent } = recorder(view);
@@ -561,6 +560,6 @@ test("a card's printed abilities go on the stack, where one shows its source and
   assert.deepEqual(sent, [{ type: "ability", source: "e", kind: "activated", text: "{T}: Add {G}." },
     { type: "ability", source: "e", kind: "triggered", text: "Landfall — Whenever a land enters, draw a card." },
     { type: "ability", source: "a", kind: "activated", text: "{T}: Add {G}." }]);
-  const face = cardMaker(view, options)("a").face;
-  assert.deepEqual([face.name, face.typeLine, face.text], ["Test Elf: ability", "Activated ability", "{T}: Add {G}."]);
+  const { name, typeLine, text } = cardMaker(view, options)("a").face;
+  assert.deepEqual([name, typeLine, text], ["Test Elf: ability", "Activated ability", "{T}: Add {G}."]);
 });
