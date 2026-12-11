@@ -555,7 +555,7 @@ test("a drop on an attacker blocks it, the blocker names it, and marked damage s
   play.adapter.move(["b"], { zone: "battlefield", card: "x" });
   play.adapter.adjustCounter!(["b"], "damage", 1);
   assert.deepEqual(sent, [{ type: "block", ids: ["b"], attackers: ["x"] }, { type: "damage", ids: ["b"], delta: 1 }]);
-  assert.deepEqual(cardMaker(view, options)("c").marks.map((m) => m.label), ["Damage marked", "Blocking Test Creature"]);
+  assert.deepEqual(cardMaker(view, options)("c").marks!.map((m) => m.label), ["Damage marked", "Blocking Test Creature"]);
 });
 test("a card's printed abilities go on the stack, where one shows its source and copies or resolves as an ability", () => {
   const elf = { oracle_id: "elf", name: "Test Elf", faces: [], oracle_text: "Landfall — Whenever a land enters, draw a card.\n{T}: Add {G}. (Reminder.)" };
