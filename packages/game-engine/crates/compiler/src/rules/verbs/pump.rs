@@ -83,12 +83,7 @@ fn recipients(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Fai
         // CR 608.2b: "they each get" names the announced group.
         set
     } else {
-        kir::SetExpr::target(bind_printed_target(
-            cx.program,
-            cx.slots,
-            what,
-            TargetRequirement::Permanent,
-        )?)
+        kir::SetExpr::target(printed_target(cx, what, TargetRequirement::Permanent)?)
     })
 }
 

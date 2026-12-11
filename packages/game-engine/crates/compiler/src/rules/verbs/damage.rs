@@ -86,7 +86,7 @@ fn lower_damage(cx: &mut StepCx<'_>, damage: &ast::EffectDamage) -> Result<Instr
         ast::ObjectRef::SelfObject(_) => Ref::Source,
         ast::ObjectRef::This(this) if (this.noun == "spell") == cx.spell_source => Ref::Source,
         ast::ObjectRef::Target(_) => Ref::Target {
-            slot: bind_printed_target(cx.program, cx.slots, source, TargetRequirement::Permanent)?,
+            slot: printed_target(cx, source, TargetRequirement::Permanent)?,
         },
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::damage_source(cx, source)?,
         ast::ObjectRef::Each(_) => Ref::BoundVar {
@@ -291,12 +291,7 @@ fn recipient_object(
     }
     let who = match object {
         ast::ObjectRef::Target(_) => Ref::Target {
-            slot: bind_printed_target(
-                cx.program,
-                cx.slots,
-                object,
-                TargetRequirement::DamageRecipient,
-            )?,
+            slot: printed_target(cx, object, TargetRequirement::DamageRecipient)?,
         },
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, object)?,
         _ => match attached_host(cx, object, TargetRequirement::Permanent)? {

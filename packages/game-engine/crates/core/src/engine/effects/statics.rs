@@ -49,7 +49,7 @@ impl RulesTxn {
         target: &Object,
         characteristics: &Characteristics,
         controller: PlayerId,
-    ) -> bool {
+    ) -> Result<bool, String> {
         static_predicate(self, filter, holder, target, characteristics, controller)
     }
 
@@ -61,7 +61,7 @@ impl RulesTxn {
         target: &Object,
         characteristics: &Characteristics,
         controller: PlayerId,
-    ) -> bool {
+    ) -> Result<bool, String> {
         static_atom(self, atom, holder, target, characteristics, controller)
     }
 
@@ -88,7 +88,7 @@ impl RulesTxn {
         target: &Object,
         characteristics: &Characteristics,
         keywords: &[KeywordAbility],
-    ) -> bool {
+    ) -> Result<bool, String> {
         declaration_predicate(self, filter, holder, target, characteristics, keywords)
     }
 
@@ -122,7 +122,7 @@ impl RulesTxn {
         target: &Object,
         characteristics: &Characteristics,
         keywords: &[KeywordAbility],
-    ) -> bool {
+    ) -> Result<bool, String> {
         action_scope_matches(self, scope, source, target, characteristics, keywords)
     }
 
@@ -161,7 +161,7 @@ impl RulesTxn {
         target: &Object,
         characteristics: &Characteristics,
         controller: PlayerId,
-    ) -> bool {
+    ) -> Result<bool, String> {
         static_matches(self, scope, source, target, characteristics, controller)
     }
 
@@ -468,6 +468,15 @@ impl RulesTxn {
         player_restrictions(self, player, sources)
     }
 
+    /// CR 702.11c, 702.18a: the keywords statics give `player` now.
+    #[inline]
+    pub(in crate::engine) fn player_keywords(
+        &self,
+        player: PlayerId,
+    ) -> Result<Vec<KeywordAbility>, String> {
+        player_keywords(self, player)
+    }
+
     /// CR 101.2: whether `player` can't take `action` now. Every place the
     /// action would happen reads this.
     #[inline]
@@ -640,11 +649,13 @@ fn static_predicate(
     target: &Object,
     characteristics: &Characteristics,
     controller: PlayerId,
-) -> bool {
-    filter
-        .0
-        .iter()
-        .all(|atom| txn.static_atom(atom, holder, target, characteristics, controller))
+) -> Result<bool, String> {
+    for atom in &filter.0 {
+        if !txn.static_atom(atom, holder, target, characteristics, controller)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn static_atom(
@@ -654,8 +665,8 @@ fn static_atom(
     target: &Object,
     characteristics: &Characteristics,
     controller: PlayerId,
-) -> bool {
-    match atom {
+) -> Result<bool, String> {
+    Ok(match atom {
         Atom::Type { kind } => characteristics.has_type(*kind),
         Atom::NotType { kind } => !characteristics.has_type(*kind),
         Atom::AnyType { kinds } => kinds.iter().any(|k| characteristics.has_type(*k)),
@@ -668,23 +679,18 @@ fn static_atom(
         Atom::Color { color } => characteristics.colors.contains(color),
         Atom::NotColor { color } => !characteristics.colors.contains(color),
         // CR 201.2, 613.1a: names are copiable values, settled in layer 1.
-        Atom::Named { name } => txn
-            .object_names(target)
-            .is_ok_and(|names| names.contains(&name.as_str())),
-        Atom::NotNamed { name } => txn
-            .object_names(target)
-            .is_ok_and(|names| !names.contains(&name.as_str())),
+        Atom::Named { name } => txn.object_names(target)?.contains(&name.as_str()),
+        Atom::NotNamed { name } => !txn.object_names(target)?.contains(&name.as_str()),
         Atom::SourceChosenColor {} => holder.source.is_some_and(|source| matches!(source.entry_selection,
                 Some(EntrySelection::Color { color }) if characteristics.colors.contains(&color))),
         // CR 205.3: a source-linked type choice is read through the one
         // membership mapping a resolution choice uses.
         Atom::SourceChosenCreatureType {} => match holder.source.and_then(|source| source.entry_selection) {
             Some(EntrySelection::CreatureType { kind }) => {
-                mtg_contracts::kir::ChosenValue::CreatureType { kind }
-                    .atom(false)
-                    .is_some_and(|atom| {
-                        txn.static_atom(&atom, holder, target, characteristics, controller)
-                    })
+                match (mtg_contracts::kir::ChosenValue::CreatureType { kind }).atom(false) {
+                    Some(atom) => txn.static_atom(&atom, holder, target, characteristics, controller)?,
+                    None => false,
+                }
             }
             _ => false,
         },
@@ -725,7 +731,7 @@ fn static_atom(
             cmp,
             value,
         } => static_compare(&target.counters_of(counter.as_ref()), *cmp, value),
-        Atom::Modified => txn.is_modified(target, controller).unwrap_or(false),
+        Atom::Modified => txn.is_modified(target, controller)?,
         Atom::IsNot { object } => {
             *object == Ref::Source && holder.source.is_some_and(|source| source.id != target.id)
         }
@@ -749,9 +755,14 @@ fn static_atom(
             .and_then(|source| source.attached_to)
             .and_then(AttachmentHost::object)
             .is_some_and(|host| target.is_attached_to(host)),
-        Atom::AnyOf { alternatives } => alternatives
-            .iter()
-            .any(|p| txn.static_predicate(p, holder, target, characteristics, controller)),
+        Atom::AnyOf { alternatives } => {
+            for p in alternatives {
+                if txn.static_predicate(p, holder, target, characteristics, controller)? {
+                    return Ok(true);
+                }
+            }
+            false
+        }
         Atom::Power { .. }
         | Atom::Toughness { .. }
         | Atom::Keyword { .. }
@@ -761,7 +772,7 @@ fn static_atom(
         | Atom::AttachedTo { .. }
         | Atom::History { .. }
         | Atom::SharesCreatureTypeWith { .. } => false,
-    }
+    })
 }
 
 fn declaration_matches(
@@ -778,13 +789,13 @@ fn declaration_matches(
     }
     let characteristics = txn.characteristics(target)?;
     let keywords = txn.current_keywords(target)?;
-    Ok(txn.declaration_predicate(
+    txn.declaration_predicate(
         filter,
         Holder::of(source),
         object,
         &characteristics,
         &keywords,
-    ))
+    )
 }
 
 fn declaration_predicate(
@@ -794,23 +805,36 @@ fn declaration_predicate(
     target: &Object,
     characteristics: &Characteristics,
     keywords: &[KeywordAbility],
-) -> bool {
+) -> Result<bool, String> {
     let stat = |value: &Option<Quantity>, cmp: &Cmp, bound: &Amount| {
         value
             .as_ref()
             .zip(bound.as_fixed())
             .is_some_and(|(value, bound)| static_compare(value, *cmp, bound))
     };
-    filter.0.iter().all(|atom| match atom {
-        Atom::Power { cmp, value } => stat(&characteristics.power, cmp, value),
-        Atom::Toughness { cmp, value } => stat(&characteristics.toughness, cmp, value),
-        Atom::Keyword { keyword } => keywords.contains(keyword),
-        Atom::NotKeyword { keyword } => !keywords.contains(keyword),
-        Atom::AnyOf { alternatives } => alternatives
-            .iter()
-            .any(|p| txn.declaration_predicate(p, holder, target, characteristics, keywords)),
-        other => txn.static_atom(other, holder, target, characteristics, target.controller),
-    })
+    for atom in &filter.0 {
+        let holds = match atom {
+            Atom::Power { cmp, value } => stat(&characteristics.power, cmp, value),
+            Atom::Toughness { cmp, value } => stat(&characteristics.toughness, cmp, value),
+            Atom::Keyword { keyword } => keywords.contains(keyword),
+            Atom::NotKeyword { keyword } => !keywords.contains(keyword),
+            Atom::AnyOf { alternatives } => {
+                let mut any = false;
+                for p in alternatives {
+                    if txn.declaration_predicate(p, holder, target, characteristics, keywords)? {
+                        any = true;
+                        break;
+                    }
+                }
+                any
+            }
+            other => txn.static_atom(other, holder, target, characteristics, target.controller)?,
+        };
+        if !holds {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn spell_values(
@@ -844,9 +868,9 @@ fn action_scope_matches(
     target: &Object,
     characteristics: &Characteristics,
     keywords: &[KeywordAbility],
-) -> bool {
+) -> Result<bool, String> {
     match scope {
-        Scope::Source => source.id == target.id,
+        Scope::Source => Ok(source.id == target.id),
         Scope::Matching { filter, .. } => txn.declaration_predicate(
             filter,
             Holder::of(source),
@@ -973,7 +997,7 @@ fn static_matches(
     target: &Object,
     characteristics: &Characteristics,
     controller: PlayerId,
-) -> bool {
+) -> Result<bool, String> {
     // CR 614.12: the entrant's own statics can affect the entrant
     // during lookahead; they are not yet in effect for other objects.
     if txn
@@ -982,10 +1006,10 @@ fn static_matches(
         .is_some_and(|entry| entry.entrant == source.id)
         && source.id != target.id
     {
-        return false;
+        return Ok(false);
     }
     match scope {
-        Scope::Source => source.id == target.id,
+        Scope::Source => Ok(source.id == target.id),
         Scope::Matching { filter, .. } => txn.static_predicate(
             filter,
             Holder::of(source),
@@ -1051,7 +1075,7 @@ fn static_count(
                         target,
                         &characteristics,
                         target.controller,
-                    ));
+                    )?);
                 }
             }
             count
@@ -1169,7 +1193,7 @@ fn entry_count(txn: &RulesTxn, entrant: &Object, set: &SetExpr) -> Result<usize,
             target,
             &characteristics,
             target.controller,
-        ) {
+        )? {
             count += 1;
         }
     }
@@ -1193,7 +1217,7 @@ fn entry_candidates(
             target,
             &characteristics,
             target.controller,
-        ) {
+        )? {
             candidates.push(target.id);
         }
     }
@@ -1422,7 +1446,7 @@ fn static_changes_bound<'a>(
                     Layer::Color => txn.structural_characteristics(target.id),
                     _ => txn.color_layer_with_sources(target.id, sources),
                 };
-                txn.static_matches(affects, source, target, facts?.as_ref(), target.controller)
+                txn.static_matches(affects, source, target, facts?.as_ref(), target.controller)?
                     && txn.condition_holds(source, condition.as_ref())?
                     && txn.static_exists(source, key, Some(first), &alive, setters)?
             }
@@ -1479,12 +1503,13 @@ fn combat_statics(
     // No layer application reads a combat rule.
     let facts = txn.derived_characteristics_with_sources(target.id, sources)?;
     let keywords = txn.current_keywords_with_sources(target.id, sources)?;
-    Ok(rules
-        .filter_map(|(source, affects, requirement)| {
-            txn.action_scope_matches(affects, source, target, &facts, &keywords)
-                .then_some(requirement)
-        })
-        .collect())
+    let mut requirements = vec![];
+    for (source, affects, requirement) in rules {
+        if txn.action_scope_matches(affects, source, target, &facts, &keywords)? {
+            requirements.push(requirement);
+        }
+    }
+    Ok(requirements)
 }
 
 fn activation_forbidden(
@@ -1594,13 +1619,13 @@ fn object_activation_ban(
     // CR 602.5: read as an activation begins, on the object's values then.
     let facts = txn.derived_characteristics_with_sources(target.id, sources)?;
     let keywords = txn.current_keywords_with_sources(target.id, sources)?;
-    Ok(rules
-        .filter(|(source, affects, _)| {
-            txn.action_scope_matches(affects, source, target, &facts, &keywords)
-        })
-        .map(|(_, _, ban)| ban)
-        .chain(resolved)
-        .max())
+    let mut ban = resolved;
+    for (source, affects, abilities) in rules {
+        if txn.action_scope_matches(affects, source, target, &facts, &keywords)? {
+            ban = ban.max(Some(abilities));
+        }
+    }
+    Ok(ban)
 }
 
 fn player_restrictions(
@@ -1639,6 +1664,23 @@ fn player_restrictions(
     actions.sort_unstable();
     actions.dedup();
     Ok(actions)
+}
+
+fn player_keywords(txn: &RulesTxn, player: PlayerId) -> Result<Vec<KeywordAbility>, String> {
+    Ok(txn
+        .live_static_rules(txn.battlefield_statics(None)?, |r| {
+            matches!(r, StaticRule::PlayerKeywords { .. })
+        })?
+        .into_iter()
+        .filter_map(|(source, rule)| match rule {
+            StaticRule::PlayerKeywords {
+                player: who,
+                keywords,
+            } if txn.static_player(who, source.controller, player) => Some(keywords.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect())
 }
 
 fn player_restricted(
@@ -1794,14 +1836,16 @@ fn has_uncounterable_static(
         txn.color_layer(target)?.into_owned(),
         txn.spell_x_on_stack(target),
     )?;
-    Ok(txn
-        .spell_static_rules(&object, definition, |r| {
-            matches!(r, StaticRule::CantBeCountered { .. })
-        })?
-        .any(|(source, rule)| {
-            matches!(rule, StaticRule::CantBeCountered { affects }
-                if txn.action_scope_matches(affects, source, &object, &characteristics, &[]))
-        }))
+    for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
+        matches!(r, StaticRule::CantBeCountered { .. })
+    })? {
+        if let StaticRule::CantBeCountered { affects } = rule
+            && txn.action_scope_matches(affects, source, &object, &characteristics, &[])?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn static_cost_changes(
@@ -1849,7 +1893,7 @@ fn static_cost_changes(
             continue;
         };
         if txn.static_player(who, source.controller, caster)
-            && txn.action_scope_matches(affects, source, &object, &characteristics, &[])
+            && txn.action_scope_matches(affects, source, &object, &characteristics, &[])?
         {
             let mut change = change.clone();
             if let Some(amount) = multiplier {
@@ -1920,7 +1964,7 @@ fn static_activation_changes(
     let mut changes = Vec::new();
     let mut reduced_by_targets = false;
     for (static_source, affects, change, chosen) in rules {
-        if !txn.action_scope_matches(affects, static_source, target, &facts, &keywords) {
+        if !txn.action_scope_matches(affects, static_source, target, &facts, &keywords)? {
             continue;
         }
         if let Some(chosen) = chosen {
@@ -1931,7 +1975,7 @@ fn static_activation_changes(
             for id in targets {
                 let object = txn.current(*id)?;
                 let facts = txn.color_layer(object.id)?;
-                if txn.static_matches(chosen, static_source, object, &facts, object.controller) {
+                if txn.static_matches(chosen, static_source, object, &facts, object.controller)? {
                     hit = true;
                     break;
                 }
@@ -1969,13 +2013,18 @@ fn has_flash_permission(
             .into_owned(),
         None,
     )?;
-    Ok(txn
-        .spell_static_rules(&object, definition, |r| {
-            matches!(r, StaticRule::CastAsThoughFlash { .. })
-        })?
-        .any(|(source, rule)| {
-            matches!(rule, StaticRule::CastAsThoughFlash { affects, caster: who }
-                if txn.static_player(who, source.controller, caster)
-                    && txn.action_scope_matches(affects, source, &object, &characteristics, &[]))
-        }))
+    for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
+        matches!(r, StaticRule::CastAsThoughFlash { .. })
+    })? {
+        if let StaticRule::CastAsThoughFlash {
+            affects,
+            caster: who,
+        } = rule
+            && txn.static_player(who, source.controller, caster)
+            && txn.action_scope_matches(affects, source, &object, &characteristics, &[])?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

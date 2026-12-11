@@ -758,7 +758,7 @@ pub(crate) fn board_filter(
         history.push(combat_history(&clause, "filter")?);
     }
     if let Some(clause) = plain.zone_change_history.take() {
-        history.push(entered_this_turn(&clause, "filter")?);
+        history.push(zone_change_history(&clause, None, "filter")?);
     }
     let site = FilterSite {
         announced: announced_bound,
@@ -2325,7 +2325,7 @@ pub(crate) fn bind_optional_target_group(
     if !(2..=7).contains(&count) || !program.targets.is_empty() {
         return Err(operand("target", "up_to"));
     }
-    let (domain, filter) = lower_target_filter(filter)?;
+    let (domain, filter) = lower_target_filter(filter, None)?;
     for index in 0..count {
         let identity = if index == 0 {
             selection.to_owned()
@@ -2346,12 +2346,15 @@ pub(crate) fn bind_optional_target_group(
 /// predicate conjunct, rechecked with the rest at resolution (CR 608.2b).
 /// "Another" (CR 109.2, 201.5) excludes the targeting source; admission
 /// limits it to a permanent's ability with one target occurrence.
+/// `controller` is the player a printed "that player" or "defending
+/// player" resolved to, when the caller has the block account.
 pub(crate) fn lower_target_filter(
     filter: &ast::ObjectFilter,
+    controller: Option<&PlayerExpr>,
 ) -> Result<(TargetDomain, PermanentFilter), Failure> {
     // Check a shared qualifier before projecting any field onto the permanent arm.
     cross_zone_arms(filter)?;
-    const TERMS: [&str; 26] = [
+    const TERMS: [&str; 27] = [
         "cls",
         "name",
         "not_name",
@@ -2369,6 +2372,7 @@ pub(crate) fn lower_target_filter(
         "monocolored",
         "multicolored",
         "control",
+        "controlled_by",
         "status",
         "non_token",
         "with_ability",
@@ -2429,15 +2433,37 @@ pub(crate) fn lower_target_filter(
     // CR 109.5, 601.2c, 608.2b: the invocation's controller supplies "you"
     // both when announcing a target and when rechecking it.
     // https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-    let (domain, opponent) = match &filter.control {
-        None => (TargetDomain::BattlefieldPermanent, false),
-        Some(ast::ObjectFilterControl::Opponent | ast::ObjectFilterControl::NotYou) => {
-            (TargetDomain::BattlefieldPermanent, true)
+    let (domain, opponent, bound) = match (&filter.control, &filter.controlled_by) {
+        (None, None) => (TargetDomain::BattlefieldPermanent, false, None),
+        (Some(ast::ObjectFilterControl::Opponent | ast::ObjectFilterControl::NotYou), None) => {
+            (TargetDomain::BattlefieldPermanent, true, None)
         }
-        Some(ast::ObjectFilterControl::You) => {
-            (TargetDomain::ControlledBattlefieldPermanent, false)
+        (Some(ast::ObjectFilterControl::You), None) => {
+            (TargetDomain::ControlledBattlefieldPermanent, false, None)
         }
-        Some(other) => {
+        // CR 603.3d, 608.2b: a player the trigger's event bound is frozen
+        // with the binding, so announcement and the resolution recheck
+        // read the same player. Other bound players stay refused.
+        (Some(ast::ObjectFilterControl::ThatPlayer), None) | (None, Some(_)) => {
+            let unbound = if filter.control.is_some() {
+                "control:that_player"
+            } else {
+                "controlled_by"
+            };
+            let player = controller.ok_or_else(|| operand("target_filter", unbound))?;
+            let kind = match player {
+                PlayerExpr::Is { who } => variant(who),
+                other => variant(other),
+            };
+            if !player.is_event_player() {
+                return Err(operand("target_filter", format!("controller:{kind}")));
+            }
+            let bound = Atom::ControlledBy {
+                player: player.clone(),
+            };
+            (TargetDomain::BattlefieldPermanent, false, Some(bound))
+        }
+        (Some(other), _) => {
             return Err(operand(
                 "target_filter",
                 format!("control:{}", variant(other)),
@@ -2474,11 +2500,12 @@ pub(crate) fn lower_target_filter(
         atoms.push(combat_history(history, "target_filter")?);
     }
     if let Some(history) = &filter.zone_change_history {
-        atoms.push(entered_this_turn(history, "target_filter")?);
+        atoms.push(zone_change_history(history, None, "target_filter")?);
     }
     if token {
         atoms.push(Atom::Token);
     }
+    atoms.extend(bound);
     match filter.other {
         None => {}
         Some(true) => atoms.push(Atom::IsNot {
@@ -2618,13 +2645,17 @@ fn target_alternative(filter: &ast::ObjectFilter) -> Result<Pred, Failure> {
     Ok(Pred(atoms))
 }
 
-/// CR 400.7, 603.6a: whether the candidate itself entered the battlefield
-/// this turn, from anywhere. One lowering for a target and a set; `name`
-/// is the operand that reports a refusal.
-pub(crate) fn entered_this_turn(
+/// CR 400.7, 603.6a, 700.4: the candidate's own move this turn. An entry
+/// onto the battlefield, from anywhere, reads a battlefield candidate; a
+/// move from the battlefield to a graveyard reads only a graveyard set,
+/// whose printed zone is `graveyard`. One lowering for targets and sets;
+/// `name` is the operand that reports a refusal.
+pub(crate) fn zone_change_history(
     history: &ast::ObjectFilterZoneChangeHistory,
+    graveyard: Option<&ast::ZoneRef>,
     name: &str,
 ) -> Result<Atom, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryEvent as Event;
     use kir::{
         HistoryAggregate, HistoryEvent, HistoryPlayer, HistoryQuery, HistoryWindow, HistoryZone,
     };
@@ -2636,19 +2667,48 @@ pub(crate) fn entered_this_turn(
         during: ast::LitThisTurn::ThisTurn,
     } = history;
     let unsupported = |why: &str| operand(name, format!("zone_change_history:{why}"));
-    if *event != ast::ObjectFilterZoneChangeHistoryEvent::Enters {
-        return Err(unsupported("departure"));
-    }
-    if from.is_some()
-        || to.as_deref().is_some_and(|zone| {
-            zone.zone != ast::Zone::Battlefield
-                || zone.position.is_some()
-                || zone.depth.is_some()
-                || zone.owner.is_some()
-        })
-    {
-        return Err(unsupported("route"));
-    }
+    let route = match (event, graveyard) {
+        (Event::Enters, None) => {
+            if from.is_some()
+                || to.as_deref().is_some_and(|zone| {
+                    zone.zone != ast::Zone::Battlefield
+                        || zone.position.is_some()
+                        || zone.depth.is_some()
+                        || zone.owner.is_some()
+                })
+            {
+                return Err(unsupported("route"));
+            }
+            (HistoryZone::Any, HistoryZone::Battlefield)
+        }
+        (Event::Dies | Event::PutIntoZone, Some(set)) => {
+            let from_battlefield = matches!(
+                from.as_deref(),
+                Some(ast::ObjectFilterZoneChangeHistoryFrom::ZoneRef(zone))
+                    if zone.zone == ast::Zone::Battlefield
+                        && zone.position.is_none()
+                        && zone.depth.is_none()
+                        && zone.owner.is_none()
+            );
+            // The candidate sits in its owner's graveyard (CR 404.1), so a
+            // printed destination owner must be the set's own.
+            let to_graveyard = match to.as_deref() {
+                None => *event == Event::Dies,
+                Some(zone) => {
+                    zone.zone == ast::Zone::Graveyard
+                        && zone.position.is_none()
+                        && zone.depth.is_none()
+                        && (zone.owner.is_none() || zone.owner == set.owner)
+                }
+            };
+            if !from_battlefield || !to_graveyard {
+                return Err(unsupported("route"));
+            }
+            (HistoryZone::Battlefield, HistoryZone::Graveyard)
+        }
+        (Event::Enters, Some(_)) => return Err(unsupported("route")),
+        (Event::Dies | Event::PutIntoZone, None) => return Err(unsupported("departure")),
+    };
     if controller_at_move.is_some() {
         return Err(unsupported("controller_at_move"));
     }
@@ -2656,8 +2716,8 @@ pub(crate) fn entered_this_turn(
         query: Box::new(HistoryQuery {
             window: HistoryWindow::Turn,
             event: HistoryEvent::Move {
-                from: HistoryZone::Any,
-                to: HistoryZone::Battlefield,
+                from: route.0,
+                to: route.1,
                 object: Pred::default(),
                 candidate: true,
             },
@@ -2882,10 +2942,11 @@ pub(crate) fn bind_printed_target(
     slots: &mut BTreeMap<String, u32>,
     what: &ast::ObjectRef,
     requirement: TargetRequirement,
+    controller: Option<&PlayerExpr>,
 ) -> Result<u32, Failure> {
     let (printed, selection, optional) = target_occurrence(what)?;
     if let TargetRequirement::SpellOrPermanent(context) = requirement
-        && let Some((domain, filter)) = spell_or_permanent_target(printed, context)?
+        && let Some((domain, filter)) = spell_or_permanent_target(printed, context, controller)?
     {
         if optional {
             return Err(operand("target", "cross_zone:optional"));
@@ -2921,7 +2982,7 @@ pub(crate) fn bind_printed_target(
     // CR 120.3c,e: keep the full printed filter for a damage target that
     // admits planeswalkers. The creature path also reads distinct occurrences.
     let (domain, filter, distinct_from) = if requirement == TargetRequirement::DamageRecipient
-        && let Ok((domain, filter)) = lower_target_filter(printed)
+        && let Ok((domain, filter)) = lower_target_filter(printed, controller)
         && filter.types.contains(&CardKind::Planeswalker)
         && filter
             .types
@@ -2931,7 +2992,7 @@ pub(crate) fn bind_printed_target(
         (domain, filter, None)
     } else {
         let (printed, distinct_from) = other_target_filter(what, slots, printed)?;
-        let (domain, filter) = lower_target_filter(&printed)?;
+        let (domain, filter) = lower_target_filter(&printed, controller)?;
         if !filter.requires_creature()
             && let Some(detail) = requirement.noncreature_rejection()
         {
@@ -2967,6 +3028,7 @@ fn names_battle(filter: &ast::ObjectFilter) -> bool {
 fn spell_or_permanent_target(
     printed: &ast::ObjectFilter,
     context: Context,
+    controller: Option<&PlayerExpr>,
 ) -> Result<Option<(TargetDomain, Option<PermanentFilter>)>, Failure> {
     use ast::ObjectFilterCls::Spell;
 
@@ -2984,7 +3046,7 @@ fn spell_or_permanent_target(
     let Some(permanent) = cross_zone_arms(printed)? else {
         return Ok(None);
     };
-    let (domain, filter) = lower_target_filter(permanent)?;
+    let (domain, filter) = lower_target_filter(permanent, controller)?;
     if domain != TargetDomain::BattlefieldPermanent {
         return Err(operand("target_filter", "cross_zone:permanent_controller"));
     }

@@ -653,7 +653,7 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
                 })
                 .collect(),
             TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => txn
-                .eligible_players(&spec.domain, entry.controller)
+                .eligible_players(&spec.domain, entry.controller)?
                 .into_iter()
                 .map(|player| candidate_index(&mut candidates, Candidate::Player { player }))
                 .collect(),

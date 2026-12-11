@@ -57,7 +57,7 @@ pub(super) fn tap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instruct
         }) => slot,
         // CR 608.2c: the object the pronoun names.
         Some(what) => return Ok(cx.act(Verb::Tap { what })),
-        None => bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?,
+        None => printed_target(cx, what, TargetRequirement::Permanent)?,
     };
     Ok(Instruction::tap_target(slot, cx.source_block))
 }
@@ -99,7 +99,7 @@ pub(super) fn untap(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Instru
         }) => slot,
         // CR 608.2c: the source or its host the pronoun names.
         Some(what) => return Ok(cx.act(Verb::Untap { what })),
-        None => bind_printed_target(cx.program, cx.slots, what, TargetRequirement::Permanent)?,
+        None => printed_target(cx, what, TargetRequirement::Permanent)?,
     };
     Ok(Instruction::untap_target(slot, cx.source_block))
 }

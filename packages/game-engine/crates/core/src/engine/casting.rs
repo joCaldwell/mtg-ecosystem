@@ -381,7 +381,7 @@ impl RulesTxn {
         object: &Object,
         face: CardFace,
         land: bool,
-    ) -> bool {
+    ) -> Result<bool, String> {
         play_permission_matches(self, permission, player, object, face, land)
     }
 
@@ -464,7 +464,10 @@ impl RulesTxn {
     /// CR 400.7, 601.2a: validate the authority that named the card's
     /// pre-announcement object. Replay authenticates conditions at the cast.
     #[inline]
-    pub(super) fn valid_stack_play_permission(&self, entry: &StackInstance) -> bool {
+    pub(super) fn valid_stack_play_permission(
+        &self,
+        entry: &StackInstance,
+    ) -> Result<bool, String> {
         valid_stack_play_permission(self, entry)
     }
 
@@ -750,7 +753,7 @@ fn priority_spell_with_grant(
         ));
     }
     if let Some(modal) = &definition.modal_spell
-        && !txn.modal_has_selection(modal, player, &definition.characteristics, None, &[])?
+        && !txn.modal_has_selection(modal, player, &definition.characteristics, None, &[], None)?
     {
         return Err(RuleError::illegal(
             "no legal mode selection for this proposal",
@@ -865,7 +868,7 @@ fn spell_proposal_obstacle(
         return Ok(Some("no payable additional cost"));
     }
     // A spell names no battlefield source, so no target excludes one.
-    if !txn.has_target_domain(program, player, source, None)? {
+    if !txn.has_target_domain(program, player, source, None, None)? {
         return Ok(Some("no legal target for this proposal"));
     }
     Ok(None)
@@ -1142,7 +1145,7 @@ fn resolution_spell_announcement(
     if !castable
         || txn.validate_cast_permission(player).is_err()
         || current.face_down
-        || !txn.play_permission_matches(&permission, player, current, face, false)
+        || !txn.play_permission_matches(&permission, player, current, face, false)?
     {
         return Ok(None);
     }
@@ -1168,7 +1171,7 @@ fn resolution_spell_announcement(
         return Ok(None);
     }
     if let Some(modal) = &definition.modal_spell
-        && !txn.modal_has_selection(modal, player, &definition.characteristics, None, &[])?
+        && !txn.modal_has_selection(modal, player, &definition.characteristics, None, &[], None)?
     {
         return Ok(None);
     }
@@ -1454,9 +1457,9 @@ fn play_permission_matches(
     object: &Object,
     face: CardFace,
     land: bool,
-) -> bool {
+) -> Result<bool, String> {
     let Some(owner) = txn.state.rules.cards.get(&object.id.card).map(|c| c.owner) else {
-        return false;
+        return Ok(false);
     };
     let origin = match permission.origin {
         PlayOrigin::Zone(zone) => {
@@ -1493,7 +1496,7 @@ fn play_permission_matches(
             .use_limit
             .is_some_and(|limit| limit.only_your_turn && txn.state.rules.turn_owner != player)
     {
-        return false;
+        return Ok(false);
     }
     let exact = |objects: &[ObjectId]| {
         objects
@@ -1511,28 +1514,31 @@ fn play_permission_matches(
     };
     let rule_admits = |source: &ObjectId, scope: &Scope| {
         let Ok(source) = txn.current(*source) else {
-            return false;
+            return Ok(false);
         };
         let object = Object {
             id: ObjectId { face, ..object.id },
             controller: player,
             ..object.clone()
         };
-        txn.proposal_definition(object.id, false)
-            .and_then(|definition| {
-                let base = txn.proposal_characteristics(&object, &definition.characteristics)?;
-                txn.spell_values(&object, player, definition, base.into_owned(), None)
-            })
-            .is_ok_and(|(spell, characteristics)| {
-                txn.action_scope_matches(scope, source, &spell, &characteristics, &[])
-            })
+        let Ok((spell, characteristics)) =
+            txn.proposal_definition(object.id, false)
+                .and_then(|definition| {
+                    let base =
+                        txn.proposal_characteristics(&object, &definition.characteristics)?;
+                    txn.spell_values(&object, player, definition, base.into_owned(), None)
+                })
+        else {
+            return Ok(false);
+        };
+        txn.action_scope_matches(scope, source, &spell, &characteristics, &[])
     };
-    match permission.scope {
+    Ok(match permission.scope {
         PlayScope::Exact(objects) => exact(objects),
         PlayScope::Filter(filter) => admits(filter),
         PlayScope::ExactSpell(objects, filter) => exact(objects) && admits(filter),
-        PlayScope::Rule(source, scope) => rule_admits(source, scope),
-    }
+        PlayScope::Rule(source, scope) => rule_admits(source, scope)?,
+    })
 }
 fn resolved_permission(effect: &ResolvedEffect) -> Option<PlayPermission<'_>> {
     let ResolvedEffectKind::PlayPermission {
@@ -1615,26 +1621,27 @@ fn play_permissions(
     {
         return Ok(matches);
     }
-    let mut add = |permission: PlayPermission| {
-        if txn.play_permission_matches(&permission, player, object, face, land)
+    let mut add = |permission: PlayPermission| -> Result<(), String> {
+        if txn.play_permission_matches(&permission, player, object, face, land)?
             && permission
                 .use_limit
                 .is_none_or(|limit| txn.permission_uses(player, permission.id) < limit.maximum)
         {
             matches.push((permission.id, permission.use_limit));
         }
+        Ok(())
     };
     if let Some(grant) = object
         .exile_permission
         .filter(|grant| grant.player == player)
     {
-        add(RulesTxn::exile_permission(object, grant));
+        add(RulesTxn::exile_permission(object, grant))?;
     }
     for effect in &txn.state.rules.effects {
         if effect.origin.controller == player
             && let Some(permission) = RulesTxn::resolved_permission(effect)
         {
-            add(permission);
+            add(permission)?;
         }
     }
     if matches!(object.zone, Zone::Graveyard { .. }) && !land {
@@ -1650,7 +1657,7 @@ fn play_permissions(
                     RulesTxn::static_play_permission(&source.id, txn.values_key(source.id)?, rule)
                 && txn.rule_holds(source, condition.as_ref())?
             {
-                add(permission);
+                add(permission)?;
             }
         }
     }
@@ -1755,13 +1762,13 @@ fn valid_play_scope(
                     .is_some_and(|card| card.owner == player)
         })
 }
-fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> bool {
+fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<bool, String> {
     let (Some(source), Some(id)) = (entry.source, entry.play_permission) else {
-        return false;
+        return Ok(false);
     };
     let (Ok(current), Some(incarnation)) = (txn.current(source), source.incarnation.checked_sub(1))
     else {
-        return false;
+        return Ok(false);
     };
     let prior = Object {
         id: ObjectId {
@@ -1772,7 +1779,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> bool {
         ..current.clone()
     };
     if !entry.kind.is_spell() || txn.is_spell_copy(entry) || prior.face_down {
-        return false;
+        return Ok(false);
     }
     let permission = match id {
         PlayPermissionId::Resolved(id) => txn
@@ -1844,8 +1851,11 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> bool {
         }
         permission
     });
-    permission.is_some_and(|permission| {
-        txn.play_permission_matches(&permission, entry.controller, &prior, source.face, false)
+    let Some(permission) = permission else {
+        return Ok(false);
+    };
+    Ok(
+        txn.play_permission_matches(&permission, entry.controller, &prior, source.face, false)?
             && permission.use_limit.is_none_or(|limit| {
                 let uses = txn.permission_uses(entry.controller, id);
                 if txn.stack_entry_complete(entry) {
@@ -1853,8 +1863,8 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> bool {
                 } else {
                     uses < limit.maximum
                 }
-            })
-    })
+            }),
+    )
 }
 fn graveyard_cast_choices(
     txn: &RulesTxn,

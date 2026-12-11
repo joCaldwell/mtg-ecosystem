@@ -40,12 +40,9 @@ fn restrict(
     };
     let target = |slot| named(kir::Ref::Target { slot });
     let affects = match what {
-        ast::ObjectRef::Target(_) => target(bind_printed_target(
-            cx.program,
-            cx.slots,
-            what,
-            TargetRequirement::Permanent,
-        )?),
+        ast::ObjectRef::Target(_) => {
+            target(printed_target(cx, what, TargetRequirement::Permanent)?)
+        }
         // CR 611.2c, 109.5: a class is read at each declaration with "you"
         // as the spell or ability's controller, so it lowers as a combat
         // filter does.
@@ -161,12 +158,7 @@ pub(super) fn lower_rule(
     }
     let target = match what {
         ast::ObjectRef::Target(_) => kir::Ref::Target {
-            slot: bind_printed_target(
-                cx.program,
-                cx.slots,
-                what,
-                TargetRequirement::AdmittedCreature,
-            )?,
+            slot: printed_target(cx, what, TargetRequirement::AdmittedCreature)?,
         },
         // CR 508.1a, 508.1d: a requirement binds the source whenever it is a
         // creature that could be declared.

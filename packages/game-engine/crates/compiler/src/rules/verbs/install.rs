@@ -57,7 +57,7 @@ pub(super) fn untap_skip(
     let affects = match &*e.what {
         ast::ObjectRef::It(_) | ast::ObjectRef::That(_) => referent::permanent(cx, &e.what)?,
         ast::ObjectRef::Target(_) => Ref::Target {
-            slot: bind_printed_target(cx.program, cx.slots, &e.what, TargetRequirement::Permanent)?,
+            slot: printed_target(cx, &e.what, TargetRequirement::Permanent)?,
         },
         other => return Err(operand("untap_skipped", variant(other))),
     };

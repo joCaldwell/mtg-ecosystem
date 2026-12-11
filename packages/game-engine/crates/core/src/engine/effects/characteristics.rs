@@ -323,7 +323,7 @@ fn proposal_characteristics<'a>(
             .zone()
             .is_some_and(|zone| crate::engine::layers::types::zone_reaches(zone, &spell))
             || !changes.iter().any(|c| c.layer() == Layer::Color)
-            || !txn.static_matches(affects, source, &spell, &facts, spell.controller)
+            || !txn.static_matches(affects, source, &spell, &facts, spell.controller)?
             || !txn.static_exists(source, key, Some(Layer::Color), &[], setters)?
         {
             continue;
@@ -581,7 +581,7 @@ fn characteristic_set(
             target,
             &characteristics,
             target.controller,
-        ) {
+        )? {
             members.push((target.id, characteristics.into_owned()));
         }
     }

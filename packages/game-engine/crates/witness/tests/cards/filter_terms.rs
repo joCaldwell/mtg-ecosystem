@@ -1,5 +1,5 @@
 //! CAP-98: one filter-term lowering read at every site.
-//! CR 205.3, 607.2d, 608.2c-d, 608.2h, 611.2c, 611.3a, 903.3.
+//! CR 205.3, 603.3d, 607.2d, 608.2b-d, 608.2h, 611.2c, 611.3a, 903.3.
 use mtg_witness::{exec, record, run_cases, setup};
 
 const BASTION_PROTECTOR: &str = record!("858f53ef-3fec-4aa0-867d-b7f040614b3c");
@@ -10,9 +10,14 @@ const CRIPPLING_FEAR: &str = record!("e7a7ba65-ad14-41d5-889b-9bbeae9ab3f7");
 const KNOW_NO_FEAR: &str = record!("0ea6d165-2c30-41a4-8829-6d0510afc03f");
 const FELL_THE_MIGHTY: &str = record!("1fbb2a7c-8093-4729-b8fe-cf032d99470f");
 const UNLIVING_PSYCHOPATH: &str = record!("038463c8-d2e1-4e7b-829d-67a744ae2660");
+const TRYGON_PREDATOR: &str = record!("c744b5f4-fbcf-48b8-9d60-5e9c6ac297e0");
+const THE_WASP: &str = record!("4b706959-ea38-4808-870a-7c35d83f7ab2");
 const NOVIJEN: &str = record!("b3b5137d-0225-4dba-9231-d235ab0f137c");
 const CHISHIRO: &str = record!("c98a4af3-3e58-4927-9a60-d2664cf0b139");
 const BOOTS: &str = record!("c8b143ad-43ec-4e0d-a440-e348daa31391");
+const HELM: &str = record!("c01aafb8-3da5-4eb1-8731-2a223e747d63");
+const FAITHS_REWARD: &str = record!("2fbb6703-3517-4117-9ca4-45e90a6216ce");
+const SMALLPOX: &str = record!("7bd22c98-0782-447f-a5fa-4281585a3eab");
 
 /// CR 903.3, 611.3a: "commander creatures" in a static's scope; CR 608.2c-d:
 /// "that aren't of the chosen type" reads the resolution's choice.
@@ -116,6 +121,25 @@ fn bound_by_the_source() {
     );
 }
 
+/// CR 603.3d, 608.2b: "that player controls" and "defending player
+/// controls" name the player the trigger bound; only that player's
+/// permanents are offered.
+#[test]
+fn controlled_by_the_bound_player() {
+    mtg_witness::run(
+        &[TRYGON_PREDATOR],
+        "0B Trygon Predator; 1B Sol Ring; 2B Sol Ring; libs Island*8",
+        "atk 0->1; to_choice; chk has_offer=1; chk no_offer=2; t 1; to_choice; flag y; settle",
+        "zone 1=G1; zone 2=B",
+    );
+    mtg_witness::run(
+        &[THE_WASP],
+        "0B The Wasp, Winsome Avenger; 1B Grizzly Bears; 2B Grizzly Bears; libs Island*8",
+        "atk 0->2; to_choice; chk has_offer=2; chk no_offer=1; t 2; settle",
+        "tap 2=y; tap 1=n",
+    );
+}
+
 /// CR 400.7, 603.6a: "each creature that entered this turn" is this
 /// incarnation's own entry. CR 700.9: an equipped creature, then one with
 /// a counter but no Equipment, is modified; a bare creature is not.
@@ -134,5 +158,28 @@ fn entered_this_turn_and_modified() {
         "use 1 t=2 check; to End; settle; chk pt 2=3/3; chk pt 3=2/2; to_turn 0; to Main; \
          use 1 t=3 check; to End; settle",
         "pt 2=4/4; pt 3=3/3",
+    );
+    // CR 613.8: the host's characteristic joins the affected set.
+    mtg_witness::run(
+        &[HELM, CHISHIRO],
+        "profile=attachment-witness; 0B Champion's Helm; 0B Chishiro, the Shattered Blade; 0B Grizzly Bears; \
+         0B Forest*2",
+        "use 0 t=1 check; chk has_kw 1=hexproof; use 0 t=2 check",
+        "pt 2=4/4; no_kw 2=hexproof; no_kw 1=hexproof",
+    );
+}
+
+/// CR 400.7, 700.4: "put there from the battlefield this turn" is this
+/// card's own departure. The sacrificed creature and land return; a card
+/// discarded this turn and one already in the graveyard stay.
+#[test]
+fn put_there_from_the_battlefield_this_turn() {
+    mtg_witness::run(
+        &[FAITHS_REWARD, SMALLPOX],
+        "0H Faith's Reward; 0H Smallpox; 0H Grizzly Bears; 0G Grizzly Bears; 0B Grizzly Bears; \
+         0B Swamp*2; 0B Plains*4; libs Forest*8",
+        "cast 1; pay 5,6; to_choice; pickc 2; to_choice; pickc 4; to_choice; pickc 5; settle; \
+         chk zone 4=G0; chk zone 5=G0; cast 0; pay 7..=10; settle",
+        "zone 4=B; zone 5=B; zone 2=G0; zone 3=G0",
     );
 }

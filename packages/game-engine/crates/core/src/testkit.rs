@@ -898,7 +898,7 @@ impl GameTestkit for Game {
         RulesTxn::effect_limit(self)
     }
     fn eligible_players(&self, domain: TargetDomain, controller: PlayerId) -> Vec<PlayerId> {
-        RulesTxn::eligible_players(self, &domain, controller)
+        RulesTxn::eligible_players(self, &domain, controller).unwrap()
     }
     fn eligible_stack_targets_for(
         &self,
@@ -972,7 +972,7 @@ impl GameTestkit for Game {
         player: PlayerId,
         source: &Characteristics,
     ) -> bool {
-        RulesTxn::has_target_domain(self, program, player, source, None).unwrap()
+        RulesTxn::has_target_domain(self, program, player, source, None, None).unwrap()
     }
     fn history_charge(&self) -> usize {
         RulesTxn::history_charge(self).expect("valid fixture continuation")
@@ -1077,7 +1077,7 @@ impl GameTestkit for Game {
         controller: PlayerId,
         spec: &TargetSpec,
     ) -> bool {
-        RulesTxn::permanent_target_legal(self, object, controller, None, spec).unwrap()
+        RulesTxn::permanent_target_legal(self, object, controller, None, spec, None).unwrap()
     }
     fn permitted_decision_context(
         &self,
