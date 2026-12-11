@@ -769,7 +769,15 @@ impl Strategy<'_> {
                 let (definition, program) = self.top_program(v).ok_or("missing target program")?;
                 let mut picks = Vec::<Vec<u32>>::new();
                 let mut counted = Vec::new();
-                for (ordinal, (slot, spec)) in slots.iter().zip(specs).enumerate() {
+                for (ordinal, slot) in slots.iter().enumerate() {
+                    // Per-player picks hold one slot per player over one spec.
+                    let mtg_core::SlotRole::Target { spec } = slot.role else {
+                        return Err("target slot without a spec".into());
+                    };
+                    let spec = specs
+                        .iter()
+                        .find(|s| s.slot == spec)
+                        .ok_or("missing target spec")?;
                     let allowed:Vec<_>=slot.allowed.iter().copied().filter(|i|!rules.iter().any(|rule|
                         matches!(rule, JointRule::Distinct{slots} if slots.contains(&(ordinal as u32)) && slots.iter().any(|s|picks.get(*s as usize).is_some_and(|p|p.contains(i)))))).collect();
                     if allowed.is_empty() && slot.min == 0 {
