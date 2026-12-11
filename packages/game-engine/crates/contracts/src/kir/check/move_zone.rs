@@ -14,7 +14,7 @@ impl VerbDesc for MoveZone {
         };
         StepFacts {
             result_zone: match to {
-                Destination::Exile => Some(ResultZone::Exile),
+                Destination::Exile { .. } => Some(ResultZone::Exile),
                 Destination::Battlefield { .. } => Some(ResultZone::Battlefield),
                 _ => None,
             },
@@ -32,7 +32,7 @@ impl VerbDesc for MoveZone {
                 what: SetExpr::One {
                     object: Ref::Source,
                 },
-                to: Destination::OwnerLibraryShuffled | Destination::Exile,
+                to: Destination::OwnerLibraryShuffled | Destination::Exile { .. },
             } if walk.env.context == Context::Spell => Ok(()),
             Verb::Move {
                 what:
@@ -170,8 +170,10 @@ impl Walk<'_, '_> {
                     .iter()
                     .try_for_each(|entry| self.amount(&entry.amount))
             }
-            Destination::Exile
-            | Destination::ExileUntilSourceLeaves
+            Destination::Exile { counters } => counters
+                .iter()
+                .try_for_each(|entry| self.amount(&entry.amount)),
+            Destination::ExileUntilSourceLeaves
             | Destination::ExileLinkedToSource
             | Destination::OwnerHand
             | Destination::OwnerLibraryTop
@@ -187,19 +189,29 @@ impl Walk<'_, '_> {
     fn audit_move(&self, what: &SetExpr, to: &Destination) -> Result<Tiers, KirError> {
         // CR 122.6, 614.1c, 400.7e: counters ride a printed target's entry
         // or a dies trigger's returned card; the arms below admit each shape.
-        if let Destination::Battlefield { counters, .. } = to
-            && !counters.is_empty()
-        {
-            if !matches!(
-                what,
-                SetExpr::Targets { .. }
-                    | SetExpr::One {
-                        object: Ref::Target { .. }
-                            | Ref::EventObject {
-                                role: EventObjectRole::ZoneChangeSuccessor,
-                            },
+        // CR 702.62a: a spell exiles itself with counters on it.
+        let counters = to.entry_counters();
+        if !counters.is_empty() {
+            let spell_self = matches!(to, Destination::Exile { .. })
+                && self.env.context == Context::Spell
+                && matches!(
+                    what,
+                    SetExpr::One {
+                        object: Ref::Source
                     }
-            ) {
+                );
+            if !spell_self
+                && !matches!(
+                    what,
+                    SetExpr::Targets { .. }
+                        | SetExpr::One {
+                            object: Ref::Target { .. }
+                                | Ref::EventObject {
+                                    role: EventObjectRole::ZoneChangeSuccessor,
+                                },
+                        }
+                )
+            {
                 return unaudited("entry counters on this move");
             }
             for entry in counters {
@@ -214,7 +226,7 @@ impl Walk<'_, '_> {
             // CR 400.3, 608.2c, 700.1: "return A and B to their owners'
             // hands", "exile A and B": each battlefield part this audit
             // admits alone, moved in one event.
-            (SetExpr::Union { parts }, Destination::Exile | Destination::OwnerHand) => {
+            (SetExpr::Union { parts }, Destination::Exile { .. } | Destination::OwnerHand) => {
                 self.union_audit(parts, |part| self.audit_move(part, to))
             }
             (
@@ -264,7 +276,7 @@ impl Walk<'_, '_> {
                 SetExpr::One {
                     object: Ref::AttachedTo,
                 },
-                Destination::OwnerHand | Destination::OwnerLibraryTop | Destination::Exile,
+                Destination::OwnerHand | Destination::OwnerLibraryTop | Destination::Exile { .. },
             ) => Ok(Tiers::EXECUTES),
             // CR 608.2n, 701.24c: the resolving spell exiles itself or
             // shuffles itself into its owner's library as it leaves the stack.
@@ -272,7 +284,7 @@ impl Walk<'_, '_> {
                 SetExpr::One {
                     object: Ref::Source,
                 },
-                Destination::OwnerLibraryShuffled | Destination::Exile,
+                Destination::OwnerLibraryShuffled | Destination::Exile { .. },
             ) if self.env.context == Context::Spell => Ok(Tiers::EXECUTES),
             // CR 401.1, 404.1, 701.24c: the announced player shuffles their
             // entire graveyard into their library, even if no card moves.
@@ -298,7 +310,7 @@ impl Walk<'_, '_> {
             ) => self.audit_target_move(*slot, to),
             // CR 608.2f, 603.2c: the group's legal members move as one
             // event, from the battlefield or from graveyards.
-            (SetExpr::Targets { slots }, Destination::Exile | Destination::OwnerHand) => {
+            (SetExpr::Targets { slots }, Destination::Exile { .. } | Destination::OwnerHand) => {
                 let graveyard = |slot: &u32| {
                     matches!(
                         self.domain(*slot),
@@ -321,7 +333,7 @@ impl Walk<'_, '_> {
                 })
             }
             // CR 400.3, 603.7c: move the captured permanents still on the battlefield.
-            (SetExpr::Captured {}, Destination::Exile | Destination::OwnerHand) => {
+            (SetExpr::Captured {}, Destination::Exile { .. } | Destination::OwnerHand) => {
                 Ok(Tiers::EXECUTES)
             }
             // CR 400.3, 400.7: return the live battlefield object of the
@@ -369,7 +381,7 @@ impl Walk<'_, '_> {
                             role: EventObjectRole::Damaged,
                         },
                 },
-                Destination::Exile,
+                Destination::Exile { .. },
             ) if self.env.context == Context::Triggered => Ok(Tiers::EXECUTES),
             (
                 SetExpr::One {
@@ -378,7 +390,7 @@ impl Walk<'_, '_> {
                             role: EventObjectRole::ZoneChangeSuccessor,
                         },
                 },
-                Destination::Exile | Destination::OwnerHand | Destination::OwnerGraveyard,
+                Destination::Exile { .. } | Destination::OwnerHand | Destination::OwnerGraveyard,
             ) => Ok(Tiers::EXECUTES),
             // CR 400.7e, 603.6c, 110.2a: a dies trigger returns the card the
             // creature became from its graveyard, under the trigger's
@@ -404,7 +416,7 @@ impl Walk<'_, '_> {
             }
             (
                 SetExpr::LiveResult { .. } | SetExpr::Revealed { .. },
-                Destination::Exile | Destination::OwnerHand | Destination::OwnerGraveyard,
+                Destination::Exile { .. } | Destination::OwnerHand | Destination::OwnerGraveyard,
             ) => Ok(Tiers::EXECUTES),
             // CR 401.4, 400.7: a move into a library never mixes cards
             // already in that library with cards from another zone, which
@@ -457,7 +469,7 @@ impl Walk<'_, '_> {
                     zone: ZoneExpr::Graveyard { of },
                     filter,
                 },
-                Destination::Exile,
+                Destination::Exile { .. },
             ) if of.is_you() || self.player_target(of)?.is_some() => {
                 Self::graveyard_card_filter(filter).map(|()| Tiers::EXECUTES)
             }
@@ -483,7 +495,7 @@ impl Walk<'_, '_> {
                     zone: ZoneExpr::Battlefield,
                     filter,
                 },
-                Destination::Exile | Destination::OwnerHand,
+                Destination::Exile { .. } | Destination::OwnerHand,
             ) => Self::audit_set_filter(
                 &ZoneExpr::Battlefield,
                 &self.without_source_exclusion(&self.without_attachment_host(filter))?,
@@ -496,7 +508,7 @@ impl Walk<'_, '_> {
                     zone: ZoneExpr::Graveyards,
                     filter,
                 },
-                Destination::Exile,
+                Destination::Exile { .. },
             ) => Self::graveyard_card_filter(filter).map(|()| Tiers::EXECUTES),
             // CR 400.3, 400.7, 608.2c-d: the objects an enclosing object
             // choice named (its domain was audited as a current public
@@ -506,7 +518,7 @@ impl Walk<'_, '_> {
                 SetExpr::Pool {
                     pool: Ref::BoundVar { id },
                 },
-                Destination::Exile | Destination::OwnerHand,
+                Destination::Exile { .. } | Destination::OwnerHand,
             ) if self
                 .bound
                 .iter()
@@ -618,7 +630,7 @@ impl Walk<'_, '_> {
                 Destination::OwnerHand
                 | Destination::OwnerLibraryTop
                 | Destination::OwnerLibraryBottom
-                | Destination::Exile,
+                | Destination::Exile { .. },
                 _,
             ) if graveyard => Ok(Tiers::EXECUTES),
             // CR 110.2a, 400.3, 404.1: a card from any graveyard enters
@@ -629,7 +641,7 @@ impl Walk<'_, '_> {
                 Ok(Tiers::EXECUTES)
             }
             (
-                Destination::Exile,
+                Destination::Exile { .. },
                 TargetDomain::BattlefieldPermanent | TargetDomain::ControlledBattlefieldPermanent,
             ) => Ok(Tiers::EXECUTES),
             // The reviewed higher-tier shapes keep their tier labels.
@@ -667,10 +679,8 @@ impl Walk<'_, '_> {
 /// capability (CR 404.1, 701.24c). Board-wide movement shares the reviewed
 /// wipe surface. A single object's capability follows its destination.
 fn capabilities(what: &SetExpr, to: &Destination, out: &mut BTreeSet<Capability>) {
-    if let Destination::Battlefield { counters, .. } = to {
-        for entry in counters {
-            super::counters::capabilities(&entry.counter, &entry.amount, out);
-        }
+    for entry in to.entry_counters() {
+        super::counters::capabilities(&entry.counter, &entry.amount, out);
     }
     match what {
         SetExpr::Matching {

@@ -102,7 +102,12 @@ pub enum CondSite<'a> {
     /// event batch with the effect's source and controller. `recipient` is
     /// the target slot whose announced object is the effect's one captured
     /// recipient (CR 611.2c), the only host an attachment atom names there.
-    Duration { recipient: Option<u32> },
+    /// `single` says the effect captures at most one recipient, which the
+    /// bound may then read as [`Ref::Recipient`].
+    Duration {
+        recipient: Option<u32>,
+        single: bool,
+    },
 }
 
 /// Whether the site reads `cond`; see the module table.
@@ -561,7 +566,7 @@ impl Checker<'_> {
             }
         }
         let subject = match self.site {
-            CondSite::Duration { recipient } => Subject::DurationBoard { recipient },
+            CondSite::Duration { recipient, .. } => Subject::DurationBoard { recipient },
             _ => Subject::Board,
         };
         attachment_hosts(filter, subject)?;
@@ -574,8 +579,24 @@ impl Checker<'_> {
         match (self.site, object) {
             // CR 506.4, 110.5, 208.1: the source's own facts. At a trigger's
             // match the source may have left the battlefield.
+            // CR 702.62b: and its own counters of one kind, read live in
+            // the zone it functions in ("if this card is suspended").
             (CondSite::Trigger { .. }, Ref::Source) => {
-                require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
+                let rest = Pred(
+                    filter
+                        .0
+                        .iter()
+                        .filter(|atom| {
+                            !matches!(atom, Atom::Counters { counter: Some(_), value, .. }
+                                if !value.is_negative())
+                        })
+                        .cloned()
+                        .collect(),
+                );
+                require(
+                    rest.0.is_empty() || facts_pred(&rest, 0, Subject::Source),
+                    "source_filter",
+                )?;
                 Ok(true)
             }
             // CR 603.10a, 400.7: every branch must bind the same public
@@ -593,6 +614,12 @@ impl Checker<'_> {
             // once it is gone.
             (CondSite::Duration { .. }, Ref::Source) => {
                 require(facts_pred(filter, 0, Subject::Source), "source_filter")?;
+                Ok(true)
+            }
+            // CR 611.2b, 400.7a: "until you lose control of it": the one
+            // captured recipient, the spell and then the permanent it became.
+            (CondSite::Duration { single: true, .. }, Ref::Recipient) => {
+                require(facts_pred(filter, 0, Subject::Source), "recipient_filter")?;
                 Ok(true)
             }
             (

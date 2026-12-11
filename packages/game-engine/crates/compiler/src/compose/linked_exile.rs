@@ -132,7 +132,7 @@ pub(crate) fn mark_producer(instructions: &mut [Instruction]) -> Result<(), Fail
                     },
                 ..
             },
-        ) if *to == kir::Destination::Exile => {
+        ) if *to == kir::Destination::exile() => {
             *to = kir::Destination::ExileLinkedToSource;
             Ok(())
         }

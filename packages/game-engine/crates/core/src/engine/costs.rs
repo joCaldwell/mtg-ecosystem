@@ -456,8 +456,8 @@ fn construct_spell_cost(
             .physical_definition(source.card)?
             .hand_exile
             .as_ref()
-            .filter(|action| action.designation == designation)
-            .map(|action| action.cast_cost.clone()),
+            .filter(|action| action.designation() == Some(designation))
+            .and_then(|action| action.cast_cost().cloned()),
         _ => None,
     };
     // CR 118.9, 702.74a: an announced alternative cost replaces the

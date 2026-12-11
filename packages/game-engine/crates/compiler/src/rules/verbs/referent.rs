@@ -321,7 +321,7 @@ pub(super) fn successor(
     }
     if !matches!(
         to,
-        Destination::Exile
+        Destination::Exile { .. }
             | Destination::OwnerHand
             | Destination::OwnerGraveyard
             | Destination::Battlefield { .. }

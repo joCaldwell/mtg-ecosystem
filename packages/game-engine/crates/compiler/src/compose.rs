@@ -1689,6 +1689,18 @@ fn compose_face(
                             }
                             definition.hand_exile = Some(keywords::foretell(one, text)?);
                         }
+                        // CR 702.62a: suspend exiles this card from its
+                        // owner's hand; its triggers function in exile.
+                        [one] if one.keyword == "suspend" => {
+                            if definition.spell.is_none() || definition.hand_exile.is_some() {
+                                return Err(unsupported("keyword", "keyword:suspend:source"));
+                            }
+                            let (action, triggers) = keywords::suspend(one, label, text)?;
+                            definition.hand_exile = Some(action);
+                            definition.triggered.extend(triggers);
+                            labels.triggered.extend([label, label]);
+                            definition.keywords.push(KeywordAbility::Suspend);
+                        }
                         // CR 702.37a-b: morph and megamorph let this
                         // permanent card be cast face down (CR 708.2a).
                         [one] if matches!(one.keyword.as_str(), "morph" | "megamorph") => {

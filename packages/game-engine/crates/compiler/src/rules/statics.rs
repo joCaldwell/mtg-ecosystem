@@ -3958,7 +3958,7 @@ fn move_replacement(
                 affects,
                 from: origin,
                 to: ZoneExpr::Graveyards,
-                instead: kir::Destination::Exile,
+                instead: kir::Destination::exile(),
             },
         },
         None,

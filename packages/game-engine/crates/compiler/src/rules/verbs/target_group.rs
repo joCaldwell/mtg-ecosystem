@@ -438,7 +438,7 @@ fn batch(cx: &StepCx<'_>, leaves: &[Instruction]) -> Option<Instruction> {
             to: to.clone(),
         }),
         Verb::Move {
-            to: to @ (Destination::Exile | Destination::OwnerHand),
+            to: to @ (Destination::Exile { .. } | Destination::OwnerHand),
             ..
         } => Some(Verb::Move {
             what: what(),

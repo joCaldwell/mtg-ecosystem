@@ -141,7 +141,16 @@ fn collect_pass(
     {
         // CR 113.6m, 702.29c: a card in a graveyard observes through its
         // graveyard abilities (a discarded card's among them), under its
-        // owner's control (CR 108.4a, 603.3a).
+        // owner's control (CR 108.4a, 603.3a). CR 702.62a: a card in exile
+        // through its exile abilities.
+        let exile_owner = || {
+            observers
+                .state
+                .rules
+                .cards
+                .get(&object.id.card)
+                .map(|c| c.owner)
+        };
         let you = match object.zone {
             Zone::Graveyard { owner }
                 if observers
@@ -151,6 +160,15 @@ fn collect_pass(
                     .any(|ability| ability.functioning_zone == FunctioningZone::Graveyard) =>
             {
                 owner
+            }
+            Zone::Exile
+                if observers
+                    .copiable_definition(object.id)?
+                    .triggered
+                    .iter()
+                    .any(|ability| ability.functioning_zone == FunctioningZone::Exile) =>
+            {
+                exile_owner().ok_or("missing exiled card")?
             }
             _ if object.present_on_battlefield() || Some(object.id) == cast_source => {
                 object.controller
@@ -224,6 +242,7 @@ fn collect_pass(
                         (FunctioningZone::Battlefield, Zone::Battlefield)
                             | (FunctioningZone::Stack, Zone::Stack)
                             | (FunctioningZone::Graveyard, Zone::Graveyard { .. })
+                            | (FunctioningZone::Exile, Zone::Exile)
                     )
                     && observers.is_live(you)
                 {

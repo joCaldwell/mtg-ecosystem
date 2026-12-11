@@ -455,7 +455,10 @@ end of combat outside a combat phase|{"do":{"verb":"continuous","what":$T0,"chan
         "act" => CondSite::Activation { source: true },
         "act0" => CondSite::Activation { source: false },
         "trig" => CondSite::Trigger { pattern: &upkeep },
-        "dur" => CondSite::Duration { recipient: None },
+        "dur" => CondSite::Duration {
+            recipient: None,
+            single: false,
+        },
         "stat" => CondSite::Static,
         "ent" => CondSite::Entry,
         "open" => CondSite::Resolution { scope: &open_s },

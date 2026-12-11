@@ -692,7 +692,9 @@ impl Walk<'_, '_, '_> {
                     filter,
                 },
             ) => match txn.current(read.source) {
-                Ok(o) if o.present_on_battlefield() => Some(
+                // CR 702.62a: an ability that functions in exile reads its
+                // card there, the same object while it stays exiled.
+                Ok(o) if o.present_on_battlefield() || o.zone == Zone::Exile => Some(
                     query::matches_pred(&txn.object_facts(o), read.controller, filter) == Tri::Yes,
                 ),
                 _ if read.stage == TriggerStage::Resolution
@@ -724,6 +726,29 @@ impl Walk<'_, '_, '_> {
                     query::matches_pred(&txn.object_facts(o), *controller, filter) == Tri::Yes
                 })
             }),
+            // CR 611.2b, 400.7a: "until you lose control of it" reads the
+            // one captured recipient still the same object: the spell, then
+            // the permanent it became. None remains once it is gone (a
+            // countered spell), and the effect ends.
+            (
+                CondCtx::Effect {
+                    controller,
+                    recipients,
+                    ..
+                },
+                Cond::Satisfies {
+                    object: Ref::Recipient,
+                    filter,
+                },
+            ) => {
+                let mut live = recipients.iter().filter_map(|id| txn.current(*id).ok());
+                Some(match (live.next(), live.next()) {
+                    (Some(o), None) => {
+                        query::matches_pred(&txn.object_facts(o), *controller, filter) == Tri::Yes
+                    }
+                    _ => false,
+                })
+            }
             // CR 506.4, 208.1: the source's own current facts.
             (
                 CondCtx::Activation {

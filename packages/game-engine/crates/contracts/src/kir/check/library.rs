@@ -186,7 +186,7 @@ impl Walk<'_, '_> {
     /// own verb.
     fn audit_search(&self, player: &PlayerExpr, search: &SearchSpec) -> Result<(), KirError> {
         // CR 122.6: no search route gives its entrants counters.
-        if matches!(&search.to, Destination::Battlefield { counters, .. } if !counters.is_empty()) {
+        if !search.to.entry_counters().is_empty() {
             return unaudited("entry counters on a search");
         }
         if search.from != SelectionZone::Library {

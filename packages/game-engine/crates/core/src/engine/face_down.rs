@@ -217,17 +217,23 @@ fn special_action_cost(
                 .cost
                 .clone())
         }
-        // CR 702.143a: a card in its owner's hand, during their turn.
+        // CR 702.143a: foretell, from its owner's hand during their turn.
+        // CR 702.62a: suspend, any time its owner could begin to cast it.
         SpecialActionKind::ExileFromHand => {
-            if o.zone != (Zone::Hand { owner: player }) || txn.active_player() != Some(player) {
-                return Err("exiling from hand needs a card in your hand during your turn".into());
-            }
-            Ok(definition
+            let action = definition
                 .hand_exile
                 .as_ref()
-                .ok_or("this card has no exile-from-hand action")?
-                .cost
-                .clone())
+                .ok_or("this card has no exile-from-hand action")?;
+            let timely = match action.timing {
+                HandExileTiming::OwnersTurn => txn.active_player() == Some(player),
+                HandExileTiming::CouldBeginToCast => txn
+                    .can_propose_priority_spell(player, object.card, CardFace::Front, false)
+                    .map_err(|error| error.to_string())?,
+            };
+            if o.zone != (Zone::Hand { owner: player }) || !timely {
+                return Err("exiling from hand needs a card in your hand at its time".into());
+            }
+            Ok(action.cost.clone())
         }
     }
 }

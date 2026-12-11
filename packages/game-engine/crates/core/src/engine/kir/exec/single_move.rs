@@ -81,7 +81,7 @@ fn move_resolving_spell(
                 let owner = txn.state.rules.cards[&object.card].owner;
                 txn.move_and_shuffle_owner_library(object, Zone::Library { owner }, cause)?;
             }
-            Destination::Exile => {
+            Destination::Exile { .. } => {
                 txn.commit_batch(
                     cause,
                     EventGroup::Occurrence {

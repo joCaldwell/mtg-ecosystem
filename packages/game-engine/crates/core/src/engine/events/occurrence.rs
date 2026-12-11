@@ -230,21 +230,32 @@ fn apply_move(
             after_turn: None,
         });
     }
-    // CR 406.3, 702.143a: a card exiled from hand by its owner's special
-    // action is face down; its owner may look at it and cast it on a later
-    // turn by its exile-from-hand designation.
+    let mut exile_counters = modifiers.counters.to_vec();
+    // CR 406.3, 702.143a: a foretold card is face down; its owner may look
+    // at it and cast it on a later turn by its designation. CR 702.62a: a
+    // suspended card is exiled face up with its counters.
     if let Some(player) = movement.hand_exile
         && *destination == Zone::Exile
         && o.zone == (Zone::Hand { owner: player })
         && let Some(action) = txn.physical_definition(object.card)?.hand_exile.clone()
     {
-        entering.exiled_face_down = Some(FaceDownExile::seen_by(player));
-        entering.exile_permission = Some(ExilePermission {
-            player,
-            designation: action.designation,
-            action: mtg_contracts::kir::PlayAction::Cast,
-            after_turn: Some(txn.state.rules.turn.number),
-        });
+        match action.exiled {
+            HandExiled::Foretold { .. } => {
+                entering.exiled_face_down = Some(FaceDownExile::seen_by(player));
+                entering.exile_permission = Some(ExilePermission {
+                    player,
+                    designation: ExileDesignation::Foretold,
+                    action: mtg_contracts::kir::PlayAction::Cast,
+                    after_turn: Some(txn.state.rules.turn.number),
+                });
+            }
+            HandExiled::WithCounters { counter, amount } => {
+                exile_counters.push((counter, Quantity::from(i64::from(amount))));
+            }
+        }
+    }
+    if *destination == Zone::Exile && !exile_counters.is_empty() {
+        exile_entry_counters(txn, movement.prior, &o, &mut entering, &exile_counters)?;
     }
     if *destination == Zone::Battlefield {
         let timestamp = txn.allocate_timestamp(movement.prior)?;
@@ -292,6 +303,41 @@ fn apply_move(
         destination: *destination,
         redirect,
     }))
+}
+
+/// CR 122.6, 702.62a: the counters a card is given as it enters exile, by
+/// the moving effect or its owner's special action, in one placement per
+/// kind that quantity replacements see.
+fn exile_entry_counters(
+    txn: &mut RulesTxn,
+    prior: Option<&RulesTxn>,
+    previous: &Object,
+    entering: &mut Object,
+    counters: &[(mtg_contracts::kir::CounterKind, Quantity)],
+) -> Result<(), String> {
+    let shown = (!previous.face_down
+        && !matches!(previous.zone, Zone::Hand { .. } | Zone::Library { .. })
+        && !txn.state.rules.tokens.contains_key(&previous.id.card))
+    .then_some(previous.id);
+    let timestamp = txn.allocate_timestamp(prior)?;
+    for (counter, amount) in counters {
+        let application = prior.unwrap_or(txn).replace_quantity(
+            replacement::QuantityMember::Counters {
+                holder: entering.id,
+                controller: entering.controller,
+                creature: false,
+                counter,
+                shown,
+                damage_source: None,
+            },
+            amount,
+            true,
+        );
+        let placed = txn.defer_replacement(application)?;
+        entering.add_counters(counter, &placed.amount, timestamp);
+        txn.record_quantity(placed);
+    }
+    Ok(())
 }
 
 fn move_draft(
@@ -1544,7 +1590,7 @@ fn apply_occurrence_leaf(
                 } if source == *object && *destination == Zone::Battlefield => Some((player, face)),
                 _ => None,
             };
-            let entry = if *destination == Zone::Battlefield {
+            let entry = if matches!(destination, Zone::Battlefield | Zone::Exile) {
                 entry_override(authority.entry_overrides(), *object)
             } else {
                 EntryOverride::default()

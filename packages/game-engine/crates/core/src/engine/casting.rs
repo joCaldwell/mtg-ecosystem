@@ -1802,7 +1802,7 @@ fn valid_stack_play_permission(txn: &RulesTxn, entry: &StackInstance) -> Result<
                 _ => def
                     .hand_exile
                     .as_ref()
-                    .is_some_and(|action| action.designation == designation),
+                    .is_some_and(|action| action.designation() == Some(designation)),
             })
             .map(|_| {
                 RulesTxn::exile_permission(

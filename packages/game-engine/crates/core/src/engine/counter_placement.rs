@@ -317,7 +317,7 @@ fn place_counters(
     effect: bool,
     prior: Option<&RulesTxn>,
 ) -> Result<(), String> {
-    if !txn.current(object)?.present_on_battlefield()
+    if !txn.current(object)?.holds_counters()
         || counters.is_empty()
         || counters.iter().any(|row| row.amount <= Quantity::zero())
         || counters
@@ -369,7 +369,7 @@ fn settle_counter_placement(
     placements: Vec<SettledCounterPlacement>,
     prior: Option<&RulesTxn>,
 ) -> Result<(), String> {
-    if !txn.current(object)?.present_on_battlefield()
+    if !txn.current(object)?.holds_counters()
         || placements.is_empty()
         || placements.iter().any(|row| {
             let application = &row.application;
@@ -544,7 +544,8 @@ fn annihilation(o: &Object) -> Option<ProposedEvent> {
     )
 }
 /// CR 400.7, 608.2b, 609.3: remove as many as possible from the exact
-/// source or legal target, while that battlefield incarnation exists.
+/// source or legal target, while that incarnation exists on the
+/// battlefield or in exile (CR 702.62a).
 fn counter_removal(
     txn: &RulesTxn,
     frame: &Resolving,
@@ -563,7 +564,7 @@ fn counter_removal(
     };
     let recipient = object
         .and_then(|object| txn.current(object).ok())
-        .filter(|row| row.present_on_battlefield());
+        .filter(|row| row.holds_counters());
     Ok(recipient.and_then(|row| {
         let amount = std::cmp::min(row.counter_count(counter), amount.clone());
         (amount > Quantity::zero()).then(|| ProposedEvent::RemoveCounters {

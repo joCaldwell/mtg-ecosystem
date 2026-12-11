@@ -339,7 +339,7 @@ impl Produced {
                 });
             }
             Verb::Move {
-                to: Destination::Exile,
+                to: Destination::Exile { .. },
                 what,
             } => (Read::Live(kir::ResultZone::Exile), what),
             Verb::Move {
@@ -481,7 +481,7 @@ impl ResultFamily {
             (
                 Self::Exile,
                 Verb::Move {
-                    to: Destination::Exile,
+                    to: Destination::Exile { .. },
                     ..
                 },
             ) => verb.is_evaluated(),

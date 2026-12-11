@@ -921,6 +921,20 @@ impl EventPattern {
 }
 
 impl Pred {
+    /// CR 702.62b: suspended: with suspend and a time counter (read of an
+    /// exiled card).
+    pub fn suspended() -> Self {
+        Self(vec![
+            Atom::Keyword {
+                keyword: crate::KeywordAbility::Suspend,
+            },
+            Atom::Counters {
+                counter: Some(CounterKind::Time),
+                cmp: Cmp::AtLeast,
+                value: Quantity::from(1),
+            },
+        ])
+    }
     /// The source itself (CR 201.5).
     pub fn source() -> Self {
         Self(vec![Atom::Is {

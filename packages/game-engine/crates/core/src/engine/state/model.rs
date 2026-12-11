@@ -309,6 +309,11 @@ impl Object {
     pub fn present_on_battlefield(&self) -> bool {
         self.zone == Zone::Battlefield && self.phased_out.is_none()
     }
+    /// CR 122.1, 702.62a: a permanent, or a card in exile, can have
+    /// counters put on or removed from it.
+    pub(in crate::engine) fn holds_counters(&self) -> bool {
+        self.present_on_battlefield() || self.zone == Zone::Exile
+    }
     /// CR 701.27a, 712.6c-d: the face that is up.
     pub fn face(&self) -> CardFace {
         face_after(self.id.face, self.transforms)
