@@ -37,6 +37,11 @@ pub enum HistoryPlayer {
     Opponents,
     EventPlayer,
     CandidateController,
+    /// CR 608.2h: the one member an enclosing [`PlayerExpr::Where`] binds
+    /// while its condition is tested. No other node binds it.
+    BoundVar {
+        id: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
@@ -385,6 +390,17 @@ impl HistoryQuery {
         }
     }
 
+    /// CR 611.3a, 903.8: a history a static reads continuously: its
+    /// controller's commander casts from the command zone, or its
+    /// controller's occurrences this turn that the sampled world keeps.
+    pub fn static_read(&self) -> bool {
+        self.command_zone_casts()
+            || self.window == HistoryWindow::Turn
+                && self.player == HistoryPlayer::Controller
+                && self.event.sampled()
+                && self.check().is_ok()
+    }
+
     pub fn command_zone_casts(&self) -> bool {
         self.window == HistoryWindow::Game
             && self.player == HistoryPlayer::Controller
@@ -537,6 +553,9 @@ impl HistoryQuery {
                     return Err(error(
                         "candidate declaration requires a bound candidate this turn",
                     ));
+                }
+                if matches!(defender, Some(HistoryPlayer::BoundVar { .. })) {
+                    return Err(error("bound player as a defender selector"));
                 }
                 if defender.is_some() && *role != HistoryCombatRole::Attacker
                     || matches!(

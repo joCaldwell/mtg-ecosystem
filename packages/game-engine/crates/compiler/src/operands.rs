@@ -1376,8 +1376,10 @@ pub(crate) fn lower_player_count(
     else {
         return Err(operand("player_count", "random"));
     };
-    if let Some(code) = turn_history_player(filter) {
-        return Err(operand("player_count", code));
+    if crate::compose::reads_player_history(filter) {
+        return Ok(Amount::CountPlayers {
+            players: history_player_set(filtered, context, vars)?,
+        });
     }
     let fields = player_filter_fields(filter);
     let member = vars.bind();
@@ -3455,7 +3457,8 @@ pub(crate) fn lower_x_binding(
         }
         amount @ (ast::Amount::CastCount(_)
         | ast::Amount::LifeChange(_)
-        | ast::Amount::ManaSpent(_)) => lower_history_amount(amount, "bindings").map(Some),
+        | ast::Amount::ManaSpent(_)
+        | ast::Amount::PlayerActionCount(_)) => lower_history_amount(amount, "bindings").map(Some),
         other => Err(operand("bindings", variant(other))),
     }
 }
@@ -3581,17 +3584,44 @@ pub(crate) fn lower_zone_destination(zone: &ast::ZoneRef) -> Result<kir::Destina
     }
 }
 
-/// A player filter read from the turn's event history ("who drew two or more
-/// cards this turn", "who had two or more lands enter under their control
-/// this turn"). No lowering reads a player's own turn history yet.
-pub(crate) fn turn_history_player(filter: &ast::PlayerFilter) -> Option<&'static str> {
-    if filter.zone_change_history.is_some() {
-        return Some("zone_change_history");
-    }
-    let results = filter.event_results.as_ref()?;
-    matches!(results.of.relation.as_deref(), Some(ast::ObjectRelation::EventResult(event))
-        if event.scope == ast::ObjectRelationEventResultScope::ThisTurn)
-    .then_some("event_results:this_turn")
+/// CR 608.2h, 102.1: "each opponent who drew two or more cards this turn":
+/// the base's players in the game for whom the member's own history test
+/// holds as the instruction reads it.
+pub(crate) fn history_player_set(
+    filtered: &ast::PlayerRefFiltered,
+    context: Context,
+    vars: &crate::compose::vars::VarIds,
+) -> Result<PlayerExpr, Failure> {
+    let ast::PlayerRefFiltered {
+        base,
+        filter,
+        random: None,
+    } = filtered
+    else {
+        return Err(operand("player", "history:random"));
+    };
+    let players = match base.as_ref() {
+        ast::PlayerRef::EachOpponent(_) => PlayerExpr::opponents(context),
+        ast::PlayerRef::EachPlayer(_) => PlayerExpr::EachPlayer,
+        other => {
+            return Err(operand(
+                "player",
+                format!("history:base:{}", variant(other)),
+            ));
+        }
+    };
+    let member = vars.bind();
+    let var = member.id();
+    let condition = crate::compose::player_history(
+        filter,
+        kir::HistoryPlayer::BoundVar { id: var },
+        &|detail| operand("player", detail),
+    )?;
+    Ok(PlayerExpr::Where {
+        players: Box::new(players),
+        var,
+        condition: Box::new(condition),
+    })
 }
 
 /// The archive spellings of a player filter's present fields, in spelling

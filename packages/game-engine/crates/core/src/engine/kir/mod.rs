@@ -458,6 +458,41 @@ fn announced_x(txn: &RulesTxn, entry: &StackInstance) -> Result<Option<Quantity>
         _ => Ok(entry.x.clone()),
     }
 }
+
+/// CR 608.2h: a history amount the resolving invocation reads, for the
+/// member a player filter binds when it names one.
+pub(super) fn frame_history(
+    txn: &RulesTxn,
+    frame: &Resolving,
+    query: &mtg_contracts::kir::HistoryQuery,
+    bound_player: Option<PlayerId>,
+) -> Result<Quantity, String> {
+    let entry = txn.entry(frame.stack_id)?;
+    let (event, event_player, cast) = match &entry.kind {
+        StackKind::Spell => (None, None, Some(entry.id)),
+        StackKind::Triggered { witness, .. } => (
+            witness.history_id(),
+            witness.event_player(),
+            entry
+                .source
+                .filter(|_| query.window == mtg_contracts::kir::HistoryWindow::CommittedCast)
+                .and_then(|source| super::condition::witnessed_cast(txn, source, witness)),
+        ),
+        StackKind::Activated { .. } => (None, None, None),
+    };
+    txn.read_history(
+        query,
+        HistoryContext {
+            source: entry.source,
+            event: event.as_ref(),
+            event_player,
+            cast,
+            bound_player,
+            ..HistoryContext::for_controller(entry.controller)
+        },
+    )
+}
+
 fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Quantity, String> {
     match amount {
         Amount::Fixed { value } => Ok(value.clone()),
@@ -533,33 +568,7 @@ fn kernel_amount(txn: &RulesTxn, frame: &Resolving, amount: &Amount) -> Result<Q
                 txn.devotion(player, colors)
             }
         }
-        Amount::History { query } => {
-            let entry = txn.entry(frame.stack_id)?;
-            let (event, event_player, cast) = match &entry.kind {
-                StackKind::Spell => (None, None, Some(entry.id)),
-                StackKind::Triggered { witness, .. } => (
-                    witness.history_id(),
-                    witness.event_player(),
-                    entry
-                        .source
-                        .filter(|_| {
-                            query.window == mtg_contracts::kir::HistoryWindow::CommittedCast
-                        })
-                        .and_then(|source| super::condition::witnessed_cast(txn, source, witness)),
-                ),
-                StackKind::Activated { .. } => (None, None, None),
-            };
-            txn.read_history(
-                query,
-                HistoryContext {
-                    source: entry.source,
-                    event: event.as_ref(),
-                    event_player,
-                    cast,
-                    ..HistoryContext::for_controller(entry.controller)
-                },
-            )
-        }
+        Amount::History { query } => frame_history(txn, frame, query, None),
         Amount::Difference {
             minuend,
             subtrahend,

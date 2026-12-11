@@ -1,5 +1,6 @@
-//! Player-filtered counts, linked draw counts, APNAP listed-player draws, and simultaneous tokens.
-//! CR 102.3, 111.2, 121.1/2c/3, 603.3d, 608.2b/f/h, 715.2a.
+//! Player-filtered counts, linked draw counts, turn-history player sets and draw counts, APNAP
+//! listed-player draws, and simultaneous tokens.
+//! CR 102.3, 111.2, 121.1/2c/3, 603.3d, 608.2b/f/h, 611.3a, 715.2a, 800.4a.
 use mtg_core::testkit::*;
 use mtg_witness::{check, exec, record, run_cases, setup};
 
@@ -8,6 +9,9 @@ const CUT_A_DEAL: &str = record!("8b5cffd5-5db3-4151-9275-d91387554412");
 const SECRET_RENDEZVOUS: &str = record!("34b90d3e-f48c-41ff-b3e4-5cab7a9cd597");
 const FARSIGHT_ADEPT: &str = record!("72b10cba-0f46-4b99-9634-e7173ac4c259");
 const OATH_OF_THE_GREY_HOST: &str = record!("228fe7f0-54ad-411b-bedb-65a1bc2a099b");
+const KNOWLEDGE_IS_POWER: &str = record!("8806ee05-10d5-4492-b672-2f6bcab94be0");
+const SMUGGLERS_SHARE: &str = record!("17b29350-4f37-4552-8192-4856b15345f9");
+const FURIOUS_SPINESPLITTER: &str = record!("f4964f74-07c0-4edc-984d-57722fb16961");
 
 /// CR 111.2, 121.1/2c/3, 608.2f/h, 715.2a: Voice of Many counts opponents with fewer creatures,
 /// Cut a Deal counts opponents who actually drew, Secret Rendezvous / Farsight Adept draw in APNAP
@@ -42,6 +46,27 @@ fn player_counts_linked_draws_apnap_order_and_simultaneous_tokens() {
             "seed=17; empty; 0H Cut a Deal; 0B Plains*3; 0L Island*3; 1L Island*3; 2L Island*3",
             "play 0 pay=1,2,3 check",
             "hand 0=2; hand 1=1; hand 2=1; hand 3=0",
+        ),
+        (
+            "Knowledge Is Power reads this turn's draws and resets next turn",
+            &[KNOWLEDGE_IS_POWER],
+            "0B Knowledge Is Power; 0B Grizzly Bears; 0H Sign in Blood; 0B Swamp*2; libs Island*4",
+            "chk pt 1=2/2; play 2 t=p0 pay=3,4 check; chk pt 1=4/4; next_turn",
+            "pt 1=2/2",
+        ),
+        (
+            "Smuggler's Share counts only opponents who drew two or more",
+            &[SMUGGLERS_SHARE, CUT_A_DEAL],
+            "0B Smuggler's Share; 0H Cut a Deal; 0H Sign in Blood; 0B Plains*3; 0B Swamp*2; libs Island*6",
+            "play 1 pay=3,4,5 check; play 2 t=p1 pay=6,7 check; to End; settle_stack",
+            "hand 0=4; hand 1=3; hand 2=1; tok 0=0",
+        ),
+        (
+            "Furious Spinesplitter counts damaged opponents; a departed one is no member",
+            &[FURIOUS_SPINESPLITTER],
+            "0B Furious Spinesplitter; 0H Lightning Bolt*2; 0B Mountain*2; libs Island*4",
+            "play 1 t=p1 pay=3 check; play 2 t=p2 pay=4 check; concede 2; to End; settle_stack",
+            "ctr 0:+1=1",
         ),
     ]);
 

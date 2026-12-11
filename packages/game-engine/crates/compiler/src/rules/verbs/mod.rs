@@ -202,9 +202,9 @@ fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr,
             card_result::reported_players(cx, who, filtered, read)
         }
         ast::PlayerRef::Filtered(filtered)
-            if let Some(code) = crate::operands::turn_history_player(&filtered.filter) =>
+            if crate::compose::reads_player_history(&filtered.filter) =>
         {
-            Err(operand("player", code))
+            crate::operands::history_player_set(filtered, cx.context, cx.vars)
         }
         player if each_other_player(player) => {
             let member = cx.vars.bind();
@@ -608,7 +608,10 @@ fn pilot_amount_relative(
             crate::operands::fixed_product(factors)
         }
         ast::Amount::Devotion(devotion) => lower_devotion(devotion, cx.context),
-        ast::Amount::CastCount(_) | ast::Amount::LifeChange(_) | ast::Amount::ManaSpent(_) => {
+        ast::Amount::CastCount(_)
+        | ast::Amount::LifeChange(_)
+        | ast::Amount::ManaSpent(_)
+        | ast::Amount::PlayerActionCount(_) => {
             crate::operands::lower_history_amount(amount, "amount")
         }
         ast::Amount::CastManaValueSum(sum) => lower_other_casts_mana_value(sum, cx.context),

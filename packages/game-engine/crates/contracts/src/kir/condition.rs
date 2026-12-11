@@ -642,13 +642,26 @@ impl Checker<'_> {
 
     /// CR 500, 601.2i: turn history the site's reader measures.
     fn history(&self, query: &HistoryQuery) -> Result<(), KirError> {
+        if matches!(query.player, HistoryPlayer::BoundVar { .. })
+            && !matches!(self.site, CondSite::Resolution { .. })
+        {
+            return Err(unread("history:bound_player"));
+        }
         match self.site {
-            CondSite::Static => require(query.command_zone_casts(), "history"),
+            // CR 611.3a: the controller's own history, read continuously.
+            CondSite::Static => require(query.static_read(), "history"),
             // CR 903.8: casts from the command zone, or a turn window.
             CondSite::Rule { .. } if query.command_zone_casts() => Ok(()),
-            CondSite::Entry | CondSite::Resolution { .. } | CondSite::Duration { .. } => {
-                Err(unread("history"))
+            // CR 608.2h: read as the resolving condition is checked; only
+            // rows the sampled world keeps.
+            CondSite::Resolution { .. } => {
+                require(
+                    query.window == HistoryWindow::Turn && query.event.sampled(),
+                    "history",
+                )?;
+                self.turn_history(query, super::HistoryReader::Shared)
             }
+            CondSite::Entry | CondSite::Duration { .. } => Err(unread("history")),
             CondSite::Trigger { .. } => self.turn_history(query, super::HistoryReader::Trigger),
             CondSite::Activation { .. } | CondSite::SpellAnnouncement | CondSite::Rule { .. } => {
                 require(
@@ -670,10 +683,11 @@ impl Checker<'_> {
             matches!(
                 query.window,
                 HistoryWindow::Turn | HistoryWindow::PreviousTurn | HistoryWindow::Combat
-            ) && !matches!(
-                query.player,
-                HistoryPlayer::CandidateController | HistoryPlayer::EventPlayer
-            ),
+            ) && match query.player {
+                HistoryPlayer::CandidateController | HistoryPlayer::EventPlayer => false,
+                HistoryPlayer::BoundVar { .. } => reader == super::HistoryReader::Shared,
+                HistoryPlayer::Any | HistoryPlayer::Controller | HistoryPlayer::Opponents => true,
+            },
             "history",
         )?;
         query.check_at(reader)

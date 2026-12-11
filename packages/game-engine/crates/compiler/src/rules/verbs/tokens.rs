@@ -167,7 +167,17 @@ fn amount(
         ast::Amount::X(_) => Ok(bound.unwrap_or_else(Amount::announced_x)),
         _ if bound.is_some() => Err(unsupported("bindings", "unconsumed count binding")),
         ast::Amount::Count(counted) => lower_count(counted, cx.context),
-        ast::Amount::CounterCount(_) | ast::Amount::Product(_) => source_counter_amount(count),
+        ast::Amount::CounterCount(_) => source_counter_amount(count),
+        // CR 122.1: "N for each counter on this" keeps the source's counter
+        // read; any other product goes to the shared evaluator below.
+        ast::Amount::Product(product)
+            if product
+                .factors
+                .iter()
+                .any(|factor| matches!(factor, ast::Amount::CounterCount(_))) =>
+        {
+            source_counter_amount(count)
+        }
         ast::Amount::Fixed(_) => Ok(Amount::Fixed {
             value: fixed_positive_amount(count)?,
         }),

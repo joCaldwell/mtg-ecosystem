@@ -1261,6 +1261,7 @@ fn admitted_amount(amount: &ast::Amount) -> bool {
             | A::Minus(_)
             | A::OpponentCount(_)
             | A::PerPlayerExtremum(_)
+            | A::PlayerActionCount(_)
             | A::PlayerCount(_)
             | A::Plus(_)
             | A::Product(_)

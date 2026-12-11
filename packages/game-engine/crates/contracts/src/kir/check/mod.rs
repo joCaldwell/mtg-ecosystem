@@ -572,6 +572,9 @@ struct Walk<'a, 'e> {
     /// The controller is then the owner who orders them (CR 401.4).
     own_library: Vec<u32>,
     player_filter: bool,
+    /// Members bound by enclosing `PlayerExpr::Where` filters, the only
+    /// binders a [`HistoryPlayer::BoundVar`] reads.
+    filter_members: Vec<u32>,
     /// Completed steps of the innermost enclosing `Seq`.
     steps: Vec<Option<StepProducer>>,
     /// For each completed step of that `Seq` that records a decision
@@ -801,6 +804,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             single_choices: vec![],
             own_library: vec![],
             player_filter: false,
+            filter_members: Vec::new(),
             steps: Vec::new(),
             decisions: Vec::new(),
             direct_sequence_member: false,
@@ -830,6 +834,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             single_choices: vec![],
             own_library: vec![],
             player_filter: false,
+            filter_members: Vec::new(),
             steps: Vec::new(),
             decisions: Vec::new(),
             direct_sequence_member: false,
@@ -1159,9 +1164,11 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 self.player(players)?;
                 self.bind(*var, RefKind::Player)?;
+                self.filter_members.push(*var);
                 let outer_filter = std::mem::replace(&mut self.player_filter, true);
                 let result = self.condition(condition);
                 self.player_filter = outer_filter;
+                self.filter_members.pop();
                 self.bound.pop();
                 result
             }
@@ -1958,7 +1965,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                         role: EventPlayerRole::Caster,
                     });
                 }
-                HistoryPlayer::Any | HistoryPlayer::CandidateController => {}
+                HistoryPlayer::Any
+                | HistoryPlayer::CandidateController
+                | HistoryPlayer::BoundVar { .. } => {}
             }
         }
         for pred in preds {
@@ -2011,6 +2020,12 @@ impl<'a, 'e> Walk<'a, 'e> {
                         .is_some_and(|event| matches!(event.pattern(), EventPattern::Cast { .. })))
         {
             return scope("history player role outside its context");
+        }
+        // CR 608.2h: only a player filter's member, a player, is bound.
+        if let HistoryPlayer::BoundVar { id } = query.player
+            && !(self.filter_members.contains(&id) && self.bound_kind(id) == Some(RefKind::Player))
+        {
+            return scope(format!("history player {id} is no player filter's member"));
         }
         match query.window {
             HistoryWindow::EventPrefix
