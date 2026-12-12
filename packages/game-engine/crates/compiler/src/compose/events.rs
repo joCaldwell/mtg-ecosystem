@@ -421,6 +421,29 @@ pub(super) fn pattern(
             return Ok((event, None));
         }
     }
+    // CR 702.122b. The recipient is the source of the paid ability.
+    if let T::Recipient(t) = trigger
+        && t.trigger == ast::TriggerRecipientTrigger::Crews
+    {
+        if let Some(field) = trigger.first_unread_field(&["what", "recipient"]) {
+            return Err(trigger_field("crews", field));
+        }
+        let source = lower_event_filter(
+            one(&t.recipient).ok_or_else(|| trigger_field("crews", "recipient"))?,
+        )?;
+        return Ok((
+            EventPattern::BecomesTapped {
+                object: subject(card, &t.what)?,
+                activator: None,
+                untapped: false,
+                payment: Some(mtg_contracts::kir::TapPayment {
+                    keyword: mtg_contracts::ActivationKeyword::Crew,
+                    source,
+                }),
+            },
+            None,
+        ));
+    }
     if let T::TapsForMana(tapped) = trigger {
         let fail = |field| trigger_field("taps-for-mana", field);
         if let Some(field) = trigger.first_unread_field(&["what", "who"]) {
@@ -439,6 +462,7 @@ pub(super) fn pattern(
             EventPattern::BecomesTapped {
                 object,
                 activator: Some(activator),
+                payment: None,
                 untapped: false,
             },
             None,
@@ -881,6 +905,7 @@ pub(super) fn pattern(
                 Some(Subject::Source) => Some(EventPattern::BecomesTapped {
                     object: Pred::source(),
                     activator: None,
+                    payment: None,
                     untapped,
                 }),
                 _ => None,
@@ -892,6 +917,7 @@ pub(super) fn pattern(
                 Ok(Some(EventPattern::BecomesTapped {
                     object: subject(card, &change.what)?,
                     activator: None,
+                    payment: None,
                     untapped,
                 }))
             })

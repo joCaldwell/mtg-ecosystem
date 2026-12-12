@@ -135,3 +135,23 @@ fn crew_contributions_leave_actual_power_unchanged() {
         ),
     ]);
 }
+
+#[test]
+fn crew_tap_triggers_affect_the_vehicle_before_animation() {
+    mtg_witness::run_cases(&[
+        (
+            "power and toughness",
+            &[CARAVAN, record!("3e6f51ae-7239-4fcc-919f-aa2437e8ef15")],
+            "any; 0B Cultivator's Caravan; 0B Veteran Motorist; libs Forest*8",
+            "act 0; pickc 1; pick -; req; chk stack=2; recover; pass 2; req; chk no_pt 0=y; settle",
+            "tap 1=y; pt 0=6/6",
+        ),
+        (
+            "haste",
+            &[CARAVAN, record!("5e7e1b23-ac4b-4f95-9388-feb099d6779f")],
+            "any; 0B Cultivator's Caravan; 0B Speedway Fanatic; 0B Grizzly Bears; libs Forest*8",
+            "act 0; pickc 1; pickc 2; pick -; req; chk stack=2; recover; settle_stack",
+            "tap 1=y; tap 2=y; pt 0=5/5; has_kw 0=Haste",
+        ),
+    ]);
+}

@@ -1914,6 +1914,9 @@ fn trigger_object_mentions(trigger: &ast::Trigger, at: &str) -> Vec<(String, Eve
         T::Sacrifices(_) => &[("what", Role::Sacrificed)],
         T::Cast(_) | T::Copy(_) => &[("what", Role::CastSpell)],
         T::TapsForMana(_) => &[("what", Role::ManaProducer)],
+        T::Recipient(t) if t.trigger == ast::TriggerRecipientTrigger::Crews => {
+            &[("recipient", Role::AbilitySource)]
+        }
         T::Attacks(_) => &[("what", Role::Attacked)],
         T::PlayerAttacks(attack)
             if attack.per == ast::TriggerPlayerAttacksPer::Attacker && attack.with.is_some() =>

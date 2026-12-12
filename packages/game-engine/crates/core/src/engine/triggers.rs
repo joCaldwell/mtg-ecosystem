@@ -1041,6 +1041,8 @@ pub enum TriggerEventWitness {
     /// CR 701.26a-b: a permanent's tap status changed in one direction; its
     /// facts are read as it is after the change.
     Tapped {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        payment: Option<Box<chosen_cost::contribution::TapWitness>>,
         object: Box<ObjectBefore>,
         untapped: bool,
     },
@@ -1368,6 +1370,13 @@ impl TriggerEventWitness {
             ) => entrant,
             (Self::SpellCast { cast }, Role::CastSpell) => &cast.spell,
             (Self::SpellCopied { copy }, Role::CastSpell) => &copy.spell,
+            (
+                Self::Tapped {
+                    payment: Some(payment),
+                    ..
+                },
+                Role::AbilitySource,
+            ) => &payment.source,
             (Self::ManaProduced { production, .. }, Role::ManaProducer) => {
                 production.producer_at_tap.as_deref()?
             }

@@ -818,8 +818,8 @@ fn nested_default(verb: &Verb) -> Result<(), KirError> {
 fn public_event_object(role: EventObjectRole) -> bool {
     use EventObjectRole::*;
     match role {
-        Entered | Died | DealtDamage | Damaged | CastSpell | ManaProducer | Attacked
-        | CombatCounterpart | Sacrificed | LeftBattlefield | ZoneChangeSuccessor => true,
+        Entered | Died | DealtDamage | Damaged | CastSpell | ManaProducer | AbilitySource
+        | Attacked | CombatCounterpart | Sacrificed | LeftBattlefield | ZoneChangeSuccessor => true,
     }
 }
 

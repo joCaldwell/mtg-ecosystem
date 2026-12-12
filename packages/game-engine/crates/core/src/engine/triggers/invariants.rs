@@ -1301,7 +1301,7 @@ fn validate_trigger_branch(
                         && evidence.source == facts.object
                         && evidence.tap.as_ref().is_some_and(|tap| tap < member)
                         && matches!(pattern, EventPattern::BecomesTapped {
-                            object: pred, activator: Some(who), untapped: false,
+                            object: pred, activator: Some(who), untapped: false,payment:None,
                         } if player_in(who, Some(evidence.activator), controller)
                             && holds(pred, Some(&frozen(facts)), controller, facts.object,
                                 &identity(facts.object)))
@@ -1312,7 +1312,11 @@ fn validate_trigger_branch(
                     .iter()
                     .all(|bucket| bucket.amount > Quantity::zero())
         }
-        TriggerEventWitness::Tapped { object, untapped } => {
+        TriggerEventWitness::Tapped {
+            object,
+            untapped,
+            payment,
+        } => {
             txn.validate_fact_identity(object)?;
             object.zone == Zone::Battlefield
                 && object.tapped != *untapped
@@ -1323,8 +1327,8 @@ fn validate_trigger_branch(
                     .original_seating
                     .contains(&object.controller)
                 && matches!(pattern, EventPattern::BecomesTapped {
-                        object: pred, activator: None, untapped: expected,
-                    } if expected == untapped
+                        object: pred, activator: None, untapped: expected,payment:required,
+                    } if expected == untapped && required.as_ref().is_none_or(|expected|payment.as_ref().is_some_and(|p|p.matches(expected)))
                         && holds(pred, Some(&frozen(object)), controller, object.object,
                             &identity(object.object)))
                 && death_controller.is_none()
@@ -1625,6 +1629,9 @@ fn check_trigger_occurrence(
                 .first()
                 .is_some_and(|member| member.id.occurrence == *id)
                 && id.batch < txn.state.rules.next_batch_id
+        }
+        (TriggerOccurrenceId::Batch(id), TriggerEventWitness::Tapped{payment:Some(proof),object,untapped})=>{
+            !untapped && proof.valid(txn,id,object)
         }
         (TriggerOccurrenceId::Batch(id), w) => {
             !matches!(

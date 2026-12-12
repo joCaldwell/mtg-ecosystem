@@ -281,3 +281,56 @@ pub(super) fn validate_receipt(
             .zip(&payment.members)
             .all(|(a, b)| a.before == b.before && evidence(a) == evidence(b)))
 }
+
+/// CR 702.122b. At publication the activation has not yet finished. Use
+/// the authorized tap member now and join the completed ledger on restore.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TapWitness {
+    activation: StackId,
+    member: EventId,
+    keyword: ActivationKeyword,
+    pub(in crate::engine) source: ObjectBefore,
+}
+impl Contribution {
+    pub(in crate::engine) fn witness(
+        &self,
+        txn: &RulesTxn,
+        member: &EventId,
+    ) -> Result<TapWitness, String> {
+        if member != &self.member {
+            return Err("wrong tap member".into());
+        }
+        let entry = txn.entry(self.activation)?;
+        Ok(TapWitness {
+            activation: self.activation,
+            member: member.clone(),
+            keyword: txn
+                .entry_activated(entry)?
+                .keyword
+                .ok_or("unlabelled payment")?,
+            source: txn.object_before(entry.source_id()?)?,
+        })
+    }
+}
+impl TapWitness {
+    pub(in crate::engine) fn matches(&self, expected: &mtg_contracts::kir::TapPayment) -> bool {
+        self.keyword==expected.keyword && expected.source.0.iter().all(|atom|matches!(atom,Atom::Subtype{subtype} if self.source.characteristics.has_subtype(subtype)))
+    }
+    pub(in crate::engine) fn valid(
+        &self,
+        txn: &RulesTxn,
+        id: &OccurrenceId,
+        object: &ObjectBefore,
+    ) -> bool {
+        self.member.occurrence == *id
+            && retained(txn, self.activation, object.controller).is_some_and(|payment| {
+                payment.source.object == self.source.object
+                    && payment.label == self.keyword
+                    && payment.members.iter().any(|paid| {
+                        paid.before.object == object.object
+                            && evidence(paid).is_some_and(|proof| proof.member == self.member)
+                    })
+            })
+    }
+}

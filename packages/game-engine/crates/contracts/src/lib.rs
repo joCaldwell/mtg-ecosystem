@@ -3219,6 +3219,7 @@ fn trigger_capabilities(ability: &TriggeredAbility) -> Vec<Capability> {
             object,
             activator: None,
             untapped: false,
+            ..
         } if *object == Pred::source() => Capability::SourceTapTriggerV1,
         E::Attacks { .. }
         | E::AttackDeclaration { .. }

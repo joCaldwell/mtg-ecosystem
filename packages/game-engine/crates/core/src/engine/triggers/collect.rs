@@ -130,6 +130,7 @@ fn tap_witness(
         return Ok(None);
     }
     Ok(Some(TriggerEventWitness::Tapped {
+        payment: None,
         object: Box::new(txn.object_before(object)?),
         untapped,
     }))
@@ -256,7 +257,9 @@ fn collect_triggers(
         let mut taps = members
             .iter()
             .filter_map(|member| match member.facet(FacetKind::TapStatus) {
-                Some(Facet::TapStatus { object, tapped, .. }) => Some((*object, !*tapped)),
+                Some(Facet::TapStatus { object, tapped, .. }) => {
+                    Some((*object, !*tapped, &member.id))
+                }
                 _ => None,
             })
             .peekable();
@@ -320,7 +323,9 @@ fn collect_triggers(
                 for row in &declared {
                     let attacker = row.attacker.object;
                     // Consume only the declaration's CR 508.1f taps.
-                    if taps.next_if_eq(&(attacker, false)).is_some()
+                    if taps
+                        .next_if(|&(object, untapped, _)| object == attacker && !untapped)
+                        .is_some()
                         && tap_observed
                         && let Some(tap) = txn.tap_witness(attacker, false)?
                     {
@@ -456,8 +461,16 @@ fn collect_triggers(
         // Creation, entry and movement match their facets, never the
         // outcome or batch cause.
         witnesses.extend(members.iter().filter_map(RulesTxn::actual_witness));
-        for (object, untapped) in taps.filter(|_| tap_observed) {
-            witnesses.extend(txn.tap_witness(object, untapped)?);
+        for (object, untapped, member) in taps.filter(|_| tap_observed) {
+            let Some(mut tap) = txn.tap_witness(object, untapped)? else {
+                continue;
+            };
+            if let Some(proof) = &occurrence.actual.contribution
+                && let TriggerEventWitness::Tapped { payment, .. } = &mut tap
+            {
+                *payment = Some(Box::new(proof.witness(txn, member)?));
+            }
+            witnesses.push(tap);
         }
         // CR 119.9, 120.3f: each source's positive life gain is its own
         // life-gain event; lifelink gains arrive grouped by source.

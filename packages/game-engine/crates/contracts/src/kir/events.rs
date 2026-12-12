@@ -14,6 +14,14 @@
 use super::*;
 use crate::BeginningStep;
 
+/// CR 602.2b, 702.122b: the ability whose cost a tap paid.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TapPayment {
+    pub keyword: crate::ActivationKeyword,
+    pub source: Pred,
+}
+
 /// CR 115.1: the kind of stack object that announced a target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -138,6 +146,8 @@ pub enum EventPattern {
         /// Never set together with `untapped`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         activator: Option<PlayerExpr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        payment: Option<TapPayment>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         untapped: bool,
     },
@@ -614,7 +624,14 @@ impl EventPattern {
     pub fn object_role_predicate(&self, role: EventObjectRole) -> Option<&Pred> {
         use EventObjectRole as Role;
         match (self, role) {
-            (Self::Enters { object }, Role::Entered)
+            (
+                Self::BecomesTapped {
+                    payment: Some(TapPayment { source: object, .. }),
+                    ..
+                },
+                Role::AbilitySource,
+            )
+            | (Self::Enters { object }, Role::Entered)
             | (Self::Dies { object }, Role::Died)
             | (Self::LeavesBattlefield { object, .. }, Role::LeftBattlefield)
             | (Self::Sacrifices { object, .. }, Role::Sacrificed)
@@ -703,7 +720,8 @@ impl EventPattern {
                     | Role::Damaged
                     | Role::Attacked
                     | Role::CombatCounterpart
-                    | Role::ManaProducer,
+                    | Role::ManaProducer
+                    | Role::AbilitySource,
                 ) => true,
                 _ => false,
             })
@@ -1558,6 +1576,19 @@ fn check_event_branches(
                 }
                 .into(),
             ));
+        }
+        if let EventPattern::BecomesTapped {
+            payment: Some(payment),
+            activator,
+            untapped,
+            ..
+        } = pattern
+            && (*untapped
+                || activator.is_some()
+                || payment.keyword != crate::ActivationKeyword::Crew
+                || !matches!(payment.source.0.as_slice(),[Atom::Subtype{subtype}] if subtype=="Vehicle"))
+        {
+            return Err(KirError::Unaudited("tap payment".into()));
         }
         // CR 106.12a: only a tap pays a mana ability's cost.
         if matches!(
