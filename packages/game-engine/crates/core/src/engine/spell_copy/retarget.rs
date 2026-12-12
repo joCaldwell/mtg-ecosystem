@@ -157,7 +157,8 @@ fn retarget_request(
     }
     let mut options = Vec::with_capacity(original.len());
     for (slot, target) in original.iter().enumerate() {
-        let spec = target_spec_at(program, slot).ok_or("missing retarget specification")?;
+        let spec = target_spec_at(program, slot, original.len())
+            .ok_or("missing retarget specification")?;
         let alternatives = target_alternatives(
             txn,
             spec,
@@ -262,7 +263,7 @@ fn retarget_step(txn: &mut RulesTxn, frame: Resolving, affected: StackId) -> Res
         let program = txn.program_for(entry)?;
         let branches: Vec<_> = (0..before.targets.len())
             .map(|slot| {
-                target_spec_at(program, slot)
+                target_spec_at(program, slot, before.targets.len())
                     .is_some_and(|s| s.domain == TargetDomain::StackOrBattlefield)
             })
             .collect();

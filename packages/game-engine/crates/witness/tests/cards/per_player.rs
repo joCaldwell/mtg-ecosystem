@@ -118,3 +118,69 @@ fn each_opponent_picks_one_target_that_player_controls() {
     exec(&mut g, "settle");
     check(&g, "ctrl 4=2; zone 4=B; zone 5=E; zone 6=B");
 }
+
+/// CR 101.4, 120.3, 121.2c, 122.1f, 608.2b/c/h, 701.21a: the instruction
+/// selects each qualifying member once, using its own event or target.
+#[test]
+fn filtered_player_instructions() {
+    const SHATTER: &str = record!("2ffc7509-c7ce-44c4-a8cf-90ed161b5d10");
+    const ORNAMENT: &str = record!("634a61a1-47a4-4a23-b138-fb487e6a7cba");
+    const FEED: &str = record!("405a2cf9-62a0-460c-bf2a-ce4c351b61ce");
+    const ATLAS: &str = record!("b85d54e9-4f21-4440-9fd4-7b73b560c99d");
+    const DRAGONS: &str = record!("88e912e3-0548-4a4a-94c1-c804093ca1b0");
+    const HYDRA: &str = record!("8f504855-f3df-4284-a189-e799bcddf620");
+    const VINCENT: &str = record!("b8961205-87fa-4cce-aba9-84fa2f91a67f");
+    const PAPALYMO: &str = record!("334e83cd-b513-4bd4-89a2-86875667e6c4");
+    const ELF: &str = record!("9d95d173-5c7f-4e0c-bcdc-9b90fcd7339b");
+    mtg_witness::run_cases(&[
+        (
+            "control before destruction, one draw even for two large creatures",
+            &[SHATTER, HYDRA],
+            "0H Shatter the Sky; 0B Plains*4; 1>2B Hydra Omnivore*2; 3B Grizzly Bears",
+            "play 0 pay=1,2,3,4",
+            "hand 1=0; hand 2=1; hand 3=0; zone 5=G1; zone 6=G1; zone 7=G3",
+        ),
+        (
+            "the named permanent may belong to another player",
+            &[ORNAMENT],
+            "0B Bonder's Ornament; 0B Forest*4; 1>3B Bonder's Ornament",
+            "use 0 pay=1,2,3,4",
+            "hand 0=1; hand 1=0; hand 2=0; hand 3=1",
+        ),
+        (
+            "three poison qualifies but two does not",
+            &[FEED, ATLAS, ELF],
+            "0H Feed the Infection; 0B Swamp*4; 0B Glistener Elf*5",
+            "atk 5->1,6->1,7->1,8->2,9->2; to PostcombatMain; play 0 pay=1,2,3,4",
+            "hand 0=3; life 0=37; poison 1=3; life 1=37; poison 2=2; life 2=40; life 3=40",
+        ),
+        (
+            "exclude only the legal target",
+            &[DRAGONS],
+            "0H Death by Dragons; 0B Mountain*6",
+            "play 0 t=p2 pay=1,2,3,4,5,6",
+            "tok 0:Dragon Token=1; tok 1:Dragon Token=1; tok 2=0; tok 3:Dragon Token=1",
+        ),
+        (
+            "lost sole target stops the spell",
+            &[DRAGONS],
+            "0H Death by Dragons; 0B Mountain*6",
+            "play 0 t=p2 pay=1,2,3,4,5,6 prio; concede 2; settle",
+            "tok 0=0; tok 1=0; tok 3=0; zone 0=G0",
+        ),
+        (
+            "combat recipient takes no second hit",
+            &[HYDRA, VINCENT],
+            "0B Hydra Omnivore",
+            "atk 0->2; to PostcombatMain",
+            "life 0=40; life 1=32; life 2=32; life 3=32",
+        ),
+        (
+            "only the opponent who lost life chooses among their strongest creatures",
+            &[PAPALYMO, HYDRA],
+            "0B Papalymo Totolymo; 0B Forest*4; 0B Grizzly Bears; 1B Grizzly Bears; 1B Hydra Omnivore; 2B Hydra Omnivore",
+            "atk 5->1; blk -; to PostcombatMain; use 0 pay=1,2,3,4 prio; choice; chk offer_objs=7; restore; pickc 7; settle",
+            "zone 0=G0; zone 6=B; zone 7=G1; zone 8=B",
+        ),
+    ]);
+}

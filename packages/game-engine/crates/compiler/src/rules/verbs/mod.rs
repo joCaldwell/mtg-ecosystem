@@ -146,37 +146,9 @@ pub(crate) fn each_other_player(player: &ast::PlayerRef) -> bool {
     let ast::PlayerRef::Filtered(filtered) = player else {
         return false;
     };
-    let ast::PlayerRefFiltered {
-        base,
-        filter,
-        random,
-    } = &**filtered;
-    random.is_none()
-        && matches!(&**base, ast::PlayerRef::EachPlayer(_))
-        && matches!(
-            &**filter,
-            ast::PlayerFilter {
-                all_of: None,
-                damage_history: None,
-                hand_size: None,
-                life_total: None,
-                counter_constraints: None,
-                controls: None,
-                life_change: None,
-                chose_option: None,
-                cast_history: None,
-                attack_history: None,
-                other_than: None,
-                other: Some(_),
-                attacking_player: None,
-                preceding_action: None,
-                event_results: None,
-                friend_or_foe: None,
-                searched: None,
-                voted_for: None,
-                zone_change_history: None,
-            }
-        )
+    filtered.random.is_none()
+        && matches!(*filtered.base, ast::PlayerRef::EachPlayer(_))
+        && crate::operands::player_filter_fields(&filtered.filter) == ["other"]
 }
 
 /// CR 601.2c, 608.2b: a printed target, with the player its filter's
@@ -238,26 +210,26 @@ fn pilot_player(cx: &mut StepCx<'_>, who: &ast::PlayerRef) -> Result<PlayerExpr,
         {
             card_result::reported_players(cx, who, filtered, read)
         }
-        ast::PlayerRef::Filtered(filtered)
-            if crate::compose::reads_player_history(&filtered.filter) =>
-        {
-            crate::operands::history_player_set(filtered, cx.context, cx.vars)
-        }
-        player if each_other_player(player) => {
-            let member = cx.vars.bind();
-            let var = member.id();
-            Ok(PlayerExpr::Where {
-                players: Box::new(PlayerExpr::EachPlayer),
-                var,
-                condition: Box::new(kir::Cond::Not {
-                    condition: Box::new(kir::Cond::Among {
-                        player: PlayerExpr::Is {
-                            who: Ref::BoundVar { id: var },
-                        },
-                        players: PlayerExpr::you(cx.context),
-                    }),
-                }),
-            })
+        ast::PlayerRef::Filtered(filtered) => {
+            use kir::EventPlayerRole::DamagedPlayer;
+            let excluded = match crate::operands::player_filter_fields(&filtered.filter).as_slice()
+            {
+                ["other"] if each_other_player(who) => Some(PlayerExpr::you(cx.context)),
+                ["other"]
+                    if matches!(*filtered.base, ast::PlayerRef::EachOpponent(_))
+                        && cx.event.supplies(DamagedPlayer) =>
+                {
+                    Some(PlayerExpr::event(DamagedPlayer))
+                }
+                ["otherThan"] => match filtered.filter.other_than.as_deref() {
+                    Some(player @ ast::PlayerRef::TargetPlayer(_)) => {
+                        Some(pilot_player(cx, player)?)
+                    }
+                    _ => return Err(operand("player", "other_than")),
+                },
+                _ => None,
+            };
+            crate::operands::filtered_players(filtered, cx.context, cx.vars, excluded)
         }
         ast::PlayerRef::Group(group) if listed_player_group(group) => Ok(PlayerExpr::Union {
             members: group

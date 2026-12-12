@@ -1,19 +1,19 @@
 //! Advice for a committed payment offer, using only the seat's view and public definitions.
 //! CR 601.2f–h, 605.3, 106.12.
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
-use super::{Planner, Source, Work, active_face, available_tap, granted_mana, production_colors};
+use super::{Planner, Source, Work, active_face, token_abilities};
 use mtg_contracts::kir::{
     ActivationProhibition, Atom, Change, EventPattern, GrantedAbility, PlayerAction,
     PlayerRestriction, Pred, QuantityEvent, Ref, Scope, StaticRule,
 };
 use mtg_contracts::{
     CardKind, Catalog, Color, CostTerm, Definition, FunctioningZone, KeywordAbility,
-    ManaProduction, Quantity, StaticEffect, basic_land_color,
+    ManaProduction, Quantity, StaticEffect,
 };
 use mtg_view::{
-    Action, Answer, Candidate, ManaAbilityIdentity, ManaPool, ObjectHandle, Observation, PayAnswer,
-    PayStep, PermittedView, Reason, ResolvedChange, Shape, StackHandle, VisibleAbility,
-    VisibleEffect, VisibleObject, VisibleStackEntry, Zone,
+    Action, Answer, Candidate, ManaEffect, ManaPool, ManaSource, ObjectHandle, Observation,
+    PayAnswer, PayStep, PermittedView, Reason, Shape, StackHandle, VisibleAbility, VisibleEffect,
+    VisibleObject, VisibleStackEntry, Zone,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -35,7 +35,6 @@ pub enum PaymentAdvice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActivationAdvice {
     pub source: ObjectHandle,
-    pub ability: ManaAbilityIdentity,
     /// Indices into the source's offered `ManaSource.options` and that
     /// option's `outputs`, for `PayAnswer::Activate`.
     pub option: u32,
@@ -139,23 +138,22 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
     };
 
     work.charge(sources.len())?;
-    let mut offered = BTreeSet::new();
+    let mut offered_sources = BTreeMap::new();
     let mut proved = Vec::new();
-    for index in sources {
+    for offer in sources {
         let Candidate::Action {
             action: Action::ActivateMana { object },
-        } = decision.candidates.get(index.candidate as usize)?
+        } = decision.candidates.get(offer.candidate as usize)?
         else {
             return None;
         };
         let (index, object) = *objects.get(&object.0)?;
-        if !offered.insert(&object.handle.0) {
+        if offered_sources.insert(&object.handle.0, offer).is_some() {
             return None;
         }
-        if let Some(source) = source(catalog, view, index, object, &mut work)? {
-            proved.push(source);
-        }
+        proved.extend(source(view, index, object, offer, &mut work)?);
     }
+    let offered = offered_sources.keys().copied().collect();
     if proved.is_empty() || !stable_production(catalog, view, &offered, &mut work)? {
         return None;
     }
@@ -190,12 +188,21 @@ fn advice(catalog: &Catalog, observation: &Observation, limit: usize) -> Option<
         .into_iter()
         .zip(planner.pools_after?)
         .map(|(row, unrestricted)| {
+            let (option, output) = row.offer?;
+            let offer = offered_sources.get(&row.source.0)?;
+            let symbols = offer
+                .options
+                .get(option as usize)?
+                .outputs
+                .get(output as usize)?;
             Some(ActivationAdvice {
+                color: symbols
+                    .first()
+                    .filter(|first| symbols.iter().all(|c| c == *first))
+                    .copied(),
                 source: row.source,
-                ability: row.ability?,
-                option: 0,
-                output: None,
-                color: row.color,
+                option,
+                output: Some(output),
                 pool_after: ManaPool {
                     unrestricted,
                     restricted: pool.restricted.clone(),
@@ -319,111 +326,85 @@ fn mana_only_cast(
     Some(true)
 }
 
-/// Outer None means the offered source's active slots are unproved.
-/// Inner None means the slots are known and this source needs manual control.
+/// CR 605.3a: each output of the source's offered options that the plan
+/// may name: a fixed production whose cost is mana at most. None when the
+/// source itself is unproved. Restricted mana, chosen objects and other
+/// effects need the seat.
 fn source<'a>(
-    catalog: &Catalog,
     view: &'a PermittedView,
     object_index: usize,
     object: &'a VisibleObject,
+    offer: &ManaSource,
     work: &mut Work,
-) -> Option<Option<Source<'a>>> {
-    if object.zone != Zone::Battlefield
-        || object.controller != view.viewer
-        || object.phased_out
-        || object.token.is_some()
-    {
+) -> Option<Vec<Source<'a>>> {
+    if object.zone != Zone::Battlefield || object.controller != view.viewer || object.phased_out {
         return None;
     }
-    let printed = active_face(catalog, object)?;
-    let current = object.characteristics.as_ref()?;
-    let baseline = &printed.characteristics;
-    work.charge(1 + current.subtypes.len() + object.granted_abilities.len())?;
-    if current.kind != baseline.kind
-        || current.additional_types != baseline.additional_types
-        || current.subtypes != baseline.subtypes
-        || current.colors != baseline.colors
-        || current.all_creature_types != baseline.all_creature_types
-        || granted_mana(object).next().is_some()
-    {
-        return None;
-    }
-    let land = current.has_type(CardKind::Land);
-    let intrinsic: Vec<_> = current
-        .subtypes
-        .iter()
-        .filter_map(|subtype| land.then(|| basic_land_color(subtype)).flatten())
-        .collect();
-    let (ability, production) = match (intrinsic.as_slice(), printed.mana_abilities.as_slice()) {
-        ([color], []) if available_tap(object) => (
-            ManaAbilityIdentity::Intrinsic { color: *color },
-            ManaProduction::Fixed {
-                symbols: vec![*color],
-            },
-        ),
-        ([], [ability])
-            if ability.costs.0 == [CostTerm::TapSource]
-                && available_tap(object)
-                && ability.condition.is_none()
-                && ability.restriction.is_none()
-                && ability.hybrid_mana.is_empty()
-                && ability.spend_restriction.is_none()
-                && ability.riders.is_empty() =>
+    let land = object.characteristics.as_ref()?.has_type(CardKind::Land);
+    let flex = (offer.options.iter())
+        .flat_map(|option| option.outputs.iter().flatten())
+        .collect::<BTreeSet<_>>()
+        .len();
+    let mut rows = Vec::new();
+    for (option, offered) in (0u32..).zip(&offer.options) {
+        work.charge(1 + offered.outputs.len() + offered.effects.len())?;
+        if offered.restricted
+            || offered.effects.iter().any(|effect| {
+                matches!(
+                    effect,
+                    ManaEffect::TapOther
+                        | ManaEffect::Other
+                        | ManaEffect::Sacrifice { source: false }
+                )
+            })
         {
-            use ManaProduction as M;
-            match &ability.production {
-                M::Fixed { symbols } => work.charge(symbols.len())?,
-                M::Choose {
-                    colors,
-                    source_chosen: false,
-                    ..
-                } => work.charge(colors.len())?,
-                M::AnyColor => {}
-                M::Choose {
-                    source_chosen: true,
-                    ..
-                }
-                | M::Repeated { .. }
-                | M::Bundles { .. }
-                | M::SourceChosenColor
-                | M::CommanderColor
-                | M::ChooseDevotion {}
-                | M::LandsCouldProduce { .. }
-                | M::EventProducedType {}
-                | M::Instead { .. } => return Some(None),
-            }
-            (
-                ManaAbilityIdentity::Printed { index: 0 },
-                ability.production.clone(),
-            )
+            continue;
         }
-        _ => return Some(None),
-    };
-    let colors = production_colors(catalog, view, &production, view.viewer, Some(object));
-    if colors.is_empty() {
-        return Some(None);
+        let sacrifices = (offered.effects.iter())
+            .any(|effect| matches!(effect, ManaEffect::Sacrifice { source: true }));
+        // Life, damage and anything irreversible are used last.
+        let harm = !offered.reversible
+            || (offered.effects.iter()).any(|effect| {
+                matches!(effect, ManaEffect::Damage { .. } | ManaEffect::Life { .. })
+            });
+        let cost = offered
+            .cost
+            .clone()
+            .filter(|cost| cost.generic != Quantity::zero() || !cost.colored.is_empty());
+        for (output, symbols) in (0u32..).zip(&offered.outputs) {
+            if symbols.is_empty() {
+                continue;
+            }
+            rows.push(Source {
+                energy: Quantity::zero(),
+                object_index,
+                ability: None,
+                offer: Some((option, output)),
+                handle: &object.handle,
+                land,
+                taps: true,
+                sacrifices,
+                stable_after_departure: true,
+                tap_other: None,
+                amount: 1.into(),
+                production: ManaProduction::Fixed {
+                    symbols: symbols.clone(),
+                },
+                choose_bundle: false,
+                colors: symbols
+                    .iter()
+                    .copied()
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect(),
+                flex,
+                cost: cost.clone(),
+                hybrid: vec![],
+                harm,
+            });
+        }
     }
-    Some(Some(Source {
-        energy: Quantity::zero(),
-        object_index,
-        ability,
-        handle: &object.handle,
-        land,
-        taps: true,
-        sacrifices: false,
-        stable_after_departure: false,
-        tap_other: None,
-        amount: match &production {
-            ManaProduction::Choose { amount, .. } => amount.clone(),
-            _ => 1.into(),
-        },
-        production,
-        choose_bundle: false,
-        colors,
-        cost: None,
-        hybrid: vec![],
-        harm: false,
-    }))
+    Some(rows)
 }
 
 fn stable_production(
@@ -446,13 +427,19 @@ fn stable_production(
         }
         // CR 708.2: a face-down object's hidden text never functions.
         if !object.face_down {
-            // The checked token recipe isn't identified by its display name.
-            // A copied object likewise cannot prove its active text by Oracle ID.
-            if object.token.is_some() {
-                return None;
-            }
-            let definition = active_face(catalog, object)?;
-            for ability in &definition.static_abilities {
+            // A predefined token's recipe is checked; any other token's text
+            // isn't identified by its display name.
+            let (statics, triggered) = match object.token {
+                Some(_) => {
+                    let abilities = token_abilities(object)?;
+                    (&abilities.static_abilities, &abilities.triggered)
+                }
+                None => {
+                    let definition = active_face(catalog, object)?;
+                    (&definition.static_abilities, &definition.triggered)
+                }
+            };
+            for ability in statics {
                 work.charge(1)?;
                 if functions_in(ability.functioning_zone, &object.zone)
                     && static_interference(&ability.effect, object, offered, work)?
@@ -460,7 +447,7 @@ fn stable_production(
                     return Some(false);
                 }
             }
-            for ability in &definition.triggered {
+            for ability in triggered {
                 work.charge(1)?;
                 if functions_in(ability.functioning_zone, &object.zone)
                     && mana_tap(ability.condition.pattern(), work)?
@@ -486,31 +473,8 @@ fn stable_production(
     for effect in &view.effects {
         work.charge(1)?;
         match effect {
-            VisibleEffect::Continuous {
-                targets, changes, ..
-            } => {
-                work.charge(targets.len() + changes.len())?;
-                if targets.iter().any(|target| {
-                    target
-                        .current
-                        .as_ref()
-                        .is_some_and(|h| offered.contains(&h.0))
-                }) && changes.iter().any(source_change)
-                {
-                    return Some(false);
-                }
-            }
-            // CR 707.2, 613.2a: a copy effect replaces an offered source's
-            // abilities; the advice leaves that source to the live engine.
-            VisibleEffect::Copy { target, .. } => {
-                if target
-                    .current
-                    .as_ref()
-                    .is_some_and(|h| offered.contains(&h.0))
-                {
-                    return Some(false);
-                }
-            }
+            // The offered options already read the current characteristics.
+            VisibleEffect::Continuous { .. } | VisibleEffect::Copy { .. } => {}
             // CR 602.5, 109.2: a resolved player rule that bans activating
             // abilities of described permanents reads them live, as each
             // activation begins; its ban is published on each source
@@ -706,20 +670,6 @@ fn static_interference(
         | StaticEffect::EntersWithCostCounters { .. } => false,
         StaticEffect::DefinePowerToughness { .. } => offered.contains(&object.handle.0),
     })
-}
-
-fn source_change(change: &ResolvedChange) -> bool {
-    match change {
-        ResolvedChange::RemoveAllAbilities { .. }
-        | ResolvedChange::Subtypes { .. }
-        | ResolvedChange::AddTypes { .. }
-        | ResolvedChange::AllCreatureTypes
-        | ResolvedChange::Colors { .. }
-        | ResolvedChange::Controller { .. }
-        | ResolvedChange::Owners => true,
-        ResolvedChange::PowerToughness { .. } | ResolvedChange::SetPowerToughness { .. } => true,
-        ResolvedChange::AddKeywords { .. } | ResolvedChange::GrantAbility { .. } => true,
-    }
 }
 
 /// Whether every object `filter` admits stays admitted, and every other

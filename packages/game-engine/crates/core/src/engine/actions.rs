@@ -205,8 +205,9 @@ impl RulesTxn {
         source: &Characteristics,
         source_object: Option<ObjectId>,
         event: Option<&triggers::EventBinding>,
+        exclude: Option<StackId>,
     ) -> Result<bool, String> {
-        has_target_domain(self, program, player, source, source_object, event)
+        has_target_domain(self, program, player, source, source_object, event, exclude)
     }
 
     /// CR 115.3, 601.2c: each required slot needs a compatible choice.
@@ -388,6 +389,7 @@ fn top_has_target_domain(txn: &RulesTxn) -> Result<bool, String> {
         &source,
         Some(top.source_id()?),
         top.kind.event_binding().ok(),
+        Some(top.id),
     )
 }
 fn has_target_domain(
@@ -397,6 +399,7 @@ fn has_target_domain(
     source: &Characteristics,
     source_object: Option<ObjectId>,
     event: Option<&triggers::EventBinding>,
+    exclude: Option<StackId>,
 ) -> Result<bool, String> {
     // CR 601.2c, 107.3: the fewest objects any announcement needs; the
     // caster may announce X as zero.
@@ -457,28 +460,23 @@ fn has_target_domain(
             &mut vec![],
         );
     }
-    for spec in required {
-        let present = match &spec.domain {
-            TargetDomain::PlayerGraveyardCards { .. } => false,
-            TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => {
+    for spec in program
+        .targets
+        .iter()
+        .filter(|spec| !spec.announcement.optional)
+    {
+        let present = match spec.route() {
+            None => false,
+            Some(TargetRoute::Entity) => {
                 !txn.targetable_players(player)?.is_empty() || legal_object(spec)?
             }
-            domain @ (TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer) => {
-                !txn.eligible_players(domain, player)?.is_empty()
-            }
-            TargetDomain::Stack { .. } => !txn
-                .eligible_stack_targets_for(spec, player, None)
-                .is_empty(),
-            TargetDomain::StackOrBattlefield => {
-                !txn.eligible_stack_targets_for(spec, player, None)
+            Some(TargetRoute::Player) => !txn.eligible_players(&spec.domain, player)?.is_empty(),
+            Some(TargetRoute::Stack | TargetRoute::StackOrBattlefield) => {
+                !txn.eligible_stack_targets_for(spec, player, exclude)
                     .is_empty()
-                    || legal_object(spec)?
+                    || (spec.domain == TargetDomain::StackOrBattlefield && legal_object(spec)?)
             }
-            TargetDomain::BattlefieldPermanent
-            | TargetDomain::ControlledBattlefieldPermanent
-            | TargetDomain::GraveyardCard { .. }
-            | TargetDomain::OwnGraveyardCard
-            | TargetDomain::OwnGraveyardCreatureCard => legal_object(spec)?,
+            Some(TargetRoute::Object) => legal_object(spec)?,
         };
         if !present {
             return Ok(false);
@@ -527,33 +525,28 @@ fn has_distinct_targets(
     Ok(false)
 }
 fn announced_target_legality(txn: &RulesTxn, entry: &StackInstance) -> Result<Vec<bool>, String> {
-    if !entry.entity_targets.is_empty() {
-        entry
-            .entity_targets
-            .iter()
-            .enumerate()
-            .map(|(slot, t)| txn.entity_target_legal(*t, entry, slot))
-            .collect()
-    } else if !entry.stack_targets.is_empty() {
+    if !entry.entity_targets.is_empty() || !entry.stack_targets.is_empty() {
         let program = txn.program_for(entry)?;
-        Ok(entry
-            .stack_targets
-            .iter()
-            .enumerate()
-            .map(|(slot, target)| {
-                *target != entry.id
-                    && program.targets.get(slot).is_some_and(|spec| {
-                        let live = if spec.domain == TargetDomain::StackOrBattlefield {
-                            txn.state.rules.stack.iter().find(|row| row.id == *target)
-                        } else {
-                            txn.entry(*target).ok()
-                        };
-                        live.is_some_and(|target| {
+        choices::target_bindings(program, txn.bound_target_count(entry))?
+            .map(|(spec, column, index)| {
+                if matches!(column, TargetRoute::Stack | TargetRoute::StackOrBattlefield) {
+                    let target = *entry
+                        .stack_targets
+                        .get(index)
+                        .ok_or("missing stack binding")?;
+                    let live = txn.state.rules.stack.iter().find(|row| row.id == target);
+                    return Ok(target != entry.id
+                        && live.is_some_and(|target| {
                             txn.stack_target_legal(target, entry.controller, &spec.domain)
-                        })
-                    })
+                        }));
+                }
+                let target = entry
+                    .entity_targets
+                    .get(index)
+                    .ok_or("missing entity binding")?;
+                txn.entity_target_legal(*target, entry, spec.slot as usize)
             })
-            .collect())
+            .collect()
     } else if !entry.player_targets.is_empty() {
         entry
             .player_targets
@@ -671,6 +664,7 @@ fn validate_activation(
             player,
             source.as_ref(),
             Some(object),
+            None,
             None,
         )?,
     } {
@@ -861,13 +855,20 @@ fn validate_resolving_children(
             return Err("snapshot fight facts outside their damage frame".into());
         }
     txn.validate_damage_bindings(entry)?;
+    let count = txn.bound_target_count(entry);
+    let skipped = if program.uses_mixed_entity_targets() {
+        program.omitted_target(count)?
+    } else {
+        None
+    };
     if entry.id != frame.stack_id
         || entry.id.0 >= txn.state.rules.next_stack_id
         || !txn.announced_target_count_valid(program, entry)?
         || !txn.stack_entry_complete(entry)
         || frame.cursor as usize > program.instructions.len()
         || frame.outcomes.len() != frame.cursor as usize
-        || frame.legal_targets.len() != txn.bound_target_count(entry)
+        || frame.legal_targets.len() != count + usize::from(skipped.is_some())
+        || skipped.is_some_and(|slot| frame.legal_targets.get(slot) != Some(&false))
     {
         return Err("snapshot resolving invocation invariant".into());
     }

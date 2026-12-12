@@ -709,11 +709,7 @@ pub(super) fn pattern(
         }
         T::DealsDamage(damage) => {
             let to_any = matches!(damage.to.as_deref(), Some(ast::TriggerDealsDamageTo::Any));
-            let to_opponent = matches!(
-                damage.to.as_deref(),
-                Some(ast::TriggerDealsDamageTo::PlayerRef(to))
-                    if matches!(**to, ast::PlayerRef::AnOpponent(_))
-            );
+            let to_opponent = damage_to_opponent(damage);
             let to_one_player = to_any && damage.grouping.is_none() && damage.recipients.is_none();
             let combat_any = damage.combat == Some(true) && to_one_player;
             let what = shaped(&damage.what, Shape::Damage);
@@ -721,21 +717,16 @@ pub(super) fn pattern(
             // supplies that player and the recorded damage amount.
             let source_damage =
                 damage.combat.is_none() && to_one_player && matches!(what, Ok(Subject::Source));
-            let typed = if combat_any || source_damage {
+            let typed = if combat_any || source_damage || to_opponent {
                 what.and_then(|what| {
                     Ok(EventPattern::DealsDamage {
                         source: lower_damage_subject(card, &what)?,
-                        combat: combat_any,
-                        recipient: Some(PlayerExpr::EachPlayer),
-                        permanent_recipient: None,
-                    })
-                })
-            } else if damage.combat.is_none() && damage.grouping.is_none() && to_opponent {
-                what.and_then(|what| {
-                    Ok(EventPattern::DealsDamage {
-                        source: lower_damage_subject(card, &what)?,
-                        combat: false,
-                        recipient: Some(PlayerExpr::opponents(Context::Triggered)),
+                        combat: damage.combat == Some(true),
+                        recipient: Some(if to_opponent {
+                            PlayerExpr::opponents(Context::Triggered)
+                        } else {
+                            PlayerExpr::EachPlayer
+                        }),
                         permanent_recipient: None,
                     })
                 })
@@ -1286,6 +1277,16 @@ pub(super) fn pattern(
         _ => tiers(None, Err(unbound()), &none),
     }
     .map(|event| (event, None))
+}
+
+/// CR 120.3, 603.2: a single occurrence against one opponent binds the
+/// damaged player independently of the damage amount.
+pub(super) fn damage_to_opponent(damage: &ast::TriggerDealsDamage) -> bool {
+    damage.combat != Some(false)
+        && damage.grouping.is_none()
+        && damage.recipients.is_none()
+        && matches!(damage.to.as_deref(), Some(ast::TriggerDealsDamageTo::PlayerRef(to))
+            if matches!(**to, ast::PlayerRef::AnOpponent(_)))
 }
 
 fn grouped_damage(

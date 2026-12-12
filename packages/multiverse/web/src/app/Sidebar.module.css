@@ -82,7 +82,6 @@
 /* What waits on the owner: an ivory number at the row's end, like the Inbox's. */
 .count {
   flex: none;
-  order: 1;
   margin-left: auto;
   color: var(--sel);
   font-weight: 600;
@@ -132,6 +131,14 @@
   box-shadow: 0 0 0 var(--s-1) var(--sidebar-bg);
 }
 
+.status {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s-3);
+}
+.status [role="img"] { display: flex; }
+
 .name {
   flex: 1;
   min-width: 0;
@@ -161,8 +168,7 @@
 .noMatches { display: grid; gap: var(--s-4); padding: var(--s-4); color: var(--muted); font-size: var(--text-sm); }
 .noMatches button { justify-self: start; color: var(--text); text-decoration: underline; text-underline-offset: var(--s-1); }
 @media not all and (max-width: 1099px) {
-  .sidebar:not(.collapsed) .decks a { position: relative; flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 var(--s-5); padding-block: var(--s-2); align-items: center; }
-  .sidebar:not(.collapsed) .decks .count { grid-column: 3; grid-row: 1; margin-left: 0; }
+  .sidebar:not(.collapsed) .decks a { position: relative; flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 var(--s-3); padding-block: var(--s-2); align-items: center; }
   .sidebar:not(.collapsed) .lead { grid-column: 1; grid-row: 1; }
   .sidebar:not(.collapsed) .name { grid-column: 2; grid-row: 1; white-space: normal; overflow-wrap: anywhere; }
 }

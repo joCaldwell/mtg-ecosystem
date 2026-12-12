@@ -899,7 +899,7 @@ fn spell_proposal_obstacle(
         return Ok(Some("no payable additional cost"));
     }
     // A spell names no battlefield source, so no target excludes one.
-    if !txn.has_target_domain(program, player, source, None, None)? {
+    if !txn.has_target_domain(program, player, source, None, None, None)? {
         return Ok(Some("no legal target for this proposal"));
     }
     Ok(None)
@@ -1452,31 +1452,11 @@ fn spell_announcement_frame(txn: &mut RulesTxn, cast: Casting) -> Result<Frame, 
         return txn.spell_announcement_frame(cast);
     }
     let program = txn.program_for(stack)?;
-    if program.uses_mixed_entity_targets() {
-        return Ok(Frame::EntityTargets { cast });
+    if program.targets.is_empty() {
+        txn.announcement_mana_frame(cast)
+    } else {
+        stack_costs::target_frame(program, cast)
     }
-    Ok(match program.targets.first().map(|target| &target.domain) {
-        None => txn.announcement_mana_frame(cast)?,
-        Some(TargetDomain::Stack { .. }) => Frame::StackTargets { cast },
-
-        Some(TargetDomain::PlayerGraveyardCards { .. }) => {
-            return Err("dependent targets need their player".into());
-        }
-        Some(TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker) => {
-            Frame::EntityTargets { cast }
-        }
-        Some(TargetDomain::OpponentPlayer | TargetDomain::AnyPlayer) => {
-            Frame::PlayerTargets { cast }
-        }
-        Some(
-            TargetDomain::ControlledBattlefieldPermanent
-            | TargetDomain::BattlefieldPermanent
-            | TargetDomain::OwnGraveyardCreatureCard
-            | TargetDomain::GraveyardCard { .. }
-            | TargetDomain::OwnGraveyardCard
-            | TargetDomain::StackOrBattlefield,
-        ) => Frame::Targets { cast },
-    })
 }
 fn play_origin(zone: PlayZone, player: PlayerId) -> Zone {
     match zone {
