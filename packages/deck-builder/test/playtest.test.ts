@@ -262,6 +262,9 @@ test("the log names lands played and spells cast, turn by turn, and undo keeps i
   };
   const log = () => view.session.log.filter((e) => e.step <= view.session.frame.step);
   act({ type: "mulligan" });
+  const hand = view.session.frame.zones.hand;
+  act({ type: "mode", mode: "practice" });
+  assert.deepEqual(view.session.frame.zones.hand, hand);
   act({ type: "keep" });
   const objects = () => view.session.frame.objects;
   // Arrange a known hand: one Forest and one Sol Ring on top of the library.

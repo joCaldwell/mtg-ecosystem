@@ -1643,25 +1643,16 @@ function perform(session: PlaytestSession, action: SingleAction, tokenCard: Tabl
       break;
     }
     case "mode":
+      f.opening.mode = action.mode;
+      break;
     case "mulligan": {
       const { opening } = playing(f, seat);
-      /** A fresh seven for a seat still choosing. */
-      const redeal = (s: number, o: Opening, mulligans: number) => {
-        move(f, owned(f, "hand", s), "library");
-        shuffleLibrary(f, s);
-        o.mulligans = mulligans;
-        o.bottom = [];
-        move(f, owned(f, "library", s).slice(0, 7), "hand");
-      };
-      if (action.type === "mode") {
-        f.opening.mode = action.mode;
-        for (let s = 0; s <= f.opponents.length; s++) {
-          const o = openingOf(f, s);
-          if (o?.stage === "choosing") redeal(s, o, 0);
-        }
-      } else redeal(seat, opening, opening.mulligans + 1);
-      if (action.type === "mulligan")
-        log.push({ kind: "mulligan", value: opening.mulligans, ...mine });
+      move(f, owned(f, "hand", seat), "library");
+      shuffleLibrary(f, seat);
+      opening.mulligans++;
+      opening.bottom = [];
+      move(f, owned(f, "library", seat).slice(0, 7), "hand");
+      log.push({ kind: "mulligan", value: opening.mulligans, ...mine });
       break;
     }
     case "seat-deck": {

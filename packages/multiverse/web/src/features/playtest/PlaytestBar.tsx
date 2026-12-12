@@ -235,7 +235,6 @@ const DAY_NIGHT: { value: DayNight; label: ReactNode }[] = [
 ];
 
 const RULES: readonly { value: Mode; label: string }[] = [{ value: "commander", label: "Commander" }, { value: "practice", label: "Practice" }];
-/** Changing the opening mode redeals the hands still being chosen. */
 function chooseRule(view: PlaytestView, busy: boolean, act: (action: PlaytestAction) => void, value: string) {
   const next: Mode = value === "practice" ? "practice" : "commander";
   if (!busy && next !== view.session.frame.opening.mode) act({ type: "mode", mode: next });
@@ -258,12 +257,12 @@ export function RuleMenu({ view, busy, act, className }: {
 function Settings(p: TableBarProps) {
   const m = useTableMenu();
   const day = (p.view.session.frame.day_night ?? "neither") as DayNight;
-  const started = p.view.session.frame.opening.stage === "playing";
+  const kept = p.view.session.frame.opening.stage === "playing";
   const mode = p.view.session.frame.opening.mode;
   return <>
     <TableBarButton icon="gear" label="Settings" {...m.trigger} />
     <TableMenu label="Settings" {...m.menu} variant="settings" items={[
-      { kind: "radio", id: "mulligans", label: "Mulligans", value: mode, disabled: started, options: RULES,
+      { kind: "radio", id: "mulligans", label: "Mulligans", value: mode, disabled: kept, options: RULES,
         onChange: (value) => chooseRule(p.view, p.busy, p.act, value) },
       { kind: "separator", id: "rule-mulligans" },
       { kind: "radio", id: "cards", label: "Cards", value: p.settings.textCards ? "text" : "images",
@@ -281,7 +280,7 @@ function Settings(p: TableBarProps) {
         onToggle: () => p.onSettings({ ...p.settings, effectMarks: !p.settings.effectMarks }) },
       // Day and night are the game's, not a player's (CR 732.1). Like the
       // rule above, a pending save ignores presses rather than dropping focus.
-      { kind: "radio", id: "day", label: "Day / night", value: day, options: DAY_NIGHT, disabled: !started,
+      { kind: "radio", id: "day", label: "Day / night", value: day, options: DAY_NIGHT,
         onChange: (value) => { if (!p.busy) p.onDayNight(value as DayNight); } },
       { kind: "separator", id: "rule" },
       { kind: "action", id: "hotkeys", label: "Keyboard shortcuts", keys: ["?"], onSelect: () => p.onDialog("hotkeys") },

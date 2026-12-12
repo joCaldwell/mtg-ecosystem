@@ -50,7 +50,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
 }) {
   const v = c.view!, s = v.session, f = s.frame;
   // Your own game has begun: the turn counter counts your turns.
-  const started = f.opening.stage === "playing";
+  const kept = f.opening.stage === "playing";
   // Only a change the table cannot show yet holds controls back: every
   // other change shows at once and queues in order behind the last.
   const busy = c.behind > 0;
@@ -297,7 +297,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const moveKey = (to: Destination) => onTargets((ids) => play.moveTo(ids, to));
   // With every opponent out, the game is won on the turn the last one fell.
   const seats = opponentsOf(v);
-  const won = started && seats.length && seats.every((o) => o.defeated_turn !== null)
+  const won = seats.length && seats.every((o) => o.defeated_turn !== null)
     ? Math.max(...seats.map((o) => o.defeated_turn!)) : null;
   const undo = () => v.computed.can_undo && act({ type: "undo" });
   const redo = () => v.computed.can_redo && act({ type: "redo" });
@@ -368,7 +368,7 @@ export function PlaytestTable({ controller: c, deck, onDeckReload }: {
   const prompt = opening.stage === "choosing" && (
     <TableActions label={side ? `${seatName(v, side)}: opening hand` : "Opening hand"}>
       {/* The mode is the table's, changeable until your own hand is kept. */}
-      {!started && <TableActionGroup className={styles.ruleSlot} divided><RuleMenu className={styles.rule} view={v} busy={busy} act={act} /></TableActionGroup>}
+      {!kept && <TableActionGroup className={styles.ruleSlot} divided><RuleMenu className={styles.rule} view={v} busy={busy} act={act} /></TableActionGroup>}
       <TableSetAside count={opening.mulligans} word={mode === "practice" ? "redraw" : "mulligan"} />
       <TableActionNote id={bottomNote} divided>
         {opening.bottom.length ? <><b>{opening.bottom.length}</b> to bottom</> : "Click cards to put on the bottom"}

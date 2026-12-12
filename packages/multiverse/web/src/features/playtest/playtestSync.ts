@@ -289,7 +289,7 @@ export class PlaytestSync {
     try {
       // The table held when the reread was sent: an answer that it is
       // unchanged means that one, whatever lands meanwhile.
-      const holding = this.server;
+      const holding = this.server, uncertain = this.uncertain;
       const r = await this.io.get(holding ? { id: holding.session.id, version: holding.session.version } : undefined);
       if (!this.open || generation !== this.generation) return;
       const read = !("playtest_held" in r) ? r.playtest
@@ -316,6 +316,8 @@ export class PlaytestSync {
         this.setUi(next);
       }
       this.show();
+      // A read begun before the next action cannot say whether it saved.
+      if (this.uncertain && this.uncertain !== uncertain) return;
       if (this.uncertain) {
         // The server bumps the version with every saved change, so a newer
         // table means the action landed and an unchanged one means it did not.
