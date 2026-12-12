@@ -2,6 +2,7 @@
 //! https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt
 use super::*;
 use events::EntryOverride;
+use mtg_contracts::kir::{CounterKind, Scope};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,7 +49,7 @@ pub(in crate::engine) enum EntryChoice {
 pub(super) struct EntryModifiers<'a> {
     pub(super) tapped: bool,
     /// CR 122.6: counters the effect gives the entrant.
-    pub(super) counters: &'a [(mtg_contracts::kir::CounterKind, Quantity)],
+    pub(super) counters: &'a [(CounterKind, Quantity)],
     pub(super) accepted: Option<bool>,
     pub(super) attached_to: Option<AttachmentHost>,
     pub(super) resolving_spell: Option<StackId>,
@@ -151,10 +152,11 @@ impl RulesTxn {
         previous: ObjectId,
         entrant: &Object,
         token: Option<&tokens::TokenIdentity>,
-        counter: &mtg_contracts::kir::CounterKind,
+        counter: &CounterKind,
         amount: &Quantity,
+        addition: Option<&Quantity>,
     ) -> Result<replacement::QuantityApplication, RuleError> {
-        entry_counters(self, previous, entrant, token, counter, amount)
+        entry_counters(self, previous, entrant, token, counter, amount, addition)
     }
 
     #[inline]
@@ -559,7 +561,7 @@ fn apply_entry_replacements(
     copied: Option<CopyAdditions>,
 ) -> Result<Vec<replacement::QuantityApplication>, RuleError> {
     let definition = entry_definition(txn, entrant, token)?;
-    let mut counters = BTreeMap::<mtg_contracts::kir::CounterKind, Quantity>::new();
+    let mut counters = BTreeMap::<CounterKind, Quantity>::new();
     if let Some((extra, tapped)) = copied {
         // CR 707.9f: "if it's a creature" reads the copy as the other
         // exceptions leave it. CR 707.9e: these counters aren't copiable;
@@ -581,28 +583,15 @@ fn apply_entry_replacements(
             }
         }
         entrant.tapped |= tapped;
-        if !entrant.tapped {
-            entrant.tapped = replacement::copy_enters_tapped(txn, entrant, token)?;
-        }
     }
-    let mut applied = vec![];
-    // CR 306.5b, 122.6: existing intrinsic loyalty placement uses the
-    // face's printed starting loyalty, and loyalty its copy effect adds
-    // joins that one placement.
+    let rules = replacement::entry_rules(txn, entrant, token, definition)?;
+    entrant.tapped |= rules.tapped;
+    // CR 306.5b: intrinsic loyalty is independent of printed abilities.
     if let Some(loyalty) = &definition.characteristics.loyalty {
-        let mut loyalty = loyalty.clone();
-        if let Some(extra) = counters.remove(&mtg_contracts::kir::CounterKind::Loyalty) {
-            loyalty.add(&extra);
-        }
-        let placed = txn.entry_counters(
-            previous,
-            entrant,
-            token,
-            &mtg_contracts::kir::CounterKind::Loyalty,
-            &loyalty,
-        )?;
-        entrant.loyalty_counters = placed.amount.clone();
-        applied.push(placed);
+        counters
+            .entry(CounterKind::Loyalty)
+            .or_default()
+            .add(loyalty);
     }
     // CR 122.6, 614.1c: the effect's counters join the entrant's own in
     // one placement per kind, whether or not the entrant has entry statics.
@@ -618,13 +607,19 @@ fn apply_entry_replacements(
         token,
         &mut counters,
     )?;
-    if !counters.is_empty() {
-        let timestamp = entrant.keyword_timestamp.ok_or("missing entry timestamp")?;
-        applied.extend(place_entry_counters(
-            txn, previous, entrant, token, counters, timestamp,
-        )?);
+    if counters.is_empty() && rules.additions.is_empty() {
+        return Ok(vec![]);
     }
-    Ok(applied)
+    let timestamp = entrant.keyword_timestamp.ok_or("missing entry timestamp")?;
+    place_entry_counters(
+        txn,
+        previous,
+        entrant,
+        token,
+        counters,
+        &rules.additions,
+        timestamp,
+    )
 }
 
 /// CR 122.1, 400.7: a move gives its successor one placement per kind.
@@ -633,12 +628,23 @@ pub(super) fn place_entry_counters(
     previous: ObjectId,
     entrant: &mut Object,
     token: Option<&tokens::TokenIdentity>,
-    counters: BTreeMap<mtg_contracts::kir::CounterKind, Quantity>,
+    mut counters: BTreeMap<CounterKind, Quantity>,
+    additions: &BTreeMap<CounterKind, Quantity>,
     timestamp: u64,
 ) -> Result<Vec<replacement::QuantityApplication>, RuleError> {
+    for (kind, amount) in additions {
+        counters.entry(kind.clone()).or_default().add(amount);
+    }
     let mut applied = Vec::with_capacity(counters.len());
     for (kind, count) in counters {
-        let placed = txn.entry_counters(previous, entrant, token, &kind, &count)?;
+        let placed = txn.entry_counters(
+            previous,
+            entrant,
+            token,
+            &kind,
+            &count,
+            additions.get(&kind),
+        )?;
         entrant.add_counters(&kind, &placed.amount, timestamp);
         applied.push(placed);
     }
@@ -653,7 +659,7 @@ fn own_entry_statics(
     definition: &Definition,
     modifiers: &EntryModifiers,
     token: Option<&tokens::TokenIdentity>,
-    counters: &mut BTreeMap<mtg_contracts::kir::CounterKind, Quantity>,
+    counters: &mut BTreeMap<CounterKind, Quantity>,
 ) -> Result<(), RuleError> {
     if !definition.characteristics.has_subtype("Saga")
         && !definition.static_abilities.iter().any(|ability| {
@@ -661,7 +667,10 @@ fn own_entry_statics(
                 ability.effect,
                 StaticEffect::PayLifeOrEnterTapped { .. }
                     | StaticEffect::RevealOrEnterTapped { .. }
-                    | StaticEffect::EntersWithCounters { .. }
+                    | StaticEffect::EntersWithCounters {
+                        affects: Scope::Source,
+                        ..
+                    }
                     | StaticEffect::EntersWithAnnouncedXCounters { .. }
                     | StaticEffect::EntersWithCostCounters { .. }
                     | StaticEffect::ChooseOnEntry { .. }
@@ -709,9 +718,9 @@ fn own_entry_statics(
     for ability in &definition.static_abilities {
         let (kind, count) = match &ability.effect {
             StaticEffect::EntersWithCounters {
+                affects: Scope::Source,
                 kind,
-                count,
-                per,
+                amount,
                 condition,
             } => {
                 if let Some(condition) = condition {
@@ -737,15 +746,11 @@ fn own_entry_statics(
                         continue;
                     }
                 }
-                let mut count = count.clone();
-                if let Some(set) = per {
-                    // CR 614.12: use the common prior occupancy, relative
-                    // to the incoming permanent's controller.
-                    let matches = txn.static_count(entrant, set, None)?;
-                    count.multiply(&Quantity::from(
-                        i64::try_from(matches).map_err(|_| "entry count exceeds object limit")?,
-                    ));
-                }
+                // CR 614.12: dynamic amounts read the common prior, relative
+                // to the incoming controller checked by entry_rules.
+                let count = txn
+                    .cost_amount(entrant, amount)?
+                    .ok_or("unsupported entry counter amount")?;
                 (kind, count)
             }
             StaticEffect::EntersWithAnnouncedXCounters { kind } => {
@@ -791,7 +796,7 @@ fn own_entry_statics(
     }
     if prospective.characteristics.has_subtype("Saga") {
         counters
-            .entry(mtg_contracts::kir::CounterKind::Lore)
+            .entry(CounterKind::Lore)
             .or_default()
             .add(&1.into());
     }
@@ -802,8 +807,9 @@ fn entry_counters(
     previous: ObjectId,
     entrant: &Object,
     token: Option<&tokens::TokenIdentity>,
-    counter: &mtg_contracts::kir::CounterKind,
+    counter: &CounterKind,
     amount: &Quantity,
+    addition: Option<&Quantity>,
 ) -> Result<replacement::QuantityApplication, RuleError> {
     // `creature` answers the printed recipient noun (replacement::applies).
     let creature = entrant.zone == Zone::Battlefield
@@ -817,7 +823,8 @@ fn entry_counters(
             && !matches!(o.zone, Zone::Hand { .. } | Zone::Library { .. })
             && !txn.state.rules.tokens.contains_key(&o.id.card)
     });
-    txn.replace_quantity(
+    replacement::replace_quantity(
+        txn,
         replacement::QuantityMember::Counters {
             holder: entrant.id,
             controller: (entrant.zone == Zone::Battlefield).then_some(entrant.controller),
@@ -828,6 +835,7 @@ fn entry_counters(
         },
         amount,
         true,
+        addition,
     )
 }
 fn entry_choice(txn: &RulesTxn, object: ObjectId) -> Result<Option<EntryChoice>, String> {

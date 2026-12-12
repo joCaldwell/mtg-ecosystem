@@ -121,15 +121,15 @@ pub enum StaticEffect {
     RevealOrEnterTapped {
         filter: Pred,
     },
-    /// CR 122.6, 614.1c: the placement is part of the modified entry.
+    /// CR 122.6, 614.1c–d, 614.12: the source's own entry or a group
+    /// of entrants matched by an existing permanent. One placement per kind.
     EntersWithCounters {
+        affects: Scope,
         kind: CounterKind,
-        count: Quantity,
+        amount: Amount,
         /// CR 400.7d, 614.12: the cast of the incoming permanent spell.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         condition: Option<Cond>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        per: Option<SetExpr>,
     },
     /// CR 107.3m, 122.6: X comes from the resolving permanent spell.
     EntersWithAnnouncedXCounters {
@@ -277,17 +277,14 @@ pub enum StaticRule {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         defender: Option<PlayerExpr>,
     },
-    /// CR 508.1d, 508.1h-j: the affected creatures can't attack `defender`
-    /// or, when printed, a planeswalker that player controls, unless the
-    /// attacking player pays `mana` (times `multiplier`, read as the cost is
-    /// determined) for each such creature. The declaration's total is locked
-    /// in once determined and paid before any creature becomes an attacker.
-    AttackCost {
-        #[serde(default, skip_serializing_if = "crate::is_false")]
-        planeswalkers: bool,
+    /// CR 508.1h–j, 509.1d–f: lock one cost for each affected creature,
+    /// even if it blocks several attackers. Read the multiplier at lock.
+    DeclarationCost {
+        declaration: CostDeclaration,
         affects: Scope,
-        defender: PlayerExpr,
         mana: crate::ManaCost,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hybrid_mana: Vec<crate::ColorHybridSymbol>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         multiplier: Option<Amount>,
     },
@@ -541,6 +538,7 @@ pub fn cast_trigger_admitted(a: &crate::TriggeredAbility) -> bool {
         && a.condition.intervening_if().is_none()
         && a.condition.match_if().is_none()
         && !a.condition.once_each_turn()
+        && !a.condition.action_once_each_turn()
         && !a.condition.your_turn()
         && *a.condition.pattern()
             == EventPattern::Cast {
@@ -870,6 +868,27 @@ fn damage_event_valid(event: &DamageEvent, d: &crate::Definition) -> bool {
         && (event.involving.is_none() || (event.by.is_none() && event.to.is_none()))
 }
 
+/// CR 508.1b, 509.1a: only an attack names a defending destination.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CostDeclaration {
+    Attack { defender: AttackDefenderTest },
+    Block,
+}
+
+impl CostDeclaration {
+    fn valid(&self) -> bool {
+        let Self::Attack { defender } = self else {
+            return true;
+        };
+        (defender.player.is_some() || defender.planeswalker_controller.is_some())
+            && defender.player.as_ref().is_none_or(|p| {
+                matches!(p, AttackPlayerTest::Player { who } if *who == PlayerExpr::static_controller())
+            })
+            && defender.planeswalker_controller.as_ref().is_none_or(|p| *p == PlayerExpr::static_controller())
+    }
+}
+
 /// The declaration a `StaticRule::DeclarationLimit` counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -1112,7 +1131,7 @@ impl StaticRule {
             | Self::CastAsThoughFlash { affects, .. }
             | Self::Block { affects, .. }
             | Self::AttackRestriction { affects, .. }
-            | Self::AttackCost { affects, .. }
+            | Self::DeclarationCost { affects, .. }
             | Self::ActivationProhibition(ActivationProhibition { affects, .. })
             | Self::UntapStep {
                 step: UntapStepRule::Skip { affects } | UntapStepRule::Join { affects, .. },
@@ -1300,11 +1319,15 @@ pub(super) fn player_is_bound(player: &PlayerExpr) -> bool {
         || matches!(player, PlayerExpr::EachPlayer)
 }
 
-/// CR 614.12: these predicates read prospective permanent types and
-/// control, including unions of printed types.
+/// CR 614.12: entry tap and counter replacements read prospective
+/// permanent types, subtypes, identity and control.
 pub fn entry_tap_filter(filter: &Pred) -> bool {
     filter.0.iter().all(|atom| match atom {
-        Atom::Type { .. } => true,
+        Atom::Type { .. }
+        | Atom::IsNot {
+            object: Ref::Source,
+        } => true,
+        Atom::Subtype { subtype } | Atom::NotSubtype { subtype } => !subtype.is_empty(),
         Atom::AnyType { kinds } => !kinds.is_empty(),
         Atom::ControlledBy { player } => player_is_bound(player),
         Atom::AnyOf { alternatives } => {
@@ -1312,6 +1335,42 @@ pub fn entry_tap_filter(filter: &Pred) -> bool {
         }
         _ => false,
     })
+}
+
+/// CR 306.5b, 614.12: printed loyalty additions are reviewed only for
+/// entrants required to be planeswalkers on every branch of the filter.
+pub fn entry_counter_kind(kind: &CounterKind, affects: &Scope) -> bool {
+    fn planeswalkers(filter: &Pred) -> bool {
+        filter.0.iter().any(|atom| match atom {
+            Atom::Type {
+                kind: CardKind::Planeswalker,
+            } => true,
+            Atom::AnyType { kinds } => kinds.as_slice() == [CardKind::Planeswalker],
+            Atom::AnyOf { alternatives } => {
+                !alternatives.is_empty() && alternatives.iter().all(planeswalkers)
+            }
+            _ => false,
+        })
+    }
+    kind.admitted()
+        || (*kind == CounterKind::Loyalty
+            && matches!(affects, Scope::Matching { filter, .. } if planeswalkers(filter)))
+}
+
+/// CR 107.3, 614.12: a defined value reads the common prior battlefield.
+/// A multiplier scales a counted set, never another multiplier.
+fn entry_amount(amount: &Amount) -> bool {
+    let counted = |a: &Amount| {
+        matches!(a, Amount::Count { set: set @ SetExpr::Matching { .. } }
+        if condition_set(set) && !graveyard_other(set))
+    };
+    match amount {
+        Amount::Fixed { value } => *value > Quantity::zero(),
+        Amount::Count { .. } => counted(amount),
+        Amount::Times { factor, of } => *factor > Quantity::zero() && counted(of),
+        Amount::Greatest { .. } | Amount::Total { .. } => cost_amount(amount),
+        _ => false,
+    }
 }
 
 fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
@@ -2264,6 +2323,7 @@ pub(super) fn held_trigger_supported(
         && a.modal.is_none()
         && (zone == crate::FunctioningZone::Exile || a.condition.intervening_if().is_none())
         && !a.condition.once_each_turn()
+        && !a.condition.action_once_each_turn()
         && !a.condition.your_turn()
         // CR 113.7a, 303.4: the source is the holder, never an Aura, so the
         // event must check as a non-attachment source's would.
@@ -2467,22 +2527,27 @@ impl crate::StaticAbility {
                 }
             }
             StaticEffect::EntersWithCounters {
+                affects,
                 kind,
-                count,
-                per,
+                amount,
                 condition,
             } => {
-                if on_battlefield
-                    && condition
+                let fixed = matches!(amount, Amount::Fixed { .. });
+                let scope = match affects {
+                    Scope::Source => condition
                         .as_ref()
-                        .is_none_or(|cond| per.is_none() && cond.entry_cast_test().is_some())
-                    && kind.admitted()
-                    && *count > Quantity::zero()
-                    && per.as_ref().is_none_or(|set| {
-                        matches!(set, SetExpr::Matching { .. })
-                            && condition_set(set)
-                            && !graveyard_other(set)
-                    })
+                        .is_none_or(|c| fixed && c.entry_cast_test().is_some()),
+                    Scope::Matching {
+                        filter,
+                        member: None,
+                        zone: ZoneExpr::Battlefield,
+                    } => fixed && condition.is_none() && entry_tap_filter(filter),
+                    _ => false,
+                };
+                if on_battlefield
+                    && scope
+                    && entry_counter_kind(kind, affects)
+                    && entry_amount(amount)
                 {
                     Ok(())
                 } else {
@@ -3107,19 +3172,26 @@ impl crate::StaticAbility {
                                 }
                             }
                     }
-                    StaticRule::AttackCost {
+                    StaticRule::DeclarationCost {
                         affects,
-                        defender,
+                        declaration,
                         mana,
+                        hybrid_mana,
                         multiplier,
-                        ..
                     } => {
                         on_battlefield
                             && declaration_scope_valid(affects, definition, kind)
-                            && *defender == PlayerExpr::static_controller()
+                            && declaration.valid()
                             && !mana.generic.is_negative()
-                            && (mana.generic > Quantity::zero() || !mana.colored.is_empty())
+                            && (mana.generic > Quantity::zero()
+                                || !mana.colored.is_empty()
+                                || !hybrid_mana.is_empty())
                             && !mana.colored.contains(&crate::Color::C)
+                            && hybrid_mana.len() <= crate::ManaCost::MAX_REPEATED_COLORED
+                            && hybrid_mana
+                                .iter()
+                                .all(crate::ColorHybridSymbol::is_phyrexian)
+                            && (hybrid_mana.is_empty() || multiplier.is_none())
                             && multiplier.as_ref().is_none_or(|m| {
                                 cost_amount(m) && !m.as_fixed().is_some_and(Quantity::is_negative)
                             })

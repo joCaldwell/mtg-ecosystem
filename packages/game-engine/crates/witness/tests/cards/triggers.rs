@@ -5,6 +5,7 @@ use mtg_contracts::kir::{EventPattern, Tiers, definition_tiers};
 use mtg_core::{HistoryFact, testkit::*};
 use mtg_witness::{check, exec, record, run, setup};
 
+mod action_limits;
 mod annihilator_mentor;
 mod attack_destinations;
 mod cast_predicates;

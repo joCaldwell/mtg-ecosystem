@@ -800,11 +800,6 @@ fn enter_token(
         Some(timestamp),
         &modifiers,
     );
-    txn.defer_replacement(replacement::settle_token_entry(
-        prior,
-        &mut entrant,
-        &identity,
-    ))?;
     let copied =
         match txn.defer_replacement(prior.enter_as_copy(id, &mut entrant, Some(&identity)))? {
             battlefield_entry::EntryCopy::Entered(copied) => copied,

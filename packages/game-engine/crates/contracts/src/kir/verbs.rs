@@ -331,8 +331,8 @@ impl CounterKind {
             | Self::Lore
             | Self::Time => true,
             Self::Keyword { keyword } => crate::supported_keyword_counter(*keyword),
-            // Loyalty placement is derived by the rules. Printed counter
-            // instructions still require their own reviewed lowering.
+            // CR 306.5b: intrinsic loyalty and additional loyalty on
+            // entering planeswalkers (entry_counter_kind) are entry-only.
             Self::Loyalty => false,
             Self::Named { name } => plain_counter_name(name),
         }
@@ -1504,6 +1504,11 @@ pub enum Verb {
         production: ManaProduction,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spend_restriction: Option<ManaUnitRule>,
+        /// CR 106.4, 500.5, 514.2: "Until end of turn, you don't lose this
+        /// mana as steps and phases end." The mana empties only as a
+        /// cleanup step ends.
+        #[serde(default, skip_serializing_if = "is_false")]
+        kept_until_end_of_turn: bool,
     },
     /// CR 701.23.
     Search {
