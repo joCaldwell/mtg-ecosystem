@@ -20,7 +20,21 @@ export interface PlayStackOrder {
   readonly onChange: (ids: readonly string[]) => void;
 }
 
+/** One seat's pass dot in the live stack header, in priority order. */
+export interface PlayStackDot {
+  readonly seat: string;
+  readonly name: string;
+  /** Seat colour, as PlayStackInfo.tone. */
+  readonly tone: number;
+  /** Passed in succession since the last change (the host's `passed`). */
+  readonly passed: boolean;
+  /** Holds priority now. */
+  readonly holding: boolean;
+}
+
 interface Row { readonly card: PlayCard; readonly ids: readonly string[] }
+
+const OUTCOME_WORDS = { countered: 'Countered', fizzled: 'Fizzled' } as const;
 
 /** Neighbouring rows with the same run key, at 12+ objects, as one row. */
 function foldRows(cards: readonly PlayCard[], fold: boolean): readonly Row[] {
@@ -54,11 +68,13 @@ function subline(card: PlayCard): string {
  * of the drawer the rows show names only. The top never scrolls away.
  * Objects the viewer orders (`order`) sit above it, dashed, from "Resolves
  * first" to "Resolves last". ↑↓ walk the objects; Enter opens one's menu. */
-export function PlayStack({ zone, order, action, onPoint }: {
+export function PlayStack({ zone, order, action, dots, onPoint }: {
   zone: PlayZone;
   order?: PlayStackOrder | null | undefined;
   /** A control in the header, such as the playtester's "Resolve top". */
   action?: ReactNode;
+  /** The live table's pass dots; the playtester has none. */
+  dots?: readonly PlayStackDot[] | null | undefined;
   /** The object pointed at or focused, for its target arrows. */
   onPoint: (id: string | null) => void;
 }) {
@@ -100,11 +116,19 @@ export function PlayStack({ zone, order, action, onPoint }: {
     onKeyDown={keyDown} onPointerOver={point} onFocus={point} onPointerLeave={() => onPoint(null)} onBlur={() => onPoint(null)}>
     <header className={styles.head}>
       <h2 className={styles.title}>Stack <span className={styles.count}>{count}</span></h2>
+      {dots && dots.length > 0 && <span className={styles.dots} role="img"
+        aria-label={`Passed: ${dots.filter((d) => d.passed).map((d) => d.name).join(', ') || 'nobody'}`}>
+        {dots.map((d) => <i key={d.seat} className={styles.pass} style={seatStyle(d.tone)} title={d.name}
+          data-passed={d.passed || undefined} data-holding={d.holding || undefined} />)}
+      </span>}
       {action}
     </header>
     {order && order.cards.length > 0 && <OrderList order={order} />}
     {top && <div className={styles.top} style={seatStyle(top.onStack?.tone)}>
-      <PlayCardView card={top} zone={zone.id} size="stack" body={top.onStack?.ability ? <AbilityFrame card={top} /> : undefined} />
+      <span className={styles.topCard}>
+        <PlayCardView card={top} zone={zone.id} size="stack" body={top.onStack?.ability ? <AbilityFrame card={top} /> : undefined} />
+        {top.onStack?.outcome && <span className={styles.tag} data-outcome={top.onStack.outcome} role="status">{OUTCOME_WORDS[top.onStack.outcome]}</span>}
+      </span>
       <TopFacts card={top} />
     </div>}
     {rows.length > 0 && <div className={styles.rows} data-stack-rows="" data-compact={compact || undefined}>
@@ -115,14 +139,14 @@ export function PlayStack({ zone, order, action, onPoint }: {
 }
 
 /** The top object's facts: name, controller, targets (a gone one struck
- * through), then modes, X and costs. */
+ * through, an illegal one marked ⊘), then modes, X and costs. */
 function TopFacts({ card }: { card: PlayCard }) {
   const info = card.onStack;
   return <div className={styles.facts}>
     <b className={styles.name}>{card.face.name}</b>
     {info && <span className={styles.controller}><span className={styles.dot} aria-hidden="true" />{info.controller}</span>}
-    {info?.targets?.map((target, i) => <span key={i} className={styles.target} data-gone={target.gone || undefined}>
-      {target.gone ? <span aria-hidden="true">⊘ </span> : '→ '}<span className={styles.targetName}>{target.label}</span>
+    {info?.targets?.map((target, i) => <span key={i} className={styles.target} data-gone={target.gone || undefined} data-illegal={target.legal === false || undefined}>
+      {target.gone || target.legal === false ? <span aria-hidden="true">⊘ </span> : '→ '}<span className={styles.targetName}>{target.label}</span>
       {target.gone && <span className={styles.hidden}> (gone)</span>}
     </span>)}
     {info?.lines?.map((line) => <span key={line} className={styles.line}>{line}</span>)}
@@ -236,8 +260,12 @@ function useFlip(scope: RefObject<HTMLElement | null>, order: string, sourceOf: 
     for (const [id, item] of items(element)) {
       const now = item.getBoundingClientRect(), was = from.get(id);
       if (was) {
-        const dy = was.top - now.top;
-        if (Math.abs(dy) > .5) item.animate?.([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 180, easing: 'ease-out' });
+        const dx = was.left - now.left, dy = was.top - now.top;
+        // A row that becomes the top grows into its slot.
+        const sx = was.width / Math.max(1, now.width), sy = was.height / Math.max(1, now.height);
+        const grows = Math.abs(sx - 1) > .05 || Math.abs(sy - 1) > .05;
+        if (grows) item.animate?.([{ transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, transformOrigin: 'top left' }, { transform: 'none', transformOrigin: 'top left' }], { duration: 220, easing: 'cubic-bezier(.2, .7, .3, 1)' });
+        else if (Math.abs(dy) > .5) item.animate?.([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 180, easing: 'ease-out' });
         continue;
       }
       // New: from its source on the board, else down from above.
@@ -281,7 +309,7 @@ function rects(scope: HTMLElement): Map<string, DOMRect> {
 /** Arrows from the top object, and from the one pointed at, to what they
  * target, in the controller's colour over a dark halo: a card on the shown
  * board gets a ring, a seat its chip, another stack object a bracket along
- * the drawer's edge. A gone target's arrow is dashed. */
+ * the drawer's edge. A gone or illegal target's arrow is dashed. */
 export function PlayStackArrows({ table, cards, pointed }: {
   table: RefObject<HTMLElement | null>;
   /** The stack, bottom first, as PlayTableModel.stack. */
@@ -322,7 +350,7 @@ export function PlayStackArrows({ table, cards, pointed }: {
   }, [key, table]);
   if (!marks.length) return null;
   return <svg className={styles.arrows} aria-hidden="true">
-    {marks.map((mark, i) => <g key={i} style={seatStyle(mark.tone)} data-gone={mark.gone || undefined}>
+    {marks.map((mark, i) => <g key={i} style={seatStyle(mark.tone)} data-gone={mark.gone || undefined} data-illegal={mark.illegal || undefined}>
       {mark.ring && <rect className={styles.halo} {...mark.ring} rx={8} />}
       {mark.ring && <rect className={styles.ring} {...mark.ring} rx={8} />}
       <path className={styles.halo} d={mark.path} />
@@ -338,6 +366,8 @@ interface Mark {
   readonly end: { readonly x: number; readonly y: number };
   readonly ring?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | undefined;
   readonly gone?: boolean | undefined;
+  /** Present but no longer legal: dashed, its ring dashed too. */
+  readonly illegal?: boolean | undefined;
 }
 
 function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
@@ -361,7 +391,7 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
       if (onStack) {
         // A bracket along the drawer's left edge, from one object to the other.
         const y = onStack.top + onStack.height / 2 - frame.top, x = Math.min(start.x, onStack.left - frame.left) - 10;
-        marks.push({ tone, gone: target.gone, path: `M${start.x},${start.y} H${x} V${y} H${onStack.left - frame.left}`, end: { x: onStack.left - frame.left, y } });
+        marks.push({ tone, gone: target.gone, illegal: target.legal === false, path: `M${start.x},${start.y} H${x} V${y} H${onStack.left - frame.left}`, end: { x: onStack.left - frame.left, y } });
         continue;
       }
       const box = (target.card && boardBox(layout, target.card)) || (target.seat
@@ -372,7 +402,7 @@ function arrowMarks(root: HTMLElement, cards: readonly PlayCard[]): Mark[] {
       const end = { x: Math.max(ring.x, Math.min(start.x, ring.x + ring.width)), y: Math.max(ring.y, Math.min(start.y, ring.y + ring.height)) };
       const lift = Math.min(60, Math.abs(start.x - end.x) / 6);
       const control = { x: (start.x + end.x) / 2, y: Math.min(start.y, end.y) - lift };
-      marks.push({ tone, gone: target.gone, ring: target.gone ? undefined : ring, end,
+      marks.push({ tone, gone: target.gone, illegal: target.legal === false, ring: target.gone ? undefined : ring, end,
         path: `M${start.x},${start.y} Q${control.x},${control.y} ${end.x},${end.y}` });
     }
   }

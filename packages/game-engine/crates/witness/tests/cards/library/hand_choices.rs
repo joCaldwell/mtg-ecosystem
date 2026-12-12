@@ -136,3 +136,38 @@ fn distress_reveals_and_discards_castigate_exiles_and_extortion_looks_privately(
     exec(&mut g, "pickc 6,7; settle");
     check(&g, "zone 6=G1; zone 7=G1; zone 8=H1");
 }
+
+/// CR 400.7, 401.4, 609.3: only the chooser knows the cards and their order.
+#[test]
+fn ordered_hand_to_library() {
+    let mut g = mtg_witness::run(
+        &[record!("36cd2364-d113-47d1-b2c4-b088d9eb88dd"), OPT],
+        "empty; 0H Brainstorm; 0B Island*2; 0H Opt; 0L Forest; 0L Swamp; 0L Grizzly Bears; 0L Plains",
+        "cast 0; pay 1; choice",
+        "reason=0:OrderLibraryTop; offer_count=4; private 0=0",
+    );
+    let old = g.handle_for(PlayerId(0), g.obj(6)).unwrap();
+    let mut other = Game::restore(g.prepared.as_ref().clone(), &g.snapshot().unwrap()).unwrap();
+    exec(&mut other, "orderc 4,5; settle");
+    exec(&mut g, "orderc 6,4; settle; chk lib_order 0=6,4,7");
+    for seat in 1..4 {
+        let obs = g.observe_seat(seat);
+        let p = &obs.view.players[0];
+        assert_eq!((p.hand_count, p.library_count), (2, 3));
+        assert_eq!(obs, other.observe_seat(seat));
+    }
+    exec(&mut g, "cast 3; pay 2; choice; pickc -; settle");
+    check(&g, "zone 6=H0; lib_order 0=4,7; shuffles 0=0");
+    assert_ne!(g.handle_for(PlayerId(0), g.obj(6)).unwrap(), old);
+
+    // Platinum Angel keeps the player in the game after the empty draws.
+    mtg_witness::run(
+        &[
+            record!("eac79f15-3b63-457a-b6a8-f9237439c93c"),
+            record!("b148578c-c0bf-4785-b97c-4b6f83028008"),
+        ],
+        "empty; 0H Riverwise Augur; 0B Island*4; 0H Forest; 0B Platinum Angel",
+        "play 0 pay=1..=4",
+        "hand 0=0; lib_order 0=5; zone 0=B",
+    );
+}

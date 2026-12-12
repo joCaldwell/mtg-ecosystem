@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   TableBar, TableBarBack, TableBarButton, TableBarChip, TableBarLabel, TableBarPrimary, TableBarPrimaryMore, TableBarRule, TableBarStatus,
   TableMenu, TableSteps, useTableMenu, type PlayRows, type TableMenuItem, type TableStep,
@@ -9,6 +9,7 @@ import {
 } from '../../decisions/priority-stops.ts';
 import { StopsDialog, type StopsRules } from './StopsDialog.tsx';
 import styles from './LiveBar.module.css';
+import type { BeatSpeed } from '../../presentation/live-beats.ts';
 
 /** The way out of the game: a link where the host has one, and the same
  * place as a command for the ⋯ menu. `end` asks to end the game for good. */
@@ -47,6 +48,8 @@ export type LivePrimary =
 export interface LivePassed {
   /** Passes under the running yield, or null with none. */
   readonly running: number | null;
+  /** Every pass the host made for the viewer this turn: the chip flashes as it grows. */
+  readonly total: number;
   /** The last thing passed this turn, for the chip without a yield. */
   readonly last: { readonly name: string; readonly media?: ReactNode; readonly times: number; readonly title: string } | null;
   readonly entries: readonly {
@@ -68,7 +71,7 @@ const LABELS: Record<StopStep, string> = {
  * primary command with what was passed; then Log, Effects, Settings and ⋯.
  * Combat opens into its steps while it lasts. */
 export function LiveBar({ turn, round = null, owner, step, own, setup, firstStrike, combats, combatToCome, stops, onStopsChange, rules, primary, passed, notice, full, onCancelFull,
-  back, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, menu, menuNote, menuAt }: {
+  back, log, effects, manaWarning, onManaWarningChange, effectMarks, onEffectMarksChange, rows = 'auto', onRowsChange, cardMarks = true, onCardMarksChange, textCards = false, onTextCardsChange, onKeys, effectsAuto, onEffectsAutoChange, moveSound, onMoveSoundChange, speed, onSpeedChange, menu, menuNote, menuAt }: {
   readonly turn: number;
   /** The turn's round around the table; it replaces the turn number when set. */
   readonly round?: number | null;
@@ -124,6 +127,9 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
   readonly onEffectsAutoChange: (on: boolean) => void;
   readonly moveSound?: boolean | undefined;
   readonly onMoveSoundChange?: ((on: boolean) => void) | undefined;
+  /** How the stack's resolutions play: Instant, Normal or Slow. */
+  readonly speed?: BeatSpeed | undefined;
+  readonly onSpeedChange?: ((speed: BeatSpeed) => void) | undefined;
   /** The host's session commands for ⋯, such as Release seat. */
   readonly menu: readonly TableMenuItem[];
   /** A line above them, such as the connection. */
@@ -165,11 +171,20 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
     return () => { menuAt.current = null; };
   }, [menuAt, openAt]);
   const passedMenu = useTableMenu();
+  // The chip flashes once each time the host passes again for the viewer.
+  const [flash, setFlash] = useState(0);
+  const total = useRef(passed?.total ?? 0);
+  useEffect(() => {
+    const now = passed?.total ?? 0;
+    if (now > total.current) setFlash((n) => n + 1);
+    total.current = now;
+  }, [passed?.total]);
   const preset = presetName(stops);
   const chip = passed && (passed.running !== null || passed.last) ? <>
     <TableBarChip {...passedMenu.trigger}
       aria-label={`Passed for you: ${passed.running ?? passed.last!.times}`} title={passed.running === null ? passed.last!.title : 'Passed for you'}
-      media={passed.running === null ? passed.last!.media : undefined}>
+      media={passed.running === null ? passed.last!.media : undefined} className={styles.passedChip}>
+      {flash > 0 && <span key={flash} className={styles.flash} aria-hidden="true" />}
       <span aria-hidden="true">↷</span>
       <span className={styles.clip}>{passed.running !== null ? passed.running : <>{passed.last!.name}{passed.last!.times > 1 && ` ×${passed.last!.times}`}</>}</span>
     </TableBarChip>
@@ -243,6 +258,9 @@ export function LiveBar({ turn, round = null, owner, step, own, setup, firstStri
       { kind: 'switch', id: 'auto', label: 'Open Effects when there are effects', checked: effectsAuto, onToggle: () => onEffectsAutoChange(!effectsAuto) },
       ...(onMoveSoundChange ? [{ kind: 'switch', id: 'sound', label: "Sound when it's your move", checked: !!moveSound,
         onToggle: () => onMoveSoundChange(!moveSound) } as const] : []),
+      ...(onSpeedChange ? [{ kind: 'radio', id: 'speed', label: 'Resolution speed', value: speed ?? 'normal',
+        options: [{ value: 'instant', label: 'Instant' }, { value: 'normal', label: 'Normal' }, { value: 'slow', label: 'Slow' }],
+        onChange: (value: string) => onSpeedChange(value === 'instant' || value === 'slow' ? value : 'normal') } as const] : []),
       { kind: 'separator', id: 'rule' },
       { kind: 'action', id: 'edit', label: 'Edit all stops…', detail: preset, onSelect: () => setEditing(true) },
       ...(onKeys ? [{ kind: 'separator', id: 'keys-rule' } as const, { kind: 'action', id: 'keys', label: 'Keyboard shortcuts', keys: ['?'], onSelect: onKeys } as const] : []),
