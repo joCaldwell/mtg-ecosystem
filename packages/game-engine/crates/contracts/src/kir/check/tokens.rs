@@ -38,6 +38,9 @@ impl VerbDesc for Tokens {
                     TokenSpec::Recipe(recipe) => {
                         recipe.validate().map_err(KirError::Type)?;
                         for stat in recipe.power.iter().chain(&recipe.toughness) {
+                            // CR 107.2: an unavailable stat can be zero
+                            // without preventing creation of the token.
+                            walk.partial_operand(|part| part.amount(stat))?;
                             walk.amount(stat)?;
                         }
                     }
