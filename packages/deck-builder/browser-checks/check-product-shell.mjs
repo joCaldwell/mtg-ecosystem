@@ -142,6 +142,28 @@ try {
       if (out) await page.screenshot({ path: join(out, `setup-${width}.png`), fullPage: true });
     }
   });
+  await check('Private folders persist across the sidebar, My decks and Play', async () => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/decks');
+    const sidebar = page.getByRole('complementary', { name: 'Sidebar' });
+    const dialog = page.getByRole('dialog');
+    await sidebar.getByRole('button', { name: 'New folder' }).click();
+    await dialog.getByLabel('Folder name').fill('Friday night');
+    await dialog.getByRole('checkbox', { name: deck.name, exact: true }).check();
+    await dialog.getByRole('button', { name: 'Create folder' }).click();
+    const folder = sidebar.getByRole('button', { name: /^Friday night/ });
+    await folder.click();
+    await sidebar.getByRole('button', { name: /^Friday night/, expanded: false }).waitFor();
+    await page.reload();
+    await page.locator('main').getByRole('button', { name: /^Friday night/, expanded: false }).waitFor();
+    await page.goto('/play');
+    await page.getByRole('button', { name: /^Your deck:/ }).click();
+    await dialog.getByRole('searchbox').fill('Friday night');
+    await dialog.getByText(deck.name, { exact: true }).waitFor();
+    const other = await actor(2);
+    assert.deepEqual((await (await other.request.get('/api/preferences')).json()).deck_layout.folders, []);
+    await other.close();
+  });
   assert.deepEqual(errors, []);
   await owner.close();
   if (out) writeFileSync(join(out, 'report.json'), JSON.stringify({ status: 'passed', checks, browser: browser.version(), omissions: ['Real native host', 'Live match creation', 'Full-game play', 'Dense-board usability'] }, null, 2) + '\n');

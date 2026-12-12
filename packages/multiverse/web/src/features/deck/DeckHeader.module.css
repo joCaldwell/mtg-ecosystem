@@ -125,3 +125,5 @@ button.name:hover { text-decoration: underline dotted var(--faint); text-underli
     line-height: inherit;
   }
 }
+.folder { max-width: min(100%, var(--deck-rename-w)); color: var(--muted); }
+.folder span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

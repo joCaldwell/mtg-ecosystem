@@ -1,3 +1,4 @@
+import { useFolders } from "../../app/Folders.tsx";
 import { ColorIdentity, CardRef, DeckPlate } from "../../mtg/index.ts";
 // A deck on a phone (contract §11): the same read-only composition as a shared
 // page, fed by the owner's own deck. Waiting changes open their review page,
@@ -10,7 +11,7 @@ import { DECK_CATEGORY_LABELS } from "../../domain/deckCategory.ts";
 import { waitingDeckChanges } from "../../domain/changeReview.ts";
 import { fromOwner } from "../../domain/readOnlyDeck.ts";
 import { DeckProvider, ReadOnlyDeck, useDeck, useDeckView, DeckScrollHeading, useScrolledDeckHero, DeckReviewAction } from "../deck/index.ts";
-import { Banner, ButtonLink, Chip, EmptyState, ErrorPanel, Icon, Loading } from "../../ui/index.ts";
+import { Button, Banner, ButtonLink, Chip, EmptyState, ErrorPanel, Icon, Loading } from "../../ui/index.ts";
 import styles from "./PhoneDeck.module.css";
 import { VISIBILITY_ICON, VISIBILITY_LABEL } from "../../domain/visibility.ts";
 
@@ -36,6 +37,7 @@ function Deck() {
   const { state } = useDeck();
   const { hero, passed } = useScrolledDeckHero();
   useScrollRestore(true);
+  const { folderOf, layout, edit } = useFolders();
   const model = useMemo(() => fromOwner(state!), [state]);
   const deck = state!.deck;
   const commanders = state!.cards.filter(c => c.role === "commander" && !c.maybe);
@@ -61,6 +63,9 @@ function Deck() {
                 {commanders.map((c, i) => <span key={c.oracle_id}>{i > 0 && " and "}<CardRef name={c.name} card={c} /></span>)}
               </p>}
               <Chip>{DECK_CATEGORY_LABELS[deck.category]}</Chip>
+              {layout.folders.length > 0 && <Button size="sm" variant="ghost" icon={<Icon name="folder" />} onClick={() => edit({ kind: "move", deck: deck.id })}>
+                {folderOf(deck.id)?.name ?? "Unfiled"}
+              </Button>}
             </div>
           </div>
           <p className={styles.facts}>

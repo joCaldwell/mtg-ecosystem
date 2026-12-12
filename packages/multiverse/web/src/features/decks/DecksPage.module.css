@@ -14,3 +14,6 @@
   border-bottom: 1px solid var(--line);
   pointer-events: none;
 }
+
+/* Let the search field contract before wrapping the whole action group. */
+.page > header > div > div:first-child { flex-basis: var(--toolbar-search-min); }
