@@ -4547,7 +4547,28 @@ impl ResolutionScope for Walk<'_, '_> {
         // active-player set is then known and empty, so "not your turn"
         // is decidable. An absent target is a different read (CR 608.2b).
         let active = *player == PlayerExpr::active();
-        if negated && ((!active && !always_present(self, player)) || !always_present(self, players))
+        // CR 608.2b: resolving required the sole mandatory target to be
+        // legal. CR 603.2: a damage event retains the exact recipient.
+        // Only a member testing its own exclusion needs these proofs.
+        let member = matches!(player, PlayerExpr::Is { who: Ref::BoundVar { id } }
+            if self.filter_members.last() == Some(id));
+        let known_exclusion = member
+            && match players {
+                PlayerExpr::Is {
+                    who: Ref::Target { slot: 0 },
+                } => matches!(self.env.targets, [target] if !target.announcement.optional
+                    && matches!(target.domain, TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer)),
+                PlayerExpr::Is {
+                    who:
+                        Ref::EventPlayer {
+                            role: EventPlayerRole::DamagedPlayer,
+                        },
+                } => self.supplies_event_player(players),
+                _ => false,
+            };
+        if negated
+            && !known_exclusion
+            && ((!active && !always_present(self, player)) || !always_present(self, players))
         {
             return unaudited("condition:negated_absent");
         }

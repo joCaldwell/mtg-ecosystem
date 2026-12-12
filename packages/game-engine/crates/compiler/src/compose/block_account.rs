@@ -2048,8 +2048,9 @@ fn trigger_player_mentions(
             Some(("whom/0", Role::DefendingPlayer))
         }
         Trigger::DealsDamage(damage)
-            if damage.recipients.is_none()
-                && damage.to.as_deref() == Some(&TriggerDealsDamageTo::Any) =>
+            if super::events::damage_to_opponent(damage)
+                || (damage.recipients.is_none()
+                    && damage.to.as_deref() == Some(&TriggerDealsDamageTo::Any)) =>
         {
             Some(("to", Role::DamagedPlayer))
         }
@@ -3896,7 +3897,13 @@ impl<'a> Walker<'a> {
                 // scope only within that instruction.
                 P::EachOpponent(_) | P::EachPlayer(_) => {
                     self.evaluated(path.to_owned());
-                    self.member_row(path);
+                    if !path.strip_suffix("/base").is_some_and(|set| {
+                        self.player_rows
+                            .iter()
+                            .any(|row| row.member && row.at == set)
+                    }) {
+                        self.member_row(path);
+                    }
                 }
                 P::EachOpponentOf(_) => {
                     self.evaluated(path.to_owned());
@@ -4013,8 +4020,39 @@ impl<'a> Walker<'a> {
                 {
                     self.evaluated(path.to_owned());
                 }
-                // Located boundaries, each with its owner: filtered groups,
-                // "each opponent of", "those players" and "a player" groups
+                // CR 608.2c/h: the subject or damage recipient binds one
+                // member. Walk its filter too, including any target slot.
+                P::Filtered(group)
+                    if !in_trigger
+                        && path.starts_with("/effects/")
+                        && (path
+                            .strip_suffix("/who")
+                            .is_some_and(|p| self.paths.effect(p).is_some())
+                            || path.strip_suffix("/to/ref").is_some_and(|p| {
+                                matches!(self.paths.effect(p), Some(ast::Effect::Damage(_)))
+                            })) =>
+                {
+                    if group.random.is_some() {
+                        return Err(no("player:random"));
+                    }
+                    let fields = crate::operands::player_filter_fields(&group.filter);
+                    if !matches!(group.base.as_ref(), P::EachPlayer(_) | P::EachOpponent(_)) {
+                        return Err(no("player:filtered:base"));
+                    }
+                    match fields.as_slice() {
+                        ["controls" | "handSize" | "counterConstraints" | "otherThan"] => {}
+                        ["other"]
+                            if matches!(group.base.as_ref(), P::EachOpponent(_))
+                                && matches!(self.trigger, Some(ast::Trigger::DealsDamage(d)) if super::events::damage_to_opponent(d)) =>
+                            {}
+                        _ if super::reads_player_history(&group.filter) => {}
+                        _ => return Err(Decline(format!("player:filtered:{}", fields.join("+")))),
+                    }
+                    self.evaluated(path.to_owned());
+                    self.member_row(path);
+                }
+                // Located boundaries, each with its owner: other filtered
+                // groups, "those players" and "a player" groups
                 // (CAP-5 PRs 3 and 5); the chosen player, "any one of" and
                 // "a player of choice" (S2); the enchanted player (S4); the
                 // attacking player (S3); an event's player in a replacement

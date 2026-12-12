@@ -224,13 +224,9 @@ pub(super) fn named_member<'s>(
 
 /// Whether an operand of `step` is the member the account bound at `path`.
 fn names_member(step: &ast::Effect, path: &str) -> bool {
-    use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
     use ast::AbilityNode as N;
     let member = |resolved: Option<crate::references::Resolved>| {
-        resolved.is_some_and(|resolved| {
-            matches!(&resolved.entry, RefEntry::Ref(row)
-                if matches!(&*row.r#ref, ResolvedRef::BoundVar(bound) if bound.id == path))
-        })
+        resolved.is_some_and(|resolved| resolved.names_member(path))
     };
     let mut named = false;
     step.visit_operands(|_, node| {
