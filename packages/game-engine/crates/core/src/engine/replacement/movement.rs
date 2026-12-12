@@ -314,7 +314,7 @@ fn settle_proposal(
 fn request(txn: &RulesTxn, chooser: PlayerId, subject: &Object, offer: MoveOffer) -> OrderRequest {
     OrderRequest {
         chooser,
-        holder: subject.id,
+        holder: TargetEntity::Object { object: subject.id },
         shown: txn
             .handle_for(chooser, subject.id)
             .is_ok()

@@ -112,7 +112,7 @@ fn decimate_grouped_destruction_and_distant_melody_type_choice_rl_and_policy() {
         if !resolved && seen_type && g.state.rules.stack.is_empty() {
             let draws: Vec<_> = g.trace().records.iter().filter_map(|e| match &e.record {
                 EvidenceRecord::Batch { batch } => match batch.cause {
-                    BatchCause::InstructionDraw { source: Some(s), player, .. } if s.card == CardId(0) && matches!(batch.occurrences.as_slice(), [r] if matches!(r.proposed, ProposedEvent::DrawAttempt { player: a } if a == player) && r.actual.movement.is_some()) => Some(player),
+                    BatchCause::InstructionDraw { source: Some(s), player, .. } if s.card == CardId(0) && matches!(batch.occurrences.as_slice(), [r] if matches!(r.proposed, ProposedEvent::DrawAttempt { player: a, .. } if a == player) && r.actual.movement.is_some()) => Some(player),
                     _ => None,
                 },
                 _ => None,

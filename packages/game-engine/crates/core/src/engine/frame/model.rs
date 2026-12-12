@@ -193,7 +193,7 @@ pub enum Frame {
     Draw,
     TurnDraw {
         player: PlayerId,
-        remaining: Quantity,
+        remaining: DrawProgress,
     },
     /// CR 502.3: the active player is choosing what untaps under a limit.
     UntapStep {
@@ -222,4 +222,14 @@ pub enum Frame {
     Finished {
         winner: PlayerId,
     },
+}
+
+/// CR 121.2a, 121.6b: the settled originals and one remaining count
+/// per ancestor replacement. Siblings share only their parents' keys.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DrawProgress {
+    pub originals: Quantity,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<(ReplacementKey, Quantity)>,
 }

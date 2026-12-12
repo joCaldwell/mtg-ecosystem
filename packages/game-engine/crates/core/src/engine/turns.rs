@@ -103,7 +103,7 @@ impl RulesTxn {
     pub(super) fn turn_draw_step(
         &mut self,
         player: PlayerId,
-        remaining: Quantity,
+        remaining: DrawProgress,
     ) -> Result<(), String> {
         turn_draw_step(self, player, remaining)
     }
@@ -323,17 +323,16 @@ fn cleanup_discard_count(txn: &RulesTxn, player: PlayerId) -> Result<usize, Stri
 fn turn_draw_step(
     txn: &mut RulesTxn,
     player: PlayerId,
-    mut remaining: Quantity,
+    mut remaining: DrawProgress,
 ) -> Result<(), String> {
     if !txn.is_live(player) {
         return txn.grant_turn_priority();
     }
-    txn.commit(
-        ProposedEvent::DrawAttempt { player },
-        BatchCause::DrawStep { player },
-    )?;
-    remaining.subtract(&Quantity::from(1));
-    if remaining == Quantity::zero() {
+    remaining.attempt(txn, player, BatchCause::DrawStep { player })?;
+    if remaining.children.is_empty() {
+        remaining.originals.subtract(&Quantity::from(1));
+    }
+    if remaining.originals == Quantity::zero() {
         return txn.grant_turn_priority();
     }
     txn.rules_mut().frame = Frame::TurnDraw { player, remaining };

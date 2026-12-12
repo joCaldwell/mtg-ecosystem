@@ -13526,6 +13526,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 121.6, 614.11: one draw, including a child of a replaced draw.",
+            "properties": {
+              "event": {
+                "const": "draw_card",
+                "type": "string"
+              },
+              "except_first_in_draw_step": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "event",
+              "except_first_in_draw_step"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "One draw the controller would attempt when their library is empty.",
             "properties": {
               "event": {
@@ -13540,15 +13558,19 @@
           },
           {
             "additionalProperties": false,
-            "description": "Positive life a single source would cause the controller to gain.",
+            "description": "CR 119.10: positive life one source would cause the player to gain.",
             "properties": {
               "event": {
                 "const": "gain_life",
                 "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
               }
             },
             "required": [
-              "event"
+              "event",
+              "player"
             ],
             "type": "object"
           },
@@ -13677,7 +13699,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Skip the individual draw that would otherwise be attempted.",
+            "description": "CR 614.1a, 614.10, 119.10: the event is replaced by nothing.",
             "properties": {
               "operation": {
                 "const": "skip",
@@ -32617,6 +32639,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 121.6, 614.11: one draw, including a child of a replaced draw.",
+            "properties": {
+              "event": {
+                "const": "draw_card",
+                "type": "string"
+              },
+              "except_first_in_draw_step": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "event",
+              "except_first_in_draw_step"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "One draw the controller would attempt when their library is empty.",
             "properties": {
               "event": {
@@ -32631,15 +32671,19 @@
           },
           {
             "additionalProperties": false,
-            "description": "Positive life a single source would cause the controller to gain.",
+            "description": "CR 119.10: positive life one source would cause the player to gain.",
             "properties": {
               "event": {
                 "const": "gain_life",
                 "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
               }
             },
             "required": [
-              "event"
+              "event",
+              "player"
             ],
             "type": "object"
           },
@@ -32768,7 +32812,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Skip the individual draw that would otherwise be attempted.",
+            "description": "CR 614.1a, 614.10, 119.10: the event is replaced by nothing.",
             "properties": {
               "operation": {
                 "const": "skip",
@@ -51540,6 +51584,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 121.6, 614.11: one draw, including a child of a replaced draw.",
+            "properties": {
+              "event": {
+                "const": "draw_card",
+                "type": "string"
+              },
+              "except_first_in_draw_step": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "event",
+              "except_first_in_draw_step"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "One draw the controller would attempt when their library is empty.",
             "properties": {
               "event": {
@@ -51554,15 +51616,19 @@
           },
           {
             "additionalProperties": false,
-            "description": "Positive life a single source would cause the controller to gain.",
+            "description": "CR 119.10: positive life one source would cause the player to gain.",
             "properties": {
               "event": {
                 "const": "gain_life",
                 "type": "string"
+              },
+              "player": {
+                "$ref": "#/definitions/PlayerExpr"
               }
             },
             "required": [
-              "event"
+              "event",
+              "player"
             ],
             "type": "object"
           },
@@ -51691,7 +51757,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Skip the individual draw that would otherwise be attempted.",
+            "description": "CR 614.1a, 614.10, 119.10: the event is replaced by nothing.",
             "properties": {
               "operation": {
                 "const": "skip",

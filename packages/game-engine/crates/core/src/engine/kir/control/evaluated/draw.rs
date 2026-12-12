@@ -165,7 +165,7 @@ fn draw_cause(txn: &RulesTxn, task: &Task, player: PlayerId) -> Result<BatchCaus
     })
 }
 
-fn commit_draw(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
+fn commit_draw(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
     let player = RulesTxn::draw_player(&task)?;
     let cause = txn.draw_cause(&task, player)?;
     let controller_before = txn
@@ -173,12 +173,20 @@ fn commit_draw(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
         .and_then(|card| txn.object_id(card))
         .map(|object| txn.current(object).map(|prior| prior.controller))
         .transpose()?;
-    let (_, journal) =
-        txn.with_actual_journal(|this| this.commit(ProposedEvent::DrawAttempt { player }, cause))?;
-    let [actual] = journal.actuals.as_slice() else {
-        return Err("unexpected draw actual count".into());
+    let Stage::Step(StepProgress::Sequence {
+        at, settled_counts, ..
+    }) = &mut task.stage
+    else {
+        return Err("missing draw progress".into());
     };
-    txn.draw_result(task, Some(actual), controller_before)
+    let progress = settled_counts[*at]
+        .as_mut()
+        .ok_or("missing settled draw count")?;
+    let original = progress.children.is_empty();
+    let actual = progress.attempt(txn, player, cause)?;
+    // CR 121.6c: the replaced draw names no card. Its children publish
+    // their own movements, triggers and history, outside this projection.
+    txn.draw_result(task, original.then_some(&actual), controller_before)
 }
 
 fn draw_result(
@@ -237,10 +245,14 @@ fn draw_result(
             movement,
             failed: *status == DrawStatus::Failed,
         });
-    } else {
+    } else if !txn.is_live(player) {
         *last = Some(InstructionOutcome::PlayerActionSkipped { player });
     }
-    if actual.is_none() || settled_counts[*at].as_ref() == Some(&players[*at].attempted) {
+    if !txn.is_live(player)
+        || settled_counts[*at].as_ref().is_some_and(|progress| {
+            progress.children.is_empty() && progress.originals == players[*at].attempted
+        })
+    {
         *at += 1;
         if *at == players.len() {
             let (verb, _) = txn.node_at(&task)?;

@@ -53,9 +53,63 @@ fn pick_repl(g: &mut Game, d: &Decision<Rules>, card: u32) {
     g.reply(d, d.pick_one(&c).unwrap());
 }
 
-/// Draw-count and empty-library Skip replacements, plus life-gain multiplication on a mana ability.
+/// CR 119.10, 121.6, 504.1, 614.5, 616.1: choose the order per gain. A
+/// replaced draw's children share its exclusions, but only the first
+/// completed draw in the active player's draw step is exempt from Insight.
 #[test]
-fn quantity_replacements_for_draws_and_life_gain() {
+fn printed_life_and_draw_replacements() {
+    const ANGEL: &str = record!("635fe908-6f58-4c9e-ac55-0775a7c6f278");
+    const BOON: &str = record!("b86d3142-568a-4eea-b1ae-5fcfc1453533");
+    const VORTEX: &str = record!("7652f328-e142-494b-a869-772ced10c26a");
+    const THOUGHT: &str = record!("692a6833-3014-42f6-b1ad-333bb3292c65");
+    const INSIGHT: &str = record!("1c9e1f75-73f0-4846-b53f-458a0984b1bb");
+    for (first, expected) in [(1, "life 0=25; pt 1=4/4"), (2, "life 0=24; pt 1=2/2")] {
+        let mut g = setup(
+            &[ANGEL, BOON],
+            "life 0=21; 0B Pristine Talisman; 0B Angel of Vitality; 0B Boon Reflection; 0H Sign in Blood; 0B Swamp*2",
+        );
+        exec(
+            &mut g,
+            "mana 0; req; chk reason=0:Replacement; chk life 0=21; restore",
+        );
+        let d = g.req();
+        pick_repl(&mut g, &d, first);
+        exec(&mut g, "req");
+        check(&g, expected);
+        if first == 1 {
+            exec(&mut g, "play 3 t=p0 pay=4,5");
+            check(&g, "life 0=23; pt 1=2/2");
+        }
+        g.checked_recoverable();
+    }
+    mtg_witness::run_cases(&[
+        (
+            "another player's replacement eliminates the gain",
+            &[VORTEX, ANGEL],
+            "1B Sulfuric Vortex; 0B Pristine Talisman; 0B Angel of Vitality",
+            "mana 1; req",
+            "life 0=40; mana 0=C:1",
+        ),
+        (
+            "Insight checks each child of the turn draw, then the later draw",
+            &[THOUGHT, INSIGHT],
+            "step=Upkeep; 0B Thought Reflection; 0B Teferi's Ageless Insight; 0B Grizzly Bears; 0H Pressure Point; 0B Plains*2; libs Island*9",
+            "to Draw; chk hand 0=4; play 3 t=2 pay=4,5",
+            "hand 0=7; lib 0=2",
+        ),
+        (
+            "each original draw can be replaced",
+            &[THOUGHT],
+            "0B Thought Reflection; 0H Sign in Blood; 0B Swamp*2; libs Island*5",
+            "play 1 t=p0 pay=2,3",
+            "hand 0=4; life 0=38",
+        ),
+    ]);
+}
+
+/// Instruction-count and empty-library Skip replacements.
+#[test]
+fn draw_count_and_empty_library_replacements() {
     let p = PlayerId(0);
     for (name, land, to_p, lib_n, keep, skip, want) in [
         ("Pressure Point", "Plains", false, 2, false, true, 2),
@@ -145,44 +199,6 @@ fn quantity_replacements_for_draws_and_life_gain() {
             done
         );
         assert_eq!(g.is_live(p), done == want || skip);
-        g.checked_recoverable();
-    }
-
-    for (ctrl, want) in [(0, 2), (1, 1)] {
-        let mut cat = FixtureCatalog::Witness.get().clone();
-        add_quantity_fixture(
-            &mut cat,
-            kir::QuantityEvent::GainLife,
-            QuantityModification::Multiply { factor: 2.into() },
-        );
-        let mut g = Board::from_catalog(cat, "e3-life")
-            .battlefield(0, "Pristine Talisman")
-            .battlefield(ctrl, "Grizzly Bears")
-            .empty_libraries()
-            .game(TraceMode::Detailed);
-        g.actual_journal = Some(Box::default());
-        exec(&mut g, "mana 0; req");
-        let j = g.actual_journal.take().unwrap();
-        let (gain, ch) = j
-            .actuals
-            .iter()
-            .find_map(|a| match a.facet(FacetKind::Life) {
-                Some(Facet::Life(c)) => Some((a, c)),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!((ch.player, ch.amount()), (p, want.into()));
-        assert_eq!(
-            gain.lineage.as_ref().map(|l| l.applied.len()),
-            (ctrl == 0).then_some(1)
-        );
-        let gains: Vec<_> = turn_history(&g, 0)
-            .filter_map(|f| match f {
-                HistoryFact::Life { gain: true, amount } => Some(amount.clone()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(gains, [Quantity::from(want)]);
         g.checked_recoverable();
     }
 }
