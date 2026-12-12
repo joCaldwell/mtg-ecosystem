@@ -464,6 +464,18 @@ fn apply_occurrence_leaf(
         return Err("regeneration shield requires authenticated creation".into());
     }
 
+    if matches!(authority, BatchAuthority::TransferCounters) {
+        let Frame::CounterPlacement { transaction } = &_txn.state.rules.frame else {
+            return Err("transfer outside placement".into());
+        };
+        let transfer = transaction.transfer.as_ref().ok_or("missing transfer")?;
+        let Some((_, [index])) = movement.occurrence else {
+            return Err("invalid transfer leaf".into());
+        };
+        if transfer.leaves().get(*index as usize) != Some(proposed) {
+            return Err("unbound transfer leaf".into());
+        }
+    }
     let actual = match proposed {
         ProposedEvent::CompleteAction { completion } => {
             let Frame::Kernel { task } = &_txn.state.rules.frame else {
@@ -612,11 +624,16 @@ fn apply_occurrence_leaf(
         ProposedEvent::PutCounters { object, counters } => {
             if !matches!(
                 authority,
-                BatchAuthority::PlaceCounters | BatchAuthority::PlaceMainPhaseLore
+                BatchAuthority::TransferCounters
+                    | BatchAuthority::PlaceCounters
+                    | BatchAuthority::PlaceMainPhaseLore
             ) {
                 return Err("counter placement requires complete batch authority".into());
             }
-            let effect = matches!(authority, BatchAuthority::PlaceCounters);
+            let effect = matches!(
+                authority,
+                BatchAuthority::PlaceCounters | BatchAuthority::TransferCounters
+            );
             _txn.place_counters(*object, counters, effect, entry_state)?;
             let placement_action = match &_txn.state.rules.frame {
                 Frame::CounterPlacement { transaction } => transaction.action.clone(),
@@ -658,8 +675,10 @@ fn apply_occurrence_leaf(
         ProposedEvent::RemoveCounters { object, counters } => {
             // CR 122.3, 704.5q: the SBA can remove only the matching
             // positive and negative P/T counters, in one occurrence.
-            if !matches!(authority, BatchAuthority::RemoveCounters)
-                && RulesTxn::annihilation(_txn.current(*object)?).as_ref() != Some(proposed)
+            if !matches!(
+                authority,
+                BatchAuthority::RemoveCounters | BatchAuthority::TransferCounters
+            ) && RulesTxn::annihilation(_txn.current(*object)?).as_ref() != Some(proposed)
             {
                 return Err("invalid counter removal".into());
             }

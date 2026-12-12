@@ -13,6 +13,7 @@ use super::*;
 mod execution;
 mod inspect;
 mod queries;
+mod transfer;
 use mtg_contracts::kir::{
     ChoiceBy, ChoiceDomain, ChosenValue, Cond, CreatureType, Domain, ManaRequirement,
     ResolutionCost, Resolved, StepDecision, ValueDomain, ValueKind,

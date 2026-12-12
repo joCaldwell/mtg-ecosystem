@@ -192,6 +192,27 @@ fn quantity_replacements_for_draws_and_life_gain() {
 /// and suspended concession rebuild + restore.
 #[test]
 fn counter_token_replacements_ordering_origin_apnap_and_concession() {
+    // CR 122.5: the debit waits for the credit's replacement choice.
+    for (first, credited) in [(8, 4), (9, 3)] {
+        let mut g = setup(
+            &[
+                record!("10d366cb-b92f-401c-a88e-60b267bd8ae5"),
+                record!("d27bb97d-286b-4947-8d7b-443e4df93319"),
+                HARDENED_SCALES,
+                DOUBLING_SEASON,
+            ],
+            "any; 0H Weapon Rack; 0B Forest*5; 0B Nesting Grounds; 0B Grizzly Bears; 0B Hardened Scales; 0B Doubling Season; libs Forest*8",
+        );
+        exec(
+            &mut g,
+            "play 0 pay=1..=4; act 6; t 0 | 7; pay 5; choice; recover; pick 0",
+        );
+        let d = until_choice(&mut g);
+        check(&g, "ctr 0:+1=6; ctr 7:+1=0");
+        pick_repl(&mut g, &d, first);
+        exec(&mut g, "settle");
+        check(&g, &format!("ctr 0:+1=5; ctr 7:+1={credited}"));
+    }
     for scales_first in [true, false] {
         let mut g = setup(
             &[BATTLEGROWTH, HARDENED_SCALES, DOUBLING_SEASON],

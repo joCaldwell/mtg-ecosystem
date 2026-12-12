@@ -2094,7 +2094,7 @@ fn publish_actuals(
     if matches!(&txn.state.rules.frame, Frame::CounterPlacement { transaction }
             if &transaction.cause == cause)
     {
-        txn.finish_counter_batch(actuals.iter().flatten())?;
+        txn.finish_counter_batch(occurrences, actuals.iter().flatten())?;
     }
     Ok(())
 }

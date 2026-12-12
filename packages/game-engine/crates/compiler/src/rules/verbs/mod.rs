@@ -1730,6 +1730,10 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
             reads_only(s, &["counter", "on"])?;
             counters::double(cx, e)
         }
+        E::MoveCounters(e) => {
+            reads_only(s, &["counter", "count", "from", "to"])?;
+            counters::transfer(cx, e)
+        }
         E::RemoveCounters(e) => {
             reads_only(s, &["from", "counter", "count"])?;
             counters::remove(cx, &e.from, &e.counter, &e.count)
@@ -1984,7 +1988,6 @@ fn lower_step(cx: &mut StepCx<'_>, s: &ast::Effect) -> Result<Instruction, Failu
         | E::Fateseal(_)
         | E::PutSticker(_)
         | E::PutCountersOf(_)
-        | E::MoveCounters(_)
         | E::DistributeCounters(_)
         | E::ExchangeControl(_)
         | E::ExchangeLifeTotals(_)

@@ -1068,6 +1068,9 @@ fn commit_batch_inner(
                 return Err("unauthorized precombat main lore placement".into());
             }
             BatchAuthority::PlaceMainPhaseLore
+        } else if matches!(&txn.state.rules.frame,Frame::CounterPlacement{transaction} if transaction.transfer.is_some()) {
+            txn.authorize_counter_batch(&cause,&group)?;
+            BatchAuthority::TransferCounters
         } else if placing
             || events.iter().any(|e| {
                 matches!(

@@ -8,7 +8,7 @@ type Color = Extract<Decision['candidates'][number], { candidate: 'color' }>['co
 
 export const COLOR_NAMES: Record<Color, string> = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colourless' };
 
-function counterName(counter: Counter): string {
+export function counterName(counter: Counter): string {
   switch (counter.counter) {
     case 'plus_one_plus_one': return '+1/+1';
     case 'minus_one_minus_one': return '-1/-1';
@@ -80,7 +80,7 @@ export function decisionTitle(request: Decision): string {
     case 'resolve_card_choice': return 'Choose a card';
     case 'resolve_entity_choice': return 'Choose';
     case 'choose_value':
-      return { creature_type: 'Choose a creature type', card_type: 'Choose a card type', colors: 'Choose a colour', instruction: 'Choose one', vote: 'Vote' }[reason.kind];
+      return { counter_kind: 'Choose a counter kind', creature_type: 'Choose a creature type', card_type: 'Choose a card type', colors: 'Choose a colour', instruction: 'Choose one', vote: 'Vote' }[reason.kind];
     case 'search_split_battlefield': return 'Choose the card for the battlefield';
     case 'choose_inspected': return 'Choose from the cards you looked at';
     case 'replacement': return 'Choose a replacement effect';

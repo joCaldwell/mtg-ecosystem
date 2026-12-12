@@ -169,6 +169,11 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
         {
             txn.validate_moves(task, progress)
         }
+        (Stage::Step(StepProgress::Transfer { .. }), Node::Do(Verb::TransferCounters { .. }))
+            if txn.specialist_resumes(depth) =>
+        {
+            Ok(())
+        }
         // A specialist transaction holds this saved task as its parent.
         (Stage::Step(StepProgress::Damage { .. } | StepProgress::Counters { .. }), Node::Do(_))
             if txn.specialist_resumes(depth) =>
@@ -188,7 +193,7 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
             let instruction =
                 &txn.program_for(txn.entry(root.stack_id)?)?.instructions[root.cursor as usize];
             for outcome in outcomes {
-                txn.validate_counter_outcome(root, instruction, outcome)?;
+                txn.validate_counter_outcome(root, root.cursor, instruction, outcome)?;
             }
             Ok(())
         }
@@ -650,6 +655,13 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
         } else {
             match input.one()? {
                 Candidate::CreatureType { kind } => ChosenValue::CreatureType { kind: *kind },
+                Candidate::CounterKind { counter }
+                    if task.movable_kinds(txn)?.contains(counter) =>
+                {
+                    ChosenValue::CounterKind {
+                        counter: counter.clone(),
+                    }
+                }
                 Candidate::CardType { kind } => ChosenValue::CardType { kind: *kind },
                 _ => return Err("expected a chosen value".into()),
             }
@@ -1036,6 +1048,15 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             {
                 return txn.return_kernel(task.resume);
             }
+            if matches!(
+                domain,
+                ChoiceDomain::Value {
+                    kind: ValueDomain::CounterKind
+                }
+            ) && task.movable_kinds(txn)?.is_empty()
+            {
+                return txn.return_kernel(task.resume);
+            }
             task.stage = Stage::Ask(AskKind::Value { chooser });
             txn.install_kernel(task);
         }
@@ -1272,6 +1293,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             let frame = txn.begin_evaluated_procedure(task)?;
             txn.begin_spell_copies(frame)?;
         }
+        Node::Do(Verb::TransferCounters { .. }) => return task.start_transfer(txn, block),
         Node::Do(verb) if verb.is_evaluated() => {
             txn.evaluate_step(task, verb, block)?;
         }

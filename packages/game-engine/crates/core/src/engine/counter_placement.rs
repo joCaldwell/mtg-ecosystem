@@ -25,6 +25,8 @@ struct PlayerCounterPlacement {
 #[serde(deny_unknown_fields)]
 pub struct CounterPlacementTransaction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transfer: Option<Box<CounterTransfer>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<Box<ActionBinding>>,
     pub members: Vec<CounterPlacementMember>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -276,9 +278,10 @@ impl RulesTxn {
     #[inline]
     pub(super) fn finish_counter_batch<'a>(
         &mut self,
+        occurrences: &[OccurrenceResult],
         actuals: impl IntoIterator<Item = &'a Actual>,
     ) -> Result<(), String> {
-        finish_counter_batch(self, actuals)
+        finish_counter_batch(self, occurrences, actuals)
     }
 
     #[inline]
@@ -490,7 +493,12 @@ fn begin_counter_transaction(
         Some(Frame::Kernel { task }) => task.placement_action().cloned().map(Box::new),
         _ => None,
     };
+    let transfer = match kernel.map(|k| txn.saved_frame(k)).transpose()? {
+        Some(Frame::Kernel { task }) => task.pending_transfer().cloned().map(Box::new),
+        _ => None,
+    };
     let transaction = CounterPlacementTransaction {
+        transfer,
         action,
         members,
         players,
@@ -809,9 +817,14 @@ fn validate_counter_allocations(
         if **frame != *txn.kernel_root()? {
             return Err("kernel counter placement outside its invocation".into());
         }
+        if let Frame::Kernel { task } = txn.saved_frame(kernel)?
+            && (task.pending_transfer().is_some() || tx.transfer.is_some())
+        {
+            return task.validate_transfer(txn, tx);
+        }
         return txn.validate_kernel_counters(tx, kernel);
     }
-    if tx.action.is_some() {
+    if tx.action.is_some() || tx.transfer.is_some() {
         return Err("action placement outside kernel".into());
     }
     let block = match txn.counter_instruction(frame)? {
@@ -840,6 +853,11 @@ fn counter_placement_group(
     txn: &RulesTxn,
     tx: &CounterPlacementTransaction,
 ) -> Result<Option<EventGroup>, String> {
+    if let Some(transfer) = &tx.transfer {
+        return Ok(Some(EventGroup::Simultaneous {
+            occurrences: transfer.leaves().into(),
+        }));
+    }
     let uses_existing_counters = match tx.kernel {
         Some(kernel) => txn.kernel_places_existing_counters(kernel)?,
         None => false,
@@ -908,11 +926,21 @@ fn authorize_counter_batch(
 }
 fn finish_counter_batch<'a>(
     txn: &mut RulesTxn,
+    occurrences: &[OccurrenceResult],
     actuals: impl IntoIterator<Item = &'a Actual>,
 ) -> Result<(), String> {
     let tx = txn.counter_transaction()?;
     let frame = tx.frame.as_ref().clone();
     let kernel = tx.kernel;
+    if let Some(transfer) = tx.transfer.clone() {
+        let Some(resume) = kernel else {
+            return Err("transfer requires kernel".into());
+        };
+        let Frame::Kernel { task } = txn.saved_frame(resume)?.clone() else {
+            return Err("missing transfer task".into());
+        };
+        return task.finish_transfer(txn, *transfer, occurrences, actuals.into_iter());
+    }
     txn.finish_counter_placement(frame, kernel, actuals)
 }
 fn finish_counter_placement<'a>(
@@ -941,7 +969,7 @@ fn counter_placement_step(txn: &mut RulesTxn) -> Result<(), String> {
         txn.commit_batch(tx.cause.clone(), group)?;
         Ok(())
     } else {
-        txn.finish_counter_batch(std::iter::empty())
+        txn.finish_counter_batch(&[], std::iter::empty())
     }
 }
 fn validate_counter_placement_state(txn: &RulesTxn) -> Result<(), String> {

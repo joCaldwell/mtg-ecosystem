@@ -462,7 +462,13 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                 {
                     return Err("invalid chosen value binding".into());
                 }
-                let bound = if matches!(kind, kir::ValueDomain::Colors { .. }) {
+                let bound = if matches!(kind, kir::ValueDomain::CounterKind) {
+                    if !matches!(task.bindings.get(var),Some(Binding::Value(kir::ChosenValue::CounterKind{counter})) if prefix.movable_kinds(txn)?.contains(counter))
+                    {
+                        return Err("invalid counter selection".into());
+                    }
+                    kir::RefKind::CounterKind
+                } else if matches!(kind, kir::ValueDomain::Colors { .. }) {
                     kir::RefKind::ChosenColors
                 } else {
                     kir::RefKind::ChosenValue
@@ -546,7 +552,9 @@ fn validate_step_address(txn: &RulesTxn, task: &Task) -> Result<(), String> {
                     && objects.iter().collect::<BTreeSet<_>>().len() == objects.len()
             }
             Some(Binding::Value(value)) => {
-                kind == if matches!(value, kir::ChosenValue::Colors { .. }) {
+                kind == if matches!(value, kir::ChosenValue::CounterKind { .. }) {
+                    kir::RefKind::CounterKind
+                } else if matches!(value, kir::ChosenValue::Colors { .. }) {
                     kir::RefKind::ChosenColors
                 } else {
                     kir::RefKind::ChosenValue

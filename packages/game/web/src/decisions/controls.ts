@@ -1,7 +1,7 @@
 import type { DecisionContext, Decision, Answer } from '@multiverse/game-server-sdk';
 import { lethalError, lethalFirst } from './combat-damage.ts';
 import { parseQuantity } from './quantity.ts';
-import { COLOR_NAMES, decisionTitle } from './titles.ts';
+import { COLOR_NAMES, counterName, decisionTitle } from './titles.ts';
 export type { DecisionContext } from '@multiverse/game-server-sdk';
 
 export type DecisionRequest = Decision;
@@ -186,6 +186,7 @@ function candidateFallback(c: Candidate): string {
       return flagLabels[c.flag];
     case 'color':
       return COLOR_NAMES[c.color];
+    case 'counter_kind': return counterName(c.counter);
     case 'creature_type':
     case 'card_type':
       return c.kind;

@@ -282,6 +282,9 @@ pub enum InstructionOutcome {
         outcomes: Vec<InstructionOutcome>,
     },
 
+    CounterTransfer {
+        receipt: Box<CounterTransferReceipt>,
+    },
     CounterPlacements {
         events: Vec<EventId>,
     },

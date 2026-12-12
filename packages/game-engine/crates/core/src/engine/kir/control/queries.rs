@@ -904,6 +904,17 @@ fn kernel_request(txn: &RulesTxn, task: &Task) -> Result<Option<Decision<Rules>>
         };
         let (kind, candidates, minimum, maximum) = match domain {
             ChoiceDomain::Value {
+                kind: ValueDomain::CounterKind,
+            } => (
+                ValueKind::CounterKind,
+                task.movable_kinds(txn)?
+                    .into_iter()
+                    .map(|counter| Candidate::CounterKind { counter })
+                    .collect(),
+                1,
+                1,
+            ),
+            ChoiceDomain::Value {
                 kind: ValueDomain::CreatureType,
             } => (
                 ValueKind::CreatureType,

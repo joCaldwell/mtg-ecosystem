@@ -436,6 +436,9 @@ pub fn encode(
             // CR 608.2d: one named value; `b` is its kind.
             Candidate::CreatureType { kind } => (17, -1, -1, i32::from(kind.index()), 0),
             Candidate::CardType { kind } => (17, -1, -1, i32::from(kind.index()), 1),
+            // CR 122.5: named counters have no finite catalog. Encode the
+            // ordinal within this public holder's offered kinds.
+            Candidate::CounterKind { .. } => (17, -1, -1, (offset + i) as i32, 3),
             Candidate::Instruction { index } => (17, -1, -1, i32::from(*index), 2),
             Candidate::ManaBundle { symbols } => {
                 let mut counts = [0i32; 6];

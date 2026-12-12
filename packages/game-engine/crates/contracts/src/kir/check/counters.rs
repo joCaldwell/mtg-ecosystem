@@ -12,6 +12,26 @@ impl VerbDesc for Counters {
                 walk.player(player)?;
                 walk.amount(amount)
             }
+            Verb::TransferCounters {
+                from,
+                to,
+                counter,
+                amount,
+            } => {
+                if *amount <= Quantity::zero() || from == to {
+                    return kind("invalid counter transfer");
+                }
+                walk.expect(from, &[RefKind::Object], "counter transfer origin")?;
+                walk.expect(to, &[RefKind::Object], "counter transfer recipient")?;
+                if let CounterSelection::Chosen { var } = counter {
+                    walk.expect(
+                        &Ref::BoundVar { id: *var },
+                        &[RefKind::CounterKind],
+                        "counter transfer choice",
+                    )?;
+                }
+                Ok(())
+            }
             Verb::RemoveCounters { from, amount, .. } => {
                 if *amount <= Quantity::zero() {
                     return kind("counter removal amount must be positive");
@@ -111,6 +131,31 @@ impl VerbDesc for Counters {
                 Ok(Tiers::EXECUTES)
             }
             (
+                Verb::TransferCounters {
+                    from,
+                    to: Ref::Target { slot },
+                    counter,
+                    ..
+                },
+                None,
+            ) if walk.domain(*slot)?.is_battlefield_permanent()
+                && match from {
+                    Ref::Source => {
+                        walk.env.context != Context::Spell
+                            && walk.env.source_zone == FunctioningZone::Battlefield
+                    }
+                    Ref::Target { slot: other } => walk.domain(*other)?.is_battlefield_permanent(),
+                    _ => false,
+                }
+                && match counter {
+                    CounterSelection::Named(kind) => kind.admitted(),
+                    CounterSelection::Chosen { var } => walk.value_choice == Some(*var),
+                } =>
+            {
+                Ok(Tiers::EXECUTES)
+            }
+            (Verb::TransferCounters { .. }, _) => unaudited("counter transfer operands"),
+            (
                 Verb::RemoveCounters {
                     from,
                     counter,
@@ -148,6 +193,10 @@ impl VerbDesc for Counters {
     fn nested(&self, _walk: &Walk<'_, '_>, verb: &Verb) -> Result<(), KirError> {
         match verb {
             Verb::GiveCounters { .. } => unaudited("keyword action needs a top-level instruction"),
+            Verb::TransferCounters {
+                counter: CounterSelection::Chosen { .. },
+                ..
+            } => Ok(()),
             Verb::RemoveCounters { .. } => unaudited("counter removal needs a direct instruction"),
             _ => nested_default(verb),
         }
@@ -165,6 +214,11 @@ impl VerbDesc for Counters {
             Verb::PutCounters { parts } => {
                 for part in parts {
                     capabilities(&part.counter, &part.amount, out);
+                }
+            }
+            Verb::TransferCounters { counter, .. } => {
+                if let CounterSelection::Named(kind) = counter {
+                    counter_capabilities(kind, out);
                 }
             }
             Verb::RemoveCounters { counter, .. } => counter_capabilities(counter, out),

@@ -75,6 +75,7 @@ pub enum RefKind {
     Number,
     /// CR 608.2d: a value (not an object) a resolution choice named.
     ChosenValue,
+    CounterKind,
     /// CR 105.4, 608.2d: the colors a resolution choice named, read only
     /// through [`ColorsValue::Chosen`].
     ChosenColors,
@@ -2951,7 +2952,13 @@ impl<'a, 'e> Walk<'a, 'e> {
                 {
                     return kind("color choice needs one to five colors");
                 }
+                if matches!(value, ValueDomain::CounterKind)
+                    && !matches!(body.as_ref(),Node::Do(Verb::TransferCounters {counter:CounterSelection::Chosen{var:read},..}) if read==var)
+                {
+                    return unaudited("counter kind needs one transfer");
+                }
                 let bound = match value {
+                    ValueDomain::CounterKind => RefKind::CounterKind,
                     ValueDomain::Colors { .. } => RefKind::ChosenColors,
                     _ => RefKind::ChosenValue,
                 };

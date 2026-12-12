@@ -556,7 +556,8 @@ impl Strategy<'_> {
             (
                 Reason::ChooseValue {
                     kind:
-                        mtg_contracts::kir::ValueKind::CardType
+                        mtg_contracts::kir::ValueKind::CounterKind
+                        | mtg_contracts::kir::ValueKind::CardType
                         | mtg_contracts::kir::ValueKind::Instruction
                         | mtg_contracts::kir::ValueKind::Vote,
                 },

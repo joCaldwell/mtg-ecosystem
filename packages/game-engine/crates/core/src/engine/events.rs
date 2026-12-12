@@ -610,6 +610,7 @@ enum BatchAuthority<'a> {
     CounterStackObject,
     ResolveManaProduction,
     ActivateMana(Option<&'a ManaActivationReceipt>),
+    TransferCounters,
     PlaceCounters,
     PlaceMainPhaseLore,
     BoundPayment(&'a [Option<activation_payment::BoundCostTerm>]),

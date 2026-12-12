@@ -200,6 +200,7 @@ fn viewer_candidate(
             },
         },
         Candidate::CreatureType { kind } => Candidate::CreatureType { kind },
+        Candidate::CounterKind { counter } => Candidate::CounterKind { counter },
         Candidate::CardType { kind } => Candidate::CardType { kind },
         Candidate::Instruction { index } => Candidate::Instruction { index },
         Candidate::Color { color } => Candidate::Color { color },

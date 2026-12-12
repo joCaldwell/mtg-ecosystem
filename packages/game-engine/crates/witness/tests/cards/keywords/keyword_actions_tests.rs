@@ -65,6 +65,17 @@ fn object_keyword_actions() {
             "ctr 0:+1=1; zone 1=G0; hand 0=1",
         ),
         (
+            "an illegal destination leaves the original counter on the artifact",
+            &[
+                record!("10d366cb-b92f-401c-a88e-60b267bd8ae5"),
+                record!("d27bb97d-286b-4947-8d7b-443e4df93319"),
+                record!("837182db-1bf3-4a2c-bd01-1af9d9873561"),
+            ],
+            "any; 0H Weapon Rack; 0B Island*6; 0B Nesting Grounds; 0B Grizzly Bears; 0H Unsummon; libs Forest*8",
+            "play 0 pay=1..=4; act 7; t 0 | 8; pay 5; cast 9; t 8; pay 6; settle",
+            "zone 8=H0; ctr 0:+1=3",
+        ),
+        (
             "double reads each prior balance before the batch",
             &[
                 record!("7bd36106-04fe-481f-b16e-e076dcbb183b"),

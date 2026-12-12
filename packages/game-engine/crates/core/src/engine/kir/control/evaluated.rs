@@ -153,6 +153,9 @@ pub(super) enum StepProgress {
         sources: Vec<ObjectId>,
         recipients: Vec<DamageRow>,
     },
+    Transfer {
+        transfer: Box<CounterTransfer>,
+    },
     /// CR 122.6, 608.2c: the step's one counter placement is being
     /// committed. Each part's amount and recipients (in part order) were
     /// read once at first read. Existing counters (CR 701.34a) are one part

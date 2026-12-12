@@ -871,8 +871,10 @@ fn validate_resolving_children(
     {
         return Err("snapshot resolving invocation invariant".into());
     }
-    for (instruction, outcome) in program.instructions.iter().zip(&frame.outcomes) {
-        txn.validate_counter_outcome(frame, instruction, outcome)?;
+    for (cursor, (instruction, outcome)) in
+        program.instructions.iter().zip(&frame.outcomes).enumerate()
+    {
+        txn.validate_counter_outcome(frame, cursor as u32, instruction, outcome)?;
         if matches!(
             instruction.verb(),
             Some(mtg_contracts::kir::Verb::Move {

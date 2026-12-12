@@ -916,6 +916,16 @@ fn candidate_label(
             (Zone::Stack, _) => "Put on the stack".into(),
         },
         Candidate::CreatureType { kind } => kind.name().into(),
+        Candidate::CounterKind { counter } => {
+            use mtg_contracts::kir::CounterKind;
+            match counter {
+                CounterKind::PlusOnePlusOne => "+1/+1".into(),
+                CounterKind::MinusOneMinusOne => "-1/-1".into(),
+                CounterKind::Named { name } => name.clone(),
+                CounterKind::Keyword { keyword } => format!("{keyword:?}"),
+                _ => format!("{counter:?}"),
+            }
+        }
         Candidate::CardType { kind } => kind.name().into(),
         Candidate::Instruction { index } => txn
             .instruction_option_label(*index)

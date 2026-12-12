@@ -160,3 +160,59 @@ pub(super) fn remove(
         amount,
     }))
 }
+
+/// CR 122.5: a named kind transfers directly. An unspecified kind is
+/// chosen from the first permanent's movable balances as this resolves.
+pub(super) fn transfer(
+    cx: &mut StepCx<'_>,
+    e: &ast::EffectMoveCounters,
+) -> Result<Instruction, Failure> {
+    use ast::ObjectFilterCounterConstraintsItemCounter as Kind;
+    use kir::{CounterSelection, Node};
+    uncounted(cx)?;
+    let ast::CostRemoveCountersCount::Amount(count) = &*e.count else {
+        return Err(step("move-counters", "count"));
+    };
+    let amount = fixed_positive_amount(count)?;
+    let from = if cx.context != Context::Spell && crate::references::names_source(&e.from) {
+        Ref::Source
+    } else if matches!(&*e.from, ast::ObjectRef::Target(_)) {
+        Ref::Target {
+            slot: printed_target(cx, &e.from, TargetRequirement::Permanent)?,
+        }
+    } else {
+        return Err(step("move-counters", "from"));
+    };
+    let to = Ref::Target {
+        slot: printed_target(cx, &e.to, TargetRequirement::Permanent)?,
+    };
+    match &*e.counter {
+        Kind::CounterSpec(spec) => Ok(cx.act(Verb::TransferCounters {
+            from,
+            to,
+            amount,
+            counter: CounterSelection::Named(object_counter_kind(&spec.r#type)?),
+        })),
+        Kind::Any => {
+            let var = cx.vars.bind().id();
+            Ok(Instruction::Kernel {
+                source_block: cx.source_block,
+                node: Node::Choose {
+                    var,
+                    chooser: kir::ChoiceBy::Decision {
+                        player: PlayerExpr::you(cx.context),
+                    },
+                    domain: kir::ChoiceDomain::Value {
+                        kind: kir::ValueDomain::CounterKind,
+                    },
+                    body: Box::new(Node::Do(Verb::TransferCounters {
+                        from,
+                        to,
+                        amount,
+                        counter: CounterSelection::Chosen { var },
+                    })),
+                },
+            })
+        }
+    }
+}
