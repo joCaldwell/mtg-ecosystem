@@ -218,6 +218,14 @@
   --r-dialog: 18px;
   --r-toast: 22px;
   --r-pill: 999px;
+  /* Nested corners stay concentric: a pill inset in a padded, bordered
+     track is the track's radius less the inset; a ring drawn outside art
+     is the art's radius plus the gap. */
+  --r-inner: calc(var(--r-xl) - var(--s-1) - 1px);
+  --r-ring: calc(var(--r-lg) + var(--s-2));
+  /* A container that clips art has no border, so its background never
+     shows as a ring round the art; forced colours give it one (base.css). */
+  --clip-border: 0;
 
   /* Control and row heights. Buttons, and the text fields beside them, are
      taller than other controls. */

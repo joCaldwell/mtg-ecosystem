@@ -150,19 +150,7 @@ impl Walk<'_, '_> {
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
-            } => {
-                let mut filter =
-                    self.without_source_exclusion(&self.battlefield_set_history(filter)?)?;
-                // The evaluated set reader resolves these top-level relations
-                // before applying its ordinary battlefield query.
-                filter.0.retain(|atom| {
-                    !matches!(atom, Atom::ControlledBy { player }
-                        if self.supplies_event_player(player)
-                            || matches!(player, PlayerExpr::Is { who: Ref::Target { slot } }
-                                if matches!(self.domain(*slot), Ok(TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer))))
-                });
-                Self::audited_filter(&ZoneExpr::Battlefield, &filter)
-            }
+            } => self.resolving_board_filter(&self.battlefield_set_history(filter)?, false, &[]),
             _ => unaudited("tap status needs a battlefield permanent set"),
         }
     }

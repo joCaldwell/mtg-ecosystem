@@ -133,7 +133,7 @@ pub(super) fn as_long_as(
 
 fn objects(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<SetExpr, Failure> {
     if is_set(what) {
-        return lower_board_set(what, cx.context);
+        return referent::board_set(cx, what);
     }
     if crate::references::names_source(what) && cx.context != Context::Spell {
         return Ok(SetExpr::source());

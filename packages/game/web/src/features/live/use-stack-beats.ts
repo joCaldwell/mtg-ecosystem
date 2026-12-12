@@ -373,7 +373,8 @@ class Effects {
 class Run {
   private timers = new Map<ReturnType<typeof setTimeout>, () => void>();
   private stopped = false;
-  constructor(private readonly fx: Effects) {}
+  private readonly fx: Effects;
+  constructor(fx: Effects) { this.fx = fx; }
   wait(ms: number): Promise<void> {
     if (this.stopped) return new Promise(() => {});
     if (ms < 1) return Promise.resolve();
