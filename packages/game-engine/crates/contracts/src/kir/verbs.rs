@@ -171,6 +171,9 @@ pub enum Destination {
         /// placed with its own entry counters.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         counters: Vec<EntryCounter>,
+        /// CR 508.4: the entrant enters attacking.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attacking: Option<AttackEntry>,
         /// CR 701.40a, 708.2a: the entrant is manifested, entering face down
         /// as a 2/2 creature its controller may turn face up for its mana
         /// cost if it is a creature card (CR 701.40b).
@@ -182,6 +185,26 @@ pub enum Destination {
         haste: bool,
         exile_on_leave: bool,
     },
+}
+
+/// CR 508.4: what a creature put onto the battlefield attacking attacks.
+/// CR 506.3, 508.4a-b: an entrant that can't attack it (not a creature,
+/// not the attacking player's, outside combat, or a defender gone) enters
+/// but never attacks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "attack", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AttackEntry {
+    /// Its controller chooses a defending player or a planeswalker one
+    /// controls as it enters.
+    #[serde(deserialize_with = "no_operands")]
+    Chosen,
+    /// The player `player` names ("attacking that player").
+    Player { player: Ref },
+    /// The player or planeswalker `object` was attacking when a cost moved
+    /// it, read from the paid-cost facts (CR 702.49c); none if it was not
+    /// attacking anything (CR 506.4c) or that defender is gone (CR 508.4a,
+    /// 506.3c).
+    SameAs { object: Ref },
 }
 
 impl Destination {
@@ -329,16 +352,30 @@ pub enum PlayerCounterKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "token", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TokenSpec {
-    /// CR 111.3-111.4: a creature token with exactly these characteristics.
-    Creature { spec: CreatureToken },
-    /// CR 111.10: a predefined token.
-    Predefined { kind: PredefinedToken },
-    /// CR 111.1, 707.2: a token that's a copy of one token on the
-    /// battlefield, read as the step is performed. Its copiable values
-    /// are the original's definition; counters, status and other
-    /// effects are not copied. An original that has left is not copied
-    /// (CR 608.2b).
-    Copy { original: Ref },
+    /// CR 111.3-111.4, 111.10: a token with exactly this recipe's
+    /// characteristics; a predefined token's row, as its effect modified it.
+    Recipe(TokenRecipe),
+    /// CR 111.1, 707.2: a token that's a copy of the object `original`
+    /// names on the battlefield, read once as the step is performed, or
+    /// as it last existed once it has left (CR 400.7, 608.2h). Its
+    /// copiable values are the original's, with `exceptions` (CR 707.9);
+    /// counters, status and other effects are not copied.
+    Copy {
+        original: Ref,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        exceptions: Vec<CopyException>,
+    },
+}
+
+impl TokenSpec {
+    /// CR 111.1, 608.2h: whether `created`, a created token's saved spec,
+    /// is one this spec made ([`TokenRecipe::made`]).
+    pub fn made(&self, created: &Self) -> bool {
+        match (self, created) {
+            (Self::Recipe(recipe), Self::Recipe(created)) => recipe.made(created),
+            _ => self == created,
+        }
+    }
 }
 
 /// CR 613.1: the layer a continuous change applies in.
@@ -482,6 +519,17 @@ pub enum CopyException {
     },
     /// CR 707.9a: the copy also has these keyword abilities.
     Keywords { keywords: Vec<KeywordAbility> },
+    /// CR 707.9b, 205.3d: the copy also has these subtypes "in addition
+    /// to its other types"; each joins only an object of its correlated
+    /// card type, so a type-defining ability is still copied (CR 707.9d).
+    Subtypes { add: Vec<String> },
+    /// CR 707.9b, 707.9d: the copy's base power and toughness are these
+    /// constants, and a characteristic-defining ability of the original
+    /// that defines them is not copied.
+    BasePowerToughness {
+        power: Quantity,
+        toughness: Quantity,
+    },
 }
 
 impl CopyException {
@@ -502,7 +550,23 @@ impl CopyException {
                         .all(|kind| !matches!(kind, CardKind::Instant | CardKind::Sorcery))
             }
             Self::Keywords { keywords } => crate::supported_temporary_keywords(keywords),
+            Self::Subtypes { add } => {
+                !add.is_empty()
+                    && add.iter().enumerate().all(|(i, subtype)| {
+                        super::subtype_card_type(subtype).is_some() && !add[..i].contains(subtype)
+                    })
+            }
+            Self::BasePowerToughness { power, toughness } => {
+                !power.is_negative() && !toughness.is_negative()
+            }
         }
+    }
+
+    /// CR 707.9d: whether this exception sets the copy's power and
+    /// toughness, so the original's defining ability for them is not
+    /// copied.
+    pub fn sets_power_toughness(&self) -> bool {
+        matches!(self, Self::BasePowerToughness { .. })
     }
 }
 
@@ -1342,6 +1406,9 @@ pub enum Verb {
         /// CR 111.1, 614.1c: the tokens enter tapped.
         #[serde(default, skip_serializing_if = "is_false")]
         tapped: bool,
+        /// CR 508.4: the tokens enter attacking.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attacking: Option<AttackEntry>,
     },
     /// CR 701.17.
     Mill {

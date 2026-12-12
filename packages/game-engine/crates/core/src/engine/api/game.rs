@@ -225,6 +225,7 @@ impl RulesTxn {
                 graveyards: graveyards.into(),
                 combat: vec![],
                 combat_declared: false,
+                combat_entrants: false,
                 combat_defenders: vec![],
                 damage_choices: BTreeMap::new(),
                 defender_damage_choices: BTreeMap::new(),

@@ -1335,6 +1335,7 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         | Atom::Tapped
         | Atom::Untapped
         | Atom::Attacking
+        | Atom::Unblocked
         | Atom::Blocking
         | Atom::Token
         | Atom::NotToken => true,
@@ -1474,7 +1475,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         Atom::AnyOf { alternatives } => {
             !alternatives.is_empty() && alternatives.iter().all(|p| cda_pred(p, battlefield))
         }
-        Atom::Attacking
+        Atom::Attacking | Atom::Unblocked
         | Atom::Blocking
         | Atom::Power { .. }
         | Atom::Toughness { .. }
@@ -1703,6 +1704,7 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::Tapped
         | Atom::Untapped
         | Atom::Attacking
+        | Atom::Unblocked
         | Atom::Blocking
         | Atom::Token
         | Atom::NotToken

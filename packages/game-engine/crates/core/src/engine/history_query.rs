@@ -329,6 +329,19 @@ impl HistoryLedger {
         })
     }
 
+    /// CR 608.2h, 603.10a: `object` as it last existed on the battlefield,
+    /// in this turn's or the previous turn's rows.
+    pub(super) fn departed_object(&self, object: ObjectId) -> Option<&HistoryAppearance> {
+        self.records.iter().rev().find_map(|row| match &row.fact {
+            HistoryFact::Moved {
+                from: Some(Zone::Battlefield),
+                appearance,
+                ..
+            } if appearance.object == Some(object) => Some(&**appearance),
+            _ => None,
+        })
+    }
+
     /// CR 400.7j: public confirmation of one exact successor, optionally
     /// tied to the occurrence retained by a resolving step.
     pub(super) fn confirms_entry(

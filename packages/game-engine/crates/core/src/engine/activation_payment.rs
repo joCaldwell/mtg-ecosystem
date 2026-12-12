@@ -207,7 +207,10 @@ fn check_cost_term(
             cost: ObjectCost::Source { action },
         } => {
             let allowed = match *action {
-                ChosenCostAction::Discard => txn.hand_activation_source_payable(player, source),
+                // CR 602.2a, 702.49a: a hand card discards or reveals itself.
+                ChosenCostAction::Discard | ChosenCostAction::Reveal => {
+                    txn.hand_activation_source_payable(player, source)
+                }
                 ChosenCostAction::EXILE_FROM_GRAVEYARD => {
                     txn.graveyard_activation_source_payable(player, source)
                 }
@@ -215,7 +218,6 @@ fn check_cost_term(
                     .current(source)
                     .is_ok_and(|o| o.present_on_battlefield() && o.controller == player),
                 ChosenCostAction::Exile { .. }
-                | ChosenCostAction::Reveal
                 | ChosenCostAction::ReturnToHand
                 | ChosenCostAction::Tap => false,
             };
@@ -980,6 +982,10 @@ fn complete_stack_payment(
         }
         _ => vec![],
     };
+    let attacks = match chosen {
+        Some((term, _)) => txn.chosen_cost_attacks(&term.selected),
+        None => vec![],
+    };
     let occurrences = payment.settle(txn, order)?;
     if let Some(removal) = &stack.counter_removal
         && removal.count > Quantity::zero()
@@ -1030,7 +1036,7 @@ fn complete_stack_payment(
                     .cloned(),
             );
         }
-        txn.record_chosen_payment(receipts, tap_facts)?;
+        txn.record_chosen_payment(receipts, tap_facts, &attacks)?;
     }
     txn.rules_mut()
         .stack

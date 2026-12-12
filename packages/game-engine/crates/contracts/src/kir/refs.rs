@@ -175,8 +175,9 @@ pub enum Ref {
         step: u32,
         role: StepRole,
     },
-    /// CR 601.2h, 602.2b, 608.2h: the actual single selected object
-    /// sacrificed to pay an activation cost, its payer, or the number paid.
+    /// CR 601.2h, 602.2b, 608.2h: the actual single selected object a cost
+    /// moved (sacrificed, discarded, exiled or returned) or otherwise paid
+    /// with, its payer, or the number paid.
     CostResult {
         role: StepRole,
     },

@@ -159,6 +159,7 @@ impl Walk<'_, '_> {
             Destination::Battlefield {
                 controller,
                 counters,
+                attacking,
                 face_down,
                 ..
             } => {
@@ -169,6 +170,7 @@ impl Walk<'_, '_> {
                     return unaudited("face-down entry");
                 }
                 self.player(controller)?;
+                self.attack_entry(attacking.as_ref())?;
                 counters
                     .iter()
                     .try_for_each(|entry| self.amount(&entry.amount))
@@ -190,6 +192,9 @@ impl Walk<'_, '_> {
     }
 
     fn audit_move(&self, what: &SetExpr, to: &Destination) -> Result<Tiers, KirError> {
+        if let Destination::Battlefield { attacking, .. } = to {
+            self.audit_attack_entry(attacking.as_ref())?;
+        }
         // CR 701.40a: only a member of an unshown manifested prefix enters
         // face down, under the manifesting player's control.
         if let Destination::Battlefield {
@@ -278,7 +283,9 @@ impl Walk<'_, '_> {
             ) if self.env.context == Context::Activated => Ok(Tiers::EXECUTES),
             // CR 113.6m, 400.7, 110.2a: an ability functioning from its
             // card's graveyard moves that card, as the same object, to its
-            // owner's hand or onto the battlefield under its controller.
+            // owner's hand or onto the battlefield under its controller;
+            // one functioning from its hand puts it onto the battlefield
+            // (CR 702.49a).
             (
                 SetExpr::One {
                     object: Ref::Source,
@@ -294,8 +301,10 @@ impl Walk<'_, '_> {
                     counters,
                     ..
                 },
-            ) if self.env.source_zone == FunctioningZone::Graveyard
-                && controller.is_you()
+            ) if matches!(
+                self.env.source_zone,
+                FunctioningZone::Graveyard | FunctioningZone::Hand
+            ) && controller.is_you()
                 && counters.is_empty() =>
             {
                 Ok(Tiers::EXECUTES)
