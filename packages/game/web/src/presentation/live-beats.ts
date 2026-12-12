@@ -21,6 +21,10 @@ export interface StackBeat {
   readonly key: string;
   /** The stack while it plays, bottom first. */
   readonly stack: readonly PlayCard[];
+  /** The object on top as it starts: the one the seats passed on. */
+  readonly top: string | null;
+  /** It opens with an object the table has not shown yet: that arrives first. */
+  readonly arrives: boolean;
   /** Once its object has gone, then once what it caused has landed (new
    * triggers drop in after deaths settle, CR 117.5). */
   readonly after: readonly PlayCard[];
@@ -64,8 +68,8 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
   const start = (handle: string | null, fills: readonly number[]): Draft => {
     close();
     const seat = handle ? controller(handle) : undefined;
-    return open = { key: `${key}:${beats.length}`, handle, stack: [...cur], after: [...cur], settled: [], passed, fills, holder, departing: null, lands: [],
-      own: seat === seatHandle(viewer), passes: false };
+    return open = { key: `${key}:${beats.length}`, handle, stack: [...cur], top: cur.at(-1)?.id ?? null, arrives: false, after: [...cur], settled: [], passed, fills, holder,
+      departing: null, lands: [], own: seat === seatHandle(viewer), passes: false };
   };
   const depart = (e: Extract<VisibleTableEvent, { kind: 'departed' }>) => {
     const beat = open && !open.departing && (open.handle === null || open.handle === e.handle) ? open : start(e.handle, []);
@@ -114,34 +118,49 @@ export function stepBeats(key: string, before: { readonly view: View; readonly s
   const now = after.view.passed ?? [];
   if (!events.length && now.length > passed.length && before.stack.map((c) => c.id).join() === after.stack.map((c) => c.id).join()) {
     const was = before.view.passed ?? [];
-    beats.push({ key: `${key}:passes`, stack: before.stack, after: after.stack, settled: after.stack, passed: was, fills: now.filter((p) => !was.includes(p)),
+    beats.push({ key: `${key}:passes`, stack: before.stack, top: before.stack.at(-1)?.id ?? null, arrives: false, after: after.stack, settled: after.stack, passed: was, fills: now.filter((p) => !was.includes(p)),
       holder: before.view.priority, departing: null, lands: [], own: false, passes: true });
   }
   return beats;
 }
 
+/** The beats with `arrives` set where one opens on an object `shown` (the
+ * stack on screen) or the beat before it did not hold. */
+export function withArrivals(shown: readonly PlayCard[], beats: readonly StackBeat[]): StackBeat[] {
+  let ids = new Set(shown.map((card) => card.id));
+  return beats.map((beat) => {
+    const arrives = beat.stack.some((card) => !ids.has(card.id));
+    ids = new Set(beat.settled.map((card) => card.id));
+    return arrives ? { ...beat, arrives } : beat;
+  });
+}
+
 /** The stack header's dots: each live seat in priority order from the
- * active player (CR 117.3a, the engine's turn order), filled once it passed. */
+ * active player (CR 117.3a, the engine's turn order), filled once it passed;
+ * `hosted`: the viewer's pass was the host's, as they never saw the object. */
 export function stackDots(view: Pick<View, 'live_turn_order' | 'active' | 'viewer' | 'priority'>, tones: ReadonlyMap<number, number>,
-  passed: readonly number[], holder: number | null): PlayStackDot[] {
+  passed: readonly number[], holder: number | null, hosted = false): PlayStackDot[] {
   const order = view.live_turn_order, at = view.active === null ? -1 : order.indexOf(view.active);
   const seats = at < 0 ? order : [...order.slice(at), ...order.slice(0, at)];
   return seats.map((player) => ({ seat: seatHandle(player), name: player === view.viewer ? 'You' : `Seat ${player + 1}`,
-    tone: player === view.viewer ? 0 : tones.get(player) ?? 0, passed: passed.includes(player), holding: holder === player }));
+    tone: player === view.viewer ? 0 : tones.get(player) ?? 0, passed: passed.includes(player), holding: holder === player,
+    ...(hosted && player === view.viewer && passed.includes(player) ? { hosted } : {}) }));
 }
 
 /** Resolution speed: Instant plays no beats. */
 export type BeatSpeed = 'instant' | 'normal' | 'slow';
 
-/** A beat's phases in ms at a speed (design E): dots 80ms apart (200 for a
- * run of host passes), an exception's tag 650ms (400 still with reduced
- * motion), the flight, then the landing. Opponents' beats about 700ms,
- * the viewer's 450. */
+/** A beat's phases in ms at a speed (design E): an arriving object's slide
+ * onto the stack (320ms, PlayStack's), dots 80ms apart (200 for a run of
+ * host passes), an exception's tag 650ms (400 still with reduced motion),
+ * the flight, then the landing. Opponents' beats about 700ms, the viewer's 450. */
 export function beatPhases(beat: StackBeat, speed: BeatSpeed, reduced: boolean) {
-  const base = (beat.own ? 450 : 700) * (speed === 'slow' ? 1.75 : 1);
+  const slow = speed === 'slow' ? 1.75 : 1;
+  const base = (beat.own ? 450 : 700) * slow;
   const fresh = beat.fills.filter((p) => !beat.passed.includes(p)).length;
   const tagged = beat.departing?.outcome === 'countered' || beat.departing?.outcome === 'fizzled';
   return {
+    arrive: beat.arrives && !reduced ? 320 * slow : 0,
     dot: reduced ? 0 : beat.passes ? 200 : 80, dots: fresh,
     tag: tagged ? reduced ? 400 : 650 * (speed === 'slow' ? 1.5 : 1) : 0,
     fly: beat.departing && !reduced ? base * .45 : 0,
@@ -150,5 +169,20 @@ export function beatPhases(beat: StackBeat, speed: BeatSpeed, reduced: boolean) 
 }
 export function beatLength(beat: StackBeat, speed: BeatSpeed, reduced: boolean): number {
   const p = beatPhases(beat, speed, reduced);
-  return p.dot * p.dots + p.tag + p.fly + p.land;
+  return p.arrive + p.dot * p.dots + p.tag + p.fly + p.land;
+}
+
+/** How long the queued beats may still play once a decision of the viewer's
+ * is waiting, its controls held meanwhile. Objects the viewer had a decision
+ * on (`seen`) were seen arriving: 250ms. Any other, passed by the host or the
+ * bots in one go, was not: at speed, within 1.5s for the first such object
+ * and 0.6s for each further one, at most 3s (Slow 1.75 times). A trigger's
+ * whole beat at Normal (arrive 320, three host-pass dots 600, flight and
+ * landing 525) is about 1.45s; 0.6s still shows a resolution's flight and
+ * landing; 3s bounds a long chain. */
+export function decisionBudget(queue: readonly StackBeat[], seen: ReadonlySet<string>, speed: BeatSpeed, reduced: boolean): number {
+  const unseen = new Set(queue.flatMap((beat) => beat.top !== null && !seen.has(beat.top) ? [beat.top] : []));
+  if (!unseen.size) return 250;
+  const cap = Math.min(3000, 1500 + 600 * (unseen.size - 1)) * (speed === 'slow' ? 1.75 : 1);
+  return Math.min(cap, queue.reduce((sum, beat) => sum + beatLength(beat, speed, reduced), 0));
 }

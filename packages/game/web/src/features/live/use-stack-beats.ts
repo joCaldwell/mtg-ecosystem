@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { decodeHandles, type PlayCard, type PlayStackDot } from '@multiverse/game-ui';
 import { counterName } from '../../decisions/titles.ts';
 import type { TrailStep } from '../../session/read-state.ts';
-import { beatLength, beatPhases, stackDots, stepBeats, type BeatLanding, type BeatSpeed, type StackBeat } from '../../presentation/live-beats.ts';
+import { beatLength, beatPhases, decisionBudget, stackDots, stepBeats, withArrivals, type BeatLanding, type BeatSpeed, type StackBeat } from '../../presentation/live-beats.ts';
 import { seatHandle, type View } from '../../presentation/live-play.ts';
 import styles from './StackBeats.module.css';
 
@@ -20,15 +20,14 @@ const untagged = (stack: readonly PlayCard[]): readonly PlayCard[] => stack.map(
 });
 const opening = (beat: StackBeat): Shown => ({ stack: untagged(beat.stack), passed: beat.passed, holder: beat.holder });
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-/** A decision of the viewer's compresses what is left to this. */
-const DECISION_MS = 250;
 
 /** Replays the published events of each new view on the live stack (design
  * E): the dots fill, an exception's tag holds, the top flies to where it
  * went and what it did lands. Cosmetic only: the table, the bar and every
  * input already follow the latest view; only the stack section and its
  * dots lag while a beat plays, and the board's new objects wait hidden for
- * their landing. Esc skips to now. */
+ * their landing. A decision of the viewer's holds its controls while what
+ * is left plays within `decisionBudget`. Esc or `skip` goes to now. */
 export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours, objects }: {
   readonly scope: RefObject<HTMLElement | null>;
   readonly trail: readonly TrailStep[];
@@ -42,7 +41,13 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
   /** A table object by handle, for a token's name on a seat chip. */
   readonly objects: ReadonlyMap<string, PlayCard>;
 }): {
-  readonly stack: readonly PlayCard[] | null; readonly dots: readonly PlayStackDot[]; readonly hurried: boolean;
+  readonly stack: readonly PlayCard[] | null; readonly dots: readonly PlayStackDot[];
+  /** A decision of the viewer's waits for the beats: its controls hold. */
+  readonly hurried: boolean;
+  /** The objects whose beats are still to play or playing. */
+  readonly pending: ReadonlySet<string>;
+  /** To now, as Esc. */
+  readonly skip: () => void;
   /** Life changes still to land, by seat handle: the chips show the total from before them. */
   readonly owed: ReadonlyMap<string, number>;
 } {
@@ -61,10 +66,12 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
       return before && after && step.events.length + (step.observation.view.passed?.length ?? 0) > 0
         ? stepBeats(step.cursor, { view: prev.observation.view, stack: before }, { view: step.observation.view, stack: after }, step.events) : [];
     });
+    const onScreen = state.queue.at(-1)?.settled ?? (from < 0 ? null : stackAt(trail[from]!)) ?? [];
+    const arriving = withArrivals(onScreen, beats);
     // What leaves the board is gone once this view commits: keep a copy now.
-    if (beats.length && scope.current) fx.current.capture(scope.current, beats);
+    if (arriving.length && scope.current) fx.current.capture(scope.current, arriving);
     now = snap ? { seen: last, queue: [], shown: null, fresh: [], ...(state.queue.length ? { dropped: true as const } : {}) }
-      : { seen: last, queue: [...state.queue, ...beats], shown: state.shown ?? (beats[0] ? opening(beats[0]) : null), fresh: beats };
+      : { seen: last, queue: [...state.queue, ...arriving], shown: state.shown ?? (arriving[0] ? opening(arriving[0]) : null), fresh: arriving };
     setState(now);
   }
   // New objects wait hidden for their landing, from the first paint.
@@ -75,10 +82,17 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
   }, [now.seen]);
   // Instant chosen mid-queue: to now.
   useEffect(() => { if (speed === 'instant' && state.queue.length) { fx.current!.skip(); setState((s) => ({ ...s, queue: [], shown: null })); } }, [speed]);
-  // A decision of the viewer's: what is left plays within 250ms.
+  // Objects on top while the viewer had a decision: they saw those arrive.
+  const seen = useRef(new Set<string>());
+  const onTop = view.stack.at(-1), topId = onTop?.handle ?? onTop?.spell;
+  if (yours && topId) seen.current.add(topId);
+  // A decision of the viewer's: what is left plays within its budget.
   const deadline = useRef<number | null>(null);
   const asked = useRef(yours);
-  if (yours !== asked.current) { asked.current = yours; deadline.current = yours && pending ? performance.now() + DECISION_MS : null; }
+  if (yours !== asked.current) {
+    asked.current = yours;
+    deadline.current = yours && pending ? performance.now() + decisionBudget(now.queue, seen.current, speed, reducedMotion()) : null;
+  }
   if (!pending) deadline.current = null;
   // The phase already waiting ends now; the rest is paced to the deadline.
   useEffect(() => { if (deadline.current !== null) fx.current!.hurry(); }, [yours]);
@@ -92,10 +106,11 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
     const show = (shown: Partial<Shown>) => setState((s) => s.queue[0]?.key === beat.key ? { ...s, shown: { ...s.shown ?? opening(beat), ...shown } } : s);
     const reduced = reducedMotion();
     const phases = beatPhases(beat, latest.current.speed, reduced);
-    // Above three queued, twice as fast; a decision of the viewer's fits what is left in its deadline.
+    // Above three resolutions queued, twice as fast; a decision of the
+    // viewer's fits what is left in its deadline.
     const pace = () => {
       const { queue, speed: pace } = latest.current;
-      let k = queue.length > 3 ? .5 : 1;
+      let k = queue.filter((b) => b.departing).length > 3 ? .5 : 1;
       if (deadline.current !== null) {
         const left = queue.reduce((sum, b) => sum + beatLength(b, pace, reduced), 0);
         k = Math.min(k, Math.max(0, deadline.current - performance.now()) / Math.max(1, left));
@@ -103,6 +118,8 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
       return k;
     };
     void (async () => {
+      // The arriving object slides onto the stack (PlayStack) first.
+      await run.wait(phases.arrive * pace());
       const filled = [...beat.passed];
       for (const player of beat.fills) {
         if (filled.includes(player)) continue;
@@ -124,6 +141,7 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
     })();
     return () => run.stop();
   }, [playing]);
+  const skip = useRef(() => { fx.current!.skip(); setState((s) => ({ ...s, queue: [], shown: null })); }).current;
   // Esc skips to now, unless something else took it first (an overlay
   // closing). It never takes Esc from what follows: a cast or payment
   // still backs out on the same press.
@@ -132,8 +150,7 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented
         || (e.target as Element)?.closest?.('input, textarea, [contenteditable], dialog, [role="menu"], [popover], [data-play-overlay]')) return;
-      fx.current!.skip();
-      setState((s) => ({ ...s, queue: [], shown: null }));
+      skip();
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
@@ -148,10 +165,14 @@ export function useStackBeats({ scope, trail, stackAt, view, tones, speed, yours
     });
     return sums;
   }, [now.queue, shown?.landed]);
+  const pendingIds = useMemo(() => new Set(now.queue.flatMap((beat) => beat.top === null ? [] : [beat.top])), [now.queue]);
+  // The viewer's filled dot on an object they never saw is the host's pass:
+  // while a beat plays, the object its dots are for.
+  const top = playing ? now.queue[0]!.top : topId;
   return {
-    owed,
+    owed, skip, pending: pendingIds,
     stack: playing && shown ? shown.stack : null,
-    dots: stackDots(view, tones, playing && shown ? shown.passed : view.passed ?? [], playing && shown ? shown.holder : view.priority),
+    dots: stackDots(view, tones, playing && shown ? shown.passed : view.passed ?? [], playing && shown ? shown.holder : view.priority, !!top && !seen.current.has(top)),
     hurried: !!playing && deadline.current !== null,
   };
 }

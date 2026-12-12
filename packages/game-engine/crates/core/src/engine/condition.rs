@@ -419,6 +419,13 @@ impl Walk<'_, '_, '_> {
                 .map(|facts| facts.counter_balance(counter.as_ref()));
             return self.departure_value(&Bound::Count, value);
         }
+        if let CondCtx::Trigger(read) = self.ctx
+            && amount.is_announced_x()
+        {
+            // CR 107.3m, 603.4: both reads see the same entry's X.
+            let value = super::kir::entry_x(self.txn, read.source, read.witness)?;
+            return self.departure_value(&Bound::Any, value);
+        }
         let bound = Bound::of_amount(amount);
         self.value(&bound, |walk| walk.read_amount(amount))
     }

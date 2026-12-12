@@ -12,6 +12,7 @@ use chosen_sacrifice::ChosenSacrifice;
 mod query;
 mod resolve;
 use activation_payment::{BoundPayment, refresh_order, validate_order_representative};
+use mtg_contracts::CounterMana;
 use mtg_contracts::kir::{Amount, Node, Ref, SetExpr, Verb};
 
 fn is_zero(n: &u32) -> bool {
@@ -54,8 +55,6 @@ struct ManaOrder {
     spending: BTreeMap<Color, Quantity>,
     restricted: Vec<RestrictedMana>,
     selected: Vec<ObjectId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    counter_count: Option<Quantity>,
     order: Option<Vec<u8>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +79,10 @@ pub struct ManaActivation {
     /// The announced alternative of each printed hybrid symbol, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hybrid: Vec<HybridPayment>,
+    /// CR 601.2b, 602.2b: the announced number of counters to remove, from
+    /// the counter announcement on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    counter_count: Option<Quantity>,
     /// CR 601.2f, 602.2b, 605.1a: the statics' changes to a priced ability,
     /// locked as the activation begins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -569,6 +572,11 @@ fn validate_mana_receipt_ability(
 /// The order determines which balance the tap could see. Exact cost events,
 /// forward balances and credited amounts are also authenticated by replay,
 /// including external mana replacements and any triggered mana children.
+/// The paid count, cost events, forward balance and credited colors agree
+/// with the ability's chosen counter removal (CR 601.2b, 601.2h, 602.2b).
+/// With `{T}` the tap's facts see the balance the removal left, if the
+/// removal came first; with a fixed mana cost the spent mana is one more
+/// cost event.
 fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivationReceipt) -> bool {
     let (Some(cost), Some(paid)) = (
         ability.costs.chosen_counter_removal(),
@@ -577,51 +585,69 @@ fn counter_removal_receipt_matches(ability: &ManaAbility, receipt: &ManaActivati
         return ability.costs.chosen_counter_removal().is_none()
             && receipt.counter_removal.is_none();
     };
-    let (Some(colors), Some(tap), Some(tap_facts)) = (
-        ability.production.counter_removal_colors(),
-        &receipt.own_tap,
-        &receipt.own_tap_facts,
-    ) else {
+    let Some(colors) = ability.production.counter_removal_colors() else {
         return false;
     };
+    let tap = match (
+        ability.taps_source(),
+        &receipt.own_tap,
+        &receipt.own_tap_facts,
+    ) {
+        (true, Some(tap), Some(facts)) => Some((tap, facts)),
+        (false, None, None) => None,
+        _ => return false,
+    };
+    let pays_mana = ability.costs.mana().is_some();
+    let spent = !receipt.spent.is_empty() || !receipt.spent_restricted.is_empty();
     let mut balance = receipt.source.counter_balance(Some(&cost.kind));
     if paid.count < *cost.amount.minimum()
         || paid.count > balance
         || receipt.source.controller != receipt.player
         || receipt.source.zone != Zone::Battlefield
-        || receipt.source.tapped
-        || !receipt.spent.is_empty()
-        || !receipt.spent_restricted.is_empty()
+        || (tap.is_some() && receipt.source.tapped)
+        || (spent && !pays_mana)
     {
         return false;
     }
+    let fixed_events = usize::from(tap.is_some()) + usize::from(spent);
     let valid = match &paid.event {
         None => {
             paid.count == Quantity::zero()
                 && receipt.credits.is_empty()
-                && receipt.cost_events.len() == 1
+                && receipt.cost_events.len() == fixed_events
         }
         Some(event) => {
             if paid.count == Quantity::zero()
-                || event.occurrence == tap.occurrence
-                || event.occurrence.batch != tap.occurrence.batch
+                || tap.is_some_and(|(tap, _)| {
+                    event.occurrence == tap.occurrence
+                        || event.occurrence.batch != tap.occurrence.batch
+                })
                 || !receipt.cost_events.contains(event)
-                || receipt.cost_events.len() != 2
+                || receipt.cost_events.len() != fixed_events + 1
             {
                 return false;
             }
-            if event < tap {
+            if tap.is_some_and(|(tap, _)| event < tap) {
                 balance.subtract(&paid.count);
             }
-            // A combination's receipt waits uncredited for its split.
+            // A split or one-color count waits uncredited for its choice.
             receipt.credits.first().map_or(
-                matches!(ability.production, ManaProduction::Combination { .. }),
+                matches!(
+                    ability.production,
+                    ManaProduction::Combination { .. } | ManaProduction::Choose { .. }
+                ),
                 |credit| {
+                    let mut buckets = credit.buckets.iter().map(|b| b.color);
+                    let first = buckets.clone().next();
                     !credit.buckets.is_empty()
-                        && credit.buckets.iter().all(|b| colors.contains(&b.color))
+                        && buckets.all(|color| {
+                            colors.colors().contains(&color)
+                                && (matches!(colors, CounterMana::EachOf(_))
+                                    || Some(color) == first)
+                        })
                 },
             )
         }
     };
-    valid && tap_facts.counter_balance(Some(&cost.kind)) == balance
+    valid && tap.is_none_or(|(_, facts)| facts.counter_balance(Some(&cost.kind)) == balance)
 }

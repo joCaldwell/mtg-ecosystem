@@ -973,7 +973,7 @@ fn could_produce_table(
         for ability in printed_mana(o, definition, &loss).iter().chain(granted) {
             if let Some(colors) = ability.production.counter_removal_colors() {
                 // CR 106.7: the hypothetical type ignores the chosen cost.
-                types.extend(colors);
+                types.extend(colors.colors());
                 continue;
             }
             match &ability.production {
@@ -1206,8 +1206,10 @@ fn departure_stable(ability: &ManaAbility) -> bool {
             | ManaProduction::AnyColor
             | ManaProduction::SourceChosenColor
             | ManaProduction::CommanderColor
-            | ManaProduction::Choose { .. }
             | ManaProduction::ChooseDevotion {} => true,
+            ManaProduction::Choose { amount, .. } => {
+                amount.as_fixed().is_some() || stable_count(amount)
+            }
         }
 }
 
@@ -1361,9 +1363,14 @@ fn plan_quote(
                 };
             for (production, choose_bundle) in productions {
                 let colors = production_colors(catalog, view, &production, view.viewer, Some(o));
-                if colors.is_empty() {
+                // A one-color count read as it resolves offers no amount.
+                let amount = match &production {
+                    ManaProduction::Choose { amount, .. } => amount.as_fixed().cloned(),
+                    _ => Some(1.into()),
+                };
+                let Some(amount) = amount.filter(|_| !colors.is_empty()) else {
                     continue;
-                }
+                };
                 // CR 107.4e, 602.2b: each announcement fixes one cost; the
                 // object is still used at most once.
                 for (cost, hybrid) in hybrid_costs(ability) {
@@ -1373,10 +1380,7 @@ fn plan_quote(
                         ability: Some(identity.clone()),
                         offer: None,
                         handle: &o.handle,
-                        amount: match &production {
-                            ManaProduction::Choose { amount, .. } => amount.clone(),
-                            _ => 1.into(),
-                        },
+                        amount: amount.clone(),
                         land,
                         taps: ability.taps_source(),
                         sacrifices,

@@ -357,7 +357,14 @@ fn mana_production_units(
             }
             // CR 106.1a: N mana of the one chosen color.
             ManaProduction::Choose { amount, .. } => {
-                color.into_iter().map(|c| (c, amount.clone())).collect()
+                let amount = match amount.as_fixed() {
+                    Some(amount) => amount.clone(),
+                    None => read_count(amount)?,
+                };
+                match color {
+                    Some(color) if amount > Quantity::zero() => vec![(color, amount)],
+                    _ => vec![],
+                }
             }
             ManaProduction::Instead { .. } => return Err("nested mana replacement".into()),
             ManaProduction::EventProducedType {} => {
@@ -1214,11 +1221,19 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
             // A lock belongs only to a priced ability and carries no tax.
             || (a.cost_lock.is_some() && a.payment_cost()?.is_none())
             || (a.stage == ManaStage::Order) != a.order.is_some()
+            // CR 601.2b, 601.2g-h: the count is announced first, then a mana
+            // cost (if any) is paid in the ability's own window.
+            || (a.counter_count.is_some()
+                != (a.ability.costs.chosen_counter_removal().is_some()
+                    && a.stage != ManaStage::CounterCount))
             || (a.ability.costs.chosen_counter_removal().is_some()
-                && (!matches!(a.stage, ManaStage::CounterCount | ManaStage::Order)
-                    && !(a.stage == ManaStage::Color
-                        && matches!(a.ability.production, ManaProduction::Combination { .. }))
-                    || !a.receipts.is_empty()))
+                && (!matches!(
+                    a.stage,
+                    ManaStage::CounterCount | ManaStage::Order | ManaStage::Color
+                ) && !(a.payment_cost()?.is_some()
+                    && matches!(a.stage, ManaStage::Payment | ManaStage::Spend))
+                    || (!a.receipts.is_empty()
+                        && (a.stage == ManaStage::CounterCount || a.payment_cost()?.is_none()))))
             || (a.stage == ManaStage::CounterCount && txn.permanent_mana_request(a)?.is_none())
             || (a.stage == ManaStage::TapObject)
                 != (a.ability.costs.chosen().is_some() && a.paid.is_none() && a.order.is_none())
