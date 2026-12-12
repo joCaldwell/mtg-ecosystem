@@ -6,6 +6,7 @@ use mtg_witness::{check, exec, record, run_cases, setup};
 
 const CASTLE_GARENBRIG: &str = record!("de75e5dd-8a52-406c-b55c-96d686885500");
 const OMEN_HAWKER: &str = record!("215fd0b4-5817-4335-a0ed-1694e44bde41");
+const STANDING_STONES: &str = record!("2cc8c24f-cca8-462c-a5ad-1f8662e69a8a");
 
 fn pick(g: &mut Game, expected: &[Candidate<Rules>], choice: Candidate<Rules>) {
     let d = g.req();
@@ -77,6 +78,14 @@ fn mana_base_sources_reversals_and_restricted_mana() {
             "0H Colossal Dreadmaw; 0B Izzet Signet; 0B Forest",
             "cast 0; mana 1.0=0; mana 2; finish; cancel; req",
             "stack=0; zone 0=H0; tap 1=n; tap 2=n; mana 0=-",
+        ),
+        // The Forest's mana paid Standing Stones, which paid life and stays.
+        (
+            "Cancel keeps the Forest feeding a kept ability",
+            &[STANDING_STONES],
+            "life 0=20; 0H Colossal Dreadmaw; 0B Forest; 0B Standing Stones",
+            "cast 0; mana 2.0=4; mana 1; finish; cancel; req",
+            "stack=0; zone 0=H0; tap 1=y; tap 2=y; mana 0=G:1; life 0=19",
         ),
     ]);
 

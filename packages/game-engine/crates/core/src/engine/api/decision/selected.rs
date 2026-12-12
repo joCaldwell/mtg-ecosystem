@@ -206,9 +206,10 @@ fn validate_pending(txn: &RulesTxn, pending: &PendingInput) -> Result<(), String
         validation.rules_mut().frame = txn.saved_frame(*resume)?.clone();
         return validation.validate_pending(pending);
     }
-    let current = txn
+    let mut current = txn
         .frame_decision()?
         .ok_or("no decision for pending answer")?;
+    current.cancel = txn.cancellable()?;
     if current.player != pending.player || pending.player != pending.decision.player {
         return Err("pending decision chooser changed".into());
     }
