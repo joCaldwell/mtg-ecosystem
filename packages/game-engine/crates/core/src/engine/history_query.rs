@@ -1380,7 +1380,10 @@ fn read_history(
         // CR 903.8, 903.3d: one card's casts from the command zone, keyed
         // by card like the tax, whoever cast it.
         if *query == HistoryQuery::source_command_casts() {
-            let card = context.source.ok_or("command casts read without a source")?.card;
+            let card = context
+                .source
+                .ok_or("command casts read without a source")?
+                .card;
             return Ok(rules.commanders.casts_of(card));
         }
         if !query.command_zone_casts() {

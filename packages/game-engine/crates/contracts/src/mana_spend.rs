@@ -91,7 +91,8 @@ impl ManaUnitRule {
             }
         }
         if let Some(
-            ManaSpendEffect::CannotBeCountered { spell } | ManaSpendEffect::EntryCounters { spell, .. },
+            ManaSpendEffect::CannotBeCountered { spell }
+            | ManaSpendEffect::EntryCounters { spell, .. },
         ) = &mut on_spend
         {
             normalize(spell);
@@ -190,7 +191,8 @@ impl ManaUnitRule {
             }
         }
         if let Some(
-            ManaSpendEffect::CannotBeCountered { spell } | ManaSpendEffect::EntryCounters { spell, .. },
+            ManaSpendEffect::CannotBeCountered { spell }
+            | ManaSpendEffect::EntryCounters { spell, .. },
         ) = &mut self.on_spend
         {
             bind_choice(spell, kind);

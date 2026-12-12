@@ -1139,9 +1139,11 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     }
     // CR 106.6a, 614.12: an unevaluated rider amount of an admitted shape,
     // for at least one unit.
-    if entry.mana_entry_counters.iter().any(|row| {
-        row.units <= Quantity::zero() || !ManaUnitRule::entry_amount(&row.amount)
-    }) {
+    if entry
+        .mana_entry_counters
+        .iter()
+        .any(|row| row.units <= Quantity::zero() || !ManaUnitRule::entry_amount(&row.amount))
+    {
         return Err("snapshot entry-counter rider invariant".into());
     }
     txn.validate_paid_chosen_cost(entry)?;

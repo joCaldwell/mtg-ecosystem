@@ -569,7 +569,9 @@ fn entry_counters_rider(rider: &ast::ManaSpendingRiderEntry) -> Result<ManaSpend
         return Err(reject());
     };
     let spell = match purchase {
-        ast::ManaSpendingUse::CastCommander(cast) if matches!(*cast.whose, ast::PlayerRef::You(_)) => {
+        ast::ManaSpendingUse::CastCommander(cast)
+            if matches!(*cast.whose, ast::PlayerRef::You(_)) =>
+        {
             Pred(vec![Atom::CommanderOf {
                 player: kir::PlayerExpr::you(kir::Context::Spell),
             }])
@@ -600,7 +602,8 @@ fn entry_counters_rider(rider: &ast::ManaSpendingRiderEntry) -> Result<ManaSpend
         }
         _ => return Err(reject()),
     }
-    let kind = crate::operands::object_counter_kind(&effect.counter.r#type).map_err(|_| reject())?;
+    let kind =
+        crate::operands::object_counter_kind(&effect.counter.r#type).map_err(|_| reject())?;
     let amount = match effect.count.as_ref() {
         ast::Amount::TimesCast(cast)
             if matches!(cast.what.as_ref(), ast::AmountTimesCastWhat::ObjectRef(what)
