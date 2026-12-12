@@ -30,6 +30,8 @@ export interface PlayStackDot {
   readonly passed: boolean;
   /** Holds priority now. */
   readonly holding: boolean;
+  /** Its pass was the host's, on an object the player never saw: it flashes. */
+  readonly hosted?: boolean;
 }
 
 interface Row { readonly card: PlayCard; readonly ids: readonly string[] }
@@ -101,7 +103,7 @@ export function PlayStack({ zone, order, action, dots, onPoint }: {
   }, [top?.id, Boolean(order)]);
   const compact = rows.length * (ROW_PX + ROW_GAP) > room;
   const all = [...(order?.cards ?? []), ...cards];
-  useFlip(section, all.map((card) => card.id).join(' '), (id) => all.find((card) => card.id === id)?.onStack?.source ?? null);
+  useFlip(section, all.map((card) => card.id).join(' '), (id) => all.find((card) => card.id === id)?.onStack?.source ?? null, top?.id);
   function keyDown(e: KeyboardEvent<HTMLElement>) {
     if (e.defaultPrevented || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
     const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-play-card]')];
@@ -118,8 +120,8 @@ export function PlayStack({ zone, order, action, dots, onPoint }: {
       <h2 className={styles.title}>Stack <span className={styles.count}>{count}</span></h2>
       {dots && dots.length > 0 && <span className={styles.dots} role="img"
         aria-label={`Passed: ${dots.filter((d) => d.passed).map((d) => d.name).join(', ') || 'nobody'}`}>
-        {dots.map((d) => <i key={d.seat} className={styles.pass} style={seatStyle(d.tone)} title={d.name}
-          data-passed={d.passed || undefined} data-holding={d.holding || undefined} />)}
+        {dots.map((d) => <i key={d.seat} className={styles.pass} style={seatStyle(d.tone)} title={d.hosted ? `${d.name} (passed by the host)` : d.name}
+          data-passed={d.passed || undefined} data-holding={d.holding || undefined} data-hosted={d.hosted || undefined} />)}
       </span>}
       {action}
     </header>
@@ -246,8 +248,9 @@ function OrderList({ order }: { order: PlayStackOrder }) {
 }
 
 /** Rows glide to their new places; a new object slides in, from its source
- * on the board when that is in view. Nothing moves with reduced motion. */
-function useFlip(scope: RefObject<HTMLElement | null>, order: string, sourceOf: (id: string) => string | null) {
+ * on the board when that is in view, the section's first top too (`lead`).
+ * Nothing moves with reduced motion. */
+function useFlip(scope: RefObject<HTMLElement | null>, order: string, sourceOf: (id: string) => string | null, lead: string | undefined) {
   const committed = useRef<string | null>(null);
   const before = useRef<Map<string, DOMRect> | null>(null);
   if (order !== committed.current && scope.current && !before.current) before.current = rects(scope.current);
@@ -255,10 +258,11 @@ function useFlip(scope: RefObject<HTMLElement | null>, order: string, sourceOf: 
     const from = before.current, element = scope.current, first = committed.current === null;
     committed.current = order;
     before.current = null;
-    if (first || !from || !element || typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if ((!first && !from) || !element || typeof matchMedia !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const table = element.closest('[data-play-table]');
     for (const [id, item] of items(element)) {
-      const now = item.getBoundingClientRect(), was = from.get(id);
+      if (first && id !== lead) continue;
+      const now = item.getBoundingClientRect(), was = from?.get(id);
       if (was) {
         const dx = was.left - now.left, dy = was.top - now.top;
         // A row that becomes the top grows into its slot.

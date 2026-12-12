@@ -61,9 +61,9 @@ export type SiteMessage =
   | { type: "request"; id: number; op: RelayOperation; args: Record<string, unknown> }
   | { type: "cancel"; id: number }
   | { type: "ping" }
-  /** After every hello: `required` when this site launches no game on the
+  /** After hello and on retry: `required` when this site launches no game on the
    * server's exact build; `release` is then the download it offers, if any. */
-  | { type: "update"; required: boolean; release: ServerRelease | null };
+  | { type: "update"; required: boolean; release: ServerRelease | null; waiting_for_games: boolean };
 export type ServerMessage =
   | Hello
   | { type: "response"; id: number; ok: true; result: unknown }

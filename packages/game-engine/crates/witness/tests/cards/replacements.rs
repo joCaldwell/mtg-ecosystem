@@ -16,6 +16,20 @@ const CONTENTIOUS_PLAN: &str = record!("2fc6de19-9d04-422b-90bc-eee2f9f8c84c");
 const UNCLAIMED_TERRITORY: &str = record!("584b15f2-6ae9-413a-8b8d-9244dbea4878");
 const CAVERN_OF_SOULS: &str = record!("89ca686a-7c72-4d8f-9290-e89635624a83");
 
+#[test]
+fn battlefield_statics_omit_only_the_sources_own_entry() {
+    let g = setup(
+        &[record!(witness_only "4bba3663-7f3c-4589-88aa-cf0bfe36b171")],
+        "any; 0B Crumbling Necropolis; 1B Imposing Sovereign; 0B Glorious Anthem",
+    );
+    let view = g.observe_seat(0).view;
+    for (card, rows) in [(0, 0), (1, 1), (2, 1)] {
+        let handle = g.handle_for(view.viewer, g.obj(card)).unwrap();
+        let object = view.objects.iter().find(|o| o.handle == handle).unwrap();
+        assert_eq!(object.statics.len(), rows, "card {card}");
+    }
+}
+
 pub(super) fn add_quantity_fixture(
     catalog: &mut Catalog,
     event: kir::QuantityEvent,

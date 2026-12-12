@@ -19,9 +19,9 @@ export interface BridgeOptions {
   log(line: string): void;
   /** The site refused the key; returns true when it was removed for good. */
   revoked(): Promise<boolean>;
-  /** After each hello: whether the site needs another build, and the
-   * download it offers then. */
-  update?(required: boolean, release: ServerRelease | null): void;
+  /** The first offer acknowledges hello. Later offers retry or withdraw it. */
+  update?(required: boolean, release: ServerRelease | null, waiting: boolean): void;
+  withdraw?(): void;
 }
 const STOP_REASONS = new Set(["consumer_failed", "human_timeout", "native_unavailable", "identity_mismatch", "lifetime_exceeded", "owner_paused", "owner_ended", "completed", "shutdown", "owner_deleted"]);
 const gameId = (value: unknown) => typeof value === "object" && value !== null && typeof (value as GameStopTarget).id === "string" && /^[a-f0-9]{32}$/.test((value as GameStopTarget).id);
@@ -62,6 +62,7 @@ function session(options: BridgeOptions, games: Map<string, GameStopTarget>, sig
     // URL: https://nodejs.org/api/globals.html#class-websocket
     const socket = new WebSocket(options.relay, { headers: { Authorization: `Bearer ${options.key}` } } as unknown as string[]);
     const inflight = new Map<number, AbortController>();
+    let changing = 0;
     let opened = false, silence: ReturnType<typeof setTimeout> | undefined;
     const quiet = () => { clearTimeout(silence); silence = setTimeout(() => socket.close(4000, "silent"), RELAY_LIMITS.silence_ms); };
     const abort = () => socket.close(1000, "stopping");
@@ -82,11 +83,15 @@ function session(options: BridgeOptions, games: Map<string, GameStopTarget>, sig
       if (message.type === "ping") return send({ type: "pong" });
       if (message.type === "cancel" && typeof message.id === "number") return inflight.get(message.id)?.abort();
       if (message.type === "update") {
-        const { required, release } = message as { required?: unknown; release?: unknown };
-        return options.update?.(required === true, required === true ? parseRelease(release) : null);
+        const { required, release, waiting_for_games } = message as Record<string, unknown>;
+        if (typeof required !== "boolean" || typeof waiting_for_games !== "boolean") return socket.close(CLOSE.protocol, "update");
+        const waiting = waiting_for_games || games.size > 0 || changing > 0;
+        return options.update?.(required, required && !waiting ? parseRelease(release) : null, waiting);
       }
       if (message.type !== "request" || typeof message.id !== "number" || !OPERATIONS.includes(message.op as RelayOperation) || typeof message.args !== "object" || message.args === null) return socket.close(CLOSE.protocol, "request");
       const id = message.id, controller = new AbortController();
+      const changesGames = message.op === "ensure" || message.op === "stop" || message.op === "admit";
+      if (changesGames) { changing++; options.withdraw?.(); }
       inflight.set(id, controller);
       void perform(options.adapter, games, message.op as RelayOperation, message.args as Record<string, unknown>, controller.signal).then(
         result => {
@@ -95,9 +100,10 @@ function session(options: BridgeOptions, games: Map<string, GameStopTarget>, sig
           if (Buffer.byteLength(reply) <= RELAY_LIMITS.message_bytes) sendText(reply); else send({ type: "response", id, ok: false });
         },
         () => send({ type: "response", id, ok: false }),
-      ).finally(() => inflight.delete(id));
+      ).finally(() => { if (changesGames) changing--; inflight.delete(id); });
     });
     socket.addEventListener("close", event => {
+      options.withdraw?.();
       clearTimeout(silence); signal.removeEventListener("abort", abort);
       for (const controller of inflight.values()) controller.abort();
       resolve(event.code === CLOSE.revoked ? "revoked" : event.code === CLOSE.restart ? "restart" : opened ? "connected" : "failed");
