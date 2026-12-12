@@ -23,7 +23,7 @@ const MAX_FILE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_BUNDLE_BYTES: usize = 64 * 1024 * 1024;
 pub const PRESENTATION_SCHEMA: &str = include_str!("../tools/presentation.schema.json");
 // https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy
-pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://cards.scryfall.io; font-src 'self'; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'";
+pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'none'";
 const SPA_PATHS: [&str; 6] = [
     "/",
     "/join",
@@ -165,8 +165,15 @@ impl Delivery {
         }
         let mut result = Self::default();
         let mut total = 0;
+        // Only the reviewed mana drawings may extend the passive asset list.
+        let symbols: BTreeMap<String, String> =
+            decode(include_bytes!("../tools/pool-symbols.json"))?;
         for file in manifest.files {
-            let mime = media(&file.path).ok_or(INVALID)?;
+            let mime = if symbols.get(&file.path) == Some(&file.sha256) {
+                "image/svg+xml"
+            } else {
+                media(&file.path).ok_or(INVALID)?
+            };
             let bytes = pinned(&root.join(&file.path), &file.sha256, MAX_FILE_BYTES)?;
             total += bytes.len();
             if total > MAX_BUNDLE_BYTES {

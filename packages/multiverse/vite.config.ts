@@ -12,6 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
   root: "web",
+  publicDir: resolve(here, "../game-ui/src/symbols"),
   // Moving product source must not move or silently replace operator dotenv
   // configuration. Preserve the original Vite environment-file location.
   envDir: resolve(here, "../deck-builder/web"),

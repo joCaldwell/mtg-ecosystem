@@ -59,7 +59,7 @@ Kind: Architecture.
 
 ## Art
 
-Stored, credited card art only (`cards.scryfall.io/art_crop/` with nonblank artist). Full-screen backdrops may use a licensed higher-resolution copy of the same illustration with a recorded grant, matching crop path and artist. Never use generated, stock or uncredited art.
+Stored, credited card art only (`/api/card-images/{scope}/art/` with nonblank artist). Full-screen backdrops may use a licensed higher-resolution copy of the same illustration with a recorded grant, matching crop path and artist. Never use generated, stock or uncredited art.
 
 - **Home** scales credited art behind the selected deck and fades it into the page. Only signed-in owners see deck stats. Visitors choose from public decks.
 - **Plate** (`DeckPlate`): art in a mat at its own size (at most 626px wide), never upscaled, dimmed or faded; the mat is the deck's identity colours at `--plate-mat` over the surface, with one hairline; the artist sits in a glass pill.

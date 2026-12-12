@@ -128,7 +128,7 @@ export function PlayPanelWords({ text, names }: { text: string; names: PlayPanel
  * `bare` (the line before showed it) its name alone. */
 export function PlayPanelCard({ name, image, art, bare, ...rest }: {
   name: string;
-  /** The card's art crop. */
+  /** The full card print. */
   image?: string | null | undefined;
   /** Art drawn some other way, in place of `image`, sized by the host. */
   art?: ReactNode;

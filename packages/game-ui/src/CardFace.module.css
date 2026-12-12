@@ -17,21 +17,6 @@
   color: var(--game-soft);
   font-size: var(--game-text-small);
 }
-.print {
-  position: absolute;
-  inset: 0;
-  display: block;
-  inline-size: 100%;
-  block-size: 100%;
-  border-radius: inherit;
-  object-fit: contain;
-  opacity: 0;
-}
-.print[data-loaded] { opacity: 1; }
-.card:has(.print[data-loaded]) :is(.heading, .mana, .type, .text) {
-  position: absolute;
-  visibility: hidden;
-}
 .tapped {
   position: relative;
   align-self: start;
@@ -51,6 +36,3 @@
   background: var(--game-card);
 }
 .compact .type { padding: 0; border: 0; }
-@media (prefers-reduced-motion: no-preference) {
-  .print { transition: opacity 160ms ease-out; }
-}

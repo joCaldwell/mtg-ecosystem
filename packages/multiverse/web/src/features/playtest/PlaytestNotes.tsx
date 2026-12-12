@@ -105,8 +105,8 @@ export function PlaytestNotes({
   const art = useMemo(() => {
     const byName = new Map<string, string>();
     for (const x of Object.values(s.cards)) {
-      if (!x.image_art_crop) continue;
-      for (const name of [x.name, ...x.name.split(" // ")]) byName.set(name.toLowerCase(), x.image_art_crop);
+      if (!x.image_normal) continue;
+      for (const name of [x.name, ...x.name.split(" // ")]) byName.set(name.toLowerCase(), x.image_normal);
     }
     return (name: string) => byName.get(name.toLowerCase());
   }, [s.cards]);

@@ -1222,6 +1222,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
                 .is_some();
         // CR 608.2g: an effect cast it while resolving, under that
         // effect's permission, from the zone the effect named.
+        let d = txn.stack_definition(entry)?;
         let consistent = if resolution_cast {
             !transformed_back && txn.valid_stack_play_permission(entry)?
         } else {
@@ -1240,7 +1241,6 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
                     }
                     Zone::Graveyard { owner: from } => {
                         from == owner && {
-                            let d = txn.stack_definition(entry)?;
                             if entry.play_permission.is_some() {
                                 !transformed_back && txn.valid_stack_play_permission(entry)?
                             } else {
@@ -1252,7 +1252,7 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
                     Zone::Battlefield | Zone::Stack => false,
                 }
         };
-        if !consistent {
+        if !consistent || !casting::allows_cast_origin(d, entry.cast_from) {
             return Err("snapshot spell casting origin invariant".into());
         }
     }
@@ -1270,10 +1270,14 @@ fn validate_stack_bindings(txn: &RulesTxn, entry: &StackInstance) -> Result<(), 
     {
         return Err("unexpected casting permission".into());
     }
-    // CR 614.1a: a departure stamp is exactly what its cast fixed: the
-    // printed graveyard route, or an effect that cast it while resolving.
+    // CR 614.1a, 702.127a: a resolution rider cannot weaken a
+    // replacement that already applies to every stack departure.
     let departure_consistent = match entry.departure {
-        StackDeparture::ExileInsteadOfGraveyard => entry.kind.is_spell() && resolution_cast,
+        StackDeparture::ExileInsteadOfGraveyard => {
+            entry.kind.is_spell()
+                && resolution_cast
+                && txn.printed_departure(entry) == StackDeparture::Unchanged
+        }
         printed => printed == txn.printed_departure(entry),
     };
     if !departure_consistent {
