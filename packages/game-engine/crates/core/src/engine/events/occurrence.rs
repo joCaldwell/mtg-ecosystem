@@ -1442,15 +1442,31 @@ fn apply_occurrence_leaf(
                     }
                     (turns, false)
                 }
+                // CR 702.37b, 701.40b: only a paid megamorph cost puts its
+                // counter; a manifested creature card can turn up for its
+                // mana cost.
                 FaceChange::RevealFront => {
-                    let morph = definition
-                        .face_down
-                        .as_ref()
-                        .ok_or("revealing a card without morph")?;
                     if prior.face_down.is_none() || !object.face.is_front() {
                         return Err("invalid turn face up event".into());
                     }
-                    (prior.transforms, morph.kind == FaceDownKind::Megamorph)
+                    let megamorph = match movement.face_up {
+                        Some(mtg_view::FaceUpRoute::Morph) => {
+                            definition
+                                .face_down
+                                .as_ref()
+                                .ok_or("revealing a card without morph")?
+                                .kind
+                                == FaceDownKind::Megamorph
+                        }
+                        Some(mtg_view::FaceUpRoute::ManaCost)
+                            if prior.face_down == Some(FaceDown::Manifested)
+                                && definition.characteristics.has_type(CardKind::Creature) =>
+                        {
+                            false
+                        }
+                        _ => return Err("turning face up without its permission".into()),
+                    };
+                    (prior.transforms, megamorph)
                 }
             };
             // CR 614.1e, 614.16, 702.37b: the megamorph counter is put

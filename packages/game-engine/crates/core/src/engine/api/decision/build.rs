@@ -494,14 +494,15 @@ fn beginning_candidates(
                 actions.push(Action::CastFaceDown { card: id });
             }
         }
-        // CR 116.2b, 702.37e: the turn-face-up special action.
-        if priority
-            && controlled
-            && txn
-                .validate_special_action(face_down::SpecialActionKind::TurnFaceUp, player, id)
-                .is_ok()
-        {
-            actions.push(Action::TurnFaceUp { object: id });
+        // CR 116.2b, 702.37e, 701.40b: the turn-face-up special action, once
+        // per permission.
+        if priority && controlled {
+            for route in [FaceUpRoute::Morph, FaceUpRoute::ManaCost] {
+                let kind = face_down::SpecialActionKind::TurnFaceUp { route };
+                if txn.validate_special_action(kind, player, id).is_ok() {
+                    actions.push(Action::TurnFaceUp { object: id, route });
+                }
+            }
         }
         // CR 116.2b, 702.143a: the exile-from-hand special action.
         if priority

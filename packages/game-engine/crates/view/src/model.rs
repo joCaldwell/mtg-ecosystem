@@ -154,6 +154,17 @@ pub enum ReplacementOption<S: Space> {
     },
 }
 
+/// CR 116.2b: which permission turns a face-down permanent face up, named
+/// even when both costs are equal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FaceUpRoute {
+    /// CR 702.37e, 702.168d: its face-up morph or megamorph cost.
+    Morph,
+    /// CR 701.40b: a manifested creature card's mana cost.
+    ManaCost,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Flag {
@@ -200,6 +211,7 @@ pub enum Action<S: Space> {
     },
     TurnFaceUp {
         object: S::Object,
+        route: FaceUpRoute,
     },
     /// CR 116.2b, 702.143a: exile this card from hand face down (foretell).
     ExileFromHand {

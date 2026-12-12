@@ -44,6 +44,9 @@ pub(super) struct MoveContext<'a> {
     /// CR 702.143a: the player whose exile-from-hand special action this
     /// move is.
     pub(super) hand_exile: Option<PlayerId>,
+    /// CR 702.37b, 701.40b: the permission a turn-face-up special action
+    /// paid.
+    pub(super) face_up: Option<mtg_view::FaceUpRoute>,
 }
 
 impl MoveContext<'_> {
@@ -69,6 +72,13 @@ impl MoveContext<'_> {
             } => Some(*player),
             _ => None,
         };
+        let face_up = match cause {
+            BatchCause::SpecialAction {
+                kind: face_down::SpecialActionKind::TurnFaceUp { route },
+                ..
+            } => Some(*route),
+            _ => None,
+        };
         MoveContext {
             prior,
             occurrence: Some((batch, path)),
@@ -76,6 +86,7 @@ impl MoveContext<'_> {
             member_time: None,
             completing_spell,
             hand_exile,
+            face_up,
         }
     }
 }

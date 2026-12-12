@@ -370,30 +370,60 @@ fn foretell_hides_the_card_until_a_later_turn_cast() {
 
 const REALITY_SHIFT: &str = record!("70dc830e-d05b-4fc7-88dd-879e140b3fbf");
 const ETHEREAL_AMBUSH: &str = record!("c0604afb-eae2-41c8-b390-dbc0f7e025ed");
+const HUMILITY: &str = record!("ed7bdb3e-5c51-4547-9266-76a791e0b2b0");
 
 #[test]
 fn manifest_puts_library_cards_onto_the_battlefield_face_down() {
     // CR 701.40a, e: one at a time, an instant included, as private 2/2s.
     let mut g = setup(
         &[ETHEREAL_AMBUSH, AINOK],
-        "any; profile=face-down; unstarted; empty; 0H Ethereal Ambush; 0B Forest*3; 0B Island*2; 0L Ainok Survivalist; 0L Lightning Bolt",
+        "any; profile=face-down; unstarted; empty; 0H Ethereal Ambush; 0B Forest*3; 0B Island*2; 0L Ainok Survivalist; 0L Lightning Bolt; 0B Forest*2",
     );
     exec(
         &mut g,
         "play 0 pay=1..=5 prio; settle; chk zone 6=B; chk zone 7=B; chk face_down 6=y; chk face_down 7=y; chk pt 7=2/2; chk kind 7=Creature; recover",
     );
     // CR 708.5: only their controller may look at them.
-    let rows = |seat| -> Vec<_> {
+    let rows = |g: &Game, seat| -> Vec<_> {
         let view = g.observe_seat(seat).view;
         view.objects.into_iter().filter(|o| o.face_down).collect()
     };
-    let (own, opp) = (rows(0), rows(1));
+    let (own, opp) = (rows(&g, 0), rows(&g, 1));
     assert!(own.len() == 2 && own.iter().all(|o| !o.oracle_id.is_empty()));
     assert!(
         opp.len() == 2
             && opp
                 .iter()
                 .all(|o| o.oracle_id.is_empty() && o.faces.is_none())
+    );
+    // CR 701.40b-c, 702.37b: a creature card turns up for its mana cost or
+    // its megamorph cost; only the paid megamorph puts a counter. An
+    // instant has no creature route.
+    exec(
+        &mut g,
+        "settle_stack; req; chk can_face_up 6=y; chk can_face_up_cost 6=y; chk can_face_up_cost 7=n; chk can_face_up 7=n; face_up_cost 6; req",
+    );
+    // CR 701.40b: every player sees the card while its cost is paid.
+    assert_eq!(
+        rows(&g, 1)
+            .iter()
+            .filter(|o| !o.oracle_id.is_empty())
+            .count(),
+        1
+    );
+    exec(
+        &mut g,
+        "pay 8,9; chk face_down 6=n; chk ctr 6:+1=0; chk pt 6=2/1; recover",
+    );
+    // CR 613.1f, 702.37e: a face-up Ainok would lose megamorph under
+    // Humility, leaving only its mana-cost route.
+    let mut g = setup(
+        &[ETHEREAL_AMBUSH, AINOK, HUMILITY],
+        "any; profile=face-down; unstarted; empty; 0H Ethereal Ambush; 0B Forest*3; 0B Island*2; 0L Ainok Survivalist; 0L Lightning Bolt; 0B Humility",
+    );
+    exec(
+        &mut g,
+        "play 0 pay=1..=5 prio; settle; req; chk can_face_up 6=n; chk can_face_up_cost 6=y",
     );
     // CR 701.40a: the controller of the exiled creature manifests from their own library.
     let mut g = setup(

@@ -1424,7 +1424,14 @@ fn counter_placement_route(
             (Route::MainPhaseLore, controller)
         }
         (
-            BatchCause::SpecialAction { player, object, .. },
+            BatchCause::SpecialAction {
+                player,
+                object,
+                kind:
+                    face_down::SpecialActionKind::TurnFaceUp {
+                        route: FaceUpRoute::Morph,
+                    },
+            },
             ProposedEvent::ChangeFace {
                 object: subject,
                 change: FaceChange::RevealFront,

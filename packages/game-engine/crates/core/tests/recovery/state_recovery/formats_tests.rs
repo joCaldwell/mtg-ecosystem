@@ -1443,7 +1443,7 @@ fn synthetic_shapes([mid, entry_g, rep0, repl0, copy0, mov_cap, rider]: [&Game; 
 
     let mut special = base.clone();
     special["state"]["frame"] = json!({"stage":"special_action","payment":{
-        "kind":"turn_face_up","player":0,"object":obj,"stage":"mana",
+        "kind":{"turn_face_up":{"route":"morph"}},"player":0,"object":obj,"stage":"mana",
         "cost":{"generic":"1","colored":[]},"look_tops":[[0,obj]]
     }});
     chk_fr(&special["state"]["frame"]);

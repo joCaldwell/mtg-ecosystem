@@ -132,7 +132,13 @@ fn face_down_root_rejects_without_exporting_the_card_identity() {
     }
     let perm = Driver::object(&m, 0);
     assert!(m.current(perm).unwrap().face_down.is_some());
-    Driver::action(&mut m, Action::TurnFaceUp { object: perm });
+    Driver::action(
+        &mut m,
+        Action::TurnFaceUp {
+            object: perm,
+            route: FaceUpRoute::Morph,
+        },
+    );
     m.req();
     Driver::pay(&mut m, &[4]);
     assert!(m.current(perm).unwrap().face_down.is_none());

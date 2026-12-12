@@ -1964,20 +1964,23 @@ impl Strategy<'_> {
         })
     }
 
-    /// CR 702.37e: turn a face-down permanent this player controls face up
-    /// when the visible mana can pay its morph cost. The controller sees the
-    /// card it controls (CR 708.5).
+    /// CR 702.37e, 701.40b: turn a face-down permanent this player controls
+    /// face up when the visible mana can pay a permission's cost. The
+    /// controller sees the card it controls (CR 708.5).
     fn turn_face_up(&mut self, observation: &Observation) -> Option<Action<Viewer>> {
         let v = &observation.view;
-        for o in v
+        let face_down = v
             .objects
             .iter()
-            .filter(|o| o.zone == Zone::Battlefield && o.controller == v.viewer && o.face_down)
+            .filter(|o| o.zone == Zone::Battlefield && o.controller == v.viewer && o.face_down);
+        for (o, route) in face_down
+            .flat_map(|o| [FaceUpRoute::Morph, FaceUpRoute::ManaCost].map(|route| (o, route)))
         {
             let action = Action::TurnFaceUp {
                 object: o.handle.clone(),
+                route,
             };
-            let failed = PaymentAction::TurnFaceUp(o.handle.clone());
+            let failed = PaymentAction::TurnFaceUp(o.handle.clone(), route);
             if !Self::offered(observation, &action)
                 || self.memory.payment.failed[usize::from(v.viewer.0)].contains(&failed)
             {
@@ -1985,8 +1988,10 @@ impl Strategy<'_> {
             }
             let Some(cost) = definition(self.catalog, o.values_oracle_id())
                 .ok()
-                .and_then(|d| d.face_down.as_ref())
-                .map(|f| f.cost.clone())
+                .and_then(|d| match route {
+                    FaceUpRoute::Morph => d.face_down.as_ref().map(|f| f.cost.clone()),
+                    FaceUpRoute::ManaCost => Some(d.characteristics.mana_cost.clone()),
+                })
             else {
                 continue;
             };

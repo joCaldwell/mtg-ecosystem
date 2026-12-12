@@ -805,9 +805,13 @@ fn candidate_label(
                 source = describe(card, DecisionSourceKind::Spell, None);
                 "Cast face down".into()
             }
-            Action::TurnFaceUp { object } => {
+            Action::TurnFaceUp { object, route } => {
                 source = describe(object, DecisionSourceKind::Spell, None);
-                "Turn face up".into()
+                match route {
+                    FaceUpRoute::Morph => "Turn face up",
+                    FaceUpRoute::ManaCost => "Turn face up for its mana cost",
+                }
+                .into()
             }
             // CR 702.62a, 702.143a: only the acting seat sees the hand action.
             Action::ExileFromHand { card } => {

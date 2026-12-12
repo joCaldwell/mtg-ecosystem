@@ -647,8 +647,9 @@ impl RootHandleMap {
                 Action::CastFaceDown { card } => Action::CastFaceDown {
                     card: object(card)?,
                 },
-                Action::TurnFaceUp { object: id } => Action::TurnFaceUp {
+                Action::TurnFaceUp { object: id, route } => Action::TurnFaceUp {
                     object: object(id)?,
+                    route: *route,
                 },
                 Action::ExileFromHand { card } => Action::ExileFromHand {
                     card: object(card)?,

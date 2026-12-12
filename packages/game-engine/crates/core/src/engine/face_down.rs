@@ -104,8 +104,9 @@ pub enum SpecialStage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpecialActionKind {
-    /// CR 702.37e: turning a face-down permanent face up for its morph cost.
-    TurnFaceUp,
+    /// CR 702.37e, 701.40b: turning a face-down permanent face up by the
+    /// named permission.
+    TurnFaceUp { route: FaceUpRoute },
     /// CR 702.143a: exiling a card from hand face down during its owner's
     /// turn (foretell).
     ExileFromHand,
@@ -198,6 +199,22 @@ impl RulesTxn {
     }
 }
 
+/// CR 701.40b, 702.37e: the permanent whose turn-face-up cost is being
+/// paid, in the current frame or one a nested mana ability resumes. It is
+/// shown to every player until the action ends.
+pub(crate) fn turning_face_up(rules: &RulesTables) -> Option<ObjectId> {
+    std::iter::once(&rules.frame)
+        .chain(rules.frames.iter())
+        .find_map(|frame| match frame {
+            Frame::SpecialAction { payment }
+                if matches!(payment.kind, SpecialActionKind::TurnFaceUp { .. }) =>
+            {
+                Some(payment.object)
+            }
+            _ => None,
+        })
+}
+
 fn special_action_cost(
     txn: &RulesTxn,
     kind: SpecialActionKind,
@@ -207,18 +224,48 @@ fn special_action_cost(
     let o = txn.current(object)?;
     let definition = txn.physical_definition(object.card)?;
     match kind {
-        // CR 702.37e: a face-down permanent they control whose face-up card
-        // has a morph or megamorph ability.
-        SpecialActionKind::TurnFaceUp => {
+        SpecialActionKind::TurnFaceUp { route } => {
             if !o.present_on_battlefield() || o.face_down.is_none() || o.controller != player {
                 return Err("turning face up needs a face-down permanent you control".into());
             }
-            Ok(definition
-                .face_down
-                .as_ref()
-                .ok_or("a face-down permanent without a morph cost cannot turn face up")?
-                .cost
-                .clone())
+            match route {
+                // CR 702.37e, 702.168d: its face-up characteristics have
+                // morph or megamorph after every ability change (CR 613.1f).
+                FaceUpRoute::Morph => {
+                    let morph = definition
+                        .face_down
+                        .as_ref()
+                        .ok_or("a face-down permanent without a morph cost cannot turn face up")?;
+                    let mut face_up = txn.fork();
+                    face_up
+                        .rules_mut()
+                        .objects
+                        .get_mut(&object.card)
+                        .ok_or("missing face-down object")?
+                        .face_down = None;
+                    if face_up.printed_abilities_lost(object)? {
+                        return Err("its face-up permanent would have no morph ability".into());
+                    }
+                    Ok(morph.cost.clone())
+                }
+                // CR 701.40b, 107.3g: a manifested creature card's mana cost,
+                // each X zero.
+                FaceUpRoute::ManaCost => {
+                    let front = &definition.characteristics;
+                    if o.face_down != Some(FaceDown::Manifested)
+                        || !front.has_type(CardKind::Creature)
+                        || front.has_type(CardKind::Land)
+                    {
+                        return Err(
+                            "only a manifested creature card turns up for its mana cost".into()
+                        );
+                    }
+                    if !front.hybrid_mana.is_empty() {
+                        return Err("a hybrid or Phyrexian mana cost has no turn-up payment".into());
+                    }
+                    Ok(front.mana_cost.clone())
+                }
+            }
         }
         // CR 702.143a: foretell, from its owner's hand during their turn.
         // CR 702.62a: suspend, any time its owner could begin to cast it.
@@ -372,7 +419,7 @@ fn special_action_step(txn: &mut RulesTxn, mut payment: SpecialPayment) -> Resul
                         },
                         EventGroup::Occurrence {
                             proposed: match payment.kind {
-                                SpecialActionKind::TurnFaceUp => ProposedEvent::ChangeFace {
+                                SpecialActionKind::TurnFaceUp { .. } => ProposedEvent::ChangeFace {
                                     object: payment.object,
                                     change: mtg_contracts::kir::FaceChange::RevealFront,
                                 },
