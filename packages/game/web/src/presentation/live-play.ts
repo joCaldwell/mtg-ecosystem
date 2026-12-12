@@ -1,6 +1,6 @@
 import type { Observation, SeatResume } from '@multiverse/game-server-sdk';
 import { blockingBadge, commanderDamageBadge, commanderTaxMark, counterBadge, damageBadge, EXILED_FACE_DOWN, facePair, foretoldMark, handBadge, playerKeywordBadge, RING_BEARER, temptationsBadge, withPlayerAttachments } from '@multiverse/game-ui/badges';
-import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayTableModel, PlayZone } from '@multiverse/game-ui';
+import type { PlayBadge, PlayCard, PlayEffect, PlayFace, PlayLane, PlayPile, PlaySeat, PlayStackInfo, PlayStackTarget, PlayTableModel, PlayZone } from '@multiverse/game-ui';
 import type { PresentationArtifact } from '../../../generated/presentation.d.ts';
 import { liveEffects, type EffectNames } from './live-effects.ts';
 import { livePool } from './live-mana.ts';
@@ -290,19 +290,31 @@ export function livePlayModel(read: SeatResume, metadata: PresentationArtifact |
     const kind = entry.ability ? 'ability' : 'trigger';
     return source ? `${source.name}: ${kind}` : entry.ability ? 'An ability' : 'A trigger';
   };
-  // A present illegal target keeps its name and handle.
-  const targetLabel = (target: View['stack'][number]['targets'][number], stack = false) => {
-    if (!target.current) return stack ? 'a stack target that is gone' : 'a target that is gone';
-    const label = stack ? stackName(target.current) : named(target.current);
-    return target.legal === false ? `${label} (illegal)` : label;
+  // A present illegal target keeps its handle, seat and name.
+  type Target = View['stack'][number]['targets'][number];
+  const targetInfo = (t: Target, label: string): PlayStackTarget => ({
+    label: t.current && t.legal === false ? `${label} (illegal)` : label,
+    ...(t.legal == null ? {} : { legal: t.legal }),
+    ...(!t.current ? { gone: true } : {}),
+  });
+  const objectTarget = (t: Target): PlayStackTarget => {
+    if (!t.current) return targetInfo(t, 'a target that is gone');
+    const object = byHandle.get(t.current);
+    return { ...targetInfo(t, named(t.current)), card: t.current, ...(object ? { seat: seatHandle(object.controller) } : {}) };
   };
-  const targetNames = (entry: View['stack'][number]) => [
-    ...entry.targets.map((t) => targetLabel(t)),
-    ...(entry.player_targets ?? []).map(name),
-    ...(entry.stack_targets ?? []).map((t) => targetLabel(t, true)),
-    ...(entry.entity_targets ?? []).map((t) => t.entity === 'player' ? name(t.player) : targetLabel(t.object)),
+  const playerTarget = (player: number): PlayStackTarget => ({ label: name(player), seat: seatHandle(player) });
+  const targetsOf = (entry: View['stack'][number]): PlayStackTarget[] => [
+    ...entry.targets.map(objectTarget),
+    ...(entry.player_targets ?? []).map(playerTarget),
+    ...(entry.stack_targets ?? []).map((t) => t.current ? { ...targetInfo(t, stackName(t.current)), stack: t.current } : targetInfo(t, 'a stack target that is gone')),
+    ...(entry.entity_targets ?? []).map((t) => t.entity === 'player' ? playerTarget(t.player) : objectTarget(t.object)),
   ];
-  const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, targetNames(entry))) };
+  const stackInfo = (entry: View['stack'][number]): Omit<PlayStackInfo, 'lines' | 'run'> => ({
+    ability: !entry.spell, tone: entry.controller === view.viewer ? 0 : tones.get(entry.controller) ?? 1, controller: name(entry.controller),
+    targets: targetsOf(entry), casting: !entry.cast_complete, copy: Boolean(entry.spell_copy),
+    source: entry.ability?.source.current ?? entry.triggered?.source?.current ?? null,
+  });
+  const stack: PlayZone = { id: 'stack', label: 'Stack', cards: view.stack.map((entry, index) => stackCard(entry, index, read.next, byHandle, printed, images, card, stackInfo(entry))) };
   // Core supplies each graveyard bottom to top. Graveyards and exile are public (CR 404.2, 406.3): every seat's piles.
   const pileCards = new Map<string, readonly PlayCard[]>();
   const pilesOf = (player: View['players'][number], prefix: string, seat?: string): PlayPile[] => {
@@ -570,7 +582,7 @@ function triggerLabel(entry: View['stack'][number]) {
 }
 
 function stackCard(entry: View['stack'][number], index: number, cursor: string, byHandle: ReadonlyMap<string, VisibleObject>,
-  printed: ReadonlyMap<string, Printed>, images: CardImages, card: (object: VisibleObject) => PlayCard, targetNames: readonly string[]): PlayCard {
+  printed: ReadonlyMap<string, Printed>, images: CardImages, card: (object: VisibleObject) => PlayCard, info: Omit<PlayStackInfo, 'lines' | 'run'>): PlayCard {
   const object = entry.spell ? byHandle.get(entry.spell) : undefined;
   const id = entry.handle ?? entry.spell ?? `stack:${cursor}:${index}`;
   // The earlier qualified client schema supplied only distinct-mode masks.
@@ -585,36 +597,41 @@ function stackCard(entry: View['stack'][number], index: number, cursor: string, 
   }
   const payments = entry.hybrid_colors?.map((choice) => choice === 'pay_two_life' ? '2 life'
     : choice === 'pay_two_generic' ? '2 generic mana' : COLOR_WORDS[choice]);
-  const facts = [
-    entry.spell_copy ? 'Copy' : null,
+  const targetNames = (info.targets ?? []).map((t) => t.label);
+  // Modes, X and costs, as the stack section shows them.
+  const lines = [
     entry.chosen_mode_labels?.length ? `Modes: ${entry.chosen_mode_labels.join('; ')}`
       : modes ? `Chosen modes: ${modes.length ? modes.map((mode) => `Mode ${mode + 1}`).join(', ') : 'None'}` : null,
     entry.x != null ? `X = ${entry.x}` : null,
-    entry.mana_value != null ? `Mana value: ${entry.mana_value}` : null,
     ...[...costs].map(([cost, n]) => n > 1 ? `${cost} ×${n}` : cost),
     payments?.length ? `Payment choices: ${payments.join(', ')}` : null,
     entry.flashback ? 'Cast for its flashback cost' : null,
     entry.cant_be_countered ? "Can't be countered" : null,
+  ].filter((line): line is string => line !== null);
+  const facts = [
+    entry.spell_copy ? 'Copy' : null,
+    ...lines,
+    entry.mana_value != null ? `Mana value: ${entry.mana_value}` : null,
     targetNames.length ? `Target${targetNames.length > 1 ? 's' : ''}: ${targetNames.join(', ')}` : null,
     entry.cast_complete ? null : 'Being cast',
   ].filter((fact): fact is string => fact !== null);
+  // Copies and triggers that read alike, with the same targets, fold into one row.
+  const run = (face: PlayFace) => entry.spell_copy || entry.triggered
+    ? JSON.stringify([entry.controller, face.name, face.text ?? null, targetNames, lines]) : null;
   if (object) {
     const shown = card(object);
-    return { ...shown, id, facts: [...facts, ...(shown.facts ?? [])] };
+    return { ...shown, id, facts: [...facts, ...(shown.facts ?? [])], onStack: { ...info, lines, run: run(shown.face) } };
   }
   const source = sourceFace(entry, byHandle, printed, images);
   const rule = triggerLabel(entry);
-  return {
-    id, seat: seatHandle(entry.controller),
-    face: {
-      name: rule ?? (source ? `${source.name}: ${entry.ability ? 'ability' : 'trigger'}` : entry.ability ? 'Ability' : 'Trigger'),
-      image: source?.image ?? null,
-      typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
-      // Core's line for the ability as it was put on the stack; else its source's text.
-      text: entry.ability?.text ?? entry.triggered?.text ?? source?.text ?? null,
-    },
-    ...(facts.length ? { facts } : {}),
+  const face: PlayFace = {
+    name: rule ?? (source ? `${source.name}: ${entry.ability ? 'ability' : 'trigger'}` : entry.ability ? 'Ability' : 'Trigger'),
+    image: source?.image ?? null,
+    typeLine: entry.ability ? 'Activated ability' : 'Triggered ability',
+    // Core's line for the ability as it was put on the stack; else its source's text.
+    text: entry.ability?.text ?? entry.triggered?.text ?? source?.text ?? null,
   };
+  return { id, seat: seatHandle(entry.controller), face, ...(facts.length ? { facts } : {}), onStack: { ...info, lines, run: run(face) } };
 }
 
 /** The face of an ability's source, with art as the stack shows it: the

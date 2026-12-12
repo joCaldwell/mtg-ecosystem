@@ -142,15 +142,20 @@ test('live model handles face-down cards, stack facts/aliases, monarch/aura, tur
   v.commanders[0]!.history.command_casts = { 0: '2' }; v.commanders[1]!.history.combat_damage = { 0: '16' };
   const spell = structuredClone(cmd); spell.handle = 'spell-1'; spell.zone = { zone: 'stack' };
   v.objects.push(spell);
+  v.passed = [3, 0];
   v.stack = [
-    { spell: spell.handle, controller: 0, cast_complete: true, targets: [{ announced: cmd.handle, current: cmd.handle }, { announced: 'gone-1', current: null }], player_targets: [2], x: '9007199254740993',
+    { spell: spell.handle, controller: 0, cast_complete: true, targets: [{ announced: cmd.handle, current: cmd.handle, legal: false }, { announced: 'gone-1', current: null, legal: false }], player_targets: [2], x: '9007199254740993',
       mana_value: '9007199254740995', selected_additional_costs: ['kicker', 'kicker'], hybrid_colors: ['U', 'pay_two_life'], mode_mask: 5, chosen_modes: [0, 0, 2], flashback: true, cant_be_countered: true, handle: 's1' },
     { spell: null, controller: 0, cast_complete: true, targets: [], triggered: { handle: 'trigger-1', ability: { origin: 'rule', label: 'The monarch draws a card' } } },
   ];
   const stTable = livePlayModel(st, metadata)!;
   const stackSpell = stTable.stack!.cards[0]!;
   assert.equal(stackSpell.id, 's1'); assert.equal(stackSpell.face.name, 'Back Name');
-  assert.ok(stackSpell.facts!.includes('Targets: Back Name, a target that is gone, Seat 3'));
+  assert.deepEqual(stTable.passed, ['seat:3', 'seat:0']);
+  assert.equal(stackSpell.onStack!.targets![0]!.legal, false);
+  assert.ok(stackSpell.facts!.includes('Targets: Back Name (illegal), a target that is gone, Seat 3'));
+  // The drawer draws an arrow to each live target, at its card or its seat; a gone one has neither.
+  assert.deepEqual(stackSpell.onStack!.targets!.map(t => [t.card ?? null, Boolean(t.seat), Boolean(t.gone)]), [[cmd.handle, true, false], [null, false, true], [null, true, false]]);
   assert.ok(stackSpell.facts!.includes('X = 9007199254740993'));
   assert.ok(stackSpell.facts!.includes('Mana value: 9007199254740995') && stackSpell.facts!.includes('Kicker ×2'));
   assert.ok(stackSpell.facts!.includes('Payment choices: Blue, 2 life'));

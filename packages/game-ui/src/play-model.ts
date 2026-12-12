@@ -98,6 +98,45 @@ export interface PlayCard {
   /** What the viewer is responding to, such as the top of the stack while
    * they hold priority: an accent ring. */
   readonly current?: boolean;
+  /** What a stack object shows in the stack section, from the rules host. */
+  readonly onStack?: PlayStackInfo;
+}
+
+/** A stack object as the stack section shows it. Absent fields show nothing:
+ * the client never works one out. */
+export interface PlayStackInfo {
+  /** An ability has no card (CR 113.7a, 405.1): it shows a frame with its
+   * source's art and its text instead of a card face. */
+  readonly ability?: boolean;
+  /** The controller's seat colour (0 the viewer, 1–5 as PlaySeat.tone) and name. */
+  readonly tone: number;
+  readonly controller: string;
+  /** What it targets, in the host's order. */
+  readonly targets?: readonly PlayStackTarget[];
+  /** Modes, X and costs: beside the top object and in a row's sub-line. */
+  readonly lines?: readonly string[];
+  /** Still being cast (CR 601.2, not yet complete): a dashed ghost. */
+  readonly casting?: boolean;
+  /** Its source on a board, where a new trigger slides in from. */
+  readonly source?: string | null;
+  /** Neighbouring rows with equal keys fold into one at 12+ objects, such
+   * as copies of one spell or matching triggers with the same targets. */
+  readonly run?: string | null;
+  /** A copy (CR 707.10): a folded run says "copy ×N". */
+  readonly copy?: boolean;
+}
+
+/** One target of a stack object: a card on a board, a player's seat, or
+ * another stack object. A card off the shown board points at `seat`. */
+export interface PlayStackTarget {
+  readonly label: string;
+  readonly card?: string | null;
+  readonly seat?: string | null;
+  readonly stack?: string | null;
+  /** The host's current legality check. A present target can be illegal. */
+  readonly legal?: boolean;
+  /** Gone from where it was chosen: struck through, its arrow dashed. */
+  readonly gone?: boolean;
 }
 
 export interface PlayAttack {
