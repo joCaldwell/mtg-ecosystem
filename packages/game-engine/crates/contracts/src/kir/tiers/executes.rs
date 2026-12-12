@@ -2725,7 +2725,7 @@ fn mana_spent_triggers(d: &Definition) -> Result<(), String> {
         | ManaProduction::SourceChosenColor
         | ManaProduction::CommanderColor
         | ManaProduction::LandsCouldProduce { .. } => true,
-        ManaProduction::Choose { amount, .. } => *amount == Quantity::from(1),
+        ManaProduction::Choose { amount, .. } => amount.as_fixed() == Some(&Quantity::from(1)),
         _ => false,
     };
     if d.mana_abilities
@@ -2915,7 +2915,7 @@ mod tests {
             r#"{"costs":[{"term":"tap_source"}],"production":{"mana":"fixed","symbols":["G"]},"source_block":0}"#,
         );
         let pain = mana(
-            r#"{"costs":[{"term":"tap_source"},{"term":"pay_life","amount":"1"}],"production":{"mana":"choose","colors":["G","U"],"amount":"1"},"riders":[{"do":{"verb":"damage","source":{"ref":"source"},"hits":[{"to":[{"to":"ref","who":{"ref":"controller","role":"ability_controller"}}],"amount":{"amount":"fixed","value":"1"}}]}}],"source_block":0}"#,
+            r#"{"costs":[{"term":"tap_source"},{"term":"pay_life","amount":"1"}],"production":{"mana":"choose","colors":["G","U"],"amount":{"amount":"fixed","value":"1"}},"riders":[{"do":{"verb":"damage","source":{"ref":"source"},"hits":[{"to":[{"to":"ref","who":{"ref":"controller","role":"ability_controller"}}],"amount":{"amount":"fixed","value":"1"}}]}}],"source_block":0}"#,
         );
         fix.validate().unwrap();
         pain.validate().unwrap();
@@ -2929,7 +2929,7 @@ mod tests {
         );
         assert_eq!(kir::definition_tiers(&pain).unwrap(), kir::Tiers::EXECUTES);
         let bad_r = r#"{"costs":[{"term":"tap_source"}],"production":{"mana":"fixed","symbols":["G"]},"riders":[{"do":{"verb":"gain_life","player":{"player":"opponents_of","of":{"player":"is","who":{"ref":"controller","role":"ability_controller"}}},"amount":{"amount":"fixed","value":"1"}}}],"source_block":0}"#;
-        let bad_c = r#"{"costs":[{"term":"tap_source"}],"production":{"mana":"choose","colors":["G"],"amount":"1"},"source_block":0}"#;
+        let bad_c = r#"{"costs":[{"term":"tap_source"}],"production":{"mana":"choose","colors":["G"],"amount":{"amount":"fixed","value":"1"}},"source_block":0}"#;
         assert!(
             mana(bad_r)
                 .validate()

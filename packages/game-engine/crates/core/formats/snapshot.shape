@@ -135,6 +135,7 @@ $.state.frame {player,remaining,stage}
 $.state.frame {stage,task}
 $.state.frame {stage}
 $.state.frame.activation {ability,chosen_prefix,decision_id,paid,player,receipts,resume,source,stage}
+$.state.frame.activation {ability,counter_count,decision_id,order,paid,player,receipts,resume,source,stage}
 $.state.frame.activation {ability,decision_id,order,paid,player,receipts,resume,source,stage}
 $.state.frame.activation {ability,decision_id,paid,player,receipts,resume,slot,source,stage}
 $.state.frame.activation {ability,decision_id,paid,player,receipts,resume,source,stage}
@@ -168,7 +169,9 @@ $.state.frame.activation.ability.production {condition,mana,original,replacement
 $.state.frame.activation.ability.production {count,mana,symbols}
 $.state.frame.activation.ability.production {mana,symbols}
 $.state.frame.activation.ability.production {mana}
-$.state.frame.activation.ability.production.amount: string
+$.state.frame.activation.ability.production.amount {amount,value}
+$.state.frame.activation.ability.production.amount.amount: string
+$.state.frame.activation.ability.production.amount.value: string
 $.state.frame.activation.ability.production.colors[]: string
 $.state.frame.activation.ability.production.condition {condition,test}
 $.state.frame.activation.ability.production.condition {test}
@@ -207,7 +210,9 @@ $.state.frame.activation.ability.production.mana: string
 $.state.frame.activation.ability.production.original {mana}
 $.state.frame.activation.ability.production.original.mana: string
 $.state.frame.activation.ability.production.replacement {amount,colors,mana}
-$.state.frame.activation.ability.production.replacement.amount: string
+$.state.frame.activation.ability.production.replacement.amount {amount,value}
+$.state.frame.activation.ability.production.replacement.amount.amount: string
+$.state.frame.activation.ability.production.replacement.amount.value: string
 $.state.frame.activation.ability.production.replacement.colors[]: string
 $.state.frame.activation.ability.production.replacement.mana: string
 $.state.frame.activation.ability.production.symbols[]: string
@@ -229,10 +234,9 @@ $.state.frame.activation.ability.source_block: number
 $.state.frame.activation.chosen_prefix[] {card,incarnation}
 $.state.frame.activation.chosen_prefix[].card: number
 $.state.frame.activation.chosen_prefix[].incarnation: number
+$.state.frame.activation.counter_count: string
 $.state.frame.activation.decision_id: number
-$.state.frame.activation.order {counter_count,order,restricted,selected,spending}
 $.state.frame.activation.order {order,restricted,selected,spending}
-$.state.frame.activation.order.counter_count: string
 $.state.frame.activation.order.order: null
 $.state.frame.activation.order.restricted: []
 $.state.frame.activation.order.selected: []
@@ -483,7 +487,9 @@ $.state.frame.batch.completion.activation.ability {costs,production,riders,sourc
 $.state.frame.batch.completion.activation.ability.costs[] {term}
 $.state.frame.batch.completion.activation.ability.costs[].term: string
 $.state.frame.batch.completion.activation.ability.production {amount,colors,mana}
-$.state.frame.batch.completion.activation.ability.production.amount: string
+$.state.frame.batch.completion.activation.ability.production.amount {amount,value}
+$.state.frame.batch.completion.activation.ability.production.amount.amount: string
+$.state.frame.batch.completion.activation.ability.production.amount.value: string
 $.state.frame.batch.completion.activation.ability.production.colors[]: string
 $.state.frame.batch.completion.activation.ability.production.mana: string
 $.state.frame.batch.completion.activation.ability.riders[] {do}

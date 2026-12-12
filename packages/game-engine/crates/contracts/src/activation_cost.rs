@@ -308,9 +308,11 @@ impl ActivationCost {
                     5,
                     battlefield
                         && cost.valid()
+                        // CR 601.2b, 601.2g-h: an announced count is paid
+                        // beside the source's tap or a mana cost.
                         && (!immediate
                             || cost.amount.fixed().is_some()
-                            || self.0.len() == 2 && self.taps_source()),
+                            || self.0.len() == 2 && (self.taps_source() || self.mana().is_some())),
                 ),
                 CostTerm::Loyalty { .. } => (6, battlefield && !immediate && self.0.len() == 1),
                 CostTerm::PlaceCounters {
