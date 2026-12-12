@@ -24,7 +24,7 @@ export type Route =
   /** `comments` opens the deck page on its Comments tab (an Inbox comment links there). */
   | { page: "shared"; slug: string; comments?: boolean }
   | { page: "user"; handle: string }
-  | { page: "privacy" | "terms" }
+  | { page: "privacy" | "terms" | "login" | "signup" }
   | { page: "missing" };
 
 /** A path segment, or null when its escapes are malformed ("%E0%A4%A"). */
@@ -66,8 +66,8 @@ export function parseRoute(pathname: string, search = ""): Route {
       ? { page: "shared", slug: value, ...(new URLSearchParams(search).get("tab") === "comments" ? { comments: true } : {}) }
       : { page: "user", handle: value };
   }
-  const page = path.match(/^\/(decks|browse|playgroups|inbox|memories|activity|settings|moderation|design|privacy|terms)$/)?.[1];
-  return { page: (page ?? "missing") as PageName | "privacy" | "terms" | "missing" };
+  const page = path.match(/^\/(decks|browse|playgroups|inbox|memories|activity|settings|moderation|design|login|signup|privacy|terms)$/)?.[1];
+  return { page: (page ?? "missing") as PageName | "login" | "signup" | "privacy" | "terms" | "missing" };
 }
 
 export function href(route: Route): string {
