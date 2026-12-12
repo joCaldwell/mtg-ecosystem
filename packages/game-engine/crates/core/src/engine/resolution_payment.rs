@@ -20,7 +20,8 @@ pub struct ResolutionPayment {
     cost: ManaCost,
     pub(super) stage: ResolutionPaymentStage,
     pub(super) receipts: Vec<ManaActivationReceipt>,
-    /// CR 107.3f: the X the payer chose; `None` until they choose.
+    /// CR 107.3f: the X the payer chose; `None` until they choose. Only a
+    /// cost with its own {X} has one, so it is what X-only mana can pay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     x: Option<Quantity>,
 }
@@ -183,7 +184,9 @@ fn resolution_payment_request(
             payment.cost.clone(),
             None,
             payment.stage == ResolutionPaymentStage::Mana,
-            payments::ManaUse::Resolution,
+            payments::ManaUse::Resolution {
+                x_cost: payment.x.is_some(),
+            },
         ),
     }
 }
@@ -253,7 +256,13 @@ fn resolution_payment_step(
             },
             ResolutionPaymentStage::Mana,
         ) => {
-            if !txn.can_pay_for(payment.payer, &payment.cost, payments::ManaUse::Resolution)? {
+            if !txn.can_pay_for(
+                payment.payer,
+                &payment.cost,
+                payments::ManaUse::Resolution {
+                    x_cost: payment.x.is_some(),
+                },
+            )? {
                 if *undo_mana {
                     txn.undo_mana_receipts(payment.payer, &payment.receipts)?;
                 }
@@ -266,7 +275,9 @@ fn resolution_payment_step(
             txn.validate_spending(
                 payment.payer,
                 &payment.cost,
-                payments::ManaUse::Resolution,
+                payments::ManaUse::Resolution {
+                    x_cost: payment.x.is_some(),
+                },
                 unrestricted,
                 restricted,
             )?;
@@ -346,7 +357,9 @@ fn validate_resolution_payment(
                 && !txn.can_pay_for(
                     payment.payer,
                     &payment.cost,
-                    payments::ManaUse::Resolution,
+                    payments::ManaUse::Resolution {
+                        x_cost: payment.x.is_some(),
+                    },
                 )?))
     {
         return Err("unavailable resolution payment".into());

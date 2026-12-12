@@ -2,27 +2,39 @@ use super::*;
 use activation_payment::BoundPayment;
 use mtg_contracts::kir::PlayerAction;
 
-/// CR 106.6: the purchase that owns this exact payment window.
+/// CR 106.6: the purchase that owns this exact payment window. `x_cost`:
+/// the cost being paid contains {X} (CR 107.3, 601.2f).
 #[derive(Clone)]
 pub(in crate::engine) enum ManaUse {
-    Spell(Characteristics),
+    Spell {
+        spell: Characteristics,
+        x_cost: bool,
+    },
     Activation {
         source: Option<Characteristics>,
         battlefield: bool,
+        x_cost: bool,
     },
-    Resolution,
+    Resolution {
+        x_cost: bool,
+    },
 }
 
 impl ManaUse {
     pub(super) fn permits(&self, rule: &mtg_contracts::ManaUnitRule) -> bool {
-        match self {
-            Self::Spell(spell) => rule.permits_spell(spell),
-            Self::Activation {
-                source,
-                battlefield,
-            } => rule.permits_activation(source.as_ref(), *battlefield),
-            Self::Resolution => rule.permits_resolution_payment(),
-        }
+        let (Self::Spell { x_cost, .. }
+        | Self::Activation { x_cost, .. }
+        | Self::Resolution { x_cost }) = self;
+        (*x_cost && rule.permits_cost_with_x())
+            || match self {
+                Self::Spell { spell, .. } => rule.permits_spell(spell),
+                Self::Activation {
+                    source,
+                    battlefield,
+                    ..
+                } => rule.permits_activation(source.as_ref(), *battlefield),
+                Self::Resolution { .. } => rule.permits_resolution_payment(),
+            }
     }
 }
 
@@ -136,13 +148,14 @@ impl RulesTxn {
         announced_mana_use(self, stack)
     }
 
+    /// A mana ability, or an activation quoted before X: no {X} is paid.
     #[inline]
     pub(super) fn activation_mana_use(
         &self,
         source: ObjectId,
         last: Option<&ObjectBefore>,
     ) -> Result<ManaUse, String> {
-        activation_mana_use(self, source, last)
+        activation_mana_use(self, source, last, false)
     }
 
     #[inline]
@@ -428,15 +441,25 @@ fn can_pay_for(
 }
 fn announced_mana_use(txn: &RulesTxn, stack: &StackInstance) -> Result<ManaUse, String> {
     Ok(if stack.kind.is_spell() {
-        ManaUse::Spell(txn.derived_characteristics_with_sources(stack.source_id()?, None)?)
+        ManaUse::Spell {
+            spell: txn.derived_characteristics_with_sources(stack.source_id()?, None)?,
+            // CR 107.3b: only the printed mana cost carries the spell's {X}.
+            x_cost: txn.stack_definition(stack)?.announces_x() && stack.play_cost.is_printed(),
+        }
     } else {
-        txn.activation_mana_use(stack.source_id()?, stack.source_facts.as_ref())?
+        activation_mana_use(
+            txn,
+            stack.source_id()?,
+            stack.source_facts.as_ref(),
+            txn.entry_activated(stack)?.x_mana > 0,
+        )?
     })
 }
 fn activation_mana_use(
     txn: &RulesTxn,
     source: ObjectId,
     last: Option<&ObjectBefore>,
+    x_cost: bool,
 ) -> Result<ManaUse, String> {
     let (source, battlefield) = match txn.current(source) {
         Ok(object) => (
@@ -448,6 +471,7 @@ fn activation_mana_use(
     Ok(ManaUse::Activation {
         source,
         battlefield,
+        x_cost,
     })
 }
 fn can_pay_announced(
@@ -1020,7 +1044,7 @@ fn cast_spending_prevents_countering(
     cast: &Casting,
 ) -> Result<bool, String> {
     Ok(match txn.announced_mana_use(stack)? {
-        ManaUse::Spell(spell) => cast
+        ManaUse::Spell { spell, .. } => cast
             .spending_restricted
             .iter()
             .any(|unit| unit.restriction.prevents_countering(&spell)),

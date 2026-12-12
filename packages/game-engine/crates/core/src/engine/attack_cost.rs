@@ -42,7 +42,7 @@ pub struct AttackPayment {
 
 /// CR 106.6, 508.1j: a cost to attack is paid by no spell or ability, so it
 /// spends mana as a resolution payment does.
-const ATTACK_USE: payments::ManaUse = payments::ManaUse::Resolution;
+const ATTACK_USE: payments::ManaUse = payments::ManaUse::Resolution { x_cost: false };
 
 fn is_free(cost: &ManaCost) -> bool {
     cost.generic == Quantity::zero() && cost.colored.is_empty()

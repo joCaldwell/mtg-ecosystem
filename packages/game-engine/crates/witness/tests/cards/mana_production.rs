@@ -16,6 +16,9 @@ const SIMIC_GROWTH_CHAMBER: &str = record!("046f5783-cc7b-416a-8cf6-2bcef9c2cc1a
 pub(super) const MANA_FLARE: &str = record!("97159138-c34b-416e-b079-5c952383a243");
 const BURST_OF_ENERGY: &str = record!("b795ecfd-31ac-4a2a-9679-97b088932d93");
 const KINNAN: &str = record!("8d11aa49-d4cd-48b1-aa0f-8548fa733416");
+const ROSHEEN: &str = record!("892d318e-34bd-4fca-a2a1-0c3534c68068");
+const MATTERBENDING_MAGE: &str = record!("94688e25-28cb-45aa-95ea-0d6f547cae57");
+const SOL_RING: &str = record!("6ad8011d-3471-4369-9d68-b264cc027487");
 
 fn production_rows(g: &Game) -> Vec<&ManaProductionFacts> {
     g.trace()
@@ -370,4 +373,35 @@ fn mana_in_any_combination_splits_as_it_resolves() {
         .collect();
     pool.sort();
     assert_eq!(pool, [(Color::U, 1.into()), (Color::B, 1.into())]);
+}
+
+#[test]
+fn x_only_mana_pays_costs_with_x_and_x_spells_trigger() {
+    use super::{continuous::MIRROR_ENTITY, entry_x::WALKING_BALLISTA};
+    let mut g = setup(
+        &[
+            ROSHEEN,
+            MATTERBENDING_MAGE,
+            SOL_RING,
+            WALKING_BALLISTA,
+            MIRROR_ENTITY,
+        ],
+        "any; 0B Rosheen Meanderer; 0B Matterbending Mage; 0B Mirror Entity; 0B Plains; \
+         0H Sol Ring; 0H Walking Ballista; 1B Colossal Dreadmaw",
+    );
+    // CR 106.6, 107.3: Rosheen's mana can't pay for Sol Ring, but pays
+    // for Walking Ballista's {X}{X} and Mirror Entity's {X}.
+    exec(&mut g, "mana 0; cast 4; finish_undo");
+    check(&g, "zone 4=H0");
+    exec(
+        &mut g,
+        "cast 5; x 1; finish; settle_stack; act 2; x 2; finish; settle_stack",
+    );
+    check(&g, "ctr 5:+1=1; pt 2=2/2");
+    // CR 202.1: only a spell with {X} in its mana cost triggers the Mage.
+    exec(&mut g, "cast 4; mana 3; finish");
+    check(&g, "stack=1");
+    exec(&mut g, "settle_stack");
+    let d = super::evasion::attack(&mut g, &[1]);
+    assert_eq!(super::evasion::offered(&g, &d)[&6], Vec::<u32>::new());
 }

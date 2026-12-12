@@ -1454,16 +1454,16 @@ impl Strategy<'_> {
                                             .unwrap_or_default()
                                             as usize
                                     }
-                                    mtg_contracts::ManaProduction::Combination { count, .. } => {
-                                        super::mana_policy::repeated_amount(
-                                            count,
-                                            Some(o),
-                                            |_, _| v.objects.len(),
-                                        )
-                                        .to_u32()
-                                        .unwrap_or_default()
-                                            as usize
-                                    }
+                                    mtg_contracts::ManaProduction::Combination {
+                                        count, ..
+                                    } => super::mana_policy::repeated_amount(
+                                        count,
+                                        Some(o),
+                                        |_, _| v.objects.len(),
+                                    )
+                                    .to_u32()
+                                    .unwrap_or_default()
+                                        as usize,
                                     mtg_contracts::ManaProduction::Repeated { symbols, count } => {
                                         let quantity = super::mana_policy::repeated_amount(
                                             count,

@@ -695,7 +695,9 @@ fn production_colors(
         }
         ManaProduction::Bundles { options } => options.iter().flatten().copied().collect(),
         ManaProduction::Combination { colors, count } => {
-            if count.as_fixed().is_some() || repeated_amount(count, source, |_, _| 1) > Quantity::zero() {
+            if count.as_fixed().is_some()
+                || repeated_amount(count, source, |_, _| 1) > Quantity::zero()
+            {
                 colors.clone()
             } else {
                 vec![]
@@ -1345,7 +1347,9 @@ fn plan_quote(
                     // bundle; a count read as it resolves offers none.
                     ManaProduction::Combination { colors, count } => count
                         .as_fixed()
-                        .and_then(|n| ManaProduction::combinations(colors, n, mtg_contracts::MAX_MANA_BUNDLES))
+                        .and_then(|n| {
+                            ManaProduction::combinations(colors, n, mtg_contracts::MAX_MANA_BUNDLES)
+                        })
                         .unwrap_or_default()
                         .into_iter()
                         .map(|symbols| (ManaProduction::Fixed { symbols }, true))

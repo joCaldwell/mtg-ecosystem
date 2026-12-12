@@ -173,7 +173,7 @@ fn printed_hybrid(
 
 /// CR 106.6, 702.37e, 702.143a: a special action's cost is paid by neither
 /// a spell nor an ability, so it spends mana as a resolution payment does.
-const SPECIAL_ACTION_USE: payments::ManaUse = payments::ManaUse::Resolution;
+const SPECIAL_ACTION_USE: payments::ManaUse = payments::ManaUse::Resolution { x_cost: false };
 
 impl RulesTxn {
     /// The mana cost `player` pays for the special action `kind` on `object`.

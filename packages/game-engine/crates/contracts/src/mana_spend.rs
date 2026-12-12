@@ -23,9 +23,17 @@ pub struct ManaUnitRule {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "purchase", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManaSpendPermit {
-    Spell { filter: Pred },
-    Activation { source: Pred, battlefield: bool },
+    Spell {
+        filter: Pred,
+    },
+    Activation {
+        source: Pred,
+        battlefield: bool,
+    },
     Resolution {},
+    /// CR 106.6, 107.3: any cost whose symbols include {X}, whatever it
+    /// pays for.
+    CostContainsX {},
 }
 
 /// CR 106.6, 101.2: an effect on the spell the unit was spent to cast.
@@ -66,7 +74,7 @@ impl ManaUnitRule {
             match purchase {
                 ManaSpendPermit::Spell { filter } => normalize(filter),
                 ManaSpendPermit::Activation { source, .. } => normalize(source),
-                ManaSpendPermit::Resolution {} => (),
+                ManaSpendPermit::Resolution {} | ManaSpendPermit::CostContainsX {} => (),
             }
         }
         if let Some(ManaSpendEffect::CannotBeCountered { spell }) = &mut on_spend {
@@ -103,7 +111,7 @@ impl ManaUnitRule {
             .filter_map(|purchase| match purchase {
                 ManaSpendPermit::Spell { filter } => Some(filter),
                 ManaSpendPermit::Activation { source, .. } => Some(source),
-                ManaSpendPermit::Resolution {} => None,
+                ManaSpendPermit::Resolution {} | ManaSpendPermit::CostContainsX {} => None,
             })
             .chain(self.on_spend.iter().filter_map(|effect| match effect {
                 ManaSpendEffect::CannotBeCountered { spell } => Some(spell),
@@ -124,7 +132,7 @@ impl ManaUnitRule {
             match purchase {
                 ManaSpendPermit::Spell { filter } => bind_choice(filter, kind),
                 ManaSpendPermit::Activation { source, .. } => bind_choice(source, kind),
-                ManaSpendPermit::Resolution {} => (),
+                ManaSpendPermit::Resolution {} | ManaSpendPermit::CostContainsX {} => (),
             }
         }
         if let Some(ManaSpendEffect::CannotBeCountered { spell }) = &mut self.on_spend {
@@ -177,6 +185,10 @@ impl ManaUnitRule {
 
     pub fn permits_resolution_payment(&self) -> bool {
         self.permit.contains(&ManaSpendPermit::Resolution {})
+    }
+
+    pub fn permits_cost_with_x(&self) -> bool {
+        self.permit.contains(&ManaSpendPermit::CostContainsX {})
     }
 
     pub fn prevents_countering(&self, facts: &Characteristics) -> bool {

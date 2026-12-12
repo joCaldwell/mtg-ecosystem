@@ -758,7 +758,10 @@ fn permanent_mana_request(
                 Reason::ManaColor {
                     source: Some(a.source),
                 },
-                colors.into_iter().map(|color| Candidate::Color { color }).collect(),
+                colors
+                    .into_iter()
+                    .map(|color| Candidate::Color { color })
+                    .collect(),
                 Shape::distribution(total, buckets, vec![]),
             ))
         }

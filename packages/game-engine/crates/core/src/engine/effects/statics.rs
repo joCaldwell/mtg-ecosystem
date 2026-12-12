@@ -135,7 +135,15 @@ impl RulesTxn {
         keywords: &[KeywordAbility],
         spell_x: Option<&Quantity>,
     ) -> Result<bool, String> {
-        action_scope_matches(self, scope, source, target, characteristics, keywords, spell_x)
+        action_scope_matches(
+            self,
+            scope,
+            source,
+            target,
+            characteristics,
+            keywords,
+            spell_x,
+        )
     }
 
     /// The objects a combat restriction affects, read like its filters.

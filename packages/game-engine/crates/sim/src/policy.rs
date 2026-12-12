@@ -664,7 +664,13 @@ impl Strategy<'_> {
                 Answer::Distribute {
                     amounts: match index {
                         Some(index) => (0..default_amounts.len())
-                            .map(|i| if i == index { total.clone() } else { Quantity::zero() })
+                            .map(|i| {
+                                if i == index {
+                                    total.clone()
+                                } else {
+                                    Quantity::zero()
+                                }
+                            })
                             .collect(),
                         None => default_amounts.clone(),
                     },

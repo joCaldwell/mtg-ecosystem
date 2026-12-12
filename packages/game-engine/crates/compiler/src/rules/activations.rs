@@ -715,6 +715,12 @@ fn spend_purchase(purchase: &ast::ManaSpendingUse) -> Result<ManaSpendPermit, Fa
                 battlefield,
             })
         }
+        // CR 107.3: costs that contain {X}; {C} costs stay refused.
+        ManaSpendingUse::PayCostContaining(cost)
+            if matches!(cost.symbol, ast::ManaSpendingUsePayCostContainingSymbol::X) =>
+        {
+            Ok(ManaSpendPermit::CostContainsX {})
+        }
         _ => Err(unsupported("mana", "unsupported spend purchase")),
     }
 }
@@ -908,7 +914,11 @@ pub(crate) fn lower_mana_ability(
     let (production, spend_restriction) = if let Some(output) = ordinary_output {
         output
     } else if let Some(removal) = costs.chosen_counter_removal() {
-        if bound_x.is_some() || choice.is_some() || !costs.taps_source() || costs.0.len() != 2 || !hybrid_mana.is_empty()
+        if bound_x.is_some()
+            || choice.is_some()
+            || !costs.taps_source()
+            || costs.0.len() != 2
+            || !hybrid_mana.is_empty()
         {
             return Err(unsupported(
                 "cost",

@@ -8,7 +8,7 @@ use mtg_witness::{exec, record, reject_forged, setup};
 const GADWICK: &str = record!("c7530ecd-e22f-41e7-a76b-de32809901c8");
 const REANIMATE: &str = record!("a044474a-cd72-4e9d-bd8d-a08f2de9cdc0");
 const TWINCAST: &str = record!("8f878efc-850f-43d2-a6fe-5ea8d1dd5afb");
-const WALKING_BALLISTA: &str = record!("4b515bb0-f275-4400-8032-3173b799ab40");
+pub(super) const WALKING_BALLISTA: &str = record!("4b515bb0-f275-4400-8032-3173b799ab40");
 const FLOODWATER_DAM: &str = record!("a3947473-0f57-4937-bb1c-f20969144415");
 
 pub(crate) fn permanent_spell_copier() -> Definition {

@@ -1682,8 +1682,18 @@ pub enum ManaReplacementCondition {
 impl ManaProduction {
     /// CR 106.1a: each split of `count` mana among `colors`, as sorted
     /// multisets in color order; none when there are more than `limit`.
-    pub fn combinations(colors: &[Color], count: &Quantity, limit: usize) -> Option<Vec<Vec<Color>>> {
-        fn collect(colors: &[Color], left: usize, split: &mut Vec<Color>, out: &mut Vec<Vec<Color>>, limit: usize) -> bool {
+    pub fn combinations(
+        colors: &[Color],
+        count: &Quantity,
+        limit: usize,
+    ) -> Option<Vec<Vec<Color>>> {
+        fn collect(
+            colors: &[Color],
+            left: usize,
+            split: &mut Vec<Color>,
+            out: &mut Vec<Vec<Color>>,
+            limit: usize,
+        ) -> bool {
             if left == 0 {
                 out.push(split.clone());
                 return out.len() <= limit;

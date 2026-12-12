@@ -426,11 +426,21 @@ impl Game {
             // CR 106.6: unrestricted mana short of the cost spends the
             // restricted units this purchase can use as well.
             let Ok(remaining) = self.payment_pool(player, &cost) else {
+                let mut need = cost;
+                for (color, n) in &pool.unrestricted {
+                    spend_toward(&mut need, *color, n);
+                }
+                let restricted = (pool.restricted.into_iter())
+                    .filter_map(|mut unit| {
+                        unit.amount = spend_toward(&mut need, unit.color, &unit.amount);
+                        (unit.amount > Quantity::zero()).then_some(unit)
+                    })
+                    .collect();
                 let pay = PayAnswer::SpendRestricted {
                     unrestricted: (pool.unrestricted.into_iter())
                         .filter(|(_, n)| *n > Quantity::zero())
                         .collect(),
-                    restricted: pool.restricted,
+                    restricted,
                 };
                 self.respond(player, id, Answer::Pay { pay }).unwrap();
                 self.advance(Budget::unlimited());
@@ -455,4 +465,24 @@ impl Game {
             self.advance(Budget::unlimited());
         }
     }
+}
+
+/// The part of `have` mana of `color` that `need` still takes, colored
+/// symbols first; `need` keeps the rest.
+#[cfg(any(test, feature = "testkit"))]
+fn spend_toward(need: &mut ManaCost, color: Color, have: &Quantity) -> Quantity {
+    let mut used = Quantity::zero();
+    while used < *have {
+        let Some(i) = need.colored.iter().position(|c| *c == color) else {
+            break;
+        };
+        need.colored.remove(i);
+        used.add(&Quantity::from(1));
+    }
+    let mut generic = have.clone();
+    generic.subtract(&used);
+    let generic = generic.min(need.generic.clone());
+    need.generic.subtract(&generic);
+    used.add(&generic);
+    used
 }
