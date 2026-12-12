@@ -116,7 +116,12 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
 
       {collapsed ? <div className={styles.divider} /> : <div className={styles.heading}>
         <h2>Your decks</h2>
-        <IconButton size="sm" label="New folder" onClick={() => edit({ kind: "create" })}><Icon name="plus" /></IconButton>
+        <IconButton size={brand ? "sm" : "touch"} label="New folder" aria-haspopup="dialog" onClick={() => edit({ kind: "create" })}>
+          <Icon name="folderPlus" size={16} />
+        </IconButton>
+        <IconButton size={brand ? "sm" : "touch"} label="Add deck" aria-haspopup="dialog" onClick={() => edit({ kind: "newDeck" })}>
+          <Icon name="plus" size={16} />
+        </IconButton>
       </div>}
       <span className="visually-hidden" role="status">{query && `${shownDecks.length} ${shownDecks.length === 1 ? "match" : "matches"}`}</span>
       {canFilter && <div className={styles.filter}>
