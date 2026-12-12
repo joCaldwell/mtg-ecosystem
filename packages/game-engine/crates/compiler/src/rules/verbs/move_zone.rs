@@ -380,8 +380,8 @@ pub(super) fn lower(
     if let Some(what) = referent::pronoun(cx, what)? {
         return Ok(cx.act(Verb::Move { what, to }));
     }
-    let slot = printed_target(cx, what, TargetRequirement::Permanent)?;
-    Ok(Instruction::move_target(slot, to, cx.source_block))
+    let what = printed_set(cx, what, TargetRequirement::Permanent)?;
+    Ok(cx.act(Verb::Move { what, to }))
 }
 
 /// CR 113.6m, 400.7, 603.5: an ability functioning from its card's

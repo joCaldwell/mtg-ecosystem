@@ -1288,6 +1288,7 @@ fn copy_entry(kind: StackKind, controller: PlayerId) -> StackInstance {
         counter_removal: None,
         death_controller: None,
         chosen_payment: vec![],
+        paid_costs: None,
         effect_source_handles: vec![],
         source_facts: None,
         entity_targets: vec![],

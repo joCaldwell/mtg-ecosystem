@@ -113,6 +113,7 @@ fn validate_state(txn: &RulesTxn) -> Result<(), RuleError> {
     }
     for entry in s.rules.detached.values() {
         txn.validate_paid_chosen_cost(entry)?;
+        stack_costs::validate_payment_receipt(txn, entry)?;
         spell_copy::validate_live_target_update(txn, entry)?;
     }
     let mut unowned = false;

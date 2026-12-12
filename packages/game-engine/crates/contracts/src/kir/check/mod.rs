@@ -710,10 +710,9 @@ struct Walk<'a, 'e> {
     absent_reads: Option<BTreeSet<AbsentRead>>,
     /// Player binder of the current action-wise sequence.
     player_group: Option<u32>,
-    /// Variables of enclosing object `Choose` nodes over the battlefield,
-    /// with the set each binds from, so a token copy's original is proved a
-    /// permanent (CR 111.1, 707.2; [`tokens::copy_original`]).
-    permanent_choices: Vec<(u32, SetExpr)>,
+    /// CR 608.2d, 707.2: the chosen set is on the battlefield. Only a
+    /// mandatory singleton can also serve as a copy original.
+    permanent_choices: Vec<(u32, SetExpr, bool)>,
     /// CR 608.2d: object choices taken from the controller's graveyard,
     /// whose cards may be put onto the battlefield.
     graveyard_pools: Vec<u32>,
@@ -3706,7 +3705,9 @@ impl<'a, 'e> Walk<'a, 'e> {
                     }
                 );
                 if permanents {
-                    self.permanent_choices.push((*var, from.clone()));
+                    let single =
+                        minimum == maximum && minimum.as_fixed() == Some(&Quantity::from(1));
+                    self.permanent_choices.push((*var, from.clone(), single));
                 }
                 let binding_attachment = attachment.is_some();
                 if binding_attachment {
@@ -4301,12 +4302,16 @@ impl<'a, 'e> Walk<'a, 'e> {
         {
             return kind("reversed choice bounds");
         }
-        // CR 608.2d, 800.4a: a choice among inspected cards is exactly or up
-        // to a fixed number. Core caps both bounds at the candidates still
-        // present and asks nothing of a chooser who has left, so these
-        // bounds stay satisfiable after a move or a concession.
-        if matches!(from, SetExpr::Revealed { .. })
-            && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
+        // CR 608.2d, 609.3, 800.4a: one pick of exactly or up to N.
+        // Core caps both bounds at the available candidates.
+        if matches!(
+            from,
+            SetExpr::Revealed { .. }
+                | SetExpr::Matching {
+                    zone: ZoneExpr::Battlefield,
+                    ..
+                }
+        ) && let (Some(min), Some(_)) = (minimum.as_fixed(), maximum.as_fixed())
             && (*min == Quantity::zero() || minimum == maximum)
         {
             return Ok(());
@@ -4320,10 +4325,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         // CR 608.2d: choose one member, or as many as remain if none do.
         if matches!(
             from,
-            SetExpr::Matching {
-                zone: ZoneExpr::Battlefield,
-                ..
-            } | SetExpr::LiveResult {
+            SetExpr::LiveResult {
                 zone: ResultZone::Battlefield,
                 ..
             }
@@ -4540,7 +4542,14 @@ impl<'a, 'e> Walk<'a, 'e> {
         Ok(())
     }
 
-    /// Whether `id` is a player variable an enclosing `ForEach` binds.
+    /// CR 608.2d: only a battlefield selection proves that every
+    /// member of a bound pool is a permanent.
+    fn chosen_permanents(&self, what: &SetExpr) -> bool {
+        matches!(what, SetExpr::Pool { pool: Ref::BoundVar { id } }
+            if self.permanent_choices.iter().any(|(var, ..)| var == id))
+    }
+
+    /// The variable kind supplied by the enclosing binder.
     fn bound_kind(&self, id: u32) -> Option<RefKind> {
         self.bound
             .iter()
