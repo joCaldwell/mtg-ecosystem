@@ -55,6 +55,9 @@ export interface PlayTableProps {
    * reflows at most once a turn. Without it the section shows only while
    * the stack holds something. */
   stackTurn?: unknown;
+  /** The player closed the empty held stack: a host holding its own panel
+   * open for the stack releases it too. */
+  onStackClose?: () => void;
   /** A host panel over the table, such as a zone viewer. */
   overlay?: ReactNode;
   /** The pile the overlay belongs to: it opens beside that pile. */
@@ -95,7 +98,7 @@ interface MenuState {
  * panel, hover preview, card menu and side drawer. The host supplies the
  * model and decides what every gesture means. */
 export function PlayTable({ model: given, adapter: host, settings, selected, onSelectionChange, onHoverChange, alternate = false, renderText,
-  label = 'Table', stackOrder, stackAction, stackDots, stackTurn, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, onTableMenu }: PlayTableProps) {
+  label = 'Table', stackOrder, stackAction, stackDots, stackTurn, onStackClose, prompt, overlay, overlayAnchor, overlayPlacement = 'pile', onOverlayDismiss, dockHeight = 320, drawer, focus, onFocusChange, highlight, rollNotice, onTableMenu }: PlayTableProps) {
   // The table as this viewer may see and use it: each card by its own seat.
   const view = useMemo(() => viewerModel(host, given), [host, given]);
   const model = view.model, actable = view.actable;
@@ -531,7 +534,7 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
   const stacked = stack && (busy || (held && stackTurn !== undefined && !opening)) ? stack : null;
   // An empty stack held open can be closed for the rest of the turn; focus
   // returns to the table as the drawer goes.
-  const closeStack = stacked && !busy ? () => { release(); root.current?.focus(); } : null;
+  const closeStack = stacked && !busy ? () => { release(); onStackClose?.(); root.current?.focus({ preventScroll: true }); } : null;
   const aside = Boolean(drawer?.open || stacked);
   const counterCard = counters ? cards.get(counters.id) : undefined;
   const hand = <HandView hand={model.hand} scroll={fit?.handScroll ?? false} inPlay={!opening} />;
@@ -616,7 +619,8 @@ export function PlayTable({ model: given, adapter: host, settings, selected, onS
         // In play it ends with the felt, over the hand's shelf (as .handRow sizes it).
         style={fit && !opening ? { '--game-felt-end': `calc(${fit.hand}px * 1.396 + 1.75rem)` } as CSSProperties : undefined}
         onKeyDown={closeStack ? (e) => {
-          if (e.key !== 'Escape' || e.defaultPrevented) return;
+          // From the stack section only, and after an open overlay.
+          if (e.key !== 'Escape' || e.defaultPrevented || overlay || !(e.target as HTMLElement).closest('[data-play-stack]')) return;
           e.preventDefault();
           closeStack();
         } : undefined}>
