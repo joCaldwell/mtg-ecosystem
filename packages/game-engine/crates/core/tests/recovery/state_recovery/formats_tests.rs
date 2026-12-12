@@ -229,9 +229,29 @@ fn representatives() -> Vec<Game> {
 #[test]
 fn capture_shape_fingerprint_is_pinned_to_capture_version() {
     use crate::search_work::search::shared_history_tests as sh;
+    // Exercise both saved copy sites, including a distinct gained ability
+    // origin, without adding a copy card to the search catalog.
+    let block = sh::format_block_history_capture();
+    let mut sample: Value = j(&block);
+    let projection = &mut sample["projection"];
+    let participant = projection["history"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .filter_map(|row| row["fact"].get_mut("participant"))
+        .find(|p| p.get("object").is_some())
+        .unwrap();
+    let handle = participant["object"].as_str().unwrap().to_owned();
+    participant["copy"] = json!({"kind":"face_down"});
+    projection["battlefield"][handle]["copy"] = json!({
+        "kind":"card", "key":{"card":"origin","face":"back"},
+        "gained":[{"key":{"card":"grantor"},"index":0}],
+        "changes":[{"exception":"types","add":["artifact"]}]
+    });
     let raw = [
         sh::format_projection_capture(),
-        sh::format_block_history_capture(),
+        block,
+        canonical(&jval::<SearchCaptureData>(sample)).unwrap(),
         sh::format_completion_capture(),
     ];
     let s = raw.map(|wire| {
