@@ -1,12 +1,13 @@
 use super::*;
 
-/// CR 118.3, 118.12. The node fixes the resource, including after restore.
+/// CR 118.3, 118.12, 800.4a. The node fixes the price even if the payer
+/// has left. Only a payable cost supplies a debit event.
 fn scalar_payment(
     txn: &RulesTxn,
     task: &Task,
     node: &Node,
     player: PlayerId,
-) -> Result<Option<(Quantity, ProposedEvent)>, String> {
+) -> Result<(Quantity, Option<ProposedEvent>), String> {
     let (Node::IfPays { payer, payment, .. } | Node::UnlessPays { payer, payment, .. }) = node
     else {
         return Err("missing scalar payment".into());
@@ -20,24 +21,19 @@ fn scalar_payment(
             if amount.is_negative() {
                 return Err("negative kernel life payment".into());
             }
-            Ok(txn.can_pay_life(player, &amount)?.then(|| {
-                (
-                    amount.clone(),
-                    activation_payment::life_cost_event(player, amount),
-                )
-            }))
+            let event = (txn.is_live(player) && txn.can_pay_life(player, &amount)?)
+                .then(|| activation_payment::life_cost_event(player, amount.clone()));
+            Ok((amount, event))
         }
         ResolutionCost::RemovePlayerCounters { counter, amount } => {
-            Ok(txn.can_pay_counters(player, *counter, amount).then(|| {
-                (
-                    amount.clone(),
-                    ProposedEvent::RemovePlayerCounters {
-                        player,
-                        counter: *counter,
-                        amount: amount.clone(),
-                    },
-                )
-            }))
+            let event = txn.can_pay_counters(player, *counter, amount).then(|| {
+                ProposedEvent::RemovePlayerCounters {
+                    player,
+                    counter: *counter,
+                    amount: amount.clone(),
+                }
+            });
+            Ok((amount.clone(), event))
         }
         _ => Err("invalid scalar cost".into()),
     }
@@ -162,7 +158,7 @@ fn accepted_counter_payment(txn: &RulesTxn) -> Result<(BatchCause, EventGroup), 
         return Err("missing payment offer".into());
     };
     let (node, block) = txn.node_at(task)?;
-    let Some((price, proposed)) = scalar_payment(txn, task, node, *payer)? else {
+    let (price, Some(proposed)) = scalar_payment(txn, task, node, *payer)? else {
         return Err("unpayable cost".into());
     };
     if price != *amount
@@ -416,8 +412,10 @@ fn validate_kernel_task(txn: &RulesTxn, task: &Task, depth: usize) -> Result<(),
         }
         // CR 118.12: the saved payer and amount are the admitted terms.
         (Stage::Ask(AskKind::ScalarPayment { payer, amount }), _) => {
-            if !matches!(scalar_payment(txn,task,node,*payer)?,Some((price,_)) if price == *amount)
-            {
+            let (price, event) = scalar_payment(txn, task, node, *payer)?;
+            // CR 104.3a, 800.4a/j. Between concession and the next step a
+            // departed payer still owns the offer that will be skipped.
+            if price != *amount || (txn.is_live(*payer) && event.is_none()) {
                 return Err("kernel payment differs from its node".into());
             }
             Ok(())
@@ -877,8 +875,9 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
             txn.rules_mut().pending = None;
             return txn.decide(task, &node, offered, false);
         }
-        let (price, proposed) =
-            scalar_payment(txn, &task, &node, *payer)?.ok_or("unpayable kernel cost")?;
+        let (price, Some(proposed)) = scalar_payment(txn, &task, &node, *payer)? else {
+            return Err("unpayable kernel cost".into());
+        };
         if price != *amount {
             return Err("kernel payment amount changed".into());
         }
@@ -1350,7 +1349,7 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                     txn.install_kernel(task);
                 }
                 ResolutionCost::PayLife { .. } | ResolutionCost::RemovePlayerCounters { .. } => {
-                    if let Some((amount, _)) = scalar_payment(txn, &task, &node, player)? {
+                    if let (amount, Some(_)) = scalar_payment(txn, &task, &node, player)? {
                         task.stage = Stage::Ask(AskKind::ScalarPayment {
                             payer: player,
                             amount,

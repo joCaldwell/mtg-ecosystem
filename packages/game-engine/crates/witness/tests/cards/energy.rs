@@ -1,4 +1,4 @@
-//! CR 106.7, 107.14, 118.3, 118.12, 602.2b, 605.3, 701.6b, 734.1.
+//! CR 104.3a, 800.4a/j, 106.7, 107.14, 118.3, 118.12, 602.2b, 605.3, 701.6b, 734.1.
 use mtg_witness::{record, run_cases};
 
 const WHALE: &str = record!("53b2c8f2-db9a-4ab0-a4e8-17385b2fa3bd");
@@ -41,6 +41,13 @@ fn energy_payments() {
             "any; 0B Conversion Apparatus; 0B Krark-Clan Ironworks; 0H Colossal Dreadmaw; 0B Island*3; libs Forest*5",
             "use 0 pay=3..=5; to_main 1; to_main 0; chk energy 0=3; cast 2; mana 0; pick 1; req; recover; chk energy 0=0; pick 1; req; chk mana 0=W:2,U:1; mana 1; pickc 0; req; recover; chk zone 0=G0; finish_undo; req; recover",
             "mana 0=-; energy 0=3; zone 0=B; tap 0=n; zone 2=H0",
+        ),
+        (
+            "conceding at the offer leaves energy unspent and play continues",
+            &[record!("30ec09e4-82bf-4a6b-b6c8-ff267447e0a9")],
+            "any; 0H Thriving Grubs; 0B Mountain*2; libs Forest*6",
+            "play 0 pay=1,2; settle_stack; to_main 1; to_main 0; atk 0->1; choice; chk reason=OptionalEffect; concede 0; req",
+            "live 0=n; energy 0=2; stack=0; reason=Priority",
         ),
         (
             "decline then pay once for a permanent counter",
