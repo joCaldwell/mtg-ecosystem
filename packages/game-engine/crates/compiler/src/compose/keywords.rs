@@ -83,6 +83,17 @@ pub(super) fn affinity(
     }))
 }
 
+/// CR 702.156a: ravenous's "enters with X +1/+1 counters"; its draw
+/// trigger is a [`triggered`] row.
+pub(super) fn ravenous() -> StaticAbility {
+    StaticAbility {
+        functioning_zone: FunctioningZone::Battlefield,
+        effect: kir::StaticEffect::EntersWithAnnouncedXCounters {
+            kind: kir::CounterKind::PlusOnePlusOne,
+        },
+    }
+}
+
 /// CR 702.125a–c: each instance reduces the spell's cost by its live
 /// opponents as the common cost lock runs.
 pub(super) fn undaunted() -> StaticAbility {
@@ -397,6 +408,7 @@ const NAMED: &[&str] = &[
     "flanking",
     "annihilator",
     "mentor",
+    "ravenous",
 ];
 
 /// CR 702.124a: the partner abilities, by the parser's names. They modify
@@ -2086,6 +2098,7 @@ const TRIGGERED: &[(&str, bool)] = &[
     ("flanking", false),
     ("annihilator", true),
     ("mentor", false),
+    ("ravenous", false),
 ];
 
 pub(super) fn is_triggered(keyword: &ast::KeywordInstance) -> bool {
@@ -3125,6 +3138,24 @@ pub(super) fn triggered(
             EventPattern::Dies {
                 object: Pred::source(),
             }
+        }
+        // CR 702.156a, 107.3m, 603.4: "When this permanent enters, if X is
+        // 5 or more, draw a card", X being the X of the spell that became
+        // it. Its "enters with X +1/+1 counters" half is [`ravenous`].
+        "ravenous" if permanent => {
+            program.instructions.push(kernel(
+                Node::Do(Verb::Draw {
+                    player: PlayerExpr::you(Context::Triggered),
+                    amount: kir::Amount::fixed(1),
+                }),
+                block,
+            ));
+            intervening = Some(kir::Cond::Compare {
+                left: kir::Amount::announced_x(),
+                cmp: kir::Cmp::AtLeast,
+                right: kir::Amount::fixed(5),
+            });
+            EventPattern::self_enters()
         }
         // CR 702.79a, 702.93a: "When this permanent is put into a graveyard
         // from the battlefield, if it had no -1/-1 [+1/+1] counters on it,
