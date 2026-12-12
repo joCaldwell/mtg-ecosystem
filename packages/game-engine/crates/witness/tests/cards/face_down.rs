@@ -491,7 +491,21 @@ fn manifest_dread_chooses_one_of_two_privately() {
     );
     exec(
         &mut g,
-        "play 0 t=2 pay=1 prio; choice; chk reason=1:ChooseInspected; chk offer_slot 0=1..1; chk private 1=2; recover; pickc 4; settle; chk zone 2=G1; chk zone 4=B; chk ctrl 4=1; chk face_down 4=y; chk zone 3=G1; chk zone 5=L1; recover",
+        "play 0 t=2 pay=1 prio; choice; chk reason=1:ChooseInspected; chk offer_slot 0=1..1; chk private 1=2; recover",
+    );
+    // The saved actor is the measured controller, never the caster.
+    reject_forged(
+        &g,
+        |s| {
+            let mut frames = s["frames"].as_array_mut().unwrap().iter_mut();
+            let action = frames.find(|f| f["task"]["stage"]["stage"] == "finish_player_action");
+            action.unwrap()["task"]["stage"]["player"] = 0.into();
+        },
+        "player action",
+    );
+    exec(
+        &mut g,
+        "pickc 4; settle; chk zone 2=G1; chk zone 4=B; chk ctrl 4=1; chk face_down 4=y; chk zone 3=G1; chk zone 5=L1; recover",
     );
     // CR 701.62b: with an empty library the action still completes.
     let mut g = setup(
