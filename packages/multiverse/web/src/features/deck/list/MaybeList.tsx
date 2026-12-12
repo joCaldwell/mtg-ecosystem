@@ -31,7 +31,7 @@ export function MaybeList({ cards, filter }: {
         </Text>
       </div>
       {!filtering && origins.length > 0 && <p className={styles.sharedNote}>{origins.map(origin => `${origin.count} from ${origin.label}`).join(", ")}</p>}
-      <div className={styles.rows}>{fold.rows.map((c) => (
+      <div data-card-list className={styles.rows}>{fold.rows.map((c) => (
         <MaybeRow key={c.oracle_id} card={c} filterMatch={filtering} importNote={origins.some(origin => origin.note === c.maybe_note)} />
       ))}</div>
       {fold.more}

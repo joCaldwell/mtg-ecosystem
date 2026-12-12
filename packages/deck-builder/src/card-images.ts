@@ -21,6 +21,10 @@ const VERSION = /^(?:\?\d{1,12})?$/;
 const USER_AGENT = "mtg-ecosystem-deckbuilder/0.1";
 const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const TIMEOUT_MS = 10_000;
+// Give a burst of table images a chance to use the next free download
+// slots before making the browser back off and retry.
+const QUEUE_WAIT_MS = 500;
+const MAX_WAITING = 64;
 
 /** The exact Scryfall image a route path names, or null for any other path. */
 export function cardImageSource(pathname: string, search: string): string | null {
@@ -52,6 +56,7 @@ export function createCardImages({ fetch: get = fetch, cacheBytes = 64 * 1024 * 
   // reason.
   const cache = new Map<string, Buffer>();
   const pending = new Map<string, Promise<Buffer | CardImageMiss>>();
+  const waiting = new Set<() => void>();
   // Bytes held: cached images plus MAX_IMAGE_BYTES for each download in
   // flight, so concurrent downloads can never take memory past cacheBytes.
   let held = 0;
@@ -90,26 +95,45 @@ export function createCardImages({ fetch: get = fetch, cacheBytes = 64 * 1024 * 
     const bytes = Buffer.concat(chunks);
     return bytes.length > 2 && bytes[0] === 0xff && bytes[1] === 0xd8 ? bytes : null;
   }
+  async function load(source: string): Promise<Buffer | CardImageMiss> {
+    evictTo(cacheBytes - MAX_IMAGE_BYTES);
+    if (held + MAX_IMAGE_BYTES <= cacheBytes) held += MAX_IMAGE_BYTES;
+    else {
+      if (cacheBytes < MAX_IMAGE_BYTES || waiting.size >= MAX_WAITING) return "busy";
+      const granted = await new Promise<boolean>(resolve => {
+        const admit = () => { clearTimeout(timer); resolve(true); };
+        const timer = setTimeout(() => { waiting.delete(admit); resolve(false); }, QUEUE_WAIT_MS);
+        waiting.add(admit);
+      });
+      if (!granted) return "busy";
+    }
+    try {
+      return await download(source) ?? "unavailable";
+    } catch {
+      return "unavailable";
+    } finally {
+      // Hand the full reservation directly to the oldest waiter. A new
+      // request cannot take it before the waiting download resumes.
+      const next = waiting.values().next().value;
+      if (next) { waiting.delete(next); next(); }
+      else held -= MAX_IMAGE_BYTES;
+    }
+  }
   async function image(account: string, source: string): Promise<Buffer | CardImageMiss> {
     const key = `${account}\n${source}`;
     const hit = cache.get(key);
     if (hit) { cache.delete(key); cache.set(key, hit); return hit; }
-    let flight = pending.get(key);
-    if (!flight) {
-      // Reserve a full-size image before downloading; refuse when even an
-      // empty cache leaves no room (the table then shows the card as text).
-      evictTo(cacheBytes - MAX_IMAGE_BYTES);
-      if (held + MAX_IMAGE_BYTES > cacheBytes) return "busy";
-      held += MAX_IMAGE_BYTES;
-      flight = download(source)
-        .then(bytes => bytes ?? "unavailable" as const, () => "unavailable" as const)
-        .finally(() => { held -= MAX_IMAGE_BYTES; pending.delete(key); });
-      pending.set(key, flight);
-      const bytes = await flight;
+    const flight = pending.get(key);
+    if (flight) return flight;
+    const request = load(source);
+    pending.set(key, request);
+    try {
+      const bytes = await request;
       if (typeof bytes !== "string") remember(key, bytes);
       return bytes;
+    } finally {
+      pending.delete(key);
     }
-    return flight;
   }
   /** Serves GET/HEAD for a card image route to one signed-in account. The
    * caller authenticates and rate-limits first; nothing here touches the
