@@ -1800,10 +1800,6 @@ impl ObjectFacts for Frozen<'_> {
     }
 }
 
-/// CR 603.2: whether an event's object `subject` satisfies an event
-/// predicate for an ability controlled by `you`. `identity` resolves the
-/// source and its host; `facts` are the object's facts at the event, absent
-/// when only identity is compared.
 /// CR 603.10a, 701.54a: the roles a condition reads as the appearance the
 /// event froze; other event objects are measured at each check.
 pub(super) fn frozen_role(role: EventObjectRole) -> bool {
@@ -1813,6 +1809,10 @@ pub(super) fn frozen_role(role: EventObjectRole) -> bool {
     )
 }
 
+/// CR 603.2: whether an event's object `subject` satisfies an event
+/// predicate for an ability controlled by `you`. `identity` resolves the
+/// source and its host; `facts` are the object's facts at the event, absent
+/// when only identity is compared.
 pub(super) fn holds<F: ObjectFacts>(
     pred: &Pred,
     facts: Option<&F>,

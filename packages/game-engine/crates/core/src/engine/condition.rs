@@ -990,7 +990,6 @@ impl Walk<'_, '_, '_> {
     }
 }
 
-/// CR 603.4, 608.2h: check the linked payment again on resolution.
 /// CR 608.2h: the trigger source's facts on the battlefield (or in exile,
 /// CR 702.62a) now, or as it last existed there once it resolves.
 fn trigger_source_facts(txn: &RulesTxn, read: &TriggerRead<'_>) -> Option<ObjectBefore> {
@@ -1032,6 +1031,7 @@ fn source_bound(source: Option<&Characteristics>, value: &Amount) -> Option<Quan
     }
 }
 
+/// CR 603.4, 608.2h: check the linked payment again on resolution.
 fn entry_paid_cost(
     txn: &RulesTxn,
     read: &TriggerRead<'_>,
