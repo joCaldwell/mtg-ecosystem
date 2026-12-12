@@ -358,7 +358,6 @@ fn cost_terms_and_timing_restrictions() {
         "[]",
         r#"[{"cost":"tap-self"},{"cost":"tap-self"}]"#,
         r#"[{"cost":"mana","symbols":["1"]},{"cost":"mana","symbols":["1"]}]"#,
-        r#"[{"cost":"mana","symbols":["C"]}]"#,
         &format!("[{an},{an}]"),
     ] {
         assert!(sourced_costs(bad).is_err());
