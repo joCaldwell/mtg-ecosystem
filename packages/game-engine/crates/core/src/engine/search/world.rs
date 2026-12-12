@@ -202,6 +202,7 @@ impl SampleBuildWork {
                 .get_mut(row.player.0 as usize)
                 .ok_or_else(|| invariant("public player"))?;
             p.life = row.life.clone();
+            p.poison_counters = row.poison_counters.clone();
             p.energy_counters = row.energy_counters.clone();
             p.upkeeps = history.upkeeps;
             p.mana = history.mana.clone();
