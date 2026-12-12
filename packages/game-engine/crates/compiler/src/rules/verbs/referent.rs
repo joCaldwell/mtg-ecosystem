@@ -29,17 +29,30 @@ pub(super) fn target_group(
     let Some(resolved) = references::object(object) else {
         return Ok(None);
     };
-    let Ok(ResolvedRef::Target(target)) = referent(&resolved) else {
+    let (selection, count) = match referent(&resolved) {
+        Ok(ResolvedRef::Target(target)) if cx.floor.targets == 0 => (
+            references::selection_of(target.slot),
+            cx.program.target_group(),
+        ),
+        Ok(ResolvedRef::SpellTarget(target)) if target.plural => {
+            let count = match cx.program.variable_target_count() {
+                Some(kir::VariableTargetCount::X) => Some(1),
+                _ => cx.program.target_group(),
+            };
+            (Some(target.selection.clone()), count)
+        }
+        _ => return Ok(None),
+    };
+    let (Some(selection), Some(count)) = (selection, count) else {
         return Ok(None);
     };
-    let (Some(selection), Some(count)) = (
-        references::selection_of(target.slot),
-        cx.program.target_group(),
-    ) else {
-        return Ok(None);
-    };
-    if cx.floor.targets != 0 || cx.program.targets[0].selection_id != selection {
-        return Ok(None);
+    if cx
+        .program
+        .targets
+        .first()
+        .is_none_or(|t| t.selection_id != selection)
+    {
+        return Err(operand("object", "target:unbound"));
     }
     let slots: Vec<u32> = (0..count as u32).collect();
     for &slot in &slots {
@@ -519,7 +532,7 @@ fn related(cx: &StepCx<'_>, of: &ResolvedRef) -> Result<Ref, Failure> {
             slot: slot(cx, target.slot)?,
         },
         ResolvedRef::SpellTarget(target) => Ref::Target {
-            slot: spell_slot(cx, &target.selection)?,
+            slot: spell_slot(cx, target)?,
         },
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
         ResolvedRef::EventObject(object) => Ref::EventObject {
@@ -556,7 +569,7 @@ fn convert(cx: &StepCx<'_>, object: &ast::ObjectRef, acting: bool) -> Result<Ref
             slot: slot(cx, target.slot)?,
         },
         ResolvedRef::SpellTarget(target) => Ref::Target {
-            slot: spell_slot(cx, &target.selection)?,
+            slot: spell_slot(cx, target)?,
         },
         ResolvedRef::AttachedTo(_) => Ref::AttachedTo,
         ResolvedRef::EventObject(object) => {
@@ -595,7 +608,7 @@ pub(super) fn other_antecedent(
             slot: slot(cx, target.slot)?,
         },
         ResolvedRef::SpellTarget(target) => Ref::Target {
-            slot: spell_slot(cx, &target.selection)?,
+            slot: spell_slot(cx, target)?,
         },
         ResolvedRef::EventObject(event) => Ref::EventObject {
             role: accounted_event_object(cx, event)?,
@@ -624,7 +637,14 @@ fn slot(cx: &StepCx<'_>, slot: i64) -> Result<u32, Failure> {
 
 /// CR 601.2c: the program slot an earlier paragraph of this spell bound
 /// its target selection to.
-fn spell_slot(cx: &StepCx<'_>, selection: &str) -> Result<u32, Failure> {
+fn spell_slot(
+    cx: &StepCx<'_>,
+    target: &crate::resolution::ResolvedRefSpellTarget,
+) -> Result<u32, Failure> {
+    if target.plural {
+        return Err(operand("object", "target:plural"));
+    }
+    let selection = target.selection.as_str();
     // An earlier paragraph's slots are out of this block's slot map; the
     // program's targets still carry its selection.
     cx.program

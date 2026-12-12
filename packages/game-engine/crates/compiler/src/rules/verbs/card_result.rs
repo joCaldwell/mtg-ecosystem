@@ -244,6 +244,61 @@ pub(super) fn battlefield_result(
     }))
 }
 
+/// CR 608.2h: the lexical pool counted at the account's operand.
+pub(super) fn counted_group(cx: &StepCx<'_>, object: &ast::ObjectRef) -> Option<SetExpr> {
+    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    let RefEntry::Ref(row) = crate::references::object(object)?.entry else {
+        return None;
+    };
+    let ResolvedRef::StepResult(result) = *row.r#ref else {
+        return None;
+    };
+    if result.role != StepResultRole::Group {
+        return None;
+    }
+    Some(SetExpr::Pool {
+        pool: Ref::BoundVar {
+            id: cx.vars.named(&result.step)?,
+        },
+    })
+}
+
+/// CR 207.2c, 611.2c: a later paragraph can read a whole continuous
+/// capture. Composition joins the conditional readers after wrapping them.
+pub(super) fn linked_capture(
+    cx: &StepCx<'_>,
+    resolved: Option<crate::references::Resolved>,
+) -> Option<SetExpr> {
+    use crate::resolution::{RefEntry, ResolvedRef, StepResultRole};
+    let RefEntry::Ref(row) = resolved?.entry else {
+        return None;
+    };
+    let ResolvedRef::LinkedResult(link) = *row.r#ref else {
+        return None;
+    };
+    let producer = cx.program.instructions.first()?;
+    (link.role == StepResultRole::Group
+        && link.step == "/effects/0/steps/0/what"
+        && link.block == i64::from(producer.source_block())
+        && producer.source_block() < cx.source_block
+        && matches!(
+            producer.verb(),
+            Some(Verb::Continuous {
+                what: SetExpr::Matching {
+                    zone: kir::ZoneExpr::Battlefield,
+                    ..
+                },
+                ..
+            })
+        ))
+    .then_some(SetExpr::Pool {
+        pool: Ref::StepResult {
+            step: 0,
+            role: kir::StepRole::Objects,
+        },
+    })
+}
+
 /// CR 611.2c, 608.2c: a grant's "they" ("They gain haste until end of
 /// turn") names the objects of the step the block account resolved it to:
 /// the set a continuous effect captured, or the objects a step recorded.
@@ -257,6 +312,9 @@ pub(super) fn recipient_result(
 ) -> Result<Option<SetExpr>, Failure> {
     use crate::resolution::vocabulary::{RefEntry, ResolvedRef};
 
+    if let Some(set) = linked_capture(cx, crate::references::recipient(what)) {
+        return Ok(Some(set));
+    }
     let Some(resolved) = crate::references::recipient(what) else {
         return Ok(None);
     };

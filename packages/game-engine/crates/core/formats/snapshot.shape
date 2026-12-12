@@ -1424,6 +1424,7 @@ $.state.frame.stage: string
 $.state.frame.task {bindings,iterations,path,resume,stage}
 $.state.frame.task.bindings {}
 $.state.frame.task.bindings{} {ballots}
+$.state.frame.task.bindings{} {die}
 $.state.frame.task.bindings{} {inspected}
 $.state.frame.task.bindings{} {objects}
 $.state.frame.task.bindings{} {players}
@@ -1431,6 +1432,9 @@ $.state.frame.task.bindings{} {value}
 $.state.frame.task.bindings{}.ballots {ballots,record}
 $.state.frame.task.bindings{}.ballots.ballots[][]: number
 $.state.frame.task.bindings{}.ballots.record: number
+$.state.frame.task.bindings{}.die {natural,value}
+$.state.frame.task.bindings{}.die.natural: number
+$.state.frame.task.bindings{}.die.value: number
 $.state.frame.task.bindings{}.inspected {cards,shown_to}
 $.state.frame.task.bindings{}.inspected.cards[] {card,incarnation}
 $.state.frame.task.bindings{}.inspected.cards[].card: number
@@ -1439,6 +1443,9 @@ $.state.frame.task.bindings{}.inspected.shown_to {only}
 $.state.frame.task.bindings{}.inspected.shown_to.only: number
 $.state.frame.task.bindings{}.inspected.shown_to: string
 $.state.frame.task.bindings{}.objects: []
+$.state.frame.task.bindings{}.objects[] {card,incarnation}
+$.state.frame.task.bindings{}.objects[].card: number
+$.state.frame.task.bindings{}.objects[].incarnation: number
 $.state.frame.task.bindings{}.players[]: number
 $.state.frame.task.bindings{}.value {colors,value}
 $.state.frame.task.bindings{}.value {kind,value}

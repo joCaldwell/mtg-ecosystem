@@ -11882,10 +11882,10 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 502.3, 400.7: the permanent `affects` names as the rule is\ninstalled doesn't untap during its controller's untap step. A `next`\nrule is spent by the first such step to begin (Vorinclex, Voice of\nHunger); otherwise it lasts its \"as long as\" bound (Tidebinder Mage).",
+            "description": "CR 502.3, 400.7: each permanent `affects` names as the rule is\ninstalled doesn't untap during its controller's untap step. A `next`\nrule is spent by the first such step to begin (Vorinclex, Voice of\nHunger); otherwise it lasts its \"as long as\" bound (Tidebinder Mage).",
             "properties": {
               "affects": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "next": {
                 "type": "boolean"
@@ -12766,6 +12766,38 @@
             },
             "required": [
               "seq"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2h, 400.7: snapshot the objects counted by the body's\nfirst instruction. Execute the body once, including for an empty\npool. Later actions see only surviving incarnations.",
+            "properties": {
+              "bind_objects": {
+                "additionalProperties": false,
+                "properties": {
+                  "body": {
+                    "$ref": "#/definitions/Node"
+                  },
+                  "set": {
+                    "$ref": "#/definitions/SetExpr"
+                  },
+                  "var": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "var",
+                  "set",
+                  "body"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "bind_objects"
             ],
             "type": "object"
           },
@@ -17093,8 +17125,18 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 706.1a: one roll of a die with `sides` equally likely outcomes,\nnumbered 1 to `sides`. Its binding reads as a number through\n[`Amount::Var`]: the CR 706.2 result, which is the natural result\nwhile no modifier is admitted. Only a random chooser rolls.",
+            "description": "CR 706.1a: one roll of a die with `sides` equally likely outcomes,\nnumbered 1 to `sides`. Its binding reads as a number through\n[`Amount::Var`]: the natural result plus any required modifier\n(CR 706.2). Only a random chooser rolls.",
             "properties": {
+              "modifier": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Amount"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "sides": {
                 "format": "uint32",
                 "minimum": 0,
@@ -30487,10 +30529,10 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 502.3, 400.7: the permanent `affects` names as the rule is\ninstalled doesn't untap during its controller's untap step. A `next`\nrule is spent by the first such step to begin (Vorinclex, Voice of\nHunger); otherwise it lasts its \"as long as\" bound (Tidebinder Mage).",
+            "description": "CR 502.3, 400.7: each permanent `affects` names as the rule is\ninstalled doesn't untap during its controller's untap step. A `next`\nrule is spent by the first such step to begin (Vorinclex, Voice of\nHunger); otherwise it lasts its \"as long as\" bound (Tidebinder Mage).",
             "properties": {
               "affects": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "next": {
                 "type": "boolean"
@@ -31925,6 +31967,39 @@
             },
             "required": [
               "seq"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2h, 400.7: snapshot the objects counted by the body's\nfirst instruction. Execute the body once, including for an empty\npool. Later actions see only surviving incarnations.",
+            "properties": {
+              "bind_objects": {
+                "additionalProperties": false,
+                "properties": {
+                  "body": {
+                    "$ref": "#/definitions/Node"
+                  },
+                  "set": {
+                    "$ref": "#/definitions/SetExpr"
+                  },
+                  "var": {
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "var",
+                  "set",
+                  "body"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "bind_objects"
             ],
             "type": "object"
           },
@@ -38138,8 +38213,18 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 706.1a: one roll of a die with `sides` equally likely outcomes,\nnumbered 1 to `sides`. Its binding reads as a number through\n[`Amount::Var`]: the CR 706.2 result, which is the natural result\nwhile no modifier is admitted. Only a random chooser rolls.",
+            "description": "CR 706.1a: one roll of a die with `sides` equally likely outcomes,\nnumbered 1 to `sides`. Its binding reads as a number through\n[`Amount::Var`]: the natural result plus any required modifier\n(CR 706.2). Only a random chooser rolls.",
             "properties": {
+              "modifier": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Amount"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "sides": {
                 "format": "uint32",
                 "maximum": 9007199254740991,
@@ -49852,10 +49937,10 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 502.3, 400.7: the permanent `affects` names as the rule is\ninstalled doesn't untap during its controller's untap step. A `next`\nrule is spent by the first such step to begin (Vorinclex, Voice of\nHunger); otherwise it lasts its \"as long as\" bound (Tidebinder Mage).",
+            "description": "CR 502.3, 400.7: each permanent `affects` names as the rule is\ninstalled doesn't untap during its controller's untap step. A `next`\nrule is spent by the first such step to begin (Vorinclex, Voice of\nHunger); otherwise it lasts its \"as long as\" bound (Tidebinder Mage).",
             "properties": {
               "affects": {
-                "$ref": "#/definitions/Ref"
+                "$ref": "#/definitions/SetExpr"
               },
               "next": {
                 "type": "boolean"
@@ -51290,6 +51375,39 @@
             },
             "required": [
               "seq"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 608.2h, 400.7: snapshot the objects counted by the body's\nfirst instruction. Execute the body once, including for an empty\npool. Later actions see only surviving incarnations.",
+            "properties": {
+              "bind_objects": {
+                "additionalProperties": false,
+                "properties": {
+                  "body": {
+                    "$ref": "#/definitions/Node"
+                  },
+                  "set": {
+                    "$ref": "#/definitions/SetExpr"
+                  },
+                  "var": {
+                    "format": "uint32",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "var",
+                  "set",
+                  "body"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "bind_objects"
             ],
             "type": "object"
           },
@@ -57566,8 +57684,18 @@
           },
           {
             "additionalProperties": false,
-            "description": "CR 706.1a: one roll of a die with `sides` equally likely outcomes,\nnumbered 1 to `sides`. Its binding reads as a number through\n[`Amount::Var`]: the CR 706.2 result, which is the natural result\nwhile no modifier is admitted. Only a random chooser rolls.",
+            "description": "CR 706.1a: one roll of a die with `sides` equally likely outcomes,\nnumbered 1 to `sides`. Its binding reads as a number through\n[`Amount::Var`]: the natural result plus any required modifier\n(CR 706.2). Only a random chooser rolls.",
             "properties": {
+              "modifier": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/Amount"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "sides": {
                 "format": "uint32",
                 "maximum": 9007199254740991,

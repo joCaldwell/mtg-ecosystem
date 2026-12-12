@@ -96,7 +96,7 @@ fn begin_random_choice(txn: &mut RulesTxn, task: Task) -> Result<(), String> {
     }
     let pool = match domain {
         ChoiceDomain::Value {
-            kind: ValueDomain::Die { sides },
+            kind: ValueDomain::Die { sides, .. },
         } => RandomPool::Die { sides: *sides },
         ChoiceDomain::Objects {
             set: SetExpr::Matching { zone, filter },
@@ -136,6 +136,33 @@ fn step_random_choice(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> 
     advance_random_choice(txn, task, player, pool, Some(sampling))
 }
 
+/// CR 706.2: the modifier is the size of the immutable snapshot.
+/// A move made by the chosen row cannot change the recorded result.
+pub(super) fn die_result(
+    task: &Task,
+    natural: u32,
+    modifier: Option<&Amount>,
+) -> Result<u32, String> {
+    let Some(amount) = modifier else {
+        return Ok(natural);
+    };
+    let Amount::Count {
+        set: SetExpr::Pool {
+            pool: Ref::BoundVar { id },
+        },
+    } = amount
+    else {
+        return Err("invalid die modifier".into());
+    };
+    let Some(Binding::Objects(objects)) = task.bindings.get(id) else {
+        return Err("missing die modifier pool".into());
+    };
+    u32::try_from(objects.len())
+        .ok()
+        .and_then(|n| natural.checked_add(n))
+        .ok_or_else(|| "die result overflow".into())
+}
+
 fn advance_random_choice(
     txn: &mut RulesTxn,
     mut task: Task,
@@ -145,14 +172,20 @@ fn advance_random_choice(
 ) -> Result<(), String> {
     let (var, _, domain) = random_node(txn, &task)?;
     let binding = match (&pool, domain) {
-        (RandomPool::Die { sides }, _) => {
+        (
+            RandomPool::Die { sides },
+            ChoiceDomain::Value {
+                kind: ValueDomain::Die { modifier, .. },
+            },
+        ) => {
+            let modifier = modifier.clone();
             let sides = *sides;
             match txn.advance_die_roll(player, sides, &mut sampling)? {
                 Some(natural) => {
                     txn.record_die_roll(player, mtg_view::RolledDie { sides, natural })?;
                     Some(Binding::Die {
-                        sides,
-                        value: natural,
+                        natural,
+                        value: die_result(&task, natural, modifier.as_ref())?,
                     })
                 }
                 None => None,
@@ -200,7 +233,7 @@ fn validate_random_choice(txn: &RulesTxn, task: &Task) -> Result<(), String> {
     match (domain, pool) {
         (
             ChoiceDomain::Value {
-                kind: ValueDomain::Die { sides },
+                kind: ValueDomain::Die { sides, .. },
             },
             RandomPool::Die { sides: held },
         ) if sides == held => txn.validate_die_roll(*player, sampling),

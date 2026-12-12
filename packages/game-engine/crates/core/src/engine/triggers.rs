@@ -1519,6 +1519,21 @@ impl TriggerEventWitness {
         txn: &RulesTxn,
         role: EventObjectRole,
     ) -> Result<Vec<ObjectId>, String> {
+        // CR 508.1m, 611.2c: leaving combat alone does not take an
+        // attacker out of the declaration the trigger observed.
+        if role == EventObjectRole::Attacked
+            && let Self::AttackDeclared {
+                attackers,
+                per_defender: false,
+                ..
+            } = self
+        {
+            return Ok(attackers
+                .iter()
+                .map(|row| row.attacker.object)
+                .filter(|id| txn.is_battlefield_object(*id))
+                .collect());
+        }
         let Self::Grouped { members, .. } = self else {
             return Err("missing grouped event witness".into());
         };

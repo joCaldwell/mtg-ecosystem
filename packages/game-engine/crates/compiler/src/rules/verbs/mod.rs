@@ -477,12 +477,19 @@ fn pilot_board_set(
 /// CR 404.1, 608.2h: the matching cards in the named public graveyard(s).
 /// Returns no set for an operand without an explicit graveyard.
 fn graveyard_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<SetExpr>, Failure> {
-    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let filter = match what {
         ast::ObjectRef::All(set) => &set.filter,
         ast::ObjectRef::Each(set) => &set.filter,
         _ => return Ok(None),
     };
+    graveyard_filter(cx, filter)
+}
+
+fn graveyard_filter(
+    cx: &mut StepCx<'_>,
+    filter: &ast::ObjectFilter,
+) -> Result<Option<SetExpr>, Failure> {
+    use ast::ObjectFilterZoneChangeHistoryFromZoneRefOwner as Owner;
     let Some(zone) = filter
         .zone
         .as_deref()
@@ -510,7 +517,7 @@ fn graveyard_set(cx: &mut StepCx<'_>, what: &ast::ObjectRef) -> Result<Option<Se
         }
         _ => return Err(operand("set", "graveyard_owner")),
     };
-    let mut filter = (**filter).clone();
+    let mut filter = filter.clone();
     let printed = filter.zone.take();
     // CR 400.7, 700.4: "put there from the battlefield this turn".
     let departed = filter
@@ -1370,7 +1377,10 @@ pub(crate) fn append_spell_effects(
                             "roll-dice",
                             kir::ChoiceBy::Random { player },
                             kir::ChoiceDomain::Value {
-                                kind: kir::ValueDomain::Die { sides },
+                                kind: kir::ValueDomain::Die {
+                                    sides,
+                                    modifier: None,
+                                },
                             },
                             crate::operands::Chosen::Die,
                         ))

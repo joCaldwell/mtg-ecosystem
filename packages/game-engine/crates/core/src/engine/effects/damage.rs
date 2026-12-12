@@ -744,7 +744,9 @@ fn apply_effect_event(
                 ) => {
                     rule.admits_until(until)
                         && *source_block == effect.origin.source_block
-                        && txn.installed_rule_kind(frame, member, rule)?.as_ref() == Some(kind)
+                        && txn
+                            .installed_rule_kinds(frame, member, rule)?
+                            .contains(kind)
                 }
                 _ => false,
             };

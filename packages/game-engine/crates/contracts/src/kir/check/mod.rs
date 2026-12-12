@@ -429,6 +429,13 @@ pub fn target_slots(node: &Node) -> BTreeSet<u32> {
     walk.out.target_slots
 }
 
+/// CR 608.2b: a batch condition must not depend on an absent target.
+pub(crate) fn target_free_condition(condition: &Cond) -> bool {
+    let env = scan_env();
+    let mut walk = Walk::scan(&env, None);
+    walk.condition(condition).is_ok() && walk.out.target_slots.is_empty()
+}
+
 /// The steps a node reads by index (CR 608.2c, 118.12): step results, live,
 /// counted and moved results, and decisions, nested ones included. `None`
 /// when the scan could not inspect an operand, so a guard has no proof of
@@ -674,6 +681,8 @@ struct Walk<'a, 'e> {
     /// CR 608.2d: object choices taken from the controller's graveyard,
     /// whose cards may be put onto the battlefield.
     graveyard_pools: Vec<u32>,
+    /// The enclosing public count, scoped to its body.
+    counted_pool: Option<u32>,
     /// Singleton choices binding one side of this attachment (CR 608.2d).
     attachment_choices: Vec<u32>,
     /// Inspected variables whose cards are the controller's own library
@@ -936,6 +945,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             player_group: None,
             permanent_choices: vec![],
             graveyard_pools: vec![],
+            counted_pool: None,
             attachment_choices: vec![],
             own_library: vec![],
             manifested: vec![],
@@ -971,6 +981,7 @@ impl<'a, 'e> Walk<'a, 'e> {
             player_group: None,
             permanent_choices: vec![],
             graveyard_pools: vec![],
+            counted_pool: None,
             attachment_choices: vec![],
             own_library: vec![],
             manifested: vec![],
@@ -2164,6 +2175,10 @@ impl<'a, 'e> Walk<'a, 'e> {
         }
         match set {
             SetExpr::Matching {
+                zone: ZoneExpr::Graveyard { of },
+                ..
+            } if of.is_you() => self.audit_verb_count(set),
+            SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
             } => self.bound_filter(
@@ -2212,6 +2227,7 @@ impl<'a, 'e> Walk<'a, 'e> {
         };
         let scoped = self.player_filter || !members.is_empty();
         match amount {
+            Amount::LifeOf { player } if player.is_you() => Ok(()),
             Amount::Fixed { .. } | Amount::History { .. } => Ok(()),
             Amount::Var {
                 of: Ref::AnnouncedX,
@@ -2864,6 +2880,71 @@ impl<'a, 'e> Walk<'a, 'e> {
                 }
                 Ok(())
             }
+            Node::BindObjects { var, set, body } => {
+                let graveyard = matches!(set, SetExpr::Matching { zone: ZoneExpr::Graveyard { of }, .. } if of.is_you());
+                if self.counted_pool.is_some()
+                    || !(graveyard
+                        || matches!(
+                            set,
+                            SetExpr::Matching {
+                                zone: ZoneExpr::Battlefield,
+                                ..
+                            }
+                        ))
+                    || body.any_node(&mut |n| {
+                        matches!(n, Node::Delayed { .. } | Node::Reflexive { .. })
+                    })
+                {
+                    return unaudited("public counted set scope");
+                }
+                let first = match body.as_ref() {
+                    Node::Seq(nodes) => nodes.first(),
+                    node => Some(node),
+                };
+                let count = match first {
+                    Some(Node::Do(Verb::Draw { amount, .. })) => amount,
+                    Some(Node::Choose {
+                        domain:
+                            ChoiceDomain::Value {
+                                kind:
+                                    ValueDomain::Die {
+                                        modifier: Some(amount),
+                                        ..
+                                    },
+                            },
+                        ..
+                    }) => amount,
+                    _ => return unaudited("counted set producer"),
+                };
+                if !matches!(count, Amount::Count { set: SetExpr::Pool { pool: Ref::BoundVar { id } } } if id == var)
+                {
+                    return unaudited("producer must count its binding");
+                }
+                self.set(set)?;
+                if !self.scan {
+                    if let SetExpr::Matching {
+                        zone: ZoneExpr::Graveyard { .. },
+                        filter,
+                    } = set
+                    {
+                        Self::graveyard_card_filter(filter)?;
+                    } else {
+                        self.audit_verb_count(set)?;
+                    }
+                }
+                self.bind(*var, RefKind::Pool)?;
+                self.counted_pool = Some(*var);
+                if graveyard {
+                    self.graveyard_pools.push(*var);
+                }
+                let result = self.nested_with(body, true, false);
+                if graveyard {
+                    self.graveyard_pools.pop();
+                }
+                self.counted_pool = None;
+                self.bound.pop();
+                result
+            }
             Node::Seq(nodes) => self.sequence(nodes, in_control, None),
             // CR 608.2c: each pass is an iteration of `body`. A repeat cannot
             // nest or create delayed or reflexive abilities (CR 603.7, 603.12).
@@ -2908,7 +2989,26 @@ impl<'a, 'e> Walk<'a, 'e> {
                 otherwise,
             } => {
                 self.condition(condition)?;
-                self.control_body(then, true)?;
+                if then.reads_outer_capture() {
+                    // Every action reads the dominating Continuous result.
+                    let Node::Seq(actions) = then.as_ref() else {
+                        unreachable!()
+                    };
+                    if !self.direct_sequence_member
+                        || self.steps.len() != 1
+                        || !self.steps[0]
+                            .as_ref()
+                            .and_then(|p| p.signature)
+                            .is_some_and(|s| s.verb == EvaluatedVerb::Continuous)
+                    {
+                        return scope("conditional capture needs the first continuous result");
+                    }
+                    for action in actions {
+                        self.node(action, true)?;
+                    }
+                } else {
+                    self.control_body(then, true)?;
+                }
                 if let Some(otherwise) = otherwise {
                     self.control_body(otherwise, true)?;
                 }
@@ -3218,8 +3318,15 @@ impl<'a, 'e> Walk<'a, 'e> {
                         kind: ValueDomain::Coin { .. },
                     } => RefKind::Number,
                     ChoiceDomain::Value {
-                        kind: ValueDomain::Die { sides },
+                        kind: ValueDomain::Die { sides, modifier },
                     } => {
+                        if let Some(amount) = modifier {
+                            if !matches!(amount, Amount::Count {set: SetExpr::Pool {pool: Ref::BoundVar { id }}} if Some(*id) == self.counted_pool)
+                            {
+                                return unaudited("die modifier must count its bound set");
+                            }
+                            self.amount(amount)?;
+                        }
                         if *sides < 2 {
                             return kind("a die has two or more sides");
                         }
@@ -4226,6 +4333,9 @@ impl<'a, 'e> Walk<'a, 'e> {
 
     fn audit_verb_count(&self, set: &SetExpr) -> Result<(), KirError> {
         match set {
+            SetExpr::Pool {
+                pool: Ref::BoundVar { id },
+            } if self.counted_pool == Some(*id) => Ok(()),
             SetExpr::Matching {
                 zone: ZoneExpr::Battlefield,
                 filter,
@@ -4765,7 +4875,8 @@ fn visit_verbs_in<'a>(node: &'a Node, enter_triggers: bool, visit: &mut impl FnM
             }
             visit_verbs_in(body, enter_triggers, visit)
         }
-        Node::ForEach { body, .. }
+        Node::BindObjects { body, .. }
+        | Node::ForEach { body, .. }
         | Node::Choose { body, .. }
         | Node::Perform { body, .. }
         | Node::Inspect { body, .. }
