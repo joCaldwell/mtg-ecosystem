@@ -554,27 +554,26 @@ fn entity_target_legal(
     entry: &StackInstance,
     slot: usize,
 ) -> Result<bool, String> {
-    let program = txn.program_for(entry);
-    if program
-        .as_ref()
-        .is_ok_and(|p| p.uses_mixed_entity_targets())
-    {
-        return match target {
-            TargetEntity::Player { player } => txn.player_target_legal(entry, slot, player),
-            TargetEntity::Object { object } => txn.object_target_legal(entry, slot, object),
-        };
+    let spec = txn
+        .program_for(entry)?
+        .targets
+        .get(slot)
+        .ok_or("missing entity target slot")?;
+    match (spec.route(), target) {
+        (Some(TargetRoute::Player), TargetEntity::Player { player }) => {
+            txn.player_target_legal(entry, slot, player)
+        }
+        (Some(TargetRoute::Object), TargetEntity::Object { object }) => {
+            txn.object_target_legal(entry, slot, object)
+        }
+        (Some(TargetRoute::Entity), _) => txn.damage_target_legal(
+            target,
+            entry.controller,
+            spec.domain == TargetDomain::PlayerOrPlaneswalker,
+            || txn.targeting_characteristics(entry),
+        ),
+        _ => Ok(false),
     }
-    txn.damage_target_legal(
-        target,
-        entry.controller,
-        !program.is_ok_and(|program| {
-            program
-                .targets
-                .get(slot)
-                .is_none_or(|spec| spec.domain != TargetDomain::PlayerOrPlaneswalker)
-        }),
-        || txn.targeting_characteristics(entry),
-    )
 }
 fn damage_target_legal<'a>(
     txn: &RulesTxn,

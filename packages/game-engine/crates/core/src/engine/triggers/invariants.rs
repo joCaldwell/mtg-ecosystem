@@ -2271,27 +2271,7 @@ fn bind_trigger_entity_targets(
     placement: TriggerPlacement,
     stack_id: StackId,
 ) -> Result<(), String> {
-    let input = txn
-        .rules_mut()
-        .pending
-        .take()
-        .ok_or("missing trigger entity targets")?;
-    let entities = input.entities()?;
-    txn.validate_entity_targets(input.player, &entities)?;
-    let announced = (0..4)
-        .map(|v| {
-            entities
-                .iter()
-                .map(|t| match t {
-                    TargetEntity::Player { .. } => Ok(None),
-                    TargetEntity::Object { object } => txn
-                        .object_handle_id(PlayerId(v), *object)
-                        .cloned()
-                        .map(Some),
-                })
-                .collect::<Result<Vec<_>, String>>()
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    spell_copy::store_entity_tuple(txn, stack_id)?;
     let top = txn
         .rules_mut()
         .stack
@@ -2303,8 +2283,6 @@ fn bind_trigger_entity_targets(
     let StackKind::Triggered { trigger_id, .. } = top.kind else {
         return Err("trigger kind".into());
     };
-    top.entity_targets = entities;
-    top.announced_entity_targets = announced;
     top.paid = Some(top.total_cost.clone());
     let player = top.controller;
     txn.record_event(Event::TriggerPlaced {

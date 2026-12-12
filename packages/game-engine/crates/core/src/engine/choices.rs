@@ -185,11 +185,12 @@ fn bound_player_target<'a>(
     })
 }
 fn bound_damage_target<'a>(
-    _txn: &RulesTxn,
+    txn: &RulesTxn,
     entry: &'a StackInstance,
     slot: usize,
 ) -> Option<&'a TargetEntity> {
-    entry.entity_targets.get(slot)
+    let index = column_index(txn, entry, slot, TargetRoute::Entity)?;
+    entry.entity_targets.get(index)
 }
 fn bound_object_target<'a>(
     txn: &RulesTxn,
@@ -209,18 +210,75 @@ fn mixed_entity_target<'a>(
     entry: &'a StackInstance,
     slot: usize,
 ) -> Option<&'a TargetEntity> {
-    let target = entry.entity_targets.get(slot)?;
-    txn.program_for(entry)
-        .is_ok_and(|program| program.uses_mixed_entity_targets())
-        .then_some(target)
+    if !txn.program_for(entry).ok()?.uses_mixed_entity_targets() {
+        return None;
+    }
+    txn.bound_damage_target(entry, slot)
 }
 fn bound_stack_target<'a>(
-    _txn: &RulesTxn,
+    txn: &RulesTxn,
     entry: &'a StackInstance,
     slot: usize,
 ) -> Option<&'a StackId> {
-    entry.stack_targets.get(slot)
+    let index = column_index(txn, entry, slot, TargetRoute::Stack)?;
+    entry.stack_targets.get(index)
 }
+
+/// CR 601.2c, 608.2b: map printed slots to the dense columns of a chosen tuple.
+fn column_index(
+    txn: &RulesTxn,
+    entry: &StackInstance,
+    slot: usize,
+    route: TargetRoute,
+) -> Option<usize> {
+    let program = txn.program_for(entry).ok()?;
+    if !program.uses_mixed_entity_targets() {
+        return Some(slot);
+    }
+    target_bindings(program, txn.bound_target_count(entry))
+        .ok()?
+        .find_map(|(spec, column, offset)| {
+            (spec.slot as usize == slot && column == route).then_some(offset)
+        })
+}
+
+/// CR 601.2c, 707.10c: reconstruct the announcement in printed order.
+/// Each slot has one position in its own column, even when another
+/// column precedes it, or an earlier optional occurrence was declined.
+pub(super) fn target_bindings(
+    program: &SpellProgram,
+    count: usize,
+) -> Result<impl Iterator<Item = (&TargetSpec, TargetRoute, usize)>, String> {
+    let variable = program.variable_target_count().is_some();
+    let mixed = program.uses_mixed_entity_targets();
+    // Only mixed independent slots can omit a non-trailing occurrence.
+    // Single-column announcements, including groups, keep their prefix.
+    let skipped = if mixed {
+        program.omitted_target(count)?
+    } else {
+        None
+    };
+    let mut stacks = 0;
+    Ok((0..count).map_while(move |i| {
+        let slot = if variable {
+            0
+        } else {
+            i + usize::from(skipped.is_some_and(|s| i >= s))
+        };
+        let spec = program.targets.get(slot)?;
+        let route = spec.route()?;
+        let (column, offset) = if !mixed {
+            (route, i)
+        } else if route == TargetRoute::Stack {
+            stacks += 1;
+            (route, stacks - 1)
+        } else {
+            (TargetRoute::Entity, i - stacks)
+        };
+        Some((spec, column, offset))
+    }))
+}
+
 fn trigger_condition(
     txn: &RulesTxn,
     ability: EffectiveTriggerAbility,

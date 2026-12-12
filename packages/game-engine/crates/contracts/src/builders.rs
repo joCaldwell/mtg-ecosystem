@@ -97,34 +97,17 @@ impl TargetSpec {
 }
 
 impl SpellProgram {
-    /// CR 601.2c, 700.2c: independent required occurrences in a selected
-    /// modal program can bind players and permanents in one ordered tuple.
-    pub fn uses_mixed_entity_targets(&self) -> bool {
-        self.variable_target_count.is_none()
-            && self.targets.iter().any(|t| t.domain.is_player())
-            && self
-                .targets
-                .iter()
-                .any(|t| t.domain.is_battlefield_permanent())
-            && self.targets.iter().all(|t| {
-                (t.domain.is_player() || t.domain.is_battlefield_permanent())
-                    && !t.announcement.optional
-                    && t.announcement.distinct_from.is_empty()
-                    && !t.selection_id.contains('/')
-            })
-    }
-
     pub fn has_optional_targets(&self) -> bool {
         self.targets
             .iter()
             .any(|target| target.announcement.optional)
     }
 
-    /// Dense bound target lists can omit only trailing optional slots.
+    /// CR 601.2c: every mandatory occurrence requires a pick, even after an optional one.
     pub fn minimum_target_count(&self) -> usize {
         self.targets
             .iter()
-            .take_while(|target| !target.announcement.optional)
+            .filter(|target| !target.announcement.optional)
             .count()
     }
 
@@ -155,7 +138,7 @@ impl SpellProgram {
 
     /// CR 601.2c, 115.6: the fewest and most objects the program announces
     /// for its targets, with `eligible` legal objects and the announced X.
-    /// A counted or independent program announces its required prefix and
+    /// A counted or independent program announces its required slots and
     /// at most every slot; a variable occurrence reads
     /// [`kir::VariableTargetCount`]. `None` when an X it needs is
     /// unannounced; an X past `u32` saturates, a negative X reads zero

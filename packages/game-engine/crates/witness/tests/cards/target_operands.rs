@@ -88,3 +88,101 @@ fn controller_qualified_self_commander_and_x_targets() {
     exec(&mut g, "t 4,5; pay 1,2,3; settle");
     check(&g, "zone 4=G1; zone 5=G0");
 }
+
+/// CR 115.3, 601.2c, 602.2b, 603.3d, 608.2b–c, 700.2c–d, 701.6a.
+#[test]
+fn independent_target_domains() {
+    let heritage = record!("09955b4b-6052-4c27-8b63-9548482b3c5c");
+    let reclaim = "0H Heritage Reclamation*2; 0G Forest; 0B Forest*4; libs Forest*3";
+    mtg_witness::run_cases(&[
+        (
+            "declining the only target still draws",
+            &[heritage],
+            reclaim,
+            "cast 0; mode 2; t -; pay 3,4; settle",
+            "hand 0=2; zone 2=G0",
+        ),
+        (
+            "only the first spell to exile the chosen card resolves and draws",
+            &[heritage],
+            reclaim,
+            "cast 0; mode 2; t 2; pay 3,4; cast 1; mode 2; t 2; pay 5,6; settle",
+            "hand 0=1; zone 2=E",
+        ),
+        (
+            "omit the graveyard occurrence",
+            &[record!("836d074a-8888-42a0-8dce-11ffce00d2f5")],
+            "0H Cruel Revival; 1B Grizzly Bears; 0B Swamp*5",
+            "cast 0; t 1|-; pay 2..=6; settle",
+            "zone 1=G1",
+        ),
+        (
+            "a vanished enchantment leaves the graveyard mode legal",
+            &[
+                record!("c7a98058-b40d-4d74-9b97-6f04adf3c684"),
+                record!("a7e97fa9-4b72-4548-b854-5be5f18a6f1a"),
+            ],
+            "any; 0H Dawn to Dusk; 0G Glorious Anthem; 1B Glorious Anthem; 0H Disenchant; 0B Plains*6",
+            "cast 0; mode 0,1; t 1,2; pay 4..=7; play 3 t=2 pay=8,9",
+            "zone 1=H0; zone 2=G1",
+        ),
+        (
+            "counter the spell and ability before bouncing and drawing",
+            &[
+                record!("56148ae7-a9df-4771-8d53-d9ffb815c884"),
+                record!("6bc8fd7e-7616-484a-ac23-04d37c93733b"),
+            ],
+            "any; 0H Sublime Epiphany; 0H Lightning Bolt; 1B Grizzly Bears; 0B Island*6; 0B Mountain; 0H Piranha Marsh",
+            "land 10; t p1; cast 1; t p1; pay 9; cast 0; mode 0,1,2,4; t s1,s0,2,p1; pay 3..=8; restore; settle",
+            "life 1=40; zone 1=G0; zone 2=H1; hand 1=2",
+        ),
+        (
+            "missing stack target leaves the bounce legal",
+            &[
+                record!("7052fbd6-94df-41a9-a382-641701086804"),
+                record!("cc187110-1148-4090-bbb8-e205694a39f5"),
+            ],
+            "any; 0H Silumgar's Command; 0H Sol Ring; 1B Forest; 0H Counterspell; 0B Swamp; 0B Island*7",
+            "cast 1; pay 5; cast 0; mode 0,1; t s0,2; pay 4,6..=9; cast 3; t s0; pay 10,11; settle",
+            "zone 1=G0; zone 2=H1",
+        ),
+        (
+            "return a creature card and deal damage to a player",
+            &[record!("45f1e957-09f0-4d46-8e32-238f26060a87")],
+            "0H Kolaghan's Command; 0G Grizzly Bears; 0B Mountain*2; 0B Swamp",
+            "cast 0; mode 0,3; t 1,p2; pay 2..=4; restore; settle",
+            "zone 1=H0; life 2=38",
+        ),
+        (
+            "any target and target player may name the same player",
+            &[record!("fa3e28b1-131c-4223-81e0-18dfbab22c26")],
+            "0H Prismari Command; 0B Island*2; 0B Mountain",
+            "cast 0; mode 0,2; t p2,p2; pay 1..=3; settle",
+            "life 2=38; tok 2=1",
+        ),
+        (
+            "each repeat chooses its own player beside a graveyard card",
+            &[record!("fb430640-81b6-4720-84d6-b8ec3af6a2c3")],
+            "0H Wretched Confluence; 0G Grizzly Bears; 0B Swamp*5",
+            "cast 0; mode 0,0,2; t p1,p2,1; pay 2..=6; settle",
+            "life 1=39; hand 1=1; life 2=39; hand 2=1; zone 1=H0",
+        ),
+        (
+            "the trigger and its retargeted copy both omit the creature",
+            &[
+                record!("45866598-4ee4-46b6-ade2-ffcdbe98e58f"),
+                record!("cf751552-156f-4f81-ac94-9814dce099f9"),
+            ],
+            "any; 0H Necron Deathmark; 0B Swamp*7; 0B Strionic Resonator; libs Island*5",
+            "cast 0; pay 1..=5; choice; t -|p1; req; restore; act 8; t s0; pay 6,7; choice; pickp 2; req; restore; settle",
+            "zone 0=B; gy 1=3; gy 2=3",
+        ),
+        (
+            "activate with an opponent and a controlled artifact",
+            &[record!("514179c0-a50b-4565-8e71-9dad256edd85")],
+            "0B Zedruu the Greathearted; 0B Sol Ring; 0B Island; 0B Mountain; 0B Plains",
+            "act 0; t p1,1; pay 2..=4; restore; settle",
+            "ctrl 1=1",
+        ),
+    ]);
+}

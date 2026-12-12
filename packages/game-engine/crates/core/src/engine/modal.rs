@@ -236,7 +236,14 @@ fn legal_selections<'a>(
             return None;
         }
         let legal = txn
-            .has_target_domain(program, player, source, source_object, event)
+            .has_target_domain(
+                program,
+                player,
+                source,
+                source_object,
+                event,
+                entry.map(|e| e.id),
+            )
             .and_then(|has_targets| match entry {
                 Some(entry) if has_targets => can_pay_mode(txn, entry, key),
                 _ => Ok(has_targets),
@@ -530,13 +537,12 @@ fn bind_modes(txn: &mut RulesTxn, cast: Casting) -> Result<(), String> {
         return Ok(());
     }
     // CR 602.2b, 601.2c: the selection's target, then its costs.
-    let domain = txn.program()?.targets.first().map(|t| &t.domain);
-    match domain {
-        None => txn.continue_activation_after_targets(cast),
-        Some(domain) => {
-            txn.rules_mut().frame = RulesTxn::activation_target_frame(domain, cast)?;
-            Ok(())
-        }
+    let program = txn.program()?;
+    if program.targets.is_empty() {
+        txn.continue_activation_after_targets(cast)
+    } else {
+        txn.rules_mut().frame = stack_costs::target_frame(program, cast)?;
+        Ok(())
     }
 }
 fn bind_trigger_modes(

@@ -17,6 +17,7 @@ use crate::{
 };
 
 mod executes;
+pub use executes::Route as TargetRoute;
 pub(super) use executes::{activation_surfaces, validate_resolution_targets};
 
 /// CR 113.3: the `Executes` tier of a definition: its card shell and every

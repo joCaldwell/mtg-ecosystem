@@ -769,39 +769,25 @@ fn trigger_step(txn: &mut RulesTxn, frame: Frame) -> Result<(), String> {
                         .one()?,
                     Candidate::Stack { .. }
                 );
+            let program = txn.program()?;
+            let route = program.targets.first().and_then(TargetSpec::route);
+            if program.uses_mixed_entity_targets() || route == Some(TargetRoute::Entity) {
+                return txn.bind_trigger_entity_targets(placement, stack_id);
+            }
             if !mixed_stack
-                && txn.program()?.targets.first().is_some_and(|t| {
-                    matches!(
-                        t.domain,
-                        TargetDomain::StackOrBattlefield
-                            | TargetDomain::BattlefieldPermanent
-                            | TargetDomain::ControlledBattlefieldPermanent
-                            | TargetDomain::OwnGraveyardCreatureCard
-                            | TargetDomain::GraveyardCard { .. }
-                            | TargetDomain::OwnGraveyardCard
-                    )
-                })
+                && matches!(
+                    route,
+                    Some(TargetRoute::Object | TargetRoute::StackOrBattlefield)
+                )
             {
                 return txn.bind_trigger_object_targets(placement, stack_id);
-            }
-            if txn.program()?.targets.first().is_some_and(|t| {
-                matches!(
-                    t.domain,
-                    TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker
-                )
-            }) {
-                return txn.bind_trigger_entity_targets(placement, stack_id);
             }
             let input = txn
                 .rules_mut()
                 .pending
                 .take()
                 .ok_or("missing trigger target input")?;
-            let stack_slots = txn
-                .program()?
-                .targets
-                .first()
-                .is_some_and(|spec| matches!(spec.domain, TargetDomain::Stack { .. }));
+            let stack_slots = route == Some(TargetRoute::Stack);
             let players = if stack_slots || mixed_stack {
                 txn.store_stack_targets(stack_id, input.stack_targets()?)?;
                 Vec::new()

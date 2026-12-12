@@ -698,8 +698,8 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
         &program.targets
     };
     for (slot, spec) in specs.iter().enumerate() {
-        let allowed = match spec.domain {
-            TargetDomain::AnyDamageTarget | TargetDomain::PlayerOrPlaneswalker => txn
+        let allowed = match spec.route() {
+            Some(TargetRoute::Entity) => txn
                 .eligible_entities(slot)?
                 .into_iter()
                 .map(|entity| {
@@ -710,22 +710,17 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
                     candidate_index(&mut candidates, target)
                 })
                 .collect(),
-            TargetDomain::AnyPlayer | TargetDomain::OpponentPlayer => txn
+            Some(TargetRoute::Player) => txn
                 .eligible_players(&spec.domain, entry.controller)?
                 .into_iter()
                 .map(|player| candidate_index(&mut candidates, Candidate::Player { player }))
                 .collect(),
-            TargetDomain::Stack { .. } => txn
+            Some(TargetRoute::Stack) => txn
                 .eligible_stack_targets_for(spec, entry.controller, Some(entry.id))
                 .into_iter()
                 .map(|stack| candidate_index(&mut candidates, Candidate::Stack { stack }))
                 .collect(),
-            TargetDomain::ControlledBattlefieldPermanent
-            | TargetDomain::BattlefieldPermanent
-            | TargetDomain::GraveyardCard { .. }
-            | TargetDomain::OwnGraveyardCard
-            | TargetDomain::OwnGraveyardCreatureCard
-            | TargetDomain::StackOrBattlefield => {
+            Some(TargetRoute::Object | TargetRoute::StackOrBattlefield) => {
                 let mut allowed = Vec::new();
                 for object in txn.state.rules.objects.values() {
                     if txn.object_target_legal_for(entry, object.id, spec, None)? {
@@ -746,7 +741,7 @@ fn target_decision(txn: &RulesTxn) -> Result<Decision<Rules>, String> {
                 }
                 allowed
             }
-            TargetDomain::PlayerGraveyardCards { .. } => {
+            None => {
                 return Err("target domain outside the admitted decision algebra".into());
             }
         };

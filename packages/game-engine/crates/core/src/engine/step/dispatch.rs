@@ -281,13 +281,15 @@ fn step_frame(txn: &mut RulesTxn, frame: Frame) -> Result<(), RuleError> {
                     if let Some(&slot) = slots.first().filter(|_| slots.len() == 1)
                         && frame.legal_targets.get(slot as usize) != Some(&true)
                     {
-                        let target = *txn
-                            .bound_object_target(&stack, slot as usize)
-                            .ok_or("missing independent modal target")?;
-                        txn.finish_instruction(
-                            frame,
-                            InstructionOutcome::IllegalTarget { target },
-                        )?;
+                        let slot = slot as usize;
+                        let outcome = if let Some(&target) = txn.bound_stack_target(&stack, slot) {
+                            InstructionOutcome::StackTargetIllegal { target }
+                        } else if let Some(&target) = txn.bound_object_target(&stack, slot) {
+                            InstructionOutcome::IllegalTarget { target }
+                        } else {
+                            InstructionOutcome::Effect { actual: None }
+                        };
+                        txn.finish_instruction(frame, outcome)?;
                         return Ok(());
                     }
                 }
