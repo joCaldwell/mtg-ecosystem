@@ -613,9 +613,7 @@ fn entry_counters_rider(rider: &ast::ManaSpendingRiderEntry) -> Result<ManaSpend
                 && cast.from.depth.is_none()
                 && cast.from.owner.is_none() =>
         {
-            kir::Amount::History {
-                query: Box::new(kir::HistoryQuery::source_command_casts()),
-            }
+            kir::HistoryQuery::source_command_casts().amount()
         }
         count => kir::Amount::Fixed {
             value: fixed_positive_amount(count).map_err(|_| reject())?,
