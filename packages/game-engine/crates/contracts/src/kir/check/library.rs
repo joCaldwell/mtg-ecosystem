@@ -364,6 +364,7 @@ impl Walk<'_, '_> {
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
+            | Atom::ManaCostX {}
             | Atom::Color { .. }
             | Atom::NotColor { .. } => {}
             // CR 201.2: a card's names are printed characteristics.

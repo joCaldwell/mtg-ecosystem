@@ -232,7 +232,8 @@ fn valid_predicate(pred: &Pred, linked: bool) -> bool {
             | Atom::Legendary
             | Atom::NotLegendary
             | Atom::Basic
-            | Atom::NotBasic => true,
+            | Atom::NotBasic
+            | Atom::ManaCostX {} => true,
             Atom::SourceChosenCreatureType {} => linked,
             _ => false,
         })

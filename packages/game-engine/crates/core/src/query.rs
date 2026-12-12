@@ -261,6 +261,10 @@ pub fn matches_atom(object: &impl ObjectFacts, you: PlayerId, atom: &Atom) -> Tr
         | Atom::NotBasic => known(object.structural(), |c| {
             atom.matches_characteristics(c).unwrap()
         }),
+        // CR 202.1, 613.2a: the mana cost is a copiable value.
+        Atom::ManaCostX {} => known(object.copiable(), |c| {
+            atom.matches_characteristics(c).unwrap()
+        }),
         Atom::Subtype { .. } | Atom::NotSubtype { .. } => known(object.derived(), |c| {
             atom.matches_characteristics(c).unwrap()
         }),

@@ -323,6 +323,7 @@ fn battlefield_target_atom(
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::ManaCostX {}
         // CR 201.2, 708.2a: names, read on the permanent's copiable values.
         | Atom::Named { .. }
         | Atom::NotNamed { .. }
@@ -1570,6 +1571,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotLegendary
                 | Atom::Basic
                 | Atom::NotBasic
+                | Atom::ManaCostX {}
                 | Atom::Named { .. }
                 | Atom::NotNamed { .. }
                 | Atom::Color { .. }
@@ -4409,6 +4411,7 @@ impl<'a, 'e> Walk<'a, 'e> {
                 | Atom::NotLegendary
                 | Atom::Basic
                 | Atom::NotBasic
+                | Atom::ManaCostX {}
                 // CR 201.2: names are copiable values, read in any zone.
                 | Atom::Named { .. }
                 | Atom::NotNamed { .. }

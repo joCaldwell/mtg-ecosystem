@@ -58,6 +58,9 @@ pub enum Atom {
     Basic,
     #[serde(deserialize_with = "no_operands")]
     NotBasic,
+    /// CR 107.3, 202.1: the object's mana cost contains `{X}`, read from
+    /// the printed cost, whatever X was announced.
+    ManaCostX {},
     /// CR 201.2a: one of the object's names is this printed Oracle name. A
     /// name changes only in layer 1 (CR 613.1a); an object with no name
     /// (CR 708.2a) is named nothing.
@@ -220,6 +223,7 @@ impl Atom {
             Self::NotLegendary => !c.legendary,
             Self::Basic => c.basic,
             Self::NotBasic => !c.basic,
+            Self::ManaCostX {} => c.mana_cost_x > 0,
             Self::Color { color } => c.colors.contains(color),
             Self::NotColor { color } => !c.colors.contains(color),
             _ => return None,
@@ -240,7 +244,8 @@ impl Atom {
             | Self::Legendary
             | Self::NotLegendary
             | Self::Basic
-            | Self::NotBasic => true,
+            | Self::NotBasic
+            | Self::ManaCostX {} => true,
             Self::AnyOf { alternatives } => {
                 !alternatives.is_empty() && alternatives.iter().all(Pred::characteristics_only)
             }

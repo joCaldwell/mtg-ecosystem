@@ -108,9 +108,9 @@ impl RulesTxn {
     /// has cast: on the stack under its caster, with `base`'s types and
     /// colours and the power and toughness `definition`'s
     /// characteristic-defining ability sets. A face-down spell's definition
-    /// has none (CR 708.2). With `x` announced (CR 601.2b), each X in its
-    /// mana cost is that value (CR 107.3, 202.3e). Every spell rule reads
-    /// these values.
+    /// has none (CR 708.2). The mana cost keeps its X; a rule reads the
+    /// announced X through its holder (CR 107.3, 202.3e). Every spell rule
+    /// reads these values.
     #[inline]
     pub(in crate::engine) fn spell_values(
         &self,
@@ -118,9 +118,8 @@ impl RulesTxn {
         caster: PlayerId,
         definition: &Definition,
         base: Characteristics,
-        x: Option<&Quantity>,
     ) -> Result<(Object, Characteristics), String> {
-        spell_values(self, object, caster, definition, base, x)
+        spell_values(self, object, caster, definition, base)
     }
 
     /// CR 509.1b, 601.2f, 602.2b: whether a rule read at an action takes
@@ -134,8 +133,9 @@ impl RulesTxn {
         target: &Object,
         characteristics: &Characteristics,
         keywords: &[KeywordAbility],
+        spell_x: Option<&Quantity>,
     ) -> Result<bool, String> {
-        action_scope_matches(self, scope, source, target, characteristics, keywords)
+        action_scope_matches(self, scope, source, target, characteristics, keywords, spell_x)
     }
 
     /// The objects a combat restriction affects, read like its filters.
@@ -179,7 +179,7 @@ impl RulesTxn {
     /// CR 509.1b, 114.4: the live block rules of permanents and of
     /// command-zone grants, each with the holder its filters read.
     #[inline]
-    pub(in crate::engine) fn block_rules(&self) -> Result<Vec<(Holder, &StaticRule)>, String> {
+    pub(in crate::engine) fn block_rules(&self) -> Result<Vec<(Holder<'_>, &StaticRule)>, String> {
         block_rules(self)
     }
 
@@ -659,16 +659,18 @@ fn static_player(
 /// CR 109.5, 601.2e: the source facts a filter reads. A cast permission
 /// binds these at proposal. A resolved effect only binds “you”.
 #[derive(Clone, Copy)]
-pub(in crate::engine) struct Holder {
+pub(in crate::engine) struct Holder<'a> {
     you: PlayerId,
     source: Option<ObjectId>,
     selection: Option<EntrySelection>,
     attached_to: Option<ObjectId>,
     /// CR 509.1b: the creature a declaration rule affects (`Ref::Recipient`).
     recipient: Option<ObjectId>,
+    /// CR 202.3e: the X announced for the spell the filter reads.
+    spell_x: Option<&'a Quantity>,
 }
 
-impl Holder {
+impl<'a> Holder<'a> {
     pub(in crate::engine) fn of(source: &Object) -> Self {
         Self {
             attached_to: source.attached_to.and_then(AttachmentHost::object),
@@ -695,6 +697,7 @@ impl Holder {
             selection,
             attached_to: None,
             recipient: None,
+            spell_x: None,
         }
     }
 
@@ -705,7 +708,13 @@ impl Holder {
             selection: None,
             attached_to: None,
             recipient: None,
+            spell_x: None,
         }
+    }
+
+    /// CR 202.3e: a spell's mana value counts its announced X.
+    pub(in crate::engine) fn with_spell_x(self, spell_x: Option<&'a Quantity>) -> Self {
+        Self { spell_x, ..self }
     }
 
     pub(in crate::engine) fn affecting(self, recipient: ObjectId) -> Self {
@@ -748,6 +757,7 @@ fn static_atom(
         Atom::NotSubtype { subtype } => !characteristics.has_subtype(subtype),
         Atom::Basic => characteristics.basic,
         Atom::NotBasic => !characteristics.basic,
+        Atom::ManaCostX {} => characteristics.mana_cost_x > 0,
         Atom::Legendary => characteristics.legendary,
         Atom::NotLegendary => !characteristics.legendary,
         Atom::Color { color } => characteristics.colors.contains(color),
@@ -803,7 +813,7 @@ fn static_atom(
             .any(|attack| attack.attacker == target.id),
         Atom::Blocking => txn.state.rules.blocking_creatures.contains(&target.id),
         Atom::ManaValue { cmp, value } => value.as_fixed().is_some_and(|bound| {
-            static_compare(&characteristics.printed_mana_value(), *cmp, bound)
+            static_compare(&characteristics.stack_mana_value(holder.spell_x), *cmp, bound)
         }),
         Atom::Counters {
             counter,
@@ -946,7 +956,6 @@ fn spell_values(
     caster: PlayerId,
     definition: &Definition,
     base: Characteristics,
-    x: Option<&Quantity>,
 ) -> Result<(Object, Characteristics), String> {
     let spell = Object {
         entry_selection: None,
@@ -955,11 +964,6 @@ fn spell_values(
         ..object.clone()
     };
     let mut characteristics = base;
-    if x.is_some() {
-        let part = mtg_contracts::x_part(characteristics.mana_cost_x, x);
-        characteristics.mana_cost.generic.add(&part);
-        characteristics.mana_cost_x = 0;
-    }
     txn.defined_power_toughness(&spell, definition, &mut characteristics)?;
     Ok((spell, characteristics))
 }
@@ -971,12 +975,13 @@ fn action_scope_matches(
     target: &Object,
     characteristics: &Characteristics,
     keywords: &[KeywordAbility],
+    spell_x: Option<&Quantity>,
 ) -> Result<bool, String> {
     match scope {
         Scope::Source => Ok(source.id == target.id),
         Scope::Matching { filter, .. } => txn.declaration_predicate(
             filter,
-            Holder::of(source),
+            Holder::of(source).with_spell_x(spell_x),
             target,
             characteristics,
             keywords,
@@ -1475,7 +1480,7 @@ fn static_declaration_rules(
     txn.live_static_rules(txn.battlefield_statics(None)?, wanted)
 }
 
-fn block_rules(txn: &RulesTxn) -> Result<Vec<(Holder, &StaticRule)>, String> {
+fn block_rules(txn: &RulesTxn) -> Result<Vec<(Holder<'_>, &StaticRule)>, String> {
     let wanted = |r: &StaticRule| matches!(r, StaticRule::Block { .. });
     let mut rules: Vec<_> = txn
         .static_declaration_rules(wanted)?
@@ -1739,7 +1744,7 @@ fn combat_statics(
     let keywords = txn.current_keywords_with_sources(target.id, sources)?;
     let mut requirements = vec![];
     for (source, affects, requirement) in rules {
-        if txn.action_scope_matches(affects, source, target, &facts, &keywords)? {
+        if txn.action_scope_matches(affects, source, target, &facts, &keywords, None)? {
             requirements.push(requirement);
         }
     }
@@ -1855,7 +1860,7 @@ fn object_activation_ban(
     let keywords = txn.current_keywords_with_sources(target.id, sources)?;
     let mut ban = resolved;
     for (source, affects, abilities) in rules {
-        if txn.action_scope_matches(affects, source, target, &facts, &keywords)? {
+        if txn.action_scope_matches(affects, source, target, &facts, &keywords, None)? {
             ban = ban.max(Some(abilities));
         }
     }
@@ -2087,13 +2092,13 @@ fn has_uncounterable_static(
         caster,
         definition,
         txn.color_layer(target)?.into_owned(),
-        txn.spell_x_on_stack(target),
     )?;
+    let x = txn.spell_x_on_stack(target);
     for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
         matches!(r, StaticRule::CantBeCountered { .. })
     })? {
         if let StaticRule::CantBeCountered { affects } = rule
-            && txn.action_scope_matches(affects, source, &object, &characteristics, &[])?
+            && txn.action_scope_matches(affects, source, &object, &characteristics, &[], x)?
         {
             return Ok(true);
         }
@@ -2129,7 +2134,6 @@ fn static_cost_changes(
         definition,
         txn.proposal_characteristics(&object, &definition.characteristics)?
             .into_owned(),
-        x,
     )?;
     let mut changes = Vec::new();
     let mut reduced_by_targets = false;
@@ -2146,7 +2150,7 @@ fn static_cost_changes(
             continue;
         };
         if txn.static_player(who, source.controller, caster)
-            && txn.action_scope_matches(affects, source, &object, &characteristics, &[])?
+            && txn.action_scope_matches(affects, source, &object, &characteristics, &[], x)?
         {
             let mut change = change.clone();
             if let Some(amount) = multiplier {
@@ -2217,7 +2221,7 @@ fn static_activation_changes(
     let mut changes = Vec::new();
     let mut reduced_by_targets = false;
     for (static_source, affects, change, chosen) in rules {
-        if !txn.action_scope_matches(affects, static_source, target, &facts, &keywords)? {
+        if !txn.action_scope_matches(affects, static_source, target, &facts, &keywords, None)? {
             continue;
         }
         if let Some(chosen) = chosen {
@@ -2264,7 +2268,6 @@ fn has_flash_permission(
         definition,
         txn.proposal_characteristics(&object, &definition.characteristics)?
             .into_owned(),
-        None,
     )?;
     for (source, rule) in txn.spell_static_rules(&object, definition, |r| {
         matches!(r, StaticRule::CastAsThoughFlash { .. })
@@ -2274,7 +2277,7 @@ fn has_flash_permission(
             caster: who,
         } = rule
             && txn.static_player(who, source.controller, caster)
-            && txn.action_scope_matches(affects, source, &object, &characteristics, &[])?
+            && txn.action_scope_matches(affects, source, &object, &characteristics, &[], None)?
         {
             return Ok(true);
         }
