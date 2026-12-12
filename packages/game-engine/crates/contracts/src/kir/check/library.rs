@@ -279,18 +279,30 @@ impl Walk<'_, '_> {
     }
 
     /// CR 608.2c-d, 400.7: the controller chooses up to `maximum` cards of
-    /// their own hand or graveyard with printed qualities while resolving
-    /// and moves them together. A hand card goes only onto the battlefield
-    /// under its owner's control or, from an ability, into exile linked to
-    /// its source; a graveyard card onto the battlefield or
-    /// into its owner's hand. Nothing is revealed, and only a "may" or "up
-    /// to" choice may choose fewer than it can.
+    /// their own hand or graveyard while resolving and moves them together.
+    /// Nothing is revealed. Only a "may" or "up to" choice can take fewer
+    /// cards than it can move.
     fn audit_selection(&self, player: &PlayerExpr, search: &SearchSpec) -> Result<(), KirError> {
         if self.library_player(player)? || search.reveal || search.group.is_some() {
             return unaudited("resolution card choice player");
         }
         Self::library_card_filter(&search.filter)?;
         Self::fixed_at_least(&search.maximum, 1, "card choice maximum")?;
+        // CR 401.4, 609.3: the hand itself bounds a required ordered
+        // choice, even when the printed number exceeds its size.
+        if search.from == SelectionZone::Hand && search.to == Destination::OwnerLibraryTop {
+            if search.optional
+                || !search.filter.is_empty()
+                || search
+                    .maximum
+                    .as_fixed()
+                    .and_then(Quantity::to_u32)
+                    .is_none()
+            {
+                return unaudited("ordered hand selection");
+            }
+            return Ok(());
+        }
         if search
             .maximum
             .as_fixed()

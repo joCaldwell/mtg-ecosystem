@@ -539,6 +539,8 @@
   cursor: pointer;
 }
 .close:hover { background: rgb(255 255 255 / .08); color: var(--game-text); }
+/* In the stack's header row, at that row's height. */
+.stackClose { inline-size: 1.75rem; block-size: 1.75rem; margin-inline-end: -.25rem; }
 .drawerBody { flex: 1; min-block-size: 0; overflow: auto; padding: .875rem; }
 .drawerBody[data-fill] { display: flex; flex-direction: column; overflow: hidden; padding-block-end: 0; }
 .drawerBody[data-fill] > * { flex: 1; min-block-size: 0; }

@@ -294,6 +294,22 @@ pub(super) fn lower(
         let to = selection::inspected_destination(to, *order, &owner, library)?;
         return Ok(cx.act(Verb::Move { what: set, to }));
     }
+    // CR 401.4: the owner orders cards put together in one library
+    // position. The order belongs to this choice, not battlefield entry.
+    if library::zone_is(
+        to,
+        ast::Zone::Library,
+        Some(&Owner::Your),
+        Some(Position::Top),
+    ) && matches!(order, None | Some(ast::EffectMoveZoneOrder::Any))
+        && tapped.is_none()
+        && entry.is_none()
+        && who.is_none()
+        && controller.is_none()
+        && let Some(choice) = chosen(cx, what, Destination::OwnerLibraryTop)?
+    {
+        return Ok(choice);
+    }
     if tapped.is_some() || order.is_some() {
         return Err(step("move-zone", "entry_modifier"));
     }
@@ -420,7 +436,11 @@ pub(super) fn chosen(
     else {
         return Ok(None);
     };
-    if from == kir::SelectionZone::Hand && !matches!(to, Destination::Battlefield { .. }) {
+    if to == Destination::OwnerLibraryTop {
+        if from != kir::SelectionZone::Hand || up_to || !filter.is_empty() {
+            return Err(operand("chosen_cards", "library_top"));
+        }
+    } else if from == kir::SelectionZone::Hand && !matches!(to, Destination::Battlefield { .. }) {
         return Err(operand("chosen_cards", "hand_destination"));
     }
     // CR 608.2d: cards chosen at random from your graveyard, a public pool,
