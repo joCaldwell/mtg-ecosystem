@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Avatar, DeckThumbnail } from "../mtg/index.ts";
-import { artCredit } from "../domain/art.ts";
 import { BrandMark } from "./BrandMark.tsx";
 import { GroupControl, useFolders } from "./Folders.tsx";
 import { FolderGroups, useDeckDrag } from "./FolderGroups.tsx";
@@ -13,6 +12,7 @@ import { DECK_CATEGORY_LABELS } from "../domain/deckCategory.ts";
 import { VISIBILITY_ICON, VISIBILITY_LABEL } from "../domain/visibility.ts";
 import { usePreferences } from "./Preferences.tsx";
 import { useSession } from "./Session.tsx";
+import { useSignOut } from "./useSignOut.ts";
 import { ContextMenu, type ContextMenuTarget, Dot, Icon, IconButton, TextField } from "../ui/index.ts";
 import { useInbox } from "./Inbox.tsx";
 import { href, type PageName, type Route } from "./routes.ts";
@@ -40,6 +40,7 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
   const { waiting, inPlaygroups, deckWaiting: counts } = useInbox();
   const deckWaiting = counts ?? NONE;
   const { session } = useSession();
+  const { signOut, signingOut } = useSignOut();
   const { hasAgentActivity, hasMemories } = usePreferences();
   const { decks, visibleGroups, layout, folderOf, edit } = useFolders();
   const drag = useDeckDrag();
@@ -85,7 +86,6 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
       : item.page === "memories" ? connected || hasMemories
       : item.page === "activity" ? connected || hasAgentActivity : true));
   const user = session.user;
-  const banner = !collapsed && user?.banner;
   const publicPage = !!user && !!decks.data?.some(deck => deck.visibility === "public");
 
   return (
@@ -192,15 +192,17 @@ export function Sidebar({ route, brand = true, collapsed = false, onToggle, togg
         { id: "move", label: "Move to folder", onSelect: () => edit({ kind: "move", deck: menu.deck }) },
         { id: "create", label: "New folder with this deck", onSelect: () => edit({ kind: "create", deck: menu.deck }) },
       ]} />}
-      {user && <a href={publicPage ? href({ page: "user", handle: user.handle }) : href({ page: "settings" })} className={styles.account}
-        aria-label={collapsed ? user.handle : undefined} title={publicPage ? "Your public profile" : "Settings"}>
-        {banner && <img key={banner.image_art_crop} className={styles.banner} src={banner.image_art_crop}
-          alt="" title={artCredit(banner, false)} onError={e => { e.currentTarget.hidden = true; }} />}
-        <span className={styles.person}>
+      {user && <div className={styles.account}>
+        <a href={publicPage ? href({ page: "user", handle: user.handle }) : href({ page: "settings" })} className={styles.person}
+          aria-label={user.handle} title={publicPage ? "Your public profile" : "Settings"}>
           <Avatar art={user.avatar ?? user.default_avatar} name={user.display_name} />
           <span className={styles.label}>{user.handle}</span>
-        </span>
-      </a>}
+        </a>
+        {session.mode === "hosted" && <IconButton label="Sign out"
+          size={brand ? "md" : "touch"} disabled={signingOut} onClick={signOut}>
+          <Icon name="signOut" size={16} />
+        </IconButton>}
+      </div>}
     </aside>
   );
 }
