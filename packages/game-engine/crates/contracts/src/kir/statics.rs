@@ -1412,6 +1412,7 @@ fn predicate_in_layer(filter: &Pred, layer: Layer) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::ManaCostX {}
         | Atom::Designated {
             designation: ObjectDesignation::Monstrous | ObjectDesignation::RingBearer,
         }
@@ -1542,6 +1543,7 @@ fn cda_pred(filter: &Pred, battlefield: bool) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::ManaCostX {}
         // CR 201.2, 613.1a: names are layer-1 values; no CDA changes one.
         | Atom::Named { .. }
         | Atom::NotNamed { .. }
@@ -1781,6 +1783,7 @@ pub(crate) fn declaration_pred_valid(filter: &Pred) -> bool {
         | Atom::NotLegendary
         | Atom::Basic
         | Atom::NotBasic
+        | Atom::ManaCostX {}
         | Atom::Color { .. }
         | Atom::NotColor { .. }
         | Atom::Designated { .. }
@@ -2027,6 +2030,7 @@ fn layer4_gate(condition: &Cond) -> Result<bool, String> {
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
+            | Atom::ManaCostX {}
             // CR 613.1a: a name is settled in layer 1.
             | Atom::Named { .. }
             | Atom::NotNamed { .. }
@@ -2088,6 +2092,7 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
             | Atom::NotLegendary
             | Atom::Basic
             | Atom::NotBasic
+            | Atom::ManaCostX {}
             // CR 614.12: a name is a copiable value an entering
             // permanent shows, like its card types.
             | Atom::Named { .. }
@@ -2141,6 +2146,7 @@ fn replacement_scope_valid(scope: &Scope, d: &crate::Definition, changes: &[Chan
                                     kind: CardKind::Land
                                 } | Atom::Basic
                                     | Atom::NotBasic
+                                    | Atom::ManaCostX {}
                                     | Atom::ControlledBy { .. }
                             )
                         }))

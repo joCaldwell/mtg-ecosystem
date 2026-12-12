@@ -1271,6 +1271,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 107.3, 202.1: the object's mana cost contains `{X}`, read from\nthe printed cost, whatever X was announced.",
+            "properties": {
+              "atom": {
+                "const": "mana_cost_x",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.2a: one of the object's names is this printed Oracle name. A\nname changes only in layer 1 (CR 613.1a); an object with no name\n(CR 708.2a) is named nothing.",
             "properties": {
               "atom": {
@@ -3181,6 +3195,20 @@
             "properties": {
               "purchase": {
                 "const": "resolution",
+                "type": "string"
+              }
+            },
+            "required": [
+              "purchase"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 106.6, 107.3: any cost whose symbols include {X}, whatever it\npays for.",
+            "properties": {
+              "purchase": {
+                "const": "cost_contains_x",
                 "type": "string"
               }
             },
@@ -5527,6 +5555,20 @@
             "properties": {
               "atom": {
                 "const": "not_basic",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.3, 202.1: the object's mana cost contains `{X}`, read from\nthe printed cost, whatever X was announced.",
+            "properties": {
+              "atom": {
+                "const": "mana_cost_x",
                 "type": "string"
               }
             },
@@ -12274,6 +12316,31 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 106.1a, 605.3b, 608.2h: `count` mana in any combination of\n`colors`, with the count read and the split chosen as the ability\nresolves (\"Add X mana in any combination of {B} and/or {R}\").",
+            "properties": {
+              "colors": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              },
+              "count": {
+                "$ref": "#/definitions/Amount"
+              },
+              "mana": {
+                "const": "combination",
+                "type": "string"
+              }
+            },
+            "required": [
+              "mana",
+              "colors",
+              "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "mana": {
                 "const": "any_color",
@@ -12464,6 +12531,10 @@
             },
             "type": "array"
           },
+          "contains_x": {
+            "description": "CR 106.6, 107.3: the printed cost has an {X}, whoever chose it and\nwhatever it is; `generic` holds its amount.",
+            "type": "boolean"
+          },
           "generic": {
             "$ref": "#/definitions/Amount"
           },
@@ -12578,6 +12649,20 @@
             "properties": {
               "purchase": {
                 "const": "resolution",
+                "type": "string"
+              }
+            },
+            "required": [
+              "purchase"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 106.6, 107.3: any cost whose symbols include {X}, whatever it\npays for.",
+            "properties": {
+              "purchase": {
+                "const": "cost_contains_x",
                 "type": "string"
               }
             },
@@ -19352,6 +19437,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 107.3, 202.1: the object's mana cost contains `{X}`, read from\nthe printed cost, whatever X was announced.",
+            "properties": {
+              "atom": {
+                "const": "mana_cost_x",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.2a: one of the object's names is this printed Oracle name. A\nname changes only in layer 1 (CR 613.1a); an object with no name\n(CR 708.2a) is named nothing.",
             "properties": {
               "atom": {
@@ -21308,6 +21407,20 @@
             "properties": {
               "purchase": {
                 "const": "resolution",
+                "type": "string"
+              }
+            },
+            "required": [
+              "purchase"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 106.6, 107.3: any cost whose symbols include {X}, whatever it\npays for.",
+            "properties": {
+              "purchase": {
+                "const": "cost_contains_x",
                 "type": "string"
               }
             },
@@ -24060,6 +24173,20 @@
             "properties": {
               "atom": {
                 "const": "not_basic",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 107.3, 202.1: the object's mana cost contains `{X}`, read from\nthe printed cost, whatever X was announced.",
+            "properties": {
+              "atom": {
+                "const": "mana_cost_x",
                 "type": "string"
               }
             },
@@ -31717,6 +31844,31 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 106.1a, 605.3b, 608.2h: `count` mana in any combination of\n`colors`, with the count read and the split chosen as the ability\nresolves (\"Add X mana in any combination of {B} and/or {R}\").",
+            "properties": {
+              "colors": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              },
+              "count": {
+                "$ref": "#/definitions/Amount"
+              },
+              "mana": {
+                "const": "combination",
+                "type": "string"
+              }
+            },
+            "required": [
+              "mana",
+              "colors",
+              "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "mana": {
                 "const": "any_color",
@@ -31907,6 +32059,10 @@
             },
             "type": "array"
           },
+          "contains_x": {
+            "description": "CR 106.6, 107.3: the printed cost has an {X}, whoever chose it and\nwhatever it is; `generic` holds its amount.",
+            "type": "boolean"
+          },
           "generic": {
             "$ref": "#/definitions/Amount"
           },
@@ -32045,6 +32201,20 @@
             "properties": {
               "purchase": {
                 "const": "resolution",
+                "type": "string"
+              }
+            },
+            "required": [
+              "purchase"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 106.6, 107.3: any cost whose symbols include {X}, whatever it\npays for.",
+            "properties": {
+              "purchase": {
+                "const": "cost_contains_x",
                 "type": "string"
               }
             },
@@ -43807,6 +43977,20 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 107.3, 202.1: the object's mana cost contains `{X}`, read from\nthe printed cost, whatever X was announced.",
+            "properties": {
+              "atom": {
+                "const": "mana_cost_x",
+                "type": "string"
+              }
+            },
+            "required": [
+              "atom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "CR 201.2a: one of the object's names is this printed Oracle name. A\nname changes only in layer 1 (CR 613.1a); an object with no name\n(CR 708.2a) is named nothing.",
             "properties": {
               "atom": {
@@ -51454,6 +51638,31 @@
           },
           {
             "additionalProperties": false,
+            "description": "CR 106.1a, 605.3b, 608.2h: `count` mana in any combination of\n`colors`, with the count read and the split chosen as the ability\nresolves (\"Add X mana in any combination of {B} and/or {R}\").",
+            "properties": {
+              "colors": {
+                "items": {
+                  "$ref": "#/definitions/Color"
+                },
+                "type": "array"
+              },
+              "count": {
+                "$ref": "#/definitions/Amount"
+              },
+              "mana": {
+                "const": "combination",
+                "type": "string"
+              }
+            },
+            "required": [
+              "mana",
+              "colors",
+              "count"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "mana": {
                 "const": "any_color",
@@ -51644,6 +51853,10 @@
             },
             "type": "array"
           },
+          "contains_x": {
+            "description": "CR 106.6, 107.3: the printed cost has an {X}, whoever chose it and\nwhatever it is; `generic` holds its amount.",
+            "type": "boolean"
+          },
           "generic": {
             "$ref": "#/definitions/Amount"
           },
@@ -51782,6 +51995,20 @@
             "properties": {
               "purchase": {
                 "const": "resolution",
+                "type": "string"
+              }
+            },
+            "required": [
+              "purchase"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "CR 106.6, 107.3: any cost whose symbols include {X}, whatever it\npays for.",
+            "properties": {
+              "purchase": {
+                "const": "cost_contains_x",
                 "type": "string"
               }
             },

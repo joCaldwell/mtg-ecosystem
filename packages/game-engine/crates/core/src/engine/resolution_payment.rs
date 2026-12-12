@@ -183,7 +183,7 @@ fn resolution_payment_request(
             payment.cost.clone(),
             None,
             payment.stage == ResolutionPaymentStage::Mana,
-            payments::ManaUse::Resolution,
+            resolution_use(txn, payment)?,
         ),
     }
 }
@@ -253,7 +253,7 @@ fn resolution_payment_step(
             },
             ResolutionPaymentStage::Mana,
         ) => {
-            if !txn.can_pay_for(payment.payer, &payment.cost, payments::ManaUse::Resolution)? {
+            if !txn.can_pay_for(payment.payer, &payment.cost, resolution_use(txn, &payment)?)? {
                 if *undo_mana {
                     txn.undo_mana_receipts(payment.payer, &payment.receipts)?;
                 }
@@ -266,7 +266,7 @@ fn resolution_payment_step(
             txn.validate_spending(
                 payment.payer,
                 &payment.cost,
-                payments::ManaUse::Resolution,
+                resolution_use(txn, &payment)?,
                 unrestricted,
                 restricted,
             )?;
@@ -346,7 +346,7 @@ fn validate_resolution_payment(
                 && !txn.can_pay_for(
                     payment.payer,
                     &payment.cost,
-                    payments::ManaUse::Resolution,
+                    resolution_use(txn, payment)?,
                 )?))
     {
         return Err("unavailable resolution payment".into());
@@ -429,4 +429,16 @@ fn revalidate_resolution_payment_departure(txn: &mut RulesTxn) -> Result<(), Str
     let resume = payment.resume;
     txn.rules_mut().pending = None;
     txn.finish_kernel_payment(resume, None, false)
+}
+
+/// CR 106.6, 107.3: the payment spends as a resolution cost, one with an {X}
+/// when its printed cost has one.
+fn resolution_use(
+    txn: &RulesTxn,
+    payment: &ResolutionPayment,
+) -> Result<payments::ManaUse, String> {
+    let (_, _, requirement) = txn.kernel_mana_requirement(payment.resume)?;
+    Ok(payments::ManaUse::Resolution {
+        x_cost: requirement.contains_x,
+    })
 }

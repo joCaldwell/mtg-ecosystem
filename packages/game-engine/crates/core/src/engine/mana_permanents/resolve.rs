@@ -38,6 +38,15 @@ impl RulesTxn {
     }
 
     #[inline]
+    pub(super) fn combination_split(
+        &self,
+        a: &ManaActivation,
+        costs: &[Actual],
+    ) -> Result<Option<(Vec<Color>, Quantity)>, String> {
+        combination_split(self, a, costs)
+    }
+
+    #[inline]
     pub(super) fn resolve_mana_ability(
         &mut self,
         a: ManaActivation,
@@ -214,6 +223,29 @@ enum ManaCountSource<'a> {
     },
 }
 
+/// CR 106.1a, 608.2h: a combination's listed colors and its count, read
+/// once the costs are paid; none for any other production.
+fn combination_split(
+    txn: &RulesTxn,
+    a: &ManaActivation,
+    costs: &[Actual],
+) -> Result<Option<(Vec<Color>, Quantity)>, String> {
+    let ManaProduction::Combination { colors, count } =
+        txn.active_mana_production(a.player, Some(a.source), &a.ability.production)?
+    else {
+        return Ok(None);
+    };
+    let count = match count.as_fixed() {
+        Some(count) => count.clone(),
+        None => {
+            let receipt = a.paid.as_deref().ok_or("unpaid mana ability")?;
+            let source = ManaCountSource::Settled { receipt, costs };
+            read_immediate_mana_count(txn, a.player, source, count)?
+        }
+    };
+    Ok(Some((colors.clone(), count)))
+}
+
 fn immediate_mana_count(
     txn: &RulesTxn,
     player: PlayerId,
@@ -331,6 +363,11 @@ fn mana_production_units(
             ManaProduction::EventProducedType {} => {
                 return Err("unbound event mana production".into());
             }
+            // CR 106.1a: only a combination that counts zero needs no split.
+            ManaProduction::Combination { count, .. } => match count.as_fixed() {
+                None if read_count(count)? == Quantity::zero() => vec![],
+                _ => return Err("unsplit mana combination".into()),
+            },
             _ => color.into_iter().map(|c| (c, Quantity::from(1))).collect(),
         },
     )
@@ -1179,6 +1216,8 @@ fn validate_nested_mana_frame(txn: &RulesTxn, frame: &Frame) -> Result<(), Strin
             || (a.stage == ManaStage::Order) != a.order.is_some()
             || (a.ability.costs.chosen_counter_removal().is_some()
                 && (!matches!(a.stage, ManaStage::CounterCount | ManaStage::Order)
+                    && !(a.stage == ManaStage::Color
+                        && matches!(a.ability.production, ManaProduction::Combination { .. }))
                     || !a.receipts.is_empty()))
             || (a.stage == ManaStage::CounterCount && txn.permanent_mana_request(a)?.is_none())
             || (a.stage == ManaStage::TapObject)

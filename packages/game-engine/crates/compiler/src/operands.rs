@@ -1735,6 +1735,7 @@ fn lower_printed_filter(
                         | "colors"
                         | "colorless"
                         | "multicolored"
+                        | "mana_cost_contains"
                         | "properties"
                         | "all_of"
                         | "any_of"
@@ -1748,6 +1749,12 @@ fn lower_printed_filter(
     let each = plain.all_of.take();
     let any = plain.any_of.take();
     let permanent = plain.permanent.take().map(|_| Atom::permanent_card());
+    // CR 107.3, 202.1: "with {X} in its mana cost"; no other symbol is read.
+    let mana_cost_x = match plain.mana_cost_contains.take().as_deref() {
+        None => None,
+        Some([symbol]) if symbol == "X" => Some(Atom::ManaCostX {}),
+        Some(_) => return Err(operand("filter", "mana_cost_contains")),
+    };
     match plain.cls.take() {
         None | Some(ast::ObjectFilterCls::Card) => {}
         Some(ast::ObjectFilterCls::Spell) if spell_depth.is_some() => {}
@@ -1768,6 +1775,7 @@ fn lower_printed_filter(
     };
     let mut pred = lower_filter_for(&plain, &site)?;
     pred.0.extend(permanent);
+    pred.0.extend(mana_cost_x);
     if spell_depth.is_some() {
         // Keep the established cast predicate order for existing definitions.
         pred.0

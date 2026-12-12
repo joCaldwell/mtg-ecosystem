@@ -25,7 +25,9 @@ impl VerbDesc for Mana {
             foreign(verb)
         };
         walk.player(player)?;
-        if let crate::ManaProduction::Repeated { count, .. } = production {
+        if let crate::ManaProduction::Repeated { count, .. }
+        | crate::ManaProduction::Combination { count, .. } = production
+        {
             walk.amount(count)?;
         }
         Ok(())
@@ -141,6 +143,9 @@ impl Walk<'_, '_> {
     ) -> Result<(), KirError> {
         if symbols.is_empty() {
             return unaudited("empty repeated mana bundle");
+        }
+        if count.as_fixed().is_some() {
+            return Ok(());
         }
         let operand = match count {
             Amount::Times { factor, of } if *factor > Quantity::from(1) => of,
@@ -289,12 +294,21 @@ pub(crate) fn mana_production_supported(production: &ManaProduction) -> bool {
         ManaProduction::Fixed { symbols } => !symbols.is_empty(),
         ManaProduction::Repeated { symbols, .. } => !symbols.is_empty(),
         ManaProduction::Bundles { options } => {
-            (2..=128).contains(&options.len())
+            (2..=crate::MAX_MANA_BUNDLES).contains(&options.len())
                 && options.iter().enumerate().all(|(i, bundle)| {
                     (1..=5).contains(&bundle.len())
                         && bundle.windows(2).all(|pair| pair[0] <= pair[1])
                         && !options[..i].contains(bundle)
                 })
+        }
+        // CR 106.1a: two or more distinct listed colors, never colorless.
+        ManaProduction::Combination { colors, count } => {
+            colors.len() >= 2
+                && distinct(colors)
+                && !colors.contains(&Color::C)
+                && count
+                    .as_fixed()
+                    .is_none_or(|count| *count >= Quantity::from(1))
         }
         ManaProduction::AnyColor
         | ManaProduction::SourceChosenColor
@@ -369,10 +383,11 @@ pub(crate) fn check_printed_mana(d: &Definition, a: &ManaAbility) -> Result<(), 
             cost.action,
             ChosenCostAction::Tap | ChosenCostAction::Sacrifice
         ) || cost.action == ChosenCostAction::Sacrifice && cost.count != 1
-            || !matches!(
-                a.production,
-                ManaProduction::Fixed { .. } | ManaProduction::AnyColor
-            )
+            || !match &a.production {
+                ManaProduction::Fixed { .. } | ManaProduction::AnyColor => true,
+                ManaProduction::Combination { count, .. } => count.as_fixed().is_some(),
+                _ => false,
+            }
             || a.costs.0.len() != 1 + usize::from(a.taps_source())
             || cost.minimum_power.is_some()
             || !a.hybrid_mana.is_empty()
@@ -454,7 +469,7 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
     if chosen_counter_removal
         && (!a.costs.validate_terms(FunctioningZone::Battlefield, true)
             || !a.hybrid_mana.is_empty()
-            || a.production.counter_removal_color().is_none())
+            || a.production.counter_removal_colors().is_none())
     {
         return unaudited("chosen counter removal mana activation");
     }
@@ -463,7 +478,13 @@ pub fn mana_ability_tiers(a: &ManaAbility) -> Result<Tiers, KirError> {
         | ManaProduction::AnyColor
         | ManaProduction::CommanderColor
         | ManaProduction::SourceChosenColor => true,
-        ManaProduction::Repeated { symbols, count } => {
+        // CR 608.2h: a count other than a fixed one is read as the ability
+        // resolves, through the audited immediate mana counts.
+        ManaProduction::Repeated { symbols, count }
+        | ManaProduction::Combination {
+            colors: symbols,
+            count,
+        } => {
             let env = Env {
                 in_combat: false,
                 linked_type: false,

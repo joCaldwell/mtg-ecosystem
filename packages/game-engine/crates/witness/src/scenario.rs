@@ -11,7 +11,7 @@
 //!             `face_up <c>`, `exile_hand <c>`, `land <c>`, `land_back <c>`, `act <c>[.<idx>]`, `mana <c>`
 //!   Answers:  `x <N>`, `num <N>`, `t <p0|c|s0|->,...`, `pay [c1,c2,...]`, `finish`, `finish_undo`,
 //!             `opt <y|n>`, `flag <accept|decline|keep|mulligan|cmd|dest>`,
-//!             `hyb <W|U|B|R|G|life|2>,...`, `col <W|U|B|R|G>`, `cols <W,U,...>`,
+//!             `hyb <W|U|B|R|G|life|2>,...`, `col <W|U|B|R|G>`, `cols <W,U,...>` (split: one unit each),
 //!             `pick <i1,i2|->`, `pickc <c1,c2|->`, `pickp <s1,...>`, `ctype <Type>`, `mode <i1,...>`,
 //!             `order <i1,...>`, `orderc <c1,...>`, `inst <i>`, `add_cost <i|->`
 //!   Stepping: `pass [N]`, `choice`, `to <Step>`, `to_main <s>`, `to_turn <s>`, `to_choice`, `to_pending`,
@@ -199,6 +199,10 @@ pub fn reject_forged(g: &Game, tamper: impl FnOnce(&mut serde_json::Value), expe
 
 fn parts(spec: &str) -> impl Iterator<Item = &str> {
     spec.split(';').map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn items(list: &str) -> impl Iterator<Item = &str> {
+    list.split(',').map(str::trim).filter(|s| !s.is_empty())
 }
 
 fn split_eq(s: &str) -> (&str, &str) {
@@ -744,10 +748,7 @@ fn run_cmd(g: &mut Game, raw: &str) {
         }
         "hyb" => {
             let d = next_checked(g);
-            let picks: Vec<Vec<u32>> = rest
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
+            let picks: Vec<Vec<u32>> = items(rest)
                 .map(|tok| {
                     let payment = match tok {
                         "life" | "P" => HybridPayment::PayTwoLife,
@@ -761,10 +762,7 @@ fn run_cmd(g: &mut Game, raw: &str) {
         }
         "col" | "cols" => {
             let d = next_checked(g);
-            let indices: Vec<u32> = rest
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
+            let indices: Vec<u32> = items(rest)
                 .map(|c| {
                     d.index(&Candidate::Color {
                         color: parse_color(c),
@@ -772,12 +770,20 @@ fn run_cmd(g: &mut Game, raw: &str) {
                     .unwrap()
                 })
                 .collect();
-            g.reply(
-                &d,
-                Answer::Pick {
+            // A distribution takes one unit per listed color.
+            let ans = match &d.shape {
+                Shape::Distribute { buckets, .. } => Answer::Distribute {
+                    amounts: buckets
+                        .iter()
+                        .map(|b| indices.iter().filter(|i| **i == b.candidate).count())
+                        .map(|n| Quantity::from(n as i64))
+                        .collect(),
+                },
+                _ => Answer::Pick {
                     picks: vec![indices],
                 },
-            );
+            };
+            g.reply(&d, ans);
         }
         "pick" => {
             let d = next_checked(g);
@@ -874,9 +880,7 @@ fn run_cmd(g: &mut Game, raw: &str) {
             {
                 parse_u32_list(rest)
             } else {
-                rest.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
+                items(rest)
                     .map(|want| {
                         d.candidates
                             .iter()
@@ -954,9 +958,7 @@ fn run_cmd(g: &mut Game, raw: &str) {
             let pairs = if rest == "-" {
                 Vec::new()
             } else {
-                rest.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
+                items(rest)
                     .map(|pair| {
                         let (c, s) = pair
                             .split_once("->")
@@ -973,9 +975,7 @@ fn run_cmd(g: &mut Game, raw: &str) {
             let pairs = if rest == "-" {
                 Vec::new()
             } else {
-                rest.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
+                items(rest)
                     .map(|pair| {
                         let (b, a) = pair
                             .split_once("->")
@@ -988,10 +988,7 @@ fn run_cmd(g: &mut Game, raw: &str) {
         }
         "dmg_dist" => {
             let d = next_checked(g);
-            let dist: Vec<(ObjectId, Quantity)> = rest
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
+            let dist: Vec<(ObjectId, Quantity)> = items(rest)
                 .map(|pair| {
                     let (c, n) = split_eq(pair);
                     (resolve_obj(g, c), Quantity::from(parse_i64(n)))
@@ -1220,11 +1217,7 @@ fn check_one(g: &Game, raw: &str) {
             let mut want: Vec<KeywordAbility> = if rhs == "-" {
                 Vec::new()
             } else {
-                rhs.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(parse_keyword)
-                    .collect()
+                items(rhs).map(parse_keyword).collect()
             };
             want.sort();
             assert_eq!(got, want, "{raw}");
@@ -1248,18 +1241,14 @@ fn check_one(g: &Game, raw: &str) {
             let want: Vec<Color> = if rhs == "-" {
                 Vec::new()
             } else {
-                rhs.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(parse_color)
-                    .collect()
+                items(rhs).map(parse_color).collect()
             };
             assert_eq!(got, want, "{raw}");
         }
         "mana" => {
             let mut want = BTreeMap::new();
             if rhs != "-" {
-                for entry in rhs.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                for entry in items(rhs) {
                     let (c, n) = entry
                         .split_once(':')
                         .unwrap_or_else(|| panic!("bad mana entry {entry:?}"));
@@ -1277,11 +1266,7 @@ fn check_one(g: &Game, raw: &str) {
             let want: Vec<Color> = if rhs == "-" {
                 Vec::new()
             } else {
-                rhs.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(parse_color)
-                    .collect()
+                items(rhs).map(parse_color).collect()
             };
             assert_eq!(
                 g.mana_abilities(resolve_obj(g, arg)).unwrap(),

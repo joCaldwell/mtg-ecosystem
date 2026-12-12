@@ -141,6 +141,10 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
     if (name === "EffectGetCounters") result.push(
       'if self.counter.r#type == "energy" { walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Energy(&self.count))); }'
     );
+    // CR 106.6, 107.3: "costs that contain {X}" prints its one symbol.
+    if (name === "ManaSpendingUsePayCostContaining") result.push(
+      'walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::OneMana(self.symbol.as_str())));'
+    );
     if (name === "EffectSelfReplacement") result.push('walk.fact(path, PrintedCarrier::Replacement);');
     const conditionKind = fields.find(field => field.key === "conditionKind");
     for (const { key, field, type } of fields) {
@@ -149,6 +153,10 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
       if (key === "symbols") {
         if (type !== "Vec<String>") throw new Error(`${name}: unsupported symbol carrier ${type}`);
         result.push(`walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Mana(&${child})));`);
+      }
+      if (key === "manaCostContains") {
+        if (type !== "Option<Vec<String>>") throw new Error(`${name}: unsupported symbol carrier ${type}`);
+        result.push(`if let Some(symbols) = &${child} { walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Mana(symbols))); }`);
       }
       if (key === "options") {
         if (type.startsWith("Vec<")) {
@@ -159,7 +167,8 @@ function renderSteps(structs: Map<string, StepField[]>, unions: Map<string, Step
           const arity = type.split(", ").length;
           result.push(`walk.member(path, "options", PrintedCarrier::Options(${arity}));`);
         } else if (type === "Box<ManaProductionCombinationOptions>") {
-          result.push(`if let ManaProductionCombinationOptions::Array(options) = &*${child} { walk.member(path, "options", PrintedCarrier::Options(options.len())); }`);
+          // CR 106.1a: each listed symbol is printed once.
+          result.push(`if let ManaProductionCombinationOptions::Array(options) = &*${child} { walk.member(path, "options", PrintedCarrier::Options(options.len())); walk.fact(path, PrintedCarrier::Symbol(PrintedSymbol::Mana(options))); }`);
         } else {
           throw new Error(`${name}: unsupported options ${type}`);
         }

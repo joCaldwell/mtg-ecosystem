@@ -1507,7 +1507,13 @@ fn step_kernel_task(txn: &mut RulesTxn, mut task: Task) -> Result<(), String> {
                     // price before the payer can activate mana abilities.
                     let locked = txn.bind_resolution_mana(&task, cost, None)?;
                     if cost.colored.is_empty()
-                        || txn.can_pay_for(player, &locked, payments::ManaUse::Resolution)?
+                        || txn.can_pay_for(
+                            player,
+                            &locked,
+                            payments::ManaUse::Resolution {
+                                x_cost: cost.contains_x,
+                            },
+                        )?
                         || txn
                             .state
                             .rules
